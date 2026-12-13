@@ -2508,6 +2508,27 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
     } finally { vi.restoreAllMocks(); }
   });
+  it('status names a multi-scope --owner as scopes, not one literal "a,b" scope', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // An empty multi-scope read pluralizes the header and the empty lines,
+      // while the rejoin hint keeps the canonical comma-joined --owner value.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,beta'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme,beta'], deps)).toBe(0);
+      expect(last(lines).split('\n')[0]).toBe('Owner scopes: acme, beta');
+      // Scopes the store does not know still pluralize; the known-scope
+      // correction and the rejoin hint are unchanged.
+      expect(await cmdNodeFleet('status', ['--owner', 'x,y'], deps)).toBe(0);
+      expect(last(lines)).toBe([
+        'Owner scopes: x, y',
+        'No nodes joined in these scopes.',
+        'No jobs queued in these scopes.',
+        'This store knows: acme, beta — none of the requested scopes have nodes or jobs here.',
+        'Join this computer: phm node join --owner x,y --watch',
+      ].join('\n'));
+    } finally { vi.restoreAllMocks(); }
+  });
   it('complete names the pull that asks for the next job', async () => {
     const { deps, nodes, lines } = harness();
     try {

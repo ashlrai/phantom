@@ -1239,7 +1239,16 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } }[];
     const jobs = out['jobs'] as { id: string; state: string; claimedBy?: string; completedBy?: string; producerWithdrawn?: true; secrets?: string[]; enqueuedAt?: number; requires?: string[]; pack?: string }[];
     const asOf = out['asOf'];
-    const scope = (out['owners'] as string[]).join(',');
+    const owners = out['owners'] as string[];
+    // `scope` stays the canonical comma-joined --owner spelling the rejoin
+    // hint prints; the header and the empty-scope lines name the scope SET in
+    // words, so a multi-scope read (`--owner acme,beta`) does not read as one
+    // scope literally named "acme,beta" — the same scope/scopes plural the
+    // unknown-scope hint below already applies.
+    const scope = owners.join(',');
+    const scopeNoun = owners.length === 1 ? 'scope' : 'scopes';
+    const scopeLabel = owners.length === 1 ? owners[0]! : owners.join(', ');
+    const scopeSet = owners.length === 1 ? 'this scope' : 'these scopes';
     // A job still waiting on a taker carries the route `phm node plan` prints,
     // so status answers "where does this go" without a second command.
     // view() already returns the routes; --json consumers had them, but text
@@ -1455,7 +1464,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       : `fleet: ${fleetLive.length} live node${fleetLive.length === 1 ? '' : 's'}, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
-    const lines = [`Owner scope: ${scope}`,
+    const lines = [`Owner ${scopeNoun}: ${scopeLabel}`,
       ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}${pullFor(n)}`),
       ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
@@ -1478,8 +1487,8 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // view() filters to the requested scopes, so an empty view also means none
     // of them exist in this store — naming the scopes it does know turns a
     // mistyped --owner into a correction instead of a second scope fragment.
-    if (!nodes.length) lines.push('No nodes joined in this scope.');
-    if (!jobs.length) lines.push('No jobs queued in this scope.');
+    if (!nodes.length) lines.push(`No nodes joined in ${scopeSet}.`);
+    if (!jobs.length) lines.push(`No jobs queued in ${scopeSet}.`);
     if (!nodes.length && !jobs.length && scope) {
       const known = notes?.knownScopes;
       if (known !== undefined && known.length > 0) {
