@@ -41,6 +41,13 @@ beforeAll(() => {
   for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
     writeFileSync(join(root, 'test/config', name), readFileSync(resolve('test/config', name)));
   }
+  // verify-changed.mjs imports ci-fast-select's related-test selection; a
+  // real checkout has the module closure and budget, so the fixture does too.
+  mkdirSync(join(root, '.github/scripts'), { recursive: true });
+  for (const name of ['ci-fast-select.mjs', 'ci-changed-paths.mjs', 'ci-dep-graph.mjs', 'ci-site-lane.mjs']) {
+    writeFileSync(join(root, '.github/scripts', name), readFileSync(resolve('.github/scripts/' + name)));
+  }
+  writeFileSync(join(root, '.github/fast-gate-budget.json'), readFileSync(resolve('.github/fast-gate-budget.json')));
   // Byproducts of a verify run stay out of the tree hash, like real ignored artifacts.
   writeFileSync(join(root, '.gitignore'), '.ashlr-gate/\nnode_modules/\nobserved.txt\nshared/\nmarkers/\n');
   writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3}');
