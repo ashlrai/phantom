@@ -461,8 +461,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   that machine for the named lane — which must be one of the `--lane` contributions;
   init refuses an agent on an undeclared lane and names the `--lane` to add —
   reporting to the founder. Declare at least one agent per contributed lane or
-  `phm org plan` can assign nothing ("no implementer agent declared"). It refuses
-  to overwrite an existing file — add the
+  `phm org plan` can assign nothing ("no implementer agent declared"). An init
+  with no `--lane`/`--agent` writes no contributions or agents, so the file ends
+  with a commented `members.contributions`/`members.agents` example to uncomment
+  and edit — the schema travels with the file rather than only the guide. Init
+  refuses to overwrite an existing file — add the
   other members, their machines, agents and lanes by editing it, then share a copy with
   each member (ids and shares only, never credentials). Init declares the lanes but
   joins nothing: the reply's `next` (and the text output) carries the

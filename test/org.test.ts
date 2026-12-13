@@ -69,6 +69,31 @@ describe('init', () => {
     // The refused second init left the first file untouched.
     expect(loadOrg(file).leader).toBe('ada');
   });
+  it('leaves a commented schema example in a bare init org.toml, and skips it once lanes or agents exist', () => {
+    // A bare init declares no lanes or agents, so the leader's next step is a
+    // hand edit — and the members.contributions/members.agents TOML shape is
+    // documented only in docs/AGENT-NETWORK.md#team-org. The generated file
+    // carries a commented, ready-to-uncomment example so the schema travels
+    // with the file; comments never parse, so loadOrg sees the same document.
+    const bare = join(tmp(), 'bare.toml');
+    initOrg({ member: 'ada', machine: 'ada-mac', lanes: [] }, bare);
+    const text = readFileSync(bare, 'utf8');
+    expect(text).toContain('# [[members.contributions]]');
+    expect(text).toContain('# [[members.agents]]');
+    expect(text).toContain('# machine = "ada-mac"');
+    expect(text).toContain('# reports_to = "ada"');
+    // The example is comments only: the parsed org still has no contributions
+    // or agents, exactly as a bare init declared.
+    const loaded = loadOrg(bare);
+    expect(loaded.members[0]!.contributions).toEqual([]);
+    expect(loaded.members[0]!.agents).toEqual([]);
+    // An init that declared lanes or agents writes real entries instead — the
+    // example would only repeat them, so it stays out of the file.
+    const full = join(tmp(), 'full.toml');
+    initOrg({ member: 'ada', machine: 'ada-mac', lanes: [{ lane: 'claude', share: 100 }],
+      agents: [{ id: 'ada-claude', lane: 'claude' }] }, full);
+    expect(readFileSync(full, 'utf8')).not.toContain('# [[members.contributions]]');
+  });
   it('validates ids, lanes and names before writing anything', () => {
     const dir = tmp();
     expect(() => initOrg({ member: 'Bad_ID', machine: 'm', lanes: [] }, join(dir, 'a.toml'))).toThrow(/Invalid org/);
