@@ -2516,7 +2516,25 @@ receipt's reason, blind to the finish-row causes that make up most
 of the failure mass. Cells sort by jobs descending then
 `failure_class` and cap at 64; the block covers the whole retained
 window, not just the `--limit` page, and stays empty when no
-retained outcome carried a recorded failure classification.
+retained outcome carried a recorded failure classification. The
+same per-class cells feed a backlog source:
+`failureClassBacklogItems`
+(`src/core/improve/failure-class-backlog.ts`, registered in
+`discoverBacklog`) emits a self-improvement item when a class
+cohort is recurring (>=4 outcomes carrying the recorded class on
+the target repository's outcomes) AND measurably worse than the
+same repository's no-recorded-failure cohort — either the cell's
+held-merge rate trailing the clean cohort's by >=0.25 over >=6
+resolved verdicts each side, >=2 standing reverts covering >=a
+third of >=6 resolved, or >=3 recorded empty finishes covering
+>=a half of >=4 known finish verdicts — so a recorded failure
+cause whose jobs keep resolving worse than clean work becomes
+queued work instead of a report someone had to run and read. A
+`merged:null` unknown never counts, every rate stays null on a
+zero denominator, repo attribution is the outcome's recorded
+target repo under the fleet repo-name rule, and item ids hash
+the (repo, class) identity so refreshes re-derive rather than
+twin.
 The report's `cross_reviews` block is the same rollup for the
 standing pull request's newest recorded cross-model review verdict:
 `foldCrossReviewOutcomes`
