@@ -240,14 +240,22 @@ describe('outcome learning', () => {
     expect((await run(['route', '--events', LOG_PATH])).code).toBe(2);
     const report = await run(['--events', LOG_PATH, '--json']);
     expect(report.code).toBe(0);
-    const body = JSON.parse(report.out) as { schema: string; finished: number; route: null; improvementJobs: unknown[] };
-    expect(body).toMatchObject({ schema: 'routing.outcome-learning.v1', finished: 60, route: null });
+    const body = JSON.parse(report.out) as { schema: string; finished: number; route: null; seatPenalty: null; improvementJobs: unknown[] };
+    expect(body).toMatchObject({ schema: 'routing.outcome-learning.v1', finished: 60, route: null, seatPenalty: null });
     expect(body.improvementJobs.length).toBeGreaterThan(0);
     const routed = await run(['route', '--events', LOG_PATH, '--repo', 'phantom', '--type', 'code', '--job', 'probe', '--json']);
     expect(routed.code).toBe(0);
-    const decision = JSON.parse(routed.out) as { route: { action: string; explanation: string } };
+    const decision = JSON.parse(routed.out) as { route: { action: string; explanation: string }; seatPenalty: Record<string, number> };
     expect(decision.route.action).toBe('dispatch');
     expect(decision.route.explanation.startsWith('Sent to ')).toBe(true);
+    // The resource-level seat record rides beside the route's per-offer pick:
+    // same (repo, jobType) cells evidenceFor matches, pooled per resource.
+    expect(decision.seatPenalty['devin']).toBe(0);
+    expect(decision.seatPenalty['codex-cmp']).toBeGreaterThan(0);
+    const text = await run(['route', '--events', LOG_PATH, '--repo', 'phantom', '--type', 'code', '--job', 'probe']);
+    expect(text.code).toBe(0);
+    expect(text.out).toContain('Seat record for phantom code jobs');
+    expect(text.out).toContain('Devin');
     home = mkdtempSync(join(tmpdir(), 'outcome-offers-'));
     const offers = join(home, 'offers.json');
     const events = join(home, 'events.jsonl');
