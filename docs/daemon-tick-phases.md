@@ -691,7 +691,19 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+pass by hand. Every completed pass also journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-experiment-stamp.jsonl`
+(`src/core/improve/experiment-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the chain-verified experiment journal, queue and jobs-ledger read
+states plus the live-experiment and stamp-plan tallies; a missing jobs
+ledger (the executed-set comes back empty, so stamps can land on
+already-dispatched work), an unverifiable experiment journal or a
+degraded queue read now leaves adverse rows (`pass-error`,
+`src-journal-<state>`, `src-queue-<state>`, `src-jobs-<state>`; a
+missing journal or queue stays a designed absence) instead of looking
+identical to a healthy pass over a quiet window.
 An `experiment-policy-apply` off-tick job on the same `selfImprove`
 cadence is the first consumer that turns a stamped arm into behavior
 (`src/core/improve/experiment-policy-apply.ts`): for every live
@@ -713,9 +725,23 @@ policy. Prompt writes are tmp+rename inside `queue/prompts/` and
 idempotent through the overlay's `ab=<id>` marker, so a file restock
 regenerates or a pass that races a launch self-heals on the next tick;
 `phm improve experiment apply [--apply] [--json]` runs the same pass by
-hand. `routing`-kind exposure still stamps and tallies but has no
-consumer — its arms run identical policy until a dispatch-side lane
-decision consumer lands.
+hand. Every completed pass also journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-experiment-policy-apply.jsonl` (same module) —
+healthy passes included — carrying the experiment journal, policy-
+document store, queue and jobs-ledger read states plus the live-
+experiment counts, plan tallies and prompt-file apply tallies; a
+missing store while live 'prompt' experiments exist (every arm
+resolution goes `unknown`, so no overlay ever applies), an
+unverifiable journal or a degraded read now leaves adverse rows
+(`pass-error`, `src-journal-<state>`, `src-store-<state>`,
+`src-queue-<state>`, `src-jobs-<state>`; a missing store with no live
+prompt experiment stays a designed absence) instead of looking
+identical to a healthy pass over a quiet window. Both experiment pass
+journals sit on the pass-journal cadence feed's watch list, so a dark
+producer surfaces as a staleness item. `routing`-kind exposure still
+stamps and tallies but has no consumer — its arms run identical
+policy until a dispatch-side lane decision consumer lands.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table

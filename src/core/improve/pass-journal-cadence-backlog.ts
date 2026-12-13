@@ -167,6 +167,7 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-tune-weights-sync.jsonl',
   'improve-prompt-eval-sync.jsonl',
   'improve-experiment-stamp.jsonl',
+  'improve-experiment-policy-apply.jsonl',
   'improve-telemetry-sync.jsonl',
   'improve-route-shadow-eval-sync.jsonl',
   'improve-retro-sweep-sync.jsonl',
