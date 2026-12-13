@@ -185,7 +185,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     // Registered verbs the docs show (see FLEET_SUBCOMMAND_LOADERS). Each one
     // passes test/cli-help-no-side-effects; a registry verb whose --help still
     // misbehaves stays out until it is fixed.
-    'activity', 'admission', 'agent-conversations', 'agent-follow', 'agent-inbox', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
+    'activity', 'admission', 'agent-conversations', 'agent-follow', 'agent-inbox', 'agent-roster', 'api-pools', 'apps-follow', 'apps-recovery-state', 'apps-status', 'apps-watch', 'asks',
     'bin-diff', 'board', 'bot-seats', 'bots', 'brains', 'bridge-check', 'brief-send', 'bus-claim', 'bus-claim-key', 'bus-claims', 'bus-dead-letters', 'bus-group', 'bus-hops', 'bus-mailbox', 'bus-read', 'bus-reply', 'bus-reply-stdin', 'bus-send', 'bus-show', 'bus-status', 'bus-transport', 'caps-route', 'channel-health', 'channel-list', 'channel-presence', 'channel-read', 'chat', 'ci-nightly', 'ci-plan',
     'claim-bind', 'claim-drift', 'claim-notices', 'comms-agent', 'comms-diagnose', 'comms-health', 'comms-inbox', 'comms-requests', 'comms-status', 'config', 'conflict-risk', 'context-drain', 'coordination',
     'cos', 'cos-decline', 'cos-loop', 'cos-reconcile', 'cos-work', 'dead-heads', 'dep-gate', 'dirty-landed', 'disk',

@@ -174,6 +174,10 @@ const READ_ONLY_HELPERS = new Set([
   'readClaims', 'readClaimsState', 'readSlackTraceClaims', 'readSlackTraceClaimsState',
   'readClaimedTsv', 'readQueuedClaims', 'readQueuedPathClaims', 'readReadyRetryBlocks',
   'readClaimStoreDrift',
+  // readRosterClaims joins the live coordination leases (claim-store) with
+  // the read-only bus-work fallback for the agent roster's claim column —
+  // the inner 'Claims' is the journal's name, never a mutation.
+  'readRosterClaims',
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
