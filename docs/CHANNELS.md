@@ -2117,9 +2117,18 @@ fleet read takes, and the human lines rendered by the one shared
 `unifiedViewLines` core helper `phm comms inbox` also prints, so an agent
 that lives on `phm fleet` answers "what is waiting on anyone" in one read
 without shelling out to `comms`; `fleet inbox` stays the coordination
-read and `phm comms inbox read|post` stay the owner-local MASON-INBOX
-file verbs, and a read that cannot complete answers
-`unavailable: comms-inbox-unreadable`, never an invented empty inbox.
+read, `phm fleet mason-inbox` is the fleet spelling of `phm comms inbox
+read` — the same `readInboxEntries` + `projectInboxRead` projection and
+`parseInboxReadQuery` grammar `phm comms inbox read`,
+`GET /api/verse/runs/inbox`, `fleet_mason_inbox` and
+`ashlr_comms_mason_inbox` serve through the one shared
+`src/core/comms/mason-inbox-mcp.ts` adapter, `--runs-dir` retargeting the
+runs context the same way and `--watch`/`--new-only`/`--frame` keeping
+the same stream-and-frame rules — while `phm comms inbox post` stays the
+owner-local MASON-INBOX file's write verb (the fleet read appends,
+acknowledges and deletes nothing), and a read that cannot complete
+answers `unavailable: comms-inbox-unreadable`, never an invented empty
+inbox.
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
@@ -2142,7 +2151,11 @@ an invented empty page, and the head line carrying the same
 `tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
 the bounded tail or result limit hid rows, `--watch` staying a stream
 that takes no frame,
-and `post` taking none either. `phm fleet inbox-acks` reads the same
+and `post` taking none either. `phm fleet mason-inbox` is the fleet-CLI
+spelling of this `read` — the identical filter grammar, watch stream,
+frame block and honest `missing`/`degraded` states through the shared
+adapter, `--json` printing the `readCommsMasonInbox` document verbatim —
+while `post` stays comms-only. `phm fleet inbox-acks` reads the same
 MASON-INBOX.md store for its channel-ack state, so it takes the same
 `--frame <cli>` under the same
 MASON INBOX markers: a head naming the inbox, ack-ledger and reply-journal
