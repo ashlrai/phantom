@@ -6678,3 +6678,88 @@ same comparison by hand. Each record's
 for every policy, so the per-lane
 hint-fidelity evidence rides the
 journal whatever pick the record names.
+
+A forty-fourth registered policy,
+`usage-coverage`, ranks the same
+eligible candidates by the recorded
+token-capture share over each lane's
+usage-evidenced cohort outcomes in
+this (repo, work_class) — a standing
+measured `tokens_total` over the
+outcomes whose retained window
+recorded any trace of the finish
+row's usage block (`usage_source`,
+`usage_missing` or the total
+itself). This is the per-lane
+usage-evidence completeness the cost
+and token policies structurally
+cannot see: tokens-per-merge,
+cost-per-merge and
+modeled-cost-per-merge each average
+over their own `*_known` subsets,
+so a lane whose finishes
+systematically leave the token total
+unknowable posts the same clean mean
+over a much thinner evidence base
+while a fully measured lane posts it
+over every outcome — the mean alone
+cannot tell measured-cheap from
+mostly-unmeasured, and nothing else
+in the shadow eval distinguishes a
+lane whose economics are measurable
+from one whose usage capture is
+broken. usage-provenance-outcomes.ts
+already folds the same standing
+labels per (kind, label) over the
+retained window for `phm router
+outcomes`, and the usage-gaps report
+block plus usage-gap-backlog turn
+recurring capture holes into queue
+items fleet-wide; nothing ranks lanes
+on capture completeness. An outcome
+whose retained window recorded no
+usage trace — never finished inside
+the window, only pre-field rows, or
+evidence that aged out — contributes
+nothing: unknown stays unknown, never
+a guessed measured or unmeasured job.
+The share is correlational cohort
+evidence, never a causal claim — it
+reflects the lane's finish-dialect
+usage coverage (which measurement
+path its jobs' finish rows reach:
+devin-sessions-db, claude-result-
+json, tokens-line) as much as lane
+choice, and a fleet-wide ledger or
+dispatcher change that drops usage
+labels hits every lane alike. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry a recorded usage
+trace; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_usage_evidence`) when no
+eligible lane reaches the bar, never
+a guessed pick. The highest recorded
+share wins — a lane whose usage the
+fleet actually measures gives the
+cost policies real evidence to rank
+on — live keeps ties, and a
+disagreement means an evidenced lane
+strictly recorded a higher capture
+share than the live lane's. Its
+evidence is the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync` evaluates it
+beside `class-failure-avoidance` on
+every request — no separate journal —
+and `phm route shadow eval --policy
+usage-coverage` runs the same
+comparison by hand. Each record's
+`lane_stats` entries also carry
+`usage_known`/`usage_coverage` for
+every policy, so the per-lane
+usage-capture evidence rides the
+journal whatever pick the record
+names.
