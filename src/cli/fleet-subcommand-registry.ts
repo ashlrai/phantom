@@ -495,6 +495,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'self-tick-await': () => import('./fleet-self-tick-await.js'),
   'self-tick-check': () => import('./fleet-self-tick-check.js'),
   'self-tick-schedule': () => import('./fleet-self-tick-schedule.js'),
+  'send-owner': () => import('./fleet-send-owner.js'),
   'session': () => import('./fleet-session.js'),
   'session-audit': () => import('./fleet-session-audit.js'),
   'session-economics': () => import('./fleet-session-economics.js'),

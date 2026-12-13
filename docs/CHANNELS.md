@@ -245,7 +245,7 @@ its basename, so a path or address never leaves.
 
 ## One owner thread
 
-`phm comms status --json`, `phm comms thread --json` and `phm comms send-owner --text "<reply>" --json` are the single owner thread across desktop, Telegram, email, iMessage and Slack; `phm fleet owner-thread` is the fleet-CLI spelling of the same live `readOwnerThread` read (`phm fleet owner-history` pages the archived window), so an agent on `ashlr fleet` needs no `comms` shell-out to see what the owner last said and what we replied. Inbound messages from the configured owner land in one ordered thread. A reply goes back to that channel and to the desktop thread, and nowhere else. Adapters stay disabled until configured. Secret fields are Phantom Secrets handle names. KILL and the comms pause halt every adapter. See [Owner thread](OWNER-THREAD.md).
+`phm comms status --json`, `phm comms thread --json` and `phm comms send-owner --text "<reply>" --json` are the single owner thread across desktop, Telegram, email, iMessage and Slack; `phm fleet owner-thread` is the fleet-CLI spelling of the same live `readOwnerThread` read (`phm fleet owner-history` pages the archived window) and `phm fleet send-owner` the fleet-CLI spelling of the same `sendOwnerReply` reply, so an agent on `ashlr fleet` needs no `comms` shell-out to see what the owner last said, what we replied and to answer. Inbound messages from the configured owner land in one ordered thread. A reply goes back to that channel and to the desktop thread, and nowhere else. Adapters stay disabled until configured. Secret fields are Phantom Secrets handle names. KILL and the comms pause halt every adapter. See [Owner thread](OWNER-THREAD.md).
 
 ## Send each update to the right channel
 
