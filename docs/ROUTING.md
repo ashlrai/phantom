@@ -7605,3 +7605,142 @@ every policy, so the per-lane
 hint-execution evidence rides
 the journal whatever pick
 the record names.
+
+A fifty-third registered
+policy, `merge-retry-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-retry share over each
+lane's queue-observed
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing
+`merge_queue` record
+carries merge-retry
+evidence: at least one
+recorded `retry_requested`
+row (`retries > 0`, the
+fleet merge-retry pass's
+re-arm request for a
+dropped auto-merge) or a
+recorded `retry_failed`
+row (`retry_failures > 0`,
+a submitted re-arm that
+failed) — over
+`merge_queue_known`, the
+same coverage
+`merge-queue-friction`
+divides by. This is the
+retry slice
+merge-queue-friction
+structurally cannot
+isolate: that policy
+counts every recorded
+friction kind alike — a
+retry request reads the
+same there as a review
+block, a conflict, a
+failed check or a recut
+request — while
+`merge-conflict-rate`
+counts every recorded
+collision alike,
+`merge-check-failure-rate`
+every failed check and
+`merge-recut-rate` every
+recut request. This
+measures only the
+friction where the
+queue's retry machinery
+engaged — the slice most
+attributable to whether
+the lane's PRs keep their
+auto-merge armed through
+queue review. Either
+receipt marks the outcome:
+the two record different
+producer rows (a re-arm
+request versus a failed
+submission), so a PR can
+carry one without the
+other and the union is
+the honest retry evidence.
+The tally runs over every
+queue-observed member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims
+alike — because the
+receipts are recorded on
+the PR regardless of the
+job's merge resolution; a
+retried-then-merged PR
+still burned the stall the
+merge verdict cannot see.
+An outcome with no joined
+queue record contributes
+nothing: unknown queue
+behavior is never scored
+as clean or retried. The
+share is correlational
+cohort evidence, never a
+causal claim — retries
+reflect queue timing and
+transient merge-state
+races as much as lane
+choice, and a repo-wide
+queue stall hits every
+lane alike. A lane is
+evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry
+recorded merge-queue
+evidence — the same bar
+merge-queue-friction
+applies, since the rate
+shares its denominator;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_merge_retry_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep
+drawing retry requests is
+the worse bet even when
+its total friction or
+collision share looks
+ordinary — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+retry share than the live
+lane's. Its evidence is
+the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`hint-execution-rate` on
+every request — no
+separate journal — and
+`phm route shadow eval
+--policy merge-retry-rate`
+runs the same comparison
+by hand. Each record's
+`lane_stats` entries also
+carry `merge_retry_rate` —
+divided by the same
+`merge_queue_known`
+coverage
+`merge_queue_friction_rate`
+reports, so the figures
+read on one denominator —
+for every policy, so the
+per-lane merge-retry
+evidence rides the
+journal whatever pick the
+record names.
