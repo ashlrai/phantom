@@ -114,6 +114,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'comms-inbox': () => import('./fleet-comms-inbox.js'),
   'comms-readiness': () => import('./fleet-comms-readiness.js'),
   'comms-requests': () => import('./fleet-comms-requests.js'),
+  'comms-status': () => import('./fleet-comms-status.js'),
   'config': () => import('./fleet-config.js'),
   'conflict-risk': () => import('./fleet-conflict-risk.js'),
   'connect': () => import('./fleet-connect.js'),
