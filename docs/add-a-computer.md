@@ -408,8 +408,15 @@ the scoped jobs this advertisement cannot take, in the `{ jobs, caps, auth,
 declined, capsNeeded, capsLanePlan? }` shape an empty `pull` reports — so a
 join into a scope already holding work the caps do not cover names the fence
 kinds and the caps a `--caps` re-join could advertise, with the leave-then-rejoin
-command that adds them, instead of reading like an empty queue. Run the
-whole loop here — enqueue, plan, pull:
+command that adds them, instead of reading like an empty queue. When nothing
+routes to the new node — an empty scope, or work its caps fence out — the
+reply carries `tryJob` instead: `owner` plus the same enqueue → plan → pull
+loop with this join's scope and session already filled in, so proving the
+node takes work needs no doc fetch. `routedJobs` and `tryJob` never appear
+together — real work already names its pull. The enqueue keeps a `<jobId>`
+placeholder because job ids are single-use and yours to choose; `owner`
+names the first joined scope, and any joined scope works for the bare job.
+Run the whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json
