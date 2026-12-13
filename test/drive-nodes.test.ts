@@ -3890,6 +3890,30 @@ describe('fleet flag value validation', () => {
       expect(err.fix!.match(/Run: phm node --help/g), `${verb} ${args.join(' ')}`).toHaveLength(1);
     }
   });
+  it('names --secrets when --requires is given a secret NAME', () => {
+    const f = fixture();
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME; a SCREAMING_SNAKE entry or the fleet market's secrets:NAME
+    // spelling is not a capability any node advertises, so the refusal names
+    // the sibling --secrets flag instead of only the cap format. The fix keeps
+    // the single trailing help pointer the composed list fix guarantees.
+    for (const requires of ['AWS_KEY', 'secrets:DEPLOY_KEY', 'build,DB_PASS']) {
+      const err = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', requires], f);
+      expect(err, requires).toMatchObject({ code: 'bad-requires', exit: 2 });
+      expect(err.fix, requires).toContain('go in --secrets, not --requires');
+      expect(err.fix, requires).toMatch(/Run: phm node --help$/);
+    }
+    // A short all-caps entry is a capability typo (GH for gh), not a secret
+    // name — it keeps the plain cap fix, and join's --caps has no --secrets
+    // sibling so it never names one either.
+    for (const [verb, args] of [
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'GH']],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', 'AWS_KEY']],
+    ] as const) {
+      const err = run(verb, [...args], f);
+      expect(err.fix, `${verb} ${args.join(' ')}`).not.toContain('--secrets');
+    }
+  });
   it('names the embedded-task failure instead of the store fix', () => {
     const f = fixture();
     const sha = (text: string) => createHash('sha256').update(text).digest('hex');
