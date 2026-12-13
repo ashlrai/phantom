@@ -134,6 +134,25 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
   return 2;
 }
 
+/** The self-serve pointer appended to org's not-configured guidance. org.toml
+ *  is the team-org file: a machine with none has no org leader to copy it
+ *  from, but it can still contribute code, offer compute and find work
+ *  through the surfaces the contributor plan names — the same pointer set
+ *  `phm node contributor`'s answers carry, so a first run that lands on
+ *  `phm org join`/`show`/`plan` learns the works-today paths instead of
+ *  dead-ending on "get a copy from your org leader". The command spellings
+ *  come from contributor.ts's canonical constants; the import is lazy
+ *  because that module pulls the node router's graph, which org's TOML
+ *  verbs have no other use for (the same deferral fleet-supply.ts makes),
+ *  and a load failure degrades to no suffix rather than masking the org
+ *  guidance itself. */
+async function notConfiguredSuffix(): Promise<string> {
+  try {
+    const c = await import('../core/drive/nodes/contributor.js');
+    return ` Not part of a team org? This machine can still contribute without one: \`${c.CONTRIBUTOR_WORK_COMMAND}\` lists the open starter work, \`${c.CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor readiness and \`${c.CONTRIBUTOR_NODE_JOIN_COMMAND}\` offers its compute in a local scope it creates — credentials never pooled (${c.CONTRIBUTOR_GUIDE}).`;
+  } catch { return ''; }
+}
+
 /** Operational and validation failures: exit 1. OrgError is the org model
  * refusing the request (bad member, machine, lane, share, file or queue);
  * anything else is an operational failure. Messages are fixed operator-facing
@@ -144,9 +163,10 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
  * 'rejected', which a --json consumer reads as "the org refused this". `file`
  * names the org.toml path probed (the --file override when given), the field
  * plan's not-configured answer already exposes. */
-function orgFailure(json: boolean, command: string, err: unknown, file?: string): number {
-  const message = err instanceof Error ? err.message : String(err);
+async function orgFailure(json: boolean, command: string, err: unknown, file?: string): Promise<number> {
+  let message = err instanceof Error ? err.message : String(err);
   const notConfigured = err instanceof OrgNotConfiguredError;
+  if (notConfigured) message += await notConfiguredSuffix();
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
       ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}),
@@ -272,7 +292,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
   // the caller asked for JSON even when parsing fails first.
   const json = args.includes('--json');
   if (!args.some((arg, i) => !arg.startsWith('-') && args[i - 1] !== '--minutes' && args[i - 1] !== '--file')) {
-    try { return await liveOrg(args); } catch (err) { return orgFailure(json, 'org', err); }
+    try { return await liveOrg(args); } catch (err) { return await orgFailure(json, 'org', err); }
   }
   if (json) args.splice(args.indexOf('--json'), 1);
   const print = (v: unknown, text: string) => { console.log(json ? JSON.stringify(v, null, 2) : text); return 0; };
@@ -559,18 +579,21 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     if (command === 'plan' && err instanceof OrgNotConfiguredError) {
       // A first run on a machine with no org.toml must not dead-end: name the
       // probed file and print the same guidance join/show give — where a copy
-      // comes from and how to start a new org — instead of a bare skip notice.
-      // --json carries it too: a parsing consumer never sees the text line, so
-      // `message` holds the same remediation `error.message` gives join/show.
+      // comes from, how to start a new org, and the self-serve contributor
+      // paths a machine with no org leader can still take — instead of a bare
+      // skip notice. --json carries it too: a parsing consumer never sees the
+      // text line, so `message` holds the same remediation `error.message`
+      // gives join/show.
+      const message = `${err.message}${await notConfiguredSuffix()}`;
       return print({ schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: file ?? orgFile(), message: err.message },
-      `Team org not configured; planning skipped. ${err.message}`);
+        file: file ?? orgFile(), message },
+      `Team org not configured; planning skipped. ${message}`);
     }
     // join/show reach here on the same missing org.toml plan special-cases
     // above: orgFailure codes it 'not-configured' (not 'rejected') and names
     // the probed file, so a first run's --json answer says setup is missing
     // rather than that the org refused the request.
-    return orgFailure(json, command, err, file);
+    return await orgFailure(json, command, err, file);
   }
 }

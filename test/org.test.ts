@@ -528,6 +528,10 @@ describe('cmdOrg', () => {
       import('../src/core/fabric/resource-view-store.js'),
       import('../src/core/usage/resource-live/fleet-plan.js'),
       import('../src/core/metrics/loop-collect.js'),
+      // The not-configured guidance lazy-imports the contributor constants —
+      // pre-warm that graph too so the first not-configured call does not pay
+      // the node router's cold transform inside a test timeout.
+      import('../src/core/drive/nodes/contributor.js'),
     ]);
   }, 30_000);
   it('skips team planning without an org file and leaves the plan fields unknown', async () => {
@@ -540,13 +544,18 @@ describe('cmdOrg', () => {
       // `message` carries the same remediation text mode prints — a --json
       // consumer must not dead-end on nulls with no way to get an org.toml.
       const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // A machine with no org.toml may be an outside contributor with no org
+      // leader to copy one from, so the guidance also names the self-serve
+      // paths — the same CONTRIBUTOR_* command spellings every contributor
+      // surface carries, pinned here so a drifted pointer fails loudly.
+      const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
         schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: orgToml, message: guidance,
+        file: orgToml, message: guidance + selfServe,
       });
       expect(await cmdOrg(['plan'])).toBe(0);
-      expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`);
+      expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. ${guidance}${selfServe}`);
       // --file names the probed path, not the default: the skip reports the
       // override the caller actually passed.
       const override = join(home, 'elsewhere', 'org.toml');
@@ -566,6 +575,10 @@ describe('cmdOrg', () => {
     try {
       const orgToml = join(home, 'org.toml');
       const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // The same self-serve suffix plan's not-configured answer carries —
+      // join/show append it to error.message so every not-configured surface
+      // names the works-today contributor paths.
+      const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
       // A first run's entry points fail the same way plan skips: nothing was
       // refused — there is no org.toml to validate the request against — so
       // the code names the missing setup and `file` the probed path, the
@@ -578,7 +591,7 @@ describe('cmdOrg', () => {
         // mutates, so the same not-configured envelope omits the marker.
         expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
           command: args[0], ...(args[0] === 'show' ? { readOnly: true } : {}),
-          error: { code: 'not-configured', message: guidance, file: orgToml } });
+          error: { code: 'not-configured', message: guidance + selfServe, file: orgToml } });
       }
       // --file names the override actually probed, the same path plan reports.
       const override = join(home, 'elsewhere', 'org.toml');
@@ -588,7 +601,7 @@ describe('cmdOrg', () => {
       // Text mode keeps the same remediation on stderr; only the JSON code
       // distinguishes missing setup from a refusal.
       expect(await cmdOrg(['show'])).toBe(1);
-      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}`);
+      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}${selfServe}`);
       // A present-but-invalid file is still a refusal, not a missing setup.
       const invalid = join(home, 'bad.toml'); writeFileSync(invalid, 'version = [');
       expect(await cmdOrg(['show', '--file', invalid, '--json'])).toBe(1);
