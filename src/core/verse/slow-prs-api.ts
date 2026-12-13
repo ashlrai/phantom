@@ -33,8 +33,10 @@ async function readJobsLedgerTail(path: string): Promise<string> {
     const info = await file.stat();
     if (!info.isFile()) throw new Error('not a file');
     if (info.size <= 0) return '';
-    const start = Math.max(0, info.size - JOBS_LEDGER_TAIL_BYTES);
-    const bytes = Buffer.alloc(Math.min(info.size, JOBS_LEDGER_TAIL_BYTES));
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - JOBS_LEDGER_TAIL_BYTES - 1);
+    const bytes = Buffer.alloc(info.size - start);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);
