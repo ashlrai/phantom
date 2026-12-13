@@ -312,6 +312,18 @@ A producer-withdrawn job stores `completed` with `producerWithdrawn` set, so
 the tally names it `withdrawn` beside `completed` rather than inflating
 "completed" with work that never ran — the same projection `status`,
 `result` and `withdraw` already give it.
+`--json` carries the same scope correction structured, on the empty and the
+populated route set alike: routes alone cannot tell a mistyped `--owner`
+from an empty queue — every requested scope absent reads `{routes:[]}`
+identically — so an explicit `--owner` the store does not fully know
+attaches `knownScopes`, every owner scope the store does know, when every
+requested scope is absent, or `unknownScopes` `{missing, known}` naming the
+requested scopes a mixed list could not serve beside every scope it does —
+the same fields `join`, `status`, `list`, `result` and `withdraw` attach for
+the identical verdict. A bare `plan`, which scopes every owner itself, or a
+fully-known `--owner` attaches neither, and text mode prints the same
+does-not-know line after the routes — or after the empty note when that
+note counted jobs rather than naming the store's scopes itself.
 A routed job that declares secret names carries a parenthetical naming them
 and the manual pull it needs: every shipped automated runner — the pool
 worker, the reference runner and the light recipe — refuses a job that
