@@ -5488,11 +5488,13 @@ issued on acquire, `leaseUntil` is epoch milliseconds.
   Other pairs never overlap. Path scopes compare under `canonClaimPath`:
   `.` segments and empty segments (`//`) name the same files on disk, so
   `path:<repo>:a/./b` and `path:<repo>:a//b` overlap exactly like
-  `path:<repo>:a/b` — and the trailing `/` a directory spelling carries
-  canonicalizes away the same way, so a glob that matches `<dir>/` (like
-  `src/*` or `src/**`) also covers the canonical directory `src` itself
-  while one that cannot (like `src/*.ts`) stays disjoint — the check can
-  err toward a conflict, never toward a miss. A glob canonicalizing to
+  `path:<repo>:a/b`. The same merge applies to every spelling of a
+  canonical subject — leading `./`/`/` runs, interior `//` and `.`
+  segments, and a trailing `/` — so a glob covers the subject when it
+  matches any of those spellings: `a/**/b` covers `a/b` through its
+  `a//b` spelling, and `src/*`/`src/**` cover the directory `src` itself
+  through `src/` while `src/*.ts` stays disjoint — the check can err
+  toward a conflict, never toward a miss. A glob canonicalizing to
   nothing names only the root entry `.`, so `path:<repo>:.` still overlaps
   the globs covering it (`?`, `.*`, `*`) and stays disjoint from concrete
   paths.
