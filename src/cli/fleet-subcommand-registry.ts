@@ -353,6 +353,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'outside-outcomes': () => import('./fleet-outside-outcomes.js'),
   'owner-history': () => import('./fleet-owner-history.js'),
   'owner-live': () => import('./fleet-owner-live.js'),
+  'owner-pair': () => import('./fleet-owner-pair.js'),
   'owner-pull': () => import('./fleet-owner-pull.js'),
   'owner-thread': () => import('./fleet-owner-thread.js'),
   'pace': () => import('./fleet-pace.js'),
