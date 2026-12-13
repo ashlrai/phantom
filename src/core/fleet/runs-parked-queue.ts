@@ -229,8 +229,10 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > max)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - max) : 0;
-    const buffer = Buffer.alloc(Math.min(info.size, max));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - max - 1) : 0;
+    const buffer = Buffer.alloc(info.size - start);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, start + length);
