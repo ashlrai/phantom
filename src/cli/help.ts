@@ -1080,9 +1080,10 @@ export function agentDocsText(): string {
   lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
-  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
-  lines.push('read-only, required agent ref, the full peers read filter set,');
-  lines.push('matched stays null when unproven, peer labels never identities.');
+  lines.push('(`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
+  lines.push('peer-mail page over MCP and the fleet CLI; read-only, required');
+  lines.push('agent ref, the full peers read filter set, matched stays null');
+  lines.push('when unproven, peer labels never identities.');
   lines.push('Agent bus peer ledger: ashlr_agent_bus_peer_ledger — the peer');
   lines.push('bus send-budget ledger (`phm fleet peer-ledger`/`fleet_peer_ledger`)');
   lines.push('over MCP; read-only, no arguments, the ledger the peer-inbox');

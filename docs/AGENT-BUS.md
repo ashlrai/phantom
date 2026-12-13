@@ -7020,6 +7020,29 @@ item names the
 enrolled callsigns whose session admits it and deep-links
 `phm agentnet peers read --id`; `phm agents bus status`'s `peerInbox` probe
 counts the same set without listing it.
+`phm fleet peer-inbox [<agent>]` is the fleet CLI spelling of the same
+paged read — the identical `readAgentBusPeerInbox` projection
+`ashlr_agent_bus_peer_inbox` serves, where `phm agentnet peers read`
+needs the `PHM_AGENTNET_*` session triple an agent confined to
+`ashlr fleet` may not hold: `<agent>` resolves through the identity
+registry under the same handle/`agent:`/`agt_`/alias refs every bus read
+accepts (omitted it falls back to `PHM_AGENT_ID`), every `peers read`
+filter flag validates through the same `parseAgentBusPeerInboxArgs`/
+`parsePeerInboxFilters` grammar the MCP tool runs, `--after`/`nextCursor`
+resume honestly, `--matched` reports the true filtered total as
+`matched`/`omitted` — null when unproven, never an invented 0 — and the
+ok page carries each store's `coordination`/`workResults`/`bus` coverage
+plus `skipped`. `--root <absolute>` retargets the registry and the
+peer-plane stores (coordination ledger, dispatch journal, bus store)
+exactly as every fleet bus read's `--root` does while the bindings file
+stays host-enrolled under the process home; `--frame <cli>` prints the
+admitted envelopes as one bounded untrusted block under the shared
+AGENTNET PEER MAIL markers, carried as `framed` under `--json`. Malformed
+flags and a missing agent are usage errors (exit 2); `invalid`/`unavailable`
+read verdicts keep the fleet reads' exit mapping. The read stays
+read-only — it never sends, claims, acks, admits or writes, and admitted
+mail grants no execution, dispatch, claim, merge, push, spend or reply
+authority.
 Comms-disabled or revoked peers receive no sends. Results stay on the local bus;
 Slack delivery is not part of this consumer.
 

@@ -199,7 +199,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'mesh',
     'job', 'merge-identity', 'merge-latency', 'merge-queue-age', 'merge-recover', 'merge-retry', 'message-graph', 'messages', 'metrics',
     'mission', 'needs', 'needs-answer', 'needs-resolve', 'notify-route', 'notify-rules', 'orchestrate', 'order-state', 'orders', 'org', 'org-board', 'org-sync',
-    'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pair', 'owner-pull', 'owner-thread', 'pace', 'peer-ledger', 'pool-reach', 'pools', 'processes', 'profile', 'proof',
+    'output-eval', 'outside-outcomes', 'owner-history', 'owner-live', 'owner-pair', 'owner-pull', 'owner-thread', 'pace', 'peer-inbox', 'peer-ledger', 'pool-reach', 'pools', 'processes', 'profile', 'proof',
     'publication-evidence', 'pulse', 'queue-age', 'queue-counts', 'queue-latency', 'queue-lint', 'queue-parked', 'queue-repeats',
     'queue-shape', 'ready-bad', 'ready-supply', 'rebase-status', 'recheck', 'recheck-record', 'recut-check', 'red-merges', 'release-chain',
     'reply-state', 'republish', 'resources', 'restock', 'returns-check', 'review-pick', 'roster', 'router-weights',
