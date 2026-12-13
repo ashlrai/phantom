@@ -55,6 +55,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'bus-claims': () => import('./fleet-bus-claims.js'),
   'bus-dead-letters': () => import('./fleet-bus-dead-letters.js'),
   'bus-follow': () => import('./fleet-bus-follow.js'),
+  'bus-group': () => import('./fleet-bus-group.js'),
   'bus-hops': () => import('./fleet-bus-hops.js'),
   'bus-next': () => import('./fleet-bus-next.js'),
   'bus-peers': () => import('./fleet-bus-peers.js'),
