@@ -110,7 +110,7 @@ export interface RouteMoveTally {
 }
 
 /** Incremental fold of the route verdicts inside [now-hours, now]. */
-export function routeMoveTally(hours: number, now: number): RouteMoveTally {
+function routeMoveTally(hours: number, now: number): RouteMoveTally {
   const since = now - hours * 3_600_000;
   const events: RouteMove[] = [];
   const pairs = new Map<string, RouteMovesReport['pairs'][number]>();

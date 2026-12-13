@@ -396,7 +396,7 @@ export interface CodexSessionParseState {
 }
 
 /** Extract the allowlisted fields of one rollout line into `state`. */
-export function parseCodexSessionLine(line: string, state: CodexSessionParseState): void {
+function parseCodexSessionLine(line: string, state: CodexSessionParseState): void {
   let obj: unknown;
   try {
     obj = JSON.parse(line);
@@ -874,7 +874,7 @@ export function buildCodexResourceReport(
 }
 
 /** Samples harvested from one collection pass, for persistence. */
-export function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUsageSample[] {
+function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUsageSample[] {
   const samples: CodexUsageSample[] = [];
   for (const usage of usages) {
     const accountId = typeof usage.accountId === 'string' && ID.test(usage.accountId)
@@ -904,7 +904,7 @@ export function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUs
  * The shared fleet document path: PHANTOM_FLEET_PATH first, then the older
  * PHANTOM_FLEET_FILE, then `$ASHLR_HOME/fleet/fleet.json`.
  */
-export function codexFleetUsagePath(env: NodeJS.ProcessEnv = process.env): string {
+function codexFleetUsagePath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env['PHANTOM_FLEET_PATH'] ?? env['PHANTOM_FLEET_FILE'];
   if (typeof explicit === 'string' && explicit.trim() !== '' && isAbsolute(explicit.trim())) {
     return resolve(explicit.trim());
