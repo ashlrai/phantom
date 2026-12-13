@@ -7085,3 +7085,94 @@ policy, so the per-lane
 failure-attribution evidence rides
 the journal whatever pick the
 record names.
+
+A forty-eighth registered policy,
+`merge-conflict-rate`, ranks the
+same eligible candidates by the
+recorded merge-conflict share
+over each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries conflict evidence: a
+`'conflict'` member of
+`blocked_reasons` or `conflicts > 0`
+— over `merge_queue_known`, the
+same coverage `merge-queue-friction`
+divides by. This is the collision
+slice merge-queue-friction
+structurally cannot isolate: that
+policy counts every recorded
+friction kind alike — a 'conflict'
+blocked reason or conflict event
+row reads the same there as a
+review block, a required-check
+failure, a merge retry or a recut
+request — while this measures only
+the friction where the standing
+PR's diff collided with the
+default branch, the slice most
+attributable to what the lane's
+work touched (diff scope, base
+freshness, rebase behavior) rather
+than to queue process. The tally
+runs over every queue-observed
+member outcome like the sibling
+evidence fields — held merges,
+resolved failures and in-flight
+claims alike — because the
+receipts are recorded on the PR
+regardless of the job's merge
+resolution; a conflicted-then-
+merged PR still burned the
+collision the merge verdict cannot
+see. An outcome with no joined
+queue record contributes nothing:
+unknown queue behavior is never
+scored as clean or conflicted.
+The share is correlational cohort
+evidence, never a causal claim —
+conflicts reflect master movement
+and diff scope as much as lane
+choice, and a repo-wide conflict
+wave hits every lane alike. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded
+merge-queue evidence — the same
+bar merge-queue-friction applies,
+since the two rates share the
+denominator; lanes below that bar
+stay unranked, and the policy
+reports `insufficient_support`
+(`no_merge_conflict_evidence`)
+when no eligible lane reaches the
+bar, never a guessed pick. The
+lowest recorded share wins — a
+lane whose PRs keep colliding with
+master is the worse bet even when
+its total friction rate looks
+ordinary — live keeps ties, and a
+disagreement means an evidenced
+lane strictly recorded a lower
+conflict share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`merge-queue-friction` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy merge-conflict-rate`
+runs the same comparison by hand.
+Each record's `lane_stats` entries
+also carry `merge_conflict_rate`
+— divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the two figures read
+on one denominator — for every
+policy, so the per-lane
+merge-collision evidence rides
+the journal whatever pick the
+record names.
