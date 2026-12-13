@@ -1621,7 +1621,9 @@
  *     evidence nobody read (harnessOutcomeBacklogItems below). Items
  *     emit per version the registry still records as 'adopted' or
  *     'canary' at the canary's own run floor, its baseline-minus-one-SE
- *     merge bar and the adoption gate's +20% cost bound; versions the
+ *     merge bar and the adoption gate's +20% bound on median dispatch
+ *     cost and, at the fleet's three-merge evidence floor, median
+ *     dispatch→merge wall time; versions the
  *     state file no longer records as live, an absent or degraded
  *     projection and another repository all stay quiet, and items emit
  *     only for the fleet's own repository;
