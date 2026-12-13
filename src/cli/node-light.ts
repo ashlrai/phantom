@@ -6,7 +6,10 @@ import { callPool, readPoolConfig, type PoolConfig } from '../core/drive/nodes/p
 import { privateDirectory } from '../core/universe/artifacts.js';
 import { writePrivateFileAtomically } from '../core/util/private-file-write.js';
 
-const USAGE = 'Usage: phm node light <restock|status|run> [--apply] [--json]';
+// --apply is restock-only (status reads, run executes a stdin recipe), so the
+// usage names each verb's own flags the way `phm checkpoint` does — a grouped
+// `[--apply]` after `<restock|status|run>` would read as accepted by all three.
+const USAGE = 'Usage: phm node light restock [--apply] [--json] | status [--json] | run [--json]';
 
 /** The invocations that only read mark their JSON replies `readOnly: true`,
  * the same marker the sibling node read reports (the fleet status/list/plan
