@@ -73,6 +73,14 @@ verdicts map to the fleet exit split (0 `ok`, 2 usage/`invalid`, 1
 `unknown-channel`/`unavailable`/`retryable`) — so the CLI, the fleet
 verb and both MCP tools can never disagree.
 
+The fleet CLI serves the same read as `ashlr fleet agent-chat list|read`:
+`list --channel <name>` is the thread index and `read <run:id|outcome:id>
+--channel <name>` the thread page, under the identical flag grammar plus
+`--root <absolute>` to retarget the bus store root like every fleet bus
+read, `--frame <cli>` for the bounded untrusted block and `--json` for the
+sanitized page — the same projection, verdicts and honest counts, never a
+second implementation.
+
 `--frame <cli>` prints the same read as one bounded block marked untrusted
 under BEGIN/END UNTRUSTED AGENT BUS CHAT markers — the same frame every other
 bus read produces, under its own markers so a chat block can never pass for
