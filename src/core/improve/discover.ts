@@ -4197,6 +4197,29 @@
  *     jobs.jsonl yields no dead-dep claims rather than guesses, and
  *     items emit only for the fleet's own repository since the
  *     journals describe this install's dispatch machinery;
+ *   - the merge-rate recovery's own starvation evidence: the
+ *     PARKED-MERGERATE class's persistent state file
+ *     queue/mergerate-observed.json (restock.py's ready.lock rewrite —
+ *     per-job first-observed-parked epochs, per-job capacity
+ *     reservations, the legacy reserved tally and the last fresh
+ *     open-PR count) paired with the runs-root dispatch-events.log's
+ *     'UNPARK <job> reason=MERGERATE observed_wait_seconds=<n>'
+ *     release rows (mergerateParkBacklogItems below). Until now the
+ *     state file had no reader at all and the unpark rows were folded
+ *     only as a context tally by the dep-gate feed — `phm fleet
+ *     parked --json` and the ops queue view are point-in-time
+ *     projections with no wait history — so jobs waiting days for
+ *     merge capacity while the open-PR count sits at the recovery
+ *     ceiling never became work. A stall cell emits on recurring
+ *     multi-hour release waits across distinct UTC days, a parked
+ *     cell on day-scale waits still standing in the first map, and a
+ *     corrupt cell when the file fails to read or parse (the writer's
+ *     failure path resets observed={} every pass — waits and
+ *     reservations lost); waits are stated as first-observed lower
+ *     bounds, the count field's age is stated as unknown, a missing
+ *     file is absence rather than corruption, and items emit only
+ *     for the fleet's own repository since both files describe this
+ *     install's dispatch machinery;
  *   - the dispatcher's ready-queue skip verdicts: the SKIP_RETIRED_CHECK
  *     / SKIP_RETIRED / SKIP_DONE / SKIP_BATCHED rows ev() appends to the
  *     runs-root dispatch-events.log as it rebuilds ready.tsv each adapt
@@ -4877,6 +4900,7 @@ import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
+import { mergerateParkBacklogItems } from './mergerate-park-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
@@ -11456,6 +11480,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's dispatch
   // machinery.
   await feed('parkedDepBacklogItems', () => parkedDepBacklogItems({ repo }));
+
+  // Merge-rate recovery starvation: the PARKED-MERGERATE class's own
+  // evidence pair — queue/mergerate-observed.json, the atomic state
+  // file restock.py rewrites inside ready.lock on every mutating run
+  // that reaches its recovery block (per-job first-observed-parked
+  // epochs, per-job capacity reservations, the legacy reserved tally
+  // and the last fresh open-PR count), and the runs-root
+  // dispatch-events.log's 'UNPARK <job> reason=MERGERATE
+  // observed_wait_seconds=<n>' release rows the sibling dep-gate feed
+  // counts only as context. Until now the state file had no reader at
+  // all and the unpark rows no dedicated fold — `phm fleet parked
+  // --json` and the ops queue view are point-in-time projections with
+  // no wait history — so jobs waiting days for merge capacity while
+  // the open-PR count sits at the 150 recovery ceiling never became
+  // work. A stall cell emits on recurring multi-hour release waits
+  // across distinct UTC days, a parked cell on day-scale waits still
+  // standing in the state file's first map, and a corrupt cell when
+  // the file fails to read or parse (the writer's json.loads failure
+  // path resets observed={} every pass — waits AND capacity
+  // reservations lost); waits are stated as first-observed lower
+  // bounds, the count field's age is stated as unknown, a missing
+  // file is absence rather than corruption, and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's dispatch machinery.
+  await feed('mergerateParkBacklogItems', () => mergerateParkBacklogItems({ repo }));
 
   // Dispatchd ready-queue skip verdicts: the runs-root
   // dispatch-events.log's SKIP_RETIRED_CHECK / SKIP_RETIRED /
