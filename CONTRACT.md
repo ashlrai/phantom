@@ -1540,6 +1540,9 @@ outcomes closure may import directly; outcomes.ts re-exports it),
 `foldLaunchCosts(text)`,
 `readLedgerFile(path, limit?)`,
 `readLedgerTail(path, maxBytes?)`,
+`readLedgerTailSync(path, maxBytes?)` — the synchronous twin for callers
+that cannot await, with the same window and refusals collapsed to a
+null text,
 `readTerminationOutcomeRows(runsDir, jobsText, nowMs)` — the synthesized
 `job_terminated` rows the runs directory's termination journals carry
 (runs-root dispatch-events.log REAP kills plus the queue reaper audit

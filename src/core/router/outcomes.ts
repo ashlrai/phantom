@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -1692,6 +1692,62 @@ export async function readLedgerTail(path: string, maxBytes = ROUTER_OUTCOME_LED
     return { state: 'unreadable' };
   } finally {
     await handle.close();
+  }
+}
+
+/**
+ * Synchronous twin of readLedgerTail for callers that cannot await (the
+ * seat router's routeSeat path, the checkout-free observe pass): the same
+ * newest-`maxBytes` window with the byte before it proving whether the
+ * first kept line is whole, the same symlink and file-type refusals, and
+ * the same short-read failure. Every refusal collapses to null — sync
+ * consumers fold evidence, so a missing or untrusted file contributes
+ * nothing rather than a guess.
+ */
+export function readLedgerTailSync(path: string, maxBytes = ROUTER_OUTCOME_LEDGER_LIMIT): string | null {
+  const noFollow = constants.O_NOFOLLOW || 0;
+  const flags = constants.O_RDONLY | noFollow | constants.O_NONBLOCK;
+  let fd: number;
+  try {
+    if (noFollow) {
+      fd = openSync(path, flags);
+    } else {
+      // Windows does not expose O_NOFOLLOW. Verify the name and descriptor before reading.
+      const before = lstatSync(path, { bigint: true });
+      if (before.isSymbolicLink() || !before.isFile()) return null;
+      fd = openSync(path, flags);
+      const opened = fstatSync(fd, { bigint: true });
+      const named = lstatSync(path, { bigint: true });
+      const verified = opened.isFile() && named.isFile() &&
+        opened.dev === before.dev && opened.ino === before.ino &&
+        named.dev === opened.dev && named.ino === opened.ino;
+      if (!verified) {
+        try { closeSync(fd); } catch { /* already closed */ }
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const truncated = stat.size > maxBytes;
+    const start = truncated ? stat.size - maxBytes - 1 : 0;
+    const length = stat.size - start;
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const n = readSync(fd, bytes, offset, length - offset, start + offset);
+      if (n === 0) return null;
+      offset += n;
+    }
+    const newline = truncated ? bytes.indexOf(0x0a) : -1;
+    return truncated && newline < 0 ? '' : bytes.subarray(newline + 1).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    try { closeSync(fd); } catch { /* already closed */ }
   }
 }
 

@@ -33,7 +33,6 @@
  *    it on the next call after expiry instead of re-reading the ledgers
  *    per request.
  */
-import { closeSync, constants, fstatSync, openSync, readSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfigReadOnly } from '../config.js';
@@ -42,8 +41,8 @@ import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, STUCK_JOBS_LEDGER, terminatio
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
 import { standingRevertedPrKeys } from '../improve/reverted.js';
 import {
-  ROUTER_OUTCOME_LEDGER_LIMIT,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
+  readLedgerTailSync,
 } from '../router/outcomes.js';
 import {
   censorFromConfig,
@@ -106,46 +105,6 @@ function runsDirOf(opts: LearnedSeatEvidenceOptions): string {
   return opts.runsDir
     ?? process.env['ASHLR_RUNS_DIR']
     ?? join(homedir(), '.ashlr-runs');
-}
-
-/**
- * Sync mirror of router/outcomes.ts readLedgerTail: last `maxBytes` of a
- * regular file, first partial line dropped when truncated, O_NOFOLLOW so a
- * symlinked ledger is refused rather than followed. Returns the text only
- * on a clean read; every failure maps to null so the caller contributes
- * nothing.
- */
-function readLedgerTailSync(path: string, maxBytes = ROUTER_OUTCOME_LEDGER_LIMIT): string | null {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return null;
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return null;
-    const truncated = stat.size > maxBytes;
-    const start = truncated ? stat.size - maxBytes : 0;
-    const length = stat.size - start;
-    const buf = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const n = readSync(fd, buf, offset, length - offset, start + offset);
-      if (n === 0) break;
-      offset += n;
-    }
-    let text = buf.subarray(0, offset).toString('utf8');
-    if (truncated) {
-      const newline = text.indexOf('\n');
-      text = newline < 0 ? '' : text.slice(newline + 1);
-    }
-    return text;
-  } catch {
-    return null;
-  } finally {
-    try { closeSync(fd); } catch { /* already closed */ }
-  }
 }
 
 function readDispatchEvents(opts: LearnedSeatEvidenceOptions): string | null {
