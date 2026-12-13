@@ -58,6 +58,29 @@ describe('fleet mesh', () => {
     err.mockRestore();
   });
 
+  it('answers a --json usage refusal with the typed read-only envelope', async () => {
+    const log = output(), err = errors();
+    // The failing token can precede --json — the envelope still answers.
+    expect(await cmdFleetMesh(['--bogus', '--json'])).toBe(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      schemaVersion: 1, command: 'mesh', readOnly: true,
+      error: { code: 'usage', message: expect.stringContaining('Usage: ashlr fleet mesh'),
+        fix: expect.stringContaining('--help') } });
+    expect(String(err.mock.calls.at(-1)?.[0])).toContain('Usage: ashlr fleet mesh');
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetMesh(['--root', 'relative/path', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      schemaVersion: 1, command: 'mesh', readOnly: true, error: { code: 'usage' } });
+    log.mockClear(); err.mockClear();
+    // Without --json the refusal stays stderr prose with empty stdout.
+    expect(await cmdFleetMesh(['--bogus'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
+    log.mockRestore();
+    err.mockRestore();
+  });
+
   it('answers a verified-empty store honestly — ok with no agents, never unavailable', async () => {
     const log = output();
     expect(await cmdFleetMesh(['--root', root])).toBe(0);
