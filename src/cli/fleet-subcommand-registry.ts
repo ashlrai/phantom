@@ -533,6 +533,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'stuck': () => import('./fleet-stuck.js'),
   'stuck-fixes': () => import('./fleet-stuck-fixes.js'),
   'stuck-prs': () => import('./fleet-stuck-prs.js'),
+  'subagent': () => import('./fleet-subagent.js'),
   'superseded': () => import('./fleet-superseded.js'),
   'superseded-close': () => import('./fleet-superseded-close.js'),
   'supply': () => import('./fleet-supply.js'),
