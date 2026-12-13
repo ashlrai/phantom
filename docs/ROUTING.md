@@ -7176,3 +7176,86 @@ policy, so the per-lane
 merge-collision evidence rides
 the journal whatever pick the
 record names.
+
+A forty-ninth registered policy,
+`acus-per-merge`, ranks the
+same eligible candidates by the
+mean recorded `acus` over each
+lane's held merges in this (repo,
+work_class) cohort — the billed
+ACU spend per delivered merge,
+the only cost figure subscription
+lanes record in a billed unit:
+the Devin lane's sessions.db
+`total_acu_cost` per job,
+stamped onto the jobs.jsonl rows
+the outcome fold joins. This is
+the billed-unit objective the
+cost family cannot answer for
+that lane: `cost_usd` is the
+metered-lane billed figure
+subscription finish rows never
+carry, `modeled_cost_usd` the
+ops-side estimate rather than a
+billed figure, and
+`pool_pct_used` a percentage
+point of plan allowance —
+`acus` is the Devin lane's own
+billed consumption unit, a
+different unit than all of them
+that never sums or averages with
+them, so the policy ranks only
+lanes whose held merges actually
+recorded the figure. Held-merge
+conditioning keeps failed and
+unresolved work's spend out of
+the mean, and the figure honestly
+stays absent where no `acus` was
+recorded — every non-devin
+lane's rows carry null by
+contract, a devin job whose
+sessions.db lookup found no
+session or no `total_acu_cost`
+contributes nothing, and a
+pre-field row contributes
+nothing: unknown spend is never
+scored as cheap or expensive,
+and a lane is never compared
+across units. The mean is
+correlational cohort evidence,
+never a causal claim — it
+reflects per-lane model, prompt
+and task-mix differences as much
+as lane choice, and a fleet-wide
+ACU price or plan change hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its held
+merges recorded `acus`; lanes
+below that bar stay unranked, and
+the policy reports
+`insufficient_support`
+(`no_acus_evidence`) when no
+eligible lane reaches the bar,
+never a guessed pick. The
+lowest recorded mean wins, live
+keeps ties, and a disagreement
+means an evidenced lane strictly
+undercut the live lane's
+recorded ACU merge cost. Its
+evidence is the outcome fold the
+sync already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`cost-per-merge` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy acus-per-merge` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`acus_known` and
+`acus_per_merged` for every
+policy, so the per-lane billed
+ACU evidence rides the journal
+whatever pick the record names.

@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -7118,6 +7118,154 @@ describe('evaluateShadowPolicy merge-conflict-rate', () => {
       mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
       mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy acus-per-merge', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the acus-per-merge ranking over the same outcome fold.
+  // The acus tally conditions on held merges exactly like the sibling
+  // cost figures: only a held merge's own recorded acus counts, a
+  // non-devin lane's null-by-contract rows and missing/negative figures
+  // contribute nothing, and the mean stays a different unit than
+  // cost_usd, modeled_cost_usd, pool_pct_used or tokens_total — never
+  // summed or averaged with them.
+  const POLICY = { policy: ACUS_PER_MERGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded ACU spend per merge and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four held merges recording acus — one failed
+      // and one unresolved outcome carrying acus must not enter the
+      // mean, and one held merge with no acus contributes nothing.
+      mkOutcome('a1', 'alpha', true, { acus: 10 }),
+      mkOutcome('a2', 'alpha', true, { acus: 20 }),
+      mkOutcome('a3', 'alpha', false, { acus: 999 }),
+      mkOutcome('a4', 'alpha', null, { acus: 999 }),
+      mkOutcome('a5', 'alpha', true),
+      // beta: three held merges recording strictly lower acus.
+      mkOutcome('b1', 'beta', true, { acus: 2 }),
+      mkOutcome('b2', 'beta', true, { acus: 4 }),
+      mkOutcome('b3', 'beta', true, { acus: 6 }),
+      // A held merge whose acus figure is absent stays out of the
+      // mean — unknown spend is never scored as zero spend.
+      mkOutcome('b4', 'beta', true, { acus: null }),
+      // acus in another repo and another work class must not leak
+      // into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { acus: 0.1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { acus: 0.1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { acus: 0.1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { acus: 0.1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { acus: 0.1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { acus: 0.1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'acus-per-merge', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['acus_per_merged_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', acus_known: 2, acus_per_merged: 15 }),
+      expect.objectContaining({ lane: 'beta', acus_known: 3, acus_per_merged: 4 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded ACU spend per merge, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three held merges at acus 5 — mean 5.
+      mkOutcome('a1', 'alpha', true, { acus: 5 }),
+      mkOutcome('a2', 'alpha', true, { acus: 5 }),
+      mkOutcome('a3', 'alpha', true, { acus: 5 }),
+      // beta: three held merges at acus 9 — strictly dearer.
+      mkOutcome('b1', 'beta', true, { acus: 9 }),
+      mkOutcome('b2', 'beta', true, { acus: 9 }),
+      mkOutcome('b3', 'beta', true, { acus: 9 }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_acus_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { acus: 4 }),
+      mkOutcome('a2', 'alpha', true, { acus: 8 }),
+      mkOutcome('a3', 'alpha', true, { acus: 6 }),
+      mkOutcome('b1', 'beta', true, { acus: 5 }),
+      mkOutcome('b2', 'beta', true, { acus: 7 }),
+      mkOutcome('b3', 'beta', true, { acus: 6 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_acus_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the acus-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no held merge recorded acus — spend is
+    // unknown on every lane, never a guessed cheap pick.
+    const noAcus = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noAcus).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_acus_evidence'],
+    });
+    expect(noAcus.lane_stats[0]).toMatchObject({ acus_known: 0, acus_per_merged: null });
+    // Thin coverage stays unranked: beta's two acus records are under
+    // the support bar even though both recorded cheap spend.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { acus: 30 }),
+      mkOutcome('a2', 'alpha', true, { acus: 30 }),
+      mkOutcome('a3', 'alpha', true, { acus: 30 }),
+      mkOutcome('b1', 'beta', true, { acus: 1 }),
+      mkOutcome('b2', 'beta', true, { acus: 1 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_acus_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ acus_known: 2, acus_per_merged: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { acus: 30 }),
+      mkOutcome('a2', 'alpha', true, { acus: 30 }),
+      mkOutcome('a3', 'alpha', true, { acus: 30 }),
+      // Perfect beta acus records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { acus: 0.5, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { acus: 0.5, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { acus: 0.5, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { acus: 0.5, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { acus: 0.5, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { acus: 0.5, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_acus_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', acus_known: 0, acus_per_merged: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking acus-per-merge', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { acus: 1 }),
+      mkOutcome('a2', 'alpha', true, { acus: 1 }),
+      mkOutcome('a3', 'alpha', true, { acus: 1 }),
     ], POLICY);
     expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });

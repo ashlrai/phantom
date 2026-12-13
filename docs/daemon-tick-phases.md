@@ -877,9 +877,10 @@ run's evidence supports evaluates each request —
 `usage-coverage`,
 `already-done-rate`,
 `repeat-task-rate`,
-`failure-class-coverage` and
-`merge-conflict-rate`
-always (all forty-seven rank
+`failure-class-coverage`,
+`merge-conflict-rate` and
+`acus-per-merge`
+always (all forty-eight rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
