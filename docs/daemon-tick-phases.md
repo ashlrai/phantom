@@ -846,9 +846,9 @@ run's evidence supports evaluates each request —
 `launch-footprint`, `cpu-footprint`, `memory-headroom`,
 `passk`, `node-failure-rate`,
 `session-pool-lease-rate`, `quota-wall-rate`,
-`modeled-cost-per-merge`, `review-defect-rate` and
-`skip-decline-rate`
-always (all forty rank
+`modeled-cost-per-merge`, `review-defect-rate`,
+`skip-decline-rate` and `defer-rate`
+always (all forty-one rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per

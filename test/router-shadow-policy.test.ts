@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -6048,6 +6048,154 @@ describe('evaluateShadowPolicy skip-decline-rate', () => {
       support_status: 'supported', reason_codes: ['skip_decline_preference', 'no_escalation'],
     });
     expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', skip_decline_known: 3, skip_decline_rate: 0 });
+  });
+});
+
+describe('evaluateShadowPolicy defer-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the defer-rate ranking over the same outcome fold.
+  // A defer-evidenced outcome carries a recorded keep-queued launch
+  // verdict — deferred===true is the standing hold (dispatchd's
+  // dispatch_deferred, recut_admission defer or precheck_parked receipt
+  // still newest), deferred===false a recorded hold a later dispatch,
+  // decline or terminal no-op superseded; both count toward the evidence
+  // bar while only the standing verdict joins the numerator.
+  // deferred===null — no keep-queued evidence in the retained window —
+  // contributes nothing.
+  const POLICY = { policy: DEFER_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose defer-evidenced cohort recorded the lowest standing-hold share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four defer-evidenced outcomes — two standing holds
+      // (one never ran, one merged through another path — the hold
+      // evidence stands either way) and two superseded holds — standing
+      // share 2/4. Outcomes with no recorded keep-queued verdict
+      // contribute nothing to the evidence bar.
+      mkOutcome('a1', 'alpha', null, { deferred: true }),
+      mkOutcome('a2', 'alpha', true, { deferred: true }),
+      mkOutcome('a3', 'alpha', true, { deferred: false }),
+      mkOutcome('a4', 'alpha', false, { deferred: false }),
+      mkOutcome('a5', 'alpha', true),
+      mkOutcome('a6', 'alpha', true),
+      // beta: four defer-evidenced outcomes, every hold superseded by a
+      // later recorded decision — standing share 0, the strictly cleaner
+      // launch record even though one resolved a failure, proving the
+      // rank reads the standing verdict alone.
+      mkOutcome('b1', 'beta', true, { deferred: false }),
+      mkOutcome('b2', 'beta', false, { deferred: false }),
+      mkOutcome('b3', 'beta', true, { deferred: false }),
+      mkOutcome('b4', 'beta', true, { deferred: false }),
+      // Keep-queued verdicts in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort — beta's
+      // extra standing holds would each visibly move its rate if they did.
+      mkOutcome('x1', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', null, { deferred: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', null, { deferred: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', null, { deferred: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'defer-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['defer_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', defer_known: 4, defer_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', defer_known: 4, defer_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded standing-hold share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', null, { deferred: false }),
+      mkOutcome('a2', 'alpha', true, { deferred: false }),
+      mkOutcome('a3', 'alpha', true, { deferred: false }),
+      mkOutcome('b1', 'beta', null, { deferred: true }),
+      mkOutcome('b2', 'beta', null, { deferred: true }),
+      mkOutcome('b3', 'beta', true, { deferred: true }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_defer_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', null, { deferred: true }),
+      mkOutcome('a2', 'alpha', true, { deferred: false }),
+      mkOutcome('a3', 'alpha', true, { deferred: false }),
+      mkOutcome('b1', 'beta', null, { deferred: true }),
+      mkOutcome('b2', 'beta', true, { deferred: false }),
+      mkOutcome('b3', 'beta', true, { deferred: false }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_defer_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the defer-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded a keep-queued verdict — the
+    // standing share is unknown, never a guessed pick.
+    const noDefers = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noDefers).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_defer_evidence'],
+    });
+    expect(noDefers.lane_stats[0]).toMatchObject({ defer_known: 0, defer_rate: null });
+    // Thin coverage stays unranked: beta's two defer-evidenced outcomes
+    // are under the support bar even though both stand held.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', null, { deferred: false }),
+      mkOutcome('a2', 'alpha', true, { deferred: false }),
+      mkOutcome('a3', 'alpha', true, { deferred: false }),
+      mkOutcome('b1', 'beta', null, { deferred: true }),
+      mkOutcome('b2', 'beta', null, { deferred: true }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_defer_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ defer_known: 2, defer_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three standing holds — share 1.
+      mkOutcome('a1', 'alpha', null, { deferred: true }),
+      mkOutcome('a2', 'alpha', null, { deferred: true }),
+      mkOutcome('a3', 'alpha', null, { deferred: true }),
+      // beta: three superseded holds in-cohort — share 0.
+      mkOutcome('b1', 'beta', true, { deferred: false }),
+      mkOutcome('b2', 'beta', true, { deferred: false }),
+      mkOutcome('b3', 'beta', true, { deferred: false }),
+      // beta standing holds in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort — they
+      // would each visibly raise beta's rate if they did.
+      mkOutcome('x1', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', null, { deferred: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', null, { deferred: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', null, { deferred: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', null, { deferred: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['defer_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', defer_known: 3, defer_rate: 0 });
   });
 });
 
