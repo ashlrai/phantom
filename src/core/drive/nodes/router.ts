@@ -1,5 +1,6 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
+import { capSpellSuggestions } from './cap-suggest.js';
 import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
@@ -224,6 +225,24 @@ function ghAuthNote(requires: string[], pooled: boolean): string {
     : ' gh jobs also need a working gh login on that machine — run \'gh auth login\' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok.';
 }
 
+/** Advisory clause for required caps that near-miss a known lane spelling —
+ * the same advice-only check the join reply's and the enqueue's
+ * capSuggestions run, applied to the requires a join fix is about to bake
+ * into --caps. The enqueue's note is one-shot: plan, status, result and a
+ * later pull print this fix long after it, and without the clause the
+ * suggested --caps teaches the operator to advertise the misspelling — the
+ * job then "routes" to a lane nobody meant. Capability names are open, so
+ * the fix still serves the job as typed; the clause only says the spelling
+ * may not be what was meant, and names the remedy a stored job needs —
+ * withdraw and a new id, since requires cannot change and job ids are
+ * single-use. Empty when no require near-misses. */
+function requiresCapNote(job: QueueJobV1, requires: readonly string[]): string {
+  const pairs = Object.entries(capSpellSuggestions(requires))
+    .map(([typed, fix]) => `'${typed}' looks like '${fix}'`);
+  if (pairs.length === 0) return '';
+  return ` Required caps that look like misspellings of known lanes: ${pairs.join(', ')} — jobs route on exact cap names; if the corrected name was meant, withdraw this job (phm node withdraw --job ${job.id} --owner ${job.owner}) and enqueue a new id with --requires naming it (job ids are single-use, capability names are open — the job stands as typed).`;
+}
+
 /** The caps fix names one concrete rejoin instead of "a node": the in-scope
  * candidate missing the fewest required caps (candidates arrive in router
  * order — lowest node id first — and ties keep it), rejoining with its whole
@@ -293,7 +312,7 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   // does not already advertise: one it does carry comes back through the
   // lane plan's re-derivation, so no caveat is owed for it.
   const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${requiresCapNote(job, requires)}${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
 /** The owner scopes the store knows beyond `owner` — node profiles and job
@@ -336,7 +355,7 @@ function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean, othe
   const caps = requires.filter(c => !isVersionCap(c) && (pooled || !isLocalModelCap(c)));
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const known = otherScopes.length ? ` This store knows: ${otherScopes.join(', ')}.` : '';
-  return `No live node belongs to owner '${job.owner}'.${known}${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
+  return `No live node belongs to owner '${job.owner}'.${known}${requiresCapNote(job, requires)}${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
 /** The fix when no routing-live node belongs to the job's owner scope but a
@@ -407,7 +426,7 @@ function expiredRejoinFix(job: QueueJobV1, state: NodesState, now: number): stri
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const owners = best.owners?.join(',') ?? job.owner!;
   const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${localModelCapNote(localMissing)}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  return `No live node belongs to owner '${job.owner}'.${requiresCapNote(job, requires)}${versionCapNote(requires.filter(isVersionCap))}${localModelCapNote(localMissing)}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
 }
 
 /** An observation timestamp is evidence only inside two heartbeat intervals:

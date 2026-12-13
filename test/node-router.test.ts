@@ -334,6 +334,48 @@ describe('node router', () => {
     expect(only.fix).toMatch(/Run: phm node join --owner acme$/);
   });
 
+  it('every fix that bakes requires into --caps names the likely spelling of a near-miss', () => {
+    const f = fixture();
+    // --requires is the same open cap namespace --caps advertises: a near-miss
+    // queues a job that routes only to a node advertising the misspelling, and
+    // the enqueue reply's capSuggestions note is one-shot — plan, status,
+    // result and a later pull print these fixes long after it. Each fix that
+    // would bake the requires into a suggested --caps carries the same
+    // advice-only clause, naming withdraw plus a new id as the remedy; the
+    // job still stands as typed and the command still ends in the join.
+    f.box.enqueue('j1', { owner: 'o', requires: ['gkemini'] });
+    const firstJoin = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(firstJoin.nodeId).toBeNull();
+    expect(firstJoin.fix).toContain("No live node belongs to owner 'o'.");
+    expect(firstJoin.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(firstJoin.fix).toContain('jobs route on exact cap names');
+    expect(firstJoin.fix).toContain('phm node withdraw --job j1 --owner o');
+    expect(firstJoin.fix).toMatch(/Run: phm node join --owner o --caps gkemini$/);
+    // A live in-scope node that lacks the cap gets the leave-and-rejoin fix —
+    // the same clause rides it, ahead of the command that would teach the
+    // misspelling as an advertised lane.
+    const a = f.box.join('node-a', { owners: ['o'], caps: ['build'] })!;
+    f.box.heartbeat(a);
+    const capsFix = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(capsFix.nodeId).toBeNull();
+    expect(capsFix.fix).toContain("advertises every required cap (gkemini)");
+    expect(capsFix.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(capsFix.fix).toContain('phm node withdraw --job j1 --owner o');
+    expect(capsFix.fix).toMatch(/then rejoin with: phm node join --node node-a --owner o --caps build,gkemini$/);
+    // Once the record expires the profile-preserving rejoin carries the note
+    // too — same helper, same advice, --caps still merged as typed.
+    f.advance(100);
+    const expiredFix = f.box.plan().find(r => r.jobId === 'j1')!;
+    expect(expiredFix.nodeId).toBeNull();
+    expect(expiredFix.fix).toContain("'gkemini' looks like 'gemini'");
+    expect(expiredFix.fix).toMatch(/rejoin with: phm node join --node node-a --owner o --caps build,gkemini$/);
+    // Exact known spellings and custom names earn no clause — the same
+    // silence the join and enqueue checks keep for non-suspect caps.
+    f.box.enqueue('j2', { owner: 'o', requires: ['gemini', 'build'] });
+    expect(f.box.plan().find(r => r.jobId === 'j2')!.fix).toBe(
+      "No live node belongs to owner 'o'. On node-a, rejoin with: phm node join --node node-a --owner o --caps build,gemini");
+  });
+
   it('a local-model cap stays out of the expired-record rejoin — the lane plan re-derives it', () => {
     const f = fixture();
     // The record's omlx caps are join-time lane-plan state, not profile the

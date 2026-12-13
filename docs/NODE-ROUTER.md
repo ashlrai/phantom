@@ -468,7 +468,12 @@ a name that near-misses a known lane (`gkemini` for `gemini`) is reported
 under `capSuggestions` in `--json` and named in text — jobs route on exact
 cap names, so the queued job waits for a node advertising the misspelling,
 and if the corrected name was meant the remedy is a new job id since the
-stored requires cannot change;
+stored requires cannot change. The same advice-only clause rides every route
+fix that would bake the requires into a suggested `--caps` — the first-join,
+expired-record and caps-rejoin fixes `plan`, `status`, `list`, `result` and
+the enqueue route reply print (an empty `pull` points at `plan`, which shows
+it) — so the hint survives the one-shot enqueue reply instead of letting the
+suggested rejoin teach the misspelling as an advertised lane;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
 `complete` and `leave` name what happened — `complete` also names the `pull`
