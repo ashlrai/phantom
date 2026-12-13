@@ -14,6 +14,7 @@ import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-
 import { routeShadowEvalPassJournalPath } from '../src/core/improve/route-shadow-eval-pass-journal.js';
 import { promptEvalPassJournalPath } from '../src/core/improve/prompt-eval-pass-journal.js';
 import { experimentPassJournalPath } from '../src/core/improve/experiment-pass-journal.js';
+import { scorecardSnapshotPassJournalPath } from '../src/core/improve/scorecard-snapshot-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -229,6 +230,13 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(reflectionRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(reflectionRows.at(-1)!.detail).toContain('swarms=4');
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  expect(existsSync(scorecardJournal)).toBe(true);
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(scorecardRows.at(-1)!.detail).toContain('result=wrote');
   // ...and the pr-rating pass journaled its heartbeat row with the
   // producer's own tallies — the rating verdict is recorded evidence.
   expect(await settled('pr-rating-sync')).toMatchObject({ lastStatus: 'ok' });
@@ -323,6 +331,11 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(evalPrsRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['export-degraded'] });
   // A due snapshot whose append was refused degrades, naming the window.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'degraded', lastError: 'scorecard-snapshot: append-failed (30d)' });
+  // ...and the journaled pass row carries the append-failed signal.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['append-failed'] });
+  expect(scorecardRows.at(-1)!.detail).toContain('failed=30d');
 }, 20_000);
 
 it('records skipped when the remaining syncs report designed absences', async () => {
@@ -367,6 +380,11 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
   // 'fresh' (both windows inside the 24h interval) is a designed absence.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'skipped', lastError: 'scorecard-snapshot: fresh' });
+  // ...and the designed absence still journaled its heartbeat row.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(scorecardRows.at(-1)!.detail).toContain('result=fresh');
 }, 20_000);
 
 it('settles reflection degraded on the stage failures the cycle swallows', async () => {
