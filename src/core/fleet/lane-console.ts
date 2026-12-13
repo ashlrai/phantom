@@ -198,7 +198,7 @@ export interface FleetLaneSnapshot {
  * lane-console must not import the empty-jobs report cluster itself because
  * it sits inside the Tier-1 authority import closure.
  */
-export type LaneEmptyNotesProvider = (runsDir: string, nowMs: number) => Promise<ReadonlyMap<string, string>>;
+type LaneEmptyNotesProvider = (runsDir: string, nowMs: number) => Promise<ReadonlyMap<string, string>>;
 
 export interface FleetLaneConsoleOptions {
   /** Router queue directory. Default `~/.ashlr-runs/queue`. Must be absolute when given. */
