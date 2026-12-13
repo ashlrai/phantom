@@ -6672,7 +6672,11 @@ carries `receipt` — the wire id, receipt time and TTL of the retained envelope
 whose processing refused the projection — so a poisoned feed names its cause
 (`agents bus show <id>` resolves it) instead of silently hiding every job
 until the receipt expires; receipt-shape, participant-metadata and volume
-refusals name none. Legacy and unrelated bodies stay opaque. This projection
+refusals name none. Legacy and unrelated bodies stay opaque. The job's
+`claimKeys` keeps each declared scope once, in declaration order — a
+`work.post` that repeats a claim key names the same scope set either way,
+and the dedup keeps the claim-next walk from retrying an identical acquire
+against its attempt budget. This projection
 is neither a historical ledger nor an authentication check; labels grant no
 authority.
 
