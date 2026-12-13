@@ -1001,8 +1001,9 @@ export function agentDocsText(): string {
   lines.push('work feed`/`phm fleet work-feed` read over MCP; read-only, the same');
   lines.push('parseBusWorkFeedQuery filters and honest matched/omitted page counts.');
   lines.push('Agent bus conversations: ashlr_agent_bus_conversations — the `phm agents');
-  lines.push('conversations`/`fleet_agent_conversations` grouped thread read over MCP;');
-  lines.push('read-only, the same filters and honest matched/omitted/waiting counts.');
+  lines.push('conversations`/`phm fleet agent-conversations`/`fleet_agent_conversations`');
+  lines.push('grouped thread read over MCP; read-only, the same filters and honest');
+  lines.push('matched/omitted/waiting counts.');
   lines.push('Agent bus messages: ashlr_agent_bus_messages — the `phm messages`/');
   lines.push('`fleet_agent_messages` fleet-wide classified timeline over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted/skipped counts.');

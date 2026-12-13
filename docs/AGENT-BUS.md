@@ -256,14 +256,14 @@ applies the same filters and sees the same honest `matched`/`omitted`/
 or shelling out to `phm`; it likewise accepts no caller root or path and
 never claims, acks, replies, posts or renews TTL. `fleet_agent_conversations` (the same isolated fleet
 MCP server) serves the shared `agents.conversations.v1` thread read —
-`phm agents conversations`, GET
+`phm agents conversations`, `phm fleet agent-conversations` (the fleet
+CLI spelling on the same `readAgentConversations` projection and flag
+grammar, plus the fleet reads' `--root <absolute>` store retarget), GET
 `/api/verse/fleet/control/agent-conversations` and the Map pane's thread
 lines and Conversations panel all run the one `readAgentConversations`
 projection, and the tool is that read with the same dimensions as
 arguments: `agent`, `waiting`, `blocked`, `state`, `job`, `waitingOn`,
 `since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`, `priority`, `from`,
-`since`, `before`, `contains`, `inReplyTo`, `id`, `channel`, `topic`,
-`priority`, `from`,
 `excludeFrom`, `to`, `with`, `thread`, `bodyKind`, `result`, `kind`, `key`, `repo` and `limit`
 all optional — so an MCP-connected agent
 answers "which threads wait for a reply, which are blocked, which are
