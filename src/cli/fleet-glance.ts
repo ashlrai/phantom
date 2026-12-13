@@ -14,7 +14,12 @@ export async function cmdFleetGlance(args: string[], opts: { runsDir?: string; n
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
     else if (arg === '--root' && root === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) root = args[++i];
-    else { console.error(usage); return 2; }
+    else {
+      // --json is read off raw argv since the failing token can precede it;
+      // the typed read-only envelope keeps a --json consumer off the stderr prose.
+      if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'glance', readOnly: true, error: { code: 'usage', message: usage, fix: 'Run: phm fleet glance --help' } }));
+      console.error(usage); return 2;
+    }
   }
   try {
     const now = (opts.now ?? (() => new Date()))();
