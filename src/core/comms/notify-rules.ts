@@ -5,7 +5,7 @@
  * plans: it calls the one router (`planNotifyRoute`) and never sends, queues
  * or reads a credential. Sending stays with the owner-thread adapters.
  */
-import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 import { OWNER_THREAD_ID } from './leader-mailbox.js';
@@ -39,6 +39,58 @@ const rulesFile = (configDir: string): string => join(configDir, 'comms', 'notif
 
 export function isNotifyRuleType(value: unknown): value is NotifyRuleType { return isOneOf(NOTIFY_RULE_TYPES, value); }
 export function isNotifyChannel(value: unknown): value is NotifyChannel { return isOneOf(NOTIFY_CHANNELS, value); }
+
+/** The update-file bound `phm notify route <update.json>` and the MCP update arg share. */
+export const NOTIFY_UPDATE_FILE_MAX_BYTES = 64 * 1024;
+
+export type NotifyUpdateFileRead =
+  | { ok: true; update: Record<string, unknown> }
+  | { ok: false; error: string };
+
+/**
+ * Read one update JSON file under the CLI's bound: a readable file of at most
+ * 64 KiB holding one JSON object. A missing, oversized, unparsable or
+ * non-object file is a refusal with the same reason `phm notify route`
+ * prints — never a guessed update.
+ */
+export function readNotifyUpdateFile(path: string): NotifyUpdateFileRead {
+  let size: number;
+  try {
+    size = statSync(path).size;
+  } catch {
+    return { ok: false, error: `Could not read a JSON update from ${path}.` };
+  }
+  if (size > NOTIFY_UPDATE_FILE_MAX_BYTES) return { ok: false, error: `${path} is larger than 64 KB.` };
+  let update: unknown;
+  try {
+    update = JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return { ok: false, error: `Could not read a JSON update from ${path}.` };
+  }
+  if (update === null || typeof update !== 'object' || Array.isArray(update)) {
+    return { ok: false, error: 'The update must be a JSON object.' };
+  }
+  return { ok: true, update: update as Record<string, unknown> };
+}
+
+/** The human lines `phm notify rules` prints for one rules view — shared so every spelling agrees. */
+export function notifyRulesLines(view: NotifyRulesView): string[] {
+  const lines = view.rules.map(row =>
+    `${row.label} → ${view.channels.find(c => c.id === row.channel)?.label ?? row.channel}. ${row.note}${row.isDefault ? '' : ' (your rule)'}`);
+  lines.push('Everything is also shown in the desktop app.');
+  if (view.problem) lines.push(view.problem);
+  lines.push(`Change one: phm notify rules set <type> <channel>   (types: ${view.rules.map(row => row.type).join(', ')})`);
+  return lines;
+}
+
+/** The human lines `phm notify route <update.json>` prints for one delivery plan — shared so every spelling agrees. */
+export function notifyUpdatePlanLines(plan: NotifyDeliveryPlan): string[] {
+  return [
+    `${plan.type}${plan.status ? ` (${plan.status})` : ''} → ${plan.deliveries.map(step => `${step.channel} (${step.action}, ${step.delivery === 'now' ? 'now' : 'next digest'})`).join(', ') || 'no channel'}. Nothing sent.`,
+    plan.reason,
+    `Thread: ${plan.threadId}.${plan.replyFormat ? ` Reply with one word: ${plan.replyFormat}.` : ''}`,
+  ];
+}
 
 /** Never throws. A missing file is the defaults; a bad file or entry is the defaults plus a stated problem. */
 export function readNotifyRules(opts: { configDir?: string } = {}): NotifyRulesView {
