@@ -7394,3 +7394,114 @@ every policy, so the per-lane
 merge-check-failure evidence
 rides the journal whatever
 pick the record names.
+
+A fifty-first registered policy,
+`merge-recut-rate`, ranks the
+same eligible candidates by the
+recorded merge-recut share over
+each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries at least one recut
+request (`recuts > 0`, the
+recorded `recut_requested` rows)
+— over `merge_queue_known`, the
+same coverage `merge-queue-friction`
+divides by. This is the redo
+slice merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind alike —
+a recut request reads the same
+there as a review block, a
+conflict, a failed check or a
+merge retry — while
+`merge-conflict-rate` counts
+every recorded collision alike,
+including conflicts the queue
+resolved without asking for
+fresh work. This measures
+only the friction where the
+merge machinery judged the
+standing PR's head unable to
+merge and recorded a recut
+request — the strongest
+recorded "this work could not
+land as written" verdict the
+merge-events ledger carries,
+the slice most attributable to
+whether the lane's diff scope
+and base freshness survive
+queue review. The tally runs
+over every queue-observed
+member outcome like the
+sibling evidence fields —
+held merges, resolved
+failures and in-flight claims
+alike — because the receipts
+are recorded on the PR
+regardless of the job's merge
+resolution; a
+recut-then-merged PR still
+burned the redo cycle the
+merge verdict cannot see. An
+outcome with no joined queue
+record contributes nothing:
+unknown queue behavior is
+never scored as clean or
+recut. The share is
+correlational cohort evidence,
+never a causal claim — recuts
+reflect master movement and
+diff scope as much as lane
+choice, and a repo-wide
+conflict wave that forced
+recuts on every lane's PRs
+alike hits every lane alike.
+A lane is evidenced only when
+at least `minSupport` (3) of
+its cohort outcomes carry
+recorded merge-queue evidence —
+the same bar
+merge-queue-friction applies,
+since the rate shares its
+denominator; lanes below that
+bar stay unranked, and the
+policy reports
+`insufficient_support`
+(`no_merge_recut_evidence`)
+when no eligible lane reaches
+the bar, never a guessed pick.
+The lowest recorded share
+wins — a lane whose PRs keep
+drawing recut requests is the
+worse bet even when its total
+friction rate or collision
+share looks ordinary — live
+keeps ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+recut share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-check-failure-rate` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy merge-recut-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `merge_recut_rate` —
+divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the figures read
+on one denominator — for every
+policy, so the per-lane
+merge-recut evidence rides the
+journal whatever pick the
+record names.

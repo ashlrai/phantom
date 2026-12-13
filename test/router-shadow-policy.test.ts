@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -7454,6 +7454,198 @@ describe('evaluateShadowPolicy merge-check-failure-rate', () => {
   });
 
   it('still honors the shared no_candidates gate before ranking merge-check-failure rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy merge-recut-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-recut-rate ranking over the same outcome fold.
+  // The recut tally counts the same queue-observed denominator
+  // merge-queue-friction divides by, isolating the redo slice of its
+  // any-friction union: merge_queue.recuts > 0 marks the outcome — the
+  // recorded recut_requested rows, the fleet's own verdict that the
+  // standing PR's head could not merge — while conflict, review,
+  // check-failure and retry friction never mark the recut tally, and a
+  // conflict the queue resolved without a recut never marks it either.
+  const POLICY = { policy: MERGE_RECUT_RATE_SHADOW_POLICY } as const;
+
+  const mkQueue = (over: Partial<MergeQueueEvidence> = {}): MergeQueueEvidence => ({
+    events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+    required_check_failures: 0, checks_passed: 1, check_observations: 2,
+    retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+    ...over,
+  });
+
+  it('picks the eligible lane with the lowest recorded merge-recut rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four queue-observed outcomes — one clean, one
+      // recut request, one conflicted (real friction but resolved
+      // without a recut), one in-flight clean — the tally counts
+      // every member outcome like the sibling evidence fields:
+      // merge-queue receipts are recorded on the PR regardless of
+      // merge resolution.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, events: 5 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ conflicts: 1, events: 6 }) }),
+      mkOutcome('a4', 'alpha', null, { merge_queue: mkQueue() }),
+      // beta: three queue-observed clean outcomes — strictly lower
+      // recut share than alpha's 1/4.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', false, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+      // An outcome whose standing PR carried no merge-queue evidence
+      // contributes nothing — unknown queue behavior is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Recut records in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // recut records there would read as recuts if they did.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-recut-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_recut_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 4, merge_recut_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 3, merge_recut_rate: 0 }),
+    ]);
+  });
+
+  it('counts recut requests while non-recut friction never marks an outcome', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six queue-observed outcomes covering the recut evidence —
+      // on merged, failed and in-flight outcomes alike, every one a
+      // recut request — all are recut evidence.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 2, events: 7 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ recuts: 1, check_failures: 1 }) }),
+      mkOutcome('a4', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, conflicts: 2 }) }),
+      mkOutcome('a5', 'alpha', null, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a6', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, retries: 1 }) }),
+      // beta: real queue friction that never drew a recut request —
+      // conflicts, review blocks, failed checks, retries and a
+      // 'required_checks' blocked reason alone — reads a zero
+      // recut share even though merge-queue-friction and
+      // merge-conflict-rate would score it nonzero.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ conflicts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], retries: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ check_failures: 2, check_observations: 3 }) }),
+      mkOutcome('b4', 'beta', true, { merge_queue: mkQueue({ retry_failures: 1, auto_merge: 'enabled' }) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 6, merge_recut_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 4, merge_recut_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-recut rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three queue-observed clean outcomes —
+      // recut share 0.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      // beta: three queue-observed outcomes, every one carrying a
+      // recut request — share 1.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_recut_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ recuts: 2 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_merge_recut_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the queue-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried merge-queue evidence —
+    // queue behavior is unknown, never a guessed clean pick.
+    const noQueue = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noQueue).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_merge_recut_evidence'],
+    });
+    expect(noQueue.lane_stats[0]).toMatchObject({ merge_queue_known: 0, merge_recut_rate: null });
+    // Thin coverage stays unranked: beta's two queue records are under
+    // the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_recut_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ merge_queue_known: 2, merge_recut_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      // Perfect beta queue records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_merge_recut_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', merge_queue_known: 0, merge_recut_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge-recut rate', () => {
     const req = mkRequest({ lane_candidates: [] });
     const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
       mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
