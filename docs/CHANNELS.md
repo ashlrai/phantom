@@ -811,7 +811,8 @@ strict paged read did, while a damaged file header, unsafe path or invalid
 clock still reports `unavailable`) — plus
 open session-handoff checkpoints (the same
 `listSessionHandoffs` bounded journal scan `phm checkpoint handoff
-list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s
+list`, `fleet_session_handoffs`, `ashlr fleet session-handoffs
+list|show`, the bus-status probe and `work mine`'s
 `sessions` section serve, so a checkpointed session waiting for a
 resume or failover pass lists beside seat handoffs and feed jobs
 instead of behind a third command; each open journal lists one warn,
@@ -826,7 +827,10 @@ applies — marks the item for failover, journals that fail validation or
 sit past the bounded scan degrade the source so pending stays a stated
 floor, an absent store is `missing` and an uninspectable one
 `unavailable`; items deep-link `phm checkpoint handoff show <runs-dir>
-<job>` and `phm checkpoint handoff list <runs-dir> --state open`) — plus
+<job>` and `phm checkpoint handoff list <runs-dir> --state open` — the
+fleet-confined spelling of the same two reads is `ashlr fleet
+session-handoffs show <job>` and `ashlr fleet session-handoffs list
+--state open`, which keep the runs root server-owned) — plus
 org-membership bus events the org plane still owes the bus
 (`<runsDir>/org/agents.json` ledger entries with `busDelivered:false` — the
 exact set `previewOrgOutbox` replays and `phm fleet org-sync --apply` posts,

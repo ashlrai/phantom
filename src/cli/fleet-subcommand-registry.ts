@@ -477,6 +477,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'session': () => import('./fleet-session.js'),
   'session-audit': () => import('./fleet-session-audit.js'),
   'session-economics': () => import('./fleet-session-economics.js'),
+  'session-handoffs': () => import('./fleet-session-handoffs.js'),
   'shed-plan': () => import('./fleet-shed-plan.js'),
   'ship-gap': () => import('./fleet-ship-gap.js'),
   'skill-calibration': () => import('./fleet-skill-calibration.js'),
