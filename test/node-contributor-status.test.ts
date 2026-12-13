@@ -1860,6 +1860,35 @@ describe('phm node contributor status reads the local registry', () => {
     expect(allServed.out).not.toHaveProperty('providerLogin');
   });
 
+  it('reports ghLogin — the gh sign-in command — beside ghAuth on status --json', async () => {
+    // ghLogin is ghAuth's action half, the same field the join reply carries:
+    // a 'missing' or 'unknown' verdict maps to `gh auth login`, so a scripted
+    // contributor fixes the sign-in without re-deriving the command or
+    // scanning blockers for it — the same convenience providerLogin gives
+    // each provider lane, for the credential the fork pull-request path
+    // needs most.
+    const { out } = await statusJson({ ghAuth: () => 'missing' });
+    expect(out['ghAuth']).toBe('missing');
+    expect(out['ghLogin']).toBe('gh auth login');
+
+    const unknown = await statusJson({ ghAuth: () => 'unknown' });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try.
+    expect(unknown.out['ghLogin']).toBe('gh auth login');
+  });
+
+  it('omits ghLogin when gh needs no login or cannot take one', async () => {
+    // 'ok' is already signed in and 'absent' waits on the gh install, so
+    // neither carries a login command — the same verdicts providerLogin
+    // withholds. The field also stays absent rather than emitting an empty
+    // value a consumer must special-case.
+    const signedIn = await statusJson({ ghAuth: () => 'ok' });
+    expect(signedIn.out).not.toHaveProperty('ghLogin');
+    const notInstalled = await statusJson({ ghAuth: () => 'absent' });
+    expect(notInstalled.out['ghAuth']).toBe('absent');
+    expect(notInstalled.out).not.toHaveProperty('ghLogin');
+  });
+
   it('prints the provider clause per verdict in text mode', async () => {
     const run = async (providerSignIn: Record<string, 'ok' | 'signed-out' | 'unknown' | 'absent'>) => {
       const lines: string[] = [];

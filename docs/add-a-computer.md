@@ -795,7 +795,12 @@ unproven), `ghFork` (whether the gh-signed-in account already holds the fork
 `git remote add fork`, `git push fork` and `gh pr create` need —
 `present`, `absent` or `unknown`, reported only when `ghAuth` reads `ok`
 since `gh api` cannot answer under any other gh verdict; `absent` names
-the fork command in text), `providerSignIn`
+the fork command in text), `ghLogin` (the gh sign-in command —
+`gh auth login` — emitted only for the `missing`/`unknown` `ghAuth`
+verdicts a login answers, `absent` waits on the gh install and `ok`
+needs none; the same action field the join reply's `ghLogin` carries,
+the gh counterpart of `providerLogin` for the credential the fork
+pull-request path needs), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
 `providerLogin` (the same login command keyed per provider, emitted only

@@ -745,7 +745,11 @@ gh-signed-in account already holds the fork `gh repo fork
 ashlrai/phantom --clone=false` creates — `git remote add fork`, `git
 push fork` and `gh pr create` all need it — `present`/`absent`/`unknown`,
 reported only when `ghAuth` reads `ok`; `absent` names the fork command
-in text),
+in text), `ghLogin` (the gh sign-in command — `gh auth login` — emitted
+only for the `missing`/`unknown` `ghAuth` verdicts a login answers,
+`absent` waits on the gh install and `ok` needs none; the same action
+field the join reply's `ghLogin` carries, the gh counterpart of
+`providerLogin`),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
 login fix in text) and `providerLogin` (the same login command keyed per
