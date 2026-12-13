@@ -106,7 +106,8 @@ invented count.
 `jobId`, `peer`, `state` and `kind` selectors, all ANDed; selection happens
 before truncation, and the page reports `matched` (the filtered total) and
 `omitted` (the collected rows beyond the shown page). `fleet_imessage_doctor`
-takes no arguments and serves the same `phm imessage doctor` readiness checks.
+takes no arguments and serves the same `phm imessage doctor`/`phm fleet
+imessage-doctor` readiness checks.
 These tools return local
 metadata without message bodies, handles or task correlation tokens.
 Acknowledgement records do not establish delivery, and peer-reported results

@@ -137,6 +137,7 @@ and [iMessage](IMESSAGE.md#fleet-teammate-tasks-and-evidence)):
 | imessage-tasks | `src/cli/fleet-imessage-tasks.ts` | Enqueue, dispatch, cancel, list and peers; bounded receipts omit task correlation tokens and message bodies | enqueue/dispatch/cancel only with `--apply` |
 | teammate-tasks | `src/cli/fleet-teammate-tasks.ts` | Older enqueue/dispatch/list/peers interface; prefer imessage-tasks for bounded public receipts | enqueue/dispatch only with `--apply` |
 | imessage-path / imessage-acks | `src/cli/fleet-imessage-path.ts`, `src/cli/fleet-imessage-acks.ts` | Bounded path and acknowledgement evidence; neither proves delivery | no |
+| imessage-doctor | `src/cli/fleet-imessage-doctor.ts` | The `phm imessage doctor` five-check readiness read (`buildDoctorReport`) on the fleet surface — same report under `--json`, same human lines, same `ok`-driven exit code; local evidence only, never delivery proof | no |
 | teammates / teammate-latency | `src/cli/fleet-teammates.ts`, `src/cli/fleet-teammate-latency.ts` | Configured counterparts, masked handles, observed reply times and unanswered age | no |
 
 **Convention for adding a new verb.** Create `src/cli/fleet-<verb>.ts` exporting `cmdFleet<Verb>` (each dash-separated part title-cased and concatenated), then run `node scripts/gen-fleet-registry.mjs` and include the generated registry change. Update this document and, when appropriate, help and completions. The dispatcher cannot load a convention verb absent from the registry.

@@ -192,7 +192,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
     'disk-forecast', 'disk-sweep', 'done-evaluate', 'done-plan', 'dot-handoff', 'drift', 'edges',
     'email-outbox', 'empty-merges', 'forum', 'glance', 'grok-usage', 'guardian-compact', 'guardian-retry', 'guardian-stuck', 'guardian-verify', 'guidance',
     'handoff-receive', 'handoff-reply', 'health', 'health-age', 'heartbeat', 'held', 'hostload',
-    'ideation-status', 'idle-lanes', 'imessage-acks', 'imessage-path', 'imessage-tasks', 'inbox-acks', 'intent', 'intent-evidence', 'intent-sweep',
+    'ideation-status', 'idle-lanes', 'imessage-acks', 'imessage-doctor', 'imessage-path', 'imessage-tasks', 'inbox-acks', 'intent', 'intent-evidence', 'intent-sweep',
     'intent-import', 'intent-read', 'intent-summary', 'kept-worktrees', 'lane-hold', 'lane-idle', 'lane-reward', 'lane-share',
     'lane-stall', 'lane-starve', 'lane-supply', 'lane-target', 'lane-truth', 'launch-stall-why', 'launchable', 'leader-facts', 'leader-health', 'leader-network', 'leader-thread', 'load',
     'login-health', 'machine', 'main-health', 'main-red-age', 'main-repair-time', 'map', 'mason-digest', 'mason-thread', 'memory',

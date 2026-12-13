@@ -320,7 +320,16 @@ markers and the honest verdicts can never diverge.
 
 ```bash
 phm imessage doctor --json
+phm fleet imessage-doctor --json   # the same read on the fleet surface
 ```
+
+`ashlr fleet imessage-doctor` is the fleet-CLI spelling of the same
+`buildDoctorReport` projection — identical report under `--json`,
+identical human lines through the shared `imessageDoctorLines` renderer,
+and the same `ok`-driven exit code (0 when nothing is blocked or
+missing), so an agent confined to `ashlr fleet` can run the readiness
+verdict the channel-health deep links name without leaving the fleet
+surface.
 
 Five checks, each with a `state`, a `detail` and a `fixHint` that names the System
 Settings path:

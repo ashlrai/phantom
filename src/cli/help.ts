@@ -1170,7 +1170,7 @@ export function agentDocsText(): string {
   lines.push('read-only, jobId/peer/state/kind selectors, limit 1-100,');
   lines.push('peer-reported results stay unverified. Comms iMessage doctor:');
   lines.push('ashlr_comms_imessage_doctor — the local iMessage intake');
-  lines.push('readiness checks (`phm imessage doctor --json`/`fleet_imessage_doctor`)');
+  lines.push('readiness checks (`phm imessage doctor --json`/`phm fleet imessage-doctor`/`fleet_imessage_doctor`)');
   lines.push('over MCP; read-only, no arguments, fixed-code checks only.');
   lines.push('Comms teammate latency: ashlr_comms_teammate_latency — the `phm fleet teammate-latency`');
   lines.push('reply-latency summary (`fleet_teammate_latency`) over MCP;');

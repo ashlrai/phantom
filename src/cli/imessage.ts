@@ -4,7 +4,7 @@
  */
 import { parseArgs } from 'node:util';
 import { loadConfigReadOnlyStrict } from '../core/config.js';
-import { buildDoctorReport, pollInboundSince, readCursor } from '../core/integrations/imessage.js';
+import { buildDoctorReport, imessageDoctorLines, pollInboundSince, readCursor } from '../core/integrations/imessage.js';
 import { imessageInboxHealth, ingestIMessages } from '../core/comms/imessage-inbox-bridge.js';
 import { ownerStatusReply } from '../core/agents/owner-status-reply.js';
 import { sendLeaderReplies } from '../core/comms/imessage-leader-replies.js';
@@ -51,8 +51,7 @@ export async function cmdIMessage(args: string[]): Promise<number> {
     if (command === 'doctor') {
       if (values.apply) throw new Error('--apply is only supported for poll');
       const report = await buildDoctorReport({ cfg });
-      out(report, ['iMessage intake (local evidence only)', ...report.checks.map((c) =>
-        `${c.id}: ${c.state} (${c.detail})${c.state === 'ok' || c.state === 'set' || c.state === 'info' ? '' : `\n  fix: ${c.fixHint}`}`)].join('\n'));
+      out(report, imessageDoctorLines(report).join('\n'));
       return report.ok ? 0 : 1;
     }
 

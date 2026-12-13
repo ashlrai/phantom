@@ -618,3 +618,18 @@ export async function buildDoctorReport(deps: DoctorDeps = {}): Promise<{ schema
   const ok = checks.every((c) => !['not_set', 'missing', 'blocked', 'blocked_full_disk_access', 'unavailable', 'error'].includes(c.state));
   return { schemaVersion: 1, readOnly: true, ok, checks };
 }
+
+/** The report `buildDoctorReport` returns — named so the fleet spelling's deps can type the read. */
+export type DoctorReport = Awaited<ReturnType<typeof buildDoctorReport>>;
+
+/**
+ * The `phm imessage doctor` human rendering, shared verbatim with
+ * `ashlr fleet imessage-doctor` so the surfaces can never disagree: a
+ * header line, then one `<id>: <state> (<detail>)` row per check with the
+ * `fix:` hint appended on its own line unless the state is one of
+ * ok/set/info.
+ */
+export function imessageDoctorLines(report: { checks: readonly DoctorCheck[] }): string[] {
+  return ['iMessage intake (local evidence only)', ...report.checks.map((c) =>
+    `${c.id}: ${c.state} (${c.detail})${c.state === 'ok' || c.state === 'set' || c.state === 'info' ? '' : `\n  fix: ${c.fixHint}`}`)];
+}
