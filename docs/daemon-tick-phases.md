@@ -749,7 +749,16 @@ unverifiable journal or a degraded read now leaves adverse rows
 (`pass-error`, `src-journal-<state>`, `src-store-<state>`,
 `src-queue-<state>`, `src-jobs-<state>`; a missing store with no live
 prompt experiment stays a designed absence) instead of looking
-identical to a healthy pass over a quiet window. Both experiment pass
+identical to a healthy pass over a quiet window — plus `write-failed`,
+which marks a planned overlay's tmp+rename write under
+`queue/prompts/` throwing: every source can read clean and the pass
+still settles `ok` while the overlay never lands, so
+`experiment-backlog.ts` folds the journal's recurring `write-failed`
+rows (the feed's three-row/two-day bar, last sighting inside a day,
+no signal-free pass since) into an `improve discover` item — the one
+apply outcome no source-state signal or current-state cell can name;
+the journal's other signals stay owned by tick-health and this feed's
+own cells. Both experiment pass
 journals sit on the pass-journal cadence feed's watch list, so a dark
 producer surfaces as a staleness item. `routing`-kind exposure still
 stamps and tallies but has no consumer — its arms run identical

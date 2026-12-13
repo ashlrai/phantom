@@ -187,6 +187,36 @@ describe('appendExperimentPolicyApplyPass', () => {
     expect(journal!['signals']).toEqual(['src-journal-corrupt']);
   });
 
+  it('signals write-failed when planned prompt-overlay writes throw', async () => {
+    appendExperimentPolicyApplyPass(applyPass({
+      files: { applied: 1, alreadyApplied: 0, promptMissing: 0, promptUnsafe: 0, promptTooLarge: 0, writeFailed: 2 },
+    }), { runsDir: dir });
+    const [row] = await rowsFor('experiment-policy-apply');
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual(['write-failed']);
+    expect(row!['detail']).toContain('fWriteFailed=2');
+    expect(row!['detail']).toContain('src=journal:read store:read queue:read jobs:read');
+  });
+
+  it('keeps per-file prompt conditions and a clean write tally signal-free', async () => {
+    appendExperimentPolicyApplyPass(applyPass({
+      files: { applied: 0, alreadyApplied: 1, promptMissing: 2, promptUnsafe: 1, promptTooLarge: 1, writeFailed: 0 },
+    }), { runsDir: dir });
+    const [row] = await rowsFor('experiment-policy-apply');
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['detail']).toContain('fWriteFailed=0');
+  });
+
+  it('signals write-failed alongside source signals when both occur', async () => {
+    appendExperimentPolicyApplyPass(applyPass({
+      storeState: 'unreadable',
+      files: { applied: 0, alreadyApplied: 0, promptMissing: 0, promptUnsafe: 0, promptTooLarge: 0, writeFailed: 1 },
+    }), { runsDir: dir });
+    const [row] = await rowsFor('experiment-policy-apply');
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual(['write-failed', 'src-store-unreadable']);
+  });
+
   it('journals a reported runs-dir failure as pass-error', async () => {
     appendExperimentPolicyApplyPass(applyPass({
       error: 'runs-dir-invalid', journalState: 'missing', storeState: 'missing',
