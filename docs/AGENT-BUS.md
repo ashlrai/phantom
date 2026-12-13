@@ -5220,8 +5220,23 @@ To move an agent onto the unified bus:
 
 `src/core/fleet/bus-transport.ts` puts every carrier of agent-to-agent traffic
 behind one interface, so the local CLI lanes and external agent services are
-pluggable transports on this bus rather than separate paths. It is a library:
-no daemon or CLI command runs it yet, and it ships no external transport.
+pluggable transports on this bus rather than separate paths.
+`src/core/fleet/bus-transport-host.ts` is the host wiring: the one route table
+this host serves — the file bus carrying every role — behind the file
+dead-letter sink, which `phm fleet bus-transport` drives. `plan --to <role>`
+prints the health-ranked live candidates and every skipped transport with its
+reason without sending; `send --to <role> --from <label> --kind <kind>
+--body <json>` delivers one transport envelope through the router — role
+matching, health probes, retryable failover with backoff, TTL expiry and
+dead-lettering — and reports the `DeliveryReport` (`delivered` with the
+transport receipt and attempt log, `dead-lettered` recorded under
+`bus.dead-letter` when the retry budget or TTL ran out, `held` when the kill
+switch or comms pause is on, `invalid` when the envelope fails bus
+validation). There is still no daemon and no shipped external transport:
+egress is never approved, only the local file bus is registered, `--to
+bus.dead-letter` is refused to every send but the sink's own, and the letters
+a dead-lettered send files read back through `phm fleet bus-dead-letters` /
+`phm agents bus dead-letters`.
 
 **Transport.** A `BusTransport` has `id`, `boundary` (`local` or `external`)
 and four calls: `send(envelope)`, `poll(since)`, `ack(id)` and `health()`
