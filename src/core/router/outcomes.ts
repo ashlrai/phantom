@@ -3665,15 +3665,35 @@ export interface MarketRejectedLane {
  * One lane's recorded market view inside a route_decision row's
  * `ranking_inputs` — the lane_view() snapshot choose() sorted the
  * eligible lanes on at that instant (contrib/mac/work_market.py).
- * Only the bounded quality and capacity signals the outcome join
- * consumes are kept; quota stays out because the producer's figure
- * mixes percentage and credit units under one min(), and the
- * provenance/fit/spend-down fields describe the sort, not the lane.
+ * Only the bounded quality, capacity and quota-window signals the
+ * outcome join consumes are kept; quota stays out because the
+ * producer's figure mixes percentage and credit units under one
+ * min(), the provenance labels (`posture_reason`, `cost_class_reason`,
+ * `latency_source`) are measurement metadata rather than lane state,
+ * `fit` is a pure function of the kept posture and work_class,
+ * `allowance` is the Devin lane's unit-specific reservation internals,
+ * and `zero_cost`'s only true state was the Devin free-preview window
+ * the producer's own expiry constant has since closed. Of the
+ * `spend_down` projection only `projected_unused_pct` joins — the
+ * projected unspent subscription-allowance magnitude; its `posture`
+ * sibling folds into the kept `posture` label and `reason`/
+ * `hours_to_reset` duplicate the deadline lead or stay provenance.
  * Every field stays null when the row recorded none — unknown,
- * never a guessed market reading. `utilization` is derived, not
- * recorded: the row's `running`/`target` pair under the market's own
- * `max(1, target)` clamp when both parse, else null — the same
- * ratio the ranking sort reads, `running >= target` landing >= 1.
+ * never a guessed market reading. `utilization`,
+ * `advisory_utilization` and `deadline_lead_s` are derived, not
+ * recorded: utilization is the row's `running`/`target` pair under
+ * the market's own `max(1, target)` clamp when both parse, else null
+ * — the same ratio the ranking sort reads, `running >= target`
+ * landing >= 1; advisory_utilization is `running` over
+ * `max(1, advisory_target)`, the utilization against the fleet
+ * resource plan's advisory ceiling (`below_advisory_target`'s own
+ * `running < advisory` verdict lands under 1), null when the plan
+ * recorded no target for the lane; deadline_lead_s is the recorded
+ * `deadline_priority` epoch minus the decision row's own `ts` — the
+ * seconds until the lane's soonest expiring quota window the market
+ * projects will leave capacity unused (the sort's first key), null
+ * when the lane recorded no deadline and able to read slightly
+ * negative when the window's end precedes the row's timestamp.
  */
 export interface MarketLaneView {
   /** ranking_inputs[lane].empty_rate — the lane's recorded empty-finish fraction in [0, 1]. */
@@ -3688,6 +3708,12 @@ export interface MarketLaneView {
   posture: string | null;
   /** Derived running/max(1, target) utilization — the ratio the market's own ranking sort reads; null when either figure was unrecorded or malformed. */
   utilization: number | null;
+  /** Derived running/max(1, advisory_target) — utilization against the fleet resource plan's advisory ceiling; null when the plan recorded no advisory target for the lane or running was unrecorded. */
+  advisory_utilization: number | null;
+  /** Derived deadline_priority minus the decision row's ts — seconds until the lane's soonest expiring quota window projected to leave capacity unused; null when the lane recorded no deadline_priority. */
+  deadline_lead_s: number | null;
+  /** ranking_inputs[lane].spend_down.projected_unused_pct — the lane's recorded projected unspent subscription allowance in [0, 100] percent; null when no fresh spend-down projection was recorded. */
+  spend_down_projected_unused_pct: number | null;
 }
 
 /**
@@ -3695,7 +3721,7 @@ export interface MarketLaneView {
  * newest route_decision row's `ranking_inputs` entry for the
  * outcome's standing lane, carried on `o.market_view`. `lane`
  * records which lane the view describes (the outcome's own lane at
- * join time) so the label never guesses; the six signals stay null
+ * join time) so the label never guesses; the nine signals stay null
  * individually when the decision recorded none for that lane.
  */
 export interface MarketViewEvidence extends MarketLaneView {
@@ -3748,6 +3774,9 @@ const marketViewLatency = (v: unknown): number | null =>
 /** A recorded bounded label (cost_class/posture); anything outside the shape reads unrecorded. */
 const marketViewLabel = (v: unknown): string | null =>
   typeof v === 'string' && MARKET_VIEW_LABEL.test(v) ? v : null;
+/** A recorded non-negative finite figure (running counts); anything else reads unrecorded. */
+const marketViewCount = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 /**
  * The derived utilization figure — the same ratio the market's own
  * ranking sort reads: the row's recorded `running` over
@@ -3758,19 +3787,66 @@ const marketViewLabel = (v: unknown): string | null =>
  * unrecorded.
  */
 const marketViewUtilization = (entry: Record<string, unknown>): number | null => {
-  const running = entry['running'];
-  const target = entry['target'];
-  return typeof running === 'number' && Number.isFinite(running) && running >= 0
-    && typeof target === 'number' && Number.isFinite(target) && target >= 0
-    ? running / Math.max(1, target) : null;
+  const running = marketViewCount(entry['running']);
+  const target = marketViewCount(entry['target']);
+  return running !== null && target !== null ? running / Math.max(1, target) : null;
+};
+/**
+ * The derived advisory-utilization figure — the same ratio shape
+ * against the fleet resource plan's advisory ceiling: the row's
+ * recorded `running` over `max(1, advisory_target)` when both parse.
+ * `advisory_target` joins only as a positive finite figure — the
+ * producer writes `min(plan target, configured target)`, always a
+ * positive count — so a recorded 0 or malformed value reads
+ * unrecorded rather than dividing by a guessed ceiling. The market's
+ * own `below_advisory_target` verdict (`running < advisory`) lands
+ * under 1 on this ladder. Anything else reads unrecorded.
+ */
+const marketViewAdvisoryUtilization = (entry: Record<string, unknown>): number | null => {
+  const running = marketViewCount(entry['running']);
+  const advisory = entry['advisory_target'];
+  const advisoryTarget = typeof advisory === 'number' && Number.isFinite(advisory) && advisory > 0 ? advisory : null;
+  return running !== null && advisoryTarget !== null ? running / Math.max(1, advisoryTarget) : null;
+};
+/**
+ * The derived deadline-lead figure — the lane's recorded
+ * `deadline_priority` epoch (the market's first ranking-sort key:
+ * the soonest expiring quota window still projected to leave
+ * capacity unused) minus the decision row's own `ts`, in seconds.
+ * The priority joins only as a positive finite epoch — a deadline
+ * is always a future timestamp under the producer's contract — and
+ * the lead keeps its recorded sign so a window whose end precedes
+ * the row's timestamp reads slightly negative rather than clamped.
+ * Null when the lane recorded no usable deadline_priority.
+ */
+const marketViewDeadlineLead = (entry: Record<string, unknown>, ts: number): number | null => {
+  const priority = entry['deadline_priority'];
+  return typeof priority === 'number' && Number.isFinite(priority) && priority > 0 ? priority - ts : null;
+};
+/**
+ * The recorded spend-down projection's `projected_unused_pct` — the
+ * lane's projected unspent subscription allowance as a [0, 100]
+ * percentage (work_market.py's spend_down() bounds `unused` to that
+ * range by construction). The `spend_down` member joins only as a
+ * record; a missing member, a non-record value or an out-of-range
+ * figure reads unrecorded. Non-subscription lanes record the
+ * projection's null pct — the no-projection cohort, never a zero.
+ */
+const marketViewSpendDownUnused = (entry: Record<string, unknown>): number | null => {
+  const spendDown = entry['spend_down'];
+  if (!isLedgerRecord(spendDown)) return null;
+  const pct = spendDown['projected_unused_pct'];
+  return typeof pct === 'number' && Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
 };
 /**
  * One ranking_inputs lane entry under the bounded field shapes. The
  * entry joins as a record — a lane whose every field reads unrecorded
  * still yields an all-null view (recorded lane, unmeasured signals),
- * distinct from a lane the row never named.
+ * distinct from a lane the row never named. `ts` is the decision
+ * row's own recorded epoch-seconds timestamp, the reference the
+ * deadline lead derives against.
  */
-const marketLaneView = (v: unknown): MarketLaneView | null => {
+const marketLaneView = (v: unknown, ts: number): MarketLaneView | null => {
   if (!isLedgerRecord(v)) return null;
   return {
     empty_rate: marketViewRate(v['empty_rate']),
@@ -3779,6 +3855,9 @@ const marketLaneView = (v: unknown): MarketLaneView | null => {
     cost_class: marketViewLabel(v['cost_class']),
     posture: marketViewLabel(v['posture']),
     utilization: marketViewUtilization(v),
+    advisory_utilization: marketViewAdvisoryUtilization(v),
+    deadline_lead_s: marketViewDeadlineLead(v, ts),
+    spend_down_projected_unused_pct: marketViewSpendDownUnused(v),
   };
 };
 /**
@@ -3790,13 +3869,13 @@ const marketLaneView = (v: unknown): MarketLaneView | null => {
  * bounded lane-id shape and entries only as records; malformed
  * entries skip entry-by-entry, never guessed.
  */
-const marketLaneViews = (v: unknown): Record<string, MarketLaneView> | null => {
+const marketLaneViews = (v: unknown, ts: number): Record<string, MarketLaneView> | null => {
   if (!isLedgerRecord(v)) return null;
   const views: Record<string, MarketLaneView> = {};
   for (const [lane, entry] of Object.entries(v)) {
     if (Object.keys(views).length >= MARKET_VIEW_MAX_LANES) break;
     if (!LANE_BLOCKED_HINT.test(lane)) continue;
-    const view = marketLaneView(entry);
+    const view = marketLaneView(entry, ts);
     if (view !== null) views[lane] = view;
   }
   return views;
@@ -3868,7 +3947,9 @@ const marketRejectedLanes = (v: unknown): MarketRejectedLane[] | null => {
  * entry is malformed reads as unrecorded too. `ranking_inputs` folds
  * under the same newest-decision rule into `views` — each lane's
  * recorded market view (empty_rate, yield_rate, latency_s, cost_class,
- * posture and the derived running/target utilization) under the
+ * posture, the derived running/target utilization, the derived
+ * advisory-target utilization, the derived deadline lead and the
+ * recorded spend-down projected-unused percentage) under the
  * bounded field shapes, so the outcome join can attach the market's
  * recorded view of the lane that ran each job. Rows with a missing or
  * non-finite ts, a wrong schema/event, or a malformed job id are
@@ -3895,7 +3976,7 @@ export function foldRouteDecisions(text: string, throughEpochSeconds = Infinity)
     const overrideReason = isLedgerRecord(override) ? override['reason'] : undefined;
     const reasons = boundedReasonList(row['reason_codes']);
     const rejected = marketRejectedLanes(row['rejected_lanes']);
-    const views = marketLaneViews(row['ranking_inputs']);
+    const views = marketLaneViews(row['ranking_inputs'], ts);
     const decision: MarketRouteDecision = {
       lane: typeof lane === 'string' && LANE_BLOCKED_HINT.test(lane) ? lane : null,
       preferred: typeof preferred === 'string' && LANE_BLOCKED_HINT.test(preferred) ? preferred : null,

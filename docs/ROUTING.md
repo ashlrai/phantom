@@ -1572,15 +1572,25 @@ job: the lane's recorded `yield_rate` and `empty_rate`
 recorded `latency_s` model-latency estimate (the fleet's
 canonical seconds ladder), the derived `utilization`
 (recorded `running`/`target`, a saturation-aware ladder whose
-top band is the market's own `running >= target` verdict) and
-the recorded `cost_class`/`posture` bounded labels kept
-verbatim — reporting jobs, resolved, held and reverted merges,
+top band is the market's own `running >= target` verdict), the
+derived `advisory_utilization` (recorded `running` over the
+fleet resource plan's `advisory_target` ceiling, on the same
+ladder — under 1 is the market's own `below_advisory_target`
+verdict), the derived `deadline_lead_s` (the recorded
+`deadline_priority` epoch minus the decision row's timestamp —
+seconds until the lane's soonest expiring quota window, on its
+own urgent-to-distant ladder) and the recorded
+`spend_down.projected_unused_pct` (the projected unspent
+subscription allowance, a [0, 100] percentage on a quartile
+ladder), plus the recorded `cost_class`/`posture` bounded
+labels kept verbatim — reporting jobs, resolved, held and
+reverted merges,
 the held-merge rate, CI first-pass rate, mean `cost_usd` and
 mean `wall_s` figures, the recorded empty-finish verdict, the
 count of recorded figures for the signal (`figure_known`) and
 the exact in-band mean of that figure (`figure_mean`; label
 cells carry no figure, so `figure_known` stays 0 there). An
-outcome joins once per recorded view field — up to six cells
+outcome joins once per recorded view field — up to nine cells
 per job, the same overlap rule the market_reasons and
 market_rejected folds keep. This is the market-calibration
 verdict no other surface shows: the per-job `market_view=`
@@ -1603,9 +1613,14 @@ no standing lane (unlaunched outcomes), a lane the decision
 never named, or a decision without `ranking_inputs` — and
 outcomes whose field stayed null for a given signal join no
 cell for that signal: the untallied remainder is the
-no-reading cohort, never guessed onto a band. Cells present
+no-reading cohort, never guessed onto a band — a lane with no
+recorded deadline, advisory target or fresh spend-down
+projection likewise joins no cell for those signals rather
+than banding as zero. Cells present
 signal by signal in declaration order — `yield_rate`,
-`empty_rate`, `latency_s`, `utilization`, `cost_class`,
+`empty_rate`, `latency_s`, `utilization`,
+`advisory_utilization`, `deadline_lead_s`,
+`spend_down_projected_unused_pct`, `cost_class`,
 `posture` — numeric ladders running low to steep and label
 cells alphabetically, capped at 48; the block covers the whole
 retained window, not just the `--limit` page, and stays empty

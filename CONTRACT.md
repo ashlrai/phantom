@@ -1617,9 +1617,16 @@ the rejected lane's bounded identifier and `reasons` its recorded
 missing or all-unrecognizable, `[]` when recorded empty) — and
 `views` the recorded `ranking_inputs` snapshot keyed by bounded lane
 id, each entry `{empty_rate, yield_rate, latency_s, cost_class,
-posture, utilization}` under the bounded field shapes (`utilization`
-the derived running/max(1, target) ratio the market's own ranking
-sort reads, `null` when either figure is unrecorded or malformed;
+posture, utilization, advisory_utilization, deadline_lead_s,
+spend_down_projected_unused_pct}` under the bounded field shapes
+(`utilization` the derived running/max(1, target) ratio the market's
+own ranking sort reads, `advisory_utilization` the derived
+running/max(1, advisory_target) ratio against the fleet resource
+plan's advisory ceiling, `deadline_lead_s` the derived
+`deadline_priority` epoch minus the decision row's `ts` in seconds
+until the lane's soonest expiring quota window, each `null` when its
+inputs are unrecorded or malformed; `spend_down_projected_unused_pct`
+the recorded `spend_down.projected_unused_pct` [0, 100] percentage;
 `views` itself `null` when the
 row carried no ranking_inputs record). The join also sets
 `market_view` — the `views` entry for the outcome's standing lane,

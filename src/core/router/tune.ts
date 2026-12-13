@@ -499,7 +499,10 @@ export interface RouterTuneCohort {
    * that ran, joined by the outcome fold as `o.market_view`: the
    * lane_view() snapshot choose() sorted the eligible lanes on at
    * decision time (utilization, empty_rate, yield_rate, latency_s,
-   * cost_class and posture). Because the join requires the outcome's
+   * cost_class and posture, plus the quota-window signals
+   * advisory_utilization, deadline_lead_s and
+   * spend_down_projected_unused_pct this block does not tally).
+   * Because the join requires the outcome's
    * standing lane, every view in a cohort describes that cohort's own
    * lane — the block reads what the market itself saw of the executor
    * behind the cohort's merge evidence: a rate built on lanes the
