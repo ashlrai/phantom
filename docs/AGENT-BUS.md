@@ -5717,6 +5717,26 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
+`phm fleet bus-claim-key <acquire|renew|release>` is the fleet CLI spelling
+of the same three claim-key verbs — `acquire --key <claimKey> --lease-ms
+<1..3600000> [--owner <label>]`, `renew --key <claimKey> --token <token>
+--lease-ms <1..3600000>` and `release --key <claimKey> --token <token>
+--outcome <released|completed>` — dispatching to the identical
+`executeBusClaimBody` core the agents spelling and the
+`ashlr_agent_bus_claim` `claim` op run, under the identical per-op flag
+scoping the MCP adapter's key allowlist keeps (a flag an op does not take
+is a usage error), so an agent confined to `ashlr fleet` takes, extends
+and settles a v2 claim-key lease — the resource-claim half of the claim
+surface `fleet bus-claim`'s message-id leases and `fleet work-claim`'s
+feed-job claims sit beside — without shelling out to `phm`. `--owner`
+defaults to `PHM_AGENT_ID`, `--id` is the operation id feeding the
+deterministic lease source id so a retried acquire replays its receipt
+instead of double-leasing, `--root <absolute>` retargets the coordination
+store, and the `BusClaimResult` receipt prints as one JSON line either
+way — the same object `agents bus claim --json` emits, with `conflict`
+naming the holder and never the token. The fleet surface keeps the same
+exit convention — acquired/renewed/released/completed exit 0, invalid or
+usage exits 2, every other refusal exits 1.
 `phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--to <label>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
@@ -5888,8 +5908,9 @@ data in a single block; `--json` carries it as `framed` beside the full
 projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `phm fleet bus-claims` accepts the same flags on the fleet surface — the
-live claims-table read beside `fleet bus-claim`'s acquire/renew/release
-writes, `fleet work-claims`' durable journal and `fleet work-mine`'s
+live claims-table read beside `fleet bus-claim`'s message-id and
+`fleet bus-claim-key`'s claim-key acquire/renew/release writes,
+`fleet work-claims`' durable journal and `fleet work-mine`'s
 per-agent holds, answering "who holds this claim key" and "what is live
 across every origin" without leaving the fleet CLI — and
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
