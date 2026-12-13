@@ -468,6 +468,26 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
     const unmergedByIssue = new Map(unmergedRefs.map(entry => [entry.issue, entry]));
     const unknownByIssue = new Set(mergedUnknownSorted);
+    // The whole-supply verdict the per-item marks cannot state: when every
+    // ranked candidate sits in a doubt set — possibly-landed, tracker-
+    // flagged, or carrying an unfinished merged-reference check — no
+    // verified-clean item exists anywhere in the supply, so the page reads
+    // as exhausted clean work rather than a list of equal options. Doubt
+    // matches the tier partition exactly: contributorItemFlagged is the
+    // flagged verdict supplyContributorItems applied, a mergedRefs entry
+    // holding at least one positive PR number is the landed verdict (the
+    // same filter landedPrs applies to candidate.landedRefs), and an issue
+    // under mergedRefsUnknown has no finished landed-work check, so its
+    // clean-tier slot is unverified rather than verified-clean. A
+    // checkout-local item carries no issue row and reads clean-tier, so
+    // local supply keeps the verdict off whenever it exists.
+    const noCleanSupply = ranked.length > 0 && ranked.every(item => {
+      const issue = supplyIssueNumber(item.ref);
+      if (issue === null) return false;
+      if (contributorItemFlagged(item) || unknownByIssue.has(issue)) return true;
+      const landed = landedByIssue.get(issue);
+      return landed !== undefined && landed.prs.some(pr => Number.isInteger(pr) && pr > 0);
+    });
     const markedItems: SupplyContributorItem[] = items.map(item => {
       const issue = supplyIssueNumber(item.ref);
       if (issue === null) return item;
@@ -807,6 +827,19 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         ? 'ask for the agent-ready label on a well-scoped open issue — or file a bug or feature request and ask for the label'
         : 'file a bug or feature request and ask for the agent-ready label';
       console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
+    }
+    // The all-doubtful verdict, named once the way the empty-supply note
+    // names its own: when the whole ranked supply sits in a doubt set the
+    // scan found no verified-clean candidate, so every listed item is
+    // verify-first work — possibly-landed, tracker-flagged or unfinished-
+    // check — rather than untouched supply. The per-item marks and the
+    // landed/flagged/unknown notices above name which doubt each item
+    // carries; this line names the aggregate so an all-doubtful page does
+    // not read as five equally-good options. The route to cleaner work is
+    // the same triage path the empty note names: well-scoped issues that
+    // verify cleanly.
+    if (noCleanSupply) {
+      console.log('No verified-clean supply — every candidate the scan found is possibly-landed, tracker-flagged or carries an unfinished merged-reference check, so each listed item is verify-first work. To put cleaner work on this list, file a well-scoped bug or feature request and ask for the agent-ready label once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.');
     }
     // The footer names the tracker, the flow doc's fetchable URL, the
     // readiness command and the compute join, not only the repo-relative
