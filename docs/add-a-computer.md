@@ -480,7 +480,9 @@ A pending job, or one whose claim already lapsed, turns terminal at once and
 can never run. A job a node still holds answers `held` and names the
 claiming node and its lease expiry; run the same command again once the
 claim lapses or the job completes — a completed job then reads back
-`completed`, a lapsed one withdraws. Withdrawal ends the job like
+`completed`, a lapsed one withdraws. The `held` reply's `next` field prints
+that same retry command so a scripted `--json` producer drives the retry
+off the reply instead of rebuilding it. Withdrawal ends the job like
 completion does — the id stays reserved under the single-use rule, so
 different work still needs a new id — and an unknown id or another owner's
 job answers `absent`, naming the other owner scopes the store knows when it

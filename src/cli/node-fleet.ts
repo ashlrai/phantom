@@ -2719,6 +2719,23 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         out['next'] = `phm node pull --node ${nodeId} --session ${session}`;
       }
     }
+    // A held withdraw is the one lifecycle answer that reports a deferred
+    // action — re-run the withdraw once the claim lapses or the job completes
+    // — yet handed a --json consumer no runnable command, the same gap the
+    // empty pull's heartbeatStale fix below closes. expiresAt already names
+    // when the retry lands; `next` names the command itself so a script drives
+    // the retry loop off the reply instead of reconstructing argv. The command
+    // is the one the doc prescribes ("run the same command again"): withdraw
+    // reads a completed job and a lapsed claim correctly either way, so the
+    // same retry serves both resolutions. Stays in the CLI layer like the
+    // other `next` fields: runNodeFleet is shared with the SSH endpoint,
+    // where a pool producer withdraws through the pool, not `phm node`.
+    if (verb === 'withdraw' && out['state'] === 'held') {
+      const jobId = flags.get('--job'), owner = flags.get('--owner');
+      if (jobId !== undefined && owner !== undefined) {
+        out['next'] = `phm node withdraw --job ${jobId} --owner ${owner}`;
+      }
+    }
     // A fresh enqueue's reply is the bare id; the job it queued is the same one
     // `phm node plan` routes, so name that assignment — a node id, or the plan's
     // own fix when no live node can take it — instead of leaving the first
