@@ -452,7 +452,7 @@ export function contributorLeaveCommand(nodeId: string, session: number): string
  *  record — the single spelling the localNodes `pull` field and any text
  *  clause naming it share, so --json and text can never name different claim
  *  commands. */
-export function contributorPullCommand(nodeId: string, session: number): string {
+function contributorPullCommand(nodeId: string, session: number): string {
   return `phm node pull --node ${nodeId} --session ${session}`;
 }
 
