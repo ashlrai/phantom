@@ -6464,3 +6464,62 @@ entries also carry
 `review_defect_known`/`review_defect_rate` for
 every policy, so the per-lane defect-reject evidence
 rides the journal whatever pick the record names.
+
+A forty-first registered policy,
+`skip-decline-rate`, ranks the same eligible
+candidates by the recorded standing skip-gate
+decline share over each lane's
+decline-evidenced cohort outcomes in this
+(repo, work_class) — `skipped === true` over the
+outcomes whose retained window recorded a decline
+verdict (`skipped` non-null: the standing decline
+itself, or a recorded decline a later dispatch
+superseded to `false`). This is the launch-churn
+signal the merge, finish, exit and wait tallies
+structurally cannot see: a job the empty gate or
+precheck declined and nothing ever dispatched again
+never ran — it resolves no merge verdict and no
+finish row, so every delivery-conditioned policy
+reads it as absence rather than waste — while a
+superseded decline did launch and reads like any
+other run. The tally runs over every member
+outcome under the same coverage the sibling
+launch-verdict fields apply — held merges, resolved
+failures and in-flight claims alike, because the
+decline is recorded on the job at its launch
+decision, before any merge resolution — while an
+outcome whose retained window recorded no decline
+(never evaluated by the gate, only dry-run
+receipts, or evidence that aged out) contributes
+nothing, never a guessed declined or clean launch.
+The share is correlational cohort evidence, never
+a causal claim: it reflects per-lane task mix
+(which cohorts draw already-done or repeat work
+the gate proves empty) as much as lane choice.
+skip-decline-outcomes.ts already folds the same
+standing verdicts per reason over the retained
+window for `phm router outcomes`, and the
+empty-gate backlog turns recurring declines into
+queue items over the raw receipts; nothing routes
+on them per lane. A lane is evidenced only when at
+least `minSupport` (3) of its cohort outcomes
+carry a recorded decline verdict; lanes below that
+bar stay unranked, and the policy reports
+`insufficient_support` (`no_skip_decline_evidence`)
+when no eligible lane reaches the bar, never a
+guessed pick. The lowest recorded share wins — a
+lane whose declines keep standing starves more of
+its routed work than one whose declines resolve
+into launches — live keeps ties, and a
+disagreement means an evidenced lane strictly
+undercut the live lane's recorded standing-decline
+share. Its evidence is the outcome fold the sync
+already reads, so `route-shadow-eval-sync`
+evaluates it beside `class-failure-avoidance` on
+every request — no separate journal — and `phm
+route shadow eval --policy skip-decline-rate` runs
+the same comparison by hand. Each record's
+`lane_stats` entries also carry
+`skip_decline_known`/`skip_decline_rate` for every
+policy, so the per-lane decline evidence rides the
+journal whatever pick the record names.
