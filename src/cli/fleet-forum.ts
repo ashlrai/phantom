@@ -43,7 +43,17 @@ export async function cmdFleetForum(args: string[]): Promise<number> {
   // --help/-h anywhere — and a bare verb — prints usage on stdout and exits
   // 0, the same contract `phm forum` keeps.
   if (!args.length || args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
-  const invalid = (): number => { console.error(USAGE); return 2; };
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape fleet owner-pair and the fleet-read verbs print, read off
+  // raw argv since the failing token can precede the flag; stderr keeps the
+  // prose usage and exit stays 2. The forum op's own {ok:false,reason}
+  // documents are read results, never argv refusals.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'forum', readOnly: true,
+      error: { code: 'usage', message: USAGE.split('\n')[0], fix: 'Run: phm fleet forum --help' } }));
+    console.error(USAGE); return 2;
+  };
   const [op, ...rest] = args;
   if (!OPS.has(op!)) return invalid();
   const valueFlags = VALUE_FLAGS[op!]!;
