@@ -1,7 +1,7 @@
 /** Thin argv adapter for the unified agent bus (src/core/agents/bus-unified.ts). Exit 0 ok, 1 refused, 2 usage. */
 import { isAbsolute } from 'node:path';
 import {
-  agentChannelNameSchema, agentIdentityContainsMatch, agentIdentityRunsOnCli, agentIdentityRunsOnProvider, agentParticipantContainsMatch, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
+  agentChannelNameSchema, BUS_CLIS, createAgentChannel, filterAgentIdentityRoster, formatAgentIdentityCard, formatAgentIdentityRoster, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
@@ -1924,26 +1924,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       // --contains narrows every section by the names it carries — an
       // identity's labels and display name, a participant's participantId
       // and displayName, a channel's name — composing conjunctively with
-      // the enum filters.
-      const identities = read.registry.identities
-        .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
-          (cli === undefined || agentIdentityRunsOnCli(identity, cli)) &&
-          (contains === undefined || agentIdentityContainsMatch(identity, contains)));
-      const participants = (provider === undefined ? roster
-        : roster.filter(participant => participant.provider === provider))
-        .filter(participant => contains === undefined || agentParticipantContainsMatch(participant, contains));
-      const channels = contains === undefined ? read.registry.channels
-        : read.registry.channels.filter(channel => channel.name.includes(contains));
-      const lines = [
-        ...identities.map(i => `${i.handle.padEnd(16)} ${i.id}  runtimes=${i.runtimes.map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-'}${i.aliases.length ? `  aliases=${i.aliases.join(',')}` : ''}`),
-        ...participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
-      ];
-      const payload = { status: 'ok', identities, channels, participants,
-        ...(provider === undefined ? {} : { provider }), ...(cli === undefined ? {} : { cli }),
-        ...(contains === undefined ? {} : { contains }) };
-      const filters = [provider === undefined ? '' : ` provider ${provider}`, cli === undefined ? '' : ` cli ${cli}`,
-        contains === undefined ? '' : ` contains ${contains}`].join('');
-      const shown = lines.length ? lines : [filters === '' ? 'No identities registered.' : `No agents on${filters}.`];
+      // the enum filters. filterAgentIdentityRoster is the one join the
+      // fleet identities read and both identities MCP tools share.
+      const page = filterAgentIdentityRoster(read.registry, roster, { provider, cli, contains });
+      const payload = { status: 'ok', ...page };
+      const shown = formatAgentIdentityRoster(page);
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, shown);
       out(json ? JSON.stringify(framed === undefined ? payload : { ...payload, framed })
         : framed ?? shown.join('\n'));
@@ -1970,19 +1955,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = busAgentView(arg, env, options);
       if (result.status !== 'ok') return finish(result, '');
-      const runtimes = result.identity.runtimes
-        .map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-';
-      // displayName is stored text: control characters flatten before it reaches a line.
-      // eslint-disable-next-line no-control-regex
-      const display = result.identity.displayName.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
-      const lines = [
-        `${result.identity.handle} ${result.identity.id} ${result.address}` +
-          (result.self ? ` cli=${result.cli ?? '-'}` : ''),
-        `  display=${display === '' ? '-' : display} created=${new Date(result.identity.createdAt).toISOString()}`,
-        `  runtimes=${runtimes}`,
-        ...(result.identity.aliases.length ? [`  aliases=${result.identity.aliases.join(',')}`] : []),
-        `  channels=${result.channels.join(',') || '-'}`,
-      ];
+      const lines = formatAgentIdentityCard(result);
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
         : framed ?? lines.join('\n'));
