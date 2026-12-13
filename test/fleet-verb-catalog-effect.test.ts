@@ -82,7 +82,7 @@ describe('fleet verb catalog effect inference', () => {
     // 'read' so an agent can tell a report from a mutation.
     const reads = [
       'admission', 'bus-follow', 'bus-status', 'bus-thread', 'canary-ladder',
-      'caps-route', 'channel-health', 'ci-nightly', 'coding-regret',
+      'caps-route', 'channel-health', 'ci-nightly', 'claim-execution', 'coding-regret',
       'coding-sample', 'defer-stale', 'dot-evidence', 'draft-check',
       'edges', 'email-diagnosis', 'eval-report', 'gmail-status', 'idle-slots', 'job-precheck',
       'job-read', 'job-shape', 'lane-stall', 'lane-starve', 'launch-stall',

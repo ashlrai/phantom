@@ -174,6 +174,11 @@ const READ_ONLY_HELPERS = new Set([
   'readClaims', 'readClaimsState', 'readSlackTraceClaims', 'readSlackTraceClaimsState',
   'readClaimedTsv', 'readQueuedClaims', 'readQueuedPathClaims', 'readReadyRetryBlocks',
   'readClaimStoreDrift',
+  // Claim-execution verb and its shared adapter (fleet-claim-execution,
+  // claim-execution-mcp): readFleetClaimExecution only joins the board and
+  // the bounded process snapshot into the sanitized report — the 'Claim'
+  // inner word is the join's name, never a claim mutation.
+  'cmdFleetClaimExecution', 'readFleetClaimExecution',
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',

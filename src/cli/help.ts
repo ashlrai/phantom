@@ -1111,7 +1111,7 @@ export function agentDocsText(): string {
   lines.push('board|inbox|claims|returns reads (`fleet_coordination_*`) over MCP;');
   lines.push('read-only, server-owned ledger, unknown stays unknown.');
   lines.push('Fleet claim execution: ashlr_fleet_claim_execution — the');
-  lines.push('`fleet_claim_execution` claim-vs-worker join');
+  lines.push('`phm fleet claim-execution`/`fleet_claim_execution` claim-vs-worker join');
   lines.push('(`fleet.claim-execution.v1`) over MCP; read-only, no');
   lines.push('arguments, RUNNING needs a matched worker, unknown stays unknown.');
   lines.push('Fleet surface owner: ashlr_fleet_surface_owner — the sanitized');
