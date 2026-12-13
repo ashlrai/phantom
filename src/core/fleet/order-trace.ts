@@ -1,6 +1,7 @@
 import { open, readFile, readdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { parseLedgerTs } from '../metrics/loop.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { readQueuedLanes } from './order-queued-lanes.js';
 
@@ -12,6 +13,12 @@ export interface OrderTraceJob {
   /** ISO time of the newest `outcome` row with `empty: true` for this job;
    * set only on jobs that are neither merged nor published. */
   endedEmptyAt?: string;
+  /** ISO time of the job's merge evidence — the earliest parseable stamp
+   * across its merge rows (the merge-specific `mergedAt`/`merged_at`
+   * fields first, then the shared timestamp dialect, never later than the
+   * read's clock). Set only on merged jobs whose evidence carried a stamp;
+   * absent means unknown, never a guessed merge time. */
+  mergedAt?: string;
 }
 export interface OrderTraceV1 {
   v: 1;
@@ -115,6 +122,19 @@ function hasMergeEvidence(row: Record<string, unknown>): boolean {
   }
   return false;
 }
+/** Merge-stamp fields on a merge-evidence row: the merge-specific spellings
+ * first (the reconciler's own mergedAt/merged_at), then the shared timestamp
+ * dialect. The first parseable value wins; a stamp later than `nowMs` is
+ * clock skew, never a merge time, so it resolves to null rather than
+ * falling through to a staler field. */
+const MERGE_STAMP_KEYS = ['mergedAt', 'merged_at', ...TS_LEDGER_KEYS] as const;
+function mergeStampMs(row: Record<string, unknown>, nowMs: number): number | null {
+  for (const key of MERGE_STAMP_KEYS) {
+    const ms = parseLedgerTs(row[key]);
+    if (ms !== null) return ms <= nowMs ? ms : null;
+  }
+  return null;
+}
 function sourceError(error: unknown): 'missing' | 'degraded' {
   return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
 }
@@ -128,12 +148,13 @@ async function boundedText(path: string, bytes: number): Promise<string> {
 }
 export async function readOrderTrace(opts: { runsDir?: string; now?: () => number; maxBodies?: number } = {}): Promise<OrderTraceV1> {
   const root = opts.runsDir ?? join(homedir(), '.ashlr-runs');
+  const nowMs = (opts.now ?? Date.now)();
   const [inbox, queued] = await Promise.all([
     readInboxEntries({ runsDir: root, limit: Number.MAX_SAFE_INTEGER }),
     readQueuedLanes(root),
   ]);
   const result: OrderTraceV1 = {
-    v: 1, generatedAt: new Date((opts.now ?? Date.now)()).toISOString(),
+    v: 1, generatedAt: new Date(nowMs).toISOString(),
     // A tail-truncated inbox read is degraded coverage, not a failed read:
     // orders from the observed window still list while `inboxTailTruncated`
     // lets consumers that can use partial data say "may be incomplete".
@@ -165,7 +186,7 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
   }
   if ((!directories || !files.length) && result.sources.prompts === 'healthy') result.sources.prompts = 'missing';
   const publishes = new Map<string, { url: string; ts: number }>();
-  const merges = new Map<string, string | null>();
+  const merges = new Map<string, { url: string | null; atMs: number | null }>();
   const empties = new Map<string, number>();
   try {
     const text = await readFile(join(root, 'metrics', 'jobs.jsonl'), 'utf8');
@@ -176,7 +197,16 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
         const merged = id !== null && id.startsWith('RQ-') && hasMergeEvidence(row);
         if (merged) {
           const url = pickStr(row, URL_LEDGER_KEYS);
-          merges.set(id, url ?? merges.get(id) ?? null);
+          const stamp = mergeStampMs(row, nowMs);
+          const prev = merges.get(id);
+          merges.set(id, {
+            url: url ?? prev?.url ?? null,
+            // Earliest recorded merge stamp wins, like jobTimelines' mergedAt:
+            // replays and reconciler copies re-affirm the same merge, and the
+            // first stamp is the conservative read for staleness checks.
+            atMs: stamp === null ? prev?.atMs ?? null
+              : prev?.atMs != null ? Math.min(prev.atMs, stamp) : stamp,
+          });
         }
         const event = pickStr(row, EVENT_LEDGER_KEYS);
         const normalized = event === 'published' ? 'publish' : event;
@@ -227,7 +257,8 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
         lane = /^launched\s+RQ-[\w-]+\s+(\S+)/m.exec(marker)?.[1] ?? null;
       } catch (error) { if (sourceError(error) === 'degraded') result.sources.prompts = 'degraded'; }
       const publish = publishes.get(file.id);
-      const state: OrderTraceJob['state'] = merges.has(file.id) ? 'merged' : publish ? 'published' : launched ? 'launched' : 'queued';
+      const merge = merges.get(file.id);
+      const state: OrderTraceJob['state'] = merge !== undefined ? 'merged' : publish ? 'published' : launched ? 'launched' : 'queued';
       // A still-queued job has no launch marker; queue/ready.tsv is the only
       // artifact naming its routed lane. The marker stays authoritative for
       // launched, published and merged jobs.
@@ -237,7 +268,9 @@ export async function readOrderTrace(opts: { runsDir?: string; now?: () => numbe
       for (const order of result.orders) {
         if (!cached.keys.includes(order.key) || order.jobs.some(job => job.id === file.id)) continue;
         if (cached.channel !== null && order.source.toLowerCase() !== cached.channel) continue;
-        order.jobs.push({ id: file.id, lane, state, url: publish?.url ?? merges.get(file.id) ?? null, ...(endedEmpty !== undefined ? { endedEmptyAt: endedEmpty } : {}) });
+        order.jobs.push({ id: file.id, lane, state, url: publish?.url ?? merge?.url ?? null,
+          ...(endedEmpty !== undefined ? { endedEmptyAt: endedEmpty } : {}),
+          ...(merge?.atMs != null ? { mergedAt: new Date(merge.atMs).toISOString() } : {}) });
       }
     } catch { result.sources.prompts = 'degraded'; }
   }
