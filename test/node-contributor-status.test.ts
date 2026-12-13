@@ -468,6 +468,25 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('move it aside and rejoin');
   });
 
+  it('names the real $ASHLR_HOME store path in the broken-store repair, not ~/.ashlr', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // docs/add-a-computer.md's scratch-home exercise sets ASHLR_HOME, so the
+    // repair must name that store — the default ~/.ashlr spelling would send
+    // the contributor to inspect a different (or absent) registry. The fleet
+    // verbs' store failures already print the home-contracted path; this
+    // clause now spells it the same way.
+    expect(body).toContain(`inspect ${join(home, 'nodes', 'nodes.json')}`);
+    expect(body).not.toContain('~/.ashlr/nodes');
+  });
+
   it('answers localNodes:null on a pool-configured Mac even with a joined node', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
