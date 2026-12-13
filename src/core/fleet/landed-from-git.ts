@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 
-export const LANDED_GIT_SCHEMA = 'fleet.landed.v1';
+const LANDED_GIT_SCHEMA = 'fleet.landed.v1';
 export interface LandedJob { id: string; repo: string; sha: string; at: string }
 export interface LandedRepoReading { repo: string; ok: boolean; jobs: number; reason?: string }
 export interface LandedFromGit {

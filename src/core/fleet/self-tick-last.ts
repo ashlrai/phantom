@@ -26,7 +26,7 @@ export const SELF_TICK_HISTORY = 'queue/self-tick.jsonl';
 export const SELF_TICK_HISTORY_KEEP_LINES = 500;
 
 /** The schema name of both the last record and each history line. */
-export const SELF_TICK_RECORD_SCHEMA = 'fleet.self-tick-record.v1';
+const SELF_TICK_RECORD_SCHEMA = 'fleet.self-tick-record.v1';
 
 /** A step report whose JSON exceeds this is stored as { truncated: true }. */
 const STEP_REPORT_MAX_BYTES = 16 * 1024;
