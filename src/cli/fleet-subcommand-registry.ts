@@ -107,6 +107,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'claude-quota': () => import('./fleet-claude-quota.js'),
   'coding-regret': () => import('./fleet-coding-regret.js'),
   'coding-sample': () => import('./fleet-coding-sample.js'),
+  'comms-agent': () => import('./fleet-comms-agent.js'),
   'comms-diagnose': () => import('./fleet-comms-diagnose.js'),
   'comms-inbox': () => import('./fleet-comms-inbox.js'),
   'comms-readiness': () => import('./fleet-comms-readiness.js'),

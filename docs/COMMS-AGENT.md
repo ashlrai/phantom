@@ -101,6 +101,12 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
 
 ## Commands
 
+`ashlr fleet comms-agent status|runs|drafts|inbox|archive|sends` serves the
+same six reads — the identical projections, filter grammar, `--dir <runs>`
+root resolution, `--frame <cli>` blocks and unavailable verdicts — for an
+agent confined to the fleet surface; `run` and `intake` stay on the
+`phm comms-agent` spelling below.
+
 ```sh
 phm comms-agent status --json
 phm comms-agent run --lanes claude,local --json
