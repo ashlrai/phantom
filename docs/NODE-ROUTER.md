@@ -513,8 +513,14 @@ One refusal still carries reply fields beside `error`: a `join --json` whose
 arguments parse but whose join is then refused — the runtime floor, bad caps,
 an unreachable store — includes the same `guide`/`guideUrl`/`contributorFleet`
 first-run pointers a successful join reply carries, exactly when the
-walkthrough and the works-today paths matter most; a malformed argv and every
-other verb's failure keep the plain `{error}` shape.
+walkthrough and the works-today paths matter most. A refusal that lands after
+the join's machine probes already ran — a `node-live` re-join or a store
+failure, not the pre-probe runtime floor or bad caps — also carries the same
+advertisement fields the success reports (`autoCaps`, `capsHint`,
+`installedClis`, the provider/gh sign-in verdicts and their login fixes), so
+the leave-and-rejoin the fix names is as informed as the join that was
+refused; a malformed argv and every other verb's failure keep the plain
+`{error}` shape.
 Every `phm node` verb keeps that envelope — the fleet verbs, `pool`, `watch`,
 `worker`, `self-update`, `capacity`, `route`, `lanes`, `bridge`, and unknown
 verbs or bad arguments at the dispatcher. `error.code` names the refusal
