@@ -65,6 +65,7 @@ export const MERGE_RECUT_RATE_SHADOW_POLICY = 'merge-recut-rate' as const;
 export const HINT_EXECUTION_RATE_SHADOW_POLICY = 'hint-execution-rate' as const;
 export const MERGE_RETRY_RATE_SHADOW_POLICY = 'merge-retry-rate' as const;
 export const MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY = 'merge-review-block-rate' as const;
+export const REVIEW_UNJUDGED_RATE_SHADOW_POLICY = 'review-unjudged-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -101,6 +102,7 @@ export const SHADOW_POLICY_NAMES = [
   ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY,
   MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY,
   MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY,
+  REVIEW_UNJUDGED_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1848,6 +1850,44 @@ export interface ShadowLaneStats {
    * field existed.
    */
   failure_class_coverage?: number | null;
+  /**
+   * Cohort outcomes whose standing pull request carries any recorded
+   * cross-model review verdict — approve, reject, failed or skipped
+   * alike — the review-unjudged-rate policy's evidence count, tallied
+   * over every member outcome like the sibling evidence fields (held
+   * merges, resolved failures and in-flight claims alike): the review
+   * record is written on the PR regardless of the job's merge
+   * resolution. This is a wider denominator than review_known's —
+   * that tally counts only the approve/reject verdicts, while this
+   * one counts every verdict row the producer recorded, because the
+   * producer's non-verdicts are exactly what the policy measures. An
+   * outcome whose standing PR carries no recorded review row —
+   * never reviewed, the cross-review join did not resolve the claim,
+   * or evidence that aged out — contributes nothing, never a guessed
+   * judged or unjudged review. Absent on records written before the
+   * field existed.
+   */
+  review_unjudged_known?: number;
+  /**
+   * Review non-verdicts over review_unjudged_known — the share of a
+   * lane's review-evidenced cohort outcomes whose newest recorded
+   * cross-model review verdict was a producer non-verdict: `failed`
+   * (the reviewer could not run) or `skipped` (the change escalated
+   * before a model was asked). This is the review-pipeline coverage
+   * signal the verdict-conditioned policies structurally cannot see:
+   * review-acceptance and review-defect-rate both divide by
+   * approve/reject rows only, so a lane whose PRs keep drawing
+   * failed or skipped reviews reads an ordinary accept rate and
+   * defect share over the judged subset while most of its work
+   * never reached a verdict at all. The share mixes reviewer
+   * infrastructure gaps with changes that escalated before review,
+   * so it is correlational cohort evidence, never a causal claim —
+   * and a fleet-wide reviewer outage or review-policy change hits
+   * every lane alike. Null when review_unjudged_known is 0 —
+   * unknown, never zero. Absent on records written before the field
+   * existed.
+   */
+  review_unjudged_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -2043,7 +2083,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, mergeReviewBlockHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, mergeReviewBlockHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0, reviewUnjudgedKnown: 0, reviewUnjudgedHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2150,6 +2190,24 @@ export function evaluateShadowPolicy(
         cell.reviewDefectKnown += 1;
         if (o.cross_review.reasons.some(code => REVIEW_DEFECT_REASONS.has(code))) cell.reviewDefectHits += 1;
       }
+    }
+    // The review-unjudged-rate evidence accumulates under the same
+    // standing-PR join but counts every recorded verdict — approve,
+    // reject, failed and skipped alike — because the producer's
+    // non-verdicts are exactly what this rate measures: a newest
+    // cross_review verdict of failed (the reviewer could not run)
+    // or skipped (the change escalated before a model was asked)
+    // joins the numerator, while an approve or reject — however its
+    // reasons read — is a reached verdict and never does. An
+    // outcome whose standing PR carries no recorded review row
+    // contributes nothing: unknown review coverage is never scored
+    // as judged or unjudged, and the tally runs over held merges,
+    // resolved failures and in-flight claims alike because the
+    // review record is written on the PR regardless of the job's
+    // merge resolution.
+    if (o.cross_review != null) {
+      cell.reviewUnjudgedKnown += 1;
+      if (o.cross_review.outcome === 'failed' || o.cross_review.outcome === 'skipped') cell.reviewUnjudgedHits += 1;
     }
     // The empty-finish evidence accumulates under the same coverage
     // rule the tune cohort's empty tallies and lane-outcomes' per-lane
@@ -3078,6 +3136,7 @@ export function evaluateShadowPolicy(
       dupcheck_known: c.dupcheckKnown, already_done_rate: c.dupcheckKnown > 0 ? round4(c.dupcheckAlreadyDone / c.dupcheckKnown) : null,
       repeat_known: c.repeatKnown, repeat_rate: c.repeatKnown > 0 ? round4(c.repeatDelivered / c.repeatKnown) : null,
       failure_class_known: c.failureClassKnown, failure_class_coverage: c.failureClassKnown > 0 ? round4(c.failureClassCovered / c.failureClassKnown) : null,
+      review_unjudged_known: c.reviewUnjudgedKnown, review_unjudged_rate: c.reviewUnjudgedKnown > 0 ? round4(c.reviewUnjudgedHits / c.reviewUnjudgedKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
       hint_exec_known: ht?.executed ?? 0,
@@ -5929,6 +5988,63 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['merge_review_block_preference', 'no_escalation']
         : winners.length > 1 ? ['top_merge_review_block_tie'] : ['live_merge_review_block_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === REVIEW_UNJUDGED_RATE_SHADOW_POLICY) {
+    // review-unjudged-rate ranks the same eligible candidates by the
+    // recorded review non-verdict share over each lane's
+    // review-evidenced cohort outcomes in this (repo, work_class) —
+    // outcomes whose standing pull request's newest recorded
+    // cross-model review verdict was a producer non-verdict
+    // (`failed`: the reviewer could not run; `skipped`: the change
+    // escalated before a model was asked) over every outcome whose
+    // standing PR carries any recorded verdict — approve, reject,
+    // failed or skipped alike. This is the review-pipeline coverage
+    // signal the verdict-conditioned policies structurally cannot
+    // see: review-acceptance and review-defect-rate both divide by
+    // approve/reject rows only, so a lane whose PRs keep drawing
+    // failed or skipped reviews reads an ordinary accept rate and
+    // defect share over the judged subset while most of its work
+    // never reached a verdict at all. The tally runs over every
+    // member outcome under the same standing-PR join — held merges,
+    // resolved failures and in-flight claims alike — because the
+    // review record is written on the PR regardless of the job's
+    // merge resolution; an outcome with no joined review row
+    // contributes nothing, never a guessed judged or unjudged
+    // review. A lane is evidenced only when at least minSupport of
+    // its cohort outcomes carry a recorded review verdict — the
+    // same bar the sibling review policies apply to their own
+    // denominators; lanes below that bar stay unranked. The share
+    // is correlational cohort evidence, never a causal claim —
+    // failed/skipped rows mix reviewer-infrastructure gaps with
+    // changes that escalated before review, and a fleet-wide
+    // reviewer outage or review-policy change hits every lane
+    // alike. The lowest recorded share wins — a lane whose PRs
+    // keep failing to reach a verdict is the worse bet even when
+    // its judged accept rate looks clean — live keeps ties, and a
+    // disagreement means an evidenced lane strictly recorded a
+    // lower non-verdict share than the live lane's. 'supported'
+    // requires at least one eligible lane reaching the evidence
+    // bar — anything less is the same honest absence the sibling
+    // policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.review_unjudged_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_review_unjudged_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.review_unjudged_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['review_unjudged_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_review_unjudged_tie'] : ['live_review_unjudged_best'],
       lane_stats: laneStats,
     };
   }

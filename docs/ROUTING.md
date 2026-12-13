@@ -7897,3 +7897,113 @@ per-lane merge-review-block
 evidence rides the
 journal whatever pick the
 record names.
+
+A fifty-fifth registered
+policy, `review-unjudged-rate`,
+ranks the same eligible
+candidates by the recorded
+review non-verdict share over
+each lane's review-evidenced
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing pull
+request's newest recorded
+cross-model review verdict
+was a producer non-verdict
+(`failed`: the reviewer
+could not run; `skipped`:
+the change escalated before
+a model was asked) — over
+`review_unjudged_known`,
+every outcome whose standing
+PR carries any recorded
+verdict, approve, reject,
+failed or skipped alike.
+This is the review-pipeline
+coverage signal the
+verdict-conditioned policies
+structurally cannot see:
+`review-acceptance` and
+`review-defect-rate` both
+divide by approve/reject
+rows only, so a lane whose
+PRs keep drawing failed or
+skipped reviews reads an
+ordinary accept rate and
+defect share over the
+judged subset while most of
+its work never reached a
+verdict at all. The tally
+runs over every
+review-evidenced member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims alike
+— because the review record
+is written on the PR
+regardless of the job's
+merge resolution; an outcome
+whose standing PR carries no
+recorded review row
+contributes nothing: unknown
+review coverage is never
+scored as judged or
+unjudged. The share is
+correlational cohort
+evidence, never a causal
+claim — failed/skipped rows
+mix reviewer-infrastructure
+gaps with changes that
+escalated before review, and
+a fleet-wide reviewer outage
+or review-policy change hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its
+cohort outcomes carry a
+recorded review verdict —
+the same bar the sibling
+review policies apply to
+their own denominators;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_review_unjudged_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep failing
+to reach a verdict is the
+worse bet even when its
+judged accept rate looks
+clean — live keeps ties, and
+a disagreement means an
+evidenced lane strictly
+recorded a lower non-verdict
+share than the live lane's.
+Its evidence is the outcome
+fold the sync already reads,
+so `route-shadow-eval-sync`
+evaluates it beside
+`merge-review-block-rate` on
+every request — no separate
+journal — and `phm route
+shadow eval --policy
+review-unjudged-rate` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`review_unjudged_known` and
+`review_unjudged_rate` —
+divided by the same wider
+verdict coverage
+`review_known`'s approve/
+reject tally cannot see —
+for every policy, so the
+per-lane review non-verdict
+evidence rides the journal
+whatever pick the record
+names.
