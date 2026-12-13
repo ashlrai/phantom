@@ -33,7 +33,7 @@ const USAGE = `Usage:
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy> [args] [--json]`;
+  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy|report> [args] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -506,7 +506,8 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment policy put <doc.json> [--json]
   phm improve experiment policy list [--json]
   phm improve experiment policy get <digest> [--json]
-  phm improve experiment policy resolve <id> [--json]`;
+  phm improve experiment policy resolve <id> [--json]
+  phm improve experiment report [--runs-dir <dir>] [--json]`;
 
 function experimentUsageError(message?: string): number {
   if (message) console.error(message);
@@ -569,6 +570,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'stamp': return experimentStampCmd(rest);
     case 'apply': return experimentApplyCmd(rest);
     case 'policy': return experimentPolicyCmd(rest);
+    case 'report': return experimentReportCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
 }
@@ -843,6 +845,43 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   }
   const degraded = observeEvidenceDegraded(r);
   return degraded ? 1 : 0;
+}
+
+/**
+ * Fleet-wide experiment report (src/core/improve/experiment-report.ts):
+ * the "publish prediction error, experiment yield and negative results"
+ * surface — folds the whole verified journal's yield plus each
+ * experiment's journaled and currently-measured prediction error.
+ * Read-only.
+ */
+async function experimentReportCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 0 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment report [--runs-dir <dir>] [--json]');
+  }
+  const { experimentFleetReport } = await import('../core/improve/experiment-report.js');
+  const report = await experimentFleetReport({ ...(runsDir !== undefined ? { runsDir } : {}) });
+  const j = report.journal;
+  if (json) {
+    console.log(JSON.stringify(report, null, 2));
+  } else {
+    console.log(`journal ${j.state} rows=${j.rows} ${j.path}${j.head ? ` head=${j.head.slice(0, 12)}` : ''}`);
+    const y = report.yield;
+    console.log(`experiments=${y.experiments} by_state=${JSON.stringify(y.by_state)} ever_reached=${JSON.stringify(y.ever_reached)}`);
+    console.log(`measured cohort=${y.with_measured_cohort} journaled outcomes=${y.with_journaled_outcome} metric-unresolved=${y.metric_column_unresolved.length}`);
+    console.log(`prediction journaled=${y.prediction.journaled.bound_met}met/${y.prediction.journaled.bound_missed}missed-of-${y.prediction.journaled.measured} measured=${y.prediction.measured.bound_met}met/${y.prediction.measured.bound_missed}missed-of-${y.prediction.measured.measured}`);
+    for (const e of report.experiments) {
+      const md = e.prediction.measured;
+      const mdText = md === null ? 'unmeasured' : md.observed_delta === null ? `${md.column}:no-evidence` : `${md.column}:${md.observed_delta}(${md.bound_met === null ? 'unknown' : md.bound_met ? 'met' : 'missed'})`;
+      console.log(`  ${e.id} ${e.state} ${e.kind} permille=${e.candidate_permille} metric=${e.metric.name} pred=${e.metric.predictedDelta} journaled=${e.prediction.journaled === null ? 'none' : `${e.prediction.journaled.observed_delta}(${e.prediction.journaled.bound_met ? 'met' : 'missed'})`} measured=${mdText}${e.measurement_note !== null ? ` note=${e.measurement_note}` : ''}`);
+    }
+    if (report.evidence.jobs_states.length > 0) console.log(`jobs evidence: ${report.evidence.jobs_states.join(', ')}`);
+  }
+  return ['missing', 'read'].includes(j.state) ? 0 : 1;
 }
 
 /**
