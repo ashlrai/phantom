@@ -9703,7 +9703,7 @@ its file beside the framed stdout, `--json` carries the block as
 the same shared line renderer under BEGIN/END UNTRUSTED SLACK BRIDGE
 STATUS markers, a pair kept distinct from every bus, reply-state,
 work-trace and board marker so a status block can never pass for one of
-those reads. The input is the already-formatted `slackStatusLines`
+those reads. The input is the already-formatted `slackBridgeStatusLines`
 output — the same text the plain read prints — so the framed block and
 the plain read can never disagree: the work section's owner labels,
 `bus-claim:` receipts, running sources, BLOCKED dependencies and VERIFIED
