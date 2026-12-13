@@ -80,7 +80,7 @@ export function readyJobs(routerText: string): Array<{ id: string; pool: string 
 }
 
 /** Pure: what to do for each family row. Rows with nothing to act on are left out. */
-export function planEmptyApply(report: EmptyFamiliesReport, ready: ReadonlyArray<{ id: string; pool: string | null }>, now: number, ttlHours: number): EmptyApplyRow[] {
+function planEmptyApply(report: EmptyFamiliesReport, ready: ReadonlyArray<{ id: string; pool: string | null }>, now: number, ttlHours: number): EmptyApplyRow[] {
   const until = Math.floor(now / 1000 + ttlHours * 3600);
   const rows: EmptyApplyRow[] = [];
   for (const fam of report.families) {
@@ -129,7 +129,7 @@ function parseState(text: string): ActionState | null {
 const entryKey = (e: Pick<EmptyActionEntry, 'family' | 'lane' | 'action'>): string => `${e.action}\n${e.family}\n${e.lane}`;
 
 /** Pure: the next retired-ids text. Ids in `remove` go; ids in `add` are appended unless already listed. Other lines stay as they are. */
-export function nextRetiredText(text: string, remove: ReadonlySet<string>, add: readonly string[]): { text: string; added: string[] } {
+function nextRetiredText(text: string, remove: ReadonlySet<string>, add: readonly string[]): { text: string; added: string[] } {
   const lines = text.split(/\r?\n/).filter(line => !remove.has(line.trim()));
   const present = new Set(lines.flatMap(line => line.split(/\s+/).filter(Boolean)));
   const added = add.filter(id => !present.has(id));
@@ -139,7 +139,7 @@ export function nextRetiredText(text: string, remove: ReadonlySet<string>, add: 
 }
 
 /** Pure: the next lane-avoid text. Rows for `drop` keys go; `add` rows replace any row for the same lane and family. */
-export function nextAvoidText(text: string, drop: ReadonlySet<string>, add: readonly EmptyActionEntry[]): string {
+function nextAvoidText(text: string, drop: ReadonlySet<string>, add: readonly EmptyActionEntry[]): string {
   const replaced = new Set(add.map(e => `${e.lane}\t${e.family}`));
   const kept = text.split(/\r?\n/).filter(line => {
     if (!line.trim()) return false;
