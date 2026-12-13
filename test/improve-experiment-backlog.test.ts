@@ -1359,4 +1359,46 @@ describe('experimentBacklogItems', () => {
     expect(degraded[0]!.prompt).toContain('cannot be read');
     expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
   });
+
+  // -- stamp-pass journal degraded state (metrics/improve-experiment-stamp.jsonl) --
+
+  const stampPassJournalPath = (runsDir: string): string =>
+    join(runsDir, 'metrics', 'improve-experiment-stamp.jsonl');
+
+  it('emits the degraded item when the stamp-pass journal cannot be read', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    // A directory at the journal path — present but not a regular file.
+    mkdirSync(stampPassJournalPath(runsDir), { recursive: true });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const degraded = items.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'));
+    expect(degraded).toHaveLength(1);
+    expect(degraded[0]!.priority).toBe(3);
+    expect(degraded[0]!.prompt).toContain('cannot be read');
+    expect(degraded[0]!.prompt).toContain('improve-experiment-stamp.jsonl');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits nothing for a missing or readable stamp-pass journal — its signals stay owned elsewhere', async () => {
+    const j = journal();
+    const missing = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: join(j.dir, 'runs'), now: NOW });
+    expect(missing.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'))).toHaveLength(0);
+
+    // A readable journal whose rows carry the pass's own adverse signals
+    // (src-jobs-missing, pass-error) folds no stamp-pass item: those
+    // signals are owned by this feed's cells and tick-health, exactly as
+    // the apply-pass fold documents for its own journal.
+    const runsDir = join(j.dir, 'runs');
+    const path = stampPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      JSON.stringify({ v: 1, at: '2026-12-01T10:00:00.000Z', state: 'degraded', signals: ['src-jobs-missing'], detail: 'src=journal:read queue:read jobs:missing' }),
+      JSON.stringify({ v: 1, at: '2026-12-02T09:00:00.000Z', state: 'degraded', signals: ['src-jobs-missing'], detail: 'src=journal:read queue:read jobs:missing' }),
+      JSON.stringify({ v: 1, at: '2026-12-03T08:00:00.000Z', state: 'error', signals: ['pass-error'], detail: 'experiment-stamp: queue changed' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'))).toHaveLength(0);
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
 });
