@@ -468,6 +468,24 @@ Job ids are single-use: a repeat `enqueue` under an existing id changes
 nothing, and its `--json` reply names the stored job's state and which spec
 fields differ — pick a new id for different work.
 
+To retire a job you no longer want — enqueued under the wrong owner, with
+requirements no node you control can meet, or simply abandoned — fence it
+with `withdraw`, which takes the same `--job`/`--owner` pair `enqueue` did:
+
+```sh
+phm node withdraw --job hello-1 --owner acme
+```
+
+A pending job, or one whose claim already lapsed, turns terminal at once and
+can never run. A job a node still holds answers `held` and names the
+claiming node and its lease expiry; run the same command again once the
+claim lapses or the job completes — a completed job then reads back
+`completed`, a lapsed one withdraws. Withdrawal ends the job like
+completion does — the id stays reserved under the single-use rule, so
+different work still needs a new id — and an unknown id or another owner's
+job answers `absent`, naming the other owner scopes the store knows when it
+knows any (a mistyped `--owner` is the usual cause).
+
 `--requires` narrows which nodes may take the job: a comma-separated list of
 capabilities the claiming node must advertise, so a job that needs `codex`
 never lands on a node that only runs `aider`. An unmatched requirement is
