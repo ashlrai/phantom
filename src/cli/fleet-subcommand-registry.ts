@@ -150,6 +150,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'dot-evidence': () => import('./fleet-dot-evidence.js'),
   'dot-handoff': () => import('./fleet-dot-handoff.js'),
   'draft-check': () => import('./fleet-draft-check.js'),
+  'drafts': () => import('./fleet-drafts.js'),
   'drift': () => import('./fleet-drift.js'),
   'drip': () => import('./fleet-drip.js'),
   'drive': () => import('./fleet-drive.js'),
