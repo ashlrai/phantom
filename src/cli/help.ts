@@ -974,8 +974,8 @@ export function agentDocsText(): string {
   lines.push('read-only, the claim table\'s own fleet-wide listing.');
   lines.push('Agent bus work claims: ashlr_agent_bus_work_claims — the durable');
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
-  lines.push('`fleet_work_claims`) over MCP; read-only, the settled claim history');
-  lines.push('the live coordination table drops.');
+  lines.push('`phm fleet work-claims`/`fleet_work_claims`) over MCP; read-only,');
+  lines.push('the settled claim history the live coordination table drops.');
   lines.push('Agent bus work statuses: ashlr_agent_bus_work_statuses — the durable');
   lines.push('per-job work-status registry (`phm agents bus work statuses`/');
   lines.push('`phm fleet work-statuses`/`fleet_work_statuses`) over MCP; read-only,');

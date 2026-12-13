@@ -2573,7 +2573,11 @@ cover the whole table) and reports `matched`/`omitted` honestly, and
 UNTRUSTED AGENT BUS WORK CLAIMS markers, the same scrub and 32 KiB clip
 bound every other bus `--frame` read applies. `source` stays honest —
 `missing` is a verified-empty table, `unavailable` means claims are
-unknown, never an invented empty journal. `fleet_work_claims` (the
+unknown, never an invented empty journal. `phm fleet work-claims`
+accepts the same flags on the fleet work surface — the durable journal
+read beside `work-claim`/`work-claim-next`/`work-feed`/`work-mine`/
+`work-statuses`, distinct from `fleet work-claim <job>`'s live claim
+write — and `fleet_work_claims` (the
 isolated fleet MCP tool) and `ashlr_agent_bus_work_claims` (the native
 `phm mcp` gateway, read) serve the same `listBusWorkClaims` projection
 off one shared parser — `state`/`owner`/`excludeOwner`/`id`/`job`/`key`/`bodyKind`/`repo`/`from`/
