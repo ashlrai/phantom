@@ -37,11 +37,11 @@ const MAX_TICK_STATE_BYTES = 512 * 1024;
 const MAX_TITLE_CHARS = 160;
 const MAX_HELD_PER_TICK = 200;
 
-export function fleetRuntimeDir(): string {
+function fleetRuntimeDir(): string {
   return join(homedir(), '.ashlr', 'fleet', 'runtime');
 }
 
-export function tickStatePath(): string {
+function tickStatePath(): string {
   return join(fleetRuntimeDir(), 'tick.json');
 }
 

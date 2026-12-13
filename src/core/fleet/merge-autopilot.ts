@@ -135,7 +135,7 @@ export interface MergeAutopilotResult {
 // ---------------------------------------------------------------------------
 
 /** The env flag that arms --apply; injected so tests never see the real env. */
-export function mergeAutopilotArmed(env: NodeJS.ProcessEnv = process.env): boolean {
+function mergeAutopilotArmed(env: NodeJS.ProcessEnv = process.env): boolean {
   return env['PHANTOM_MERGE_AUTOPILOT'] === '1';
 }
 
