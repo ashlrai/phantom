@@ -1548,7 +1548,10 @@ null text,
 (runs-root dispatch-events.log REAP kills plus the queue reaper audit
 ledgers), for callers to prepend ahead of the jobs-ledger tail — and
 `readRouterOutcomes({runsDir?, lane?, ashlarDir?, authorityEvidence?})`,
-producing `router.outcome.v1` records folded from `metrics/jobs.jsonl`.
+producing `router.outcome.v1` records folded from `metrics/jobs.jsonl`
+with the same synthesized termination rows joined ahead of the retained
+tail (a missing or unreadable journal contributes no rows and reports
+no state of its own).
 `foldSpendCosts` defaults to an open time bound. A supplied epoch-millisecond
 bound includes receipts at that instant and retains undated receipts.
 If a nonblank line fails to decode as a JSON object, `foldSpendCosts` returns
@@ -2559,6 +2562,16 @@ share: a terminal phase across
 `closed` event name when no phase field resolves (a resolved phase stays
 authoritative; `mergedAt`/`closedAt` stay the preferred terminal stamps),
 with the `merged` boolean as before; every other spelling stays `null`.
+A synthesized `job_terminated` row — the termination journals' recorded
+kill evidence `readTerminationOutcomeRows` prepends to the jobs tail,
+never a verdict the job reached — resolves `merged: false` in a closing
+post-pass only for jobs every verdict source left unresolved and only
+when the job's newest kill stamp postdates its last recorded attempt
+boundary (`batch_claim`/`launch`): a kill that ended the standing
+attempt is the recorded non-merge, a boundary stamped after the kill
+belongs to a newer attempt still in flight, an unparseable boundary
+leaves the ordering unknown, and any recorded jobs-ledger or
+reward-ledger verdict stays authoritative.
 `ttm_s` is the recorded opened-to-merged seconds (`ttm_s`/`ttmS`, the same
 jobs-ledger dialect merge-pace, merge-graph, throughput, eval-report and
 job-activity read): the fold takes it only from the row that last won the

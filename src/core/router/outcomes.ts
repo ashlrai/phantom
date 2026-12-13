@@ -9,7 +9,7 @@ import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { ashlrHome } from '../cloud/store.js';
 import { readLaneScores, type LaneScoresRead } from '../eval/passk.js';
 import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
-import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LEDGER, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
+import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LEDGER, TERMINATION_ROW_EVENT, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
 import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
@@ -530,7 +530,15 @@ export interface RouterOutcome {
    * a recorded jobs-ledger verdict always wins, and the reward row's
    * merged:false covers its closed-unmerged and reverted resolutions
    * alike (the v1 schema has no revert dimension — `reverted` still
-   * joins independently).
+   * joins independently). A synthesized `job_terminated` row — the
+   * termination journals' recorded kill evidence, never a verdict the
+   * job reached — resolves merged:false in a closing post-pass only
+   * for jobs every verdict source left unresolved and only when the
+   * newest kill postdates the job's last recorded attempt boundary:
+   * a kill that ended the standing attempt is the recorded non-merge,
+   * while a relaunch boundary after it belongs to a newer attempt
+   * still in flight and any recorded verdict — jobs-ledger or
+   * reward-ledger — stays authoritative.
    */
   merged: boolean | null;
   /**
@@ -2821,6 +2829,11 @@ function foldRouterOutcomesWithCiCoverage(
   const outcomes = new Map<string, RouterOutcome>();
   const unlaunchedLanes = new Map<string, string>();
   const mergedAt = new Map<string, number>();
+  // Synthesized job_terminated rows are kill evidence, not lifecycle:
+  // the row pass records each kill's stamp per job and resolves nothing,
+  // and the post-pass below closes only the attempts no verdict source
+  // resolved — the same rule every learnFleetOutcomes caller applies.
+  const terminationKills = new Map<string, number[]>();
   const revertVerdicts: { job: string; pr: string | null; reverted: boolean }[] = [];
   const ciVerdicts: { job: string; pr: string | null; passed: boolean }[] = [];
   let unattached = 0;
@@ -2962,6 +2975,20 @@ function foldRouterOutcomesWithCiCoverage(
         // figure is never attached (the sibling fleet readers gate the same
         // way). The newest winning row replaces it wholesale.
         o.ttm_s = merged === true ? num(r['ttm_s']) ?? num(r['ttmS']) : null;
+      }
+    }
+    // A synthesized job_terminated row never resolves a verdict here —
+    // its state is the kill's TIMEOUT/FAILED word, not a merge phase —
+    // so the row pass only records the kill's stamp for the post-pass.
+    // Rows already bounded to throughMs by the parse filter above, so
+    // every recorded stamp orders inside the window; an unparseable
+    // stamp records nothing and the kill stays invisible, never guessed.
+    if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === TERMINATION_ROW_EVENT) {
+      const killAt = ledgerEventTs(r, null);
+      if (killAt !== null) {
+        const kills = terminationKills.get(j) ?? [];
+        kills.push(killAt);
+        terminationKills.set(j, kills);
       }
     }
     const revertEvidence = r['reverted'] === true || hasRevertStamp(r) || hasRevertName(r, EVENT_NAME_KEYS) || hasRevertName(r, PHASE_KEYS);
@@ -3475,6 +3502,28 @@ function foldRouterOutcomesWithCiCoverage(
           Date.parse(load.at) <= resolvedAt)) {
         o.review_load = { ...load };
       }
+    }
+  }
+  // Termination kills resolve nothing during the row pass, so they run
+  // last — after every verdict source (jobs-ledger rows and the
+  // reward-ledger fill) has stood or fallen. A job still unresolved
+  // whose newest recorded kill postdates its last attempt boundary died
+  // in that attempt: the plain recorded non-merge every sibling outcome
+  // consumer counts. A batch_claim/launch boundary stamped after the
+  // kill belongs to a newer attempt still in flight, an unparseable
+  // boundary leaves the ordering unknown, and a job with no recorded
+  // boundary at all — its launch rows aged out of the retained window —
+  // reads the kill as its standing death, the same close the sibling
+  // folds apply. merged stays untouched for every other outcome:
+  // recorded verdicts are authoritative and unknown stays null.
+  if (terminationKills.size > 0) {
+    for (const [job, kills] of terminationKills) {
+      const o = outcomes.get(job);
+      if (o === undefined || o.merged !== null) continue;
+      const killAt = Math.max(...kills);
+      const relaunched = attemptBoundaries.get(job)
+        ?.some((at) => at === null || at > killAt) === true;
+      if (!relaunched) o.merged = false;
     }
   }
   return {
@@ -5765,6 +5814,19 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * outcomes. `red_master_state` reports the ledger's health and
  * `red_master_truncated` marks a cut tail; anything but 'read' leaves
  * every `red_master` null — unknown, never a guessed breakage verdict.
+ *
+ * The jobs-ledger text the fold reads also carries the synthesized
+ * `job_terminated` rows `readTerminationOutcomeRows` joins ahead of the
+ * retained tail — the runs-root dispatch-events.log REAP kills plus the
+ * stray-stop reaper's queue audit ledgers, the same evidence every
+ * sibling outcome consumer prepends. They are kill evidence, not
+ * lifecycle: the fold's closing post-pass resolves `merged:false` only
+ * for jobs no verdict source resolved and only when the newest kill
+ * postdates the job's last recorded attempt boundary, so a recorded
+ * jobs-ledger or reward-ledger verdict always stays authoritative and
+ * a missing journal degrades to the prior unresolved read. Like the
+ * sibling consumers the join reports no state of its own — absent
+ * journals simply contribute no rows.
  */
 export async function readRouterOutcomes(opts: {
   runsDir?: string;
@@ -5866,7 +5928,17 @@ export async function readRouterOutcomes(opts: {
   const mergeEvents = mergeEventsRead.state === 'read' ? parseMergeEvents(mergeEventsRead.text, reportStartedAt) : undefined;
   const redMaster = redMasterRead.state === 'read' ? foldRedMasterEvents(redMasterRead.text, reportStartedAt) : undefined;
   const rewards = rewardRead.state === 'read' ? foldRewardSignalsThrough(rewardRead.text, reportStartedAt) : undefined;
-  const folded = foldRouterOutcomesWithCiCoverage(read.text, {
+  // The runs directory's termination journals carry the kills jobs.jsonl
+  // never records — the watchdog's REAP verdicts, the stray-stop reaper's
+  // kills and ghost closes. Every sibling outcome consumer prepends the
+  // same synthesized rows; the fold's post-pass resolves them as the
+  // recorded non-merge only for jobs no verdict source resolved, so a
+  // missing or unreadable journal degrades to the prior unresolved read
+  // and never overrides a recorded outcome. The rows precede the tail so
+  // real jobs.jsonl attribution wins wherever both name the job.
+  const terminationRows = await readTerminationOutcomeRows(runsDir, read.text, reportStartedAt);
+  const outcomeText = terminationRows === null ? read.text : `${terminationRows}\n${read.text}`;
+  const folded = foldRouterOutcomesWithCiCoverage(outcomeText, {
     passkFor: laneScoreLookup(laneScores),
     workClassFor: (jobId) => workClasses.get(jobId) ?? null,
     revertedPrKeys: unionRevertKeys(
