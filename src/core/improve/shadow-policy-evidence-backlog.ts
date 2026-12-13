@@ -108,6 +108,7 @@ import {
   isShadowPolicyName,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
+  SHADOW_POLICY_NAMES,
   SHADOW_POLICY_RECORD_SCHEMA,
   type ShadowPolicyName,
 } from '../router/shadow-policy.js';
@@ -129,9 +130,16 @@ export const SHADOW_POLICY_EVIDENCE_MIN_PAIRS = 8;
  * live has no counterfactual verdict to evaluate.
  */
 export const SHADOW_POLICY_EVIDENCE_MIN_DISAGREED = 2;
-/** Items one call may emit; the registered policies bound the set. */
-export const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = 14;
-const SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX = 14;
+/**
+ * Items one call may emit — at most one per registered policy, so the
+ * registry itself is the bound and the cap derives from it: a fixed
+ * literal already lagged the registry once (4 → 6 → 11 → 14 while the
+ * policy count grew past it), silently starving the lowest-ranked
+ * crossing policies of their promotion item. Deriving keeps every
+ * registered policy emittable as the registry grows.
+ */
+export const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = SHADOW_POLICY_NAMES.length;
+const SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX = SHADOW_POLICY_NAMES.length;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: shadow evidence is this install's machinery, never another target's. */
