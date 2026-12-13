@@ -43,7 +43,7 @@ import {
   type ChannelName,
   type ChannelSource,
 } from './channel-health.js';
-import { buildChannelsStatus, channelKindForSource, emailPairedCount, type ChannelsStatus } from './channels.js';
+import { buildChannelsStatus, channelCell, channelKindForSource, emailPairedCount, type ChannelsStatus } from './channels.js';
 import { readInboxEntries } from './mason-inbox.js';
 import { maskHandle } from './teammate-status.js';
 import { isDeliveryReceiptChannel, readLatestDeliveredAtDetailed } from '../leader/delivery-receipts.js';
@@ -515,4 +515,64 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
 
 export async function readChannelsOverview(reader: ChannelsReader = createDefaultChannelsReader()): Promise<ChannelsOverview> {
   return buildChannelsOverview(await reader());
+}
+
+// ---------------------------------------------------------------------------
+// Human rendering — the one line set `phm channels` and
+// `ashlr fleet channels-overview` both print, so the spellings can never
+// disagree.
+// ---------------------------------------------------------------------------
+
+const OVERVIEW_STATE_WORDS: Record<ChannelOverviewState, string> = {
+  connected: 'connected', 'not-set-up': 'not set up', failing: 'failing', unknown: 'unknown',
+};
+
+/** Relative "last seen" cell: never / unknown / just now / Nm/Nh/Nd ago. */
+function overviewWhen(value: string | null | 'unknown', now: number): string {
+  if (value === null) return 'never';
+  if (value === 'unknown') return 'unknown';
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) return 'unknown';
+  const mins = Math.max(0, Math.round((now - ms) / 60_000));
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
+}
+
+/**
+ * The overview's human lines — the exact table `phm channels` prints and
+ * `ashlr fleet channels-overview` prints through this one renderer, so the
+ * spellings can never disagree: the builder's own order (failing first),
+ * plain state words, masked addresses and relative times, a `≥` floor mark
+ * on any proven-floor 24 h count, each failing row's reason and each
+ * non-connected row's next step, and the partial-receipts note when any
+ * row's last-out rests on a bounded tail.
+ */
+export function channelsOverviewLines(overview: ChannelsOverview): string[] {
+  const now = Date.parse(overview.at);
+  const head = ['channel', 'state', 'last in', 'last out', '24h', 'pending', 'verified', 'address'];
+  const body = overview.channels.map((row) => [
+    row.label,
+    row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : OVERVIEW_STATE_WORDS[row.state],
+    overviewWhen(row.lastInboundAt, now),
+    overviewWhen(row.lastOutboundAt, now),
+    // A floor count reads "≥n" — never a complete total passed off as fact.
+    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : channelCell(row.messages24h),
+    channelCell(row.pendingOutbound),
+    row.verifiedSenders === null ? '-' : channelCell(row.verifiedSenders),
+    row.address ?? '-',
+  ]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
+  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd();
+  const lines = [line(head)];
+  for (const cols of body) lines.push(line(cols));
+  for (const row of overview.channels) {
+    if (row.state === 'failing' && row.reason) lines.push(`  ${row.label}: ${row.reason}`);
+    if (row.next) lines.push(`  ${row.label} next: ${row.next}`);
+  }
+  if (overview.channels.some((row) => row.lastOutboundReceiptsPartial === true)) {
+    lines.push('  note: delivery-receipts tail partial — last-out may understate the newest proven send');
+  }
+  return lines;
 }

@@ -128,7 +128,11 @@ The same `phantom.channels.v1` matrix is served to MCP-connected agents as
 `ashlr_comms_channels` on the native `phm mcp` gateway and as
 `fleet_channels_overview` on the isolated fleet server — one shared
 `readChannelsOverview` read, no arguments, masked addresses and
-unknown-stays-unknown honesty intact.
+unknown-stays-unknown honesty intact. Agents confined to `ashlr fleet` get
+the same read as `phm fleet channels-overview [--json]`: `--json` prints
+the same projection verbatim and the human view prints the same table
+through the shared `channelsOverviewLines` renderer, so the spellings can
+never disagree.
 
 The deeper per-bridge proof behind `phm fleet channel-health` — the
 `readChannelHealth` report with each bridge's `LIVE`/`DEGRADED`/`BLOCKED`/

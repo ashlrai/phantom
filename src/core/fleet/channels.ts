@@ -86,6 +86,19 @@ export interface ChannelsStatusOptions {
   requests?: CommsQueueRead;
 }
 
+/**
+ * One measured-or-unknown table cell, shared by the `phm channels status`
+ * rollup and the `phantom.channels.v1` overview table so the spellings can
+ * never disagree: null renders '-', booleans yes/no, 'unknown' and numbers
+ * pass through as their own words.
+ */
+export function channelCell(value: string | number | boolean | null | 'unknown'): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
+}
+
 /** Map an inbox `source` label back to its channel kind. */
 export function channelKindForSource(source: string): InboundChannel | 'other' {
   const value = source.trim().toLowerCase();
