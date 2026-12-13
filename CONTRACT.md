@@ -718,16 +718,26 @@ Exports:
   Only a confirmed receipt status — `posted`/`duplicate` on the bus note,
   `accepted`/`duplicate`/`sent` on the owner thread — suppresses a resend;
   every other recorded status (`failed`, `halted`, `refused`, `unavailable`,
-  `unknown`) or a missing receipt is retried by the next eligible apply,
+  `unknown`) or a missing receipt is retried by the next apply,
   since both sends dedupe on stable keys (`seat-handoff:<handoffId>` for the
   owner notice, the handoff id as the bus envelope id). Crashes before
   receipt persistence retry the same way. Notification exceptions are
-  value-free statuses, not post-release exceptions. `applySeatHandoffs(opts?)`
-  is the fleet-wide apply: one `planSeatHandoffs` snapshot picks eligible seats,
+  value-free statuses, not post-release exceptions. `applySeatHandoff`
+  also runs for a work-ineligible seat — active seats, or idle seats with
+  no open work or handoff history — when the notice-debt ledger proves an
+  owed notice: only the pending-notice resend path is reachable there,
+  so no work is released and no new handoff is journaled; with no owed
+  notice the same refusal the dry-run plan reports still throws.
+  `applySeatHandoffs(opts?)`
+  is the fleet-wide apply: one `planSeatHandoffs` snapshot picks the seats
+  to attempt — work-eligible seats plus any seat the notice-debt ledger
+  reports as owing a notice —
   then each runs the same `applySeatHandoff` serialized by the shared lock,
   returning `{schema:'phantom-bot-handoffs-apply.v1', apply:true, seats}` with
   per-seat `{seatId, participantId, eligible, outcome, state, handoffs, reason?}`
-  — outcome `applied`/`skipped`/`contended`/`failed`, `reason` a fixed
+  — `eligible` the seat's work-handoff verdict even when a notice-debt
+  retry ran it, so `eligible:false` may pair with `outcome:'applied'`;
+  outcome `applied`/`skipped`/`contended`/`failed`, `reason` a fixed
   value-free phrase or 'unavailable' (never a raw error that could carry a
   path), `state` the apply's reported state on applied seats and the plan
   projection otherwise, `handoffs` the journaled `AppliedSeatHandoff` records
@@ -7355,7 +7365,7 @@ the bus notice's envelope id when posted), `seatId`, roster
 `participantId`/`state`, the held `work`, the `owed` channels, each
 channel's last recorded receipt status, the journaled `createdAt` and
 `act` — `'seat-handoff-apply'`, the same drain surface the pending
-records name, since the next eligible apply retries the owed notice —
+records name, since the next apply retries the owed notice —
 newest stamp first with unstamped records last in journal order, the
 first 20 shown with `matched` the filtered total, `truncated` definitive
 and `skipped` the read's verified damaged-record count; an absent
