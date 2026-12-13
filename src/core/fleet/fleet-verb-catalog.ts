@@ -173,6 +173,11 @@ const READ_ONLY_HELPERS = new Set([
   // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —
   // a read-only ledger view, never a write.
   'runCommsRequestsCli',
+  // runCommsLeaderNetworkCli is the shared comms leader-network
+  // parse-and-render both `phm comms leader-network` and
+  // `ashlr fleet leader-network` dispatch through — a read-only ledger
+  // view, never a write.
+  'runCommsLeaderNetworkCli',
   // Claim-key, open/launch/run/retry and archive report fields — identifiers and
   // parsed data, never calls, so they carry no write of their own.
   'claimKey', 'claimKeys', 'claimReceipt', 'claimId', 'claimAt', 'claimTime', 'nClaims',
