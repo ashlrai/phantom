@@ -4,13 +4,14 @@ import { closeSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, 
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { setTimeout, clearTimeout } from 'node:timers';
-import { delimiter, dirname, join, resolve, sep } from 'node:path';
+import { delimiter, dirname, join, resolve, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 import { colocatedBackendTestFiles, colocatedSuiteImporters, relativeImportSpecifiers } from './realio-lane-inventory.mjs';
+import { corpusGuardTests, discoverTextReads, loadTextReads } from './gate.mjs';
 
 /**
  * Paths whose change can move the authority drift snapshots: src/ (Tier-1 roots and closure),
@@ -961,6 +962,73 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     versionSyncCheck: changed.some((path) => VERSION_SYNC_INPUTS.has(path) || path === VERSION_SYNC_FILE),
     docFactsCheck: changed.some(affectsDocFacts),
   };
+}
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+
+/**
+ * Suites that read a changed file as text have no import edge, so the
+ * changed-suite lists above cannot see them — the same blind spot
+ * Merge Gate's fast gate closes inside scripts/gate.mjs: git grep finds
+ * test files naming the changed path (full repo path, then a basename
+ * that adds few enough readers to stay a reliable signal),
+ * CORPUS_GUARDS adds the suites that walk a whole tree instead of
+ * naming files (docs-repo-links over the docs markdown tree and the
+ * top-level *.md files, docs-fleet-links, docs-panes, schemas/registry
+ * and the verse/design web walkers), and scripts/gate-text-reads.json keeps
+ * curated entries for readers neither finds. verify-changed ran
+ * check:docs and the doc-facts suite on a docs diff but never these
+ * suites, so a broken doc link or a stale pane/design map surfaced only
+ * on the hosted gate. This selection reuses gate.mjs's own
+ * discoverTextReads/corpusGuardTests/loadTextReads so the local verdict
+ * picks the same suites Merge Gate's related selection does;
+ * package.json and the lockfile stay out of the grep needles for the
+ * same reason gate drops them — a version or script edit cannot change
+ * what a test reads. The result splits by lane exactly like the
+ * changed-suite lists: existing test/*.test.ts files minus the real-I/O
+ * and serial-CPU members join the unit step, existing src/web-ui
+ * .test.{ts,tsx} files join the web step, and anything else (a deleted
+ * suite, a .test.mjs contract, a desktop-only shape) stays with Merge
+ * Gate. Dist-bound suites — the ones importing the require-built-dist
+ * helper, which Merge Gate's ci-fast-select detects with the same marker
+ * and defers to the post-build lane — cannot pass here because
+ * verify-changed never builds dist/, so they stay with Merge Gate too.
+ * `grep`, `read`, `curated`, `exists` and `distBound` are injectable for
+ * tests.
+ */
+export function selectTextReaderTests(changed, deps = {}) {
+  const files = [...new Set(changed)].filter(Boolean).sort();
+  const curated = deps.curated ?? loadTextReads();
+  const discoverable = files.filter(
+    (file) => !['package.json', 'package-lock.json'].includes(basename(file)),
+  );
+  const discovered = discoverTextReads(discoverable, { grep: deps.grep, read: deps.read });
+  const textReads = { ...curated };
+  for (const [file, tests] of Object.entries(discovered)) {
+    textReads[file] = [...new Set([...(textReads[file] ?? []), ...tests])].sort();
+  }
+  const exists = deps.exists ?? ((path) => existsSync(resolve(repoRoot, path)));
+  const distBound = deps.distBound ?? ((path) => {
+    try {
+      return /require-built-dist/.test(readFileSync(resolve(repoRoot, path), 'utf8'));
+    } catch {
+      // needsDist's sparse-checkout fallback treats an unreadable test as
+      // dist-bound: it stays out of the local run for Merge Gate.
+      return true;
+    }
+  });
+  const candidates = new Set(corpusGuardTests(files));
+  for (const file of files) {
+    for (const test of textReads[file] ?? []) candidates.add(test);
+  }
+  const unit = [];
+  const web = [];
+  for (const file of [...candidates].sort()) {
+    if (!exists(file) || distBound(file)) continue;
+    if (UNIT_TEST_FILE.test(file) && !NON_UNIT_TEST_FILES.has(file)) unit.push(file);
+    else if (WEB_TEST_FILE.test(file)) web.push(file);
+  }
+  return { unit, web };
 }
 
 /**
@@ -4995,6 +5063,7 @@ async function main() {
   let githubContractTests = [];
   let repoNodeTests = [];
   let colocatedUnitTests = [];
+  let textReaderTests = { unit: [], web: [] };
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -5059,6 +5128,10 @@ async function main() {
     // unless a colocated backend suite actually changed.
     colocatedUnitTests = selection.colocatedBackendSuites.length === 0 ? []
       : colocatedUnitRegistrars(selection.colocatedBackendSuites, listTestSuiteSources(root));
+    // Text-reader and corpus-guard suites — see selectTextReaderTests.
+    // gate.mjs's grep discovery and curated map give a docs or src diff
+    // here the same suite verdict Merge Gate's related selection gives.
+    textReaderTests = selectTextReaderTests(changed);
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -5222,8 +5295,12 @@ async function main() {
   } else if (!run('repo node tests', '--test', repoNodeTests, 600)) {
     console.error('A repo *.test.mjs suite failed — these node:test suites guard the repo scripts and no other lane runs them.');
   }
-  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0) {
-    console.log('PASS changed unit tests skipped: no changed vitest unit-lane suite');
+  // doc-facts already runs as its own step whenever docFactsCheck is on;
+  // keep the text-reader merge from queueing it a second time there.
+  const textReaderUnitFiles = textReaderTests.unit.filter(
+    (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
+  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0) {
+    console.log('PASS changed unit tests skipped: no changed or text-reading vitest unit-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
@@ -5232,7 +5309,10 @@ async function main() {
       if (colocatedUnitTests.length > 0) {
         console.log(`changed unit tests: ${colocatedUnitTests.length} suite(s) register the changed colocated backend suite(s)`);
       }
-      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests])];
+      if (textReaderUnitFiles.length > 0) {
+        console.log(`changed unit tests: ${textReaderUnitFiles.length} suite(s) read a changed file as text or walk its corpus`);
+      }
+      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles])];
       const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
       if (unitFiles.length > runFiles.length) {
         console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
@@ -5242,17 +5322,20 @@ async function main() {
       }
     }
   }
-  if (selection.changedWebTestFiles.length === 0) {
-    console.log('PASS changed web tests skipped: no changed web-lane suite');
+  const webTestFiles = [...new Set([...selection.changedWebTestFiles, ...textReaderTests.web])];
+  if (webTestFiles.length === 0) {
+    console.log('PASS changed web tests skipped: no changed or text-reading web-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
       console.log(`SKIP changed web tests: ${vitest.reason}; Merge Gate runs them on CI`);
     } else {
-      const webFiles = selection.changedWebTestFiles;
-      const runFiles = webFiles.slice(0, MAX_CHANGED_WEB_TESTS);
-      if (webFiles.length > runFiles.length) {
-        console.log(`WARN changed web tests: running first ${runFiles.length} of ${webFiles.length}; the rest stay with Merge Gate's web related-test selection`);
+      if (textReaderTests.web.length > 0) {
+        console.log(`changed web tests: ${textReaderTests.web.length} suite(s) read a changed file as text or walk its corpus`);
+      }
+      const runFiles = webTestFiles.slice(0, MAX_CHANGED_WEB_TESTS);
+      if (webTestFiles.length > runFiles.length) {
+        console.log(`WARN changed web tests: running first ${runFiles.length} of ${webTestFiles.length}; the rest stay with Merge Gate's web related-test selection`);
       }
       if (!run('changed web tests', 'scripts/test-ci.mjs', ['--config', 'vitest.config.web.ts', ...runFiles], 600)) {
         console.error('A changed web-lane suite failed — the same hermetic runner Merge Gate uses for the web related-test step.');

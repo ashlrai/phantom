@@ -28,6 +28,10 @@ beforeAll(() => {
   mkdirSync(join(root, 'node_modules/typescript/bin'), { recursive: true });
   writeFileSync(join(root, 'scripts/verify-changed.mjs'), readFileSync(resolve('scripts/verify-changed.mjs')));
   writeFileSync(join(root, 'scripts/realio-lane-inventory.mjs'), readFileSync(resolve('scripts/realio-lane-inventory.mjs')));
+  // verify-changed.mjs imports gate.mjs's text-reader discovery; the curated
+  // map validates its entries exist, so the fixture carries an empty one.
+  writeFileSync(join(root, 'scripts/gate.mjs'), readFileSync(resolve('scripts/gate.mjs')));
+  writeFileSync(join(root, 'scripts/gate-text-reads.json'), '{}');
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'docs-sync.mjs']) {
     writeFileSync(join(root, 'scripts', name), '');
   }
