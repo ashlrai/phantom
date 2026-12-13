@@ -312,6 +312,17 @@ A producer-withdrawn job stores `completed` with `producerWithdrawn` set, so
 the tally names it `withdrawn` beside `completed` rather than inflating
 "completed" with work that never ran — the same projection `status`,
 `result` and `withdraw` already give it.
+`--json` carries the same empty-route reading structured as `empty`, present
+only when `routes` is empty: `jobs` counts the scope's queued work of every
+state and `states` tallies it by state when any exist (`pending`, `running`,
+`completed`, plus `withdrawn` when a producer withdrawal is among them) —
+claimed or finished work is not routable, so the tally is what makes the
+empty route set honest; an empty queue reports `jobs: 0` with the
+`phm node enqueue` command text prints and, only when no node serves the
+requested scope, the `phm node join` command the note leads with (the
+standalone `--watch` spelling, bare on a pool witness); a snapshot that
+cannot be read reports `{unreadable: true}` — unknown stays unknown, never
+a guessed empty queue.
 `--json` carries the same scope correction structured, on the empty and the
 populated route set alike: routes alone cannot tell a mistyped `--owner`
 from an empty queue — every requested scope absent reads `{routes:[]}`

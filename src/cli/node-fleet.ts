@@ -569,18 +569,36 @@ function authBeatHints(getState: () => NodesState | null, out: Record<string, un
   return hints.size ? hints : undefined;
 }
 
-/** Text-only note for an empty `phm node plan`: an empty routes array cannot
- * say whether the scope holds no jobs or jobs that are all claimed or
- * complete, so the note counts them from one snapshot — the same read the
- * status empty-scope hint makes. Scope matching mirrors planRoutes exactly:
- * ownerless legacy jobs never route and are not counted, and plan's --owner
- * takes the same comma-separated scope list join/status/list do — the caller
- * passes the parsed items, undefined when the flag is absent. The counts are
- * point-in-time facts: a job enqueued between the plan and this read still
- * reports honestly. */
-function planEmptyNote(getState: () => NodesState | null, owners: readonly string[] | undefined): string {
+/** The queue facts an empty `phm node plan` reply reports, computed once from
+ * one snapshot and rendered twice — the text note and the --json `empty`
+ * object — so both read the same point in time and can never disagree about
+ * why the route set is empty. Null when the snapshot itself cannot be read:
+ * the store's failure is not an empty queue, and the note stays the honest
+ * "No routable jobs." rather than inventing counts. */
+interface PlanEmptyComputation {
+  /** Jobs in the requested scopes, any state — 0 is the empty-queue reading. */
+  jobs: number;
+  /** The scoped jobs' state tally; meaningful only when jobs > 0. */
+  counts: { pending: number; running: number; completed: number; withdrawn: number };
+  /** "any owner scope" / "owner 'x'" / "owners 'a', 'b'" — the scope phrase. */
+  scopeText: string;
+  /** The requested scopes, deduped — undefined on a bare plan. */
+  requested: readonly string[] | undefined;
+  /** Every owner scope the store knows — the does-it-know clause's list. */
+  known: string[];
+  /** The requested scopes the store does not know. */
+  missing: string[];
+  /** The scope label the printed join/enqueue commands name. */
+  target: string;
+  /** No node serves the requested scope(s) — the join-first reading. */
+  nodeLess: boolean;
+  /** ' --watch' on the standalone registry, '' on a pool witness. */
+  watch: string;
+}
+
+function planEmptyComputation(getState: () => NodesState | null, owners: readonly string[] | undefined): PlanEmptyComputation | null {
   const state = getState();
-  if (state === null) return 'No routable jobs.';
+  if (state === null) return null;
   // A repeated scope collapses once, the same dedupe view()'s Set applies.
   const requested = owners === undefined ? undefined : [...new Set(owners)];
   const scope = requested === undefined ? undefined : new Set(requested);
@@ -588,41 +606,6 @@ function planEmptyNote(getState: () => NodesState | null, owners: readonly strin
   const scopeText = requested === undefined ? 'any owner scope'
     : requested.length === 1 ? `owner '${requested[0]}'`
     : `owners ${requested.map(o => `'${o}'`).join(', ')}`;
-  if (!jobs.length) {
-    // The same unknown-scope guard the status empty-scope hint applies: a
-    // mistyped --owner must not be invited to enqueue into a scope fragment
-    // no node serves, so the note names the scopes the store does know —
-    // gated on a requested member absent from them (a scope with a node
-    // and no jobs is legitimate and keeps the plain enqueue line). With no
-    // --owner at all, one known scope also replaces the <scope> placeholder
-    // with a runnable command. Scopes come from the same shared snapshot as
-    // the job count, so the note cannot mix two points in time.
-    const known = ownerScopesFromState(state);
-    const missing = requested?.filter(o => !known.includes(o)) ?? [];
-    const hint = known.length > 0 && (requested === undefined || missing.length > 0)
-      ? ` This store knows: ${known.join(', ')}.` : '';
-    const knownRequested = requested?.filter(o => known.includes(o)) ?? [];
-    const target = requested === undefined
-      ? (known.length === 1 ? known[0]! : '<scope>')
-      : requested.length === 1 ? requested[0]!
-      : knownRequested[0] ?? (known.length === 1 ? known[0]! : '<scope>');
-    // A scope no node record belongs to is the first-run dead end status
-    // already names ("Join this computer"): work enqueued under it has nothing
-    // to route to until a computer joins, so the note leads with the join —
-    // the standalone --watch keep-alive, bare on a pool witness — and keeps
-    // the enqueue line for work meant to wait pending. Belonging mirrors
-    // view(): a node serves a scope when its owners list names it, and a bare
-    // plan counts every joined node as capacity somewhere. With a scope list
-    // the join line fires only when no node serves any requested scope.
-    const nodeLess = requested === undefined
-      ? state.nodes.length === 0
-      : !state.nodes.some(n => n.owners?.some(o => scope!.has(o)));
-    if (nodeLess) {
-      const watch = state.pool === undefined ? ' --watch' : '';
-      return `No jobs queued in ${scopeText}.${hint} No node belongs to ${scopeText} yet — join this computer first: phm node join --owner ${target}${watch}. Enqueue one: phm node enqueue --job <id> --owner ${target}`;
-    }
-    return `No jobs queued in ${scopeText}.${hint} Enqueue one: phm node enqueue --job <id> --owner ${target}`;
-  }
   const counts = { pending: 0, running: 0, completed: 0, withdrawn: 0 };
   for (const j of jobs) {
     // A producer withdrawal stores state 'completed' with producerWithdrawn
@@ -631,9 +614,80 @@ function planEmptyNote(getState: () => NodesState | null, owners: readonly strin
     // than inflating "completed" with jobs that never ran.
     counts[j.state === 'completed' && j.producerWithdrawn === true ? 'withdrawn' : j.state] += 1;
   }
-  const tally = [`${counts.pending} pending`, `${counts.running} running`, `${counts.completed} completed`];
-  if (counts.withdrawn > 0) tally.push(`${counts.withdrawn} withdrawn`);
-  return `No routable jobs. ${jobs.length} job(s) in ${scopeText}: ${tally.join(', ')}.`;
+  const known = ownerScopesFromState(state);
+  const missing = requested?.filter(o => !known.includes(o)) ?? [];
+  const knownRequested = requested?.filter(o => known.includes(o)) ?? [];
+  const target = requested === undefined
+    ? (known.length === 1 ? known[0]! : '<scope>')
+    : requested.length === 1 ? requested[0]!
+    : knownRequested[0] ?? (known.length === 1 ? known[0]! : '<scope>');
+  // A scope no node record belongs to is the first-run dead end status
+  // already names ("Join this computer"): work enqueued under it has nothing
+  // to route to until a computer joins, so the reply leads with the join —
+  // the standalone --watch keep-alive, bare on a pool witness — and keeps
+  // the enqueue line for work meant to wait pending. Belonging mirrors
+  // view(): a node serves a scope when its owners list names it, and a bare
+  // plan counts every joined node as capacity somewhere. With a scope list
+  // the join line fires only when no node serves any requested scope.
+  const nodeLess = requested === undefined
+    ? state.nodes.length === 0
+    : !state.nodes.some(n => n.owners?.some(o => scope!.has(o)));
+  const watch = state.pool === undefined ? ' --watch' : '';
+  return { jobs: jobs.length, counts, scopeText, requested, known, missing, target, nodeLess, watch };
+}
+
+/** Text-only note for an empty `phm node plan`: an empty routes array cannot
+ * say whether the scope holds no jobs or jobs that are all claimed or
+ * complete, so the note counts them from one snapshot — the same read the
+ * status empty-scope hint makes. Scope matching mirrors planRoutes exactly:
+ * ownerless legacy jobs never route and are not counted, and plan's --owner
+ * takes the same comma-separated scope list join/status/list do — the caller
+ * passes the parsed items, undefined when the flag is absent. The counts are
+ * point-in-time facts: a job enqueued between the plan and this read still
+ * reports honestly. planEmptyJson renders the same computation structured. */
+function planEmptyNote(getState: () => NodesState | null, owners: readonly string[] | undefined): string {
+  const c = planEmptyComputation(getState, owners);
+  if (c === null) return 'No routable jobs.';
+  if (c.jobs === 0) {
+    // The same unknown-scope guard the status empty-scope hint applies: a
+    // mistyped --owner must not be invited to enqueue into a scope fragment
+    // no node serves, so the note names the scopes the store does know —
+    // gated on a requested member absent from them (a scope with a node
+    // and no jobs is legitimate and keeps the plain enqueue line). With no
+    // --owner at all, one known scope also replaces the <scope> placeholder
+    // with a runnable command. Scopes come from the same shared snapshot as
+    // the job count, so the note cannot mix two points in time.
+    const hint = c.known.length > 0 && (c.requested === undefined || c.missing.length > 0)
+      ? ` This store knows: ${c.known.join(', ')}.` : '';
+    const enqueue = `phm node enqueue --job <id> --owner ${c.target}`;
+    if (c.nodeLess) {
+      return `No jobs queued in ${c.scopeText}.${hint} No node belongs to ${c.scopeText} yet — join this computer first: phm node join --owner ${c.target}${c.watch}. Enqueue one: ${enqueue}`;
+    }
+    return `No jobs queued in ${c.scopeText}.${hint} Enqueue one: ${enqueue}`;
+  }
+  const tally = [`${c.counts.pending} pending`, `${c.counts.running} running`, `${c.counts.completed} completed`];
+  if (c.counts.withdrawn > 0) tally.push(`${c.counts.withdrawn} withdrawn`);
+  return `No routable jobs. ${c.jobs} job(s) in ${c.scopeText}: ${tally.join(', ')}.`;
+}
+
+/** The --json half of planEmptyNote: the same computation as a structured
+ * `empty` object on the plan envelope, so a scripted first run reads why the
+ * route set is empty instead of parsing text — `jobs` counts the scope's
+ * queued work of every state and `states` tallies it when any exist (claimed
+ * or finished work is not routable), while an empty queue carries the join
+ * command a node-less scope needs first plus the enqueue command either way.
+ * {unreadable:true} when the snapshot itself failed — unknown stays unknown,
+ * never a guessed empty queue. */
+function planEmptyJson(getState: () => NodesState | null, owners: readonly string[] | undefined): Record<string, unknown> {
+  const c = planEmptyComputation(getState, owners);
+  if (c === null) return { unreadable: true };
+  if (c.jobs > 0) {
+    return { jobs: c.jobs, states: { pending: c.counts.pending, running: c.counts.running,
+      completed: c.counts.completed, ...(c.counts.withdrawn > 0 ? { withdrawn: c.counts.withdrawn } : {}) } };
+  }
+  return { jobs: 0,
+    ...(c.nodeLess ? { join: `phm node join --owner ${c.target}${c.watch}` } : {}),
+    enqueue: `phm node enqueue --job <id> --owner ${c.target}` };
 }
 
 /** jobId -> declared secret NAMES for every queued job that carries them, from
@@ -2521,14 +2575,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // and beat --probe-auth, the same fold probeLocalAuth applies.
     const ghProbe = deps.probeAuth ?? probeGhAuth;
     const nodeAuthProbe = (): NodeAuth => nodeAuthOf(ghProbe());
-    // One registry snapshot feeds every text-only diagnostic below (rejoin,
+    // One registry snapshot feeds every diagnostic below (rejoin,
     // stale-beat, auth-beat, plan-empty, secrets and expired-node hints).
     // Each nodes.snapshot() is a lock, a read and a write+fsync on the local
     // store, so resolving lazily and sharing keeps status/list/plan from
     // paying that per hint — and keeps every note describing the same
-    // point-in-time state. A --json reply or a verb with no diagnostics never
-    // touches the store; a failed read degrades each hint exactly as its own
-    // snapshot failure did.
+    // point-in-time state. A --json reply pays the snapshot only where a
+    // field needs it — routed plan routes for `pull` and secret names, an
+    // explicit --owner for the scope correction, an empty route set for
+    // `empty` — and a verb with no diagnostics never touches the store. A
+    // failed read degrades each hint exactly as its own snapshot failure did.
     let diagState: NodesState | null | undefined;
     const diagSnapshot = (): NodesState | null => {
       if (diagState === undefined) {
@@ -3040,8 +3096,9 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const unknownScopes = storeScopes !== null && unknownRequested.length > 0
       ? { missing: unknownRequested, known: storeScopes } : undefined;
     // plan on an empty route set cannot tell an empty queue from jobs that
-    // are all claimed or complete; the text-only note counts the scope's
-    // jobs from one snapshot, like the status empty-scope hint.
+    // are all claimed or complete; the note counts the scope's jobs from one
+    // snapshot, like the status empty-scope hint — text prints it, and the
+    // --json envelope below carries the same facts as `empty`.
     const planEmpty = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0
       ? planEmptyNote(diagSnapshot, flags.has('--owner') ? nodeFleetListItems(flags.get('--owner'), '--owner') : undefined)
       : undefined;
@@ -3314,6 +3371,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     if (json && verb === 'plan') {
       if (planKnownScopes !== undefined && planKnownScopes.length > 0) out['knownScopes'] = planKnownScopes;
       if (planUnknownScopes !== undefined) out['unknownScopes'] = planUnknownScopes;
+      // An empty route set gets the same queue reading the text note prints,
+      // structured: {routes:[]} alone cannot tell an empty queue from
+      // all-claimed work or a scope no node serves, so `empty` carries the
+      // job count and state tally plus the join/enqueue commands the note
+      // names. Same memoized snapshot planEmptyNote reads — the snapshot is
+      // paid only when the route set is actually empty.
+      if (Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0) {
+        out['empty'] = planEmptyJson(diagSnapshot,
+          flags.has('--owner') ? nodeFleetListItems(flags.get('--owner'), '--owner') : undefined);
+      }
     }
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
       // A join --watch prints this envelope before its beat watch starts;
