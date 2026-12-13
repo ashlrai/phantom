@@ -381,6 +381,15 @@ priority-3 item names the release flag, the parse gate and the empty
 use-event stream, so skills distilled from merged outcomes stop being
 invisible to routing and dispatch.
 
+The dormancy item's own exit is watched too: once eligible cards exist
+but the bounded use-event read still returns zero events on a clean
+window, a priority-3 item reports the selectable-but-unobserved
+verdict — `observeShadowSkills` accepts only the dormant empty
+selection and refuses any non-dormant one until a release verifier is
+wired into `src/core/fleet/skill-shadow-observer.ts`, so a fleet whose
+release proofs opened without that wiring goes live-but-dark with no
+other signal naming why.
+
 Skill-evidence ledger and trajectory evidence-gap repair briefs from
 `phm improve discover` also target `ashlrai/phantom` or the bare `phantom`
 shorthand, matching case-insensitively.

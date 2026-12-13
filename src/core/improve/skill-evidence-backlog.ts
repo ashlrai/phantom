@@ -61,6 +61,29 @@
  * 'unselectable' cell reports that recorded verdict so the hold is
  * visible as work instead of only as silence.
  *
+ * The dormancy cell's own exit condition is the fourth verdict: the
+ * moment the release gate opens and attested cards start verifying
+ * creditReleased, inspection.eligible leaves zero and 'unselectable'
+ * stops firing — but observeShadowSkills
+ * (src/core/fleet/skill-shadow-observer.ts) still accepts ONLY the
+ * dormant empty selection (isDormantSelection requires both selected
+ * lists empty) and throws 'skill release verifier unavailable' into
+ * its catch-all on any non-dormant selection, recording nothing. A
+ * fleet whose release proofs landed without wiring that verifier goes
+ * live-but-dark: eligible cards exist, selections still produce zero
+ * use events, and every downstream consumer (trajectory outcomes,
+ * per-skill tallies, the trajectory join's skill-observation cells)
+ * reads the same empty stream the dormancy cell described — with no
+ * item left to say why, because 'unselectable' discharged itself on
+ * eligibility alone. The 'unobserved' cell covers exactly that
+ * recorded verdict: a healthy corpus whose fold reports eligible>0
+ * beside a clean (non-degraded) use-event read that returned zero
+ * events inside the window. It quotes only the recorded counters and
+ * names both honest readings — the observer's dormant-only guard
+ * still refusing live selections, or a fleet that simply dispatched
+ * nothing for observeShadowSkills to observe — with the usual
+ * no-change escape.
+ *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The corpus read is the same complete bounded read
  *    readSkillCardCorpus performs (snapshot-verified, fail-closed);
@@ -102,16 +125,30 @@
  *    own considered/current/eligible/conflicting counters and the
  *    use-event read's state. An empty healthy corpus records no
  *    learned-skill rows and never emits; the cell disappears on its
- *    own once any card becomes eligible.
+ *    own once any card becomes eligible — which is exactly when the
+ *    'unobserved' cell takes over.
+ *  - The 'unobserved' cell emits only inside the same healthy-corpus
+ *    branch, on the recorded verdict that the fold's eligible count
+ *    is positive while the bounded use-event read returned zero
+ *    events on a non-degraded read — eligible cards exist yet no
+ *    selection evidence was recorded inside the window. It never
+ *    emits beside 'unselectable' (the two eligibility verdicts are
+ *    disjoint by construction) and never beside 'uses' (a degraded
+ *    use-event read already owns that verdict). It quotes only
+ *    recorded numbers: the eligible count, the inspection counters,
+ *    the use-event read's state/sourceState and the window length —
+ *    and names both honest readings (the observer's dormant-only
+ *    guard still refusing, or a fleet that dispatched nothing)
+ *    rather than guessing which.
  *  - Fleet machinery only. The skill ledgers describe this install's
  *    learned memory, so items emit only for the fleet's own
  *    repository (ashlrai/phantom or its bare phantom shorthand).
  *  - Dedup is downstream. The item id hashes only the cell identity
- *    (cards / cards-conflict / unselectable / uses — never the
- *    counters or timestamps), so a refresh re-derives the same id and
- *    appendUserBacklogItems adds only what is new; shifted counts do
- *    not spawn twin items, and a ledger that recovers simply stops
- *    re-adding.
+ *    (cards / cards-conflict / unselectable / unobserved / uses —
+ *    never the counters or timestamps), so a refresh re-derives the
+ *    same id and appendUserBacklogItems adds only what is new; shifted
+ *    counts do not spawn twin items, and a ledger that recovers
+ *    simply stops re-adding.
  *  - Every emitted prompt keeps the evidence framing: counters are
  *    quoted only as recorded, the brief names the ledgers, the reader
  *    functions, the report commands and where the fix surfaces live,
@@ -135,7 +172,7 @@ import {
   type VerifiedSkillCorpusInspection,
 } from '../fleet/skill-retrieval.js';
 
-/** Items one call may emit; the cell set is bounded at four. */
+/** Items one call may emit; the cell set is bounded at five. */
 export const SKILL_EVIDENCE_MAX_ITEMS = 8;
 const SKILL_EVIDENCE_ITEM_HARD_MAX = 25;
 /**
@@ -273,6 +310,26 @@ function unselectableCell(
   };
 }
 
+function unobservedCell(
+  inspection: VerifiedSkillCorpusInspection,
+  useEvents: SkillUseEventReadResult,
+  windowHours: number,
+): Cell {
+  return {
+    key: 'unobserved',
+    title: `Learned-skill pipeline selectable but unobserved: ${inspection.eligible} eligible card(s), ${useEvents.events.length} use event(s) in ${windowHours}h`,
+    prompt: [
+      `Phantom's learned-skill card corpus read healthy and the retrieval fold now records considered=${inspection.considered}, current=${inspection.current}, eligible=${inspection.eligible}, conflicting=${inspection.conflicting} — ${inspection.eligible} card(s) can be selected — but the bounded skill-use event read over the ${windowHours}-hour window returned ${useEvents.events.length} event(s) (eventState '${useEvents.eventState}', sourceState '${useEvents.sourceState}'${useEvents.sourcePresent ? '' : ', no ledger root present'}): retrieval-eligible cards produced no recorded selection evidence.`,
+      '',
+      `The pipeline's last gate is the observer, not retrieval. observeShadowSkills (src/core/fleet/skill-shadow-observer.ts) accepts only the dormant empty selection — isDormantSelection requires selected and selectedSkillIds both empty — and throws 'skill release verifier unavailable' into its catch-all on ANY non-dormant selection, which returns the empty result and records no skill-use events. While POST_MERGE_CREDIT_OPERATIONAL_RELEASE kept every card's creditReleased false this guard could never fire; with eligible>0 the same guard refuses every real selection unless the change that opened release also wired a verifier into this path. The alternative honest reading is a quiet fleet: observeShadowSkills runs on the dispatch path (the daemon's off-tick passes in src/core/daemon/loop.ts and src/core/run/best-of-n.ts), so zero events over ${windowHours} hours also happens when nothing dispatched — check the jobs ledger's own activity before assuming the observer is the break.`,
+      '',
+      `While selections stay unrecorded the whole downstream chain reads the same empty stream the dormancy cell described: ~/.ashlr/skills/uses stays empty, readSkillTrajectoryOutcomes publishes no trajectoryLearning.skillOutcomes, \`phm skills list --outcomes\` shows no tallies and skillOutcomeBacklogItems stays silent — eligible learned skills are never consumed by routing or dispatch, and the trajectory join's skill-observation cells see an empty event stream with no item left naming why, because 'unselectable' discharged itself the moment eligibility appeared.`,
+      '',
+      `Find out which side is dark: check whether any dispatch ran observeShadowSkills inside the window (jobs.jsonl activity, the daemon's dispatch phases) and whether ~/.ashlr/skills/uses holds rows at all; if dispatches ran and the ledger is still empty, the observer's dormant-only guard is refusing live selections — wire the release verifier it names or extend isDormantSelection in this repository's src/core/fleet/skill-shadow-observer.ts, and confirm the callers record the events the selection returns. ` + NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
 function usesCell(useEvents: SkillUseEventReadResult, windowHours: number): Cell {
   return {
     key: 'uses',
@@ -305,6 +362,7 @@ function cellItem(cell: Cell, repo: string): CloudBacklogItem {
  * Backlog items for learned-skill evidence-ledger verdicts: the card
  * corpus's own read verdict, conflicting current revisions inside a
  * healthy corpus, the healthy-corpus zero-eligibility dormancy verdict,
+ * the healthy-corpus positive-eligibility zero-observation verdict,
  * and the use-event ledger's degraded bounded read. Total: another
  * repository, an injected or real read failure, or all sources healthy
  * yields no items rather than throwing into discovery.
@@ -333,6 +391,9 @@ export async function skillEvidenceBacklogItems(opts: SkillEvidenceItemsOptions)
       }
       if (corpus.cards.length > 0 && inspection.eligible === 0) {
         cells.push(unselectableCell(corpus, inspection, useEvents));
+      }
+      if (inspection.eligible > 0 && useEvents.eventState !== 'degraded' && useEvents.events.length === 0) {
+        cells.push(unobservedCell(inspection, useEvents, windowHours));
       }
     }
     if (useEvents.eventState === 'degraded') cells.push(usesCell(useEvents, windowHours));
