@@ -9749,13 +9749,13 @@ function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofix
 }
 
 
-/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+/** Display label and deep links per channel-health leg; telegram's diagnostic is the comms-health read — `phm fleet comms-health` on the fleet surface, `phm comms health` on the comms spelling — not `phm fleet channel-health`, which proves the Slack/iMessage bridge receipts. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
     ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
     : channel === 'imessage'
       ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
-      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+      : { label: 'Telegram', acts: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'] };
 
 /**
  * Owner-channel transport health — the slack and iMessage bridges through
