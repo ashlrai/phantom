@@ -43,6 +43,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'bin-diff': () => import('./fleet-bin-diff.js'),
   'board': () => import('./fleet-board.js'),
   'board-notify': () => import('./fleet-board-notify.js'),
+  'bot-seats': () => import('./fleet-bot-seats.js'),
   'bots': () => import('./fleet-bots.js'),
   'brains': () => import('./fleet-brains.js'),
   'bridge-check': () => import('./fleet-bridge-check.js'),

@@ -246,8 +246,17 @@ gateway — both run the one shared adapter in
 `src/mcp/fleet-bot-seats.ts` shim re-exports for the fleet surface —
 the same seat views `phm bots seats --json` computes minus the
 persist-on-read lifecycle write (`persisted: false`), with
-secret-handle names and adapter internals kept out of the result. Both
-tools take the `seat`/`key`/`state`/`acceptsNewWork` read filters
+secret-handle names and adapter internals kept out of the result. The
+fleet CLI spells the same stripped roster `phm fleet bot-seats` — the
+identical `readAgentBusBotSeats` read with the same
+`seat`/`key`/`state`/`acceptsNewWork` filter grammar (`--seat`, `--key`,
+`--state`, `--accepts-new-work`/`--not-accepting-new-work`), every root
+server-owned (no `--root`, `--home` or clock flag a caller could
+retarget), `--frame <cli>` printing the same bounded untrusted block
+under the BOT SEATS markers and `--json` carrying it as `framed` — so
+an agent living on `phm fleet` reads which seats can accept new work
+without shelling out to `phm bots` or reaching for an MCP server. Both
+MCP tools take the `seat`/`key`/`state`/`acceptsNewWork` read filters
 `phm bots seats --seat|--key|--state|--accepts-new-work|--not-accepting-new-work`
 shares as their only optional arguments — `seat` the config seat id or
 bus participant label exact match, `key` the `claimKeysOverlap` verdict
