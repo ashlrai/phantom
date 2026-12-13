@@ -1756,16 +1756,22 @@ export function selectConflictScanFiles(changedPaths, existingPaths) {
  * `docs/CLI-REFERENCE.md.backup` beside the doc it copies. The class:
  * `.orig`/`.rej` from patch(1) and merge tools, `.bak`/`.backup`/`.save`
  * editor copies, vim `.swp`/`.swo`/`.swn` swaps, `.tmp`/`.temp`/`.old`
- * scratch renames, a trailing `~`, and the `<ext>-<letter><digits>` tag
- * (`foo.ts-E`, `foo.md-W2`). `git ls-files` shows the class is otherwise
+ * scratch renames, a trailing `~`, the `<ext>-<letter><digits>` tag
+ * (`foo.ts-E`, `foo.md-W2`), and the `.pre-<word>` snapshot suffix agents
+ * leave behind when they freeze a file before editing it
+ * (`docs/CLI-REFERENCE.md.pre-mods` sat committed and unreferenced —
+ * invisible to the markdown checks its `.md` twin gets). `git ls-files`
+ * shows the class is otherwise
  * empty in this repo, and .gitignore's lone `*.bak` rule cannot stop a
  * force-added or bridge-committed file. `test/fixtures/` payloads are
  * exempt — a fixture may legitimately carry a `.orig`/`.rej` name as tool
  * input — and deletions pass: removing a stray is the fix, not the
  * offense. The `-[a-z]` clause requires a dotted extension before it, so
- * extensionless names like `plan-E` stay untouched.
+ * extensionless names like `plan-E` stay untouched, and the `pre-` clause
+ * needs the literal dash plus a trailing word, so names like `foo.prepare`
+ * or `foo.premium` stay untouched.
  */
-const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old)|~|\.[^/.]+-[a-z]\d*)$/i;
+const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old|pre-[a-z][a-z0-9-]*)|~|\.[^/.]+-[a-z]\d*)$/i;
 const STRAY_BACKUP_EXEMPT = /^test\/fixtures\//;
 
 /**
