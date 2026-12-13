@@ -221,6 +221,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'hostload': () => import('./fleet-hostload.js'),
   'ideation': () => import('./fleet-ideation.js'),
   'ideation-status': () => import('./fleet-ideation-status.js'),
+  'identities': () => import('./fleet-identities.js'),
   'idle-lanes': () => import('./fleet-idle-lanes.js'),
   'idle-slots': () => import('./fleet-idle-slots.js'),
   'imessage-acks': () => import('./fleet-imessage-acks.js'),

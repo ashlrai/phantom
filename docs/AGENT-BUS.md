@@ -801,6 +801,31 @@ the isolated fleet
 server; it likewise accepts only `provider`, `cli` and `contains`, keeps
 every store
 root server-owned and never registers, aliases, joins channels or writes.
+`phm fleet identities list [--provider <p>] [--cli <cli>] [--contains
+<text>] [--root <abs>] [--frame <cli>]` and `phm fleet identities show
+[<ref>] [--root <abs>] [--frame <cli>]` serve the same registry reads on
+the fleet CLI — the directory an agent confined to `ashlr fleet` checks
+before it addresses anyone, since every other bus read resolves its
+`from`/`to`/`owner`/claim-owner labels through this registry. `list`
+answers the identical `id list` roster join — every registered identity
+beside the registry channels and the bot-seat participant projection —
+through the one shared `filterAgentIdentityRoster`/`formatAgentIdentityRoster`
+projection in `src/core/agents/bus-identity.ts` that `agents bus id
+list` and `fleet_agent_identities` now also run, so the three surfaces
+can never disagree on which rows a `provider`/`cli`/`contains` narrowing
+keeps or on the printed lines; `show` runs the same `busAgentView`
+projection `agents bus id show` serves — a handle, `agent:<handle>`,
+stable `agt_` id or alias resolving to the card's id, `agent:<handle>`
+address, aliases, runtimes and member channels, no ref reading
+`PHM_AGENT_ID` with the detected `cli` — under the identical
+`unknown`/`invalid`/`unavailable`/`unset` verdicts. `--root <abs>`
+retargets the registry store while the seat-participant roster stays
+server-owned (the same split `id list` keeps; an unreadable seat store
+answers the MCP `unavailable` verdict here rather than the CLI's
+rejection), `--frame <cli>` prints the same lines as one bounded
+untrusted block under the shared BEGIN/END UNTRUSTED AGENT BUS
+IDENTITIES markers and `--json` carries it as `framed` beside the full
+page, and the verb never registers, aliases, joins channels or writes.
 
 `ashlr_agent_bus_join` (the native `phm mcp` gateway tool) is the
 registry-write half that read surface deliberately lacked: `op` is
