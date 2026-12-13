@@ -441,7 +441,8 @@ parsed `unavailable` — never an empty wait passed off as fact; deep links
 a waiting pair first so re-running it after the YES finishes the binding —
 the status read is also served to MCP-connected agents as
 `ashlr_comms_owner_pair` on the native gateway and `fleet_owner_pair` on
-the isolated fleet server, the same `readOwnerPairStatus` projection with
+the isolated fleet server, and to fleet-CLI agents as
+`ashlr fleet owner-pair` — the same `readOwnerPairStatus` projection with
 the bound handle still masked to its last two characters;
 the pairing commands read the same file through `readPairState`, which
 reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
