@@ -367,6 +367,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'notify-rules': () => import('./fleet-notify-rules.js'),
   'open-prs': () => import('./fleet-open-prs.js'),
   'orchestrate': () => import('./fleet-orchestrate.js'),
+  'orchestration-read': () => import('./fleet-orchestration-read.js'),
   'order-jobs': () => import('./fleet-order-jobs.js'),
   'order-notices': () => import('./fleet-order-notices.js'),
   'order-results': () => import('./fleet-order-results.js'),
