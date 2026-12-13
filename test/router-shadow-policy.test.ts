@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -6500,6 +6500,161 @@ describe('evaluateShadowPolicy usage-coverage', () => {
       support_status: 'supported', reason_codes: ['usage_coverage_preference', 'no_escalation'],
     });
     expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', usage_known: 3, usage_coverage: 1 });
+  });
+});
+
+describe('evaluateShadowPolicy already-done-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the already-done-rate ranking over the same outcome fold.
+  // A dupcheck-evidenced outcome carries any recorded dupcheck-gate
+  // decision or post-hoc tag in the retained window — a dupcheck_action
+  // (skip/warn/launch) or a dupcheck_tag — and the numerator counts only
+  // the already-on-master hits: a standing 'skip' decision (the gate
+  // declined the job as already on master before it ran) or a recorded
+  // 'already_done' outcome tag (a warned or launched job that still
+  // ended already done). A 'warn' or 'launch' decision with no
+  // already_done tag is suspected-or-clean work that produced a real
+  // outcome — evidence, never a hit. An outcome with no dupcheck trace
+  // at all contributes nothing — unknown stays unknown.
+  const POLICY = { policy: ALREADY_DONE_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose dupcheck-evidenced cohort recorded the lowest already-on-master share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four dupcheck-evidenced outcomes — two already-done
+      // hits (a1 standing 'skip' decline, a2 'warn' decision confirmed by
+      // an already_done outcome tag), two clean (a3 'warn' that produced
+      // a real merge, a4 'launch' that produced a real merge) — share
+      // 2/4. a5 carries no dupcheck trace and a6 is still in flight with
+      // none recorded — neither dilutes the denominator.
+      mkOutcome('a1', 'alpha', null, { dupcheck_action: 'skip', dupcheck_confidence: 'high' }),
+      mkOutcome('a2', 'alpha', null, { dupcheck_action: 'warn', dupcheck_confidence: 'medium', dupcheck_tag: 'already_done' }),
+      mkOutcome('a3', 'alpha', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('a4', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('a5', 'alpha', true),
+      mkOutcome('a6', 'alpha', null),
+      // beta: four dupcheck-evidenced outcomes, every one clean — share
+      // 0, the strictly better redundant-work record. b5 carries no
+      // dupcheck trace and does not count.
+      mkOutcome('b1', 'beta', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b2', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('b3', 'beta', false, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b4', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'medium' }),
+      mkOutcome('b5', 'beta', true),
+      // Dupcheck evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's extra already_done outcomes would each visibly raise its
+      // rate if they did.
+      mkOutcome('x1', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'already-done-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['already_done_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', dupcheck_known: 4, already_done_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', dupcheck_known: 4, already_done_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded already-on-master share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('a2', 'alpha', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('a3', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b1', 'beta', null, { dupcheck_action: 'skip', dupcheck_confidence: 'high' }),
+      mkOutcome('b2', 'beta', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b3', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+    ], POLICY);
+    // alpha 0/3 vs beta 1/3 — live keeps the strictly cleaner record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_already_done_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', null, { dupcheck_action: 'skip', dupcheck_confidence: 'high' }),
+      mkOutcome('a2', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('a3', 'alpha', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('b1', 'beta', null, { dupcheck_tag: 'already_done' }),
+      mkOutcome('b2', 'beta', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b3', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_already_done_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the dupcheck-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded any dupcheck decision or tag —
+    // redundant-work behavior is unknown, never a guessed pick.
+    const noDupcheck = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noDupcheck).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_dupcheck_evidence'],
+    });
+    expect(noDupcheck.lane_stats[0]).toMatchObject({ dupcheck_known: 0, already_done_rate: null });
+    // Thin evidence stays unranked: beta's two dupcheck-evidenced
+    // outcomes are under the support bar even though both are clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('a2', 'alpha', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('a3', 'alpha', null, { dupcheck_action: 'skip', dupcheck_confidence: 'high' }),
+      mkOutcome('b1', 'beta', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b2', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_already_done_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ dupcheck_known: 2, already_done_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three dupcheck-evidenced outcomes, one already-done
+      // hit — share 1/3.
+      mkOutcome('a1', 'alpha', null, { dupcheck_action: 'skip', dupcheck_confidence: 'high' }),
+      mkOutcome('a2', 'alpha', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('a3', 'alpha', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      // beta: three dupcheck-evidenced outcomes, all clean — share 0.
+      mkOutcome('b1', 'beta', true, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      mkOutcome('b2', 'beta', true, { dupcheck_action: 'warn', dupcheck_confidence: 'low' }),
+      mkOutcome('b3', 'beta', false, { dupcheck_action: 'launch', dupcheck_confidence: 'none' }),
+      // beta dupcheck-evidenced outcomes in another repo and another
+      // work class must not leak into this request's
+      // 'standard'/'phantom' cohort — they would each visibly raise
+      // beta's already-done rate if they did.
+      mkOutcome('x1', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', null, { dupcheck_tag: 'already_done', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', null, { dupcheck_tag: 'already_done', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['already_done_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', dupcheck_known: 3, already_done_rate: 0 });
   });
 });
 

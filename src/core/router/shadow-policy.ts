@@ -55,6 +55,7 @@ export const SKIP_DECLINE_RATE_SHADOW_POLICY = 'skip-decline-rate' as const;
 export const DEFER_RATE_SHADOW_POLICY = 'defer-rate' as const;
 export const PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY = 'preferred-lane-keep-rate' as const;
 export const USAGE_COVERAGE_SHADOW_POLICY = 'usage-coverage' as const;
+export const ALREADY_DONE_RATE_SHADOW_POLICY = 'already-done-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -86,6 +87,7 @@ export const SHADOW_POLICY_NAMES = [
   MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
   SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
   PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1509,6 +1511,44 @@ export interface ShadowLaneStats {
    * on records written before the field existed.
    */
   usage_coverage?: number | null;
+  /**
+   * Dupcheck-evidenced cohort outcomes — member outcomes whose retained
+   * window carries a recorded dupcheck-gate decision (`dupcheck_action`
+   * non-null: skip/warn/launch) or a recorded post-hoc outcome tag
+   * (`dupcheck_tag` non-null). This is the already-done-rate policy's
+   * evidence count, tallied over every member outcome like the sibling
+   * evidence fields (held merges, resolved failures and in-flight claims
+   * alike): the gate's verdict and the already_done confirmation are
+   * recorded on the job independently of its merge resolution — a job
+   * the check flagged that later merged through another path still
+   * carries its dupcheck evidence the merge verdict cannot see. An
+   * outcome whose retained window recorded no dupcheck evidence — the
+   * gate never ran on it, only rows that aged out of the retained
+   * dupcheck tail, or a malformed receipt — contributes nothing, never
+   * a guessed redundant or clean launch: unknown stays unknown. Absent
+   * on records written before the field existed.
+   */
+  dupcheck_known?: number;
+  /**
+   * Already-done outcomes over dupcheck_known — the share of a lane's
+   * dupcheck-evidenced cohort outcomes that resolved as already-on-master
+   * work: a standing `skip` gate decision (the check declined the job as
+   * already done before it could run) or a recorded `already_done`
+   * post-hoc tag (a warned or launched job that still ended already
+   * done — the warning was right but the job ran anyway, or a plain
+   * launch the check missed). This is the per-lane redundant-work
+   * surface every realized-outcome policy structurally cannot see: a
+   * job the fleet's own already-on-master check proved or confirmed
+   * redundant reads the same clean merge, finish or empty tally as
+   * productive work, and the queue-churn tallies only see the declines
+   * that never launched — the confirmed redundant launches hide inside
+   * them. The rate is correlational cohort evidence, never a causal
+   * claim — it reflects per-lane task mix (which cohorts draw
+   * already-on-master or repeat work the check catches) as much as
+   * lane choice. Null when dupcheck_known is 0 — unknown, never zero.
+   * Absent on records written before the field existed.
+   */
+  already_done_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1704,7 +1744,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2463,6 +2503,30 @@ export function evaluateShadowPolicy(
       cell.usageKnown += 1;
       if (tokenMeasured) cell.usageCaptured += 1;
     }
+    // The already-done evidence accumulates under the same coverage
+    // rule the sibling launch-verdict tallies apply: every member
+    // outcome whose retained window carries a recorded dupcheck-gate
+    // decision or post-hoc tag counts — held merges, resolved failures
+    // and in-flight claims alike, because the gate's verdict and the
+    // already_done confirmation are recorded on the job independently
+    // of its merge resolution; a job the check flagged that later
+    // merged through another path still carries its dupcheck evidence
+    // the merge verdict cannot see. Of those, a standing 'skip'
+    // decision (the check declined the job as already on master before
+    // it could run) or a recorded 'already_done' outcome tag (a warned
+    // or launched job that still ended already done — the warning was
+    // right but the job ran anyway, or a plain launch the check
+    // missed) marks the share this rate measures. A 'warn' or 'launch'
+    // decision with no already_done tag is suspected-or-clean work
+    // that produced a real outcome — evidence, never a hit. `null`
+    // everywhere — the gate never ran on the job, only rows that aged
+    // out of the retained dupcheck tail, or a malformed receipt —
+    // contributes nothing, never a guessed redundant or clean launch:
+    // unknown stays unknown.
+    if (o.dupcheck_action != null || o.dupcheck_tag != null) {
+      cell.dupcheckKnown += 1;
+      if (o.dupcheck_tag === 'already_done' || o.dupcheck_action === 'skip') cell.dupcheckAlreadyDone += 1;
+    }
   }
   // The preferred-lane keep evidence accumulates per lane id the
   // market's standing route_decision named as preferred_lane — the
@@ -2536,6 +2600,7 @@ export function evaluateShadowPolicy(
       skip_decline_known: c.skipDeclineKnown, skip_decline_rate: c.skipDeclineKnown > 0 ? round4(c.skipDeclineHits / c.skipDeclineKnown) : null,
       defer_known: c.deferKnown, defer_rate: c.deferKnown > 0 ? round4(c.deferHits / c.deferKnown) : null,
       usage_known: c.usageKnown, usage_coverage: c.usageKnown > 0 ? round4(c.usageCaptured / c.usageKnown) : null,
+      dupcheck_known: c.dupcheckKnown, already_done_rate: c.dupcheckKnown > 0 ? round4(c.dupcheckAlreadyDone / c.dupcheckKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
     };
@@ -4792,6 +4857,63 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['usage_coverage_preference', 'no_escalation']
         : winners.length > 1 ? ['top_usage_coverage_tie'] : ['live_usage_coverage_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === ALREADY_DONE_RATE_SHADOW_POLICY) {
+    // already-done-rate ranks the same eligible candidates by the
+    // recorded already-on-master share over each lane's
+    // dupcheck-evidenced cohort outcomes in this (repo, work_class) —
+    // a standing 'skip' gate decision or a recorded 'already_done'
+    // post-hoc tag over the outcomes whose retained window carries
+    // any dupcheck evidence (a decision or a tag). This is the
+    // per-lane redundant-work surface every realized-outcome policy
+    // structurally cannot see: a job the fleet's own already-on-master
+    // check proved or confirmed redundant reads the same clean merge,
+    // finish or empty tally as productive work — the merge verdict,
+    // the finish row and the empty classification never record that
+    // the change was already on master — while the queue-churn
+    // tallies (skip-decline, defer) only see the declines that never
+    // launched and cannot distinguish a declined already-done job
+    // from any other empty-gate decline. dupcheck-gate.ts's own
+    // precision report already splits warned_ended_already_done from
+    // launched_ended_already_done fleet-wide, and the
+    // router-dupcheck-outcomes fold carries the same standing
+    // evidence onto every outcome record; nothing ranks lanes on it.
+    // The share is correlational cohort evidence, never a causal
+    // claim — it reflects per-lane task mix (which cohorts draw
+    // already-on-master or repeat work the check catches) as much as
+    // lane choice, and a fleet-wide stale-queue or dedupe episode
+    // hits every lane alike. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry recorded dupcheck
+    // evidence; lanes below that bar stay unranked — unknown
+    // redundant-work behavior is never scored as clean or
+    // already-done. The lowest recorded share wins — a lane whose
+    // routed work keeps proving already-on-master starves more of
+    // its dispatch budget on redundant changes than one whose check
+    // evidence stays clean — live keeps ties, and a disagreement
+    // means an evidenced lane strictly undercut the live lane's
+    // recorded already-done share. 'supported' requires at least one
+    // eligible lane reaching the evidence bar — anything less is the
+    // same honest absence the sibling policies return, never a
+    // guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.dupcheck_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_dupcheck_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.already_done_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['already_done_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_already_done_tie'] : ['live_already_done_best'],
       lane_stats: laneStats,
     };
   }

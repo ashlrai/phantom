@@ -873,9 +873,10 @@ run's evidence supports evaluates each request —
 `session-pool-lease-rate`, `quota-wall-rate`,
 `modeled-cost-per-merge`, `review-defect-rate`,
 `skip-decline-rate`, `defer-rate`,
-`preferred-lane-keep-rate` and
-`usage-coverage`
-always (all forty-three rank
+`preferred-lane-keep-rate`,
+`usage-coverage` and
+`already-done-rate`
+always (all forty-four rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
