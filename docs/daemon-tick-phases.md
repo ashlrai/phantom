@@ -762,7 +762,14 @@ rows (the feed's three-row/two-day bar, last sighting inside a day,
 no signal-free pass since) into an `improve discover` item — the one
 apply outcome no source-state signal or current-state cell can name;
 the journal's other signals stay owned by tick-health and this feed's
-own cells. Both experiment pass
+own cells. The stamp pass's journal rows are owned the same way —
+`pass-error` by tick-health, `src-journal-*`/`src-queue-*`/`src-jobs-*`
+by this feed's journal-health, queue-stamps and live-exposure cells —
+so `experiment-backlog.ts` adds only the degraded-source item for it:
+a present-but-unreadable `improve-experiment-stamp.jsonl` emits one
+`improve discover` item instead of going dark, since the cadence feed
+defers exactly that case to a pass-backlog degraded item. Both
+experiment pass
 journals sit on the pass-journal cadence feed's watch list, so a dark
 producer surfaces as a staleness item. `routing`-kind exposure still
 stamps and tallies but has no consumer — its arms run identical

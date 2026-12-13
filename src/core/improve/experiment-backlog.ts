@@ -128,6 +128,20 @@
  *    settle non-clean off-tick outcomes tick-health-backlog folds,
  *    and the src-* source states duplicate the cells above.
  *
+ *  - Stamp-pass journal health. The sibling pass journal
+ *    (metrics/improve-experiment-stamp.jsonl, written by the same
+ *    experiment-pass-journal.ts module) is watched by the cadence
+ *    feed for staleness, which per its contract defers a
+ *    present-but-unreadable journal to "its own pass-backlog's
+ *    degraded-source item". Every one of that journal's signal rows
+ *    is already owned — pass-error by tick-health, src-journal-* by
+ *    the store-health cell below, src-queue-* by the queue-stamps
+ *    cell, src-jobs-* by the live-exposure and metrics-producer
+ *    cells — so the only thing this feed adds for it is the
+ *    degraded-source item itself: an unreadable or non-file stamp
+ *    journal now emits one item instead of going dark. A missing
+ *    journal stays the clean empty source.
+ *
  *  - Store health. A journal readExperimentJournal cannot verify —
  *    corrupt chain, unreadable, not a file, over the 8 MiB cap — means
  *    the whole experiment track is blind (every guarded write fails
@@ -1641,6 +1655,67 @@ async function applyPassWriteItems(opts: {
   )];
 }
 
+/**
+ * The stamp pass's own journal read bound — the same 256 KiB tail the
+ * apply-pass fold applies; only the read state matters here, so the
+ * bound only has to cover the newest rows a degraded verdict could
+ * sit on.
+ */
+const STAMP_PASS_TAIL_BYTES = 256 * 1024;
+
+const STAMP_PASS_EVIDENCE = 'The pass evidence is <runs dir>/metrics/improve-experiment-stamp.jsonl (~/.ashlr-runs or $ASHLR_RUNS_DIR), written by appendExperimentStampPass / appendExperimentPassError in src/core/improve/experiment-pass-journal.ts — one {v:1, at, state, signals[], detail} row per completed pass of syncExperimentStamps (src/core/improve/experiment-stamp.ts), the daemon\'s experiment-stamp off-tick job on the self-improvement cadence that verifies the digest-chained experiment journal, folds live canary/expanded exposure and stamps ab=<id> arm=<candidate|control> labels onto READY/CLAIMED router-queue.md lines. Each row\'s detail carries the plan tallies, the stamped/no-surface counts and every source read state (src=journal:… queue:… jobs:…), so a pass that proceeded without executed-set proof reads differently from a healthy one even before its signal recurs.';
+
+function stampPassJournalPrompt(state: string): string {
+  return [
+    `Phantom's experiment-stamp pass journal at metrics/improve-experiment-stamp.jsonl under the runs dir reads as '${state}' — the per-pass record of the daemon's arm-label stamping pass can no longer be folded, so a stamp pass that keeps going blind (a missing jobs ledger, an unreadable queue or a broken experiment journal) would surface only through the cells that read those sources directly, never through the pass's own verdict history.`,
+    '',
+    'The journal is append-only evidence written by the appendExperimentStampPass functions in src/core/improve/experiment-pass-journal.ts inside the daemon\'s experiment-stamp off-tick job; readLedgerTail refuses symlinks, non-regular files and unstable reads, so this state means the file is present-but-broken — a directory at the path, a permission or custody failure, or a torn environment — not merely empty (a missing journal is a clean empty source: no pass has been recorded yet, and self-improvement being off writes nothing by design).',
+    '',
+    STAMP_PASS_EVIDENCE,
+    '',
+    `Find why the journal cannot be read: check the runs dir resolution ($ASHLR_RUNS_DIR else ~/.ashlr-runs), the metrics/ directory, file ownership and mode (the writer opens 0600 O_APPEND|O_NOFOLLOW), and whether a foreign process replaced the file. If no experiment-stamp pass has ever run on this install the journal legitimately does not exist — report no-change. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+/**
+ * Backlog items for the experiment-stamp pass journal's degraded-source
+ * state. Total: a missing journal yields no items (no pass has been
+ * recorded — a clean empty source), an unreadable or non-file journal
+ * yields the degraded item alone, and any read or fold failure yields
+ * no items rather than throwing into discovery. The journal's signal
+ * rows are deliberately not folded here — the same doctrine the
+ * apply-pass fold above states: thrown or degraded passes settle
+ * non-clean off-tick outcomes tick-health-backlog already items, and
+ * every src-* source state duplicates a cell this feed already reads
+ * directly (the journal-health cell for src-journal-*, the queue
+ * stamp-coverage cell for src-queue-*, and the live-exposure cell
+ * plus the metrics-producer pass feed for src-jobs-*). What no other
+ * surface owns is the journal's own readability: the cadence feed
+ * (pass-journal-cadence-backlog.ts) watches
+ * improve-experiment-stamp.jsonl for staleness and, per its contract,
+ * defers a present-but-unreadable journal to "its own pass-backlog's
+ * degraded-source item" — until this fold existed that item did not
+ * exist, so an unreadable stamp journal went completely dark.
+ */
+async function stampPassJournalItems(opts: {
+  runsDir: string;
+  repo: string;
+}): Promise<CloudBacklogItem[]> {
+  const journalPath = experimentPassJournalPath('experiment-stamp', opts.runsDir);
+  const tail = await readLedgerTail(journalPath, STAMP_PASS_TAIL_BYTES);
+  if (tail.state === 'missing') return [];
+  if (tail.state !== 'read') {
+    return [makeFixedItem(
+      'stamp-pass-journal',
+      'The experiment-stamp pass journal cannot be read — stamp-pass evidence is dark',
+      stampPassJournalPrompt(tail.state),
+      opts.repo,
+      3,
+    )];
+  }
+  return [];
+}
+
 const fixedItemId = (cell: string, repo: string): string => {
   const hash = createHash('sha256').update(`experiment:${cell}:${repo.toLowerCase()}`).digest('hex').slice(0, 16);
   return `improve-exp-${cell}-${hash}`;
@@ -1744,6 +1819,15 @@ export async function experimentBacklogItems(opts: ExperimentBacklogItemsOptions
     // exposure: the pass journal is the evidence, and a quiet or
     // closed track simply stops producing signal rows.
     items.push(...await applyPassWriteItems({ runsDir, nowMs, repo }));
+
+    // The stamp pass's own journal degraded state — the sibling pass
+    // journal's signal rows stay owned by the cells above and
+    // tick-health (same doctrine as the apply fold), but a
+    // present-but-unreadable improve-experiment-stamp.jsonl had no
+    // owner at all: the cadence feed defers exactly that case to a
+    // pass-backlog degraded item that did not exist. Independent of
+    // live exposure for the same reason.
+    items.push(...await stampPassJournalItems({ runsDir, repo }));
 
     // Live exposure the ledger cannot prove allocated: a latest record
     // in canary or expanded — or a verified pointer on top — authorizes
