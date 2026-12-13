@@ -503,12 +503,15 @@ the observed window produced) and `omitted` (the rows the shown page left
 out) — so a capped filtered read never passes a slice off as the whole match
 set. `replies sync` writes, so it takes none of the filters.
 
-The same `leader.replies.v1` read is on both MCP surfaces —
-`ashlr_comms_leader_replies` on the native gateway and
-`fleet_leader_replies` on the isolated fleet server, off the one shared
-adapter — narrowed by `limit`/`contains`/`since`/`before` under the same
-rules; no caller file or path is accepted and `replies sync` stays a
-CLI-only write.
+The same `leader.replies.v1` read is on the fleet CLI and both MCP
+surfaces — `ashlr fleet leader-replies` runs the identical
+`parseLeaderRepliesArgs` grammar and `readLeaderReplies` projection
+`phm leader replies` does (minus `--file` and the `sync` write, which stay
+on the `phm` spelling), and `ashlr_comms_leader_replies` on the native
+gateway and `fleet_leader_replies` on the isolated fleet server serve it
+off the one shared adapter — narrowed by `limit`/`contains`/`since`/`before`
+under the same rules; no caller file or path is accepted and `replies sync`
+stays a CLI-only write.
 
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.

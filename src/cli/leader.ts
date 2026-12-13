@@ -799,68 +799,16 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
   }
   // Before the core import: printing a plist needs no Leader state.
   if (sub === 'replies') {
-    const json = flag(args, '--json');
-    const sync = args[0] === 'sync';
-    if (sync) args.shift();
-    const limit = option(args, '--limit');
-    const file = option(args, '--file');
-    const contains = option(args, '--contains');
-    const since = option(args, '--since');
-    const before = option(args, '--before');
-    const frameOpt = option(args, '--frame');
-    // The same --frame rule `phm comms thread` applies: one of the session
-    // CLIs; a missing or unknown value is a usage error. `replies sync`
-    // writes, so it takes no frame and no read filters.
-    const frame = frameOpt !== null && frameOpt !== undefined && (BUS_CLIS as readonly string[]).includes(frameOpt) ? frameOpt as BusCli : undefined;
-    if (args.length || file === undefined || (sync && file !== null) || limit === undefined ||
-        contains === undefined || since === undefined || before === undefined ||
-        (sync && (limit !== null || contains !== null || since !== null || before !== null || frameOpt !== null)) ||
-        frameOpt === undefined || (frameOpt !== null && frame === undefined) ||
-        (limit !== null && (!/^\d{1,3}$/.test(limit) || Number(limit) < 1 || Number(limit) > 200))) { console.error(USAGE); return 2; }
-    // The read filters are the same rules every bus read applies: --contains
-    // a bounded case-insensitive substring of each reply's displayed text,
-    // --since/--before the [since, before) window on the reply's recorded
-    // time — a reply whose time cannot be read never matches a bounded
-    // window. An invalid value is a usage error, never a silent drop.
-    let filter: import('../core/fleet/mason-outbox.js').LeaderRepliesFilter | undefined;
-    if (contains !== null || since !== null || before !== null) {
-      const { leaderRepliesContains } = await import('../core/fleet/mason-outbox.js');
-      const { parseSince } = await import('../core/fleet/agent-messages.js');
-      const needle = leaderRepliesContains(contains ?? undefined);
-      const sinceMs = since === null ? undefined : parseSince(since);
-      const beforeMs = before === null ? undefined : parseSince(before);
-      if (needle === null || sinceMs === null || beforeMs === null) { console.error(USAGE); return 2; }
-      filter = {
-        ...(needle === undefined ? {} : { contains: needle }),
-        ...(sinceMs === undefined ? {} : { sinceMs }),
-        ...(beforeMs === undefined ? {} : { beforeMs }),
-      };
-    }
-    try {
-      const planLog = (await import('../core/config.js')).loadConfigReadOnly().comms?.leaderPlanLogPath;
-      if (!sync) {
-        const { readLeaderReplies, replyLine } = await import('../core/fleet/mason-outbox.js');
-        const result = await readLeaderReplies({ limit: limit === null ? 10 : Number(limit), file: file ?? undefined, planLog, filter });
-        // --frame prints the same reply lines as one bounded block marked
-        // untrusted — every line is plan-log text — with --json carrying it
-        // as `framed` beside the full report.
-        if (frame !== undefined) {
-          const { frameOwnerThread } = await import('../core/agents/bus-cli-adapters.js');
-          const framed = frameOwnerThread(frame, result.entries.length === 0 ? [result.reason || 'No replies yet.'] : result.entries.map(replyLine));
-          console.log(json ? JSON.stringify({ ...result, framed }) : framed);
-          return result.sourceState === 'unknown' ? 1 : 0;
-        }
-        console.log(json ? JSON.stringify(result) : result.entries.map(replyLine).join('\n') || result.reason || 'No replies yet.');
-        return result.sourceState === 'unknown' ? 1 : 0;
-      }
-      const { syncLeaderReplies } = await import('../core/vision/leader-thread.js');
-      const result = await syncLeaderReplies(planLog);
-      console.log(json ? JSON.stringify(result) : `${result.posted.length} replies posted; ${result.skipped.length} skipped. Source: ${result.sourceState}. Uncertain: ${result.unknown.length}.${result.windowed ? ' Plan-log tail truncated — older replies may sit unposted.' : ''}`);
-      return result.sourceState === 'unknown' || result.unknown.length ? 1 : 0;
-    } catch {
-      console.error(json ? JSON.stringify({ error: 'leader-replies-unavailable' }) : 'Leader replies are unavailable.');
-      return 1;
-    }
+    // The argv grammar, the read/sync dispatch and the render live in
+    // cli/leader-replies.ts — the module `ashlr fleet leader-replies`
+    // shares, so the two spellings can never disagree. This spelling alone
+    // allows `sync` (the CLI-only write) and `--file` (a caller plan-log
+    // path); the fleet verb refuses both.
+    const replies = await import('./leader-replies.js');
+    const parsed = replies.parseLeaderRepliesArgs(args, { allowFile: true, allowSync: true });
+    if (parsed === null) { console.error(USAGE); return 2; }
+    const io = { output: (text: string) => console.log(text), error: (text: string) => console.error(text) };
+    return parsed.sync ? replies.runLeaderRepliesSync(parsed, io) : replies.runLeaderRepliesRead(parsed, io);
   }
   if (sub === 'brief') return runBrief(args);
   if (sub === 'oversight-plist') return runOversightPlist(args);

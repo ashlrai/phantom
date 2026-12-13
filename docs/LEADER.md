@@ -669,6 +669,17 @@ server-owned — the same `ASHLR_RUNS_DIR`/`~/.ashlr-runs` and
 `--legacy`/`--follow` stay on the `phm leader thread` spelling, which
 reads the Leader's own session thread this verb does not claim.
 
+`ashlr fleet leader-replies` is the fleet-CLI spelling of `phm leader
+replies` — the identical `parseLeaderRepliesArgs` grammar,
+`readLeaderReplies` projection, reply lines and frame block, so the
+surfaces can never disagree: the ranked reply digest (`replies`) plus the
+dated plan-log `entries` with their stable `plan-` ids, the
+`leader.replies.v1` report under `--json`, and the same
+`--limit`/`--contains`/`--since`/`--before`/`--frame` flags. The plan-log
+path stays server-owned — `comms.leaderPlanLogPath`, `PHANTOM_PLAN_LOG`
+then the runs-dir default — so `--file` and `replies sync` stay on the
+`phm leader replies` spelling, which remains the only CLI that writes.
+
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
 chat and `phm leader replies` each print the same lines as one bounded block
