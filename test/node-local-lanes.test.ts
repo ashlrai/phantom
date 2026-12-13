@@ -650,6 +650,39 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
       expect(usage.error.message).toContain('--init');
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('cmdNode lanes --json marks the read form readOnly and leaves --init unmarked', async () => {
+    // The read-only invocation writes nothing — config, endpoint and cli
+    // probes and node records are all reads — so its --json reply carries
+    // the sibling verbs' `readOnly: true` marker on both envelopes; `--init`
+    // mutates (it writes local-lanes.json) and stays unmarked, the same
+    // boundary `light restock --apply` draws.
+    const run = async (argv: string[]) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await cmdNode(argv, { localLanes: deps() });
+        return JSON.parse(lines.at(-1)!);
+      } finally { vi.restoreAllMocks(); }
+    };
+    // Read form: the plan report is a pure read.
+    const read = await run(['lanes', '--json']);
+    expect(read.command).toBe('lanes');
+    expect(read.readOnly).toBe(true);
+    // --init writes the starter config: a mutating invocation, unmarked.
+    const init = await run(['lanes', '--init', '--json']);
+    expect(init.command).toBe('lanes');
+    expect(init.readOnly).toBeUndefined();
+    // A read-intent usage error still reports the read marker; a write-intent
+    // one (bad flag beside --init) does not.
+    const badRead = await run(['lanes', '--bogus', '--json']);
+    expect(badRead.error.code).toBe('usage');
+    expect(badRead.readOnly).toBe(true);
+    const badInit = await run(['lanes', '--init', '--bogus', '--json']);
+    expect(badInit.error.code).toBe('usage');
+    expect(badInit.readOnly).toBeUndefined();
+  });
 });
 
 describe('phm node lanes reports the oMLX endpoint verdict', () => {

@@ -159,10 +159,19 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   }
   if (args[0] === 'lanes' && !args.includes('--help') && !args.includes('-h')) {
     const flags = args.slice(1);
+    // `node lanes` reads the lane plan — the config, the loopback endpoint
+    // and cli probes, the node records — and writes nothing; `--init` alone
+    // mutates (it writes local-lanes.json). The read-only invocation carries
+    // the sibling verbs' `readOnly: true` marker on both envelopes so a
+    // --json consumer tells a report from an actionable reply without a verb
+    // table; --init stays unmarked, the same boundary `light restock --apply`
+    // draws — a doubled --init is still a write-intent invocation.
+    const readOnly = !flags.includes('--init');
     const count = (flag: string) => flags.filter(a => a === flag).length;
     if (flags.some(a => a !== '--json' && a !== '--init') || count('--json') > 1 || count('--init') > 1) {
       const lanesUsage = 'Usage: phm node lanes [--init] [--json]';
       if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lanes',
+        ...(readOnly ? { readOnly: true } : {}),
         error: { code: 'usage', message: lanesUsage, fix: 'Run: phm node --help' } }));
       else console.error(lanesUsage);
       return 2;
@@ -198,7 +207,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // — the join that would carry them; a pool machine reports nothing.
     const laneReport = await localLaneNodeReports(probe.plan, deps);
     const laneNodes = laneReport.nodes;
-    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', ...(readOnly ? { readOnly: true } : {}), configPath, ...(init ? { init } : {}),
       ...(endpoint === null ? {} : { endpoint, ...(cli === undefined ? {} : { cli }) }), ...probe,
       ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };

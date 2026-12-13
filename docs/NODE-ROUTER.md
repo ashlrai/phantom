@@ -536,7 +536,10 @@ Add `--json` to any verb for deterministic output:
 The standalone fleet verbs that only read the registry — `status`, `list`,
 `plan` and `result` — also carry `readOnly: true` on both envelopes, the same
 marker the sibling fleet lane reports use, so a consumer tells a report from an
-actionable reply without a verb table; the mutating verbs omit it.
+actionable reply without a verb table; the mutating verbs omit it. `node lanes`
+draws the boundary its `light` sibling draws: a bare `lanes` only reads the
+config, probes the endpoint and cross-checks node records, so it carries
+`readOnly: true`, while `lanes --init` writes `local-lanes.json` and omits it.
 One refusal still carries reply fields beside `error`: a `join --json` whose
 arguments parse but whose join is then refused — the runtime floor, bad caps,
 an unreachable store — includes the same `guide`/`guideUrl`/`contributorFleet`
