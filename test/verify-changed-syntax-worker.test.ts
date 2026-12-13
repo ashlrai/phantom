@@ -83,6 +83,10 @@ function poolFixture() {
   mkdirSync(join(dir, 'scripts'), { recursive: true });
   writeFileSync(join(dir, 'scripts/verify-changed.mjs'), readFileSync(SCRIPT));
   writeFileSync(join(dir, 'scripts/realio-lane-inventory.mjs'), readFileSync(fileURLToPath(new URL('../scripts/realio-lane-inventory.mjs', import.meta.url))));
+  // verify-changed.mjs imports gate.mjs's text-reader discovery; the curated
+  // map validates its entries exist, so the fixture carries an empty one.
+  writeFileSync(join(dir, 'scripts/gate.mjs'), readFileSync(fileURLToPath(new URL('../scripts/gate.mjs', import.meta.url))));
+  writeFileSync(join(dir, 'scripts/gate-text-reads.json'), '{}');
   for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'check-quarantine-ledger.mjs']) {
     writeFileSync(join(dir, 'scripts', name), '');
   }

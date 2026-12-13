@@ -25,7 +25,18 @@ beforeAll(() => {
   mkdirSync(join(root, 'scripts'), { recursive: true });
   mkdirSync(join(root, 'node_modules/typescript/bin'), { recursive: true });
   writeFileSync(join(root, 'scripts/verify-changed.mjs'), readFileSync(resolve('scripts/verify-changed.mjs')));
-  for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs']) {
+  writeFileSync(join(root, 'scripts/realio-lane-inventory.mjs'), readFileSync(resolve('scripts/realio-lane-inventory.mjs')));
+  // verify-changed.mjs imports gate.mjs's text-reader discovery; the curated
+  // map validates its entries exist, so the fixture carries an empty one.
+  writeFileSync(join(root, 'scripts/gate.mjs'), readFileSync(resolve('scripts/gate.mjs')));
+  writeFileSync(join(root, 'scripts/gate-text-reads.json'), '{}');
+  // verify-changed.mjs imports the lane membership sets from test/config/;
+  // a real checkout has them, so the fixture carries the same two files.
+  mkdirSync(join(root, 'test/config'), { recursive: true });
+  for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
+    writeFileSync(join(root, 'test/config', name), readFileSync(resolve('test/config', name)));
+  }
+  for (const name of ['test-ci.mjs', 'check-realio-lane-membership.mjs', 'check-verse-sync-io.mjs', 'docs-sync.mjs']) {
     writeFileSync(join(root, 'scripts', name), '');
   }
   // Byproducts of a verify run stay out of the tree hash, like real ignored artifacts.
