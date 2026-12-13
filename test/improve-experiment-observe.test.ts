@@ -244,12 +244,20 @@ describe('phm improve experiment observe <id>', () => {
     // event's observedDelta needs once the caller picks the column.
     const deltas = Object.fromEntries(r.arms.deltas.map((d: any) => [d.column, d]));
     expect(Object.keys(deltas).sort()).toEqual([
-      'ci_first_pass_rate', 'cost_usd_mean', 'merge_rate', 'wall_s_mean',
+      'ci_first_pass_rate', 'cost_usd_mean', 'launch_attempt_mean', 'launch_fail_rate',
+      'launch_give_up_rate', 'launch_retry_rate', 'merge_rate', 'revert_rate', 'wall_s_mean',
     ]);
     expect(deltas['merge_rate']).toMatchObject({ candidate: 0.8, control: 1, delta: -0.2, candidate_n: 5, control_n: 2 });
     expect(deltas['ci_first_pass_rate']).toMatchObject({ candidate: 0.75, control: 1, delta: -0.25, candidate_n: 4, control_n: 2 });
     expect(deltas['cost_usd_mean']).toMatchObject({ candidate: 0.3125, control: 0.25, delta: 0.0625, candidate_n: 4, control_n: 2 });
     expect(deltas['wall_s_mean']).toMatchObject({ candidate: 125, control: 100, delta: 25, candidate_n: 4, control_n: 2 });
+    // No launch_failed receipts in this fixture: the incidence rates read
+    // the measured 0 per stamped job and attempt_mean stays unknown.
+    expect(deltas['launch_fail_rate']).toMatchObject({ candidate: 0, control: 0, delta: 0, candidate_n: 5, control_n: 4 });
+    expect(deltas['launch_retry_rate']).toMatchObject({ candidate: 0, control: 0, delta: 0, candidate_n: 5, control_n: 4 });
+    expect(deltas['launch_attempt_mean']).toMatchObject({ candidate: null, control: null, delta: null, candidate_n: 0, control_n: 0 });
+    // revert_rate divides by resolved like merge_rate — no reverts recorded.
+    expect(deltas['revert_rate']).toMatchObject({ candidate: 0, control: 0, delta: 0, candidate_n: 5, control_n: 2 });
   });
 
   it('keeps arm deltas null when either arm recorded no value for the column', async () => {
@@ -270,6 +278,24 @@ describe('phm improve experiment observe <id>', () => {
     expect(arms.control.jobs).toBe(1);
     expect(arms.control.completed).toBe(0);
     for (const d of arms.deltas) {
+      if (d.column === 'launch_attempt_mean') {
+        // No launch_failed receipt on either arm carried an attempt —
+        // the mean stays unknown, never a guessed 0.
+        expect(d.candidate).toBeNull();
+        expect(d.control).toBeNull();
+        expect(d.delta).toBeNull();
+        expect(d.candidate_n).toBe(0);
+        expect(d.control_n).toBe(0);
+        continue;
+      }
+      if (d.column === 'launch_fail_rate' || d.column === 'launch_give_up_rate' || d.column === 'launch_retry_rate') {
+        // The incidence rates divide by stamped jobs: the claim-only
+        // control arm measured 0 recorded launch failures over its 1
+        // job — a real zero of the cohort, not an unrecorded column.
+        expect(d.control).toBe(0);
+        expect(d.control_n).toBe(1);
+        continue;
+      }
       expect(d.candidate).not.toBeNull();
       expect(d.control).toBeNull();
       expect(d.delta).toBeNull();
@@ -279,6 +305,51 @@ describe('phm improve experiment observe <id>', () => {
     const merge = arms.deltas.find((d) => d.column === 'merge_rate')!;
     expect(merge.candidate_n).toBe(3);
     expect(merge.control_n).toBe(0);
+  });
+
+  it('folds launch_failed receipts into the arm launch columns and their deltas', async () => {
+    // The strategy's named retry/fix-forward evidence: dispatchd's
+    // launch_failed rows join the same jobs.jsonl window the arm fold
+    // reads, so a 'launch-retry-rate' metric resolves to a measured
+    // candidate-minus-control delta instead of staying unmeasurable.
+    journalCanary({ metric: { name: 'launch-retry-rate', direction: 'decrease', predictedDelta: -0.1 } });
+    writeJobs([
+      JSON.stringify({ event: 'launch_failed', job: 'RQ-C3', lane: 'codex', ab: ID, arm: 'candidate', reason: 'launch_timeout', class: 'retryable', action: 'retry', attempt: 2, ts: TS }),
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate'),
+      doneRow('RQ-C3', 'candidate'),
+      doneRow('RQ-T1', 'control'),
+      JSON.stringify({ event: 'launch_failed', job: 'RQ-T2', lane: 'codex', ab: ID, arm: 'control', reason: 'precheck_park', class: 'permanent', action: 'give_up', attempt: 1, ts: TS }),
+      doneRow('RQ-T2', 'control'),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.metric_column).toBe('launch_retry_rate');
+    const arms = res.report.arms!;
+    // Candidate: 1 recorded retry-graded receipt over 3 stamped jobs.
+    expect(arms.candidate).toMatchObject({
+      jobs: 3, launch_fail_known: 1, launch_retried: 1, launch_gave_up: 0,
+      launch_retryable: 1, launch_permanent: 0,
+      launch_attempt_known: 1, launch_attempt_mean: 2,
+      launch_fail_rate: 0.333333, launch_retry_rate: 0.333333, launch_give_up_rate: 0,
+    });
+    // Control: 1 recorded give_up receipt over 2 stamped jobs — the
+    // retry rate reads 0 because its only failure was graded give_up.
+    expect(arms.control).toMatchObject({
+      jobs: 2, launch_fail_known: 1, launch_retried: 0, launch_gave_up: 1,
+      launch_permanent: 1, launch_retryable: 0,
+      launch_attempt_known: 1, launch_attempt_mean: 1,
+      launch_fail_rate: 0.5, launch_retry_rate: 0, launch_give_up_rate: 0.5,
+    });
+    const retry = arms.deltas.find((d) => d.column === 'launch_retry_rate')!;
+    expect(retry).toMatchObject({ candidate: 0.333333, control: 0, delta: 0.333333, candidate_n: 3, control_n: 2 });
+    const giveUp = arms.deltas.find((d) => d.column === 'launch_give_up_rate')!;
+    expect(giveUp).toMatchObject({ candidate: 0, control: 0.5, delta: -0.5, candidate_n: 3, control_n: 2 });
+    const attempt = arms.deltas.find((d) => d.column === 'launch_attempt_mean')!;
+    expect(attempt).toMatchObject({ candidate: 2, control: 1, delta: 1, candidate_n: 1, control_n: 1 });
+    // The resolved metric row is the same object arms.deltas carries.
+    expect(arms.metric_delta).toEqual(retry);
   });
 
   it('reports jobSurface:false for a kind with no per-job dispatch surface', async () => {
@@ -548,6 +619,13 @@ describe('experimentMetricColumn', () => {
     expect(experimentMetricColumn('wall_s_mean')).toBe('wall_s_mean');
     expect(experimentMetricColumn('wall-time-mean')).toBe('wall_s_mean');
     expect(experimentMetricColumn('mean wall time')).toBe('wall_s_mean');
+    expect(experimentMetricColumn('launch-fail-rate')).toBe('launch_fail_rate');
+    expect(experimentMetricColumn('launch failure rate')).toBe('launch_fail_rate');
+    expect(experimentMetricColumn('launch-give-up-rate')).toBe('launch_give_up_rate');
+    expect(experimentMetricColumn('launch-retry-rate')).toBe('launch_retry_rate');
+    expect(experimentMetricColumn('launch attempt mean')).toBe('launch_attempt_mean');
+    expect(experimentMetricColumn('revert-rate')).toBe('revert_rate');
+    expect(experimentMetricColumn('merge-revert-rate')).toBe('revert_rate');
   });
 
   it('leaves names outside the registry unresolved — never a borrowed column', () => {
@@ -611,7 +689,7 @@ describe('observeExperiment metric column resolution', () => {
     expect(res.report.arms!.metric_delta).toBeNull();
     // The per-column deltas still report — the caller's semantic choice
     // is unchanged for names the registry does not recognize.
-    expect(res.report.arms!.deltas).toHaveLength(4);
+    expect(res.report.arms!.deltas).toHaveLength(9);
   });
 
   it('prints the resolved column and the observedDelta candidate', async () => {

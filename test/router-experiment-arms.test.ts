@@ -107,6 +107,58 @@ describe('foldExperimentArms', () => {
     });
   });
 
+  it('tallies launch_failed receipts and the revert rate per arm', () => {
+    const arms = foldExperimentArms([
+      outcome('A', {
+        ab: 'EXP-1', arm: 'control', merged: true, reverted: true,
+        launch_fail_reason: 'launch_timeout', launch_fail_class: 'retryable',
+        launch_fail_action: 'retry', launch_fail_attempt: 2,
+      }),
+      outcome('B', {
+        ab: 'EXP-1', arm: 'control', merged: true,
+        launch_fail_reason: 'precheck_park', launch_fail_class: 'permanent',
+        launch_fail_action: 'give_up', launch_fail_attempt: 1,
+      }),
+      outcome('C', { ab: 'EXP-1', arm: 'control', merged: false }),
+      outcome('D', { ab: 'EXP-1', arm: 'challenger', merged: true }),
+    ]);
+    const control = arms.find((a) => a.arm === 'control')!;
+    expect(control).toMatchObject({
+      jobs: 3, resolved: 3, reverted: 1, revert_rate: 0.333333,
+      launch_fail_known: 2, launch_retried: 1, launch_gave_up: 1,
+      launch_permanent: 1, launch_retryable: 1,
+      launch_attempt_known: 2, launch_attempt_mean: 1.5,
+      // Incidence rates divide by the whole stamped cohort, not the
+      // receipt-known subset.
+      launch_fail_rate: 0.666667, launch_retry_rate: 0.333333, launch_give_up_rate: 0.333333,
+    });
+    const challenger = arms.find((a) => a.arm === 'challenger')!;
+    expect(challenger).toMatchObject({
+      jobs: 1, resolved: 1, reverted: 0, revert_rate: 0,
+      launch_fail_known: 0, launch_fail_rate: 0,
+      launch_retried: 0, launch_gave_up: 0, launch_retry_rate: 0, launch_give_up_rate: 0,
+      launch_attempt_known: 0, launch_attempt_mean: null,
+    });
+  });
+
+  it('counts a receipt by reason presence while class, action and attempt stay independently unknown', () => {
+    const arms = foldExperimentArms([
+      outcome('A', {
+        ab: 'EXP-1', arm: 'control', merged: null,
+        launch_fail_reason: 'provider_wall', launch_fail_class: null,
+        launch_fail_action: null, launch_fail_attempt: null,
+      }),
+    ]);
+    expect(arms).toHaveLength(1);
+    expect(arms[0]).toMatchObject({
+      jobs: 1, resolved: 0, reverted: 0, revert_rate: null,
+      launch_fail_known: 1, launch_fail_rate: 1,
+      launch_retried: 0, launch_gave_up: 0, launch_retry_rate: 0, launch_give_up_rate: 0,
+      launch_permanent: 0, launch_retryable: 0,
+      launch_attempt_known: 0, launch_attempt_mean: null,
+    });
+  });
+
   it('keys cells on the recorded (ab, arm) pair, null halves included', () => {
     const arms = foldExperimentArms([
       outcome('A', { ab: 'EXP-1', arm: 'control' }),
@@ -175,7 +227,7 @@ describe('router outcomes arms block', () => {
     const lines = routerOutcomeLines(report);
     const armLines = lines.filter((l) => l.startsWith('ab='));
     expect(armLines).toEqual([
-      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450',
+      'ab=EXP-1 arm=control jobs=2 resolved=2 held=1 reverted=0 merge_rate=0.5 ci_first_pass=0.5 (2 known) cost_usd_mean=1.75 wall_s_mean=450 launch_fail=0 (0 receipts) launch_retry=0 (0 retried, 0 gave_up) launch_attempt_mean=unknown revert_rate=0 (0/2)',
     ]);
     // Arm, model, lane, tier, wall-time, cost and token-mix lines precede the per-job outcome rows (header, ledger, arms, models, lanes, tiers, merge_signals, wall_times, costs, token_mix, outcomes).
     expect(lines[2]).toBe(armLines[0]);

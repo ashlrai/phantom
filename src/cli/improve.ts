@@ -735,7 +735,7 @@ async function experimentAssignCmd(args: string[]): Promise<number> {
  * back absent: the same verdict the jobs-ledger check always applied,
  * extended to every read the report's columns join through — the queue
  * file behind queue_stamps and the side ledgers behind the arm tallies'
- * merge/revert/CI/cost/wall columns. 'missing' and 'skipped' are designed
+ * merge/revert/launch/CI/cost/wall columns. 'missing' and 'skipped' are designed
  * absences (no ledger yet, a join not attempted), never degradation;
  * 'broken' is the authority chain's verified-prefix cutoff — partial
  * evidence, so it fails like an unreadable ledger.
@@ -761,8 +761,8 @@ function observeEvidenceDegraded(report: ExperimentObserveReport): boolean {
  * Per-experiment arm-outcome evidence (src/core/improve/experiment-observe.ts):
  * folds the jobs-ledger outcome window down to the rows stamped ab=<id>
  * and reports each declared arm's completed count against the record's
- * minCompletedPerArm floor plus the standing merge/CI/cost/wall tallies —
- * the completedPerArm/observedDelta evidence an expand event needs,
+ * minCompletedPerArm floor plus the standing merge/revert/launch/CI/cost/wall
+ * tallies — the completedPerArm/observedDelta evidence an expand event needs,
  * including each measured column's candidate-minus-control difference so
  * the caller picks the column rather than doing the arithmetic by hand.
  * Read-only; writes nothing.
@@ -826,7 +826,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   } else {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
-      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'} launch_fail=${a.launch_fail_rate ?? 'unknown'} launch_retry=${a.launch_retry_rate ?? 'unknown'} launch_give_up=${a.launch_give_up_rate ?? 'unknown'} revert_rate=${a.revert_rate ?? 'unknown'}`);
     }
     for (const d of r.arms.deltas) {
       console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);

@@ -132,9 +132,14 @@ export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
 /**
  * One declared arm's measured evidence. The completion fields are this
- * module's addition over the arm tally; the merge/CI/cost/wall fields
- * are foldExperimentArms' own columns verbatim — same denominators,
- * same null-when-unrecorded rules.
+ * module's addition over the arm tally; the merge/CI/cost/wall and
+ * launch/revert fields are foldExperimentArms' own columns verbatim —
+ * same denominators, same null-when-unrecorded rules. The launch
+ * columns give the expand decision the strategy's retry evidence the
+ * merge/CI/cost/wall set cannot show: recorded launch_failed receipt
+ * incidence per stamped job, its give_up/retry action split, retryable/
+ * permanent class split, retry-budget depth and the post-merge revert
+ * share.
  */
 export interface ExperimentArmEvidence {
   /** Outcomes in the retained window stamped `ab=<id> arm=<arm>`. */
@@ -175,6 +180,28 @@ export interface ExperimentArmEvidence {
   wall_known: number;
   /** Mean recorded wall_s over wall_known; null when none recorded. */
   wall_s_mean: number | null;
+  /** Of those, outcomes whose standing launch_failed receipt recorded a bounded reason. */
+  launch_fail_known: number;
+  /** Of those, standing receipts whose recorded action dropped the line (`give_up`). */
+  launch_gave_up: number;
+  /** Of those, standing receipts whose recorded action requeued the line under backoff (`retry`). */
+  launch_retried: number;
+  /** Of those, standing receipts whose recorded class judged the failure permanent. */
+  launch_permanent: number;
+  /** Of those, standing receipts whose recorded class judged the failure retryable. */
+  launch_retryable: number;
+  /** Of those, standing receipts carrying a recorded attempt count. */
+  launch_attempt_known: number;
+  /** Mean recorded attempt over launch_attempt_known — retry-budget depth; null when none recorded. */
+  launch_attempt_mean: number | null;
+  /** launch_fail_known / jobs — recorded classified launch failures per stamped job; null when the arm recorded no outcomes. */
+  launch_fail_rate: number | null;
+  /** launch_gave_up / jobs — recorded give_up launch failures per stamped job; null when the arm recorded no outcomes. */
+  launch_give_up_rate: number | null;
+  /** launch_retried / jobs — recorded retry-graded launch failures per stamped job; null when the arm recorded no outcomes. */
+  launch_retry_rate: number | null;
+  /** reverted / resolved — the post-merge instability share; null when no merge verdict was recorded. */
+  revert_rate: number | null;
 }
 
 /**
@@ -188,7 +215,10 @@ export interface ExperimentArmEvidence {
  * recorded the column — an unmeasured side is unknown, never zeroed.
  */
 export interface ExperimentArmDelta {
-  column: 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean';
+  column:
+    | 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean'
+    | 'launch_fail_rate' | 'launch_give_up_rate' | 'launch_retry_rate'
+    | 'launch_attempt_mean' | 'revert_rate';
   candidate: number | null;
   control: number | null;
   delta: number | null;
@@ -568,6 +598,17 @@ function armEvidence(
     cost_usd_mean: cell?.cost_usd_mean ?? null,
     wall_known: cell?.wall_known ?? 0,
     wall_s_mean: cell?.wall_s_mean ?? null,
+    launch_fail_known: cell?.launch_fail_known ?? 0,
+    launch_gave_up: cell?.launch_gave_up ?? 0,
+    launch_retried: cell?.launch_retried ?? 0,
+    launch_permanent: cell?.launch_permanent ?? 0,
+    launch_retryable: cell?.launch_retryable ?? 0,
+    launch_attempt_known: cell?.launch_attempt_known ?? 0,
+    launch_attempt_mean: cell?.launch_attempt_mean ?? null,
+    launch_fail_rate: cell?.launch_fail_rate ?? null,
+    launch_give_up_rate: cell?.launch_give_up_rate ?? null,
+    launch_retry_rate: cell?.launch_retry_rate ?? null,
+    revert_rate: cell?.revert_rate ?? null,
   };
 }
 
@@ -575,7 +616,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * The measured arm-tally columns an expand event's observedDelta can be
- * computed over — the same four rows arms.deltas reports. The alias
+ * computed over — the same rows arms.deltas reports. The alias
  * table maps normalized metric-name spellings onto them; normalization
  * lowercases and strips every non-alphanumeric character, so 'merge-rate',
  * 'merge_rate' and 'Merge Rate' all land on 'mergerate'.
@@ -605,6 +646,20 @@ const METRIC_COLUMN_ALIASES: ReadonlyMap<string, ExperimentArmDelta['column']> =
   ['wallsmean', 'wall_s_mean'],
   ['walltimemean', 'wall_s_mean'],
   ['meanwalltime', 'wall_s_mean'],
+  // launch_fail_rate — recorded launch_failed receipts per stamped job.
+  ['launchfailrate', 'launch_fail_rate'],
+  ['launchfailurerate', 'launch_fail_rate'],
+  // launch_give_up_rate — recorded give_up launch failures per stamped job.
+  ['launchgiveuprate', 'launch_give_up_rate'],
+  // launch_retry_rate — recorded retry-graded launch failures per stamped job.
+  ['launchretryrate', 'launch_retry_rate'],
+  // launch_attempt_mean — mean recorded attempt over receipts that carried one.
+  ['launchattemptmean', 'launch_attempt_mean'],
+  ['meanlaunchattempt', 'launch_attempt_mean'],
+  ['meanlaunchattempts', 'launch_attempt_mean'],
+  // revert_rate — reverted merges over resolved merge verdicts.
+  ['revertrate', 'revert_rate'],
+  ['mergerevertrate', 'revert_rate'],
 ]);
 
 /**
@@ -633,6 +688,13 @@ function armDeltas(candidate: ExperimentArmEvidence, control: ExperimentArmEvide
     { column: 'ci_first_pass_rate', value: (a) => a.ci_first_pass_rate, n: (a) => a.ci_first_pass_known },
     { column: 'cost_usd_mean', value: (a) => a.cost_usd_mean, n: (a) => a.cost_known },
     { column: 'wall_s_mean', value: (a) => a.wall_s_mean, n: (a) => a.wall_known },
+    // The launch incidence rates divide by jobs — every stamped outcome
+    // is one assignment, so the arm's whole cohort is the denominator.
+    { column: 'launch_fail_rate', value: (a) => a.launch_fail_rate, n: (a) => a.jobs },
+    { column: 'launch_give_up_rate', value: (a) => a.launch_give_up_rate, n: (a) => a.jobs },
+    { column: 'launch_retry_rate', value: (a) => a.launch_retry_rate, n: (a) => a.jobs },
+    { column: 'launch_attempt_mean', value: (a) => a.launch_attempt_mean, n: (a) => a.launch_attempt_known },
+    { column: 'revert_rate', value: (a) => a.revert_rate, n: (a) => a.resolved },
   ];
   return spec.map(({ column, value, n }) => {
     const c = value(candidate);

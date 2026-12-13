@@ -31,8 +31,33 @@
  *    recorded as reverted counts in `reverted`, never as held.
  *  - Every mean carries its own coverage count. `ci_first_pass_rate`
  *    divides by `ci_first_pass_known`, `cost_usd_mean` by `cost_known`,
- *    `wall_s_mean` by `wall_known` — each null when its denominator is
- *    zero, matching the RouterWeightEvidence convention.
+ *    `wall_s_mean` by `wall_known`, `launch_attempt_mean` by
+ *    `launch_attempt_known` and `revert_rate` by `resolved` — each null
+ *    when its denominator is zero, matching the RouterWeightEvidence
+ *    convention.
+ *  - The launch-failure columns read the same launch_failed receipt
+ *    foldLaunchFailureOutcomes tallies per reason
+ *    (src/core/router/launch-failure-outcomes.ts), aggregated per arm
+ *    instead of per reason: `launch_fail_known` counts outcomes whose
+ *    standing receipt recorded a bounded `reason` (the receipt's
+ *    presence marker — class, action and attempt join independently,
+ *    so a receipt with a malformed action still counts here while the
+ *    action split does not), `launch_gave_up`/`launch_retried` count the
+ *    recorded `action` (`give_up` dropped the line, `retry` requeued it
+ *    under backoff — the action describes the last recorded failure,
+ *    not the job's final state), `launch_permanent`/`launch_retryable`
+ *    count the recorded `class`, and `launch_attempt_mean` is the mean
+ *    recorded `attempt` over `launch_attempt_known` — retry-budget
+ *    depth. The three incidence rates divide by `jobs`, the cell's
+ *    whole cohort: every outcome is one stamped assignment, and a job
+ *    whose retained window recorded no launch_failed receipt is the
+ *    measured no-recorded-launch-failure share of that cohort — the
+ *    receipt is dispatchd's own per-attempt journal for the same
+ *    router-queue work the stamp labels, so within the window absence
+ *    is the measured zero, bounded by the caller's jobs_truncated like
+ *    every other column. `revert_rate` is `reverted` over `resolved` —
+ *    the post-merge instability share — null when no merge verdict was
+ *    recorded, the merge_rate convention.
  *  - Deterministic order: cells sort by jobs descending, then ab, then
  *    arm, so a refresh re-derives the same list.
  */
@@ -70,6 +95,28 @@ export interface ExperimentArmTally {
   wall_known: number;
   /** Mean recorded wall_s over wall_known; null when none recorded. */
   wall_s_mean: number | null;
+  /** Of those, outcomes whose standing launch_failed receipt recorded a bounded reason. */
+  launch_fail_known: number;
+  /** Of those, standing receipts whose recorded action dropped the line (`give_up`). */
+  launch_gave_up: number;
+  /** Of those, standing receipts whose recorded action requeued the line under backoff (`retry`). */
+  launch_retried: number;
+  /** Of those, standing receipts whose recorded class judged the failure permanent. */
+  launch_permanent: number;
+  /** Of those, standing receipts whose recorded class judged the failure retryable. */
+  launch_retryable: number;
+  /** Of those, standing receipts carrying a recorded attempt count. */
+  launch_attempt_known: number;
+  /** Mean recorded attempt over launch_attempt_known — retry-budget depth; null when none recorded. */
+  launch_attempt_mean: number | null;
+  /** launch_fail_known / jobs — recorded classified launch failures per stamped job. */
+  launch_fail_rate: number;
+  /** launch_gave_up / jobs — recorded give_up launch failures per stamped job. */
+  launch_give_up_rate: number;
+  /** launch_retried / jobs — recorded retry-graded launch failures per stamped job. */
+  launch_retry_rate: number;
+  /** reverted / resolved — the post-merge instability share; null when no merge verdict was recorded. */
+  revert_rate: number | null;
 }
 
 interface ArmCell {
@@ -85,6 +132,13 @@ interface ArmCell {
   costSum: number;
   wallKnown: number;
   wallSum: number;
+  launchFailKnown: number;
+  launchGaveUp: number;
+  launchRetried: number;
+  launchPermanent: number;
+  launchRetryable: number;
+  launchAttemptKnown: number;
+  launchAttemptSum: number;
 }
 
 /**
@@ -100,6 +154,9 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
     const cell = cells.get(key) ?? {
       ab: o.ab, arm: o.arm, jobs: 0, resolved: 0, held: 0, reverted: 0,
       ciKnown: 0, ciPass: 0, costKnown: 0, costSum: 0, wallKnown: 0, wallSum: 0,
+      launchFailKnown: 0, launchGaveUp: 0, launchRetried: 0,
+      launchPermanent: 0, launchRetryable: 0,
+      launchAttemptKnown: 0, launchAttemptSum: 0,
     };
     cell.jobs += 1;
     if (o.merged !== null) {
@@ -112,6 +169,14 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
     if (o.ci_first_pass !== null) { cell.ciKnown += 1; if (o.ci_first_pass) cell.ciPass += 1; }
     if (o.cost_usd !== null) { cell.costKnown += 1; cell.costSum += o.cost_usd; }
     if (o.wall_s !== null) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
+    if (o.launch_fail_reason !== null) {
+      cell.launchFailKnown += 1;
+      if (o.launch_fail_action === 'give_up') cell.launchGaveUp += 1;
+      else if (o.launch_fail_action === 'retry') cell.launchRetried += 1;
+      if (o.launch_fail_class === 'permanent') cell.launchPermanent += 1;
+      else if (o.launch_fail_class === 'retryable') cell.launchRetryable += 1;
+      if (o.launch_fail_attempt !== null) { cell.launchAttemptKnown += 1; cell.launchAttemptSum += o.launch_fail_attempt; }
+    }
     cells.set(key, cell);
   }
   return [...cells.values()]
@@ -131,5 +196,16 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
       cost_usd_mean: c.costKnown === 0 ? null : round6(c.costSum / c.costKnown),
       wall_known: c.wallKnown,
       wall_s_mean: c.wallKnown === 0 ? null : round6(c.wallSum / c.wallKnown),
+      launch_fail_known: c.launchFailKnown,
+      launch_gave_up: c.launchGaveUp,
+      launch_retried: c.launchRetried,
+      launch_permanent: c.launchPermanent,
+      launch_retryable: c.launchRetryable,
+      launch_attempt_known: c.launchAttemptKnown,
+      launch_attempt_mean: c.launchAttemptKnown === 0 ? null : round6(c.launchAttemptSum / c.launchAttemptKnown),
+      launch_fail_rate: round6(c.launchFailKnown / c.jobs),
+      launch_give_up_rate: round6(c.launchGaveUp / c.jobs),
+      launch_retry_rate: round6(c.launchRetried / c.jobs),
+      revert_rate: c.resolved === 0 ? null : round6(c.reverted / c.resolved),
     }));
 }
