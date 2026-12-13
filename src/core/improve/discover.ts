@@ -4348,6 +4348,28 @@
  *     joins are named as recorded floors, and item ids hash the
  *     (repo, reason) identity so refreshes re-derive rather than
  *     twin;
+ *   - the recorded failure-class outcome evidence the outcome fold
+ *     now carries: every finish row's failure_class/failure_reason/
+ *     pool_error precedence and every launch_failed give_up reason
+ *     resolve into router.outcome.v1 `failure_class` — the job's
+ *     standing recorded failure cause, sticky across later
+ *     attempts — and foldFailureClassOutcomes rolls each distinct
+ *     class against realized merge/CI/cost/wall/empty verdicts, so
+ *     "which recorded failure causes are transient and which are
+ *     terminal" finally has recorded evidence
+ *     (failureClassBacklogItems below). A class cell emits only at
+ *     the feed's bars — >=4 cohort jobs and either the cell's
+ *     held-merge rate trailing the same repository's
+ *     no-recorded-failure cohort by >=0.25 over >=6 resolved
+ *     verdicts each side, >=2 standing reverts covering >=a third
+ *     of >=6 resolved, or >=3 recorded empty finishes covering >=a
+ *     half of >=4 known finish verdicts — merged:null unknowns
+ *     never count, every rate stays null on a zero denominator,
+ *     repo attribution is the outcome's recorded target repo under
+ *     the fleet repo-name rule, truncated tails and degraded
+ *     merge-events/reward/revert/authority joins are named as
+ *     recorded floors, and item ids hash the (repo, class)
+ *     identity so refreshes re-derive rather than twin;
  *   - the task-attempt churn evidence the outcome fold now carries:
  *     dispatchd's claim_identity spreads launch_precheck's attempt
  *     identity onto `claim` rows and empty-gate `skipped_empty`
@@ -4743,6 +4765,7 @@ import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
 import { claimMoveBacklogItems } from './claim-move-backlog.js';
 import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
+import { failureClassBacklogItems } from './failure-class-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
 import { weightReplayBacklogItems } from './weight-replay-backlog.js';
@@ -9726,6 +9749,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // are named as recorded floors, item ids hash the (repo, reason)
   // identity so refreshes re-derive rather than twin.
   await feed('mergeQueueBlockBacklogItems', () => mergeQueueBlockBacklogItems({ repo }));
+
+  // Recorded failure-class outcome evidence (failureClassBacklogItems
+  // below): the finish row's failure_class/failure_reason/pool_error
+  // precedence and the launch_failed give_up reason resolve into
+  // router.outcome.v1 `failure_class` — the job's standing recorded
+  // failure cause, sticky across later attempts — and
+  // foldFailureClassOutcomes rolls each distinct class against
+  // realized merge/CI/cost/wall/empty verdicts, but until now the
+  // rollup only ever reached `phm router outcomes`' printed
+  // failure_classes cells, so "which recorded failure causes are
+  // transient and which are terminal" stayed a report someone had to
+  // run and read. A class cell emits only at the feed's bars (>=4
+  // cohort jobs, and either the cell's held-merge rate trailing the
+  // same repository's no-recorded-failure cohort by >=0.25 over >=6
+  // resolved verdicts each side, >=2 standing reverts covering >=a
+  // third of >=6 resolved, or >=3 recorded empty finishes covering
+  // >=a half of >=4 known finish verdicts); merged:null unknowns
+  // never count, every rate stays null on a zero denominator, repo
+  // attribution is the outcome's recorded target repo under the
+  // fleet repo-name rule, truncated tails and degraded
+  // merge-events/reward/revert/authority joins are named as
+  // recorded floors, item ids hash the (repo, class) identity so
+  // refreshes re-derive rather than twin.
+  await feed('failureClassBacklogItems', () => failureClassBacklogItems({ repo }));
 
   // Task-attempt churn evidence (taskChurnBacklogItems below):
   // dispatchd's claim_identity spreads launch_precheck's attempt
