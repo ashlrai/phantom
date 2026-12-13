@@ -56,7 +56,7 @@ export function compareReleaseVersions(a: string, b: string): number | null {
 /** 'unknown': the node reported a build but no comparable target exists, so
  * drift is unmeasured — never a fabricated 'current'. */
 export type DriftStatus = 'current' | 'behind' | 'ahead' | 'unreported' | 'unknown';
-export interface NodeDrift { nodeId: string; live: boolean; version: string | null; status: DriftStatus; slots: number | null }
+interface NodeDrift { nodeId: string; live: boolean; version: string | null; status: DriftStatus; slots: number | null }
 export interface SelfUpdatePlan {
   schemaVersion: 1;
   dryRun: true;
@@ -79,7 +79,7 @@ interface ViewedNode { nodeId: string; live: boolean; caps: string[]; slots?: nu
  * `phm node join` takes. Injected rather than imported because the canonical
  * formatter (joinHintCommand) lives in commands.ts, which already imports
  * this module for isVersionCap; a direct import would cycle. */
-export interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps: string[]; slots?: number;
+interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps: string[]; slots?: number;
   /** The durable join/rejoin `--slots` bound (`NodeView.slotsBound`) — the
    * only slot value a profile-restoring rejoin may print. `slots` is the
    * effective bound measured beats can zero on a hold; absent `slotsBound`
@@ -88,7 +88,7 @@ export interface SelfUpdateRejoinNode { nodeId: string; owners?: string[]; caps:
    * (an older pool primary's status reply) leave it absent. */
   slotsBound?: number }
 
-export interface SelfUpdateOptions {
+interface SelfUpdateOptions {
   /** Renders the profile-restoring `phm node join` command for one drifted
    * node (joinHintCommand in the CLI). Without it the step falls back to the
    * bare `--owner <scope>` skeleton — honest, but the operator must add the
