@@ -6258,10 +6258,14 @@ sibling (`queue:` included, which never crosses kinds) is never leased in
 its place; a job whose overlapping keys are all held counts `held` while
 its other declared keys stay out of the walk. A candidate whose
 `claimable` is provably false counts `held`
-with no attempt spent; `acquired` returns the `claimBusWorkJob` acquired
+with no attempt spent — except the coverage verdict is owner-agnostic, so
+the shown holds are first re-checked for the one exemption the acquire
+applies, a same-owner team lease, and a key whose only shown blockers are
+the requester's own team rows is still tried; `acquired` returns the `claimBusWorkJob` acquired
 shape plus `attempted` (key-level acquire calls made); `empty` reports
 `{candidates, held, attempted}` — candidates the filtered open keyed jobs,
-held the ones whose declared keys are all provably or observably held —
+held the ones whose declared keys are all provably or observably held
+against the requesting owner —
 while `invalid`/`refused`/`unavailable`/`retryable`/`full` stay honest
 failures and a feed that cannot be read never produces a guessed claim.
 The walk itself is bounded at `BUS_WORK_JOB_NEXT_MAX_ATTEMPTS` (32)

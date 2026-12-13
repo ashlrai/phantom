@@ -2705,7 +2705,14 @@ never a widened claim. Candidates are the filtered open jobs
 newest-first `updatedAt` order — the `--open` rule minus its
 complete-coverage exclusion, so a job whose every key is provably held
 still counts as a held candidate the way `work next`'s drained `empty`
-reports held work rather than a dry well. Each candidate then runs the
+reports held work rather than a dry well. "Held" is judged against the
+requester, though: complete hold coverage proves every declared key held
+owner-agnostically, so before a `claimable: no` candidate counts held the
+shown holds are re-checked for the one exemption `work.claim`'s acquire
+applies — a live team lease owned by the requesting owner never blocks that
+owner's acquire — and a key whose only shown blockers are the requester's
+own team rows is still tried (an unseen hold under truncated coverage can
+still conflict, which the attempt itself reports). Each candidate then runs the
 same `claimBusWorkJob` path per key — `queue:<jobId>` preferred within each
 group, over the provably-free set the claims join computed under complete
 coverage, else under truncated coverage keys with no shown hold before
@@ -2726,7 +2733,7 @@ were never attempted. `acquired` returns the `work claim` acquired shape
 the key-level acquire calls made; `empty` reports the observed
 `{candidates, held, attempted}` totals — candidates the filtered open
 keyed jobs, held the ones whose declared keys are all provably or
-observably held — and every other status passes the feed or coordination
+observably held against the requesting owner — and every other status passes the feed or coordination
 store's own state through, so an unreadable feed or hold table never
 produces a guessed claim. Every outcome the candidate scan produced also
 carries `skipped` — required on `acquired`/`empty`/`capped`, optional on
