@@ -53,6 +53,7 @@ export const MODELED_COST_PER_MERGE_SHADOW_POLICY = 'modeled-cost-per-merge' as 
 export const REVIEW_DEFECT_RATE_SHADOW_POLICY = 'review-defect-rate' as const;
 export const SKIP_DECLINE_RATE_SHADOW_POLICY = 'skip-decline-rate' as const;
 export const DEFER_RATE_SHADOW_POLICY = 'defer-rate' as const;
+export const PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY = 'preferred-lane-keep-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -83,6 +84,7 @@ export const SHADOW_POLICY_NAMES = [
   SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY,
   MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
   SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
+  PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1429,6 +1431,42 @@ export interface ShadowLaneStats {
    * field existed.
    */
   defer_rate?: number | null;
+  /**
+   * Market-hint-evidenced cohort outcomes that recorded this lane
+   * as the job's declared preferred_lane — the preferred-lane-keep-
+   * rate policy's evidence count, tallied over every member outcome
+   * in the (repo, work_class) cohort whose newest work-market
+   * route_decision named the lane as preferred_lane, jobs that
+   * never launched included (o.lane null): hint fidelity is
+   * decision-side evidence about the hinted lane, not the job's
+   * own execution lane, so it cannot ride the per-o.lane
+   * realized-outcome fold the sibling tallies use. An outcome whose
+   * newest decision carried an open hint (preferred_lane null —
+   * work_market.py records null for an unhinted spec) contributes
+   * nothing: unknown hint fidelity is never scored. Absent on
+   * records written before the field existed.
+   */
+  preferred_known?: number;
+  /**
+   * Hint-kept verdicts over preferred_known — the share of a lane's
+   * preferred-evidenced cohort outcomes whose newest route_decision
+   * chose the hinted lane (chosen_lane === preferred_lane): the
+   * market's recorded verdict that it sent the job where the job
+   * asked, ahead of its posture ranking. This is the hint-fidelity
+   * surface every realized-outcome policy structurally cannot see:
+   * a lane whose declared hints the market keeps routing around —
+   * the preferred_lane_fallback/resource_fit/unknown_preference
+   * override reasons and the saturated/quota/hysteresis walls behind
+   * them — reads a low keep rate while its realized record only
+   * shows the work that landed, and work that never dispatched at
+   * all carries no realized outcome for any sibling tally to count.
+   * The figure is correlational cohort evidence, never a causal
+   * claim — it reflects live market state and per-lane capacity at
+   * decision time as much as lane fitness. Null when
+   * preferred_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  preferred_keep_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -2357,8 +2395,32 @@ export function evaluateShadowPolicy(
       if (o.deferred === true) cell.deferHits += 1;
     }
   }
+  // The preferred-lane keep evidence accumulates per lane id the
+  // market's standing route_decision named as preferred_lane — the
+  // job's declared lane hint — over every cohort outcome carrying a
+  // recorded decision, jobs that never launched included (o.lane
+  // null): hint fidelity is decision-side evidence about the hinted
+  // lane, not the job's own execution lane, so it cannot ride the
+  // per-o.lane realized-outcome fold the sibling tallies use. An
+  // outcome whose newest decision carried an open hint
+  // (market_preferred null — work_market.py records null for an
+  // unhinted spec) contributes nothing: unknown hint fidelity is
+  // never scored. Of those, chosen_lane === preferred_lane marks
+  // the keep — the market's recorded verdict that it sent the job
+  // where the job asked. A null chosen_lane (the decision routed
+  // nowhere) or a different chosen lane is the recorded non-keep —
+  // the hint was not honored.
+  const preferredTallies = new Map<string, { hinted: number; kept: number }>();
+  for (const o of outcomes) {
+    if (o.repo !== request.repo || o.work_class !== workClass || o.market_preferred === null) continue;
+    const t = preferredTallies.get(o.market_preferred) ?? { hinted: 0, kept: 0 };
+    t.hinted += 1;
+    if (o.market_lane === o.market_preferred) t.kept += 1;
+    preferredTallies.set(o.market_preferred, t);
+  }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
+    const pt = preferredTallies.get(lane);
     const resolved = c.good + c.failures;
     return {
       lane, resolved, good: c.good, failures: c.failures, unknown: c.unknown,
@@ -2404,6 +2466,8 @@ export function evaluateShadowPolicy(
       review_defect_known: c.reviewDefectKnown, review_defect_rate: c.reviewDefectKnown > 0 ? round4(c.reviewDefectHits / c.reviewDefectKnown) : null,
       skip_decline_known: c.skipDeclineKnown, skip_decline_rate: c.skipDeclineKnown > 0 ? round4(c.skipDeclineHits / c.skipDeclineKnown) : null,
       defer_known: c.deferKnown, defer_rate: c.deferKnown > 0 ? round4(c.deferHits / c.deferKnown) : null,
+      preferred_known: pt?.hinted ?? 0,
+      preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -4543,6 +4607,61 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['defer_preference', 'no_escalation']
         : winners.length > 1 ? ['top_defer_tie'] : ['live_defer_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY) {
+    // preferred-lane-keep-rate ranks the same eligible candidates by
+    // the recorded hint-keep share over each lane's
+    // preferred-evidenced cohort outcomes in this (repo,
+    // work_class) — chosen_lane === preferred_lane over the
+    // outcomes whose newest work-market route_decision recorded the
+    // lane as the job's declared preferred_lane, jobs that never
+    // launched included. This is the market hint-fidelity surface
+    // every realized-outcome policy structurally cannot see: a lane
+    // whose declared hints the market keeps routing around — the
+    // preferred_lane_fallback/resource_fit/unknown_preference
+    // override reasons and the saturated/quota/hysteresis walls
+    // behind them — reads a low keep rate while its realized record
+    // only shows the work that landed, and work that never
+    // dispatched at all carries no realized outcome for any sibling
+    // tally to count. The tally is decision-side evidence keyed on
+    // the lane id the market named as preferred — the sibling
+    // market-refusal-rate policy measures the refused lane's
+    // could-not-take codes over market-evaluated outcomes; this
+    // measures whether the market honored the declared hint at all,
+    // a different recorded surface of the same route_decision rows.
+    // The share is correlational cohort evidence, never a causal
+    // claim — it reflects live market state and per-lane capacity
+    // at decision time as much as lane fitness. A lane is evidenced
+    // only when at least minSupport of its cohort outcomes carry a
+    // recorded preferred_lane naming it; lanes below that bar stay
+    // unranked — unknown hint fidelity is never scored as kept or
+    // overridden. The highest recorded share wins — a lane the
+    // market keeps honoring hints for is the better bet for hinted
+    // work than one whose preferences it keeps routing around —
+    // live keeps ties, and a disagreement means an evidenced lane
+    // strictly recorded a higher keep share than the live lane's.
+    // 'supported' requires at least one eligible lane reaching the
+    // evidence bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.preferred_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_preferred_keep_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.preferred_keep_rate!;
+      if (v > bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['preferred_lane_keep_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_preferred_keep_tie'] : ['live_preferred_keep_best'],
       lane_stats: laneStats,
     };
   }
