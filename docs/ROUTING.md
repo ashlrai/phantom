@@ -6523,3 +6523,85 @@ the same comparison by hand. Each record's
 `skip_decline_known`/`skip_decline_rate` for every
 policy, so the per-lane decline evidence rides the
 journal whatever pick the record names.
+
+A forty-second registered policy,
+`defer-rate`, ranks the same eligible
+candidates by the recorded standing
+keep-queued share over each lane's
+defer-evidenced cohort outcomes in this
+(repo, work_class) — `deferred === true`
+over the outcomes whose retained window
+recorded a keep-queued launch verdict
+(`deferred` non-null: the standing hold
+itself — dispatchd's `dispatch_deferred`
+duplicate-request/active-attempt,
+`recut_admission` defer or
+`precheck_parked` bounded-retry park — or
+a recorded hold a later dispatch,
+decline or terminal no-op superseded to
+`false`). This is the launch-churn
+signal the merge, finish, exit and wait
+tallies structurally cannot see: a job
+the fleet's defer paths held queued and
+nothing ever dispatched again never ran —
+it resolves no merge verdict and no
+finish row, so every delivery-conditioned
+policy reads it as absence rather than
+waste — while a superseded hold did
+reach a newer recorded decision and
+reads like any other run.
+defer-outcomes.ts already folds the same
+standing verdicts per recorded reason
+over the retained window for `phm router
+outcomes`, and the precheck-park and
+ready-skip backlogs turn recurring holds
+into queue items over the raw receipts;
+nothing routes on them per lane. The
+tally runs over every member outcome
+under the same coverage the sibling
+launch-verdict fields apply — held
+merges, resolved failures and in-flight
+claims alike, because the verdict is
+recorded on the job at its launch
+decision, before any merge resolution —
+while an outcome whose retained window
+recorded no keep-queued verdict (never
+evaluated by the defer paths, only
+silent keeps that write no receipt —
+launch_hold waits, lane-admission
+rejects, market rejections — or evidence
+that aged out) contributes nothing,
+never a guessed deferred or clean
+launch. The share is correlational
+cohort evidence, never a causal claim:
+it reflects per-lane task mix (which
+cohorts draw duplicate, in-flight-recut
+or precheck-unready work the holds keep
+queued) as much as lane choice. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort outcomes
+carry a recorded keep-queued verdict;
+lanes below that bar stay unranked, and
+the policy reports `insufficient_support`
+(`no_defer_evidence`) when no eligible
+lane reaches the bar, never a guessed
+pick. The lowest recorded share wins —
+a lane whose holds keep standing
+starves more of its routed work than one
+whose holds resolve into launches —
+live keeps ties, and a disagreement
+means an evidenced lane strictly
+undercut the live lane's recorded
+standing-hold share. Its evidence is
+the outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`class-failure-avoidance` on every
+request — no separate journal — and
+`phm route shadow eval --policy
+defer-rate` runs the same comparison by
+hand. Each record's `lane_stats` entries
+also carry `defer_known`/`defer_rate`
+for every policy, so the per-lane
+keep-queued evidence rides the journal
+whatever pick the record names.

@@ -52,6 +52,7 @@ export const QUOTA_WALL_RATE_SHADOW_POLICY = 'quota-wall-rate' as const;
 export const MODELED_COST_PER_MERGE_SHADOW_POLICY = 'modeled-cost-per-merge' as const;
 export const REVIEW_DEFECT_RATE_SHADOW_POLICY = 'review-defect-rate' as const;
 export const SKIP_DECLINE_RATE_SHADOW_POLICY = 'skip-decline-rate' as const;
+export const DEFER_RATE_SHADOW_POLICY = 'defer-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -81,7 +82,7 @@ export const SHADOW_POLICY_NAMES = [
   MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY,
   SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY,
   MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
-  SKIP_DECLINE_RATE_SHADOW_POLICY,
+  SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1389,6 +1390,45 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   skip_decline_rate?: number | null;
+  /**
+   * Member outcomes whose retained window recorded a keep-queued
+   * launch verdict (`deferred` non-null — the standing hold itself
+   * or a recorded hold a later dispatch, decline or terminal no-op
+   * superseded to `false`). This is the defer-rate policy's
+   * evidence count, tallied over every member outcome like the
+   * sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): the verdict is recorded on the job at
+   * its launch decision, before any merge resolution — a job held
+   * queued then later dispatched still carries its deferral
+   * evidence the merge verdict cannot see. An outcome whose
+   * retained window recorded no keep-queued verdict — never
+   * evaluated by the launch loop's defer paths, only silent keeps
+   * that write no receipt (launch_hold waits, lane-admission
+   * rejects, market rejections), or evidence that aged out —
+   * contributes nothing, never a guessed deferred or clean launch:
+   * unknown stays unknown. Absent on records written before the
+   * field existed.
+   */
+  defer_known?: number;
+  /**
+   * Standing keep-queued holds over defer_known — the share of a
+   * lane's defer-evidenced cohort outcomes whose keep-queued
+   * verdict still stands (`deferred === true`) rather than was
+   * superseded by a later recorded decision (`deferred === false`).
+   * This is the launch-churn signal the merge, finish, exit and
+   * wait tallies structurally cannot see: a job the fleet's defer
+   * paths held queued and nothing ever dispatched again never
+   * produced a run — it resolves no merge verdict and no finish
+   * row — while a superseded hold did reach a newer decision and
+   * its outcome reads like any other run's. The rate is
+   * correlational cohort evidence, never a causal claim — it
+   * reflects per-lane task mix (which cohorts draw duplicate,
+   * in-flight-recut or precheck-unready work the holds keep
+   * queued) as much as lane choice. Null when defer_known is 0 —
+   * unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  defer_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1584,7 +1624,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2289,6 +2329,33 @@ export function evaluateShadowPolicy(
       cell.skipDeclineKnown += 1;
       if (o.skipped === true) cell.skipDeclineHits += 1;
     }
+    // The keep-queued defer evidence accumulates under the same
+    // coverage rule the sibling launch-verdict tallies apply: every
+    // member outcome whose retained window recorded a keep-queued
+    // launch verdict counts — held merges, resolved failures and
+    // in-flight claims alike, because the verdict is recorded on
+    // the job at its launch decision, before any merge resolution;
+    // a job deferred then later dispatched or declined
+    // (deferred===false) did reach a newer recorded decision and
+    // reads like any other run's while the recorded deferral still
+    // stands as evidence, and a job whose newest keep-queued
+    // receipt still stands (deferred===true) never ran — it
+    // resolves no merge verdict and no finish row, so every
+    // delivery-conditioned policy reads it as absence rather than
+    // waste. The defer family is dispatchd's launch-loop verdicts —
+    // dispatch_deferred (duplicate-request, active-attempt),
+    // recut_admission defer (recut-in-flight) and precheck_parked
+    // (the bounded-retry parks) — the holds the fleet records
+    // instead of launching silently. `null` — never deferred in the
+    // retained window, only silent keeps (launch_hold waits,
+    // lane-admission rejects and market rejections write no
+    // receipt), or evidence that aged out — contributes nothing,
+    // never a guessed deferred or clean launch: unknown stays
+    // unknown.
+    if (o.deferred != null) {
+      cell.deferKnown += 1;
+      if (o.deferred === true) cell.deferHits += 1;
+    }
   }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
@@ -2336,6 +2403,7 @@ export function evaluateShadowPolicy(
       quota_wall_rate: c.poolThrottleKnown > 0 ? round4(c.quotaWallHits / c.poolThrottleKnown) : null,
       review_defect_known: c.reviewDefectKnown, review_defect_rate: c.reviewDefectKnown > 0 ? round4(c.reviewDefectHits / c.reviewDefectKnown) : null,
       skip_decline_known: c.skipDeclineKnown, skip_decline_rate: c.skipDeclineKnown > 0 ? round4(c.skipDeclineHits / c.skipDeclineKnown) : null,
+      defer_known: c.deferKnown, defer_rate: c.deferKnown > 0 ? round4(c.deferHits / c.deferKnown) : null,
     };
   });
   if (policy === TUNE_WEIGHTS_SHADOW_POLICY) {
@@ -4418,6 +4486,63 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['skip_decline_preference', 'no_escalation']
         : winners.length > 1 ? ['top_skip_decline_tie'] : ['live_skip_decline_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === DEFER_RATE_SHADOW_POLICY) {
+    // defer-rate ranks the same eligible candidates by the recorded
+    // standing keep-queued share over each lane's defer-evidenced
+    // cohort outcomes in this (repo, work_class) — deferred===true
+    // over the outcomes whose retained window recorded a keep-queued
+    // launch verdict (deferred non-null: the standing hold itself —
+    // dispatchd's dispatch_deferred duplicate-request/active-attempt,
+    // recut_admission defer or precheck_parked bounded-retry park —
+    // or a recorded hold a later dispatch, decline or terminal no-op
+    // superseded to false). This is the launch-churn signal the
+    // merge, finish, exit and wait tallies structurally cannot see:
+    // a job the fleet's defer paths held queued and nothing ever
+    // dispatched again never ran — it resolves no merge verdict and
+    // no finish row, so every delivery-conditioned policy reads it
+    // as absence rather than waste — while a superseded hold
+    // (deferred===false) did reach a newer recorded decision and
+    // reads like any other run. defer-outcomes.ts already folds the
+    // same standing verdicts per recorded reason over the retained
+    // window for `phm router outcomes`, and the precheck-park and
+    // ready-skip backlogs turn recurring holds into queue items
+    // over the raw receipts; nothing routes on them per lane. The
+    // share is correlational cohort evidence, never a causal claim
+    // — it reflects per-lane task mix (which cohorts draw duplicate,
+    // in-flight-recut or precheck-unready work the holds keep
+    // queued) as much as lane choice, and a fleet-wide
+    // stale-queue or dedupe episode hits every lane alike. A lane
+    // is evidenced only when at least minSupport of its cohort
+    // outcomes carry a recorded keep-queued verdict; lanes below
+    // that bar stay unranked — unknown defer behavior is never
+    // scored as clean or held. The lowest recorded share wins — a
+    // lane whose holds keep standing starves more of its routed
+    // work than one whose holds resolve into launches — live keeps
+    // ties, and a disagreement means an evidenced lane strictly
+    // undercut the live lane's recorded standing-hold share.
+    // 'supported' requires at least one eligible lane reaching the
+    // evidence bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.defer_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_defer_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.defer_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['defer_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_defer_tie'] : ['live_defer_best'],
       lane_stats: laneStats,
     };
   }
