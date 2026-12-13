@@ -969,6 +969,11 @@ repo-relative path and fetchable URL — the same fields the plan and every
 verb answer carry) and in a
 plain-words line naming those commands — the honest answer for a machine that
 wants shared work beyond the SSH pool's computers-you-control scope (see
-[The open contributor fleet](#the-open-contributor-fleet-planned) above).
+[The open contributor fleet](#the-open-contributor-fleet-planned) above). A
+`join --json` refused after its arguments parse — an unsupported
+runtime, a bad `--caps`, an unreadable store — carries the same
+`guide`/`guideUrl`/`contributorFleet` fields on its error envelope, so a
+first-run refusal still names this walkthrough and the works-today paths
+instead of ending at the fix line.
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
 limit.
