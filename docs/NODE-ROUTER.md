@@ -319,6 +319,11 @@ carries secrets, so the job completes only through a manual `phm node pull`
 on its routed node, whose operator resolves each name from that machine's own
 custody. Routing still assigns the job — the pull is the point — but the
 annotation keeps it from reading as work the node's automation will pick up.
+`--json` carries the same fact structured: each assigned route reports the
+job's secret NAMES under `secrets` (never values — the same names
+`status --json`'s `jobs[].secrets` exposes), present only on a routed route —
+an unrouted job's blocker, not its secrets, is what stops it — so a
+plan→pull consumer sees the manual-pull requirement without parsing text.
 A routed route also names the claim command itself: `--json` carries `pull`
 on each assigned route — the `phm node pull --node <id> --session <n>` that
 claims the node's next job, present exactly when the routed node's live
