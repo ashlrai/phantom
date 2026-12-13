@@ -2007,8 +2007,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
       ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const fencedVersion = f !== undefined && f.capsVersion !== undefined && f.capsVersion.length > 0
+      ? `; build caps ${f.capsVersion.join(',')} — \`phm node self-update\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}${fencedVersion}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the

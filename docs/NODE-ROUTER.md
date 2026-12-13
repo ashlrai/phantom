@@ -619,7 +619,7 @@ the count of routable jobs in the node's owner scopes that fit its caps, auth
 and decline fences — the same `open` an empty `phm node pull` reports, so a
 keep-alive pass learns work is waiting without a separate `plan` — and `fenced`,
 open's complement in the same `{ jobs, caps, auth, declined, capsNeeded,
-capsLanePlan? }` shape an empty `pull` reports (`capsNeeded`/`capsLanePlan`
+capsLanePlan?, capsVersion? }` shape an empty `pull` reports (`capsNeeded`/`capsLanePlan`/`capsVersion`
 omitted only while non-empty), so a fenced
 queue reads apart from an empty one; both stay absent while zero and never
 appear on a pool witness, whose jobs claim through the pool worker rather than
@@ -772,7 +772,9 @@ names the sorted union of required caps those jobs carry that a `--caps`
 rejoin could advertise, never a join-managed cap — `phm-<version>` build
 marker or `omlx` lane cap; `capsLanePlan`, emitted only when non-empty,
 names that `omlx` lane-cap half so a fence whose `capsNeeded` is empty still
-says which caps a `phm node lanes` re-derivation would serve) and
+says which caps a `phm node lanes` re-derivation would serve; `capsVersion`,
+emitted only when non-empty, names the `phm-<version>` build half so the
+same fence still says which build the node must run) and
 `heldClaims`
 (the jobs this session already
 holds — claims still actionable under the leader epoch, so a claim fenced by
@@ -1369,7 +1371,7 @@ No public broker is deployed, so the command is a plan, not a service:
   still holds live, the same actionable-claim count `phm node status` reports
   as `routerSlots.running`, so work in flight reads apart from the `openJobs`
   still waiting — `fenced` carries the fenced complement beside `openJobs`
-  (the same `{ jobs, caps, auth, declined, capsNeeded, capsLanePlan? }`
+  (the same `{ jobs, caps, auth, declined, capsNeeded, capsLanePlan?, capsVersion? }`
   breakdown an empty `pull` reports, present only when at least one job waits
   behind a cap,
   auth or decline fence, so `openJobs: 0` beside it names a fenced queue
