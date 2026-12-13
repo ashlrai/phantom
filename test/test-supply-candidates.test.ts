@@ -57,8 +57,8 @@ describe('readTestSupplyCandidatesFile', () => {
     expect(read.rows).toBe(6);
     expect(read.ignored).toBe(4);
     expect(read.cases).toEqual([
-      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles y' },
-      { repo: 'phantom', file: 'src/z.test.ts', title: 'third' },
+      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles y', journal: true },
+      { repo: 'phantom', file: 'src/z.test.ts', title: 'third', journal: true, source: 'review-signals' },
     ]);
   });
 
@@ -84,8 +84,8 @@ describe('appendTestSupplyCandidate', () => {
     const read = readTestSupplyCandidatesFile(journalPath);
     expect(read.state).toBe('read');
     expect(read.cases).toEqual([
-      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles y' },
-      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles z' },
+      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles y', journal: true, source: 'review-signals' },
+      { repo: 'phantom', file: 'src/x.test.ts', title: 'handles z', journal: true },
     ]);
     const text = await readFile(journalPath, 'utf8');
     expect(text).toContain('"source":"review-signals"');
