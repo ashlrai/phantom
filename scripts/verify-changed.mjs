@@ -8,6 +8,7 @@ import { delimiter, dirname, join, resolve, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
+import { selectRelated } from '../.github/scripts/ci-fast-select.mjs';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 import { colocatedBackendTestFiles, colocatedSuiteImporters, relativeImportSpecifiers } from './realio-lane-inventory.mjs';
@@ -1090,6 +1091,43 @@ export function selectTextReaderTests(changed, deps = {}) {
     else if (WEB_TEST_FILE.test(file)) web.push(file);
   }
   return { unit, web };
+}
+
+/**
+ * Merge Gate's related-test selection for the changed sources, minus the
+ * dependency graph verify-changed does not build locally: ci-fast-select's
+ * no-graph path — stem-name matches (`<stem>.test.ts` suites beside each
+ * changed source's name) plus direct test-file importers found by git
+ * grep, the same set preflight-fixer runs. Until this selection existed a
+ * changed `src/`, `test/` helper or `desktop/` source got a typecheck but
+ * no behavioral verdict locally — its suites ran only on the hosted
+ * gate. The result keeps ci-fast-select's own lane split and deferrals:
+ * real-I/O, serial-CPU and dist-bound suites stay in `deferred` for the
+ * lanes that own them (verify-changed never builds `dist/`), the
+ * `.github/tests` and repo `*.test.mjs` picks (`node`) stay with the
+ * contract selections this script already runs, and only existing
+ * unit-lane and web-lane vitest suites come back. The git-grep path
+ * covers direct importers only — transitive reach and the smoke set stay
+ * with Merge Gate — so the count is a floor, not the gate's full
+ * closure. `select` and `exists` are injectable for tests; a selection
+ * error propagates so the caller can warn and continue — the
+ * changed-file checks stand on their own.
+ */
+export function selectRelatedImportTests(changed, deps = {}) {
+  const paths = [...new Set(changed)].filter(Boolean);
+  if (paths.length === 0) return { unit: [], web: [], deferred: 0 };
+  const select = deps.select ?? ((paths) => selectRelated({ cwd: repoRoot, paths }));
+  const selected = select(paths);
+  const exists = deps.exists ?? ((path) => existsSync(resolve(repoRoot, path)));
+  const unit = [];
+  const web = [];
+  for (const file of selected.tests ?? []) {
+    if (UNIT_TEST_FILE.test(file) && !NON_UNIT_TEST_FILES.has(file) && exists(file)) unit.push(file);
+  }
+  for (const file of selected.web ?? []) {
+    if (WEB_TEST_FILE.test(file) && exists(file)) web.push(file);
+  }
+  return { unit, web, deferred: (selected.deferred ?? []).length };
 }
 
 /**
@@ -5195,6 +5233,7 @@ async function main() {
   let repoNodeTests = [];
   let colocatedUnitTests = [];
   let textReaderTests = { unit: [], web: [] };
+  let relatedImportTests = { unit: [], web: [], deferred: 0 };
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -5263,6 +5302,15 @@ async function main() {
     // gate.mjs's grep discovery and curated map give a docs or src diff
     // here the same suite verdict Merge Gate's related selection gives.
     textReaderTests = selectTextReaderTests(changed);
+    // Merge Gate's related-test selection on the git-grep path — see
+    // selectRelatedImportTests. A changed source now gets a local
+    // behavioral verdict instead of only a typecheck; selection failure
+    // warns rather than fails because the checks above stand alone.
+    try {
+      relatedImportTests = selectRelatedImportTests(changed);
+    } catch (error) {
+      console.log(`WARN related import test selection failed: ${error.message}; Merge Gate's related-test selection covers the diff`);
+    }
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -5430,12 +5478,26 @@ async function main() {
   // keep the text-reader merge from queueing it a second time there.
   const textReaderUnitFiles = textReaderTests.unit.filter(
     (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
+  // Same doc-facts dedupe as the text-reader merge: the suite already ran
+  // as its own step when docFactsCheck is on.
+  const relatedUnitFiles = relatedImportTests.unit.filter(
+    (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
   // Snap-resolved suites are pure path candidates — keep only the ones
   // with a file on disk (a snapshot module can outlive its suite).
   const snapUnitFiles = snapSuitesOnDisk(root, selection.snapUnitFiles);
   const snapWebFiles = snapSuitesOnDisk(root, selection.snapWebFiles);
-  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0 && snapUnitFiles.length === 0) {
-    console.log('PASS changed unit tests skipped: no changed or text-reading vitest unit-lane suite');
+  // selectRelated re-pins the diff's own test files, so count only the
+  // suites the earlier selections did not already queue — the log lines
+  // name marginal additions, not the selector's raw output size.
+  const queuedUnitFiles = new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles, ...snapUnitFiles]);
+  const relatedAddedUnit = relatedUnitFiles.filter((file) => !queuedUnitFiles.has(file));
+  const queuedWebFiles = new Set([...selection.changedWebTestFiles, ...snapWebFiles, ...textReaderTests.web]);
+  const relatedAddedWeb = relatedImportTests.web.filter((file) => !queuedWebFiles.has(file));
+  if (relatedImportTests.deferred > 0) {
+    console.log(`PASS related import tests deferred: ${relatedImportTests.deferred} suite(s) stay with Merge Gate's real-I/O, serial-CPU or dist-bound lanes`);
+  }
+  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0 && snapUnitFiles.length === 0 && relatedUnitFiles.length === 0) {
+    console.log('PASS changed unit tests skipped: no changed, text-reading or related vitest unit-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
@@ -5450,7 +5512,10 @@ async function main() {
       if (textReaderUnitFiles.length > 0) {
         console.log(`changed unit tests: ${textReaderUnitFiles.length} suite(s) read a changed file as text or walk its corpus`);
       }
-      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles, ...snapUnitFiles])];
+      if (relatedAddedUnit.length > 0) {
+        console.log(`changed unit tests: ${relatedAddedUnit.length} suite(s) import or name-match a changed source (Merge Gate related-test selection, no dep graph)`);
+      }
+      const unitFiles = [...new Set([...queuedUnitFiles, ...relatedAddedUnit])];
       const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
       if (unitFiles.length > runFiles.length) {
         console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
@@ -5460,9 +5525,9 @@ async function main() {
       }
     }
   }
-  const webTestFiles = [...new Set([...selection.changedWebTestFiles, ...snapWebFiles, ...textReaderTests.web])];
+  const webTestFiles = [...new Set([...queuedWebFiles, ...relatedAddedWeb])];
   if (webTestFiles.length === 0) {
-    console.log('PASS changed web tests skipped: no changed or text-reading web-lane suite');
+    console.log('PASS changed web tests skipped: no changed, text-reading or related web-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
@@ -5473,6 +5538,9 @@ async function main() {
       }
       if (textReaderTests.web.length > 0) {
         console.log(`changed web tests: ${textReaderTests.web.length} suite(s) read a changed file as text or walk its corpus`);
+      }
+      if (relatedAddedWeb.length > 0) {
+        console.log(`changed web tests: ${relatedAddedWeb.length} suite(s) colocate with a changed web source (Merge Gate related-test selection, no dep graph)`);
       }
       const runFiles = webTestFiles.slice(0, MAX_CHANGED_WEB_TESTS);
       if (webTestFiles.length > runFiles.length) {
