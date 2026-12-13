@@ -1023,7 +1023,7 @@ export function agentDocsText(): string {
   lines.push('bus (`phm comms bus read`/`fleet_bus_inbox`) over MCP; read-only,');
   lines.push('the same filters, cursor resume and honest sourceState/counts.');
   lines.push('Agent bus show: ashlr_agent_bus_show — one retained envelope by wire id');
-  lines.push('(`phm agents bus show <id>`/`fleet_bus_show`) over MCP; read-only, the');
+  lines.push('(`phm agents bus show <id>`/`phm fleet bus-show <id>`/`fleet_bus_show`) over MCP; read-only, the');
   lines.push('citation resolver every other bus read points at.');
   lines.push('Agent bus wakes: ashlr_agent_bus_wakes — the wake-hint read');
   lines.push('(`phm agents bus wakes`/`phm fleet wakes`/`fleet_agent_wakes`) over MCP; read-only, the');

@@ -1910,7 +1910,15 @@ untouched. `ashlr_agent_bus_show` (the native `phm mcp` gateway tool)
 serves the identical projection and argument rule on the gateway's own
 surface, so a native-MCP agent resolves the same citations without
 reaching for the isolated fleet server either; it likewise accepts no
-caller root or path and never claims, acks, replies, posts or renews TTL. `fleet_bus_thread` (the isolated fleet MCP tool) serves the
+caller root or path and never claims, acks, replies, posts or renews TTL.
+`phm fleet bus-show <id>` is the fleet CLI spelling of the same read —
+`--root <absolute>` retargets the bus store root, `--frame <cli>` prints
+the same lines as one bounded untrusted block and `--json` carries it as
+`framed`; the two spellings share one `formatBusEnvelopeLookup` renderer,
+so they can never disagree on a row's text. A malformed id is a usage
+error (exit 2) on the fleet surface while `agents bus show` reports the
+same `invalid` verdict at exit 1; the read verdicts keep exit 1 on both.
+`fleet_bus_thread` (the isolated fleet MCP tool) serves the
 `fleet bus-thread --id <id>` read the same way — the root receipt plus
 every live envelope whose own `inReplyTo` field transitively cites it, in
 cursor order, including the kindless `{inReplyTo, text}` replies the

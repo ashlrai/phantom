@@ -7,10 +7,10 @@ import {
 import {
   announceWork, busBodyFallbackSummary, busBodySummary, busInboxJobMarker, busPageResumeCursor, busReadContains, formatBusChannelList, formatBusChannelPresence, formatBusInboxPage, formatBusWakes, listBusChannels, postChannelHeartbeat, postChannelMessage, postLabelMessage,
   readAgentBusHops, readAgentChannel, readAgentChannelPresence, readAgentInbox, readAgentWakes, readAllWakes, readBusEnvelopeById, sendDirectMessage, sendHandoff, sendWakeRequest,
-  updateWorkStatus, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type BusEnvelopeLookupJob, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
+  updateWorkStatus, formatBusEnvelopeLookup, formatBusEnvelopeLookupJob, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
+import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
 import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_WORK_STATUSES_LIMIT_MAX, formatBusWorkStatuses, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, formatBusWorkClaims, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
@@ -1730,18 +1730,6 @@ function workNextHuman(result: BusNextResult, owner: string): string {
   return `${result.status}${claimSkippedSuffix(result.skipped)}`;
 }
 
-/** One human line for the live feed state `show` resolved beside a work envelope. */
-function showJobLine(job: BusEnvelopeLookupJob): string {
-  if (job.feed === 'ok') {
-    return job.job === null ? `  job ${job.jobId} feed=ok job=absent` : `  job ${formatBusWorkFeedJob(job.job)}`;
-  }
-  if (job.feed === 'refused') {
-    return `  job ${job.jobId} feed=refused:${job.reason}` +
-      `${job.receipt === undefined ? '' : ` receipt=${job.receipt.id}`}`;
-  }
-  return `  job ${job.jobId} feed=${job.feed}`;
-}
-
 /**
  * `thread` human lines: one verdict header — the message count, `not-found`
  * or `incomplete` with the walk's own failure — then each retained receipt
@@ -1769,7 +1757,7 @@ function threadHuman(thread: BusThreadResult, id: string): string[] {
       `  ${busBodySummary(envelope.body) ?? busBodyFallbackSummary(envelope.body)}`,
       ...(m.held === undefined ? [] : [`  held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
         (m.holder ? ` holder=${m.holder}` : '')]),
-      ...(m.job === undefined ? [] : [showJobLine(m.job)]));
+      ...(m.job === undefined ? [] : [formatBusEnvelopeLookupJob(m.job)]));
   }
   return [...lines,
     ...((thread.skipped ?? 0) > 0 ? [`Skipped ${thread.skipped} damaged bus record${thread.skipped === 1 ? '' : 's'}.`] : [])];
@@ -2251,31 +2239,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       const frame = one('--frame');
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = readBusEnvelopeById(sub, options);
-      if (result.status !== 'ok') {
-        if (result.status === 'not-found') {
-          const skipped = (result.skipped ?? 0) > 0
-            ? ` — skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}` : '';
-          out(json ? JSON.stringify(result) : `not-found: ${result.id}${skipped}`);
-          return 1;
-        }
-        return finish(result, '');
-      }
-      const m = result.message;
-      const lines = [
-        `${m.cursor} ${m.envelope.priority} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from} -> ${m.envelope.to}`,
-        `  ${busBodySummary(m.envelope.body) ?? busBodyFallbackSummary(m.envelope.body)}`,
-        ...(result.held === undefined ? [] : [`  held=${result.held === null ? 'unknown' : result.held ? 'yes' : 'no'}` +
-          (result.holder ? ` holder=${result.holder}` : '')]),
-        ...(result.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${result.id}` +
-          ` to=${result.wakeHint.to} job=${result.wakeHint.jobId} status=${result.wakeHint.status}`]),
-        ...(result.job === undefined ? [] : [showJobLine(result.job)]),
-        ...(result.claimKeys === undefined ? [] : [`  keys=${result.claimKeys.join(',')}`]),
-        ...((result.skipped ?? 0) > 0 ? [`  Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
-      ];
-      const framed = frame === undefined ? undefined : frameBusShow(frame as BusCli, lines);
+      const lines = formatBusEnvelopeLookup(result);
+      const framed = result.status === 'ok' && frame !== undefined ? frameBusShow(frame as BusCli, lines) : undefined;
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
         : framed ?? lines.join('\n'));
-      return 0;
+      return result.status === 'ok' ? 0 : 1;
     }
     if (verb === 'thread') {
       noExtra(2);
