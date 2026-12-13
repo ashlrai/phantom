@@ -1015,7 +1015,7 @@ export function agentDocsText(): string {
   lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
-  lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
+  lines.push('inbox watch (`phm agents bus follow`/`phm fleet agent-follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
   lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
   lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
