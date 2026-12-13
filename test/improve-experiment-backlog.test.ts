@@ -699,6 +699,103 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('resolve is unknown');
   });
 
+  it('emits no live-exposure item when stamped prompt-kind arms resolve stored and the consumer is landed', async () => {
+    const j = journal();
+    // A prompt-kind candidate document the experiment's digest pins.
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'prompt',
+      surface: 'system-prompt',
+      revision: 'rev-1',
+      content: { fragment: 'Prefer small diffs.' },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const rec = record('exp-prompt-live', 'prompt');
+    (rec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    drive(j, 'exp-prompt-live', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], rec);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-prompt-live', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-prompt-live', arm: 'control' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    // Stamped + stored + 'prompt' has a landed consumer — no gap to file.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(0);
+  });
+
+  it('reports the unreadable store for prompt-kind live exposure whose consumer fails closed', async () => {
+    const j = journal();
+    drive(j, 'exp-prompt-live', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    // A directory where the store file belongs reads 'not-file'.
+    mkdirSync(join(j.dir, 'policy-documents.jsonl'));
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-prompt-live', arm: 'candidate' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.title).toContain('did not read');
+    expect(live[0]!.prompt).toContain("store returned 'not-file'");
+    expect(live[0]!.prompt).toContain('experiment-policy-apply');
+    expect(live[0]!.prompt).not.toContain('no consumer applies the candidate policy');
+  });
+
+  it('scopes the no-consumer item to kinds without a landed consumer in a mixed flowing cell', async () => {
+    const j = journal();
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'lane-weights',
+      revision: 'rev-1',
+      content: { lanes: { fast: { weight: 2 } } },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const routingRec = record('exp-route', 'routing');
+    (routingRec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    drive(j, 'exp-route', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], routingRec);
+    // The prompt-kind experiment's digest must also resolve 'stored' or
+    // the missing-document item fires instead of the consumer one.
+    const putPrompt = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'prompt',
+      surface: 'system-prompt',
+      revision: 'rev-1',
+      content: { fragment: 'Prefer small diffs.' },
+    }, { dir: j.dir });
+    expect(putPrompt.ok).toBe(true);
+    if (!putPrompt.ok) return;
+    const promptRec = record('exp-prompt', 'prompt');
+    (promptRec['candidate'] as Record<string, unknown>)['policyDigest'] = putPrompt.digest;
+    drive(j, 'exp-prompt', 'prompt', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ], promptRec);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-route', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-prompt', arm: 'candidate' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.title).toContain('routing');
+    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.title).toContain('(1 of 2)');
+    // Only the routing experiment is named as consumer-less; exp-prompt
+    // still appears in the exposure line but never in the unapplied set.
+    expect(live[0]!.prompt).toContain('kind(s) (exp-route)');
+    expect(live[0]!.prompt).toContain('experiment-policy-apply');
+  });
+
   it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {
     const j = journal();
     drive(j, 'exp-canary-live', 'prompt', daysAgo(2), [
