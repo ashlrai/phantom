@@ -218,7 +218,7 @@ export function fetchGithubTransport(fetchImpl: typeof fetch = globalThis.fetch)
 const tokenCache = new Map<string, { token: string; refreshAtMs: number }>();
 
 /** Custody-minted installation tokens, cached in memory until 5 minutes before expiry. */
-export function custodyGithubTokenSource(nowMs: () => number = Date.now): GithubTokenSource {
+function custodyGithubTokenSource(nowMs: () => number = Date.now): GithubTokenSource {
   return async (repo) => {
     const cached = tokenCache.get(repo);
     if (cached && cached.refreshAtMs > nowMs()) return { token: cached.token, expiresAt: null };
@@ -428,7 +428,7 @@ function gitText(scratch: FleetGitScratch, args: readonly string[]): string | nu
 }
 
 /** True when the mirror's object store has `oid`. */
-export function scratchHasCommit(scratch: FleetGitScratch, oid: string): boolean {
+function scratchHasCommit(scratch: FleetGitScratch, oid: string): boolean {
   return SHA_RE.test(oid) && git(scratch, ['cat-file', '-e', `${oid}^{commit}`]).ok;
 }
 
@@ -458,7 +458,7 @@ export function treeForDiff(scratch: FleetGitScratch, baseSha: string, diff: str
 }
 
 /** Parent and tree of a commit in the mirror's object store. */
-export function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: string; parents: string[] } | null {
+function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: string; parents: string[] } | null {
   const raw = gitText(scratch, ['cat-file', 'commit', oid]);
   if (!raw) return null;
   const header = raw.split('\n\n')[0] ?? '';
@@ -472,7 +472,7 @@ export function scratchCommit(scratch: FleetGitScratch, oid: string): { tree: st
  * merge of base and the merge's parent over the merge itself. A conflict
  * means later commits touched the same lines; the watch escalates it.
  */
-export function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSha: string): TreeResult & { parentSha?: string } {
+function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSha: string): TreeResult & { parentSha?: string } {
   const merge = scratchCommit(scratch, mergeSha);
   if (!merge) return { ok: false, reason: `merge commit ${mergeSha.slice(0, 12)} is not in the mirror yet`, conflict: false };
   if (merge.parents.length !== 1) return { ok: false, reason: 'the landing is not a single-parent squash commit', conflict: true };
@@ -489,7 +489,7 @@ export function revertTreeFor(scratch: FleetGitScratch, baseSha: string, mergeSh
 }
 
 /** Unified diff between two trees (for verifying a computed revert with verifyProposal). */
-export function scratchDiff(scratch: FleetGitScratch, fromTree: string, toTree: string): string | null {
+function scratchDiff(scratch: FleetGitScratch, fromTree: string, toTree: string): string | null {
   const run = git(scratch, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--full-index', fromTree, toTree]);
   return run.ok ? run.stdout.toString('utf8') : null;
 }
@@ -1616,12 +1616,12 @@ export interface LandFleetRevertOptions {
  * mirrors and their layout; one rule, no drift). Throws on a name GitHub
  * itself would refuse; callers validate with `parseNameWithOwner` first.
  */
-export function fleetMirrorPath(repo: string): string {
+function fleetMirrorPath(repo: string): string {
   return mirrorPathFor(repo);
 }
 
 /** Gate rows for a revert: G0, G3, G7 (SPEC-310B §2 "take the revert through G0, G3 and G7"). */
-export function revertGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest'>[]): string {
+function revertGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest'>[]): string {
   const order: GateId[] = ['G0', 'G3', 'G7'];
   return sha256Hex(`ashlr:revert-gates:v1\0${order.map((gate) => `${gate}:${rows.find((r) => r.gate === gate)?.digest ?? 'none'}`).join('\n')}`);
 }

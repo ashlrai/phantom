@@ -249,7 +249,7 @@ async function defaultReadReapLog(runsRoot: string): ReturnType<NonNullable<Work
 }
 
 /** Newest removal batch from the log tail; skips a cut first line and bad rows. */
-export function parseReapLog(text: string, now = Date.now()): { lastAt: number; lastRun: NonNullable<ReaperHealth['lastRun']> } | null {
+function parseReapLog(text: string, now = Date.now()): { lastAt: number; lastRun: NonNullable<ReaperHealth['lastRun']> } | null {
   const rows: Array<{ at: number; status: string }> = [];
   for (const line of text.slice(0, text.lastIndexOf('\n') + 1).split('\n')) {
     try {
@@ -268,7 +268,7 @@ export function parseReapLog(text: string, now = Date.now()): { lastAt: number; 
 }
 
 /** Pure verdict from evidence. A healthy run (recent attempt, or nothing waiting) never reads as stale. */
-export function assessReaper(input: {
+function assessReaper(input: {
   now: number; sourcesOk: boolean; eligible: string[]; stuckRuns: string[];
   log: { state: 'ok' | 'missing' | 'unreadable'; text: string };
 }): ReaperHealth {
