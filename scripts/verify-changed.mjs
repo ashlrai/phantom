@@ -249,6 +249,20 @@ const JS_SYNTAX_EXEMPT_TREE = /^(?:workplans\/|undefined\/|test\/fixtures\/)/;
 const BINARY_ASSET_FILE = /\.(?:png|jpe?g|webp|ico|cur|icns|ttf|otf|ttc|woff2?|gz)$/i;
 
 /**
+ * SHA256SUMS manifests are the repo's checksum-pin files — `sha256sum`
+ * output that `shasum -a 256 -c`, `phm fleet bin-diff --pins` and the
+ * drift checks consume as integrity evidence (the capabilities bundle
+ * verifies its generated tree with it; contrib/mac/sandbox pins the
+ * Security-reviewed SB-17 files). The name advertises no extension the
+ * per-type rules see, so a truncated hash, a dropped mode character or a
+ * pasted-in wrong-width digest used to ship with no local verdict until a
+ * consumer's `-c` run failed. The basename match is exact: the manifest
+ * convention is uppercase SHA256SUMS, and lowercase or *SHA256SUM lookalikes
+ * are not the format these consumers are pointed at.
+ */
+const SHA256SUMS_FILE = /(?:^|\/)SHA256SUMS$/;
+
+/**
  * scripts/check-realio-lane-membership.mjs reads every .test.ts file under
  * test/ (contents decide the spawn-marker verdict) plus its lane manifests,
  * the known-fast-spawn allowlist, the inventory helpers and itself, scans
@@ -860,6 +874,7 @@ export function selectChangedFiles(changedPaths, existingPaths) {
     seatbeltFiles: changed.filter((path) => existing.has(path) && /\.sb$/i.test(path)),
     mdcFiles: changed.filter((path) => existing.has(path) && /\.mdc$/i.test(path)),
     binaryFiles: changed.filter((path) => existing.has(path) && BINARY_ASSET_FILE.test(path) && !path.startsWith('test/fixtures/')),
+    sumsFiles: changed.filter((path) => existing.has(path) && SHA256SUMS_FILE.test(path)),
     detachedScriptFiles: changed.filter((path) => existing.has(path) && DETACHED_SCRIPT_TREE.test(path) && DETACHED_SCRIPT_FILE.test(path)),
     // Dotted JS-family files join the node bucket below — see JS_FILE.
     // Deletions carry no file to parse and stay out, same as every
@@ -2522,6 +2537,72 @@ export function runEncodedPayloadCheck(root, files, read = readFileSync) {
     return false;
   }
   console.log('PASS encoded payload check');
+  return true;
+}
+
+/**
+ * One sha256sum record line: an optional GNU escape backslash (the marker
+ * `sha256sum` prefixes a line with when the filename carries a newline or
+ * backslash), exactly 64 hexadecimal digest characters — the width
+ * SHA256SUMS pins — one space, the mode character (' ' text, '*' binary),
+ * then a filename that holds at least one non-whitespace character. Case
+ * is free on the digest: `shasum -c` accepts upper and lower hex alike,
+ * so the check does too rather than enforce a canonical form no consumer
+ * requires. A line that is blank or starts with '#' is not a record at
+ * all — the staging manifests annotate their pins with `##` comments and
+ * blank separators, and neither is record-shaped, so both are skipped
+ * the way the .jsonl check skips blank lines. Every other line must be a
+ * record: a pasted short digest, a dropped mode character, a stray word
+ * or a truncated tail all break the grammar the `-c` consumers parse.
+ */
+const SHA256SUMS_RECORD = /^\\?[0-9a-fA-F]{64} [ *]\s*\S/;
+
+/**
+ * Checksum-manifest grammar check for changed SHA256SUMS files — the only
+ * structured file type whose name carries no extension the per-type rules
+ * read. Like the .jsonl check there is no preflight or SKIP path; the
+ * grammar is parsed in-process. Each non-blank, non-comment line must be
+ * a sha256sum record; a file with no records at all is a failure too —
+ * an empty or comments-only manifest pins nothing. Existence and digest
+ * correctness of the referenced files are deliberately NOT checked:
+ * manifests legitimately name files outside the diff (and the staging
+ * notes reference paths relative to roots other than their own), so a
+ * `-c`-style verdict would fail files whose records are well-formed.
+ */
+export function runSumsManifestCheck(root, files, read = readFileSync) {
+  const failures = [];
+  for (const path of files) {
+    let text;
+    try {
+      text = read(resolve(root, path), 'utf8');
+    } catch (error) {
+      failures.push(`${path}: ${error.message}`);
+      continue;
+    }
+    let records = 0;
+    let reported = 0;
+    let extra = 0;
+    for (const [index, line] of text.split('\n').entries()) {
+      if (!line.trim() || /^\s*#/.test(line)) continue;
+      if (SHA256SUMS_RECORD.test(line)) {
+        records += 1;
+        continue;
+      }
+      if (reported < 8) {
+        failures.push(`${path}:${index + 1}: not a sha256sum record — expected "<64-hex-digest> <mode><filename>"`);
+        reported += 1;
+      } else {
+        extra += 1;
+      }
+    }
+    if (records === 0) failures.push(`${path}: carries no checksum records`);
+    if (extra) failures.push(`${path}: ${extra} more malformed line${extra === 1 ? '' : 's'}`);
+  }
+  if (failures.length) {
+    for (const failure of failures) console.error(`FAIL sums manifest check: ${failure}`);
+    return false;
+  }
+  console.log('PASS sums manifest check');
   return true;
 }
 
@@ -5429,6 +5510,11 @@ async function main() {
   if (selection.encodingFiles.length === 0) {
     console.log('PASS encoded payload check skipped: no b64 or hex change');
   } else if (!runEncodedPayloadCheck(root, selection.encodingFiles)) {
+    process.exitCode = 1;
+  }
+  if (selection.sumsFiles.length === 0) {
+    console.log('PASS sums manifest check skipped: no SHA256SUMS change');
+  } else if (!runSumsManifestCheck(root, selection.sumsFiles)) {
     process.exitCode = 1;
   }
   spawnSyntaxStep(SYNTAX_SPAWN_CHECKS_BY_ID.xml);
