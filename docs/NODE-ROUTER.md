@@ -518,7 +518,10 @@ with no `node-pool/config.json` gets `code:"error"` naming the missing
 configuration — and whether a standalone registry is present — with the
 configure-a-pool-or-use-standalone-verbs fix.
 The stdin/stdout protocols keep their own shapes: `run-once` replies and
-`rpc` requests, and `light`'s `muse.light.v1` report.
+`rpc` requests, and `light`'s `muse.light.v1` report. That report still
+follows the shared conventions where they apply: `status` and a bare
+`restock` — the invocations that write nothing — carry `readOnly: true`,
+and every refusal prints `error` as the same `{code,message,fix}` object.
 Exit codes: 0 ok, 1 lease or session lost or store unavailable, 2 bad usage.
 
 `phm node beat --capacity '<json>'` carries one self-measured host sample —

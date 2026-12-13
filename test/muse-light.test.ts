@@ -136,14 +136,16 @@ describe('phm node light error mapping', () => {
   const capture = () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
-    return { lines, last: () => JSON.parse(lines.at(-1)!) as { error?: string } & Record<string, unknown> };
+    return { lines, last: () => JSON.parse(lines.at(-1)!) as
+      { error?: { code?: string; message?: string; fix?: string } } & Record<string, unknown> };
   };
   afterEach(() => vi.restoreAllMocks());
 
   it('answers argument mistakes as usage errors (exit 2), not operational refusals', async () => {
     const { last } = capture();
     expect(await cmdNodeLight(['bogus'], deps())).toBe(2);
-    expect(last().error).toContain('Usage: phm node light');
+    expect(last().error?.message).toContain('Usage: phm node light');
+    expect(last().error?.code).toBe('usage');
     expect(await cmdNodeLight(['status', '--bogus'], deps())).toBe(2);
     expect(await cmdNodeLight(['run', '--apply'], deps())).toBe(2);
   });
@@ -151,34 +153,35 @@ describe('phm node light error mapping', () => {
   it('names the missing pool enrollment instead of a generic refusal', async () => {
     const { last } = capture();
     expect(await cmdNodeLight(['status'], deps({ readConfig: () => null }))).toBe(1);
-    expect(last().error).toContain('No node pool is configured');
+    expect(last().error?.message).toContain('No node pool is configured');
+    expect(last().error?.code).toBe('error');
+    expect(last().error?.fix).toBeTruthy();
   });
 
   it('names an unreadable pool config', async () => {
     const { last } = capture();
     expect(await cmdNodeLight(['status'], deps({ readConfig: () => { throw new Error('corrupt'); } }))).toBe(1);
-    expect(last().error).toContain('unreadable');
+    expect(last().error?.message).toContain('unreadable');
   });
 
   it('names the actual owner when the pool belongs to another scope', async () => {
     const { last } = capture();
     const other = { ...pool, owner: 'acme' };
     expect(await cmdNodeLight(['status'], deps({ readConfig: () => other }))).toBe(1);
-    expect(last().error).toContain("'acme'");
+    expect(last().error?.message).toContain("'acme'");
   });
 
   it('keeps the pool-unavailable refusal for a configured but unreachable pool', async () => {
     const { last } = capture();
     expect(await cmdNodeLight(['status'], deps({ restock: () => { throw new Error('ssh refused'); } }))).toBe(1);
-    expect(last().error).toContain('unreachable or demoted');
+    expect(last().error?.message).toContain('unreachable or demoted');
   });
 
   it('does not blame the pool for a run stdin/recipe failure', async () => {
     const { last } = capture();
     expect(await cmdNodeLight(['run'], deps({ runJob: async () => { throw new Error('bad request'); } }))).toBe(1);
-    const error = last().error!;
-    expect(error).toContain('stdin');
-    expect(error).not.toContain('pool');
+    expect(last().error?.message).toContain('stdin');
+    expect(last().error?.message).not.toContain('pool');
   });
 
   it('prints the report on success and writes metrics only under --apply', async () => {
@@ -192,5 +195,51 @@ describe('phm node light error mapping', () => {
     expect(await cmdNodeLight(['restock', '--apply'], deps({ writeStatus }))).toBe(0);
     expect(writeStatus).toHaveBeenCalledTimes(1);
     expect(applied.last()).toMatchObject({ schema: 'muse.light.v1' });
+  });
+
+  it('marks read-only replies like the sibling node read reports', async () => {
+    const { last } = capture();
+    // `status` and a bare `restock` write nothing — no enqueue, no metrics
+    // file — so both carry readOnly: true on the muse.light.v1 report.
+    expect(await cmdNodeLight(['status'], deps())).toBe(0);
+    expect(last()).toMatchObject({ schema: 'muse.light.v1', readOnly: true });
+    expect(await cmdNodeLight(['restock'], deps())).toBe(0);
+    expect(last()).toMatchObject({ schema: 'muse.light.v1', readOnly: true });
+    // `restock --apply` enqueues and writes status.json: the reply stays
+    // unmarked even though the injected report still says apply:false — the
+    // marker follows the invocation, not the report's own apply field.
+    const writeStatus = vi.fn();
+    expect(await cmdNodeLight(['restock', '--apply'], deps({ writeStatus }))).toBe(0);
+    expect(writeStatus).toHaveBeenCalledTimes(1);
+    expect(last()).toMatchObject({ schema: 'muse.light.v1' });
+    expect(last()).not.toHaveProperty('readOnly');
+  });
+
+  it('marks refusals of read-only invocations and leaves action verbs unmarked', async () => {
+    const { last } = capture();
+    // A usage failure on a would-be read carries the marker the report would
+    // have, with the sibling {code,message,fix} error object.
+    expect(await cmdNodeLight(['status', '--bogus'], deps())).toBe(2);
+    expect(last()).toMatchObject({ schema: 'muse.light.v1', readOnly: true,
+      error: { code: 'usage' } });
+    expect(last().error?.fix).toBe('Run: phm node light --help');
+    // A bare-restock refusal is read-only; --apply, run and an unknown verb
+    // prove nothing about a read, so they stay unmarked.
+    expect(await cmdNodeLight(['restock', '--bogus'], deps())).toBe(2);
+    expect(last()).toMatchObject({ readOnly: true });
+    expect(await cmdNodeLight(['restock', '--apply', '--bogus'], deps())).toBe(2);
+    expect(last()).not.toHaveProperty('readOnly');
+    expect(await cmdNodeLight(['run', '--bogus'], deps())).toBe(2);
+    expect(last()).not.toHaveProperty('readOnly');
+    expect(await cmdNodeLight(['bogus'], deps())).toBe(2);
+    expect(last()).not.toHaveProperty('readOnly');
+  });
+
+  it('marks an operational refusal of a read-only invocation too', async () => {
+    const { last } = capture();
+    expect(await cmdNodeLight(['status'], deps({ readConfig: () => null }))).toBe(1);
+    expect(last()).toMatchObject({ schema: 'muse.light.v1', readOnly: true,
+      error: { code: 'error' } });
+    expect(last().error?.fix).toBeTruthy();
   });
 });
