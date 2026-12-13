@@ -6605,3 +6605,76 @@ also carry `defer_known`/`defer_rate`
 for every policy, so the per-lane
 keep-queued evidence rides the journal
 whatever pick the record names.
+
+A forty-third registered policy,
+`preferred-lane-keep-rate`, ranks the
+same eligible candidates by the recorded
+hint-keep share over each lane's
+preferred-evidenced cohort outcomes in
+this (repo, work_class) —
+`chosen_lane === preferred_lane` over
+the outcomes whose newest work-market
+`route_decision` recorded the lane as
+the job's declared `preferred_lane`,
+jobs that never launched included. This
+is the market hint-fidelity surface
+every realized-outcome policy
+structurally cannot see: a lane whose
+declared hints the market keeps routing
+around — the `preferred_lane_fallback`/
+`resource_fit`/`unknown_preference`
+override reasons and the saturated,
+quota and hysteresis walls behind them —
+reads a low keep rate while its
+realized record only shows the work
+that landed, and work that never
+dispatched at all carries no realized
+outcome for any sibling tally to count.
+The tally is decision-side evidence
+keyed on the lane id the market named
+as preferred — the sibling
+market-refusal-rate policy measures the
+refused lane's could-not-take codes
+over market-evaluated outcomes; this
+measures whether the market honored
+the declared hint at all, a different
+recorded surface of the same
+`route_decision` rows. An outcome whose
+newest decision carried an open hint
+(`preferred_lane` null — work_market.py
+records null for an unhinted spec)
+contributes nothing: unknown hint
+fidelity is never scored. The share is
+correlational cohort evidence, never a
+causal claim — it reflects live market
+state and per-lane capacity at decision
+time as much as lane fitness. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort outcomes
+carry a recorded `preferred_lane`
+naming it; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_preferred_keep_evidence`) when no
+eligible lane reaches the bar, never a
+guessed pick. The highest recorded
+share wins — a lane the market keeps
+honoring hints for is the better bet
+for hinted work than one whose
+preferences it keeps routing around —
+live keeps ties, and a disagreement
+means an evidenced lane strictly
+recorded a higher keep share than the
+live lane's. Its evidence is the
+outcome fold the sync already reads,
+so `route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance` on
+every request — no separate journal —
+and `phm route shadow eval --policy
+preferred-lane-keep-rate` runs the
+same comparison by hand. Each record's
+`lane_stats` entries also carry
+`preferred_known`/`preferred_keep_rate`
+for every policy, so the per-lane
+hint-fidelity evidence rides the
+journal whatever pick the record names.
