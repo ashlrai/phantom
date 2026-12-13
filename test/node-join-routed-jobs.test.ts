@@ -133,7 +133,10 @@ describe('standalone join routedJobs', () => {
       const text = lines.at(-1)!;
       expect(text).toContain('Joined laptop as session');
       expect(text).not.toContain('route to this node');
-      expect(text).not.toContain('phm node pull');
+      expect(text).not.toContain('routes to this node');
+      // The only pull an empty scope prints is tryJob's proof loop — a job
+      // the node enqueues itself, never routed work; that contract lives in
+      // node-join-try-job.test.ts.
     } finally { vi.restoreAllMocks(); }
   });
 });

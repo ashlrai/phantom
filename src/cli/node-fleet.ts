@@ -803,6 +803,20 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
             ...(joinSlots === undefined ? {} : { slots: joinSlots }) }, { watch: true })}`);
       }
     }
+    // routedJobs names real work already routed to this node; its absence —
+    // the common first run on an empty scope — leaves tryJob as the runnable
+    // proof the node takes work: the same enqueue→plan→pull loop
+    // docs/add-a-computer.md walks, with this join's scope and session filled
+    // in. plan names the node the job actually routes to (this one in the
+    // single-node case), so the printed pull is the default, not a promise.
+    const tryJob = out['tryJob'] as { enqueue?: unknown; plan?: unknown; pull?: unknown } | undefined;
+    if (tryJob !== undefined) {
+      const cmds = [tryJob.enqueue, tryJob.plan, tryJob.pull].filter((c): c is string => typeof c === 'string');
+      if (cmds.length === 3) {
+        lines.push('Prove the loop end to end — enqueue a job, plan its route, then pull it (plan names the node it lands on):',
+          ...cmds.map(c => `  ${c}`));
+      }
+    }
     // The local-lanes.json diagnostic has three shapes: 'invalid' (the node
     // joined without its lane caps — name the broken file), 'advertised' (the
     // plan merged omlx caps — name the model and slots behind them, then what
@@ -2545,14 +2559,40 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // plan covers them all; nodes already live keep their better routes and
       // only this node's assignments count. Best-effort like the enqueue
       // route annotation: a plan that cannot run leaves the bare join reply.
+      let routedToNode = false;
       try {
         const nodeId = String(out['nodeId']);
         const routed = drive.plan().filter(route => route.nodeId === nodeId).length;
-        if (routed > 0) out['routedJobs'] = routed;
+        if (routed > 0) { out['routedJobs'] = routed; routedToNode = true; }
       } catch {
         // The join already succeeded; a route count that cannot be planned is
         // an annotation, not a reason to fail it — the same degrade the
         // enqueue route annotation uses.
+      }
+      // routedJobs absent is the common first run — an empty scope, or work
+      // the new caps fence out — and the reply used to end at "stay live":
+      // the enqueue→plan→pull proof loop lived only in docs/add-a-computer.md,
+      // which an agent driving --json had to fetch to discover. tryJob hands
+      // that loop over with this join's scope and session filled in, so the
+      // reply itself proves the node can take work. It stays off while
+      // routedJobs counts real work — the pull line already names the next
+      // step — and this block is standalone-only anyway (cmdNodePool owns
+      // pooled joins, whose workers pull on their own loop, the same rule
+      // `next` follows). The job id stays a <jobId> placeholder — ids are
+      // single-use and operator-chosen, the same placeholder the empty-queue
+      // hints print. `owner` names the first joined scope; every joined scope
+      // is equally valid, so a multi-owner join can substitute another. A
+      // bare job — no --requires — carries no cap, auth or decline fence, so
+      // plan routes it to any live node in the scope and names which; pull
+      // runs on that node, this one in the single-node case.
+      if (!routedToNode) {
+        const tryOwner = (out['owners'] as string[])[0];
+        if (tryOwner !== undefined) {
+          out['tryJob'] = { owner: tryOwner,
+            enqueue: `phm node enqueue --job <jobId> --owner ${tryOwner} --json`,
+            plan: `phm node plan --owner ${tryOwner}`,
+            pull: `phm node pull --node ${String(out['nodeId'])} --session ${String(out['session'])}` };
+        }
       }
       // A mistyped --owner lands silently at join: the node joins a scope the
       // store may not know while populated ones exist, and only a later
