@@ -20,14 +20,14 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export type AgentActivityStage = 'queued' | 'running' | 'finished' | 'published' | 'merged' | 'closed' | 'unknown';
+type AgentActivityStage = 'queued' | 'running' | 'finished' | 'published' | 'merged' | 'closed' | 'unknown';
 
-export interface AgentActivityEvent {
+interface AgentActivityEvent {
   at: string;
   event: string;
 }
 
-export interface AgentActivityJob {
+interface AgentActivityJob {
   job: string;
   lane: string | null;
   repo: string | null;
@@ -60,7 +60,7 @@ export interface AgentActivityJob {
   lastEventAt: string;
 }
 
-export interface VerifiedLaneRollup {
+interface VerifiedLaneRollup {
   eligible: number;
   verified: number;
   failed: number;
