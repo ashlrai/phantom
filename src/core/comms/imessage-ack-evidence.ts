@@ -58,7 +58,9 @@ export async function readImessageAckEvidence(limit: number, runsDir?: string, r
   try {
     const info = await file.stat();
     if (!info.isFile()) return empty('unreadable');
-    const start = Math.max(0, info.size - TAIL_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - TAIL_BYTES - 1);
     const bytes = Buffer.alloc(info.size - start);
     let offset = 0;
     while (offset < bytes.length) {
