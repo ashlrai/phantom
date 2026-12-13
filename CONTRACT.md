@@ -9464,7 +9464,9 @@ carries it as `framed` beside the full view the same way.
 `frameNeedsYouList(cli, lines)` renders the `phm needs-you` reads — the
 classified pending list, its one-message batch and the auto-resolve
 audit log (`--frame <cli>` on each; `resolve` is the action verb and
-takes none) — a `needs-you ledger=`/`batch`/`audit` state head naming
+takes none) — and the same reads `ashlr fleet needs-you` serves through
+the shared `needsYou*Lines`/`needsYou*FrameLines` core renderers — a
+`needs-you ledger=`/`batch`/`audit` state head naming
 the store's honesty state, then the same item, message or record rows
 the human read prints, through the same shared line renderer under
 BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger

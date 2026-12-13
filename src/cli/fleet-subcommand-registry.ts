@@ -356,6 +356,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'needs-triage': () => import('./fleet-needs-triage.js'),
   'needs-wait': () => import('./fleet-needs-wait.js'),
   'needs-wait-group': () => import('./fleet-needs-wait-group.js'),
+  'needs-you': () => import('./fleet-needs-you.js'),
   'node-dispatch': () => import('./fleet-node-dispatch.js'),
   'nodes': () => import('./fleet-nodes.js'),
   'notify-route': () => import('./fleet-notify-route.js'),
