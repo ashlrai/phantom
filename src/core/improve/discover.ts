@@ -130,9 +130,11 @@
  *     outcome-watcher and post-merge-stability passes record to
  *     fleet/post-merge-observations.jsonl, folded through the same
  *     jobs-ledger join `phm fleet eval-report` prints into per-lane,
- *     per-tier, per-lane+tier and per-repo durability tallies
- *     (postMergeBacklogItems below), so merges that keep not holding
- *     become work instead of sitting in a report someone had to run;
+ *     per-tier, per-lane+tier and per-repo durability tallies plus the
+ *     standing revert union and red-master culprit keys every sibling
+ *     outcome consumer folds (postMergeBacklogItems below), so merges
+ *     that keep not holding become work instead of sitting in a
+ *     report someone had to run;
  *   - the post-merge watch store's own machinery health: the
  *     authority/post-merge-watch.json watches the daemon tick's
  *     advancePostMergeWatches pass steps every tick — a store the
@@ -5220,11 +5222,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // later reverted, regressed or needed follow-up fixes — become backlog
   // items too. Until now they only ever reached `phm fleet eval-report`,
   // a report someone had to run and read, and the standing merge pass's
-  // internal pacing read. The same bounded jobs-ledger tail and the same
-  // verified observation read feed the fold; a group emits only at the
-  // recurring adverse bar inside the report window, lane/tier cells only
-  // for the fleet's own repository, and repo cells only when the fold's
-  // recorded repo name matches the target.
+  // internal pacing read. The same bounded jobs-ledger tail, the same
+  // verified observation read and the same standing revert/red-master
+  // joins every sibling outcome consumer folds feed the fold; a group
+  // emits only at the recurring adverse bar inside the report window,
+  // lane/tier cells only for the fleet's own repository, and repo cells
+  // only when the fold's recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
 
   // Publisher proof ↔ outcome join: the digest-bound fleet.proof.v1
