@@ -1625,6 +1625,28 @@
  *     state file no longer records as live, an absent or degraded
  *     projection and another repository all stay quiet, and items emit
  *     only for the fleet's own repository;
+ *   - the harness state file's settled-experiment calibration record:
+ *     the same ~/.ashlr/learn/harness/state.json folded prediction-to-
+ *     measurement — every 'done' experiment with a measured lift.mean
+ *     joined through experimentMeta to its hypothesis's proposal-time
+ *     predictedDelta (a heuristic the producers write once and never
+ *     revise). Until now no reader joined the two columns — the ledger
+ *     feed folds only terminal lifecycle rows, the queue feed only
+ *     non-terminal starvation, the outcome feed only post-adoption
+ *     production results — so predictedDelta was write-only evidence
+ *     and a miscalibrated proposer kept feeding wrong magnitudes into
+ *     experiment selection with nothing saying so, the gap the RSI
+ *     strategy's "publish prediction error" names for this track
+ *     (harnessPredictionBacklogItems below). One item emits when the
+ *     retained record's settled, pass-rate-metric, meta-joinable
+ *     samples reach the floor and miss by more than the absolute or
+ *     systematic-bias bar; done experiments whose lift never
+ *     materialized count as unmeasured and lifts without a comparable
+ *     prediction count as unjoinable, both reported never guessed, the
+ *     fold runs over the whole retained record and quotes its span,
+ *     per-proposer-kind tallies ride inside the prompt, and items emit
+ *     only for the fleet's own repository since the rows carry no repo
+ *     column;
  *   - the improve.experiment.v1 journal's recurring adverse evidence
  *     and store health: the digest-chained runtime-policy experiment
  *     journal at $ASHLR_HOME/improve/experiments.jsonl — every
@@ -4657,6 +4679,7 @@ import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
+import { harnessPredictionBacklogItems } from './harness-prediction-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { experimentBacklogItems } from './experiment-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
@@ -7502,6 +7525,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // median dispatch cost above the adoption gate's +20% bound — and a
   // dead baseline row leaves only the absolute zero-merge cell honest.
   await feed('harnessOutcomeBacklogItems', () => harnessOutcomeBacklogItems({ repo }));
+
+  // Harness proposer calibration: the same state file's settled-experiment
+  // record joined prediction-to-measurement — every 'done' experiment
+  // with a measured lift carries BOTH the hypothesis's proposal-time
+  // predictedDelta (a heuristic: learn/propose.ts's failures-per-cluster
+  // curve, learn/tuning.ts's flat +10 pp, Leader/memo author claims) and
+  // lift.mean (the paired pass-rate lift the eval actually measured).
+  // Until now no reader ever joined the two columns, so predictedDelta
+  // was write-only evidence and a systematically miscalibrated proposer
+  // kept feeding wrong magnitudes into experiment selection with nothing
+  // saying so — the RSI strategy's "publish prediction error" for this
+  // track. One item emits when the retained record's settled,
+  // pass-rate-metric, meta-joinable samples reach the floor and miss by
+  // more than the absolute or systematic-bias bar; done experiments
+  // whose lift never materialized count as unmeasured and lifts without
+  // a comparable prediction count as unjoinable — both reported, never
+  // guessed. The fold runs over the whole retained record (the registry
+  // already bounds and prunes it) and quotes the sample span; only the
+  // fleet's own repository inherits the item since the rows carry no
+  // repo column.
+  await feed('harnessPredictionBacklogItems', () => harnessPredictionBacklogItems({ repo }));
 
   // improve.experiment.v1 journal: the digest-chained runtime-policy
   // experiment record at $ASHLR_HOME/improve/experiments.jsonl — the
