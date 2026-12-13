@@ -6866,3 +6866,110 @@ for every policy, so the per-lane
 redundant-work evidence rides the
 journal whatever pick the record
 names.
+
+A forty-sixth registered policy,
+`repeat-task-rate`, ranks the same
+eligible candidates by the recorded
+redundant-repeat share over each
+lane's task-identified cohort
+outcomes in this (repo, work_class)
+— the share of `task_hash`-carrying
+outcomes that sat inside an attempt
+identity carried by two or more
+cohort outcomes where at least one
+member held a merge, excluding
+members that themselves held it.
+dispatchd's `claim_identity` stamps
+`attempt_identity`
+(`task_hash`/`prompt_hash`/`base_sha`/
+`rebase_hash`) on `claim` and
+`skipped_empty` rows and the outcome
+fold joins them onto each outcome;
+`task_hash` is the sha256 of the
+normalized task text — job id,
+scheduling attrs, case and
+whitespace excluded — so a re-cut
+under a new job id or a re-route to
+another lane keeps the same
+identity. This is the post-launch
+duplicate-work surface every
+realized-outcome policy
+structurally cannot see: a job that
+re-ran or raced work another
+attempt already delivered reads the
+same clean merge, failure or
+pending tally as first-run work —
+the merge verdict records what this
+job produced, never that the same
+normalized task already ran —
+while the already-done tally only
+sees the runs the dupcheck gate
+caught and the queue-churn tallies
+only see the declines that never
+launched; a confirmed re-run that
+failed, stayed in flight, or
+slipped the check hides inside all
+of them. The identity join is
+cohort-wide — members on any lane,
+or none, count toward whether the
+hash was multiply run — but the
+per-lane credit only ever lands on
+the lane that executed the outcome,
+so a lane is never blamed for
+another lane's repeat. An identity
+whose every member failed or stayed
+unresolved is a retry chain the
+machinery worked — evidence, never
+a hit; only non-delivering members
+of identities where a sibling held
+a merge count, and a held merge
+itself is never the redundant run
+— which attempt was the duplicate
+is unknowable without ordering
+evidence. An outcome whose retained
+row carries no `task_hash`
+contributes nothing: unknown
+identity is never scored (batch
+members' rows carry no identity
+spread, so batch-claimed jobs read
+null by design — a recorded floor,
+never a guessed identity). The
+share is correlational cohort
+evidence, never a causal claim —
+it reflects per-lane task mix
+(which cohorts draw recut, retried
+or racing work) as much as lane
+choice, and a fleet-wide
+duplication episode hits every
+lane alike. A lane is evidenced
+only when at least `minSupport` (3)
+of its cohort outcomes carry a
+recorded `task_hash`; lanes below
+that bar stay unranked, and the
+policy reports `insufficient_support`
+(`no_task_identity_evidence`) when
+no eligible lane reaches the bar,
+never a guessed pick. The lowest
+recorded share wins — a lane whose
+routed work keeps re-running
+delivered tasks starves more of its
+dispatch budget on duplicate spend
+than one whose identified outcomes
+stay first-run — live keeps ties,
+and a disagreement means an
+evidenced lane strictly undercut
+the live lane's recorded repeat
+share. Its evidence is the outcome
+fold the sync already reads, so
+`route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance`
+on every request — no separate
+journal — and `phm route shadow eval
+--policy repeat-task-rate` runs the
+same comparison by hand. Each
+record's `lane_stats` entries also
+carry `repeat_known`/`repeat_rate`
+for every policy, so the per-lane
+redundant-repeat evidence rides the
+journal whatever pick the record
+names.
