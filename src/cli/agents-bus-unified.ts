@@ -11,7 +11,7 @@ import {
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { attachBusCliSession, busAgentView, busCliAdapterLines, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_WORK_STATUSES_LIMIT_MAX, formatBusWorkStatuses, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, formatBusWorkClaims, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
 import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, busClaimJobLabel, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, formatBusClaimsList, listBusClaims, newBusClaimOpId,
@@ -1890,8 +1890,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     if (verb === 'adapters') {
       noExtra(1);
       const adapters = listBusCliAdapters();
-      out(json ? JSON.stringify({ adapters }) : adapters.map(a =>
-        `${a.cli.padEnd(7)} providers=${a.providers.join(',')} engine=${a.engine?.entry ?? 'session'}  ${a.note}`).join('\n'));
+      out(json ? JSON.stringify({ adapters }) : busCliAdapterLines(adapters).join('\n'));
       return 0;
     }
     if (verb === 'id' && sub === 'list') {

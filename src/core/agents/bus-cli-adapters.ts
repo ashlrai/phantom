@@ -96,6 +96,12 @@ export function getBusCliAdapter(cli: string): BusCliAdapter | undefined {
   return (BUS_CLIS as readonly string[]).includes(cli) ? ADAPTERS[cli as BusCli] : undefined;
 }
 
+/** The `agents bus adapters`/`fleet bus-adapters` human lines — one padded row per adapter, shared so the spellings can never disagree. */
+export function busCliAdapterLines(adapters: readonly BusCliAdapter[]): string[] {
+  return adapters.map(a =>
+    `${a.cli.padEnd(7)} providers=${a.providers.join(',')} engine=${a.engine?.entry ?? 'session'}  ${a.note}`);
+}
+
 export type CliDetection = { cli: BusCli; source: 'explicit' | 'marker'; marker: string } | null;
 
 const set = (env: NodeJS.ProcessEnv, name: string): boolean => typeof env[name] === 'string' && env[name] !== '';
