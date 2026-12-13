@@ -5309,7 +5309,12 @@ with no org.toml cannot proceed, so they still exit 1 — but the missing file
 is missing setup, not a refused request, so `org.error.v1` carries
 `error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
 org.toml path probed (the `--file` override when given), the same fields
-`org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
+`org.plan.v1`'s `state: "not-configured"` answer exposes. The envelope also
+carries that answer's self-serve contributor pointer fields at top level —
+`repo`, `repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`, `guide` and
+`guideUrl` — since join and show are the entry-point verbs a first run tries
+before plan, so a --json consumer acts on the works-today paths without
+parsing `error.message` prose. A present but
 invalid or unreadable file keeps `code: "rejected"`. Because a machine with
 no org.toml may be an outside contributor with no org leader to copy one
 from, the not-configured `message` — on `org.error.v1`, `org.plan.v1`'s
