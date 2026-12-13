@@ -429,8 +429,10 @@ same marking under their own families: `phm fleet needs --frame <cli>`
 wraps the open items and the needs-you reply-delivery receipts — every
 item and pending-reply text is agent-authored — under BEGIN/END
 UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
-`framed` beside the full view, and `phm needs-you` (list, `batch` and
-`log`; `resolve` is the action verb and takes none) wraps its rows —
+`framed` beside the full view, and `phm needs-you` — with `ashlr fleet
+needs-you` serving the same list, `batch` and `log` reads through the
+same projections and renderers (`resolve` is the action verb and takes
+none; it stays on `phm needs-you resolve --auto`) — wraps its rows —
 item titles, classifier reasons, one-tap answers and audit records —
 under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
 unreadable ledger naming its state inside the block or answering its own
