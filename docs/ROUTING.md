@@ -2182,7 +2182,22 @@ links descending then kind then reason and cap at
 retained window, not just the `--limit` page, renders one
 `cover_kind=`/`cover_reason=` text line per cell before the outcome
 rows, and stays empty when no retained outcome's standing verdict
-recorded a covering job.
+recorded a covering job. The same per-cell tallies feed a backlog
+source: `coverOutcomeBacklogItems`
+(`src/core/improve/cover-outcome-backlog.ts`, registered in
+`discoverBacklog`) emits a self-improvement item when a cell's
+cited covers keep dying — dead covers (`cover_closed` +
+`cover_reverted` = `cover_resolved` - `cover_held`) recurring at
+>=2 absolute and covering >=a third of >=6 resolved cover
+verdicts — so a recorded hold or no-op reason whose covers
+repeatedly close unmerged or come back reverted queues a session
+instead of waiting for someone to run the report. `cover_absent`
+and `cover_open` covers are unknown or pending, never dead;
+self-links join no cover figure; `merged:null` unknowns never
+count; every rate stays null on a zero denominator; item ids hash
+the (kind, reason, signal) identity so refreshes re-derive rather
+than twin; and items emit only for the fleet's own repository
+since the ledgers describe this install's dispatch machinery.
 The report's `attempt_identities` block is the same rollup for the
 fleet's recorded attempt identities: `foldAttemptIdentityOutcomes`
 (`src/core/router/attempt-identity-outcomes.ts`) groups every
