@@ -4841,7 +4841,14 @@ replays the rows past its `metrics/route.shadow-eval.json` byte-offset
 watermark through `evaluateShadowPolicy` on fresh route sources, router
 outcomes and controller-quality receipts, and appends the same
 `route.shadow.v1` records — capped per run, abortable, and deferred rather
-than guessed when the evidence reads fail. The recorded live lane is passed
+than guessed when the evidence reads fail. The per-run budget is
+request-denominated on the default path: it floors at
+`MAX_SHADOW_REQUESTS_PER_RUN` (10) fully-evaluated request rows at the
+run's policy count, so the drain rate holds as the policy registry
+grows — the flat `MAX_SHADOW_EVALS_PER_RUN` (100) record cap that sized
+the drain at the original ~11-policy registry admitted barely one
+request per cadence at ~56 policies. An explicit `maxEvals` override
+stays record-denominated for callers that bound appends directly. The recorded live lane is passed
 through as `live_lane`, so `live` in each record is what production
 actually chose while candidate ranking and outcome support reflect
 evaluation-time evidence. The probe request also carries the sampled
