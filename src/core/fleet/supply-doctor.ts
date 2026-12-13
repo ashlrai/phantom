@@ -26,9 +26,9 @@ import { computeLanesHeld, type LaneHeldRow } from './lane-held.js';
 import { parseDoneName, parseIngestedTsv } from './drop-job-fate.js';
 import { readGapProposals } from './gap-proposal-record.js';
 
-export const SUPPLY_DOCTOR_SCHEMA = 'doctor.supply.v1';
+const SUPPLY_DOCTOR_SCHEMA = 'doctor.supply.v1';
 /** The prefix gapJobId() gives every gap job id (after RQ-PHX-). */
-export const GAP_JOB_ID_PREFIX = 'GAP';
+const GAP_JOB_ID_PREFIX = 'GAP';
 const DAY_MS = 24 * 3_600_000;
 /** Read at most this much of the end of ingested.tsv (rows are ~200 bytes; this is ~5000 rows). */
 const TAIL_BYTES = 1024 * 1024;
@@ -67,7 +67,7 @@ export interface SupplyDoctorReport {
   verdict: string;
 }
 
-export interface SupplyDoctorOptions {
+interface SupplyDoctorOptions {
   /** EMPTY jobs in 24 h by final reason; null when unreadable. Defaults to the empty-job reader. */
   readEmpty?: (runsDir: string, nowMs: number) => Promise<{ total: number; reasons: Record<string, number> } | null>;
   runsDir?: string;
@@ -87,7 +87,7 @@ export interface SupplyDoctorOptions {
 
 const errText = (e: unknown): string => (e as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'missing' : 'unreadable';
 
-export function ingestRowSource(id: string, pass: string): string {
+function ingestRowSource(id: string, pass: string): string {
   if (id.startsWith(`RQ-PHX-${GAP_JOB_ID_PREFIX}`)) return 'gap';
   return pass.trim() || 'unknown';
 }

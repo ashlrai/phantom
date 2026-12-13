@@ -16,7 +16,7 @@ import { LOCAL_LANES } from './unfed-market.js';
 const LANE_SUPPLY_SCHEMA = 'fleet.lane-supply.v1' as const;
 export const LANE_SUPPLY_PATH = '/api/verse/fleet/lane-supply';
 
-export type LaneSupplyVerdict =
+type LaneSupplyVerdict =
   | 'busy'
   | 'idle-with-usage-left'
   | 'idle-usage-unknown'
@@ -25,7 +25,7 @@ export type LaneSupplyVerdict =
   | 'held'
   | 'unknown';
 
-export interface LaneSupplyLane {
+interface LaneSupplyLane {
   lane: string;
   running: number | null;
   /** Null when the lane has no target row (a null ceiling): the lane cannot be called idle. */
@@ -45,14 +45,14 @@ export interface LaneSupplyLane {
   text: string;
 }
 
-export interface LaneSupplyPlanner {
+interface LaneSupplyPlanner {
   /** 'unknown' when queue/self-tick-last.json is missing, unreadable or has no planner step. */
   state: 'known' | 'unknown';
   lastPassAt: string | null;
   ageSeconds: number | null;
 }
 
-export interface LaneSupplyAutofill {
+interface LaneSupplyAutofill {
   /** The autofill hook's state from the last planner pass; 'unknown' when no pass is recorded. */
   state: SelfTickHook['state'] | 'unknown';
   items: number | null;

@@ -1560,7 +1560,7 @@ export async function readIssues(deps: SupplyIssueScanDeps = {}): Promise<Supply
 
 /** What readOpenPrIssueRefs reports: how many open pull requests the scan
  * read and which issues each one's closing references claim. */
-export interface OpenPrIssueRefs {
+interface OpenPrIssueRefs {
   /** Open PRs the scan read across all pages. */
   scanned: number;
   /** Issue number → the open PR numbers whose title or body closes it, ascending. */
