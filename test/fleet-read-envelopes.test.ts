@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetDailyReds } from '../src/cli/fleet-daily-reds.js';
+import { cmdFleetGlance } from '../src/cli/fleet-glance.js';
 import { cmdFleetHealthAge } from '../src/cli/fleet-health-age.js';
 import { cmdFleetLeftovers } from '../src/cli/fleet-leftovers.js';
 import { cmdFleetLoginHealth } from '../src/cli/fleet-login-health.js';
@@ -56,6 +57,23 @@ describe('fleet read verbs answer --json usage refusals with the command envelop
     expect(await cmdFleetDailyReds(['--bogus'])).toBe(2);
     expect(out).toHaveLength(0);
     expect(stderr.join('')).toContain('usage: ashlr fleet daily-reds');
+  });
+
+  it('glance, including a duplicated --json and a --root with no value', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetGlance(['--bogus', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'glance', 'Usage: ashlr fleet glance');
+    expect(err.join('')).toContain('Usage: ashlr fleet glance');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetGlance(['--json', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'glance');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetGlance(['--root', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'glance');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetGlance(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    expect(err.join('')).toContain('Usage: ashlr fleet glance');
   });
 
   it('health-age, including a duplicated --json', async () => {
