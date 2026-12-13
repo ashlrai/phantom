@@ -9287,7 +9287,9 @@ wire. Read-only local observation: routing labels are data, never
 authenticated identity.
 
 `src/core/agents/bus-cli-adapters.ts`: `listBusCliAdapters()`, `getBusCliAdapter(cli)`,
-`detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
+`busCliAdapterLines(adapters)` (the one padded human row per adapter both
+`agents bus adapters` and `fleet bus-adapters` print, so the spellings can
+never disagree), `detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
 `busAgentView(ref?, env, options?)` (the `agents bus id show [<ref>]` read — the
 registered identity one ref resolves to plus its `agent:<handle>` address and
 member-channel names, or the PHM_AGENT_ID self view that also reports the

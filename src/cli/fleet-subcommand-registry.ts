@@ -53,6 +53,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'brief-send': () => import('./fleet-brief-send.js'),
   'burn': () => import('./fleet-burn.js'),
   'bus': () => import('./fleet-bus.js'),
+  'bus-adapters': () => import('./fleet-bus-adapters.js'),
   'bus-claim': () => import('./fleet-bus-claim.js'),
   'bus-claim-key': () => import('./fleet-bus-claim-key.js'),
   'bus-claimed-run': () => import('./fleet-bus-claimed-run.js'),
