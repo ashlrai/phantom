@@ -42,20 +42,23 @@ export function formatLaneModels(snapshot: LaneModelSnapshot, nowMs = Date.now()
 
 export async function cmdFleetLaneModels(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
-  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir', '--models'] });
-  if (bad) {
-    process.stderr.write(red('error: ') + `fleet lane-models: ${bad.message}\n${USAGE}\n`);
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet read verbs follow. The
+  // snapshot is read-only, so the envelope carries readOnly.
+  const refuse = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-models', readOnly: true,
+      error: { code: 'usage', message: `fleet lane-models: ${message}`, fix: 'Run: phm fleet lane-models --help' } }));
+    process.stderr.write(red('error: ') + `fleet lane-models: ${message}\n${USAGE}\n`);
     return 2;
-  }
+  };
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir', '--models'] });
+  if (bad) return refuse(bad.message);
   const opts: { runsDir?: string; modelsPath?: string } = {};
   for (const [flag, key] of [['--runs-dir', 'runsDir'], ['--models', 'modelsPath']] as const) {
     const at = args.indexOf(flag);
     if (at < 0) continue;
     const value = args[at + 1];
-    if (!value || !isAbsolute(value)) {
-      process.stderr.write(red('error: ') + `fleet lane-models: ${flag} requires an absolute path\n`);
-      return 2;
-    }
+    if (!value || !isAbsolute(value)) return refuse(`${flag} requires an absolute path`);
     opts[key] = value;
   }
   const snapshot = await getLaneModelSnapshot(opts);
