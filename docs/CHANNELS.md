@@ -1268,7 +1268,8 @@ jobs stuck`, `phm fleet stray-stop --stuck --apply`) — and owner-channel
 transport health (the slack and iMessage bridges through `readChannelHealth`
 — the same projection `phm fleet channel-health` and `phm channels` serve —
 plus the Telegram poller through `telegramEnabled` + `readTelegramHealth`,
-the same read `phm comms health --json` serves, so the surfaces can never
+the same read `phm comms health --json` and `phm fleet comms-health --json`
+serve, so the surfaces can never
 disagree: until now a dead bridge or a stale poller was invisible here —
 `phm channels` could show a channel ready while its process was gone, and an
 agent had to already know which diagnostic to run to learn owner traffic
@@ -1288,7 +1289,7 @@ repair, never a guessed deadline — and either leg's own failure degrades
 the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
-status`, `phm imessage doctor`, `phm comms health --json`, `phm comms
+status`, `phm imessage doctor`, `phm fleet comms-health --json`, `phm comms
 cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
@@ -1988,7 +1989,7 @@ commitments`, `phm agents bus claim list --key`, `phm fleet claim-notices`,
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
-imessage poll --apply`, `phm comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
+imessage poll --apply`, `phm fleet comms-health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet ready-bad`,
 `phm fleet queue-lint`, `phm fleet stuck-fixes`,
 `phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm node plan`, `phm node status`, `phm fleet republish`,
