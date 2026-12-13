@@ -403,6 +403,10 @@ BEGIN/END UNTRUSTED BOT SEATS markers, and `phm bots list|show|explain
 triggers, lane needs, memory pointer and needs-you titles — under
 BEGIN/END UNTRUSTED BOT RECORDS markers, each with `--json` carrying the
 block as `framed` beside the full result at the same 32 KiB clip bound.
+`ashlr fleet bot-seats --frame <cli>` prints the same roster rows under
+the same BOT SEATS markers — the fleet-CLI spelling of the
+`phm bots seats` read — with `--json` carrying the block as `framed`
+beside the full `phantom-bot-seats.v1` result.
 `phm fleet teammate-texts --frame <cli>` frames the unanswered iMessage
 texts allowlisted teammates sent that still wait for a reply — every
 preview is channel-relayed text — under BEGIN/END UNTRUSTED TEAMMATE

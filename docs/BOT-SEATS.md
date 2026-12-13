@@ -257,6 +257,18 @@ conjunctive, narrowing never fabricating,
 every other argument refused, so a native-MCP agent reads the same
 roster, narrowed the same way, sees the same `unavailable` verdict and
 never reaches for the isolated fleet server or shells out to `phm`.
+The fleet CLI spells the same roster read `ashlr fleet bot-seats` —
+the identical filtered `readBotSeats` view and `--seat`/`--key`/
+`--state`/`--accepts-new-work`/`--not-accepting-new-work` grammar,
+`--root <absolute>` retargeting the fleet root the coordination table
+and identity registry read while the seat store stays
+`~/.phantom/bots`, `--frame <cli>` printing the same bounded untrusted
+block under the BOT SEATS markers, `--json` carrying it as `framed`
+beside the full result and `persisted:false` on every ok result — so
+an agent living on `ashlr fleet` answers "which seats can accept new
+work right now" without shelling out to `phm bots` or reaching for an
+MCP server; the write paths (seat admission, `phm bots handoff
+--apply`, seat messaging) stay on their own verbs.
 
 The bot *definitions* themselves — the stored `phantom-bot.v1` records
 under `~/.phantom/bots/<id>/bot.json` that `phm bots list|show|explain`

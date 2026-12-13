@@ -147,6 +147,63 @@ export type AgentBusBotSeatsResult = AgentBusBotSeatsMeta & (
   | { status: 'unavailable'; reason: 'bot-seat-roster-unreadable' }
 );
 
+/** The ok member of `AgentBusBotSeatsResult` — envelope metadata plus the
+ * stripped roster (`persisted: false` stays the explicit no-write contract). */
+export type AgentBusBotSeatsOk = Extract<AgentBusBotSeatsResult, { schema: 'phantom-bot-seats.v1' }>;
+/** The unavailable member of `AgentBusBotSeatsResult`. */
+export type AgentBusBotSeatsUnavailable = Extract<AgentBusBotSeatsResult, { status: 'unavailable' }>;
+
+/**
+ * The filtered roster view every bot-seats surface shares: one
+ * `readBotSeats` snapshot narrowed by the same `filterBotSeatsRoster`/
+ * `filterBotSeatsRosterByClaimKey`/`filterBotSeatsRosterByState`/
+ * `filterBotSeatsRosterByAcceptsNewWork` filters `phm bots seats
+ * --seat|--key|--state|--accepts-new-work|--not-accepting-new-work`
+ * applies, in the same conjunctive order, so a filtered read here names
+ * the same rows the CLI would. The view keeps the unstripped seat rows —
+ * `secretHandle` and `adapter` included — because the `--frame` block
+ * renders the adapter status line; JSON surfaces strip them through
+ * `agentBusBotSeatsResult`. Throws whatever the roster read throws so
+ * each caller keeps its own honest verdict.
+ */
+export async function readAgentBusBotSeatsView(
+  args: AgentBusBotSeatsArgs = {},
+  deps: AgentBusBotSeatsDeps = {},
+): Promise<BotSeatsRoster> {
+  const seats = deps.seats ?? (() => readBotSeats());
+  let view = await seats();
+  if (args.seat !== undefined) view = filterBotSeatsRoster(view, args.seat);
+  if (args.key !== undefined) view = filterBotSeatsRosterByClaimKey(view, args.key);
+  if (args.state !== undefined) view = filterBotSeatsRosterByState(view, args.state);
+  if (args.acceptsNewWork !== undefined) view = filterBotSeatsRosterByAcceptsNewWork(view, args.acceptsNewWork);
+  return view;
+}
+
+/**
+ * One filtered roster view as the shared bot-seats result: the MCP
+ * envelope metadata, `persisted: false` and the seat rows minus
+ * `secretHandle`/`adapter` — the identical strip `readAgentBusBotSeats`
+ * applies, factored out so the fleet CLI's `--json` and both MCP tools
+ * can never disagree on which fields the bus surface echoes.
+ */
+export function agentBusBotSeatsResult(view: BotSeatsRoster, generatedAt = new Date().toISOString()): AgentBusBotSeatsOk {
+  return {
+    schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none', generatedAt,
+    schema: 'phantom-bot-seats.v1' as const, persisted: false as const,
+    seats: view.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),
+    handoffsSkipped: view.handoffsSkipped,
+  };
+}
+
+/** The shared unavailable verdict — a throwing roster read answers this on
+ * every surface, never an invented empty roster. */
+export function agentBusBotSeatsUnavailable(generatedAt = new Date().toISOString()): AgentBusBotSeatsUnavailable {
+  return {
+    schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none', generatedAt,
+    status: 'unavailable' as const, reason: 'bot-seat-roster-unreadable' as const,
+  };
+}
+
 /**
  * One fleet-wide seat roster through the shared `readBotSeats` read —
  * the identical seat views `phm bots seats` computes, minus the
@@ -165,24 +222,10 @@ export async function readAgentBusBotSeats(
   args: AgentBusBotSeatsArgs = {},
   deps: AgentBusBotSeatsDeps = {},
 ): Promise<AgentBusBotSeatsResult> {
-  const seats = deps.seats ?? (() => readBotSeats());
-  const meta: AgentBusBotSeatsMeta = {
-    schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
-    generatedAt: new Date().toISOString(),
-  };
   try {
-    let view = await seats();
-    if (args.seat !== undefined) view = filterBotSeatsRoster(view, args.seat);
-    if (args.key !== undefined) view = filterBotSeatsRosterByClaimKey(view, args.key);
-    if (args.state !== undefined) view = filterBotSeatsRosterByState(view, args.state);
-    if (args.acceptsNewWork !== undefined) view = filterBotSeatsRosterByAcceptsNewWork(view, args.acceptsNewWork);
-    return {
-      ...meta, schema: 'phantom-bot-seats.v1' as const, persisted: false as const,
-      seats: view.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),
-      handoffsSkipped: view.handoffsSkipped,
-    };
+    return agentBusBotSeatsResult(await readAgentBusBotSeatsView(args, deps));
   } catch {
-    return { ...meta, status: 'unavailable' as const, reason: 'bot-seat-roster-unreadable' as const };
+    return agentBusBotSeatsUnavailable();
   }
 }
 
