@@ -2,6 +2,7 @@
 import { DupcheckInputError, dupcheckJob, dupcheckLines } from '../core/queue/dupcheck.js';
 import { dupcheckGate, dupcheckStatsLines, readDupcheckStats, recordDupcheckGate } from '../core/queue/dupcheck-gate.js';
 import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
+import { queueFail } from './queue-envelope.js';
 
 const help = `Usage: phm queue dupcheck <job-id|prompt-file> [--gate] [--json]
        phm queue dupcheck --stats [--json]
@@ -22,15 +23,16 @@ export async function cmdQueueDupcheck(args: string[]): Promise<number> {
   const json = args.includes('--json'), gate = args.includes('--gate'), stats = args.includes('--stats');
   const rest = args.filter(a => a !== '--json' && a !== '--gate' && a !== '--stats');
   const flags = args.length - rest.length;
-  const fail = (message: string): number => { if (json) console.log(JSON.stringify({ error: message })); else console.error(message); return 1; };
+  const fail = (message: string): number => queueFail(json, { command: 'dupcheck', code: 'error', message });
+  const usage = (): number => queueFail(json, { command: 'dupcheck', code: 'usage', message: help });
   if (stats) {
-    if (rest.length || gate || flags !== 1 + (json ? 1 : 0)) { console.error(help); return 2; }
+    if (rest.length || gate || flags !== 1 + (json ? 1 : 0)) return usage();
     const s = await readDupcheckStats(defaultRunsDir());
     if (!s) return fail('The dupcheck record (metrics/dupcheck.jsonl) could not be read, so the counts are unknown.');
     console.log(json ? JSON.stringify(s) : dupcheckStatsLines(s).join('\n'));
     return 0;
   }
-  if (rest.length !== 1 || rest[0]!.startsWith('-') || flags !== (json ? 1 : 0) + (gate ? 1 : 0)) { console.error(help); return 2; }
+  if (rest.length !== 1 || rest[0]!.startsWith('-') || flags !== (json ? 1 : 0) + (gate ? 1 : 0)) return usage();
   try {
     const report = await dupcheckJob(rest[0]!);
     if (gate) {
