@@ -56,6 +56,7 @@ export const DEFER_RATE_SHADOW_POLICY = 'defer-rate' as const;
 export const PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY = 'preferred-lane-keep-rate' as const;
 export const USAGE_COVERAGE_SHADOW_POLICY = 'usage-coverage' as const;
 export const ALREADY_DONE_RATE_SHADOW_POLICY = 'already-done-rate' as const;
+export const REPEAT_TASK_RATE_SHADOW_POLICY = 'repeat-task-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -87,7 +88,7 @@ export const SHADOW_POLICY_NAMES = [
   MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
   SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
   PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY,
-  ALREADY_DONE_RATE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1549,6 +1550,35 @@ export interface ShadowLaneStats {
    * Absent on records written before the field existed.
    */
   already_done_rate?: number | null;
+  /**
+   * repeat-task-rate's evidence count: cohort outcomes attributed to
+   * this lane whose retained row carries a recorded task_hash attempt
+   * identity. The identity join is cohort-wide — members on any lane
+   * (or none) count toward whether the hash was multiply run — but the
+   * per-lane tally only ever credits outcomes the lane itself
+   * executed, so a lane is never blamed for another lane's repeat.
+   * Null-free counter; 0 when no identified outcome reached the lane.
+   * Absent on records written before the field existed.
+   */
+  repeat_known?: number;
+  /**
+   * Share of this lane's task-identified cohort outcomes that sat
+   * inside a multiply-run task identity where at least one member held
+   * a merge, excluding members that themselves held the merge — the
+   * redundant run is the non-delivering member of an identity whose
+   * work another attempt already delivered, and a held merge can
+   * never be called waste without ordering evidence for which attempt
+   * was the duplicate. A failed or still-in-flight member counts: it
+   * burned a run on work already delivered. An identity carried by a
+   * single outcome, or one whose every member failed or stayed
+   * unresolved, is a retry chain the machinery worked — evidence,
+   * never a hit. The rate is correlational cohort evidence, never a
+   * causal claim — it reflects per-lane task mix (which cohorts draw
+   * repeated or recut work) as much as lane choice. Null when
+   * repeat_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  repeat_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1744,7 +1774,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2551,6 +2581,44 @@ export function evaluateShadowPolicy(
     if (o.market_lane === o.market_preferred) t.kept += 1;
     preferredTallies.set(o.market_preferred, t);
   }
+  // The repeat-task evidence reads the attempt identity the outcome
+  // fold already records: task_hash joins a job to the normalized
+  // task text launch_precheck hashed at claim time, so two outcomes
+  // carrying the same hash are the same task run twice — a recut,
+  // re-route, retry or racing duplicate the merge verdict alone
+  // cannot see (a re-run that also failed reads as ordinary
+  // failure; one still in flight reads as pending). The identity
+  // tally is cohort-wide — members on any lane, or none, count
+  // toward whether the hash was multiply run — because a repeat is
+  // a property of the task in this cohort, not of the lane that
+  // happened to execute one member. Of a multiply-run identity, the
+  // numerator credits only members that did not themselves hold a
+  // merge when at least one sibling did: the redundant run is the
+  // non-delivering member of work another attempt already
+  // delivered, and a held merge can never be called waste without
+  // ordering evidence for which attempt was the duplicate. An
+  // identity whose every member failed or stayed unresolved is a
+  // retry chain the machinery worked — evidence, never a hit. A
+  // member outcome whose retained row carries no task_hash
+  // contributes nothing: unknown identity is never scored. The
+  // per-lane credit still requires the lane to have executed the
+  // outcome — a lane is never blamed for another lane's repeat.
+  const taskIdentities = new Map<string, { members: number; hasGood: boolean }>();
+  for (const o of outcomes) {
+    if (o.repo !== request.repo || o.work_class !== workClass || o.task_hash === null) continue;
+    const t = taskIdentities.get(o.task_hash) ?? { members: 0, hasGood: false };
+    t.members += 1;
+    if (classifyOutcome(o).outcome === 'good') t.hasGood = true;
+    taskIdentities.set(o.task_hash, t);
+  }
+  for (const o of outcomes) {
+    if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null || o.task_hash === null) continue;
+    const cell = counts.get(o.lane);
+    if (!cell) continue;
+    cell.repeatKnown += 1;
+    const t = taskIdentities.get(o.task_hash);
+    if (t !== undefined && t.members >= 2 && t.hasGood && classifyOutcome(o).outcome !== 'good') cell.repeatDelivered += 1;
+  }
   const laneStats: ShadowLaneStats[] = eligibleLanes.map(lane => {
     const c = counts.get(lane)!;
     const pt = preferredTallies.get(lane);
@@ -2601,6 +2669,7 @@ export function evaluateShadowPolicy(
       defer_known: c.deferKnown, defer_rate: c.deferKnown > 0 ? round4(c.deferHits / c.deferKnown) : null,
       usage_known: c.usageKnown, usage_coverage: c.usageKnown > 0 ? round4(c.usageCaptured / c.usageKnown) : null,
       dupcheck_known: c.dupcheckKnown, already_done_rate: c.dupcheckKnown > 0 ? round4(c.dupcheckAlreadyDone / c.dupcheckKnown) : null,
+      repeat_known: c.repeatKnown, repeat_rate: c.repeatKnown > 0 ? round4(c.repeatDelivered / c.repeatKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
     };
@@ -4914,6 +4983,62 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['already_done_preference', 'no_escalation']
         : winners.length > 1 ? ['top_already_done_tie'] : ['live_already_done_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === REPEAT_TASK_RATE_SHADOW_POLICY) {
+    // repeat-task-rate ranks the same eligible candidates by the
+    // recorded redundant-repeat share over each lane's
+    // task-identified cohort outcomes in this (repo, work_class): the
+    // share of outcomes carrying a task_hash attempt identity that
+    // sat inside an identity carried by two or more cohort outcomes
+    // where at least one member held a merge, excluding members that
+    // themselves held it. This is the per-lane duplicate-work surface
+    // every realized-outcome policy structurally cannot see: a job
+    // that re-ran or raced work another attempt already delivered
+    // reads the same clean merge, failure or pending tally as
+    // first-run work — the merge verdict records what this job
+    // produced, never that the same normalized task already ran —
+    // while the already-done tally only sees the runs the
+    // dupcheck gate caught and the queue-churn tallies only see the
+    // declines that never launched; a confirmed re-run that failed,
+    // stayed in flight, or slipped the check hides inside all of
+    // them. The identity join is cohort-wide so a repeat split
+    // across lanes still counts, but the per-lane credit only ever
+    // lands on the lane that executed the outcome — a lane is never
+    // blamed for another lane's repeat. The share is correlational
+    // cohort evidence, never a causal claim — it reflects per-lane
+    // task mix (which cohorts draw recut, retried or racing work) as
+    // much as lane choice, and a fleet-wide duplication episode hits
+    // every lane alike. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry a recorded task_hash;
+    // lanes below that bar stay unranked — unknown repeat behavior
+    // is never scored as clean or repeat. The lowest recorded share
+    // wins — a lane whose routed work keeps re-running delivered
+    // tasks starves more of its dispatch budget on duplicate spend
+    // than one whose identified outcomes stay first-run — live
+    // keeps ties, and a disagreement means an evidenced lane
+    // strictly undercut the live lane's recorded repeat share.
+    // 'supported' requires at least one eligible lane reaching the
+    // evidence bar — anything less is the same honest absence the
+    // sibling policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.repeat_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_task_identity_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.repeat_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['repeat_task_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_repeat_task_tie'] : ['live_repeat_task_best'],
       lane_stats: laneStats,
     };
   }

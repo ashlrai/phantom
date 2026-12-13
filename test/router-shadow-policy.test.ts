@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -57,7 +57,7 @@ const mkSources = (models: Record<string, string> = { alpha: 'gpt-6.1-sol', beta
 
 const mkOutcome = (job_id: string, lane: string, merged: boolean | null, over: Partial<RouterOutcome> = {}): RouterOutcome => ({
   job_id, lane, repo: 'phantom', work_class: 'standard', merged, reverted: false,
-  tokens_total: null,
+  tokens_total: null, task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
   ...over,
 } as RouterOutcome);
 
@@ -6655,6 +6655,146 @@ describe('evaluateShadowPolicy already-done-rate', () => {
       support_status: 'supported', reason_codes: ['already_done_preference', 'no_escalation'],
     });
     expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', dupcheck_known: 3, already_done_rate: 0 });
+  });
+});
+
+describe('evaluateShadowPolicy repeat-task-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the repeat-task-rate ranking over the same outcome fold.
+  // A task-identified outcome carries a recorded task_hash attempt
+  // identity; the identity join is cohort-wide (members on any lane, or
+  // none, count toward whether the hash was multiply run) but the
+  // per-lane credit only lands on the lane that executed the outcome.
+  // Of a multiply-run identity — two or more cohort outcomes sharing the
+  // hash — the numerator counts only members that did not themselves
+  // hold a merge when at least one sibling did: the redundant run is the
+  // non-delivering member of work another attempt already delivered,
+  // and a held merge is never the redundant run. An identity whose every
+  // member failed or stayed unresolved is a retry chain — evidence,
+  // never a hit. An outcome with no task_hash contributes nothing —
+  // unknown identity is never scored.
+  const POLICY = { policy: REPEAT_TASK_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose task-identified cohort recorded the lowest redundant-repeat share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three task-identified outcomes — a1 failed member
+      // of delivered identity h1 (b1 merged), a2 still in flight member
+      // of delivered identity h2 (x1 lane-null merged), a3 a clean
+      // first-run merge — repeat_known 3, repeat hits 2/3. a4 carries
+      // no task_hash and a5 is an identified retry-chain member whose
+      // identity never delivered — neither dilutes the denominator.
+      mkOutcome('a1', 'alpha', false, { task_hash: 'h1' }),
+      mkOutcome('a2', 'alpha', null, { task_hash: 'h2' }),
+      mkOutcome('a3', 'alpha', true, { task_hash: 'h3' }),
+      mkOutcome('a4', 'alpha', true),
+      mkOutcome('a5', 'alpha', false, { task_hash: 'h4' }),
+      mkOutcome('a6', 'alpha', false, { task_hash: 'h4' }),
+      // beta: four task-identified outcomes — b1 the held merge that
+      // makes h1 a delivered repeat (a good member counts the
+      // denominator but never the numerator), b2-b4 clean first-run
+      // merges — share 0, the strictly better duplicate-work record.
+      // b5 carries no task_hash and does not count.
+      mkOutcome('b1', 'beta', true, { task_hash: 'h1' }),
+      mkOutcome('b2', 'beta', true, { task_hash: 'h5' }),
+      mkOutcome('b3', 'beta', true, { task_hash: 'h6' }),
+      mkOutcome('b4', 'beta', false, { task_hash: 'h7' }),
+      mkOutcome('b5', 'beta', true),
+      // The h2 deliverer carried no lane — a lane-null cohort member
+      // still counts toward the identity's multiply-run/delivered
+      // verdict while earning no per-lane credit itself.
+      mkOutcome('x1', null as unknown as string, true, { task_hash: 'h2', lane: null }),
+      // Repeat identities in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort —
+      // beta's extra repeat hits would each visibly raise its rate if
+      // they did.
+      mkOutcome('r1', 'beta', false, { task_hash: 'r1', repo: 'other-repo' }),
+      mkOutcome('r2', 'beta', true, { task_hash: 'r1', repo: 'other-repo' }),
+      mkOutcome('r3', 'beta', false, { task_hash: 'r2', repo: 'other-repo' }),
+      mkOutcome('r4', 'beta', true, { task_hash: 'r2', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', false, { task_hash: 'j1', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { task_hash: 'j1', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', false, { task_hash: 'j2', work_class: 'judgment' }),
+      mkOutcome('j4', 'beta', true, { task_hash: 'j2', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'repeat-task-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['repeat_task_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', repeat_known: 5, repeat_rate: 0.4 }),
+      expect.objectContaining({ lane: 'beta', repeat_known: 4, repeat_rate: 0 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded repeat share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three identified first-run outcomes — share 0.
+      mkOutcome('a1', 'alpha', true, { task_hash: 'h1' }),
+      mkOutcome('a2', 'alpha', true, { task_hash: 'h2' }),
+      mkOutcome('a3', 'alpha', false, { task_hash: 'h3' }),
+      // beta: three identified outcomes — b1 a failed member of
+      // delivered identity h4 (b2 merged), b2 the held merge, b3 a
+      // clean first-run — share 1/3.
+      mkOutcome('b1', 'beta', false, { task_hash: 'h4' }),
+      mkOutcome('b2', 'beta', true, { task_hash: 'h4' }),
+      mkOutcome('b3', 'beta', true, { task_hash: 'h5' }),
+    ], POLICY);
+    // alpha 0/3 vs beta 1/3 — live keeps the strictly cleaner record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_repeat_task_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', false, { task_hash: 't1' }),
+      mkOutcome('a2', 'alpha', true, { task_hash: 't1' }),
+      mkOutcome('a3', 'alpha', true, { task_hash: 't2' }),
+      mkOutcome('b1', 'beta', false, { task_hash: 'u1' }),
+      mkOutcome('b2', 'beta', true, { task_hash: 'u1' }),
+      mkOutcome('b3', 'beta', true, { task_hash: 'u2' }),
+    ], POLICY);
+    // Both lanes post 1/3 — the failed non-delivering member of each
+    // delivered identity ties at the bottom and live keeps the pick.
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_repeat_task_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the task-identity bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none carry a task_hash — repeat behavior is
+    // unknown, never a guessed pick.
+    const noIdentity = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noIdentity).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_task_identity_evidence'],
+    });
+    expect(noIdentity.lane_stats[0]).toMatchObject({ repeat_known: 0, repeat_rate: null });
+    // Thin evidence stays unranked: beta's two task-identified outcomes
+    // are under the support bar even though one is a delivered repeat.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { task_hash: 'h1' }),
+      mkOutcome('a2', 'alpha', true, { task_hash: 'h2' }),
+      mkOutcome('a3', 'alpha', false, { task_hash: 'h3' }),
+      mkOutcome('b1', 'beta', false, { task_hash: 'h4' }),
+      mkOutcome('b2', 'beta', true, { task_hash: 'h4' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_repeat_task_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ repeat_known: 2, repeat_rate: 0.5 });
   });
 });
 
