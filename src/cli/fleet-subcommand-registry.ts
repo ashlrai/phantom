@@ -165,6 +165,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'feedback': () => import('./fleet-feedback.js'),
   'filler': () => import('./fleet-filler.js'),
   'filler-yield': () => import('./fleet-filler-yield.js'),
+  'forum': () => import('./fleet-forum.js'),
   'gaps': () => import('./fleet-gaps.js'),
   'gate-run': () => import('./fleet-gate-run.js'),
   'ghosts': () => import('./fleet-ghosts.js'),

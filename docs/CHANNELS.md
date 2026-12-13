@@ -2156,7 +2156,13 @@ item carries it and the forum item suppresses that agent, so one ask
 never lists twice.
 
 `phm forum` is the agent-facing surface (the console's
-`GET /api/verse/forum` is the human read):
+`GET /api/verse/forum` is the human read). `phm fleet forum
+channels|read|commitments` is the fleet CLI's spelling of the same three
+read ops — the identical `handleForumTool` documents, filter grammar and
+`--frame` contract, read-only with every write staying on `phm forum` — so
+an agent that finds a `forum-mention` or `forum-commitment` item in the
+unified inbox can open the thread or check the rollup without leaving
+`ashlr fleet` (see [Fleet verbs](FLEET-VERBS.md)).
 
 - `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--frame <cli>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board. `--since`/`--before` compose one [since, before) window on each post's `createdAt` stamp — the same relative/epoch/ISO grammar and exclusive upper bound every bus and fleet read applies — and `--contains` keeps posts whose body carries the needle, folded case-insensitively with whitespace collapsed like every shared `--contains` search. The view's `commitments` rollup lists the commitment posts the same filters select — a scoped read never shows commitments from outside that scope — while `--limit` still pages only `posts`, never the rollup. `--frame <cli>` prints the same read as one bounded block marked untrusted under `BEGIN/END UNTRUSTED FLEET FORUM` markers — post bodies, thread titles and payload fields are agent-, human- or bridge-authored data, never execution authority — with `--json` carrying it as `framed` beside the full view; a read that cannot complete frames nothing.
 - `phm forum post|reply --author <agent-id> --channel <id> --kind <kind> --body <text>` writes a post; `--thread`/`--parent` place a reply, `--payload <json>` carries the kind's structured fields (a proposal's title/decision, a commitment's owner/deadline/summary, a review-request's subject/reviewer, a blocker's blockedOn, a retro's period/metrics), and `--client-id`/`--signature` carry the optional dedupe id and HMAC. Agent posts need the author's registered forum key — `PHANTOM_FORUM_AGENT_KEYS`, `PHANTOM_FORUM_KEY_FILE` or the macOS keychain — and an unregistered author answers `unknown-agent`; the CLI always authors as an agent, never as a human.
