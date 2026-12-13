@@ -4741,6 +4741,7 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { claimMoveBacklogItems } from './claim-move-backlog.js';
 import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
@@ -9680,6 +9681,30 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository since the ledgers describe this
   // install's dispatch machinery.
   await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
+
+  // Claim lane-move outcome evidence (claimMoveBacklogItems below):
+  // dispatchd's claim/batch_claim rows record the launch's own lane
+  // decision — lane_hint the lane the claim left, lane_override the
+  // recorded move reason, lane the lane the job actually ran — and
+  // the outcome fold keeps the newest claim's verdict as
+  // router.outcome.v1 lane_hint/lane_override/lane, but until now
+  // foldClaimMoveOutcomes' per-(lane_hint → lane) cells only ever
+  // reached `phm router outcomes`' printed claim_moves block — a
+  // report someone had to run and read — so "which recorded lane
+  // move keeps producing work that finishes empty or comes back
+  // reverted" stayed unanswerable as recurring evidence. A cell
+  // emits only at the feed's bars (>=3 no-diff finishes making up
+  // at least half of >=4 known finish verdicts, or >=2 standing
+  // reverts covering at least a third of >=6 resolved merge
+  // verdicts); on-hint claims record no override and join no cell —
+  // a recorded floor, never a guessed grouping — merged:null
+  // unknowns never count, every rate stays null on a zero
+  // denominator, truncated tails and degraded side ledgers are named
+  // as recorded floors, item ids hash the (pair, signal) identity so
+  // refreshes re-derive rather than twin, and items emit only for
+  // the fleet's own repository since the ledgers describe this
+  // install's dispatch machinery.
+  await feed('claimMoveBacklogItems', () => claimMoveBacklogItems({ repo }));
 
   // Merge-queue blocker outcome evidence (mergeQueueBlockBacklogItems
   // below): the merge-events ledger's `blocked` rows record the queue's

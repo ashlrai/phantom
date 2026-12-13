@@ -2481,7 +2481,13 @@ pair with null halves first and cap at
 whole retained window, not just the `--limit` page, renders
 one `lane_hint=` text line per cell before the outcome rows,
 and stays empty when no retained outcome's newest claim
-recorded a lane override.
+recorded a lane override. The same fold feeds the claim-move
+improvement backlog's adverse-signal items — recurring
+no-diff finishes and recurring reverted merges per recorded
+(`lane_hint` → `lane`) pair — so a move cohort that keeps
+yielding nothing or keeps landing work that does not hold
+queues a session instead of waiting for someone to run the
+report.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every
