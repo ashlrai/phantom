@@ -6773,3 +6773,96 @@ every policy, so the per-lane
 usage-capture evidence rides the
 journal whatever pick the record
 names.
+
+A forty-fifth registered policy,
+`already-done-rate`, ranks the same
+eligible candidates by the recorded
+already-on-master share over each
+lane's dupcheck-evidenced cohort
+outcomes in this (repo, work_class)
+— a standing `skip` gate decision or
+a recorded `already_done` outcome
+tag over the outcomes whose retained
+window carries any dupcheck-gate
+decision or post-hoc tag
+(`dupcheck_action`/`dupcheck_tag`).
+This is the per-lane redundant-work
+surface every realized-outcome
+policy structurally cannot see: a
+job the fleet's own
+already-on-master check proved or
+confirmed redundant resolves no
+merge verdict, no finish row and no
+exit status, so every
+delivery- and run-conditioned tally
+reads it as absence rather than
+waste, while the queue-churn
+tallies (skip-decline-rate,
+defer-rate) only see the declines
+that never launched and cannot
+distinguish a declined already-done
+job from any other empty-gate
+decline. dupcheck-gate.ts writes
+the `queue.dupcheck-event.v1`
+decisions and `recordDupcheckOutcomes`
+appends the `already_done` outcome
+tags to `metrics/dupcheck.jsonl`,
+and the outcome fold joins them
+onto each outcome as
+`dupcheck_action`/`dupcheck_confidence`/
+`dupcheck_tag`; nothing ranks lanes
+on them. An outcome whose retained
+window recorded no dupcheck
+decision or tag — the gate never
+ran on the job, only rows that aged
+out of the retained dupcheck tail,
+or a malformed receipt —
+contributes nothing: unknown stays
+unknown, never a guessed redundant
+or clean launch. A `warn` or
+`launch` decision with no
+`already_done` tag is
+suspected-or-clean work that
+produced a real outcome — evidence,
+never a hit. The share is
+correlational cohort evidence,
+never a causal claim — it reflects
+per-lane task mix (which cohorts
+draw already-on-master or repeat
+work the check catches) as much as
+lane choice, and a fleet-wide
+stale-queue or dedupe episode hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded dupcheck
+evidence; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_dupcheck_evidence`) when no
+eligible lane reaches the bar,
+never a guessed pick. The lowest
+recorded share wins — a lane whose
+routed work keeps proving
+already-on-master starves more of
+its dispatch budget on redundant
+changes than one whose check
+evidence stays clean — live keeps
+ties, and a disagreement means an
+evidenced lane strictly undercut
+the live lane's recorded
+already-done share. Its evidence is
+the outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`class-failure-avoidance` on every
+request — no separate journal — and
+`phm route shadow eval --policy
+already-done-rate` runs the same
+comparison by hand. Each record's
+`lane_stats` entries also carry
+`dupcheck_known`/`already_done_rate`
+for every policy, so the per-lane
+redundant-work evidence rides the
+journal whatever pick the record
+names.
