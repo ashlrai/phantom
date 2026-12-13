@@ -54,7 +54,7 @@ export const BACKPRESSURE_LIMITS = Object.freeze({
 });
 
 /** Gates whose refusal says the WORK was bad (see the header). */
-export const WORK_JUDGING_GATES: ReadonlySet<GateId> = new Set<GateId>(['G1b', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7']);
+const WORK_JUDGING_GATES: ReadonlySet<GateId> = new Set<GateId>(['G1b', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7']);
 
 export type OutcomeKind = 'success' | 'reject' | 'revert';
 
