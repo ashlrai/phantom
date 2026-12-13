@@ -609,3 +609,43 @@ export async function addChannel(kind: InboundChannel, input: ChannelAddInput = 
       : `no setup — the ${kind} channel is built in`,
   };
 }
+
+/** One status-table cell: null reads '-', booleans read yes/no, everything else verbatim. */
+function channelsStatusCell(value: string | number | boolean | null | 'unknown'): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
+}
+
+/**
+ * The human `phm channels status` rendering as lines — the inbox-health
+ * header, the per-channel rollup table and each row's next step, shared
+ * with `phm fleet channels status` so the two spellings can never
+ * disagree. A floor `received` count reads "≥n" exactly like the JSON
+ * row's `inboxTailTruncated` qualifier promises; `unknown` stays the
+ * literal word, never a guessed number.
+ */
+export function channelsStatusLines(status: ChannelsStatus): string[] {
+  const lines: string[] = [
+    `inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`,
+  ];
+  const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
+  const body = status.channels.map((row) => [
+    row.kind,
+    channelsStatusCell(row.ready),
+    row.credential,
+    channelsStatusCell(row.paired),
+    row.received !== 'unknown' && status.inboxTailTruncated === true ? `≥${row.received}` : channelsStatusCell(row.received),
+    channelsStatusCell(row.pendingOutbound),
+    channelsStatusCell(row.lastSeenAt),
+  ]);
+  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
+  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join(' ').trimEnd();
+  lines.push(line(head));
+  for (const cols of body) lines.push(line(cols));
+  for (const row of status.channels) {
+    if (row.next) lines.push(`  ${row.kind}: ${row.next}`);
+  }
+  return lines;
+}

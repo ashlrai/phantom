@@ -31,11 +31,11 @@
 import {
   addChannel,
   buildChannelsStatus,
+  channelsStatusLines,
   type ChannelAddInput,
   type ChannelAddResult,
-  type ChannelStatusRow,
 } from '../core/fleet/channels.js';
-import { readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
+import { readChannelsOverview, channelsOverviewLines, CHANNELS_OVERVIEW_SCHEMA, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
 
@@ -67,50 +67,6 @@ function refuseRead(args: string[], envelope: Record<string, unknown>, message: 
   return badUsage(message);
 }
 
-function cell(value: string | number | boolean | null | 'unknown'): string {
-  if (value === null) return '-';
-  if (value === true) return 'yes';
-  if (value === false) return 'no';
-  return String(value);
-}
-
-function printStatusTable(rows: ChannelStatusRow[], inboxTailTruncated = false): void {
-  const head = ['channel', 'ready', 'credential', 'paired', 'received', 'pending', 'last seen'];
-  const body = rows.map((row) => [
-    row.kind,
-    cell(row.ready),
-    row.credential,
-    cell(row.paired),
-    // A floor count reads "≥n" — never a complete total passed off as fact.
-    row.received !== 'unknown' && inboxTailTruncated ? `≥${row.received}` : cell(row.received),
-    cell(row.pendingOutbound),
-    cell(row.lastSeenAt),
-  ]);
-  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
-  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join(' ').trimEnd();
-  console.log(line(head));
-  for (const cols of body) console.log(line(cols));
-  for (const row of rows) {
-    if (row.next) console.log(`  ${row.kind}: ${row.next}`);
-  }
-}
-
-function when(value: string | null | 'unknown', now: number): string {
-  if (value === null) return 'never';
-  if (value === 'unknown') return 'unknown';
-  const ms = Date.parse(value);
-  if (!Number.isFinite(ms)) return 'unknown';
-  const mins = Math.max(0, Math.round((now - ms) / 60_000));
-  if (mins < 1) return 'just now';
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.round(mins / 60);
-  return hours < 48 ? `${hours}h ago` : `${Math.round(hours / 24)}d ago`;
-}
-
-const STATE_WORDS: Record<ChannelOverviewState, string> = {
-  connected: 'connected', 'not-set-up': 'not set up', failing: 'failing', unknown: 'unknown',
-};
-
 /** `phm channels [--json]` — the overview; reader injectable for tests. */
 export async function cmdChannelsOverview(args: string[], reader?: ChannelsReader): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
@@ -120,30 +76,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     console.log(JSON.stringify(overview, null, 2));
     return 0;
   }
-  const now = Date.parse(overview.at);
-  const head = ['channel', 'state', 'last in', 'last out', '24h', 'pending', 'verified', 'address'];
-  const body = overview.channels.map((row) => [
-    row.label,
-    row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : STATE_WORDS[row.state],
-    when(row.lastInboundAt, now),
-    when(row.lastOutboundAt, now),
-    // A floor count reads "≥n" — never a complete total passed off as fact.
-    row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
-    cell(row.pendingOutbound),
-    row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),
-    row.address ?? '-',
-  ]);
-  const widths = head.map((h, i) => Math.max(h.length, ...body.map((r) => r[i]!.length)));
-  const line = (cols: string[]): string => cols.map((c, i) => c.padEnd(widths[i]!)).join('  ').trimEnd();
-  console.log(line(head));
-  for (const cols of body) console.log(line(cols));
-  for (const row of overview.channels) {
-    if (row.state === 'failing' && row.reason) console.log(`  ${row.label}: ${row.reason}`);
-    if (row.next) console.log(`  ${row.label} next: ${row.next}`);
-  }
-  if (overview.channels.some((row) => row.lastOutboundReceiptsPartial === true)) {
-    console.log('  note: delivery-receipts tail partial — last-out may understate the newest proven send');
-  }
+  for (const line of channelsOverviewLines(overview)) console.log(line);
   return 0;
 }
 
@@ -155,8 +88,7 @@ async function cmdStatus(args: string[]): Promise<number> {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
-  console.log(`inbox: ${status.inbox}  (${status.inboxTailTruncated === true ? 'bounded tail truncated — received counts are floors' : 'counts from the bounded inbox tail'})`);
-  printStatusTable(status.channels, status.inboxTailTruncated === true);
+  for (const line of channelsStatusLines(status)) console.log(line);
   return 0;
 }
 

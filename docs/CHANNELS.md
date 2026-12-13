@@ -126,8 +126,10 @@ phm channels --json   # schema phantom.channels.v1, same as GET /api/channels
 
 The same `phantom.channels.v1` matrix is served to MCP-connected agents as
 `ashlr_comms_channels` on the native `phm mcp` gateway and as
-`fleet_channels_overview` on the isolated fleet server — one shared
-`readChannelsOverview` read, no arguments, masked addresses and
+`fleet_channels_overview` on the isolated fleet server, and as
+`phm fleet channels` (or `phm fleet channels overview`) on the fleet CLI —
+one shared `readChannelsOverview` read rendered through the same
+`channelsOverviewLines` formatter, no arguments, masked addresses and
 unknown-stays-unknown honesty intact.
 
 The deeper per-bridge proof behind `phm fleet channel-health` — the
@@ -233,7 +235,8 @@ Disk Access and handle detection a config write cannot grant.
 
 The same `ChannelsStatus` rollup is served to MCP-connected agents as
 `ashlr_comms_channels_status` on the native `phm mcp` gateway and as
-`fleet_channels_status` on the isolated fleet server — one shared
+`fleet_channels_status` on the isolated fleet server, and as
+`phm fleet channels status` on the fleet CLI — one shared
 `buildChannelsStatus` read through `src/core/comms/channels-status-mcp.ts`,
 no arguments, `unknown` stays `unknown`. Each row's `credential` enum
 serves as `credentialLocation` — the only key form both surfaces'
