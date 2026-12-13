@@ -141,7 +141,7 @@ async function readInboxTail(path: string): Promise<{ state: 'healthy' | 'missin
 }
 
 /** Whole entries (heading line plus body), oldest first, split like planner-brief.ts. */
-export function splitInboxAckEntries(text: string): string[] {
+function splitInboxAckEntries(text: string): string[] {
   const entries: Array<{ heading: string; body: string[] }> = [];
   const lines = text === '' ? [] : text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
   for (const line of lines) {
@@ -177,7 +177,7 @@ function readInboxAckLedger(runsDir: string): { state: 'healthy' | 'missing' | '
 /** The per-entry state fold `report` applies — ledger row first, then the
  * channel route, then the answering-reply check; reply instants are resolved
  * once for the whole window. */
-export function reportInboxAckRows(raws: readonly string[], done: ReadonlyMap<string, { status: string; reason?: string }>,
+function reportInboxAckRows(raws: readonly string[], done: ReadonlyMap<string, { status: string; reason?: string }>,
   replies: readonly AckReplyTimed[]): InboxAckReportRow[] {
   return raws.map((raw): InboxAckReportRow => {
     const entry = inboxAckEntry(raw, '');
