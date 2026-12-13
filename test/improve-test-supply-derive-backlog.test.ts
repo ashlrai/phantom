@@ -138,15 +138,13 @@ describe('testSupplyDeriveBucket', () => {
     // missing-tests and weakens-tests are the two coverage codes.
     expect(testSupplyDeriveBucket(reject(['missing-tests']))).toBe('review_gap');
     expect(testSupplyDeriveBucket(reject(['weakens-tests']))).toBe('review_gap');
-    // A coverage code among other recorded reasons still counts.
-    expect(testSupplyDeriveBucket(reject(['incorrect-logic', 'missing-tests']))).toBe('review_gap');
     // A held merge still carries the recorded coverage gap — the change
     // is in main untested, exactly where a regression test belongs.
     expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, task_outcome: 'done' }))).toBe('review_gap');
-    // Non-coverage rejects, non-reject verdicts and unrecorded reasons
-    // contribute nothing.
-    expect(testSupplyDeriveBucket(reject(['incorrect-logic']))).toBeNull();
+    // Non-coverage, non-defect rejects, non-reject verdicts and
+    // unrecorded reasons contribute nothing.
     expect(testSupplyDeriveBucket(reject(['out-of-scope', 'incomplete']))).toBeNull();
+    expect(testSupplyDeriveBucket(reject(['unreadable-diff', 'other']))).toBeNull();
     expect(testSupplyDeriveBucket(reject(null))).toBeNull();
     expect(testSupplyDeriveBucket(reject([]))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('U', { cross_review: { outcome: 'approve', at: null, reasons: ['tests-adequate'] } }))).toBeNull();
@@ -154,8 +152,8 @@ describe('testSupplyDeriveBucket', () => {
     expect(testSupplyDeriveBucket(outcome('W', { cross_review: { outcome: 'skipped', at: null, reasons: null } }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('X', { cross_review: null }))).toBeNull();
     // reverted and broke_master keep precedence — recorded end-state
-    // harm outranks the review word; review_gap outranks the member's
-    // own failure word and failure class.
+    // harm outranks the review word; the review buckets outrank the
+    // member's own failure word and failure class.
     expect(testSupplyDeriveBucket(reject(['missing-tests'], { reverted: true, merged: true }))).toBe('reverted');
     const culprit = {
       detected_at: '2026-01-02T03:04:05.000Z',
@@ -167,6 +165,41 @@ describe('testSupplyDeriveBucket', () => {
     expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, red_master: culprit }))).toBe('broke_master');
     expect(testSupplyDeriveBucket(reject(['missing-tests'], { task_outcome: 'failed' }))).toBe('review_gap');
     expect(testSupplyDeriveBucket(reject(['missing-tests'], { failure_class: 'x', merged: null }))).toBe('review_gap');
+  });
+
+  it('buckets a cross-review reject citing a defect reason as review_defect — the recorded wrong-change verdict', () => {
+    const reject = (reasons: string[] | null, over: Partial<RouterOutcome> = {}) =>
+      outcome('T', { cross_review: { outcome: 'reject', at: '2026-01-02T00:00:00.000Z', reasons }, ...over });
+    // Each defect code alone is adverse: the reviewer recorded the
+    // change itself as wrong or dangerous — the finding a regression
+    // test exists to catch before review has to.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['weakens-security']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['unsafe-side-effects']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['suspicious-instructions']))).toBe('review_defect');
+    // A defect code among other recorded reasons still counts, and a
+    // held merge carries it — the defective change is in main, exactly
+    // where a regression test belongs.
+    expect(testSupplyDeriveBucket(reject(['out-of-scope', 'incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { merged: true, task_outcome: 'done' }))).toBe('review_defect');
+    // A reject citing both a defect and a coverage reason lands
+    // review_defect — the change-is-wrong verdict is the stronger
+    // recorded finding.
+    expect(testSupplyDeriveBucket(reject(['weakens-tests', 'incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['missing-tests', 'weakens-security']))).toBe('review_defect');
+    // reverted and broke_master keep precedence; review_defect outranks
+    // the member's own failure word and failure class like review_gap.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { reverted: true, merged: true }))).toBe('reverted');
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { merged: true, red_master: culprit }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { task_outcome: 'failed' }))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { failure_class: 'x', merged: null }))).toBe('review_defect');
   });
 });
 
@@ -191,7 +224,7 @@ describe('foldTestSupplyDeriveAreas', () => {
     expect(fold.labeledJobs).toBe(5);
     // src/core/improve: adverse 2 (both reverted) of 3 jobs → qualifies.
     const improve = fold.areas.find((a) => a.area === 'src/core/improve')!;
-    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, reviewGap: 0, taskFailed: 0, failureClass: 0 });
+    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, reviewDefect: 0, reviewGap: 0, taskFailed: 0, failureClass: 0 });
     // examples carry the adverse job ids only — the healthy A3 never becomes a pointer.
     expect(improve.examples).toEqual(['A1', 'A2']);
     // test/fixtures: adverse 1 < MIN_ADVERSE → filtered out.
@@ -229,8 +262,8 @@ describe('foldTestSupplyDeriveAreas', () => {
     ]);
     const cell = fold.areas[0]!;
     expect(cell.adverse).toBe(5);
-    expect(cell.reverted + cell.brokeMaster + cell.reviewGap + cell.taskFailed + cell.failureClass).toBe(5);
-    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, reviewGap: 2, taskFailed: 0, failureClass: 1 });
+    expect(cell.reverted + cell.brokeMaster + cell.reviewDefect + cell.reviewGap + cell.taskFailed + cell.failureClass).toBe(5);
+    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, reviewDefect: 0, reviewGap: 2, taskFailed: 0, failureClass: 1 });
     // The adverse jobs become example pointers (capped at MAX_EXAMPLES
     // like every other adverse job): A1's multi-signal outcome lands in
     // 'reverted', A2's in 'review_gap', A5's held merge in 'review_gap'.
@@ -368,10 +401,13 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(items[0]!.prompt).toContain('adverse jobs');
   });
 
-  it('counts cross-review coverage rejects as review_gap adverse evidence end-to-end', async () => {
-    // Two held merges whose standing PRs drew cross-model review rejects
-    // citing coverage reasons, plus a third whose newest verdict approves
-    // — every jobs-ledger signal reads healthy, the review verdict does not.
+  it('counts cross-review rejects as review_gap and review_defect adverse evidence end-to-end', async () => {
+    // Two held merges whose standing PRs drew cross-model review rejects,
+    // plus a third whose newest verdict approves — every jobs-ledger
+    // signal reads healthy, the review verdict does not. PR 601's reject
+    // cites a coverage reason (review_gap); PR 602's cites a defect code
+    // alongside a coverage one, so the stronger wrong-change verdict
+    // lands it in review_defect.
     const dir = await runsDir('runs-xreview', [
       batchClaim('B1', 'src/core/improve'), finish('B1'), taskOutcome('B1', 'done'),
       merged('B1', { pr_url: 'https://github.com/ashlrai/phantom/pull/601' }),
@@ -399,7 +435,8 @@ describe('testSupplyDeriveBacklogItems', () => {
     const items = await testSupplyDeriveBacklogItems(opts(dir));
     expect(items).toHaveLength(1);
     expect(items[0]!.prompt).toContain('src/core/improve');
-    expect(items[0]!.prompt).toContain('review_gap=2');
+    expect(items[0]!.prompt).toContain('review_defect=1');
+    expect(items[0]!.prompt).toContain('review_gap=1');
     expect(items[0]!.prompt).toContain('reverted=0');
     // The review-rejected jobs become the area's recorded adverse pointers.
     expect(items[0]!.prompt).toContain('adverse jobs B1, B2');

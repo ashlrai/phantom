@@ -281,14 +281,16 @@ that derivation at the fleet's own evidence, `testSupplyDeriveBacklogItems`
 (`src/core/improve/test-supply-derive-backlog.ts`) folds the jobs ledger's
 per-area adverse outcomes — merged-then-reverted, recorded
 red-default-branch culprits (`red_master`), cross-model review `reject`
-verdicts citing `missing-tests`/`weakens-tests` (`cross_review`, the
-reviewer's own recorded coverage finding joined through the standing PR
-claim), `task_outcome=failed`,
+verdicts citing a defect reason (`incorrect-logic`, `weakens-security`,
+`unsafe-side-effects`, `suspicious-instructions` — counted as
+`review_defect`) or a coverage reason (`missing-tests`/`weakens-tests` —
+counted as `review_gap`; both join through the standing PR
+claim as the reviewer's own recorded finding), `task_outcome=failed`,
 and `failure_class` on unmerged jobs — and emits a `phm improve discover`
 backlog item naming the recurring areas while the candidates journal
 holds zero valid agent-derived rows; the feed retires on the first
 appended row. When the cross-review ledger never joined the outcome
-fold, the item's prompt says `review_gap` evidence is absent coverage,
+fold, the item's prompt says the review evidence is absent coverage,
 never a recorded zero. The
 apply-time consumer now exists but is opt-in: the same scheduled probe
 persists the minted lines only while `foundry.testSupplyApply` is

@@ -30,10 +30,15 @@
  * request's newest recorded cross-model review verdict — a `reject`
  * whose reasons cite `missing-tests` or `weakens-tests` is the
  * reviewer's own recorded verdict that the change's test coverage was
- * inadequate, the most direct coverage-gap evidence the fleet keeps).
+ * inadequate, the most direct coverage-gap evidence the fleet keeps;
+ * a `reject` citing `incorrect-logic`, `weakens-security`,
+ * `unsafe-side-effects` or `suspicious-instructions` is the same
+ * join's recorded verdict that the change itself is wrong or
+ * dangerous — the defect finding a regression test exists to catch
+ * before review has to).
  * An area whose outcomes keep landing
- * reverted, master-breaking, review-rejected for missing tests,
- * task-failed or failure-classed is where a
+ * reverted, master-breaking, review-rejected as defective or
+ * under-tested, task-failed or failure-classed is where a
  * missing regression test lets bad work hold — the highest-value
  * place to derive candidates. testSupplyDeriveBacklogItems folds
  * that evidence into discoverBacklog, so `phm improve discover` and the
@@ -78,12 +83,15 @@
  *    undone), `red_master` non-null (the merge pipeline recorded the
  *    job's standing PR as a red-default-branch culprit — the merge
  *    observably broke main, fixed forward or not), a `cross_review`
- *    `reject` verdict whose recorded reasons cite `missing-tests` or
- *    `weakens-tests` (the independent reviewer's own recorded verdict
- *    that the change's coverage was inadequate — joined evidence only:
- *    a null cross_review, a non-reject verdict, a reject citing other
- *    reason codes, or an unrecorded reason list all contribute
- *    nothing), `task_outcome ===
+ *    `reject` verdict whose recorded reasons cite a defect code
+ *    (`incorrect-logic`, `weakens-security`, `unsafe-side-effects`,
+ *    `suspicious-instructions` — the independent reviewer's own
+ *    recorded verdict that the change itself is wrong or dangerous)
+ *    or a coverage code (`missing-tests`, `weakens-tests` — the same
+ *    verdict that the change's coverage was inadequate; joined
+ *    evidence only — a null cross_review, a non-reject verdict, a
+ *    reject citing other reason codes, or an unrecorded reason list
+ *    all contribute nothing), `task_outcome ===
  *    'failed'` (the member's recorded final word), or a recorded
  *    `failure_class` on a job that did not merge (a failed-then-
  *    recovered job is not adverse). `empty`, `merged: false` and
@@ -195,26 +203,48 @@ function fleetRepoName(repo: string): string {
 const REVIEW_GAP_REASONS: ReadonlySet<string> = new Set(['missing-tests', 'weakens-tests']);
 
 /**
+ * The cross-review reason codes that name a defect in the change
+ * itself — the four codes of the same closed REVIEW_REASON_CODES
+ * vocabulary that assert the change is wrong or dangerous as written:
+ * `incorrect-logic` a named correctness regression, `weakens-security`
+ * a loosened gate or check, `unsafe-side-effects` reach the change
+ * does not need, `suspicious-instructions` adversarial text inside
+ * the change. This is the defect half of the split the review-defect-
+ * rate shadow policy draws off the same vocabulary; the coverage half
+ * (`missing-tests`, `weakens-tests`) stays in REVIEW_GAP_REASONS
+ * because a coverage finding is this feed's namesake signal — a
+ * reject citing both lands 'review_defect', the stronger verdict.
+ * `out-of-scope`, `incomplete`, `unreadable-diff`, `other` and the
+ * approve codes name process asks or non-findings and never count.
+ */
+const REVIEW_DEFECT_REASONS: ReadonlySet<string> = new Set([
+  'incorrect-logic', 'weakens-security', 'unsafe-side-effects', 'suspicious-instructions',
+]);
+
+/**
  * The mutually-exclusive adverse bucket an outcome lands in, or null.
  * Priority order keeps the buckets non-overlapping so their sum equals
  * the area's adverse count exactly: a merged-then-reverted outcome is
  * 'reverted' even if it also recorded a failure word, broke master or
- * drew a coverage-flagging review — the undo is the recorded end state;
+ * drew a review reject — the undo is the recorded end state;
  * a recorded red-master culprit verdict is 'broke_master' — the merge
  * pipeline's own proof the landed change observably broke the default
  * branch, stronger repo-health evidence than any recorded word, so it
- * outranks 'review_gap', 'task_failed' and 'failure_class'; a
- * cross_review 'reject' citing a coverage reason is 'review_gap' — the
- * independent reviewer's recorded verdict that tests were missing or
- * weakened, the most direct coverage-gap evidence this feed exists to
- * consume, so it outranks the member's own failure word and failure
- * class; a task_outcome of 'failed' outranks a bare
+ * outranks every review and member bucket; a cross_review 'reject'
+ * citing a defect reason is 'review_defect' — the independent
+ * reviewer's recorded verdict that the change itself is wrong or
+ * dangerous, the strongest review evidence this feed consumes (a
+ * regression test is what catches that class of bug before review
+ * does), so it outranks 'review_gap', the same reject citing only
+ * coverage reasons — the reviewer's recorded verdict that tests were
+ * missing or weakened — and both outrank the member's own failure
+ * word and failure class; a task_outcome of 'failed' outranks a bare
  * failure_class; a failure_class counts only when the job did not
  * merge (a failed-then-recovered job is not adverse). `empty`,
  * `merged:false` and `ci_first_pass` never qualify — see the module
  * header for why each is excluded.
  */
-export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_gap' | 'task_failed' | 'failure_class';
+export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_defect' | 'review_gap' | 'task_failed' | 'failure_class';
 
 export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket | null {
   if (o.reverted === true) return 'reverted';
@@ -222,10 +252,9 @@ export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket
   // literal can carry: absent evidence is never a guessed breakage.
   if (o.red_master != null) return 'broke_master';
   const review = o.cross_review;
-  if (review != null && review.outcome === 'reject'
-      && Array.isArray(review.reasons)
-      && review.reasons.some((r) => REVIEW_GAP_REASONS.has(r))) {
-    return 'review_gap';
+  if (review != null && review.outcome === 'reject' && Array.isArray(review.reasons)) {
+    if (review.reasons.some((r) => REVIEW_DEFECT_REASONS.has(r))) return 'review_defect';
+    if (review.reasons.some((r) => REVIEW_GAP_REASONS.has(r))) return 'review_gap';
   }
   if (o.task_outcome === 'failed') return 'task_failed';
   if (o.failure_class !== null && o.merged !== true) return 'failure_class';
@@ -238,11 +267,13 @@ export interface TestSupplyDeriveArea {
   area: string;
   /** Outcomes carrying this area label — the denominator context. */
   jobs: number;
-  /** Outcomes landing an adverse bucket — reverted + broke_master + review_gap + task_failed + failure_class. */
+  /** Outcomes landing an adverse bucket — reverted + broke_master + review_defect + review_gap + task_failed + failure_class. */
   adverse: number;
   reverted: number;
   /** Outcomes whose standing PR the merge pipeline recorded as a red-default-branch culprit. */
   brokeMaster: number;
+  /** Outcomes whose standing PR's newest recorded cross-model review rejected it citing a defect reason (incorrect-logic, weakens-security, unsafe-side-effects, suspicious-instructions). */
+  reviewDefect: number;
   /** Outcomes whose standing PR's newest recorded cross-model review rejected it citing missing-tests or weakens-tests. */
   reviewGap: number;
   taskFailed: number;
@@ -300,12 +331,13 @@ export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): T
     labeledJobs += 1;
     let cell = cells.get(area);
     if (cell === undefined) {
-      cell = { area, jobs: 0, adverse: 0, reverted: 0, brokeMaster: 0, reviewGap: 0, taskFailed: 0, failureClass: 0, examples: [] };
+      cell = { area, jobs: 0, adverse: 0, reverted: 0, brokeMaster: 0, reviewDefect: 0, reviewGap: 0, taskFailed: 0, failureClass: 0, examples: [] };
       cells.set(area, cell);
     }
     cell.jobs += 1;
     if (bucket === 'reverted') { cell.adverse += 1; cell.reverted += 1; }
     else if (bucket === 'broke_master') { cell.adverse += 1; cell.brokeMaster += 1; }
+    else if (bucket === 'review_defect') { cell.adverse += 1; cell.reviewDefect += 1; }
     else if (bucket === 'review_gap') { cell.adverse += 1; cell.reviewGap += 1; }
     else if (bucket === 'task_failed') { cell.adverse += 1; cell.taskFailed += 1; }
     else if (bucket === 'failure_class') { cell.adverse += 1; cell.failureClass += 1; }
@@ -340,14 +372,14 @@ function deriveItemId(areas: readonly TestSupplyDeriveArea[], unlabeledQualifies
 
 function areaLine(cell: TestSupplyDeriveArea): string {
   const examples = cell.examples.length > 0 ? `; adverse jobs ${cell.examples.join(', ')}` : '';
-  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, broke_master=${cell.brokeMaster}, review_gap=${cell.reviewGap}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
+  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, broke_master=${cell.brokeMaster}, review_defect=${cell.reviewDefect}, review_gap=${cell.reviewGap}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
 }
 
 function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean, crossReviewState: string): string {
   const lines: string[] = [];
-  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through `phm fleet test-supply append <repo> <file> <title> [--source <label>] [--apply]` (appendTestSupplyCandidate, src/core/driver/test-supply-candidates.ts — preview is the default, --apply writes). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, pull requests independent cross-model review rejected for missing or weakened tests, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
+  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through `phm fleet test-supply append <repo> <file> <title> [--source <label>] [--apply]` (appendTestSupplyCandidate, src/core/driver/test-supply-candidates.ts — preview is the default, --apply writes). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, pull requests independent cross-model review rejected as defective or for missing or weakened tests, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
   lines.push('');
-  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). review_gap counts outcomes whose standing pull request\'s newest recorded cross-model review verdict is a reject citing missing-tests or weakens-tests — the reviewer\'s own recorded coverage finding, joined through the same PR claim and verdict-time cutoff the sibling evidence uses. Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows — and its cross-review.jsonl row under the Phantom state directory for the recorded verdict — then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
+  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). review_defect counts outcomes whose standing pull request\'s newest recorded cross-model review verdict is a reject citing a defect reason — incorrect-logic, weakens-security, unsafe-side-effects or suspicious-instructions, the reviewer\'s own recorded verdict that the change itself is wrong or dangerous; review_gap counts the same reject citing missing-tests or weakens-tests — the reviewer\'s recorded coverage finding. Both join through the same PR claim and verdict-time cutoff the sibling evidence uses. Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows — and its cross-review.jsonl row under the Phantom state directory for the recorded verdict — then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
   if (fold.areas.length > 0) {
     lines.push('');
     lines.push(`The qualifying areas (adverse >= ${TEST_SUPPLY_DERIVE_MIN_ADVERSE}):`);
@@ -373,7 +405,7 @@ function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, trunca
     : 'The jobs ledger read covered its full retained window.');
   if (crossReviewState !== 'read') {
     lines.push('');
-    lines.push(`The cross-review ledger state is '${crossReviewState}' — no review verdicts joined the outcome fold, so review_gap evidence is absent coverage here, never a recorded zero.`);
+    lines.push(`The cross-review ledger state is '${crossReviewState}' — no review verdicts joined the outcome fold, so review_defect and review_gap evidence is absent coverage here, never a recorded zero.`);
   }
   return lines.join('\n');
 }
