@@ -34,6 +34,7 @@ import { listDevinTasks } from '../devin/store.js';
 import { cloudBudgetView } from './budget.js';
 import { declaredMcpServers, ensureCloudCheckout, isSafeBranchName, KeyedMutex, type CloudCheckoutDeps } from './checkout.js';
 import { buildCloudPrompt, companionToolsBlock } from './delivery-contract.js';
+import { cloudSkillGuidanceBlock } from './skill-guidance.js';
 import { cloudBrainContext, emptyWikiSlice } from '../knowledge/wiki/brain-cloud.js';
 import { knowledgeBlockFor } from '../learn/retro/inject.js';
 import { recordKnowledgeHits } from '../learn/retro/store.js';
@@ -53,6 +54,13 @@ export interface CloudServiceDeps {
   doneCheck?: DoneChecker;
   /** Lessons-trial arm for a task id (default: improve/lesson-trial.ts lessonArm with the configured holdout). */
   lessonArm?: (taskId: string) => LessonArm;
+  /**
+   * Verified learned-skill guidance block appended to the task prompt
+   * (default: cloud/skill-guidance.ts cloudSkillGuidanceBlock — the same
+   * selectVerifiedSkills consumption the fleet dispatch path injects).
+   * Returns '' for no eligible selection; the prompt stays byte-identical.
+   */
+  skillGuidance?: (task: CloudTaskV1) => string;
 }
 
 /** Internal launches (Leader approvals, self-improvement) carry their origin + backlog item. */
@@ -214,7 +222,17 @@ async function launchWithGate(req: CloudLaunchRequest | CloudInternalLaunch, gat
       if (arm === 'served' && block.noteIds.length > 0) void recordKnowledgeHits(block.noteIds);
       const brain = await cloudBrainContext(task.repo, checkout.path, `${task.title}\n${task.prompt}`).catch(emptyWikiSlice);
       const lessons = [arm === 'served' ? block.text : '', brain.text].filter(Boolean).join('\n\n');
-      const launched = await launchCloudSession({ cwd: checkout.path, prompt: buildCloudPrompt(task, lessons, playbook.block, companionToolsBlock(declaredMcpServers(checkout.path))) }, deps.launcher);
+      // Verified learned skills ride every real cloud launch — operator,
+      // leader and self-improvement origins alike — the same consumption the
+      // fleet dispatch path injects; '' keeps the prompt byte-identical, and
+      // a guidance failure must never cost the launch.
+      let skills = '';
+      try {
+        skills = (deps.skillGuidance ?? ((t: CloudTaskV1) => cloudSkillGuidanceBlock(t)))(task);
+      } catch {
+        skills = '';
+      }
+      const launched = await launchCloudSession({ cwd: checkout.path, prompt: buildCloudPrompt(task, lessons, playbook.block, companionToolsBlock(declaredMcpServers(checkout.path)), skills) }, deps.launcher);
       if (!launched.ok) return fail(launched.failure, launched.message);
       Object.assign(task, {
         wikiSlice: { bytes: Buffer.byteLength(brain.text), nodeIds: brain.nodeIds, freshness: brain.freshness },
