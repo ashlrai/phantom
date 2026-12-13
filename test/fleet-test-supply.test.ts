@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { cmdFleetTestSupply } from '../src/cli/fleet-test-supply.js';
 import { defaultTestSupplyQueuePath } from '../src/core/driver/test-supply-run.js';
+import { readTestSupplyCandidatesFile } from '../src/core/driver/test-supply-candidates.js';
 import type { TestSupplyCase } from '../src/core/driver/test-supply.js';
 
 const cases = (count: number, file = 'test/example.test.ts', repo = 'phantom', prefix = 'Case'): TestSupplyCase[] =>
@@ -361,5 +362,113 @@ describe('phm fleet test-supply', () => {
     // Consume-side flags stay meaningless outside emit mode.
     expect((await run(['--candidates', candidatesPath, '--existing', existingPath, '--root', dir])).code).toBe(2);
     expect((await run(['--candidates', candidatesPath, '--existing', existingPath, '--repo', 'phantom'])).code).toBe(2);
+  });
+});
+
+describe('phm fleet test-supply append', () => {
+  it('prints append usage and exits 2 on bad shapes', async () => {
+    expect((await run(['append', '--help'])).code).toBe(0);
+    expect((await run(['append'])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts'])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts', 'title', 'extra'])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts', 'title', '--bogus'])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts', 'title', '--source'])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts', 'title', '--source', '  '])).code).toBe(2);
+    expect((await run(['append', 'phantom', 'test/x.test.ts', 'title', '--json', '--json'])).code).toBe(2);
+  });
+
+  it('previews rows without writing and --apply appends readable v:1 rows', async () => {
+    const { dir } = fixture();
+    const journal = join(dir, 'metrics', 'test-supply-candidates.jsonl');
+    const preview = await run(['append', 'phantom', 'test/x.test.ts', '  handles   y  ', '--journal', journal, '--json']);
+    expect(preview.code).toBe(0);
+    const receipt = JSON.parse(preview.out);
+    expect(receipt.schema).toBe('fleet.test-supply-append.v1');
+    expect(receipt.status).toBe('preview');
+    expect(receipt.rows).toBe(1);
+    expect(receipt.appended).toBe(0);
+    expect(readTestSupplyCandidatesFile(journal).state).toBe('absent');
+
+    const applied = await run([
+      'append', 'phantom', 'test/x.test.ts', 'handles y',
+      'phantom', 'test/x.test.ts', 'rejects z',
+      '--source', 'review-signals', '--journal', journal, '--apply', '--json',
+    ]);
+    expect(applied.code).toBe(0);
+    const done = JSON.parse(applied.out);
+    expect(done.status).toBe('applied');
+    expect(done.appended).toBe(2);
+    expect(done.source).toBe('review-signals');
+    const read = readTestSupplyCandidatesFile(journal);
+    expect(read.state).toBe('read');
+    expect(read.cases).toEqual([
+      { repo: 'phantom', file: 'test/x.test.ts', title: 'handles y' },
+      { repo: 'phantom', file: 'test/x.test.ts', title: 'rejects z' },
+    ]);
+    expect(read.rows).toBe(2);
+    const raw = readFileSync(journal, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(raw[0].v).toBe(1);
+    expect(raw[0].source).toBe('review-signals');
+    expect(typeof raw[0].at).toBe('string');
+  });
+
+  it('refuses any triple failing the planner contract and writes nothing', async () => {
+    const { dir } = fixture();
+    const journal = join(dir, 'j.jsonl');
+    const { code, err } = await run([
+      'append', 'Phantom', 'test/x.test.ts', 'good title',
+      'phantom', '../escape.test.ts', 'bad path',
+      'phantom', 'test/y.test.ts', 'has | pipe',
+      '--journal', journal,
+    ]);
+    expect(code).toBe(2);
+    expect(err).toContain('triple 1');
+    expect(err).toContain('triple 2');
+    expect(err).toContain('triple 3');
+    expect(readTestSupplyCandidatesFile(journal).state).toBe('absent');
+    const json = await run([
+      'append', 'phantom', 'test/x.test.ts', 'ok',
+      'phantom', 'src/not-a-test.ts', 'bad file',
+      '--journal', journal, '--json',
+    ]);
+    expect(json.code).toBe(2);
+    const receipt = JSON.parse(json.out);
+    expect(receipt.status).toBe('refused');
+    expect(receipt.errors).toEqual([{ triple: 2, field: 'file' }]);
+    expect(readTestSupplyCandidatesFile(journal).state).toBe('absent');
+  });
+
+  it('collapses duplicate triples inside one call and honors --', async () => {
+    const { dir } = fixture();
+    const journal = join(dir, 'j.jsonl');
+    const { code, out } = await run([
+      'append', '--journal', journal, '--apply', '--json',
+      'phantom', 'test/x.test.ts', 'Same Title',
+      'phantom', 'test/x.test.ts', '  same   title ',
+      '--', 'phantom', 'test/x.test.ts', '--dash-led title',
+    ]);
+    expect(code).toBe(0);
+    const receipt = JSON.parse(out);
+    expect(receipt.status).toBe('applied');
+    expect(receipt.candidates).toBe(3);
+    expect(receipt.rows).toBe(2);
+    expect(receipt.duplicates).toBe(1);
+    expect(receipt.appended).toBe(2);
+    const read = readTestSupplyCandidatesFile(journal);
+    expect(read.cases.map((c) => c.title)).toEqual(['Same Title', '--dash-led title']);
+  });
+
+  it('appends to the default journal under ASHLR_RUNS_DIR', async () => {
+    const { dir } = fixture();
+    const saved = process.env.ASHLR_RUNS_DIR;
+    process.env.ASHLR_RUNS_DIR = join(dir, 'runs');
+    try {
+      const { code } = await run(['append', 'phantom', 'test/x.test.ts', 'default path', '--apply', '--json']);
+      expect(code).toBe(0);
+      const read = readTestSupplyCandidatesFile(join(dir, 'runs', 'metrics', 'test-supply-candidates.jsonl'));
+      expect(read.cases).toEqual([{ repo: 'phantom', file: 'test/x.test.ts', title: 'default path' }]);
+    } finally {
+      if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
+    }
   });
 });
