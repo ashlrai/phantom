@@ -237,11 +237,13 @@ async function defaultReadReapLog(runsRoot: string): ReturnType<NonNullable<Work
     file = await open(join(runsRoot, 'queue', 'worktree-reap.jsonl'), constants.O_RDONLY | constants.O_NOFOLLOW);
     const info = await file.stat();
     if (!info.isFile()) return { state: 'unreadable', text: '' };
-    const length = Math.min(info.size, REAP_LOG_TAIL_BYTES);
-    const buffer = Buffer.alloc(length);
-    const { bytesRead } = await file.read(buffer, 0, length, info.size - length);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - REAP_LOG_TAIL_BYTES - 1);
+    const buffer = Buffer.alloc(info.size - start);
+    const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
     let text = buffer.subarray(0, bytesRead).toString('utf8');
-    if (info.size > length) text = text.slice(text.indexOf('\n') + 1);
+    if (start > 0) text = text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1);
     return { state: 'ok', text };
   } catch (error) {
     return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unreadable', text: '' };
