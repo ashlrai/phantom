@@ -550,6 +550,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'work-board': () => import('./fleet-work-board.js'),
   'work-claim': () => import('./fleet-work-claim.js'),
   'work-claim-next': () => import('./fleet-work-claim-next.js'),
+  'work-claims': () => import('./fleet-work-claims.js'),
   'work-feed': () => import('./fleet-work-feed.js'),
   'work-mine': () => import('./fleet-work-mine.js'),
   'work-result': () => import('./fleet-work-result.js'),

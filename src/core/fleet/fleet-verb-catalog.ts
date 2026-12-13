@@ -156,6 +156,11 @@ const READ_ONLY_HELPERS = new Set([
   // (bus-v2-schema, bus-work-feed-read) — they compute a verdict, never mutate.
   'parseClaimKey', 'claimKeysOverlap', 'busBodyClaimKeyMatch', 'claimKeyRepoMatch',
   'busBodyClaimKeys',
+  // The work-claim journal read and its renderers (bus-work-claims-list,
+  // bus-cli-adapters): listBusWorkClaims only scans the claims table and its
+  // live-envelope join, formatBusWorkClaims/frameBusWorkClaims only project —
+  // the 'Claim' inner word is the journal's name, never a mutation.
+  'cmdFleetWorkClaims', 'listBusWorkClaims', 'formatBusWorkClaims', 'frameBusWorkClaims',
   // Stigmergy trail read + renderers (trail-claims-list, bus-cli-adapters):
   // the filtered marker scan and its text/frame projections only read.
   'listTrailClaimsFiltered', 'formatTrailClaimsListText', 'formatTrailClaimRow',
