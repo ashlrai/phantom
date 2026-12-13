@@ -490,6 +490,12 @@ The standalone fleet verbs that only read the registry — `status`, `list`,
 `plan` and `result` — also carry `readOnly: true` on both envelopes, the same
 marker the sibling fleet lane reports use, so a consumer tells a report from an
 actionable reply without a verb table; the mutating verbs omit it.
+One refusal still carries reply fields beside `error`: a `join --json` whose
+arguments parse but whose join is then refused — the runtime floor, bad caps,
+an unreachable store — includes the same `guide`/`guideUrl`/`contributorFleet`
+first-run pointers a successful join reply carries, exactly when the
+walkthrough and the works-today paths matter most; a malformed argv and every
+other verb's failure keep the plain `{error}` shape.
 Every `phm node` verb keeps that envelope — the fleet verbs, `pool`, `watch`,
 `worker`, `self-update`, `capacity`, `route`, `lanes`, `bridge`, and unknown
 verbs or bad arguments at the dispatcher. `error.code` names the refusal

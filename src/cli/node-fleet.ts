@@ -129,6 +129,49 @@ export interface NodeFleetDeps {
  * omit it. */
 const NODE_FLEET_READ_ONLY = new Set(['status', 'list', 'plan', 'result']);
 
+/** The repo-relative path of the guided first-run walkthrough every
+ * standalone join reply names. */
+const JOIN_GUIDE_PATH = 'docs/add-a-computer.md';
+
+/** The first-run pointers every standalone `join` reply carries — on success
+ * and on refusal alike, from the one object so the two envelopes can never
+ * drift. `guide` is the walkthrough's repo-relative doc path, the same field
+ * the dot-handoff summary's guide carries; `guideUrl` is that path's
+ * fetchable URL on the public repo — the same guide/guideUrl pairing
+ * fleet.supply-contributor.v1 carries — because a scripted --json join can
+ * run on a machine with no clone (`npm install -g` creates none), where the
+ * repo-relative path alone cannot resolve. `contributorFleet` names the
+ * planned public enrollment — `phm node contributor`, broker `not-deployed`,
+ * `workDiscovery` the read-only `phm fleet supply --contributor --json` that
+ * lists the pickable starter work, `readiness` the read-only `phm node
+ * contributor status --json` that reports this machine's
+ * contributor-readiness verdicts, `nodeJoin` the works-today compute join
+ * `phm node join --owner <scope> --watch` every other contributor --json
+ * surface carries, and `guide`/`guideUrl` the contribution-flow
+ * walkthrough's repo-relative path and fetchable URL — the same fields the
+ * plan and every verb answer carry, so the reply resolves the walkthrough
+ * without a second command. The reply's only other shared-work pointer is
+ * the SSH pool — computers the operator controls — so an outside machine's
+ * "can my node take shared public work?" question dead-ends there; naming
+ * the planned fleet with its honest not-deployed status answers it on the
+ * first reply the machine's agent sees. A refused join needs the pointers
+ * most: the common first-run failure — an unsupported runtime — is exactly
+ * when the works-today paths (a fork pull request, this machine's local
+ * node, `phm node contributor status`'s readiness verdicts) matter. */
+const JOIN_REPLY_POINTERS = {
+  guide: JOIN_GUIDE_PATH,
+  guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${JOIN_GUIDE_PATH}`,
+  contributorFleet: {
+    command: 'phm node contributor',
+    broker: 'not-deployed',
+    workDiscovery: CONTRIBUTOR_WORK_COMMAND,
+    readiness: CONTRIBUTOR_READINESS_COMMAND,
+    nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
+    guide: CONTRIBUTOR_GUIDE,
+    guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
+  },
+} as const;
+
 
 /** "enqueued 5 min ago" for a pending job's wait age, measured against the
  * read's own `asOf` clock. Under a minute there is no wait to name — a fresh
@@ -2066,6 +2109,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
   // modules load; the catch's fix text names the real $ASHLR_HOME/nodes
   // (home-contracted) instead of assuming the default ~/.ashlr spelling.
   let nodesDirLabel = '~/.ashlr/nodes';
+  // Whether a `join` argv parsed cleanly. The catch rides JOIN_REPLY_POINTERS
+  // on the error envelope only then: a parse-level refusal — a stray
+  // positional that may be a masked flag value — keeps the minimal {error}
+  // shape, so the pointers' `<scope>` placeholder can never leak into an
+  // envelope that must not echo what the operator typed.
+  let joinParsed = false;
   try {
     // `join --watch` is a dispatcher-level keep-alive like `beat --watch`: the
     // watch flags are stripped here so the fleet parser never sees them, and a
@@ -2082,6 +2131,12 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // both see only flags the shared parser and wire already accept.
     if (verb === 'enqueue') args = await resolveEnqueueTaskFile(args, deps.readTaskStdin ?? readTaskFileStdin);
     const flags = parseNodeFleetFlags(verb, args);
+    // A join argv that parsed is a join reply whatever happens next — the
+    // runtime floor, bad caps, node-live, a store refusal — so the catch
+    // below spreads JOIN_REPLY_POINTERS on its error envelope exactly as the
+    // success path does. Parse-level refusals (this line, the watch-flag
+    // parse above) leave it false and keep the minimal {error} shape.
+    if (verb === 'join') joinParsed = true;
     if (!deps.store) {
       const { cmdNodePool, hasNodePool } = await import('./node-pool.js');
       if (hasNodePool()) {
@@ -2355,52 +2410,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // walkthrough this join starts; the --json reply carried `next` and
       // `registry` but no pointer to it, so an agent driving the documented
       // --json join — the audience add-a-computer.md addresses — never learned
-      // the walkthrough exists. `guide` carries the same doc path text mode
-      // prints, like the dot-handoff summary's guide field; `guideUrl` is that
-      // path's fetchable URL on the public repo — the same guide/guideUrl
-      // pairing fleet.supply-contributor.v1 carries — because a scripted join
-      // can run on a machine with no clone (`npm install -g` creates none),
-      // where the repo-relative path alone cannot be resolved.
-      const guidePath = 'docs/add-a-computer.md';
-      out['guide'] = guidePath;
-      out['guideUrl'] = `${CONTRIBUTOR_REPO_URL}/blob/master/${guidePath}`;
-      // The boundary line's only shared-work pointer is the SSH pool —
-      // computers the operator controls. An outside machine asking "can my
-      // node take shared public work?" dead-ends there: the honest answer is
-      // the planned contributor fleet, which `phm node contributor` prints
-      // (broker not deployed, the same vocabulary contributorVerbAnswer
-      // uses). Name it in the reply — command plus status — so a --json
-      // agent gets the truthful "not yet" and the surface that will answer
-      // it, instead of discovering the command only through the guide doc.
-      // `workDiscovery` rides the object too: the join reply is the first
-      // contributor surface an outside machine's agent sees, and every other
-      // one — the bare plan and all three verb answers — already carries the
-      // read-only command that lists the pickable work, so "where is the
-      // work" is a field here as well rather than a second hop away.
-      // `guide`/`guideUrl` ride it for the same parity: every contributor
-      // --json surface names the contribution-flow walkthrough's repo-relative
-      // path and its fetchable URL — this object's own `command` points at
-      // `phm node contributor`, whose plan carries the pairing — so the join
-      // reply resolves the walkthrough without a second command on a machine
-      // with no clone. It names docs/CONTRIBUTE-WITH-AN-AGENT.md, the
-      // contribution flow, distinct from this reply's top-level `guide`,
-      // which is the join walkthrough (docs/add-a-computer.md) the join
-      // itself just walked. `readiness` rides it for the same parity the plan
-      // and verb answers keep: the join reply is the first contributor surface
-      // an outside machine's agent sees, and `phm node contributor status` is
-      // the deployed read that reports this machine's contributor-readiness
-      // verdicts — the "can this machine contribute" check the plan's verbs
-      // list cannot name because they are all not-deployed. `nodeJoin` rides
-      // it for the same parity: the plan, every verb answer and the
-      // contributor supply report all carry the works-today compute join, and
-      // this reply — produced by that very command — names its canonical
-      // keep-alive form (`--watch`) the same way `status` names itself under
-      // `readiness`, so a --json consumer reading contributorFleet for the
-      // runnable pointers gets the same set every other contributor surface
-      // answers with.
-      out['contributorFleet'] = { command: 'phm node contributor', broker: 'not-deployed', workDiscovery: CONTRIBUTOR_WORK_COMMAND,
-        readiness: CONTRIBUTOR_READINESS_COMMAND, nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
-        guide: CONTRIBUTOR_GUIDE, guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}` };
+      // the walkthrough exists. JOIN_REPLY_POINTERS carries the same
+      // guide/guideUrl and contributorFleet fields the refused-join error
+      // envelope below spreads, so a successful and a refused first run name
+      // identical pointers — the const's comment holds the per-field why.
+      out['guide'] = JOIN_REPLY_POINTERS.guide;
+      out['guideUrl'] = JOIN_REPLY_POINTERS.guideUrl;
+      out['contributorFleet'] = JOIN_REPLY_POINTERS.contributorFleet;
       if (autoCaps !== undefined) {
         out['autoCaps'] = autoCaps;
         // Installed CLIs ride only when the probe found some: an empty list
@@ -3014,6 +3030,18 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const code = known ? error.code : 'rejected';
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: verb,
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}),
+      // A parsed-but-refused join is still a join reply: the same
+      // walkthrough and contributor pointers a successful join carries ride
+      // the error envelope too, so a first-run --json consumer whose join
+      // was refused — the unsupported-runtime floor is the common
+      // outside-machine case — lands on docs/add-a-computer.md and the
+      // works-today paths instead of a bare fix string. The same const the
+      // success reply spreads keeps the two envelopes identical; pool joins
+      // never reach this catch (the pool dispatcher answers its own
+      // envelopes), so `join` here is always the standalone join these
+      // pointers describe. Parse-level refusals (joinParsed false) stay
+      // minimal — see the flag's declaration.
+      ...(verb === 'join' && joinParsed ? JOIN_REPLY_POINTERS : {}),
       error: { code, message, fix } }));
     else console.error(`${message} Fix: ${fix}`);
     return known ? error.exit : 1;
