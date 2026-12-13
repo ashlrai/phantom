@@ -677,7 +677,11 @@ describe('phm node CLI', () => {
     let now = 1_000_000;
     const fleet = async (verb: string, args: string[]) => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE });
+      // installedClis pins the machine probe this test does not exercise —
+      // status's installed-clis clause would otherwise widen the rejoin
+      // hints asserted below on any host with community CLIs installed.
+      const code = await cmdNodeFleet(verb, args, { store, now: () => now, beatSample: BEAT_SAMPLE,
+        installedClis: () => [] as string[] });
       const out = log.mock.calls.map(c => String(c[0])).join('\n');
       log.mockRestore();
       return { code, out };

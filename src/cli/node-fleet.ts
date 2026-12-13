@@ -72,9 +72,10 @@ export interface NodeFleetDeps {
    * providerLanes without this seam reports no detail, the same "machine
    * probe stubbed" boundary installedClis follows. */
   providerStates?: () => ProviderProbe[];
-  /** Test seam for the bare join's installed-agent-CLI probe (file presence at
+  /** Test seam for the installed-agent-CLI probe (file presence at
    * allowlisted paths only — no execution, no sign-in check, no credential
-   * reads); defaults to this machine's real probe. When providerLanes is
+   * reads); defaults to this machine's real probe. Consulted on a bare join
+   * and on status/list's installed-clis annotation. When providerLanes is
    * injected the machine probe is stubbed, so this defaults to an empty list
    * unless injected too. */
   installedClis?: () => string[];
@@ -641,6 +642,69 @@ async function statusOmlxEndpoint(
   return out.size > 0 ? out : undefined;
 }
 
+/** nodeId -> the agent CLIs installed on this machine that the node's
+ * advertised caps do not cover, plus the command that advertises them.
+ * unverifiedCaps names the inverse — an advertised cap with no binary —
+ * but caps are join-time state in both directions: a CLI installed (or
+ * first noticed) after the join leaves real capacity unadvertised while
+ * `phm nodes doctor` and contributor status already name it, and a status
+ * read that only re-checks advertised caps would never say so. The keep-set
+ * is joinHintCommand's rule — the record's advertised profile minus the
+ * join-managed version and lane-plan caps — unioned with the missing CLIs
+ * and the fenced capsNeeded an expired rejoin already folds in, so the
+ * printed command restores the whole profile and adds the lanes in one
+ * paste. A live node takes the leave+rejoin pair caps are join-time state
+ * for (the same recovery capsRejoinFix prints); an expired node the same
+ * `join --watch` the rejoin hint prints — with the CLIs folded into --caps
+ * it supersedes that hint, so the caller drops the duplicate rather than
+ * printing two joins differing only in the caps list. `installed` is the
+ * caller's resolved installedAgentClis read (empty when the machine probe
+ * is stubbed). Returns undefined when nothing is unadvertised so callers
+ * can omit the annotation entirely. */
+function statusUnadvertisedClis(
+  state: NodesState,
+  nodes: readonly {
+    nodeId?: unknown; live?: unknown; session?: unknown; caps?: unknown;
+    fenced?: { capsNeeded?: unknown };
+  }[],
+  installed: readonly string[],
+): Map<string, { clis: string[]; fix: string }> | undefined {
+  if (installed.length === 0) return undefined;
+  const out = new Map<string, { clis: string[]; fix: string }>();
+  for (const n of nodes) {
+    if (typeof n.nodeId !== 'string' || !Array.isArray(n.caps)) continue;
+    const nodeId = n.nodeId;
+    const rec = state.nodes.find(r => r.nodeId === nodeId);
+    const advertised = n.caps.filter((c): c is string => typeof c === 'string');
+    const missing = installed.filter(c => !advertised.includes(c));
+    if (missing.length === 0) continue;
+    // A live node's fix opens with leave, which needs the live session —
+    // the view carries it, the record confirms it is still unexpired. A
+    // live row without one cannot be named safely (a bare join would refuse
+    // node-live), so it stays unannotated rather than printing a fix that
+    // dead-ends.
+    const session = typeof n.session === 'number' ? n.session
+      : rec !== undefined && rec.expiresAt > state.observedAt ? rec.session : undefined;
+    if (n.live === true && session === undefined) continue;
+    const needed = Array.isArray(n.fenced?.capsNeeded)
+      ? n.fenced.capsNeeded.filter((c): c is string => typeof c === 'string') : [];
+    const caps = [...new Set([...advertised, ...missing, ...needed])];
+    // rec.owners is the record's full scope set — the view's owners are
+    // filtered to the requested --owner scopes, so reading them here could
+    // silently drop a scope the node joined with. A missing record degrades
+    // to joinHintCommand's --owner <scope> placeholder, never an invented
+    // or narrowed scope.
+    const profile = { owners: [...(rec?.owners ?? [])], caps,
+      ...(rec?.slotsBound === undefined ? {} : { slots: rec.slotsBound }) };
+    const join = joinHintCommand(nodeId, profile, { watch: true });
+    const fix = n.live === true
+      ? `leave and rejoin advertising them: phm node leave --node ${nodeId} --session ${session}; then rejoin with: ${join}`
+      : `rejoin advertising them: ${join}`;
+    out.set(nodeId, { clis: missing, fix });
+  }
+  return out.size > 0 ? out : undefined;
+}
+
 /** `--task-file <path>` (`-` reads stdin) is the whole-text spelling of the
  * --task-part/--task-sha256 pair: the source's text becomes the embedded task
  * the store already transports, so an enqueue caller never computes the
@@ -719,6 +783,11 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * machine, live-probed — the sign-in half of the unverifiedCaps honesty
    * check. */
   signedOutCaps?: ReadonlyMap<string, readonly string[]>;
+  /** nodeId -> the agent CLIs installed on this machine that the node's
+   * advertised caps do not cover, plus the rejoin (leave+rejoin when live)
+   * that advertises them — the inverse of unverifiedCaps, live-probed like
+   * the join's installedClis read. */
+  unadvertisedClis?: ReadonlyMap<string, { clis: readonly string[]; fix: string }>;
   /** nodeId -> the capSpellSuggestions map for advertised caps that near-miss
    * a known lane spelling — the pure re-run of the join reply's one-shot
    * capSuggestions warning. */
@@ -1280,7 +1349,12 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // diagnostic command also says how to bring the node back.
     const rejoinFor = (nodeId: string): string => {
       const cmd = notes?.rejoin?.get(nodeId);
-      return cmd === undefined ? '' : ` — rejoin: ${cmd}`;
+      // unadvertisedFor's fix is the same rejoin with the installed CLIs
+      // folded into --caps — a superset of this command — so a node it
+      // covers drops the narrower hint rather than printing two joins
+      // differing only in the caps list.
+      if (cmd === undefined || notes?.unadvertisedClis?.has(nodeId) === true) return '';
+      return ` — rejoin: ${cmd}`;
     };
     // A node that outlived a phm upgrade keeps advertising its join-time build —
     // beats renew the session but never re-stamp caps — so status reads the same
@@ -1340,6 +1414,19 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       )].sort();
       const fixes = providers.map(p => `${p} is not signed in — run \`${PROVIDER_LOGIN_COMMANDS[p]}\` here`).join('; ');
       return ` signed-out-caps=${caps.join(',')} — ${fixes}; jobs requiring those caps fail until the provider signs in (the caps serve again without re-joining)`;
+    };
+    // The inverse of unverifiedFor: caps are join-time state in both
+    // directions, so a CLI installed after the join leaves capacity
+    // unadvertised while `phm nodes doctor` and contributor status name it.
+    // Like its siblings the clause carries the consequence and the fix —
+    // jobs requiring an unadvertised CLI never route here — and the fix is
+    // the leave+rejoin (live) or join --watch (expired) that folds the
+    // missing names into --caps beside the whole advertised profile. Text
+    // only like the other notes.
+    const unadvertisedFor = (nodeId: string): string => {
+      const hit = notes?.unadvertisedClis?.get(nodeId);
+      if (hit === undefined) return '';
+      return ` installed-clis=${hit.clis.join(',')} — installed on this machine but not advertised; jobs requiring them will not route here — ${hit.fix}`;
     };
     // A live node whose advertised local-model caps the current lane plan no
     // longer produces reads ready while claiming compute it cannot serve —
@@ -1465,7 +1552,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.running, 0)} running, `
         + `${fleetLive.reduce((s, n) => s + n.routerSlots!.reserved, 0)} reserved`;
     const lines = [`Owner ${scopeNoun}: ${scopeLabel}`,
-      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}${pullFor(n)}`),
+      ...nodes.map(n => `node ${n.nodeId} ${n.live ? (n.routingLive === false ? 'live (heartbeat stale)' : 'live') : 'expired'}${n.session === undefined ? '' : ` session=${n.session}`} usage=${usageText(n.usage)} auth=${n.auth} slots=${slotsText(n)}${n.live && n.capacity?.held ? ` held=${n.capacity.held}` : ''}${n.openJobs === undefined ? '' : ` open=${n.openJobs}`}${fencedFor(n)} caps=${n.caps.join(',') || '-'}${driftFor(n.nodeId)}${suggestFor(n.nodeId)}${noLanesFor(n)}${unverifiedFor(n.nodeId)}${signedOutFor(n.nodeId)}${unadvertisedFor(n.nodeId)}${laneFor(n.nodeId)}${endpointFor(n.nodeId)}${authFor(n.nodeId, n.auth)}${n.live ? staleFor(n.nodeId) : rejoinFor(n.nodeId)}${pullFor(n)}`),
       ...(fleet === null ? [] : [fleet]),
       ...jobs.map(j => {
         // A secrets job awaiting a taker — pending, or running on a claim no
@@ -2915,6 +3002,29 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     const laneEndpoint = laneSnapshot !== null && laneSnapshot.pool === undefined
       ? await statusOmlxEndpoint(out['nodes'] as { nodeId?: unknown; live?: unknown; caps?: unknown }[], deps)
       : undefined;
+    // status/list name the installed agent CLIs a node's join-time caps do
+    // not cover — the inverse of unverifiedCaps: a CLI installed (or first
+    // noticed) after the join leaves capacity unadvertised while `phm nodes
+    // doctor` and contributor status already name it. The probe is the bare
+    // join's installedClis read — deps.installedClis, else the real
+    // file-presence check over cliBinaryDeps (a stubbed executable answer
+    // stays authoritative here the way it does for unverifiedCaps), and an
+    // injected providerLanes means the machine probe is stubbed so the list
+    // defaults empty unless installedClis is injected too. A standalone
+    // registry only ever holds this machine's nodes, so the check is exact;
+    // a pool witness's member nodes advertise caps their own machines set —
+    // skipped the way laneStale and laneEndpoint skip it, off the same
+    // snapshot. Text only like the other notes: --json consumers already
+    // get caps per node.
+    const unadvertisedClis = !json && (verb === 'status' || verb === 'list')
+        && Array.isArray(out['nodes']) && (out['nodes'] as unknown[]).length > 0
+        && laneSnapshot !== null && laneSnapshot.pool === undefined
+      ? statusUnadvertisedClis(laneSnapshot, out['nodes'] as {
+          nodeId?: unknown; live?: unknown; session?: unknown; caps?: unknown;
+          fenced?: { capsNeeded?: unknown };
+        }[], deps.installedClis !== undefined ? deps.installedClis()
+          : deps.providerLanes !== undefined ? [] : installedAgentClis(deps.cliBinaryDeps ?? {}))
+      : undefined;
     // status/list mark a session-live node whose heartbeat aged past the
     // router's freshness window — `renew --watch` alone keeps expiresAt fresh
     // without beating, so the node reads live while the router offers it
@@ -3031,7 +3141,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the same via joinWatchEverySeconds; a bare join emits no watch key.
       ...(joinWatch !== null ? { watch: { everySeconds: joinWatch.everySeconds } } : {}),
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
-      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, pullNodes, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, unadvertisedClis, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, pullNodes, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats

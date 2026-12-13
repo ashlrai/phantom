@@ -2420,7 +2420,10 @@ describe('text output names outcomes in plain words', () => {
     let now = 1_000_000;
     const deps = { store, now: () => now,
       // A bare beat self-measures capacity and host stats on this machine; the
-      // stub keeps those samples deterministic and off the real probes.
+      // stub keeps those samples deterministic and off the real probes. The
+      // installed-CLI list is the same class: status's installed-clis clause
+      // reads it, and these tests assert the rejoin hints it would widen.
+      installedClis: () => [] as string[],
       beatSample: {
         measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
         hostStats: () => ({ sampledAtMs: now, uptimeSeconds: 1, load: [1, 1, 1],

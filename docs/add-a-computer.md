@@ -179,6 +179,19 @@ route here`: the stamp is a real requirement a job can name, but it is not a
 lane, so a bare join on a machine with no provider sign-in reads as serving
 nothing until `--caps` or a sign-in advertises one. The `--json` view's
 `lanes` field already reports the advertised caps minus the stamp.
+`phm node status` and `phm node list` also re-run the join's
+installed-agent-CLI probe on every read and tag the node's line
+`installed-clis=<cap>` for any community CLI this machine has installed
+that the node's advertised caps do not cover — the inverse of
+`unverified-caps=`: caps are frozen at join in both directions, so a CLI
+installed after the join leaves capacity unadvertised while `phm nodes
+doctor` and `phm node contributor status` already name it. The clause
+carries the fix the same way its siblings do — the leave+rejoin a live
+node takes, or the `join --watch` an expired node's hint prints, with the
+missing names folded into `--caps` beside the whole advertised profile —
+and the `--json` view stays the plain caps list. A pool witness's member
+nodes are skipped: their caps are set by their own machines, so this
+machine's installed CLIs say nothing about them.
 Capability names are open, not a fixed list: a job's `--requires` is matched
 against the caps a node advertises, so name the agent CLIs this computer can
 run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
