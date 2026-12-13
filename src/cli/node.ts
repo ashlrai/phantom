@@ -177,7 +177,7 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitCommand, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
     const { localLaneNodeReports } = await import('./node-fleet.js');
     const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
@@ -207,7 +207,17 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // — the join that would carry them; a pool machine reports nothing.
     const laneReport = await localLaneNodeReports(probe.plan, deps);
     const laneNodes = laneReport.nodes;
+    // `localLaneInit` names the `--init` this verb itself runs when the plan
+    // is held only by an absent local-lanes.json — the same field the join
+    // reply and contributor status carry for the identical state, so a
+    // --json consumer reads the runnable remediation off the report instead
+    // of parsing the backoffReason prose or knowing the verb table. Text mode
+    // already prints it through localLaneInitHint on the caps line; --init
+    // itself leaves the field absent because the written config no longer
+    // reads as absent (and a failed write still names the retry).
+    const laneInit = localLaneInitCommand(probe);
     const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', ...(readOnly ? { readOnly: true } : {}), configPath, ...(init ? { init } : {}),
+      ...(laneInit === null ? {} : { localLaneInit: laneInit }),
       ...(endpoint === null ? {} : { endpoint, ...(cli === undefined ? {} : { cli }) }), ...probe,
       ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
