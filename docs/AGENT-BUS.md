@@ -6009,6 +6009,37 @@ authority, executes nothing, and a wake is a hint to read the inbox,
 never a command — the receiver still acts only through its own
 sanctioned verbs.
 
+`phm fleet bus-send <op>` is the fleet CLI spelling of the same six
+sends — `dm|post --to <agent-or-label> --text <text>` plus the shared
+`--kind note|context`/`--from`/`--priority`/`--thread`/`--ref`/
+`--reply-to`/`--id`/`--ttl`/`--wake|--no-wake` body and envelope flags,
+`channel-post <name>` and `channel-heartbeat <name> --state
+online|offline` taking the channel name as their one positional,
+`handoff --to <agent> --task <job> --prompt <text>` and `wake --to
+<agent> --reason <text> [--job <id>]` — dispatching to the identical
+core functions under the identical per-op flag scoping, so an agent
+confined to `ashlr fleet` talks back to the fleet — posts, presences,
+hands off and wakes — without shelling out to `phm` or reaching for an
+MCP server. `--from` resolves the same `actor('--from')` way (the flag,
+then `PHM_AGENT_ID`), `--id` deduplicates retries, `--root <absolute>`
+retargets the bus store and identity registry together while the wake
+queue and the KILL/pause send gate stay server-owned, and `--json` is
+accepted for spelling compatibility — the `UnifiedSendResult` receipt
+prints as one JSON line either way, the same object `agents bus --json`
+emits and `ashlr_agent_bus_send` returns as `agent-bus.send.v1`. The
+fleet surface keeps its own exit convention — posted/duplicate exit 0,
+an `invalid` verdict or usage error exits 2, every other refused or
+failed status exits 1 — where `agents bus` reports the same `invalid`
+verdict at exit 1, so a caller keying on exit codes reads the fleet
+spelling's own rule, never a different receipt. The same gates hold:
+unregistered sender or recipient, non-member channel post or heartbeat,
+malformed body, send-gate refusal and credential-shape scrub all answer
+their honest verdicts, and every send stays untrusted routing data that
+grants no authority, executes nothing and wakes only as a hint to read
+the inbox. Provider send bridges (`agents bus send --provider ...`) and
+the registry writes the sends presuppose (`id register`, `channel
+create|join|leave`) stay on their own spellings.
+
 `ashlr_agent_bus_seat_message` (the native `phm mcp` gateway,
 append-class) is the seat counterpart the conversational sends leave
 open: `phm bots message` — `sendSeatMessage`, the seat-to-seat bus DM
