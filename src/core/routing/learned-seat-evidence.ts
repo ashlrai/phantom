@@ -17,15 +17,17 @@
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. Every ledger is read through bounded sync tails; nothing
  *    is written and no network is touched.
- *  - Fail-closed. A missing, unreadable, oversized or non-regular file
+ *  - Fail-closed. A missing, unreadable or non-regular file
  *    contributes nothing; with no usable evidence the penalty is {} and
  *    the router's ranking is byte-identical to today.
  *  - Unknown stays unknown. Cells exist only for measured attempts; the
  *    pooled penalty never invents a score for a resource the ledger has
  *    not recorded.
  *  - Bounded and cached. The ledger tail cap matches
- *    ROUTER_OUTCOME_LEDGER_LIMIT and the events log matches the fleet
- *    outcomes 8 MiB whole-file bound. routeSeat is invoked once per seat
+ *    ROUTER_OUTCOME_LEDGER_LIMIT and the events log keeps the fleet
+ *    outcomes 8 MiB bound as a tail — an append-only log that outgrows
+ *    it still yields its newest records instead of going dark. routeSeat
+ *    is invoked once per seat
  *    variant during planning, so the computed evidence is cached for
  *    LEARNED_SEAT_EVIDENCE_TTL_MS — a long-lived router gateway refreshes
  *    it on the next call after expiry instead of re-reading the ledgers
@@ -52,7 +54,7 @@ import {
   type OutcomeLearning,
 } from './outcome-learning.js';
 
-/** Whole-file bound for the dispatch event log — the same cap `phm fleet outcomes` applies. */
+/** Tail bound for the dispatch event log — the same cap `phm fleet outcomes` applies. */
 export const LEARNED_SEAT_EVENTS_MAX_BYTES = 8 * 1024 * 1024;
 /** How long a computed penalty stays fresh; route calls inside the window reuse it. */
 export const LEARNED_SEAT_EVIDENCE_TTL_MS = 15 * 60 * 1000;
@@ -146,38 +148,15 @@ function readLedgerTailSync(path: string, maxBytes = ROUTER_OUTCOME_LEDGER_LIMIT
   }
 }
 
-/** Whole-file read under `maxBytes`; null on missing, non-regular, oversized or unreadable. */
-function readWholeFileSync(path: string, maxBytes: number): string | null {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return null;
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > maxBytes) return null;
-    const buf = Buffer.alloc(stat.size);
-    let offset = 0;
-    while (offset < stat.size) {
-      const n = readSync(fd, buf, offset, stat.size - offset, offset);
-      if (n === 0) break;
-      offset += n;
-    }
-    return buf.subarray(0, offset).toString('utf8');
-  } catch {
-    return null;
-  } finally {
-    try { closeSync(fd); } catch { /* already closed */ }
-  }
-}
-
 function readDispatchEvents(opts: LearnedSeatEvidenceOptions): string | null {
   const candidates = opts.eventsPath !== undefined
     ? [opts.eventsPath]
     : dispatchEventsCandidates(runsDirOf(opts));
   for (const path of candidates) {
-    const text = readWholeFileSync(path, LEARNED_SEAT_EVENTS_MAX_BYTES);
+    // Bounded tail, not whole-file-or-nothing: an append-only event log
+    // that outgrows the cap still yields its newest records — the same
+    // readLedgerTail semantics every sibling outcome consumer applies.
+    const text = readLedgerTailSync(path, LEARNED_SEAT_EVENTS_MAX_BYTES);
     if (text !== null) return text;
   }
   return null;
@@ -202,7 +181,7 @@ function readTerminationRows(opts: LearnedSeatEvidenceOptions, ledger: string | 
   const dir = runsDirOf(opts);
   return terminationOutcomeLedgerRows(
     ledger,
-    readWholeFileSync(join(dir, DISPATCH_EVENTS_LEDGER), LEARNED_SEAT_EVENTS_MAX_BYTES),
+    readLedgerTailSync(join(dir, DISPATCH_EVENTS_LEDGER)),
     readLedgerTailSync(join(dir, JOB_STOPS_LEDGER)),
     readLedgerTailSync(join(dir, STUCK_JOBS_LEDGER)),
     nowMs,

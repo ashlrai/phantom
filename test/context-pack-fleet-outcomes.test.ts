@@ -71,6 +71,18 @@ it('still folds stamped dispatch-log outcomes and degrades honestly without the 
   expect((row['sources'] as Record<string, unknown>)['metrics']).toBe('missing');
 });
 
+it('still folds stamped outcomes from an event log that outgrows the 8 MiB read bound', async () => {
+  // One comment line past the bound: the tail keeps the stamped outcome at
+  // the end where a whole-file read failed the entire context pack.
+  const pad = '#'.repeat(8 * 1024 * 1024);
+  await writeFile(join(root, 'queue', 'dispatch-events.log'),
+    `${pad}\n2026-11-01 23:50:00 LAUNCH JOB-D phantom claude opus code\n` +
+    '2026-11-02 00:00:00 OUTCOME JOB-D merged usage=0.2\n');
+  await rm(join(root, 'metrics', 'jobs.jsonl'));
+  const row = await fleetRow();
+  expect(row['finished']).toBe(1);
+});
+
 // Three merged jobs on one cell whose own PRs each broke the default
 // branch — the red-master journal's standing culprit keys are the only
 // breakage evidence, so the pattern exists only when the pack feeds the

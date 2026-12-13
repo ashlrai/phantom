@@ -12,6 +12,7 @@ import type { SeatCapacity } from '../src/core/routing/headroom.js';
 import {
   computeLearnedSeatEvidence,
   LEARNED_SEAT_EVIDENCE_TTL_MS,
+  LEARNED_SEAT_EVENTS_MAX_BYTES,
   learnedSeatRouteEvidence,
   resetLearnedSeatEvidenceCacheForTests,
 } from '../src/core/routing/learned-seat-evidence.js';
@@ -265,6 +266,30 @@ describe('computeLearnedSeatEvidence', () => {
     expect(evidence.learnedPenalty['devin']).toBe(0);
     expect(evidence.learnedPenalty['claude']).toBeCloseTo(1 - (2 / 3) / (3 / 4));
     expect(evidence.learningNote).toBeDefined();
+  });
+
+  it('reads the tail of an event log that outgrows the whole-file cap', () => {
+    const dir = scratch();
+    const events = join(dir, 'dispatch-events.log');
+    const ledger = join(dir, 'jobs.jsonl');
+    // One comment line past the cap: the fold skips '#' rows, so only the
+    // stamped outcome events at the tail carry evidence — exactly what a
+    // bounded-tail read keeps where a whole-file read returned nothing.
+    const outcome = [
+      '2026-11-01 00:00:00 ASSIGN job=RQ-E1 resource=claude model=haiku type=code repo=phantom priority=normal',
+      '2026-11-01 00:10:00 OUTCOME job=RQ-E1 state=merged usage=0.2 minutes=5 breakage=0',
+    ].join('\n');
+    writeFileSync(events, `${'#'.repeat(LEARNED_SEAT_EVENTS_MAX_BYTES)}\n${outcome}\n`);
+    writeFileSync(ledger, LEDGER);
+    const evidence = computeLearnedSeatEvidence({
+      eventsPath: events,
+      ledgerPath: ledger,
+      censor: null,
+      revertedPrKeys: new Set(),
+    });
+    // Claude exists only through the events log — a whole-file read of the
+    // oversized file returned null and left it out of the penalty entirely.
+    expect(Object.keys(evidence.learnedPenalty)).toContain('claude');
   });
 
   it('contributes nothing when every source is missing or unreadable', () => {
