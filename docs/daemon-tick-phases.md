@@ -919,7 +919,12 @@ on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
 run, abortable, and deferred rather than guessed when the evidence reads
-fail; the watermark never passes a row still awaiting evaluation. It is
+fail; the watermark never passes a row still awaiting evaluation. The
+default per-run budget floors at `MAX_SHADOW_REQUESTS_PER_RUN` (10)
+fully-evaluated request rows at the run's policy count, so the drain
+rate holds as the registry grows — the flat `MAX_SHADOW_EVALS_PER_RUN`
+(100) record cap admitted barely one request per cadence at ~56
+policies; an explicit `maxEvals` override stays record-denominated. It is
 best-effort, never throws, and writes only the shadow ledger and watermark
 under the runs dir. Every completed pass also journals one bounded row to
 `metrics/improve-route-shadow-eval-sync.jsonl`

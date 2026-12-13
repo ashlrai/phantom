@@ -1772,6 +1772,30 @@ describe('syncRouteShadowEvaluations', () => {
     expect(shadowRows()).toHaveLength(114);
     expect(shadowRows().map(l => JSON.parse(l).job)).toEqual([...Array(57).fill('RQ-CAP-A'), ...Array(57).fill('RQ-CAP-B')]);
   });
+
+  it('drains MAX_SHADOW_REQUESTS_PER_RUN request rows per run on the default budget', async () => {
+    // Twelve pending requests under the default (record-denominated
+    // override absent) budget: the floor admits ten full request
+    // evaluations — 560 records at fifty-six policies — and defers the
+    // remaining two whole. The flat 100-record cap this replaces
+    // admitted barely one request at the current registry size, so the
+    // request floor is what keeps the per-cadence drain at the rate the
+    // original ~11-policy registry provided.
+    for (let i = 1; i <= 12; i++) {
+      await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: `RQ-DEF-${i}` }), { lane: 'alpha' }, i));
+    }
+    const first = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(first).toMatchObject({ requests_seen: 12, invalid_rows: 0, evaluated: 560, failed: 0, deferred_rows: 2 });
+    expect(shadowRows()).toHaveLength(560);
+    expect(new Set(shadowRows().map(l => JSON.parse(l).job))).toEqual(
+      new Set(Array.from({ length: 10 }, (_, i) => `RQ-DEF-${i + 1}`)),
+    );
+
+    const second = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(second).toMatchObject({ requests_seen: 2, evaluated: 112, failed: 0, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(672);
+    expect(shadowRows().slice(-112).map(l => JSON.parse(l).job)).toEqual([...Array(56).fill('RQ-DEF-11'), ...Array(56).fill('RQ-DEF-12')]);
+  });
 });
 
 describe('phm route decide capture', () => {
