@@ -67,8 +67,9 @@ Open **Channels** (`/verse/?pane=fleet-channels`) for the **Leader orchestration
 journal**. It refreshes every fifteen seconds while visible through read-only
 `GET /api/verse/fleet/control/orchestration`, with no query parameters. The
 endpoint returns the newest 25 assignments, whole-journal counts and unresolved
-reservations. MCP `fleet_orchestration_read` adds status/job filters and a
-1–100 receipt limit; see the [fleet MCP onramp](FLEET-MCP-ONRAMP.md).
+reservations. `ashlr fleet orchestration-read` and MCP `fleet_orchestration_read`
+serve the same `readOrchestrationJournal` projection with status/job filters and
+a 1–100 receipt limit; see the [fleet MCP onramp](FLEET-MCP-ONRAMP.md).
 
 ## Teammate work
 
