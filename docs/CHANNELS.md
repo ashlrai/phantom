@@ -282,7 +282,14 @@ The isolated fleet MCP server (`phm mcp fleet`) serves the same two reads as
 object plus an optional availability scenario), so an MCP-connected agent can
 answer "which channel does this update go to" without shelling out. Both are
 read-only: the plan never sends and `phm notify rules set` stays a human CLI
-write.
+write. The fleet CLI spells the same two reads `phm fleet notify-rules
+[--json]` and `phm fleet notify-route <update.json> [--available
+<channel>] [--unavailable <channel>] [--json]` — the identical
+`readCommsNotifyRules`/`readCommsNotifyRoute` projections the MCP tools and
+`ashlr_comms_notify_rules`/`ashlr_comms_notify_route` serve, with the update
+read from the same bounded JSON file `phm notify route` takes and the same
+human lines — so an agent confined to `ashlr fleet` needs no `phm notify`
+shell-out either.
 
 ## Preview an update route
 
