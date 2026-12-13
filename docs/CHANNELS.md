@@ -60,7 +60,10 @@ macOS: `phm comms email-drop … --save-config --send-replies` stores
 through Mail.app — claimed atomically, sent exactly once, never retried from a
 crashed claim.  Replies go only to the config's allow-listed `from` senders;
 `ashlr fleet email-outbox [--send] [--json]` shows what is queued, sent or
-stuck.  Mail.app cannot set `In-Reply-To`, so replies start a fresh thread.
+stuck, and `ashlr fleet email-diagnosis [--json]` answers the dedicated
+email-leg question — why local replies are not flowing — through the same
+`diagnoseEmailDrop` collector `phm comms diagnose`'s email-drop leg runs.
+Mail.app cannot set `In-Reply-To`, so replies start a fresh thread.
 Pairing and exact-domain DKIM are mandatory. When `PHANTOM_OPERATOR_SECRET` (or `~/.ashlr/comms/operator-secret`) is set, mail
 also needs a DKIM pass for the sender's domain and that secret once; later mail
 from the paired address stays plain language. See [operator glance](OPERATOR-GLANCE.md).
