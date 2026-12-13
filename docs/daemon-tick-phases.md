@@ -608,7 +608,11 @@ persistence path stops looking identical to a healthy throttle check.
 The journal sits on the pass-journal cadence feed's watch list, so a
 producer that stops being recorded surfaces as a staleness item; the
 scorecard-history backlog feeds keep owning the frozen-journal
-consequence fold.
+consequence fold — which cannot distinguish a refused append from a
+pass that never ran — while `scorecard-snapshot-pass-backlog.ts` folds
+the journal's recurring adverse signals (`pass-error`,
+`append-failed`) into `improve discover` — three adverse rows across
+two UTC days, still seen inside the last day, no clean pass since.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
