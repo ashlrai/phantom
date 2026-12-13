@@ -4770,6 +4770,7 @@ import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
 import { failureClassBacklogItems } from './failure-class-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
+import { coverOutcomeBacklogItems } from './cover-outcome-backlog.js';
 import { weightReplayBacklogItems } from './weight-replay-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
@@ -9800,6 +9801,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the ledgers describe this install's
   // dispatch machinery.
   await feed('taskChurnBacklogItems', () => taskChurnBacklogItems({ repo }));
+
+  // Cover-link outcome evidence (coverOutcomeBacklogItems below):
+  // two standing verdicts on a router outcome carry a recorded
+  // covering job — the keep-queued hold's defer_repeat_of
+  // (dispatchd's dispatch_deferred duplicate-request owner and
+  // recut_admission's in-flight prior attempt) and the terminal
+  // no-op's noop_repeat_of (the recut verdict's cited prior
+  // attempt) — and foldCoverOutcomes rolls the retained window into
+  // per-(kind, reason) cells classifying each distinct cited cover
+  // once by its standing merge verdict, but until now the covers
+  // block only ever reached `phm router outcomes`' printed cells —
+  // the defers block and the pending no-op fold count a recorded
+  // cover, never what the cover did — so "of the covering attempts
+  // the fleet's holds and no-op retirements cite, per recorded
+  // reason, how many closed unmerged or came back reverted" stayed
+  // unanswerable as recurring evidence. A cell emits only at the
+  // feed's bars (>=2 dead covers — cover_closed + cover_reverted =
+  // cover_resolved - cover_held — covering at least a third of >=6
+  // resolved cover verdicts); cover_absent and cover_open covers
+  // are unknown or pending, never dead — a recorded floor, never a
+  // guessed verdict — self-links (the active-attempt defer naming
+  // the job itself) join no cover figure, merged:null unknowns
+  // never count, every rate stays null on a zero denominator,
+  // truncated tails and degraded merge-verdict joins are named as
+  // recorded floors, item ids hash the (kind, reason, signal)
+  // identity so refreshes re-derive rather than twin, and items
+  // emit only for the fleet's own repository since the ledgers
+  // describe this install's dispatch machinery.
+  await feed('coverOutcomeBacklogItems', () => coverOutcomeBacklogItems({ repo }));
 
   // Launch-time host-pressure outcome evidence
   // (launchPressureBacklogItems below): dispatchd's mem() reads the
