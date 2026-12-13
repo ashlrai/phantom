@@ -26,6 +26,7 @@ import type { CommsDraft } from '../comms-agent/store.js';
 import type { CommsArchiveResult, CommsDraftsResult, CommsInboxMessage, CommsInboxResult, CommsRunSummary, CommsRunsResult } from '../comms-agent/run.js';
 import type { CommsLeaderNetworkResult, LeaderNetworkDigestRow, LeaderNetworkRequestRow } from '../comms/leader-network-mcp.js';
 import type { BusWorkJobClaimRef } from './bus-claims.js';
+import type { AgentBusBotSeatEntry, AgentBusBotSeatsResult } from './bus-bot-seats-mcp.js';
 import { formatBusWorkFeedJob, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import type { Draft as OutboundDraft } from '../cos/drafts.js';
 import type { BotSeatsRoster, SeatHandoffsApply, SeatHandoffsPlan, SeatHandoff, SeatHandoffNoticeOwed } from '../bots/seats.js';
@@ -1874,6 +1875,56 @@ export function frameBotSeats(cli: BusCli, view: BotSeatsRoster): string {
   // handoff lists: nonzero means the tolerant parse dropped damaged
   // handoffs.jsonl rows, so those lists cover only the records it verified.
   lines.push(`seats=${view.seats.length} schema=${view.schema}${view.handoffsSkipped > 0 ? ` handoffsSkipped=${view.handoffsSkipped}` : ''}`);
+  return frameFormattedLines(cli, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, lines,
+    omitted => `(${omitted} more seat lines not shown; read the seats again)`);
+}
+
+/** The stripped roster seat row head: the same fields `botSeatFrameHead`
+ * reports minus the `adapter=` token — the one roster field the bus
+ * surface strips — so a framed `fleet bot-seats` read and a framed
+ * `phm bots seats` read describe the same seat the same way. */
+function agentBusBotSeatFrameHead(seat: AgentBusBotSeatEntry): string {
+  const quota = seat.quota.status === 'unknown'
+    ? `unknown(${botFrameField(seat.quota.reason, 60)})`
+    : `${seat.quota.status} ${seat.quota.usedPct}%`;
+  return `[${seat.state} seat=${botFrameField(seat.id, 80)} kind=${seat.kind} `
+    + `participant=${botFrameField(seat.participantId, 120)} provider=${seat.provider} `
+    + `newWork=${seat.acceptsNewWork ? 'yes' : 'no'} quota=${quota} `
+    + `claimsOwner=${seat.claimsOwner.registry}:${seat.claimsOwner.identity ?? 'unresolved'} `
+    + `claims=${seat.claims.length} jobs=${seat.inFlight.length} handoffs=${seat.handoffs.length}] `
+    + botFrameField(seat.displayName, BOT_FRAME_FIELD_MAX);
+}
+
+/**
+ * The same bounded untrusted-data block `frameBotSeats` produces, rendered
+ * for `phm fleet bot-seats --frame <cli>` — the stripped seat roster read
+ * the `fleet_bot_seats`/`ashlr_agent_bus_bot_seats` MCP tools serve, so
+ * "which seats can accept new work right now" answers identically on the
+ * fleet CLI, both MCP surfaces and `phm bots seats`. Every seat row
+ * carries the same head, claim, in-flight job and handoff detail lines
+ * the full roster frame prints — minus the `adapter=` token the bus
+ * surface strips — and the honest `seats=… schema=… persisted=false`
+ * tail keeps the read's never-writes contract inside the block;
+ * `handoffsSkipped` still qualifies the journal coverage when the
+ * tolerant parse dropped damaged `handoffs.jsonl` rows. Input is the
+ * `readAgentBusBotSeats` ok member itself; an `unavailable` verdict
+ * never reaches this function. Same markers' discipline under the
+ * shared BOT SEATS markers — a roster block can never pass for a bus
+ * page, an inbox, a feed or a handoff plan — same 32 KiB clip bound with
+ * the cut stated; identical for every CLI.
+ */
+export function frameAgentBusBotSeats(
+  cli: BusCli,
+  view: Extract<AgentBusBotSeatsResult, { schema: 'phantom-bot-seats.v1' }>,
+): string {
+  const lines = view.seats.flatMap(seat => [
+    agentBusBotSeatFrameHead(seat),
+    ...seat.claims.map(botSeatClaimLine),
+    ...seat.inFlight.map(job => `  job ${botFrameField(job.id, 120)} ${botFrameField(job.state, 40)}`),
+    ...seat.handoffs.map(seatHandoffFrameLine),
+  ]);
+  lines.push(`seats=${view.seats.length} schema=${view.schema} persisted=false`
+    + `${view.handoffsSkipped > 0 ? ` handoffsSkipped=${view.handoffsSkipped}` : ''}`);
   return frameFormattedLines(cli, BOT_SEATS_FRAME_BEGIN, BOT_SEATS_FRAME_END, lines,
     omitted => `(${omitted} more seat lines not shown; read the seats again)`);
 }
