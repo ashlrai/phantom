@@ -1953,7 +1953,7 @@ export function frameSeatHandoffsPlan(cli: BusCli, plan: SeatHandoffsPlan): stri
   ]);
   // The notice-debt ledger the plan read joined: one row per journaled
   // handoff whose bus or owner notice never confirmed — the set the next
-  // eligible apply retries — so the framed plan carries the same debt the
+  // apply retries — so the framed plan carries the same debt the
   // JSON page does, never a pending-only slice. `notices` absent means the
   // read never consulted the ledger (a bare planSeatHandoffs result), which
   // the tail states rather than passing off as "no debt".

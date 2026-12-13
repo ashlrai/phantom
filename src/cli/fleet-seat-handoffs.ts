@@ -12,14 +12,14 @@ Read-only fleet-wide bot-seat handoff plan — the same readSeatHandoffsPlan
 projection the phm bots handoffs dry run and both seat-handoffs MCP tools
 (fleet_seat_handoffs, ashlr_agent_bus_seat_handoffs) serve, so the surfaces
 can never disagree: every roster seat's projected lifecycle state, whether
-the per-seat or fleet-wide apply would accept it (eligible), and the pending
+a work handoff would accept it (eligible — notice-debt retries aside), and the pending
 handoff records it would journal — live bus claims and fenced node jobs not
 yet journaled, carrying the deterministic handoff ids a later apply dedupes
 on — plus notices, the journaled notice-debt ledger (every handoff whose bus
-or owner notice never confirmed, exactly the set the next eligible apply
+or owner notice never confirmed, exactly the set the next apply
 retries). The filters are the identical dry-run grammar: --seat keeps one
 seat by config id or participant label (exact match), --state one lifecycle
-state, --eligible/--ineligible the apply verdict (contradictory together),
+state, --eligible/--ineligible the work-handoff verdict (contradictory together),
 --pending seats still carrying records, --job/--key/--repo/--contains narrow
 held-work records through the same claim-key overlap and repo-scope verdicts
 every bus read applies, and --since/--before bound the notice ledger's

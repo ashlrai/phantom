@@ -760,7 +760,7 @@ unconfirmed receipts from: a journaled record whose bus or owner notice
 stayed `failed`, `halted`, `refused`, `unavailable`, `unknown` or never
 attempted lists one warn `seat-notice` item per seat naming the owed
 channels and their last recorded statuses, `since` the newest owed record's
-journaled creation stamp — the next eligible apply is what retries them,
+journaled creation stamp — the next apply is what retries them,
 and until now nothing surfaced the debt. The acts are the apply verbs:
 `phm bots handoff --seat <id> --apply`, `phm bots handoffs --apply`; an
 absent journal is `missing` beside an empty roster, an unreadable journal

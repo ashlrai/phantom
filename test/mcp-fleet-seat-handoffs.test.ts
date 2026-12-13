@@ -203,7 +203,7 @@ describe('fleet_seat_handoffs reader', () => {
     });
     expect((byPending as SeatHandoffsPlan).seats).toHaveLength(1);
     // eligible is the --eligible/--ineligible verdict as one JSON boolean:
-    // the draining seat apply would accept survives true, misses false.
+    // the draining seat a work handoff would accept survives true, misses false.
     const byEligible = await readFleetSeatHandoffs({ eligible: true }, {
       plan: filter => readSeatHandoffsPlan(filter, options),
     });
