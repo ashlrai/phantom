@@ -9,7 +9,7 @@ import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outco
 import {
   BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
-  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
+  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
   type ShadowLaneStats,
 } from '../src/core/router/shadow-policy.js';
@@ -6348,6 +6348,158 @@ describe('evaluateShadowPolicy preferred-lane-keep-rate', () => {
       support_status: 'supported', reason_codes: ['preferred_lane_keep_preference', 'no_escalation'],
     });
     expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', preferred_known: 3, preferred_keep_rate: 1 });
+  });
+});
+
+describe('evaluateShadowPolicy usage-coverage', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the usage-coverage ranking over the same outcome fold. A
+  // usage-evidenced outcome carries any trace of the finish row's usage
+  // block in the retained window — a usage_source measurement-path label,
+  // a usage_missing capture-gap label, or a standing measured
+  // tokens_total — and the numerator counts only the standing measured
+  // total (tokens_total non-null, non-negative, the tokens-per-merge
+  // tally's own guard). An outcome carrying only path or gap labels
+  // without a measured total reads a capture hole; an outcome with no
+  // usage trace at all contributes nothing — unknown stays unknown.
+  const POLICY = { policy: USAGE_COVERAGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose usage-evidenced cohort recorded the highest token-capture share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four usage-evidenced outcomes — two captured
+      // (a1, a2 standing tokens_total), one gap-only (a3 usage_missing
+      // with no total), one path-only (a4 usage_source with no total
+      // and no gap label) — capture share 2/4. a5 carries no usage
+      // trace at all and a6 is still in flight with none recorded —
+      // neither dilutes the denominator.
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100, usage_source: 'claude-result-json' }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 50, usage_source: 'claude-result-json' }),
+      mkOutcome('a3', 'alpha', true, { usage_missing: 'claude-result-not-in-log' }),
+      mkOutcome('a4', 'alpha', null, { usage_source: 'tokens-line' }),
+      mkOutcome('a5', 'alpha', true),
+      mkOutcome('a6', 'alpha', null),
+      // beta: four usage-evidenced outcomes, every one captured —
+      // share 1, the strictly better capture record. b5 carries no
+      // usage trace and does not count.
+      mkOutcome('b1', 'beta', true, { tokens_total: 200, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 210, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b3', 'beta', false, { tokens_total: 190, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b4', 'beta', true, { tokens_total: 180, usage_missing: 'devin-usage-incomplete' }),
+      mkOutcome('b5', 'beta', true),
+      // Usage evidence in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // extra uncaptured outcomes would each visibly move its rate if
+      // they did.
+      mkOutcome('x1', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'usage-coverage', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['usage_coverage_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', usage_known: 4, usage_coverage: 0.5 }),
+      expect.objectContaining({ lane: 'beta', usage_known: 4, usage_coverage: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded capture share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100, usage_source: 'claude-result-json' }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 110, usage_source: 'claude-result-json' }),
+      mkOutcome('a3', 'alpha', true, { usage_missing: 'claude-result-not-in-log' }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 200, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b2', 'beta', true, { usage_missing: 'devin-usage-incomplete' }),
+      mkOutcome('b3', 'beta', true, { usage_source: 'tokens-line' }),
+    ], POLICY);
+    // alpha 2/3 vs beta 1/3 — live keeps the strictly better record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_usage_coverage_best'],
+    });
+    // Equal recorded shares tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100, usage_source: 'claude-result-json' }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 110, usage_source: 'claude-result-json' }),
+      mkOutcome('a3', 'alpha', true, { usage_missing: 'claude-result-not-in-log' }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 200, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 210, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b3', 'beta', true, { usage_missing: 'devin-usage-incomplete' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_usage_coverage_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the usage-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none recorded any usage trace — capture
+    // completeness is unknown, never a guessed pick.
+    const noUsage = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noUsage).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_usage_evidence'],
+    });
+    expect(noUsage.lane_stats[0]).toMatchObject({ usage_known: 0, usage_coverage: null });
+    // Thin coverage stays unranked: beta's two usage-evidenced
+    // outcomes are under the support bar even though both captured.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100, usage_source: 'claude-result-json' }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 110, usage_source: 'claude-result-json' }),
+      mkOutcome('a3', 'alpha', true, { usage_missing: 'claude-result-not-in-log' }),
+      mkOutcome('b1', 'beta', true, { tokens_total: 200, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 210, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_usage_coverage_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ usage_known: 2, usage_coverage: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three usage-evidenced outcomes, one uncaptured —
+      // share 2/3.
+      mkOutcome('a1', 'alpha', true, { tokens_total: 100, usage_source: 'claude-result-json' }),
+      mkOutcome('a2', 'alpha', true, { tokens_total: 110, usage_source: 'claude-result-json' }),
+      mkOutcome('a3', 'alpha', true, { usage_missing: 'claude-result-not-in-log' }),
+      // beta: three usage-evidenced outcomes, all captured — share 1.
+      mkOutcome('b1', 'beta', true, { tokens_total: 200, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b2', 'beta', true, { tokens_total: 210, usage_source: 'devin-sessions-db' }),
+      mkOutcome('b3', 'beta', true, { tokens_total: 190, usage_source: 'devin-sessions-db' }),
+      // beta usage-evidenced outcomes in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort — they would each visibly lower beta's rate if they did.
+      mkOutcome('x1', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { usage_missing: 'claude-result-not-in-log', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { usage_missing: 'claude-result-not-in-log', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['usage_coverage_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', usage_known: 3, usage_coverage: 1 });
   });
 });
 

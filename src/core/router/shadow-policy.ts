@@ -54,6 +54,7 @@ export const REVIEW_DEFECT_RATE_SHADOW_POLICY = 'review-defect-rate' as const;
 export const SKIP_DECLINE_RATE_SHADOW_POLICY = 'skip-decline-rate' as const;
 export const DEFER_RATE_SHADOW_POLICY = 'defer-rate' as const;
 export const PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY = 'preferred-lane-keep-rate' as const;
+export const USAGE_COVERAGE_SHADOW_POLICY = 'usage-coverage' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -84,7 +85,7 @@ export const SHADOW_POLICY_NAMES = [
   SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY,
   MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY,
   SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
-  PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY,
+  PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1467,6 +1468,47 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   preferred_keep_rate?: number | null;
+  /**
+   * Usage-evidenced cohort outcomes — member outcomes whose retained
+   * window recorded any trace of the finish row's usage block: a
+   * `usage_source` measurement-path label, a `usage_missing`
+   * capture-gap label, or a standing measured `tokens_total`. This is
+   * the usage-coverage policy's evidence count, tallied over every
+   * member outcome like the sibling evidence fields (held merges,
+   * resolved failures and in-flight claims alike): the usage block
+   * is written on the job's finish row, before any merge resolution —
+   * a job that recorded usage evidence and later failed or reverted
+   * still carries it the merge verdict cannot see, and a job whose
+   * newest finish produced no recognized label keeps the standing
+   * evidence an earlier attempt recorded. An outcome whose retained
+   * window recorded no usage trace — never finished inside the
+   * window, only pre-field rows, or evidence that aged out —
+   * contributes nothing, never a guessed measured or unmeasured job:
+   * unknown stays unknown. Absent on records written before the
+   * field existed.
+   */
+  usage_known?: number;
+  /**
+   * Token-captured outcomes over usage_known — the share of a lane's
+   * usage-evidenced cohort outcomes whose standing `tokens_total`
+   * recorded a measured token total (non-null, non-negative — the
+   * same guard the tokens-per-merge tally applies). This is the
+   * per-lane usage-capture completeness the cost and token policies
+   * structurally cannot see: tokens-per-merge, cost-per-merge and
+   * modeled-cost-per-merge each average over their own `*_known`
+   * subsets, so a lane whose finishes systematically leave the token
+   * total unknowable posts the same clean mean over a much thinner
+   * evidence base while a fully measured lane posts it over every
+   * outcome — the mean alone cannot tell measured-cheap from
+   * mostly-unmeasured. The rate is correlational cohort evidence,
+   * never a causal claim — it reflects the lane's finish-dialect
+   * usage coverage (which measurement path its jobs' finish rows
+   * reach) as much as lane choice, and a fleet-wide ledger or
+   * dispatcher change that drops usage labels hits every lane
+   * alike. Null when usage_known is 0 — unknown, never zero. Absent
+   * on records written before the field existed.
+   */
+  usage_coverage?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1662,7 +1704,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2394,6 +2436,33 @@ export function evaluateShadowPolicy(
       cell.deferKnown += 1;
       if (o.deferred === true) cell.deferHits += 1;
     }
+    // The usage-coverage evidence accumulates under the same
+    // coverage rule the sibling launch-verdict tallies apply: every
+    // member outcome whose retained window recorded any trace of the
+    // finish row's usage block counts — held merges, resolved
+    // failures and in-flight claims alike, because the usage labels
+    // and the standing tokens_total are recorded on the job's finish
+    // row, before any merge resolution; a job that recorded usage
+    // evidence and later failed or reverted still carries it the
+    // merge verdict cannot see. Of those, only a standing measured
+    // tokens_total (non-null, non-negative — the tokens-per-merge
+    // tally's own guard) marks the capture this rate measures: a
+    // usage_source label names where the fleet looked, a
+    // usage_missing label names why the total stayed unknowable, and
+    // a job carrying only path or gap labels without a measured
+    // total reads a capture hole the merge, exit and wait tallies
+    // cannot see — every cost and token policy averages over its own
+    // *_known subset, so a lane whose finishes systematically leave
+    // the total unknowable posts the same clean mean over a much
+    // thinner evidence base. `null` everywhere — never finished
+    // inside the retained window, only pre-field rows, or evidence
+    // that aged out — contributes nothing, never a guessed measured
+    // or unmeasured job: unknown stays unknown.
+    const tokenMeasured = o.tokens_total !== null && o.tokens_total >= 0;
+    if (o.usage_source != null || o.usage_missing != null || tokenMeasured) {
+      cell.usageKnown += 1;
+      if (tokenMeasured) cell.usageCaptured += 1;
+    }
   }
   // The preferred-lane keep evidence accumulates per lane id the
   // market's standing route_decision named as preferred_lane — the
@@ -2466,6 +2535,7 @@ export function evaluateShadowPolicy(
       review_defect_known: c.reviewDefectKnown, review_defect_rate: c.reviewDefectKnown > 0 ? round4(c.reviewDefectHits / c.reviewDefectKnown) : null,
       skip_decline_known: c.skipDeclineKnown, skip_decline_rate: c.skipDeclineKnown > 0 ? round4(c.skipDeclineHits / c.skipDeclineKnown) : null,
       defer_known: c.deferKnown, defer_rate: c.deferKnown > 0 ? round4(c.deferHits / c.deferKnown) : null,
+      usage_known: c.usageKnown, usage_coverage: c.usageKnown > 0 ? round4(c.usageCaptured / c.usageKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
     };
@@ -4662,6 +4732,66 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['preferred_lane_keep_preference', 'no_escalation']
         : winners.length > 1 ? ['top_preferred_keep_tie'] : ['live_preferred_keep_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === USAGE_COVERAGE_SHADOW_POLICY) {
+    // usage-coverage ranks the same eligible candidates by the
+    // recorded token-capture share over each lane's usage-evidenced
+    // cohort outcomes in this (repo, work_class) — a standing
+    // measured tokens_total over the outcomes whose retained window
+    // recorded any trace of the finish row's usage block
+    // (usage_source, usage_missing or the total itself). This is the
+    // per-lane usage-evidence completeness the cost and token
+    // policies structurally cannot see: tokens-per-merge,
+    // cost-per-merge and modeled-cost-per-merge each average over
+    // their own *_known subsets, so a lane whose finishes
+    // systematically leave the token total unknowable posts the
+    // same clean mean over a much thinner evidence base while a
+    // fully measured lane posts it over every outcome — the mean
+    // alone cannot tell measured-cheap from mostly-unmeasured, and
+    // nothing else in the shadow eval distinguishes a lane whose
+    // economics are measurable from one whose usage capture is
+    // broken. usage-provenance-outcomes.ts already folds the same
+    // standing labels per (kind, label) over the retained window
+    // for `phm router outcomes`, and the usage-gaps report block
+    // plus usage-gap-backlog turn recurring capture holes into
+    // queue items fleet-wide; nothing ranks lanes on capture
+    // completeness. The share is correlational cohort evidence,
+    // never a causal claim — it reflects the lane's finish-dialect
+    // usage coverage (which measurement path its jobs' finish rows
+    // reach: devin-sessions-db, claude-result-json, tokens-line)
+    // as much as lane choice, and a fleet-wide ledger or
+    // dispatcher change that drops usage labels hits every lane
+    // alike. A lane is evidenced only when at least minSupport of
+    // its cohort outcomes carry a recorded usage trace; lanes below
+    // that bar stay unranked — unknown capture completeness is
+    // never scored as measured or gapped. The highest recorded
+    // share wins — a lane whose usage the fleet actually measures
+    // gives the cost policies real evidence to rank on — live
+    // keeps ties, and a disagreement means an evidenced lane
+    // strictly recorded a higher capture share than the live
+    // lane's. 'supported' requires at least one eligible lane
+    // reaching the evidence bar — anything less is the same
+    // honest absence the sibling policies return, never a guessed
+    // pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.usage_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_usage_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.usage_coverage!;
+      if (v > bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['usage_coverage_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_usage_coverage_tie'] : ['live_usage_coverage_best'],
       lane_stats: laneStats,
     };
   }
