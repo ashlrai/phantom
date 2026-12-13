@@ -17,9 +17,9 @@ import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey,
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
-  type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+  type BusWorkFeedHold, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 
 export interface BusClaimOptions {
@@ -1705,13 +1705,16 @@ export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
  * candidate could be claimed this pass: `candidates` counts the filtered
  * open jobs with declared claim keys the claims-joined feed showed —
  * `held` counts the candidates whose in-scope declared keys are all held
- * (every declared key, or under `claimKey` only the keys overlapping the
- * query — a job whose overlapping keys are all held while a
- * non-overlapping sibling stays free still counts held, since the walk
- * never leases out-of-scope), either
- * proven by complete hold coverage at scan time or observed when every
- * tried key answered `conflict` — a live claim on that key, possibly the
- * requester's own — and `attempted` the total key attempts, so
+ * against this requester (every declared key, or under `claimKey` only the
+ * keys overlapping the query — a job whose overlapping keys are all held
+ * while a non-overlapping sibling stays free still counts held, since the
+ * walk never leases out-of-scope): either proven by complete hold coverage
+ * at scan time — owner-agnostic, so the shown holds are then re-checked for
+ * the one exemption `acquireCoordination` applies, a same-owner team lease,
+ * before the candidate counts held — or observed when every tried key
+ * answered `conflict` — a live claim on that key that blocks this owner,
+ * possibly the requester's own non-team claim — and `attempted` the total
+ * key attempts, so
  * `candidates - held` names candidates that failed for other reasons: a
  * job that went non-open or vanished mid-claim, or a store-level refusal.
  * All counts are observed over the filtered scan, never estimated. `capped`
@@ -1766,6 +1769,23 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
 }
 
 /**
+ * Whether the claims join's shown holds leave one declared key acquirable
+ * for `owner`: every live row blocking it is a same-owner team lease — the
+ * one pair the coordination table exempts — so the acquire can proceed.
+ * An empty hold list answers true: the attempt itself is the authoritative
+ * verdict, and a key with no shown blocker under complete coverage is
+ * provably free anyway. Shown holds are real but possibly incomplete under
+ * truncated coverage, so a true here only buys one bounded attempt, never
+ * a guessed claim.
+ */
+function claimNextKeyAcquirable(jobId: string, key: string, owner: string,
+    holdsByJob: ReadonlyMap<string, readonly BusWorkFeedHold[]>): boolean {
+  return (holdsByJob.get(jobId) ?? [])
+    .filter(hold => hold.claimKey === key)
+    .every(hold => hold.owner === owner && hold.origin === 'team');
+}
+
+/**
  * Claim the next claimable work-feed job — the job-level companion
  * to `claimNextBusWork`, the same find-then-claim-in-one-step the v1
  * `work next` envelope claim provides. The candidate set is the
@@ -1784,8 +1804,12 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * and coordination read per attempt, so a job that moved between the scan
  * and its turn refuses rather than claiming stale state. A candidate whose
  * `claimable` is provably false counts as held with no attempt spent
- * re-learning what complete hold coverage already proved; otherwise its
- * keys are tried in `queue:<jobId>`-first order over the provably-free set
+ * re-learning what complete hold coverage already proved — except that the
+ * coverage verdict is owner-agnostic, so the shown holds are first re-checked
+ * for the same-owner team-lease exemption `acquireCoordination` applies: a
+ * key whose only blockers are the requester's own team rows is still tried.
+ * Otherwise its keys are tried in `queue:<jobId>`-first order over the
+ * provably-free set
  * when the join computed one, else under truncated coverage keys with no
  * shown hold before provably-held ones, and under unknown coverage every
  * declared key — a conflict on one key still lets a sibling free key take
@@ -1873,12 +1897,13 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   const claimKey = options.claimKey;
   const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0
     && (claimKey === undefined || job.claimKeys.some(declared => claimKeysOverlap(claimKey, declared))));
+  // The claims join's shown holds grouped per job, for the `claimable ===
+  // false` recheck below: "every declared key held" is owner-agnostic, but a
+  // same-owner team lease never blocks its holder's acquire.
+  const { holdsByJob } = busWorkFeedHoldIndex(view.claims);
   const opId = newBusClaimOpId();
   let attempted = 0, held = 0;
   for (const job of candidates) {
-    // Complete hold coverage already proved every declared key held: the
-    // candidate counts as held with no attempt spent re-learning it.
-    if (job.claimable === false) { held += 1; continue; }
     // `claimKey` narrows the lease as well as the candidate set: only
     // declared keys overlapping the query are tried, in the same
     // queue-first/free-first order `nextJobClaimKeys` computes, so the
@@ -1891,6 +1916,16 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     const keys = claimKey === undefined ? nextJobClaimKeys(job)
       : nextJobClaimKeys(job).filter(key => claimKeysOverlap(claimKey, key));
     if (keys.length === 0) { held += 1; continue; }
+    // Complete hold coverage proved every declared key held — but "held" is
+    // owner-agnostic: the coordination table exempts a same-owner team
+    // lease, so a key whose only shown blockers are the requester's own
+    // team rows is still acquirable. Re-check the shown holds before
+    // counting the candidate held; under truncated coverage an unseen hold
+    // can still conflict, which the attempt itself reports.
+    if (job.claimable === false &&
+        !keys.some(key => claimNextKeyAcquirable(job.id, key, options.owner, holdsByJob))) {
+      held += 1; continue;
+    }
     let conflicted = false, stale = false;
     for (const key of keys) {
       // The attempt budget bounds the whole walk: each try re-reads the
