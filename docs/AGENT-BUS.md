@@ -1532,6 +1532,11 @@ watches one identity's addressed projection — DMs, handoffs, channel
 posts and legacy traffic with the same kind/held/job annotations `inbox`
 reports — so an agent on the unified surface can wait for mail without
 polling `inbox` in a loop or dropping to the raw-envelope stream.
+`phm fleet agent-follow` is the fleet-CLI spelling of the same stream —
+the identical flag grammar plus the fleet reads' `--root <absolute>`
+store and registry retarget, emitting the same scrubbed JSONL records
+and keeping the same exit split, so a fleet-dispatched agent waits on the
+same projection without leaving the `ashlr fleet` surface.
 `fleet_agent_follow` (the isolated fleet MCP tool) and
 `ashlr_agent_bus_follow` (the native `phm mcp` gateway tool — the same
 `followAgentBus` projection served off the one shared adapter, so the two
