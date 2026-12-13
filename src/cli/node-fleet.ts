@@ -988,6 +988,14 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
    * knownScopes hint cannot fire. */
   unknownScopes?: { missing: readonly string[]; known: readonly string[] };
   planEmpty?: string;
+  /** plan text: the --owner scopes the store does not know, as the same
+   * does-not-know line status/list print for unknownScopes — appended after
+   * the routes, or after the empty note when that note counted jobs rather
+   * than naming the store's scopes itself. */
+  planScopeNote?: string;
+  /** plan text: planEmpty's "This store knows" clause already fired, so the
+   * missing-scope line would only repeat it. */
+  planEmptyNamedScopes?: boolean;
   /** nodeId -> advertised agent-CLI caps with no binary on this machine, live-checked. */
   unverifiedCaps?: ReadonlyMap<string, readonly string[]>;
   /** nodeId -> advertised caps whose provider sign-in reads 'failed' on this
@@ -1486,7 +1494,15 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
   }
   if (verb === 'plan') {
     const routes = out['routes'] as { jobId: string; nodeId: string | null; fix?: string; pull?: string }[];
-    if (!routes.length) return notes?.planEmpty ?? 'No routable jobs.';
+    const scopeNote = notes?.planScopeNote;
+    if (!routes.length) {
+      const empty = notes?.planEmpty ?? 'No routable jobs.';
+      // planEmpty names the store's scopes itself when the requested set
+      // held no jobs; a counted-jobs empty plan still owes the
+      // missing-scope line the populated case prints.
+      return scopeNote !== undefined && notes?.planEmptyNamedScopes !== true
+        ? `${empty}\n${scopeNote}` : empty;
+    }
     // An unrouted job's fix is job-agnostic — it names the scope's missing
     // node or the caps a rejoin could add, never the job — so jobs sharing
     // one fix print as a single `a, b -> nobody. <fix>` line instead of
@@ -1506,7 +1522,7 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
     // names — so it prints once per node, on the first route the plan assigns
     // it, not repeated per job.
     const pullSeen = new Set<string>();
-    return routes.flatMap(r => {
+    const body = routes.flatMap(r => {
       if (r.nodeId !== null) {
         // A routed secrets job still needs a manual pull — no shipped runner
         // resolves secret names — so the route names that instead of reading as
@@ -1521,6 +1537,10 @@ function text(verb: string, out: Record<string, unknown>, notes?: {
       emitted.add(r.fix);
       return [`${fixGroups.get(r.fix)!.join(', ')} -> nobody. ${r.fix}`];
     }).join('\n');
+    // A populated plan names the requested scopes it could not serve on a
+    // trailing line, the same correction status/list print on a populated
+    // view — the routes above are only ever the known scopes' work.
+    return scopeNote === undefined ? body : `${body}\n${scopeNote}`;
   }
   if (verb === 'status' || verb === 'list') {
     const nodes = out['nodes'] as { nodeId: string; live: boolean; routingLive?: boolean; session?: number; usage: number | null; auth: string; caps: string[]; lanes?: string[];
@@ -3021,11 +3041,44 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       ? { missing: unknownRequested, known: storeScopes } : undefined;
     // plan on an empty route set cannot tell an empty queue from jobs that
     // are all claimed or complete; the text-only note counts the scope's
-    // jobs from one snapshot, like the status empty-scope hint. --json keeps
-    // {routes} alone.
+    // jobs from one snapshot, like the status empty-scope hint.
     const planEmpty = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length === 0
       ? planEmptyNote(diagSnapshot, flags.has('--owner') ? nodeFleetListItems(flags.get('--owner'), '--owner') : undefined)
       : undefined;
+    // plan carries the same scope correction on its own envelope: routes
+    // alone cannot tell a mistyped --owner from an empty queue — every
+    // requested scope absent reads {routes:[]} identically — so an explicit
+    // --owner the store does not fully know gets the identical verdicts the
+    // sibling read verbs attach: knownScopes names the scopes the store does
+    // know when every requested scope is absent (the empty-view case), and
+    // unknownScopes {missing, known} names the requested scopes a partial
+    // list could not serve. plan's --owner is optIdList's optional spelling
+    // — absent scopes every owner and has no requested scope to miss — and
+    // the fields derive from the same memoized snapshot the status/list
+    // correction reads, paid only when the flag is present. Scope membership
+    // decides the verdict, never the route count: a known scope whose jobs
+    // are all claimed still counts as known, exactly as a populated
+    // status/list view does.
+    const planScopeState = verb === 'plan' && flags.has('--owner') ? diagSnapshot() : null;
+    const planRequested = planScopeState === null ? []
+      : [...new Set(nodeFleetListItems(flags.get('--owner'), '--owner'))];
+    const planStoreScopes = planScopeState === null ? null : ownerScopesFromState(planScopeState);
+    const planMissing = planStoreScopes === null ? [] : planRequested.filter(o => !planStoreScopes.includes(o));
+    const planAllMissing = planStoreScopes !== null && planRequested.length > 0 && planMissing.length === planRequested.length;
+    const planKnownScopes = planAllMissing ? planStoreScopes.filter(s => !planRequested.includes(s)) : undefined;
+    const planUnknownScopes = planStoreScopes !== null && !planAllMissing && planMissing.length > 0
+      ? { missing: planMissing, known: planStoreScopes } : undefined;
+    // planEmpty's "This store knows" clause already names the store's scopes
+    // when the requested set held no jobs; a counted-jobs empty plan — or a
+    // populated one — still owes the missing-scope line, so text appends it
+    // unless planEmpty covered it. planJobsInScope is the same job filter
+    // planEmptyNote applies, read off the shared snapshot.
+    const planRequestedSet = new Set(planRequested);
+    const planJobsInScope = planScopeState === null ? null
+      : planScopeState.jobs.filter(j => j.owner && planRequestedSet.has(j.owner)).length;
+    const planEmptyNamedScopes = planEmpty !== undefined && planJobsInScope === 0 && (planStoreScopes?.length ?? 0) > 0;
+    const planScopeNote = planUnknownScopes === undefined ? undefined
+      : `This store does not know requested scope${planUnknownScopes.missing.length === 1 ? '' : 's'} ${planUnknownScopes.missing.map(s => `'${s}'`).join(', ')} — it knows: ${planUnknownScopes.known.join(', ')}.`;
     // status/list re-check advertised agent-CLI caps against this machine's
     // binaries, live — the same file-presence rule the join's unverifiedCaps
     // reply applies, re-run so a cap installed (or removed) after the join
@@ -3251,6 +3304,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (knownScopes !== undefined && knownScopes.length > 0) out['knownScopes'] = knownScopes;
       if (unknownScopes !== undefined) out['unknownScopes'] = unknownScopes;
     }
+    // plan's --json envelope carries the same correction on its own routes
+    // reply: an explicit --owner the store does not fully know would
+    // otherwise read {routes:[]} identically to an empty queue, so the
+    // fields name the scopes the store does know (knownScopes, every
+    // requested scope absent) or the requested scopes it does not
+    // (unknownScopes {missing, known}, the mixed list) — the field names
+    // join, result, withdraw and the sibling read verbs already use.
+    if (json && verb === 'plan') {
+      if (planKnownScopes !== undefined && planKnownScopes.length > 0) out['knownScopes'] = planKnownScopes;
+      if (planUnknownScopes !== undefined) out['unknownScopes'] = planUnknownScopes;
+    }
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
       // A join --watch prints this envelope before its beat watch starts;
       // name the in-flight keep-alive so a --json first run does not read
@@ -3258,7 +3322,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // the same via joinWatchEverySeconds; a bare join emits no watch key.
       ...(joinWatch !== null ? { watch: { everySeconds: joinWatch.everySeconds } } : {}),
       ...(NODE_FLEET_READ_ONLY.has(verb) ? { readOnly: true } : {}) })
-      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, unverifiedCaps, signedOutCaps, unadvertisedClis, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, pullNodes, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
+      : text(verb, out, { rejoin, drift, knownScopes, unknownScopes, planEmpty, planScopeNote, planEmptyNamedScopes, unverifiedCaps, signedOutCaps, unadvertisedClis, capSuggestions, laneStale, laneEndpoint, staleBeats, authBeats, pullNodes, secretsJobs, joinWatchEverySeconds: joinWatch?.everySeconds }));
     if (joinWatch !== null) {
       // The join printed its session; now hold it live exactly like
       // `phm node beat --watch` — same loop, same fresh capacity/host-stats
