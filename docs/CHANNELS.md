@@ -128,7 +128,10 @@ The same `phantom.channels.v1` matrix is served to MCP-connected agents as
 `ashlr_comms_channels` on the native `phm mcp` gateway and as
 `fleet_channels_overview` on the isolated fleet server — one shared
 `readChannelsOverview` read, no arguments, masked addresses and
-unknown-stays-unknown honesty intact.
+unknown-stays-unknown honesty intact. `ashlr fleet channels` is the
+fleet-CLI spelling of the same read (`ashlr fleet channels status` the
+fleet spelling of `phm channels status`), so an agent confined to
+`ashlr fleet` needs no `phm channels` shell-out for either.
 
 The deeper per-bridge proof behind `phm fleet channel-health` — the
 `readChannelHealth` report with each bridge's `LIVE`/`DEGRADED`/`BLOCKED`/
@@ -245,8 +248,10 @@ its basename, so a path or address never leaves.
 
 - **Desktop console** — the Channels pane (one card per channel), the
   Channel activity pane (inbox traffic per channel) and the Inbox pane.
-- **CLI** — `phm channels [--json]` shows every channel's state;
-  `phm channels status [--json]` rolls the seven inbox kinds up;
+- **CLI** — `phm channels [--json]` shows every channel's state
+  (`ashlr fleet channels` is the same read on the fleet CLI);
+  `phm channels status [--json]` rolls the seven inbox kinds up
+  (`ashlr fleet channels status` likewise);
   `phm comms bus read` shows every accepted bus envelope;
   `phm comms inbox read` reads the inbox file directly.
 - **API** — the `GET /api/verse/fleet/runs/inbox` route exposes the inbox in JSON.
