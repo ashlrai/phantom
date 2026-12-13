@@ -78,6 +78,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'channel-health': () => import('./fleet-channel-health.js'),
   'channel-list': () => import('./fleet-channel-list.js'),
   'channel-presence': () => import('./fleet-channel-presence.js'),
+  'channel-read': () => import('./fleet-channel-read.js'),
   'checks-red': () => import('./fleet-checks-red.js'),
   'chief-of-staff': () => import('./fleet-chief-of-staff.js'),
   'ci-annotations': () => import('./fleet-ci-annotations.js'),
