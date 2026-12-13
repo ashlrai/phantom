@@ -881,9 +881,10 @@ run's evidence supports evaluates each request —
 `merge-conflict-rate`,
 `acus-per-merge`,
 `merge-check-failure-rate`,
-`merge-recut-rate` and
-`hint-execution-rate`
-always (all fifty-one rank
+`merge-recut-rate`,
+`hint-execution-rate` and
+`merge-retry-rate`
+always (all fifty-two rank
 on the outcome fold the run
 already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
