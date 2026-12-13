@@ -61,14 +61,39 @@ const fileKey = (item: Pick<TestSupplyCase, 'repo' | 'file'>): string => `${item
 const caseKey = (item: TestSupplyCase): string => `${fileKey(item)}\0${item.title.trim().replace(/\s+/g, ' ').toLowerCase()}`;
 /**
  * The repo-relative `.test.*` path shape every case row must carry — the
- * same pattern the planner's validFile applies to `file`, exported so the
+ * same pattern the planner's file check applies to `file`, exported so the
  * case-inventory scanner pre-filters identically instead of drifting.
  */
 export const TEST_SUPPLY_FILE_PATTERN = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_.-]+\.test\.[cm]?[jt]sx?$/;
-const validFile = (item: Pick<TestSupplyCase, 'repo' | 'file'>): boolean =>
-  /^[a-z0-9][a-z0-9-]*$/.test(item.repo) &&
-  TEST_SUPPLY_FILE_PATTERN.test(item.file) &&
-  !item.file.split('/').some(part => part === '.' || part === '..');
+const validRepo = (repo: string): boolean => /^[a-z0-9][a-z0-9-]*$/.test(repo);
+const validFilePath = (file: string): boolean =>
+  TEST_SUPPLY_FILE_PATTERN.test(file) &&
+  !file.split('/').some(part => part === '.' || part === '..');
+
+/** The contract field a candidate fails — repo slug, .test.* path, or title bounds. */
+export type TestSupplyCaseField = 'repo' | 'file' | 'title';
+
+export type TestSupplyAdmission =
+  | { ok: true; title: string }
+  | { ok: false; field: TestSupplyCaseField };
+
+/**
+ * The planner's per-candidate admission check, exported so producers —
+ * the candidates-journal append path — refuse exactly what
+ * planTestSupply would drop 'invalid-input' instead of writing a row the
+ * planner must later reject. `title` on success is the normalized form
+ * (trimmed, whitespace-collapsed) the planner matches on.
+ */
+export function admitTestSupplyCase(item: TestSupplyCase): TestSupplyAdmission {
+  if (!validRepo(item.repo)) return { ok: false, field: 'repo' };
+  if (!validFilePath(item.file)) return { ok: false, field: 'file' };
+  const title = item.title.trim().replace(/\s+/g, ' ');
+  const hasControl = [...item.title].some(character => character.charCodeAt(0) < 32);
+  if (!title || title.length > 120 || hasControl || /[\u007f\u2028\u2029|]/.test(item.title)) {
+    return { ok: false, field: 'title' };
+  }
+  return { ok: true, title };
+}
 
 const ECHO_REPO_FILE_CHARS = 200;
 const ECHO_TITLE_CHARS = 160;
@@ -102,22 +127,21 @@ export function planTestSupply(input: TestSupplyInput): TestSupplyPlan {
     });
   };
   for (const item of input.candidates) {
-    const title = item.title.trim().replace(/\s+/g, ' ');
-    const hasControl = [...item.title].some(character => character.charCodeAt(0) < 32);
-    if (!validFile(item) || !title || title.length > 120 || hasControl || /[\u007f\u2028\u2029|]/.test(item.title)) {
+    const admission = admitTestSupplyCase(item);
+    if (!admission.ok) {
       drop(item, item.title, 'invalid-input');
       continue;
     }
-    const normalized = { ...item, title };
+    const normalized = { ...item, title: admission.title };
     const key = caseKey(normalized);
     if (seen.has(key)) {
-      drop(item, title, 'already-known');
+      drop(item, admission.title, 'already-known');
       continue;
     }
     seen.add(key);
     const file = fileKey(item);
     if (busy.has(file)) {
-      drop(item, title, 'file-busy');
+      drop(item, admission.title, 'file-busy');
       continue;
     }
     const group = groups.get(file) ?? [];

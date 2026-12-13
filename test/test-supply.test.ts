@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateTestSupply, planTestSupply, type TestSupplyCase } from '../src/core/driver/test-supply.js';
+import { admitTestSupplyCase, generateTestSupply, planTestSupply, type TestSupplyCase } from '../src/core/driver/test-supply.js';
 import { restockTestQueue } from '../src/core/driver/restock.js';
 
 const cases = (count: number, file = 'test/example.test.ts', repo = 'phantom'): TestSupplyCase[] =>
@@ -106,5 +106,34 @@ describe('planTestSupply diagnostics', () => {
     const input = { candidates: cases(6), existing: cases(1), activeFiles: [], queue: '- READY OTHER (repo=phantom): work on test/other.test.ts\n' };
     const plan = planTestSupply(input);
     expect(generateTestSupply(input)).toEqual(plan.batches.map(batch => batch.line));
+  });
+});
+
+describe('admitTestSupplyCase', () => {
+  it('admits a valid triple and returns the normalized title', () => {
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/x.test.ts', title: '  handles   y  ' }))
+      .toEqual({ ok: true, title: 'handles y' });
+  });
+
+  it('names the failing field exactly where the planner would drop invalid-input', () => {
+    expect(admitTestSupplyCase({ repo: 'Phantom', file: 'test/x.test.ts', title: 't' })).toEqual({ ok: false, field: 'repo' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'src/x.ts', title: 't' })).toEqual({ ok: false, field: 'file' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/../x.test.ts', title: 't' })).toEqual({ ok: false, field: 'file' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/x.test.ts', title: '   ' })).toEqual({ ok: false, field: 'title' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/x.test.ts', title: 'x'.repeat(121) })).toEqual({ ok: false, field: 'title' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/x.test.ts', title: 'a|b' })).toEqual({ ok: false, field: 'title' });
+    expect(admitTestSupplyCase({ repo: 'phantom', file: 'test/x.test.ts', title: 'tab\there' })).toEqual({ ok: false, field: 'title' });
+  });
+
+  it('agrees with the planner: admitted rows never drop invalid-input', () => {
+    const candidates: TestSupplyCase[] = [
+      { repo: 'phantom', file: 'test/x.test.ts', title: 'fine' },
+      { repo: 'Bad Repo', file: 'test/x.test.ts', title: 'fine' },
+      { repo: 'phantom', file: 'nope.txt', title: 'fine' },
+      { repo: 'phantom', file: 'test/x.test.ts', title: '' },
+    ];
+    const result = planTestSupply({ candidates, existing: [], activeFiles: [], queue: '' });
+    expect(result.dropped.map(d => d.reason)).toEqual(['invalid-input', 'invalid-input', 'invalid-input']);
+    expect(candidates.filter(c => admitTestSupplyCase(c).ok)).toHaveLength(1);
   });
 });

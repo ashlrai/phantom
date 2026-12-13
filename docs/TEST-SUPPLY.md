@@ -220,11 +220,23 @@ drop point for those rows:
   `repo`, `file` and `title` carry the same triple `--candidates` rows
   do; `at` and `source` are optional provenance fields readers ignore
   (the writer stamps `at` when omitted and caps `source` at 128 chars).
-- **Writer**: `appendTestSupplyCandidate`
-  (`src/core/driver/test-supply-candidates.ts`) appends one row
-  atomically (`O_APPEND`, mode `0600`, creates `metrics/` as needed) —
-  race-safe between producers. Hand-written rows in the same shape are
-  equally valid.
+- **Writer**: `phm fleet test-supply append <repo> <file> <title>
+  [<repo> <file> <title> ...] [--source <label>] [--journal <path>]
+  [--apply] [--json]` is the agent-facing producer: each group of three
+  positionals is one candidate triple, preview is the default (writes
+  nothing), and `--apply` appends the rows through
+  `appendTestSupplyCandidate`
+  (`src/core/driver/test-supply-candidates.ts`) — `O_APPEND`, mode
+  `0600`, one shared timestamp per call, race-safe between producers.
+  Every triple must pass the same admission contract
+  `planTestSupply` applies (`admitTestSupplyCase` in
+  `src/core/driver/test-supply.ts` — repo slug, repo-relative `*.test.*`
+  file, title bounds), so the verb refuses the whole call on any bad
+  triple instead of writing a row the planner must drop; repeated
+  triples inside one call collapse to the first, `--` ends flag parsing
+  for dash-led titles, and `--journal` overrides the default path for
+  tests and alternate runs dirs. Hand-written rows in the same shape
+  are equally valid.
 - **Reader**: `readTestSupplyCandidatesFile` bounds the file at the
   gate's own 1 MiB, reads it no-follow through the stable-file reader,
   and validates only the row shape — semantic validity (the `.test.*`
@@ -244,18 +256,27 @@ drop point for those rows:
   drops them `already-known`, and the planner's `below-minimum`,
   `file-busy` and `already-queued` rules apply unchanged.
 
+```sh
+# preview the rows an agent derived from named evidence, then append:
+phm fleet test-supply append phantom test/x.test.ts "handles y" \
+  phantom test/x.test.ts "rejects z" --source review-signals
+phm fleet test-supply append phantom test/x.test.ts "handles y" \
+  phantom test/x.test.ts "rejects z" --source review-signals --apply
+```
+
 ## What is still missing
 
 Both snapshot inputs now have checkout producers covering the
 vitest-declared evidence class, and the agent-derived classes have a
-journal contract with two consumers (the reviewed gate's
-`--candidates-journal` flag and the scheduled probe's supply block).
-What remains missing is producers actually writing rows — no existing
-journal records missing-case `{repo, file, title}` evidence an agent
-can replay wholesale (`review-signals.jsonl` journals finding counts
-only, never bodies or paths, and the CI flake journals name tests that
-already exist — so each candidate still needs an agent to name the
-missing case from evidence it can cite, never invented titles). To point
+journal contract with a writer verb (`phm fleet test-supply append`)
+and two consumers (the reviewed gate's `--candidates-journal` flag and
+the scheduled probe's supply block). What remains missing is agents
+actually deriving and appending rows — no existing journal records
+missing-case `{repo, file, title}` evidence an agent can replay
+wholesale (`review-signals.jsonl` journals finding counts only, never
+bodies or paths, and the CI flake journals name tests that already
+exist — so each candidate still needs an agent to name the missing
+case from evidence it can cite, never invented titles). To point
 that derivation at the fleet's own evidence, `testSupplyDeriveBacklogItems`
 (`src/core/improve/test-supply-derive-backlog.ts`) folds the jobs ledger's
 per-area adverse outcomes — merged-then-reverted, recorded
