@@ -65,8 +65,15 @@ function fallbackEventLog(): string {
 }
 
 async function readEvents(path: string | undefined): Promise<string | null> {
-  if (path) return readText(path);
-  return await readText(defaultEventLog()) ?? await readText(fallbackEventLog());
+  // Bounded tail, same as the jobs ledger and every sibling outcome
+  // consumer: an append-only event log that outgrows the cap still yields
+  // its newest records instead of going dark on a whole-file read.
+  const candidates = path !== undefined ? [path] : [defaultEventLog(), fallbackEventLog()];
+  for (const candidate of candidates) {
+    const tail = await readLedgerTail(candidate, MAX_BYTES);
+    if (tail.state === 'read') return tail.text;
+  }
+  return null;
 }
 
 function defaultJobsLedger(): string {

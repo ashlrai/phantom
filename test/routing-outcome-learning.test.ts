@@ -264,6 +264,23 @@ describe('outcome learning', () => {
     expect(critical.route.explanation).toBe('Sent to Devin because personal Codex resets in 40 min with 5% left.');
   });
 
+  it('reads the tail of an event log that outgrows the whole-file cap', async () => {
+    home = mkdtempSync(join(tmpdir(), 'outcome-events-tail-'));
+    const events = join(home, 'events.log');
+    // One comment line past the 8 MiB bound: the fold skips '#' rows, so the
+    // stamped outcome at the tail is the evidence a bounded read keeps where
+    // a whole-file read returned nothing.
+    const outcome = [
+      '2026-11-01 00:00:00 ASSIGN job=RQ-E1 resource=claude model=haiku type=code repo=phantom priority=normal',
+      '2026-11-01 00:10:00 OUTCOME job=RQ-E1 state=merged usage=0.2 minutes=5 breakage=0',
+    ].join('\n');
+    writeFileSync(events, `${'#'.repeat(8 * 1024 * 1024)}\n${outcome}\n`);
+    const report = await run(['--events', events, '--json']);
+    expect(report.code).toBe(0);
+    const body = JSON.parse(report.out) as { finished: number };
+    expect(body.finished).toBe(1);
+  });
+
   describe('jobs ledger outcomes', () => {
     const LEDGER = [
       JSON.stringify({ event: 'launch', job: 'J-1', repo: 'phantom', lane: 'devin', tier: 'work', model: 'swe-2-max', ts: '2026-11-01T00:00:00+00:00' }),

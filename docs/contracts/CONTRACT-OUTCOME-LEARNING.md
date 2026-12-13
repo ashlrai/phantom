@@ -415,7 +415,7 @@ lowercased — the granularity the ledger itself can distinguish.
 
 `learned-seat-evidence.ts` is the production join that was missing: it reads
 the same bounded evidence `phm fleet outcomes` folds — the dispatch event
-log (first readable canonical candidate, whole file capped at 8 MiB) and the
+log (first readable canonical candidate, newest 8 MiB tail) and the
 jobs-ledger tail (`ROUTER_OUTCOME_LEDGER_LIMIT`), plus the standing revert
 keys and the router censor config — through synchronous bounded readers, and
 hands `routeSeat` the pooled penalty and a one-line provenance note via
