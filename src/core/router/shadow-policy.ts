@@ -64,6 +64,7 @@ export const MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY = 'merge-check-failure-rate'
 export const MERGE_RECUT_RATE_SHADOW_POLICY = 'merge-recut-rate' as const;
 export const HINT_EXECUTION_RATE_SHADOW_POLICY = 'hint-execution-rate' as const;
 export const MERGE_RETRY_RATE_SHADOW_POLICY = 'merge-retry-rate' as const;
+export const MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY = 'merge-review-block-rate' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -99,7 +100,7 @@ export const SHADOW_POLICY_NAMES = [
   FAILURE_CLASS_COVERAGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY,
   ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY,
   MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY,
-  MERGE_RETRY_RATE_SHADOW_POLICY,
+  MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -371,6 +372,34 @@ export interface ShadowLaneStats {
    * records written before the field existed.
    */
   merge_retry_rate?: number | null;
+  /**
+   * The merge-review-block-rate policy's evidence share: cohort
+   * outcomes whose standing merge_queue record carries a recorded
+   * 'review' blocked reason — the merge queue's own reviewDecision
+   * block (CHANGES_REQUESTED or REVIEW_REQUIRED at observation
+   * time) — over merge_queue_known, the same coverage
+   * merge_queue_friction_rate reports — queue-observed outcomes,
+   * not review blocks — so the rates read on one denominator:
+   * merge_queue_friction_rate counts every recorded friction kind
+   * (blocked reasons, conflicts, failed checks, retries, recuts)
+   * alike, while this rate isolates the subset where the queue's
+   * review gate held the standing PR — the friction slice most
+   * attributable to whether the lane's work satisfies the repo's
+   * review decision rather than to queue waits, required checks,
+   * collisions, failed checks, retries or recuts. The tally runs
+   * over every queue-observed member outcome like the sibling
+   * evidence fields — held merges, resolved failures and in-flight
+   * claims alike — because the blocked receipt is recorded on the
+   * PR regardless of the job's merge resolution; a
+   * review-blocked-then-merged PR still burned the stall the merge
+   * verdict cannot see. The figure is correlational cohort
+   * evidence, never a causal claim — review blocks reflect
+   * reviewer availability and repo review policy as much as lane
+   * choice, and a repo-wide review backlog hits every lane alike.
+   * Null when merge_queue_known is 0 — unknown, never zero. Absent
+   * on records written before the field existed.
+   */
+  merge_review_block_rate?: number | null;
   /**
    * Cohort outcomes whose standing pull request carries a triggered
    * Devin review-gate observation with a recorded findings count —
@@ -2014,7 +2043,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, mergeReviewBlockHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2199,6 +2228,19 @@ export function evaluateShadowPolicy(
       // versus a failed submission), so a PR can carry one without
       // the other and the union is the honest retry evidence.
       if (q.retries > 0 || q.retry_failures > 0) cell.mergeRetryHits += 1;
+      // The merge-review-block tally counts the same queue-observed
+      // denominator merge-queue-friction divides by, isolating the
+      // review-gate slice of its any-friction union: a recorded
+      // 'review' blocked reason — the merge queue's own
+      // reviewDecision block (CHANGES_REQUESTED or REVIEW_REQUIRED
+      // at observation time) — from the queue-wait,
+      // required-checks, conflict, check-failure, retry and recut
+      // friction that reflects process or verdicts rather than the
+      // review gate holding the standing PR. The reason rides the
+      // producer's closed blocked vocabulary, so either receipt
+      // shape (a fresh block or a block still standing at the next
+      // observation) marks the outcome the same way.
+      if (q.blocked_reasons.includes('review')) cell.mergeReviewBlockHits += 1;
     }
     // The review-load evidence accumulates under the same coverage
     // rule foldReviewLoadOutcomes applies: every member outcome whose
@@ -2997,6 +3039,7 @@ export function evaluateShadowPolicy(
       merge_check_failure_rate: c.mergeQueueKnown > 0 ? round4(c.mergeCheckFailureHits / c.mergeQueueKnown) : null,
       merge_recut_rate: c.mergeQueueKnown > 0 ? round4(c.mergeRecutHits / c.mergeQueueKnown) : null,
       merge_retry_rate: c.mergeQueueKnown > 0 ? round4(c.mergeRetryHits / c.mergeQueueKnown) : null,
+      merge_review_block_rate: c.mergeQueueKnown > 0 ? round4(c.mergeReviewBlockHits / c.mergeQueueKnown) : null,
       review_load_known: c.reviewLoadKnown, review_findings_mean: c.reviewLoadKnown > 0 ? round4(c.reviewLoadSum / c.reviewLoadKnown) : null,
       launch_known: c.launchKnown, launch_fail_rate: c.launchKnown > 0 ? round4(c.launchFailures / c.launchKnown) : null,
       provider_wall_known: c.providerWallKnown, provider_wall_rate: c.providerWallKnown > 0 ? round4(c.providerWallHolds / c.providerWallKnown) : null,
@@ -5824,6 +5867,68 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['merge_retry_preference', 'no_escalation']
         : winners.length > 1 ? ['top_merge_retry_tie'] : ['live_merge_retry_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY) {
+    // merge-review-block-rate ranks the same eligible candidates by
+    // the recorded merge-review-block share over each lane's
+    // queue-observed cohort outcomes in this (repo, work_class) —
+    // outcomes whose standing merge_queue record carries a recorded
+    // 'review' blocked reason (the merge queue's reviewDecision
+    // block: CHANGES_REQUESTED or REVIEW_REQUIRED at observation
+    // time) over merge_queue_known, the same coverage
+    // merge-queue-friction divides by. This is the review-gate
+    // slice merge-queue-friction structurally cannot isolate: that
+    // policy counts every recorded friction kind alike — a review
+    // block reads the same there as a queue wait, a
+    // required-checks or conflict block, a failed check, a retry or
+    // a recut request — while merge-check-failure-rate counts only
+    // observed check failures and merge-conflict-rate every
+    // recorded collision. This measures only the friction where the
+    // queue's review gate held the standing PR — the slice most
+    // attributable to whether the lane's work satisfies the repo's
+    // review decision. The tally runs over every queue-observed
+    // member outcome like the sibling evidence fields — held
+    // merges, resolved failures and in-flight claims alike —
+    // because the blocked receipt is recorded on the PR regardless
+    // of the job's merge resolution; a review-blocked-then-merged
+    // PR still burned the stall the merge verdict cannot see. An
+    // outcome with no joined queue record contributes nothing:
+    // unknown queue behavior is never scored as clean or
+    // review-blocked. A lane is evidenced only when at least
+    // minSupport of its cohort outcomes carry recorded merge-queue
+    // evidence — the same bar merge-queue-friction applies, since
+    // the rate shares its denominator; lanes below that bar stay
+    // unranked. The share is correlational cohort evidence, never
+    // a causal claim — review blocks reflect reviewer availability
+    // and repo review policy as much as lane choice, and a
+    // repo-wide review backlog hits every lane alike. The lowest
+    // recorded share wins — a lane whose PRs keep drawing review
+    // blocks is the worse bet even when its total friction or
+    // collision rate looks ordinary — live keeps ties, and a
+    // disagreement means an evidenced lane strictly recorded a
+    // lower review-block share than the live lane's. 'supported'
+    // requires at least one eligible lane reaching the evidence
+    // bar — anything less is the same honest absence the sibling
+    // policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.merge_queue_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_merge_review_block_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.merge_review_block_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['merge_review_block_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_merge_review_block_tie'] : ['live_merge_review_block_best'],
       lane_stats: laneStats,
     };
   }
