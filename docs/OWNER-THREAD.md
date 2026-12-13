@@ -505,6 +505,15 @@ adapter — narrowed by `limit`/`contains`/`since`/`before` under the same
 rules; no caller file or path is accepted and `replies sync` stays a
 CLI-only write.
 
+`phm fleet leader-replies` is the fleet-CLI spelling of the same read —
+the identical `readLeaderReplies` projection, `parseLeaderRepliesArgs`
+grammar (`--limit`/`--contains`/`--since`/`--before`/`--frame`/`--json`)
+and `leaderRepliesLines` human lines, so the surfaces can never
+disagree; `--file` and `sync` stay on the `phm leader replies` spelling,
+the plan-log path resolves server-side exactly as the CLI does, an
+unreadable plan log exits 1, and the read writes nothing and sends
+nothing.
+
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.
 The same typed function, `syncLeaderReplies()` in `leader-thread.ts`, serves
