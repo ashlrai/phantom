@@ -587,7 +587,11 @@ which text mode prints after "planning skipped". A machine with no org leader
 to copy a file from also gets the self-serve contributor paths in the same
 message — `phm fleet supply --contributor --json` for pickable work,
 `phm node contributor status --json` for readiness and `phm node join --owner
-<scope> --watch` to offer the machine's compute (see
+<scope> --watch` to offer the machine's compute — and as the structured
+fields `repo`/`repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`,
+`guide`/`guideUrl`, the same pointer set `phm fleet supply`'s unreadable
+report and the contributor surfaces carry, so a --json consumer never parses
+the prose (see
 [add a computer](add-a-computer.md) and
 [contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)). The
 leader skips team planning and does not interpret null plan fields as zero

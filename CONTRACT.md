@@ -5291,9 +5291,14 @@ exits 0 with `schema: "org.plan.v1"`, `state: "not-configured"`, `file` naming
 the org.toml path probed (the `--file` override when given, else the default),
 `message` carrying the same remediation text mode prints, and `generatedAt`,
 `leader`, `budgets`, `roles`, `assignments`, `unassigned`, `held` and `joinsDir`
-all null. Text mode appends the same guidance `org join` and `org show` print
-for a missing file: where a copy comes from and how to start a new org with
-`phm org init`. Consumers, including the leader, skip team
+all null. The answer also carries the self-serve contributor pointer set as
+fields — `repo`, `repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`, `guide`
+and `guideUrl`, the same spellings `phm node contributor`'s plan and `phm
+fleet supply`'s unreadable-metrics report emit — so a --json consumer acts on
+the works-today paths without parsing `message` prose; they appear only on the
+not-configured answer. Text mode appends the same guidance `org join` and
+`org show` print for a missing file: where a copy comes from and how to start
+a new org with `phm org init`. Consumers, including the leader, skip team
 assignment planning without treating this as an empty plan or changing solo
 fleet capacity. Present but invalid or unreadable files still return
 `org.error.v1` with `code: "rejected"`. Configured plans keep their existing
