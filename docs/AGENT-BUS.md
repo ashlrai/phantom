@@ -3095,8 +3095,10 @@ mailbox's own priority/acceptance/id drain order, the first 20 shown with
 envelope `id` `phm bus ack` takes, the `to` label to pass verbatim as
 `--to`, raw `from`, `priority`, `ts`, `expiresAt`, the same scrubbed
 one-line `summary`, and `act:'mailbox-ack'` — the `phm bus ack <id>
---to <to>` clear every listed message takes (the item's own `id`/`to`
-fields carry the arguments; the field names the verb, never a grant); an
+--to <to>` clear every listed message takes (`ashlr fleet bus-mailbox
+ack <id> --to <to>` is the fleet spelling of the same verb; the item's
+own `id`/`to` fields carry the arguments; the field names the verb,
+never a grant); an
 absent store is a verified-empty `ok` and an
 unreadable one reports `unavailable`, never an empty list passed off as
 fact. The `board` section is the digest's window into the shared task
@@ -5233,7 +5235,7 @@ Nothing is moved or rewritten. Each existing directory keeps its role:
 | `$ASHLR_HOME/fleet/bus-transport/acks.json` | Ack ledger for the file-bus transport | Created on first transport `ack` |
 | `~/.ashlr-runs/bus/wake-queue.jsonl` | Wake hints, same row shape | None |
 | `$ASHLR_HOME/fleet/bus/hops.jsonl` | Hop log for wakes | None |
-| `$ASHLR_HOME/bus-mailbox/` (`phm bus send\|inbox\|ack`) | Per-recipient mailbox with acks, kept for its current users | Do not copy; see below |
+| `$ASHLR_HOME/bus-mailbox/` (`phm bus send\|inbox\|ack`; fleet spelling `ashlr fleet bus-mailbox`) | Per-recipient mailbox with acks, kept for its current users | Do not copy; see below |
 | `~/.ashlr/agentnet/bindings.json` | Slack peer session bindings | None; a callsign is a valid handle |
 
 To move an agent onto the unified bus:
@@ -5248,7 +5250,9 @@ To move an agent onto the unified bus:
 3. Turn existing `group:<room>:<topic>` rooms into channels by creating a
    channel with the room's name; posts to any topic of that room reach its members.
 4. Drain a `phm bus` mailbox with `phm bus inbox --to <label>` and
-   `phm bus ack`, then send new traffic with `phm agents bus dm`. The inbox
+   `phm bus ack` — `ashlr fleet bus-mailbox inbox\|ack` is the fleet
+   spelling of the same verbs — then send new traffic with
+   `phm agents bus dm`. The inbox
    read takes the same filter grammar every other bus read shares —
    `--from`/`--exclude-from`/`--with` through the identity registry,
    `--priority`, `--job`, `--channel`, `--since`/`--before`, `--contains`,
