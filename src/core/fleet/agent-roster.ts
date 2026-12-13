@@ -317,7 +317,7 @@ function fromDevin(row: DevinSession): RosterSession | null {
 }
 
 /** Claude Code `claude agents --json`: pid, cwd, kind, startedAt, plus sessionId, name, and status when set. */
-export function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
+function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -355,7 +355,7 @@ export function parseClaudeAgentsJson(raw: string): RosterSession[] | null {
 }
 
 /** Ollama GET /api/ps on loopback. `models` are the models loaded right now. */
-export function parseOllamaPs(raw: unknown): RosterSession[] | null {
+function parseOllamaPs(raw: unknown): RosterSession[] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const models = (raw as Record<string, unknown>)['models'];
   if (!Array.isArray(models)) return null;

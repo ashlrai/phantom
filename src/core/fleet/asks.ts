@@ -260,7 +260,7 @@ const PERCENT = /^(\d{1,3}(?:\.\d{1,2})?)\s*%?$/;
  * The reply a kind accepts, in plain words when it does not. A usage reply is a
  * percent (40, 40%, 12.5); anything else is refused with a hint, never guessed.
  */
-export function parseAnswerFor(kind: AskKind, raw: unknown): { ok: true; value: string } | { ok: false; hint: string } {
+function parseAnswerFor(kind: AskKind, raw: unknown): { ok: true; value: string } | { ok: false; hint: string } {
   const text = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (kind === 'usage') {
     const match = PERCENT.exec(text);

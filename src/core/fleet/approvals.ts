@@ -457,7 +457,7 @@ const clip = (text: string): string => {
 };
 
 /** The ledger's open asks as decision records; an agent's own-option approvals stay in `phm approvals`. */
-export function decisionRecordsOf(list: ApprovalsList): DecisionRecord[] {
+function decisionRecordsOf(list: ApprovalsList): DecisionRecord[] {
   return list.approvals.flatMap((a): DecisionRecord[] => a.kind === 'approval' ? [] : [{
     id: a.id, code: a.ref, kind: a.kind, question: a.question, asked_at: a.created, source: a.askedBy ?? 'needs-you ledger', expires_at: a.expires,
   }]);
