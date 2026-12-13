@@ -2935,10 +2935,14 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // populated view names the requested scopes the store does not know at
     // all, which the known members' rows would otherwise absorb silently.
     // A requested scope outside the store's known set has no node profile
-    // and no job, so naming it claims exactly that and nothing more. Text
-    // only, like rejoin/drift: the --json view stays the scope-filtered
-    // projection.
-    const scopeState = !json && (verb === 'status' || verb === 'list') &&
+    // and no job, so naming it claims exactly that and nothing more. Only an
+    // explicit --owner can miss: the absent-flag default resolves to a scope
+    // the store already proved it knows, and that scope's view is never
+    // empty, so the snapshot is paid only where a correction can exist.
+    // --json carries the same verdicts as knownScopes/unknownScopes fields
+    // beside the view (merged below) — the field names join, result and
+    // withdraw already use for the identical correction.
+    const scopeState = (verb === 'status' || verb === 'list') && flags.has('--owner') &&
       Array.isArray(out['nodes']) && Array.isArray(out['jobs']) && Array.isArray(out['owners'])
       ? diagSnapshot() : null;
     const storeScopes = scopeState === null ? null : ownerScopesFromState(scopeState);
@@ -3150,6 +3154,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         }
         if (session !== undefined) n.leave = `phm node leave --node ${n.nodeId} --session ${session}`;
       }
+      // The scope correction rides the envelope beside the per-node fixes:
+      // knownScopes is the field join, result and withdraw already carry for
+      // "the store knows these other scopes" — here on the empty view, where
+      // every requested scope was absent — and unknownScopes names the
+      // requested scopes a populated view could not serve ({missing, known}),
+      // the mixed --owner case the known members' rows would otherwise
+      // absorb. Both are the verdicts text prints as notes; an agent consumer
+      // reads them structured instead of parsing the scope line or running
+      // the human render for its fix.
+      if (knownScopes !== undefined && knownScopes.length > 0) out['knownScopes'] = knownScopes;
+      if (unknownScopes !== undefined) out['unknownScopes'] = unknownScopes;
     }
     console.log(json ? JSON.stringify({ schemaVersion: 1, command: verb, ...out,
       // A join --watch prints this envelope before its beat watch starts;

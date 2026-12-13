@@ -454,7 +454,14 @@ annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
 or finished job needs none — and an
-empty scope says so with the join command; each node's `lanes` lists its
+empty scope says so with the join command; an explicit `--owner` the store
+does not know gets the same mistyped-scope correction `--json` carries
+structured beside the view — `knownScopes` on the empty view (the other
+scopes the store knows, minus the requested ones — the field join, `result`
+and `withdraw` already use for the identical correction) and `unknownScopes`
+(`{missing, known}` — the requested scopes a populated view could not serve,
+the mixed `--owner` list case), so an agent consumer reads the verdict off
+the envelope instead of parsing the scope line; each node's `lanes` lists its
 advertised capability lanes — every cap but the `phm-<version>` build stamp,
 the same set `phm nodes` reports — so a community harness reads as a lane,
 never `[]`; `enqueue` says when the job id already
