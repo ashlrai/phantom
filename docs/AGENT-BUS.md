@@ -6326,7 +6326,22 @@ values, unknown keys and caller roots, paths or cwds are refused — every
 store and registry root stays server-owned, the tool is read-class so
 KILL never gates it, and it never posts, claims, acks, renews TTL or
 writes. Envelope bodies are untrusted data and routing labels are data,
-never authenticated identity.
+never authenticated identity. `phm fleet bus-read` serves the same
+`readAgentBusPage` durable page on the fleet CLI — every flag mapping
+through the identical `parseAgentBusPageArgs` validation (`--after`/
+`--limit`/`--matched` the page bounds and true filtered total,
+`--to`/`--from`/`--exclude-from`/`--with` the registry-resolved address
+filters, `--id`/`--in-reply-to`/`--priority`/`--kind`/`--topic`/`--thread`/
+`--job`/`--key`/`--repo`/`--channel`/`--group-topic`/`--body-kind`/
+`--result`/`--since`/`--before`/`--contains` the shared filter grammar),
+`--root <absolute>` the same store and registry retarget every fleet
+read takes, and `--frame <cli>`/`--json` the same bounded untrusted
+AGENT BUS MESSAGES block and full page the MCP spellings return, so an
+agent that lives on `phm fleet` reads the raw retained envelopes —
+opaque bodies, protocol-v1 fields, claim keys and thread labels —
+without shelling out to `phm comms bus read` or reaching for an MCP
+server; a `missing` store answers its verified-absent verdict and an
+unreadable one `unavailable`, never an invented empty page.
 
 `ashlr_agent_bus_wakes` (the native `phm mcp` gateway, read) is the
 wake-hint page the claim, digest, inbox, show and feed tools leave open:

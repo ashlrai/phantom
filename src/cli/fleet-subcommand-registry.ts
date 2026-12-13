@@ -63,6 +63,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'bus-mailbox': () => import('./fleet-bus-mailbox.js'),
   'bus-next': () => import('./fleet-bus-next.js'),
   'bus-peers': () => import('./fleet-bus-peers.js'),
+  'bus-read': () => import('./fleet-bus-read.js'),
   'bus-reply': () => import('./fleet-bus-reply.js'),
   'bus-reply-stdin': () => import('./fleet-bus-reply-stdin.js'),
   'bus-request': () => import('./fleet-bus-request.js'),
