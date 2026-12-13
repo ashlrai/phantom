@@ -3133,10 +3133,11 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
         && Array.isArray(out['nodes']) && (out['nodes'] as unknown[]).length > 0
       ? new Set(drive.plan().flatMap(r => r.nodeId === null ? [] : [r.nodeId]))
       : undefined;
-    // plan routes carry no per-job secrets, so a routed secrets job would read
-    // as ordinary automation work; the text note names the manual pull it
-    // actually needs. One snapshot read, text only — the --json routes stay
-    // the pure projection.
+    // plan routes carry no per-job secrets of their own, so a routed secrets
+    // job would read as ordinary automation work; the text note names the
+    // manual pull it actually needs, and the --json route below carries the
+    // same secret NAMES so a machine consumer sees the requirement too. One
+    // snapshot read, shared by the note and (lazily) the --json annotation.
     const secretsJobs = !json && verb === 'plan' && Array.isArray(out['routes']) && (out['routes'] as unknown[]).length > 0
       ? secretsJobNames(diagSnapshot)
       : undefined;
@@ -3174,6 +3175,26 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           if (typeof r.nodeId === 'string') {
             const session = sessions.get(r.nodeId);
             if (session !== undefined) r.pull = `phm node pull --node ${r.nodeId} --session ${session}`;
+          }
+        }
+      }
+    }
+    // The --json half of the secrets note: a routed route carries the secret
+    // NAMES its job declares (never values — the same names JobView.secrets
+    // exposes per job in status --json) so a plan→pull consumer sees the
+    // manual-pull requirement on the route itself instead of reading the bare
+    // `pull` as automation work. Only assigned routes carry it — an unrouted
+    // job's blocker, not its secrets, is what stops it, the same rule the text
+    // note follows — and it rides the snapshot pullRoutes already resolved
+    // for an assigned route, so an all-unrouted plan pays nothing.
+    if (json && verb === 'plan' && Array.isArray(out['routes'])) {
+      const routes = out['routes'] as { jobId?: unknown; nodeId?: unknown; secrets?: string[] }[];
+      if (routes.some(r => typeof r.nodeId === 'string')) {
+        const names = secretsJobNames(diagSnapshot);
+        for (const r of routes) {
+          if (typeof r.nodeId === 'string' && typeof r.jobId === 'string') {
+            const secrets = names.get(r.jobId);
+            if (secrets !== undefined) r.secrets = [...secrets];
           }
         }
       }
