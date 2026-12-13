@@ -69,7 +69,7 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const enoent = (error: unknown): boolean => record(error)?.code === 'ENOENT';
 
-export function resourceLabel(id: string): string {
+function resourceLabel(id: string): string {
   return LABELS[id] ?? id.replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
@@ -165,7 +165,7 @@ export function parseResources(value: unknown, source: MissionResource['source']
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export function parseSupervisorStatus(filename: string, text: string): MissionMain | null {
+function parseSupervisorStatus(filename: string, text: string): MissionMain | null {
   const named = STATUS_FILE.exec(filename);
   if (!named) return null;
   const repoField = /^repo:\s*([a-z0-9_.-]+\/[a-z0-9_.-]+)\s*$/im.exec(text);
@@ -200,7 +200,7 @@ function incidentTitle(raw: string): string {
   return prose(raw.replace(/^(?:OPEN|FIXED|UNKNOWN)\b\s*/i, ''), 120);
 }
 
-export function parseIncidents(text: string): MissionIncident[] {
+function parseIncidents(text: string): MissionIncident[] {
   const headed = text.split(/\n(?=##\s+)/).filter((chunk) => /^##\s+/m.test(chunk));
   const chunks = headed.length ? headed : text.split(/\n/).filter((line) => /^\s*-\s+/.test(line));
   const incidents: MissionIncident[] = [];
@@ -288,7 +288,7 @@ function modelFor(hints: readonly MissionModelHint[], lane: string, tier: string
   return null;
 }
 
-export function projectJobs(
+function projectJobs(
   lanes: readonly Pick<FleetRunsLane, 'lane' | 'running' | 'queued'>[],
   claimed: readonly Pick<FleetRunsClaim, 'lane' | 'tier'>[],
   hints: readonly MissionModelHint[],

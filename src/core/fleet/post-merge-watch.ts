@@ -492,17 +492,17 @@ function withinWindow(rows: readonly HistoryRow[], nowMs: number, windowMs: numb
 }
 
 /** Distinct repos with a fleet-attributed red within the window (the 2-repos kill rule). */
-export function redReposWithin(history: EscalationHistory, nowMs: number): string[] {
+function redReposWithin(history: EscalationHistory, nowMs: number): string[] {
   return [...new Set(withinWindow(history.reds, nowMs, RED_REPOS_WINDOW_MS).map((r) => r.repo.toLowerCase()))].sort();
 }
 
 /** Reverts landed within the window (the 3-reverts kill rule). */
-export function revertsWithin(history: EscalationHistory, nowMs: number): number {
+function revertsWithin(history: EscalationHistory, nowMs: number): number {
   return withinWindow(history.reverts, nowMs, REVERTS_WINDOW_MS).length;
 }
 
 /** A PRIOR quarantine of `repo` within 7 days (excluding one for `landingId`) ⇒ this one escalates to owner-hold. */
-export function priorQuarantineWithin(
+function priorQuarantineWithin(
   history: EscalationHistory,
   repo: string,
   nowMs: number,
@@ -1552,7 +1552,7 @@ function safeKillActive(deps: PostMergeWatchDeps): boolean {
 // Production defaults
 // ---------------------------------------------------------------------------
 
-export function defaultPostMergeWatchDeps(): PostMergeWatchDeps {
+function defaultPostMergeWatchDeps(): PostMergeWatchDeps {
   return {
     now: () => Date.now(),
     ciStatus: githubCiStatus,
@@ -1669,7 +1669,7 @@ export async function githubCiStatus(repo: string, sha: string, fetchImpl: Fetch
   return classifyCi(runs, statuses);
 }
 
-export async function githubReadCommit(repo: string, sha: string, fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike): Promise<CommitInfo | null> {
+async function githubReadCommit(repo: string, sha: string, fetchImpl: FetchLike = globalThis.fetch as unknown as FetchLike): Promise<CommitInfo | null> {
   if (!GIT_SHA_RE.test(sha)) return null;
   const body = await githubGet(repo, `/commits/${sha}`, fetchImpl) as Record<string, unknown> | null;
   if (!body || typeof body['sha'] !== 'string') return null;
