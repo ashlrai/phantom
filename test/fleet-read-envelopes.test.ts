@@ -23,6 +23,16 @@ import { cmdFleetMessages } from '../src/cli/fleet-messages.js';
 import { cmdFleetMergePace } from '../src/cli/fleet-merge-pace.js';
 import { cmdFleetModelVerify } from '../src/cli/fleet-model-verify.js';
 import { cmdFleetQueueLint } from '../src/cli/fleet-queue-lint.js';
+import { cmdFleetLaneAdapt } from '../src/cli/fleet-lane-adapt.js';
+import { cmdFleetLaneAuth } from '../src/cli/fleet-lane-auth.js';
+import { cmdFleetLaneAutohold } from '../src/cli/fleet-lane-autohold.js';
+import { cmdFleetLaneHold } from '../src/cli/fleet-lane-hold.js';
+import { cmdFleetLaneMerges } from '../src/cli/fleet-lane-merges.js';
+import { cmdFleetLaneModelDrift } from '../src/cli/fleet-lane-model-drift.js';
+import { cmdFleetLaneModels } from '../src/cli/fleet-lane-models.js';
+import { cmdFleetLaneModelSet } from '../src/cli/fleet-lane-model-set.js';
+import { cmdFleetLaneReward } from '../src/cli/fleet-lane-reward.js';
+import { cmdFleetLaneTarget } from '../src/cli/fleet-lane-target.js';
 
 const dirs: string[] = [];
 afterEach(async () => {
@@ -30,13 +40,15 @@ afterEach(async () => {
   await Promise.all(dirs.splice(0).map(d => rm(d, { recursive: true, force: true })));
 });
 
-/** Captures console.log (envelopes), console.error and stderr.write (prose). */
+/** Captures console.log (envelopes), console.error, stderr.write (prose)
+ * and stdout.write (lane-reward emits its envelope through it). */
 function capture() {
-  const out: string[] = [], err: string[] = [], stderr: string[] = [];
+  const out: string[] = [], err: string[] = [], stderr: string[] = [], stdout: string[] = [];
   vi.spyOn(console, 'log').mockImplementation((...chunks: unknown[]) => { out.push(chunks.map(String).join(' ') + '\n'); });
   vi.spyOn(console, 'error').mockImplementation((...chunks: unknown[]) => { err.push(chunks.map(String).join(' ') + '\n'); });
   vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => { stderr.push(String(chunk)); return true; });
-  return { out, err, stderr };
+  vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => { stdout.push(String(chunk)); return true; });
+  return { out, err, stderr, stdout };
 }
 
 function expectUsageEnvelope(out: string[], command: string, message?: string): void {
@@ -45,6 +57,18 @@ function expectUsageEnvelope(out: string[], command: string, message?: string): 
     schemaVersion: 1, command, readOnly: true,
     error: { code: 'usage', ...(message === undefined ? {} : { message: expect.stringContaining(message) }), fix: expect.stringContaining('--help') },
   });
+}
+
+/** The lane write verbs can mutate fleet state, so their envelopes never
+ * claim readOnly — but they keep the same {schemaVersion,command,error} shape. */
+function expectWriteEnvelope(out: string[], command: string, code = 'usage'): void {
+  expect(out).toHaveLength(1);
+  const envelope = JSON.parse(out[0]!);
+  expect(envelope).toMatchObject({
+    schemaVersion: 1, command,
+    error: { code, fix: expect.stringContaining('--help') },
+  });
+  expect(envelope.readOnly).toBeUndefined();
 }
 
 describe('fleet read verbs answer --json usage refusals with the command envelope', () => {
@@ -216,5 +240,170 @@ describe('fleet queue-lint --json failures', () => {
     expect(await cmdFleetQueueLint([], deps)).toBe(1);
     expect(out).toHaveLength(0);
     expect(errors).toEqual(['Unable to read queue files']);
+  });
+});
+
+describe('fleet lane verbs answer --json failures with the command envelope', () => {
+  it('lane-adapt, including a bad --since value', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetLaneAdapt(['--bogus', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-adapt', 'Usage: ashlr fleet lane-adapt');
+    expect(err.join('')).toContain('Usage: ashlr fleet lane-adapt');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneAdapt(['--since', 'soon', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-adapt');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneAdapt(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    expect(err.join('')).toContain('Usage: ashlr fleet lane-adapt');
+  });
+
+  it('lane-auth, which also raises Asks so its envelope is not read-only', async () => {
+    const { out, err } = capture();
+    const deps = {
+      read: vi.fn(async (): Promise<never> => { throw new Error('unreachable'); }),
+      raise: vi.fn(async () => [] as string[]),
+    };
+    expect(await cmdFleetLaneAuth(['--apply', '--json'], deps)).toBe(2);
+    expectWriteEnvelope(out, 'lane-auth');
+    expect(err.join('')).toContain('Usage:');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneAuth(['--json', '--json'], deps)).toBe(2);
+    expectWriteEnvelope(out, 'lane-auth');
+    expect(deps.read).not.toHaveBeenCalled();
+    expect(deps.raise).not.toHaveBeenCalled();
+  });
+
+  it('lane-reward, which emits through stdout.write', async () => {
+    const { stdout, stderr } = capture();
+    expect(await cmdFleetLaneReward(['--bogus', '--json'])).toBe(2);
+    expect(stdout).toHaveLength(1);
+    expect(JSON.parse(stdout[0]!)).toMatchObject({ schemaVersion: 1, command: 'lane-reward', readOnly: true,
+      error: { code: 'usage', fix: expect.stringContaining('--help') } });
+    expect(stderr.join('')).toContain('Usage:');
+    stdout.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneReward(['--bogus'])).toBe(2);
+    expect(stdout).toHaveLength(0);
+    expect(stderr.join('')).toContain('Usage:');
+  });
+
+  it('lane-models, including a relative --runs-dir', async () => {
+    const { out, stderr } = capture();
+    expect(await cmdFleetLaneModels(['--bogus', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-models', 'fleet lane-models');
+    expect(stderr.join('')).toContain('fleet lane-models');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModels(['--runs-dir', 'relative', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-models', 'requires an absolute path');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModels(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+  });
+
+  it('lane-model-drift, which gained --help and answers refusals with the envelope', async () => {
+    const { out, stderr } = capture();
+    expect(await cmdFleetLaneModelDrift(['--help'])).toBe(0);
+    expect(out.join('')).toContain('lane-model-drift');
+    out.length = 0;
+    expect(await cmdFleetLaneModelDrift(['--bogus', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-model-drift', 'fleet lane-model-drift');
+    expect(stderr.join('')).toContain('fleet lane-model-drift');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModelDrift(['--models', 'relative', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-model-drift');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModelDrift(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+  });
+
+  it('lane-merges, including a bad --hours value and a duplicated --json', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetLaneMerges(['--bogus', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-merges', 'invalid fleet lane-merges arguments');
+    expect(err.join('')).toContain('invalid fleet lane-merges arguments');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneMerges(['--hours', '0', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-merges', '--hours must be within 1..168');
+    out.length = 0;
+    expect(await cmdFleetLaneMerges(['--json', '--json'])).toBe(2);
+    expectUsageEnvelope(out, 'lane-merges');
+  });
+
+  it('lane-autohold', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetLaneAutohold(['--bogus', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-autohold');
+    expect(err.join('')).toContain('Invalid arguments');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneAutohold(['--minutes', '0', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-autohold');
+    out.length = 0;
+    expect(await cmdFleetLaneAutohold(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+  });
+
+  it('lane-hold usage refusals and a typed operational code', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetLaneHold(['--bogus', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-hold');
+    expect(err.join('')).toContain('Invalid arguments');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneHold(['some-lane', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-hold');
+    out.length = 0; err.length = 0;
+    expect(await cmdFleetLaneHold(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    // A well-formed write against an empty runs dir fails with a typed
+    // LaneHoldError code, not 'usage' — exit stays 1.
+    const home = await mkdtemp(join(tmpdir(), 'lane-hold-envelope-')); dirs.push(home);
+    const code = await cmdFleetLaneHold(['some-lane', '--minutes', '30', '--reason', 'test', '--json', '--runs-dir', home]);
+    expect(code).toBe(1);
+    const envelope = JSON.parse(out[out.length - 1]!);
+    expect(envelope).toMatchObject({ schemaVersion: 1, command: 'lane-hold' });
+    expect(['unknown-lane', 'not-held', 'manual-hold', 'unavailable']).toContain(envelope.error.code);
+    expect(envelope.readOnly).toBeUndefined();
+  });
+
+  it('lane-model-set usage refusals and a typed write error', async () => {
+    const { out, stderr } = capture();
+    expect(await cmdFleetLaneModelSet(['--bogus', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-model-set', 'usage');
+    expect(stderr.join('')).toContain('fleet lane-model-set');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModelSet(['lane-a', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-model-set');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneModelSet(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    // A missing models.json surfaces as the typed 'models-missing' code.
+    const home = await mkdtemp(join(tmpdir(), 'lane-model-set-envelope-')); dirs.push(home);
+    const code = await cmdFleetLaneModelSet(['lane-a', 'some-model', '--json', '--models', join(home, 'absent.json')]);
+    expect(code).toBe(1);
+    expect(JSON.parse(out[out.length - 1]!)).toMatchObject({ schemaVersion: 1, command: 'lane-model-set',
+      error: { code: 'models-missing', fix: expect.any(String) } });
+  });
+
+  it('lane-target usage refusals, lane-unknown and a typed write error', async () => {
+    const { out, stderr } = capture();
+    expect(await cmdFleetLaneTarget(['--bogus', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-target');
+    expect(stderr.join('')).toContain('fleet lane-target');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneTarget(['a', 'b', 'c', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-target');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneTarget(['--reason', 'x', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-target');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneTarget(['lane', 'abc', '--json'])).toBe(2);
+    expectWriteEnvelope(out, 'lane-target');
+    out.length = 0; stderr.length = 0;
+    expect(await cmdFleetLaneTarget(['--bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    // An unknown lane on the read path answers exit 1 with the typed code.
+    const home = await mkdtemp(join(tmpdir(), 'lane-target-envelope-')); dirs.push(home);
+    expect(await cmdFleetLaneTarget(['ghost', '--json', '--runs-dir', home])).toBe(1);
+    expect(JSON.parse(out[out.length - 1]!)).toMatchObject({ schemaVersion: 1, command: 'lane-target',
+      error: { code: 'lane-unknown' } });
   });
 });
