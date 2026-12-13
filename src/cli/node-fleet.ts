@@ -2456,6 +2456,22 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // net than 'missing' alone: 'unknown' reports too). Naming it here as
       // well printed the same `gh auth login` fix twice on one reply.
       if (signIn.length > 0) out['providerSignIn'] = Object.fromEntries(signIn);
+      // providerLogin is providerSignIn's action half for --json consumers —
+      // the same per-provider login command the text lines name inline,
+      // keyed per reported provider so a scripted join fixes a 'signed-out'
+      // or 'unknown' verdict without re-deriving the command (claude's is
+      // `claude auth login`, not the `claude login` a guess would try) or
+      // making a second `phm node contributor status` read for it. Emitted
+      // only beside providerSignIn and only for the verdicts a login
+      // answers — 'signed-out' and 'unknown' — since 'ok' needs none and
+      // 'absent' needs the install first: the same boundary contributor
+      // status draws, so the two surfaces never disagree on which verdict a
+      // login command fixes.
+      const loginEntries = signIn
+        .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
+        .map(([provider]) => [provider,
+          (PROVIDER_LOGIN_COMMANDS as Readonly<Record<string, string>>)[provider] ?? `${provider} login`] as const);
+      if (loginEntries.length > 0) out['providerLogin'] = Object.fromEntries(loginEntries);
       // The node joined without its lane caps; name the broken file so the
       // first-run output says why instead of looking never-configured. The
       // localLanes object is the same projection contributor status prints —

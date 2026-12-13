@@ -65,10 +65,15 @@ installed but not signed in — or not installed at all — never reaches
 check could not complete, `absent` when no allowlisted binary exists — the
 install gap, whose fix names the provider's login command for after the
 install) and in a plain-words line with the lane's login command — the most
-common first-run gap is a CLI installed but never logged in. One exception
-keeps the reply to one fact per line: an absent provider the advertised
-caps already claim (a `claude` or `pack:claude-file` cap) stays with
-`unverifiedCaps`, which names that missing binary. `gh` is not a
+common first-run gap is a CLI installed but never logged in. The `--json`
+reply also carries `providerLogin` beside the verdicts — the same per-provider
+login command `phm node contributor status --json` reports, keyed only for
+the verdicts a login answers (`signed-out` and `unknown`; `absent` needs the
+install first and `ok` needs none), so a scripted join fixes the sign-in
+without re-deriving the command or making a second status read. One
+exception keeps the reply to one fact per line: an absent provider the
+advertised caps already claim (a `claude` or `pack:claude-file` cap) stays
+with `unverifiedCaps`, which names that missing binary. `gh` is not a
 provider lane, so it never appears under `providerSignIn`: its skipped
 verdict is named separately under `ghSignIn` below. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement

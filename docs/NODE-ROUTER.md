@@ -129,7 +129,14 @@ binary stays with `unverifiedCaps`) — is named under `providerSignIn` in
 when the check could not complete, `absent` when no allowlisted binary
 exists — so an installed-but-logged-out or never-installed `codex` or
 `claude` never reads as "no sign-ins detected" either (`gh` is never listed
-there; its verdicts are `ghAuth` and `ghSignIn`). An explicit `--caps` that names a
+there; its verdicts are `ghAuth` and `ghSignIn`). Beside the verdicts the
+reply also reports `providerLogin` in `--json` — the same per-provider login
+command contributor status reports, keyed only for the verdicts a login
+answers (`signed-out` and `unknown`; `absent` needs the install first, and
+`ok` needs none), so a scripted join fixes a broken sign-in without
+re-deriving the command (`claude`'s is `claude auth login`, not the
+`claude login` a guess would try) or making a second status read for it. An
+explicit `--caps` that names a
 provider lane — `codex`, `claude` or a provider pack cap such as
 `pack:codex-file`, which runs that provider's CLI — pays the same
 per-provider sign-in check once at join and reports the same map; a `--caps`
