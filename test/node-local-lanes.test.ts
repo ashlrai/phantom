@@ -683,6 +683,49 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
     expect(badInit.error.code).toBe('usage');
     expect(badInit.readOnly).toBeUndefined();
   });
+
+  it('cmdNode lanes --json carries localLaneInit only while the config is absent', async () => {
+    // The absent-config plan is the one held state `--init` fixes outright,
+    // and text mode already names the command through localLaneInitHint on the
+    // caps line. The --json report carries the same remediation as the
+    // `localLaneInit` field the join reply and contributor status report for
+    // the identical state, so a scripted consumer reads the runnable pointer
+    // off the report instead of parsing backoffReason prose. The field rides
+    // only while the config is genuinely absent: --init's own reply plans the
+    // file it just wrote (no longer absent), an enabled or disabled config
+    // needs no init, and a malformed one needs the hand edit its parse error
+    // names — localLaneInitCommand's boundary, never a guessed hint.
+    const run = async (argv: string[], laneDeps = deps({ headroom: headroom() })) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        await cmdNode(argv, { localLanes: laneDeps });
+        return JSON.parse(lines.at(-1)!);
+      } finally { vi.restoreAllMocks(); }
+    };
+    // Absent local-lanes.json: the read names the --init that creates it.
+    const absent = await run(['lanes', '--json']);
+    expect(absent.config).toBeNull();
+    expect(absent.plan.backoff).toBe('disabled');
+    expect(absent.localLaneInit).toBe('phm node lanes --init');
+    // --init writes the starter config then plans it: the config is no longer
+    // absent, so the same report drops the field (and stays unmarked — a write).
+    const inited = await run(['lanes', '--init', '--json']);
+    expect(inited.init.status).toBe('written');
+    expect(inited.localLaneInit).toBeUndefined();
+    // A present config — enabled or disabled — never invites an overwrite.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const enabled = await run(['lanes', '--json']);
+    expect(enabled.localLaneInit).toBeUndefined();
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const disabled = await run(['lanes', '--json']);
+    expect(disabled.localLaneInit).toBeUndefined();
+    // A malformed config needs the hand edit its parse error names, not --init.
+    writeFileSync(configPath, 'not json');
+    const malformed = await run(['lanes', '--json']);
+    expect(malformed.configError).not.toBeNull();
+    expect(malformed.localLaneInit).toBeUndefined();
+  });
 });
 
 describe('phm node lanes reports the oMLX endpoint verdict', () => {
