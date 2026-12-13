@@ -320,6 +320,7 @@ markers and the honest verdicts can never diverge.
 
 ```bash
 phm imessage doctor --json
+ashlr fleet imessage-doctor --json   # the same report on the fleet surface
 ```
 
 Five checks, each with a `state`, a `detail` and a `fixHint` that names the System
@@ -338,15 +339,20 @@ privacy settings; follow the `fixHint` yourself. Full Disk Access belongs to the
 app that launched `phm` (Terminal, iTerm, or the desktop app): enable it under
 System Settings > Privacy & Security > Full Disk Access, then restart that app.
 
-The same five-check report is served to agents on both MCP surfaces —
+The same five-check report is served to agents on the fleet CLI as
+`ashlr fleet imessage-doctor [--json]` and on both MCP surfaces —
 `fleet_imessage_doctor` on the isolated fleet server and
-`ashlr_comms_imessage_doctor` on the native `phm mcp` gateway — off one shared
-`src/core/comms/imessage-doctor-mcp.ts` adapter, so the argument rule, the
-fixed-code checks, the coverage marker and the honest verdict can never
-diverge; over MCP the `responsible_binary` check reports the executable's
-basename rather than the absolute install path the CLI prints locally, the
-last-send evidence is pinned to `~/.ashlr-runs` so an `ASHLR_RUNS_DIR`
-override cannot retarget it, and the payload passes the shared public-JSON
+`ashlr_comms_imessage_doctor` on the native `phm mcp` gateway — off one
+shared `src/core/comms/imessage-doctor-mcp.ts` adapter, so the argument
+rule, the fixed-code checks, the coverage marker and the honest verdict
+can never diverge; the fleet verb prints the same per-check lines
+`phm imessage doctor` prints by default, exits 0 only when every check
+passes (1 on a failing or unavailable read, 2 on usage) and refuses
+every token but `--json` before the read runs; over MCP the
+`responsible_binary` check reports the executable's basename rather
+than the absolute install path the CLI prints locally, the last-send
+evidence is pinned to `~/.ashlr-runs` so an `ASHLR_RUNS_DIR` override
+cannot retarget it, and the payload passes the shared public-JSON
 sanitize so home paths collapse to `~` before either wire.
 
 ## Leader replies by text

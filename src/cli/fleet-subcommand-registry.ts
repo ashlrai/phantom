@@ -236,6 +236,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'idle-lanes': () => import('./fleet-idle-lanes.js'),
   'idle-slots': () => import('./fleet-idle-slots.js'),
   'imessage-acks': () => import('./fleet-imessage-acks.js'),
+  'imessage-doctor': () => import('./fleet-imessage-doctor.js'),
   'imessage-path': () => import('./fleet-imessage-path.js'),
   'imessage-tasks': () => import('./fleet-imessage-tasks.js'),
   'inbox': () => import('./fleet-inbox.js'),
