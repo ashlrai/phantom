@@ -371,6 +371,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'path-batch': () => import('./fleet-path-batch.js'),
   'path-cochanges': () => import('./fleet-path-cochanges.js'),
   'path-history': () => import('./fleet-path-history.js'),
+  'peer-inbox': () => import('./fleet-peer-inbox.js'),
   'peer-ledger': () => import('./fleet-peer-ledger.js'),
   'pending-approvals': () => import('./fleet-pending-approvals.js'),
   'planner': () => import('./fleet-planner.js'),
