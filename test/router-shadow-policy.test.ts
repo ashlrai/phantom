@@ -3337,7 +3337,8 @@ describe('evaluateShadowPolicy session-handoff-rate', () => {
   // opt selects the session-handoff-rate ranking over the same outcome fold.
   const POLICY = { policy: SESSION_HANDOFF_RATE_SHADOW_POLICY } as const;
   const marketView = (lane: string): RouterOutcome['market_view'] =>
-    ({ lane, empty_rate: null, yield_rate: null, latency_s: null, cost_class: null, posture: null, utilization: null });
+    ({ lane, empty_rate: null, yield_rate: null, latency_s: null, cost_class: null, posture: null, utilization: null,
+      advisory_utilization: null, deadline_lead_s: null, spend_down_projected_unused_pct: null });
 
   it('picks the eligible lane with the lowest recorded handoff rate and disagrees when live is not it', () => {
     const req = mkRequest();
