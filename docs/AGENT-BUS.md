@@ -1082,7 +1082,21 @@ sees the same `unknown-channel`/`unavailable`/`retryable` verdicts, honest
 `matched`/`omitted`/`skipped` counts and per-row held/job annotations
 without reaching for the isolated fleet server or shelling out to `phm`;
 it likewise accepts no caller root or path and never posts, claims, acks
-or renews TTL. `--frame <cli>` prints the page as the same bounded block the
+or renews TTL. `phm fleet channel-read <channel>` serves the same
+`readAgentChannel` transcript page on the fleet CLI — the channel
+operand required under the same name grammar, every channel-read filter
+(`--topic`, `--from`, `--exclude-from`, `--with`, `--thread`,
+`--priority`, `--job`, `--since`, `--before`, `--contains`,
+`--in-reply-to`, `--id`, `--body-kind`, `--result`, `--key`, `--repo`)
+the identical narrowing rules `parseAgentBusChannelArgs` validates,
+`--matched`/`--after`/`--limit` the same page bounds and honest resume
+cursor, `--root` the same absolute store override every fleet read
+takes, and `--frame`/`--json` the same bounded untrusted block and full
+page the agents spelling prints, so an agent that lives on `phm fleet`
+reads a registered channel's transcript without shelling out to
+`agents bus` or reaching for an MCP server; a refused or unavailable
+read passes through untouched, never an invented empty transcript.
+`--frame <cli>` prints the page as the same bounded block the
 inbox `--frame` produces — identical markers, scrub, clip bound and
 held/holder/job bracket evidence for every CLI — with each post's bracket
 naming its `#<channel>:<topic>` so a multi-topic transcript keeps per-topic
