@@ -171,6 +171,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'drive': () => import('./fleet-drive.js'),
   'edges': () => import('./fleet-edges.js'),
   'edit-collisions': () => import('./fleet-edit-collisions.js'),
+  'email-diagnosis': () => import('./fleet-email-diagnosis.js'),
   'email-outbox': () => import('./fleet-email-outbox.js'),
   'email-outbox-await': () => import('./fleet-email-outbox-await.js'),
   'email-outbox-batch-await': () => import('./fleet-email-outbox-batch-await.js'),

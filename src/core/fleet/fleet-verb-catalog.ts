@@ -206,11 +206,13 @@ const READ_ONLY_HELPERS = new Set([
   'archiveCandidateCount', 'archiveCandidates', 'archiveCount', 'archivePlans',
   'archiveStore', 'archiveExecution', 'cleanupEligibility', 'holdAllSeg',
   // Names that only look mutating: sendGate is bus-status's send-gate verdict
-  // section (a read, not a send), retryJobs a CI cohort report field, writeAudit
+  // section (a read, not a send), sendReplies is the email diagnosis's
+  // send-replies config verdict field (enabled/disabled/unknown — a read,
+  // never a send), retryJobs a CI cohort report field, writeAudit
   // an injected no-op audit sink (voidAudit), runEvalReport the eval-report
   // runner, openError an error-string formatter, and holdFile/holdPath/
   // holdSource rebase-plan's hold-list path variables — all pure reads.
-  'sendGate', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
+  'sendGate', 'sendReplies', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
   'holdFile', 'holdPath', 'holdSource',
   // write-budget's plan renderer and status.json folder: the 'write' lead
   // only looks mutating — fleet-write-budget.ts is read-only end to end.
