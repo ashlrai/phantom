@@ -7,7 +7,7 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
   REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
@@ -6795,6 +6795,142 @@ describe('evaluateShadowPolicy repeat-task-rate', () => {
       reason_codes: ['live_repeat_task_best'],
     });
     expect(thin.lane_stats[1]).toMatchObject({ repeat_known: 2, repeat_rate: 0.5 });
+  });
+});
+
+describe('evaluateShadowPolicy failure-class-coverage', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the failure-class-coverage ranking over the same outcome
+  // fold. A classifiable-failure outcome is one whose recorded verdicts
+  // made a failure classification owed: a finish row's empty_class
+  // resolved to the producer's classified-empty 'error'/'unknown' kinds,
+  // or a standing launch_failed 'give_up' whose bounded reason is the
+  // same label failure_class joins. Of those, a non-null failure_class
+  // marks the attribution — the numerator — while a null one is the
+  // recorded capture hole. 'no_diff' finishes, retry-standing launch
+  // failures, non-empty finishes and outcomes with no classifiable
+  // evidence contribute nothing — unknown stays unknown.
+  const POLICY = { policy: FAILURE_CLASS_COVERAGE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose classifiable-failure cohort recorded the highest failure_class attribution share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four classifiable outcomes — a1 an error finish
+      // whose failure_class joined, a2 an error finish whose label
+      // never joined (the capture hole), a3 an unknown finish whose
+      // label joined, a4 a launch give_up whose bounded reason joined
+      // — coverage 3/4. a5 is a clean held merge and a6 a 'no_diff'
+      // finish: neither owed a classification, neither dilutes the
+      // denominator.
+      mkOutcome('a1', 'alpha', false, { empty_class: 'error', failure_class: 'agent_error' }),
+      mkOutcome('a2', 'alpha', false, { empty_class: 'error', failure_class: null }),
+      mkOutcome('a3', 'alpha', false, { empty_class: 'unknown', failure_class: 'exit_missing' }),
+      mkOutcome('a4', 'alpha', false, { launch_fail_action: 'give_up', launch_fail_reason: 'quota', failure_class: 'quota' }),
+      mkOutcome('a5', 'alpha', true),
+      mkOutcome('a6', 'alpha', false, { empty_class: 'no_diff', failure_class: null }),
+      // beta: three classifiable outcomes, every label joined — an
+      // error finish, an unknown finish and a launch give_up —
+      // coverage 3/3, the strictly better attribution record. b4 a
+      // clean held merge and b5 a retry-standing launch failure (the
+      // receipt recorded no give_up) contribute nothing.
+      mkOutcome('b1', 'beta', false, { empty_class: 'error', failure_class: 'pool_error' }),
+      mkOutcome('b2', 'beta', false, { empty_class: 'unknown', failure_class: 'no_exit' }),
+      mkOutcome('b3', 'beta', false, { launch_fail_action: 'give_up', launch_fail_reason: 'provider_wall', failure_class: 'provider_wall' }),
+      mkOutcome('b4', 'beta', true),
+      mkOutcome('b5', 'beta', false, { launch_fail_action: 'retry', launch_fail_reason: 'transient', failure_class: null }),
+      // Classifiable failures in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort —
+      // beta's extra uncovered failures would each visibly lower its
+      // coverage if they did.
+      mkOutcome('r1', 'beta', false, { empty_class: 'error', failure_class: null, repo: 'other-repo' }),
+      mkOutcome('r2', 'beta', false, { empty_class: 'error', failure_class: null, repo: 'other-repo' }),
+      mkOutcome('r3', 'beta', false, { empty_class: 'error', failure_class: null, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', false, { empty_class: 'error', failure_class: null, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', false, { empty_class: 'error', failure_class: null, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', false, { empty_class: 'error', failure_class: null, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'failure-class-coverage', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['failure_class_coverage_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', failure_class_known: 4, failure_class_coverage: 0.75 }),
+      expect.objectContaining({ lane: 'beta', failure_class_known: 3, failure_class_coverage: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded coverage, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three classifiable outcomes, every label joined —
+      // coverage 1.
+      mkOutcome('a1', 'alpha', false, { empty_class: 'error', failure_class: 'agent_error' }),
+      mkOutcome('a2', 'alpha', false, { empty_class: 'unknown', failure_class: 'no_exit' }),
+      mkOutcome('a3', 'alpha', false, { launch_fail_action: 'give_up', launch_fail_reason: 'quota', failure_class: 'quota' }),
+      // beta: three classifiable outcomes, one label missing —
+      // coverage 2/3.
+      mkOutcome('b1', 'beta', false, { empty_class: 'error', failure_class: 'pool_error' }),
+      mkOutcome('b2', 'beta', false, { empty_class: 'error', failure_class: null }),
+      mkOutcome('b3', 'beta', false, { empty_class: 'unknown', failure_class: 'exit_missing' }),
+    ], POLICY);
+    // alpha 3/3 vs beta 2/3 — live keeps the strictly better record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_failure_class_coverage_best'],
+    });
+    // Equal recorded coverage ties at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', false, { empty_class: 'error', failure_class: 'agent_error' }),
+      mkOutcome('a2', 'alpha', false, { empty_class: 'error', failure_class: null }),
+      mkOutcome('a3', 'alpha', false, { empty_class: 'unknown', failure_class: 'no_exit' }),
+      mkOutcome('b1', 'beta', false, { empty_class: 'error', failure_class: 'pool_error' }),
+      mkOutcome('b2', 'beta', false, { empty_class: 'error', failure_class: null }),
+      mkOutcome('b3', 'beta', false, { empty_class: 'unknown', failure_class: 'exit_missing' }),
+    ], POLICY);
+    // Both lanes post 2/3 — the tie keeps live's pick.
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_failure_class_coverage_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the classifiable-failure bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none owed a classification — coverage is
+    // unknown, never a guessed pick.
+    const noEvidence = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+      // 'no_diff' finishes and retry-standing launch failures are real
+      // outcomes but never owed a failure classification.
+      mkOutcome('a4', 'alpha', false, { empty_class: 'no_diff' }),
+      mkOutcome('b4', 'beta', false, { launch_fail_action: 'retry', launch_fail_reason: 'transient' }),
+    ], POLICY);
+    expect(noEvidence).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_failure_class_evidence'],
+    });
+    expect(noEvidence.lane_stats[0]).toMatchObject({ failure_class_known: 0, failure_class_coverage: null });
+    // Thin evidence stays unranked: beta's two classifiable outcomes are
+    // under the support bar even though both labels joined.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', false, { empty_class: 'error', failure_class: 'agent_error' }),
+      mkOutcome('a2', 'alpha', false, { empty_class: 'error', failure_class: null }),
+      mkOutcome('a3', 'alpha', false, { empty_class: 'unknown', failure_class: 'no_exit' }),
+      mkOutcome('b1', 'beta', false, { empty_class: 'error', failure_class: 'pool_error' }),
+      mkOutcome('b2', 'beta', false, { empty_class: 'unknown', failure_class: 'exit_missing' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_failure_class_coverage_best'],
+    });
+    expect(thin.lane_stats[0]).toMatchObject({ failure_class_known: 3, failure_class_coverage: 0.6667 });
+    expect(thin.lane_stats[1]).toMatchObject({ failure_class_known: 2, failure_class_coverage: 1 });
   });
 });
 

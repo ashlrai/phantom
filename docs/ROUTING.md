@@ -6973,3 +6973,115 @@ for every policy, so the per-lane
 redundant-repeat evidence rides the
 journal whatever pick the record
 names.
+
+A forty-seventh registered policy,
+`failure-class-coverage`, ranks the
+same eligible candidates by the
+recorded failure-attribution share
+over each lane's
+classifiable-failure cohort outcomes
+in this (repo, work_class) —
+`failure_class`-carrying outcomes
+over the outcomes whose recorded
+verdicts made a classification
+owed. The owed set is exactly the
+surfaces the producer contract
+always labels: a finish row's
+`empty_class` resolved to the
+producer's classified-empty `error`
+or `unknown` kinds — the two kinds
+`classify_empty_failure` labels
+unconditionally (`agent_exit_nonzero`,
+`exit_status_missing` and the
+provider, sandbox and tool-missing
+families) — or a standing
+`launch_failed` `give_up` whose
+recorded bounded `reason`
+(`launch_fail_reason` non-null) is
+the same label `failure_class`
+joins. This is the per-lane
+failure-diagnosis completeness
+every realized-outcome policy
+structurally cannot see: merge
+rate, failure rate, exit health,
+launch churn and the wait/cost
+family all score a dead job the
+same whether the fleet recorded
+WHY it died or not — a lane whose
+classifiable failures systematically
+arrive with no joined
+`failure_class` posts the same
+tallies over evidence no audit can
+decompose into provider walls,
+agent errors, timeouts or capture
+gaps, while a fully attributed
+lane's identical `failure_rate` is
+diagnosable down to the recorded
+cause. The outcome fold already
+joins the label — the finish row's
+`failure_class`/`failure_reason`/
+`pool_error` precedence and the
+`give_up` reason — and the tune
+cohort's non-held `failure_classes`
+tally plus weight-proposals'
+`unknown_failure_classes`
+diagnostic already publish the same
+per-cohort tallies as advisory
+context; nothing ranks lanes on
+attribution coverage. Surfaces
+the outcome fields cannot prove
+owed — a non-empty finish's
+`pool_error` label, the devin
+pool's nonzero-exit
+`failure_class`, and pre-field
+finish rows whose `empty_class`
+never resolved — stay out of the
+denominator rather than guessed
+at: unknown stays unknown. The
+share is correlational cohort
+evidence, never a causal claim —
+it reflects the lane's
+finish/launch dialect coverage
+(which producers stamp
+`failure_reason`, `pool_error` and
+`give_up` reasons onto the rows
+the lane's jobs produce) as much
+as lane choice, and a fleet-wide
+dispatcher or ledger change that
+drops the labels hits every lane
+alike. A lane is evidenced only
+when at least `minSupport` (3) of
+its cohort outcomes carry
+classifiable-failure evidence;
+lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_failure_class_evidence`) when
+no eligible lane reaches the bar,
+never a guessed pick. The highest
+recorded share wins — a lane
+whose failures the fleet can
+actually explain gives every
+sibling policy's verdicts on it an
+actionable cause to route
+around — live keeps ties, and a
+disagreement means an evidenced
+lane strictly recorded a higher
+attribution share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`class-failure-avoidance` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy failure-class-coverage`
+runs the same comparison by hand.
+Each record's `lane_stats` entries
+also carry
+`failure_class_known`/
+`failure_class_coverage` for every
+policy, so the per-lane
+failure-attribution evidence rides
+the journal whatever pick the
+record names.

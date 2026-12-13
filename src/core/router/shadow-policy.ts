@@ -57,6 +57,7 @@ export const PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY = 'preferred-lane-keep-rate'
 export const USAGE_COVERAGE_SHADOW_POLICY = 'usage-coverage' as const;
 export const ALREADY_DONE_RATE_SHADOW_POLICY = 'already-done-rate' as const;
 export const REPEAT_TASK_RATE_SHADOW_POLICY = 'repeat-task-rate' as const;
+export const FAILURE_CLASS_COVERAGE_SHADOW_POLICY = 'failure-class-coverage' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -89,6 +90,7 @@ export const SHADOW_POLICY_NAMES = [
   SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY,
   PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY,
   ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY,
+  FAILURE_CLASS_COVERAGE_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -1579,6 +1581,62 @@ export interface ShadowLaneStats {
    * written before the field existed.
    */
   repeat_rate?: number | null;
+  /**
+   * failure-class-coverage's evidence count: cohort outcomes whose
+   * recorded verdicts made a failure classification owed — the
+   * finish row's `empty_class` resolved to the producer's two
+   * classified-empty kinds (`error` — a nonzero exit or pool error,
+   * `unknown` — no exit status recorded), which
+   * launch_precheck.classify_empty_failure always labels
+   * (`agent_exit_nonzero`/`exit_status_missing` and the provider,
+   * sandbox and tool-missing families), or a standing
+   * `launch_failed` give_up whose recorded bounded `reason`
+   * (`launch_fail_reason` non-null) is the same label
+   * `failure_class` joins. Tallied over every member outcome like
+   * the sibling evidence fields (held merges, resolved failures and
+   * in-flight claims alike): the classification is recorded on the
+   * job's finish or launch receipt, before any merge resolution — a
+   * job that recorded classifiable failure evidence and later merged
+   * through another path still carries it the merge verdict cannot
+   * see. Surfaces the outcome fields cannot prove owed — a
+   * non-empty finish's pool_error label, the devin pool's
+   * nonzero-exit `failure_class`, and pre-field finish rows whose
+   * empty_class never resolved — stay out of the denominator rather
+   * than guessed at: unknown stays unknown. An outcome whose
+   * retained window carried no classifiable failure evidence —
+   * never finished empty-classified or launch-given-up inside it,
+   * only clean no_diff finishes, pre-field rows, or evidence that
+   * aged out — contributes nothing, never a guessed classified or
+   * unclassified failure. Absent on records written before the
+   * field existed.
+   */
+  failure_class_known?: number;
+  /**
+   * failure_class-carrying outcomes over failure_class_known — the
+   * share of a lane's classifiable-failure cohort outcomes whose
+   * standing `failure_class` recorded a bounded cause label (the
+   * finish row's failure_class/failure_reason/pool_error precedence
+   * or the launch give_up's reason — the outcome fold's own join).
+   * This is the per-lane failure-attribution completeness the
+   * realized-outcome policies structurally cannot see: every
+   * merge-, exit-, wait- and cost-conditioned tally scores a
+   * failure the same whether the fleet recorded WHY it died or
+   * not, so a lane whose failures systematically arrive
+   * unclassified posts the same clean tallies over evidence no
+   * audit can decompose into provider walls, agent errors or
+   * capture gaps — the same "unknown stays unknown" honesty
+   * usage-coverage applies to token capture, applied here to the
+   * failure-cause channel. The rate is correlational cohort
+   * evidence, never a causal claim — it reflects the lane's
+   * finish/launch dialect coverage (which producers stamp
+   * failure_reason, pool_error and give_up reasons onto the rows
+   * the lane's jobs produce) as much as lane choice, and a
+   * fleet-wide dispatcher or ledger change that drops the labels
+   * hits every lane alike. Null when failure_class_known is 0 —
+   * unknown, never zero. Absent on records written before the
+   * field existed.
+   */
+  failure_class_coverage?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -1774,7 +1832,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2557,6 +2615,34 @@ export function evaluateShadowPolicy(
       cell.dupcheckKnown += 1;
       if (o.dupcheck_tag === 'already_done' || o.dupcheck_action === 'skip') cell.dupcheckAlreadyDone += 1;
     }
+    // The failure-class coverage evidence accumulates under the same
+    // coverage rule the sibling launch-verdict tallies apply: every
+    // member outcome whose recorded verdicts made a failure
+    // classification owed counts — held merges, resolved failures
+    // and in-flight claims alike, because the classification is
+    // written on the job's finish or launch receipt, before any
+    // merge resolution; a job that recorded classifiable failure
+    // evidence and later merged through another path still carries
+    // it the merge verdict cannot see. The owed set is exactly the
+    // surfaces the producer contract always labels: a finish row's
+    // empty_class resolved to `error` or `unknown` — the two
+    // classified-empty kinds classify_empty_failure labels
+    // unconditionally — or a standing launch_failed give_up whose
+    // recorded bounded reason (launch_fail_reason non-null) is the
+    // same label failure_class joins. Of those, a non-null
+    // failure_class marks the attribution this rate measures; a
+    // null one is the recorded capture hole — the classifier's
+    // position was filled but its label never joined. `no_diff`
+    // finishes (the producer's clean no-op, never labeled),
+    // non-empty finishes, retry-standing launch failures, pre-field
+    // rows and evidence that aged out contribute nothing, never a
+    // guessed classified or unclassified failure: unknown stays
+    // unknown.
+    if (o.empty_class === 'error' || o.empty_class === 'unknown'
+      || (o.launch_fail_action === 'give_up' && o.launch_fail_reason !== null)) {
+      cell.failureClassKnown += 1;
+      if (o.failure_class !== null) cell.failureClassCovered += 1;
+    }
   }
   // The preferred-lane keep evidence accumulates per lane id the
   // market's standing route_decision named as preferred_lane — the
@@ -2670,6 +2756,7 @@ export function evaluateShadowPolicy(
       usage_known: c.usageKnown, usage_coverage: c.usageKnown > 0 ? round4(c.usageCaptured / c.usageKnown) : null,
       dupcheck_known: c.dupcheckKnown, already_done_rate: c.dupcheckKnown > 0 ? round4(c.dupcheckAlreadyDone / c.dupcheckKnown) : null,
       repeat_known: c.repeatKnown, repeat_rate: c.repeatKnown > 0 ? round4(c.repeatDelivered / c.repeatKnown) : null,
+      failure_class_known: c.failureClassKnown, failure_class_coverage: c.failureClassKnown > 0 ? round4(c.failureClassCovered / c.failureClassKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
     };
@@ -5039,6 +5126,69 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['repeat_task_preference', 'no_escalation']
         : winners.length > 1 ? ['top_repeat_task_tie'] : ['live_repeat_task_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === FAILURE_CLASS_COVERAGE_SHADOW_POLICY) {
+    // failure-class-coverage ranks the same eligible candidates by
+    // the recorded failure-attribution share over each lane's
+    // classifiable-failure cohort outcomes in this (repo,
+    // work_class) — failure_class-carrying outcomes over the
+    // outcomes whose recorded verdicts made a classification owed
+    // (a finish row's empty_class resolved to the producer's
+    // classified-empty `error`/`unknown` kinds, or a standing
+    // launch_failed give_up whose bounded reason is the same label
+    // failure_class joins). This is the per-lane failure-diagnosis
+    // completeness every realized-outcome policy structurally
+    // cannot see: merge rate, failure rate, exit health, launch
+    // churn and the wait/cost family all score a dead job the same
+    // whether the fleet recorded WHY it died or not — a lane whose
+    // classifiable failures systematically arrive with no joined
+    // failure_class posts the same tallies over evidence no audit
+    // can decompose into provider walls, agent errors, timeouts or
+    // capture gaps, while a fully attributed lane's identical
+    // failure_rate is diagnosable down to the recorded cause. The
+    // outcome fold already joins the label — the finish row's
+    // failure_class/failure_reason/pool_error precedence and the
+    // give_up reason — and tune.ts's non-held failure_classes
+    // tally plus weight-proposals' unknown_failure_classes
+    // diagnostic already publish the same per-cohort tallies as
+    // advisory context; nothing ranks lanes on attribution
+    // coverage. The share is correlational cohort evidence, never
+    // a causal claim — it reflects the lane's finish/launch dialect
+    // coverage (which producers stamp failure_reason, pool_error
+    // and give_up reasons onto the rows the lane's jobs produce)
+    // as much as lane choice, and a fleet-wide dispatcher or
+    // ledger change that drops the labels hits every lane alike.
+    // A lane is evidenced only when at least minSupport of its
+    // cohort outcomes carry classifiable-failure evidence; lanes
+    // below that bar stay unranked — unknown attribution coverage
+    // is never scored as attributed or gapped. The highest recorded
+    // share wins — a lane whose failures the fleet can actually
+    // explain gives every sibling policy's verdicts on it an
+    // actionable cause to route around — live keeps ties, and a
+    // disagreement means an evidenced lane strictly recorded a
+    // higher attribution share than the live lane's. 'supported'
+    // requires at least one eligible lane reaching the evidence
+    // bar — anything less is the same honest absence the sibling
+    // policies return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.failure_class_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_failure_class_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.NEGATIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.failure_class_coverage!;
+      if (v > bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['failure_class_coverage_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_failure_class_coverage_tie'] : ['live_failure_class_coverage_best'],
       lane_stats: laneStats,
     };
   }
