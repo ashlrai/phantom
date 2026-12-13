@@ -67,7 +67,12 @@ cannot see, with `before`/`limit` plus the same view slice),
 includes the same adapter rollup as `phm comms status --json`, and
 `fleet_comms_status` (the identical status read `ashlr_comms_status`
 runs)/`fleet_comms_inbox` serve the status and pending-item
-projections of this thread.
+projections of this thread. `ashlr fleet comms-status` is the
+fleet-CLI spelling of the same `readOwnerCommsStatus` rollup —
+`--json` prints the `comms.owner-thread.status.v1` object
+byte-identical to `phm comms status --json` and the default prints
+the same `ownerCommsStatusLines` the comms spelling's owner-status
+view shares.
 
 The thread read takes `--channel <desktop|telegram|email|imessage|slack>`,
 `--direction <inbound|outbound>` (only what the owner sent, or only what we
