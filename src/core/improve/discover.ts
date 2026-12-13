@@ -4621,6 +4621,7 @@ import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { publishDripBacklogItems } from './publish-drip-backlog.js';
+import { publishJudgeBacklogItems } from './publish-judge-backlog.js';
 import { reapTimeoutBacklogItems } from './reap-timeout-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -6031,6 +6032,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the drip only ever holds this install's phantom
   // jobs (publishDripBacklogItems below).
   await feed('publishDripBacklogItems', () => publishDripBacklogItems({ repo }));
+
+  // Fresh-context publish judge verdicts: with PUBLISH_JUDGE_CMD set and
+  // no sensitive or G1-pinned path, publish.sh runs contrib/mac/
+  // judge_gate.py — a judge shown only the diff (200 KB cap), the job's
+  // done-contract and a tail of test evidence — which prints
+  // `JUDGE <pass|fail|leader-review> conf=<c> <reasons>` into the same
+  // <job>.publish receipt. Every non-pass outcome flips JUDGE_OK and
+  // prints `NOTE AUTO_MERGE skipped judge (leader review)`, leaving the
+  // PR unarmed for human review; judge_gate.py dying before printing
+  // leaves the NOTE with no verdict line. Until now the verdict line
+  // had no reader at all — job-state.ts and publish-drip parse only
+  // RESULT, land.ts reads RESULT/AUTO_MERGE notes, arm-gate owns the
+  // deferred-arm journals — so a gate deciding what may auto-merge was
+  // invisible to the loop that should notice when it keeps rejecting
+  // work or keeps breaking. Cells key per recorded repo (the RESULT PR
+  // url's owner/name) × verdict class — infra (conf 0 with the gate's
+  // own failure vocabulary), crash (skipped NOTE, no verdict), rejected
+  // (confident fails) and borderline (non-infra leader-reviews) — and
+  // emit at the sibling recurring bars of three adverse records across
+  // two distinct UTC days inside the 7-day window; pass verdicts and
+  // judge-less receipts are coverage only, truncated scans are stated
+  // as lower bounds, and only the fleet's own repository inherits the
+  // items since the receipts describe this install's publish machinery
+  // (publishJudgeBacklogItems below).
+  await feed('publishJudgeBacklogItems', () => publishJudgeBacklogItems({ repo }));
 
   // Per-job max-runtime watchdog events: the same journal's REAP TIMEOUT
   // family — job_watchdog()'s per-job kill decisions
