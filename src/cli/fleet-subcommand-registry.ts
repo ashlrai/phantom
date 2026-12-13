@@ -308,6 +308,7 @@ export const FLEET_SUBCOMMAND_LOADERS: Record<string, () => Promise<Record<strin
   'mains': () => import('./fleet-mains.js'),
   'map': () => import('./fleet-map.js'),
   'mason-digest': () => import('./fleet-mason-digest.js'),
+  'mason-inbox': () => import('./fleet-mason-inbox.js'),
   'mason-thread': () => import('./fleet-mason-thread.js'),
   'memory': () => import('./fleet-memory.js'),
   'merge-age': () => import('./fleet-merge-age.js'),
