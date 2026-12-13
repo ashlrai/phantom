@@ -205,7 +205,14 @@ is simply not advertised — the reply names that skipped verdict under
 `ghSignIn` (`missing`, `absent` or `unknown` — `absent` means no gh binary
 resolved, so the fix names installing gh first) with the same
 `gh auth login` + rejoin fix, so an installed-but-logged-out or missing gh
-never reads as "no sign-in detected".
+never reads as "no sign-in detected". The `--json` reply also carries
+`ghLogin` — `gh auth login` itself — beside `ghAuth` or `ghSignIn` when
+the join's gh check read `missing` or `unknown`: the same action-half
+field `providerLogin` gives provider lanes, emitted only for the verdicts
+a login answers (`absent` folds to `ghAuth` `unknown` but still withholds
+the command since the install comes first, `ok` needs none, and a check
+that never ran claims none), so a scripted join fixes the auth lane
+without re-deriving the command or a second status read.
 An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
 there — `ghAuth` still reports when the advertised caps include `gh`.
 The reply also reports `lanes` in `--json` — the advertised caps minus the

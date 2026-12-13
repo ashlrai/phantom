@@ -2204,12 +2204,13 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
     // cap may already advertise a CLI that cannot serve — naming it with its
     // login fix beats letting the advertisement read as verified either way.
     let providerProbes: ProviderProbe[] | undefined;
-    // The gh login verdict the bare join's sign-in probe already paid for;
-    // joinAuth reuses it for the record and the reply instead of probing
-    // twice. An explicit --caps — or an injected providerLanes seam — leaves
-    // it unset, and joinAuth probes once when the advertised caps include gh.
-    // It keeps the probe's wide GhAuthVerdict so the reply's ghSignIn can
-    // name 'absent'; joinAuth folds it to the NodeAuth the record validates.
+    // The gh login verdict the join's probe already paid for — the bare
+    // join's sign-in probe, or the once-per-join check an explicit --caps
+    // advertising gh runs below; joinAuth reuses it for the record and the
+    // reply instead of probing twice. It keeps the probe's wide
+    // GhAuthVerdict so the reply's ghSignIn can name 'absent' and ghLogin
+    // can draw the same install-first boundary on either path; joinAuth
+    // folds it to the NodeAuth the record validates.
     let joinGhAuth: GhAuthVerdict | undefined;
     // The same verdict folded to NodeAuth, computed before runNodeFleet so it
     // can ride the join itself: a node that advertises gh records its probed
@@ -2326,14 +2327,17 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       // probe already answered; an explicit --caps pays the same
       // `gh auth status --json hosts` check a --probe-auth beat runs, once, here instead of
       // after the join. A probe seam that throws stamps 'unknown': the check
-      // could not verify the login. joinGhAuth's wide verdict folds through
-      // nodeAuthOf — 'absent' has no NodeAuth state, so the record (and the
-      // ghAuth the reply mirrors from it) reads 'unknown', the same fold a
-      // --probe-auth beat applies.
+      // could not verify the login. joinGhAuth keeps the probe's wide
+      // verdict — the bare join's or this explicit --caps' — and folds
+      // through nodeAuthOf: 'absent' has no NodeAuth state, so the record
+      // (and the ghAuth the reply mirrors from it) reads 'unknown', the
+      // same fold a --probe-auth beat applies. The wide verdict stays on
+      // joinGhAuth so ghLogin can still tell 'absent' (install first)
+      // from 'unknown'.
       if (advertised.caps.includes('gh')) {
         if (joinGhAuth !== undefined) joinAuth = nodeAuthOf(joinGhAuth);
         else {
-          try { joinAuth = nodeAuthOf(ghProbe()); } catch { joinAuth = 'unknown'; }
+          try { joinGhAuth = ghProbe(); joinAuth = nodeAuthOf(joinGhAuth); } catch { joinAuth = 'unknown'; }
         }
       }
       // An explicit --caps that names a provider lane — codex or claude, or
@@ -2531,6 +2535,16 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
           !(Array.isArray(caps) && caps.includes('gh'))) {
         out['ghSignIn'] = joinGhAuth;
       }
+      // ghLogin is the gh verdicts' action half — the same `gh auth login`
+      // the text lines name inline — for the --json consumer providerLogin
+      // serves on provider lanes. It reads the probe's wide verdict, kept
+      // on both join paths, and emits only for the verdicts a login
+      // answers: 'missing' (gh ran and proved no usable login) and
+      // 'unknown' (the check could not complete). 'absent' needs the
+      // install first, 'ok' needs none, and a probe that never ran — or
+      // threw — claims no command: the same boundary providerLogin draws,
+      // with an 'absent' folded to ghAuth 'unknown' still withholding it.
+      if (joinGhAuth === 'missing' || joinGhAuth === 'unknown') out['ghLogin'] = 'gh auth login';
       // An explicit --caps is the operator's unverified claim: the sign-in
       // probe a bare join pays already required each lane's binary, so only
       // a manual advertisement can name an agent CLI this machine does not

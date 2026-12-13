@@ -121,7 +121,14 @@ the lane out of the advertisement under `ghSignIn` (`missing`, `absent` or
 `unknown` — `absent` means no gh binary resolved on PATH or at the checked
 install paths, so the fix names installing gh before `gh auth login`),
 with the `gh auth login` + rejoin fix — an installed-but-logged-out or
-missing gh never reads as "no sign-in detected". A provider CLI the same probe found installed
+missing gh never reads as "no sign-in detected". The reply also reports
+`ghLogin` in `--json` — `gh auth login` itself — beside `ghAuth` or
+`ghSignIn` when the join's gh check read `missing` or `unknown`, the same
+action half `providerLogin` gives provider lanes: `absent` needs the
+install first (it folds to `ghAuth` `unknown` yet still withholds the
+command), `ok` needs none, and a check that never ran claims none, so a
+scripted join fixes the auth lane without re-deriving the command or a
+second status read. A provider CLI the same probe found installed
 whose sign-in check did not pass — or whose binary is absent entirely, when
 the advertisement does not already claim it (a claimed provider's missing
 binary stays with `unverifiedCaps`) — is named under `providerSignIn` in
