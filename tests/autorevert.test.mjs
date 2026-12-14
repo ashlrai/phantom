@@ -11,10 +11,14 @@ import {
   autoMergeArgs,
   enqueueArgs,
   executePlan,
+  dispatchQueueArgs,
   headRunsArgs,
   isAutoRevertCommit,
   newerConclusionFromRuns,
   planAutorevert,
+  queueChecksStarted,
+  queueRefFor,
+  queueRefsArgs,
   planFixFollowUp,
   pullStateArgs,
   revertGitArgs,
@@ -354,7 +358,7 @@ test('settle approves pending runs, waits for green, then enqueues and logs the 
     { runsByPoll: [pending(11, 12), pending(), pending()] },
   );
   const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1, 1] });
-  assert.deepEqual(result, { result: 'in-merge-queue', enqueues: 1 });
+  assert.deepEqual(result, { result: 'in-merge-queue', enqueues: 1, dispatches: 0 });
   const approved = h.calls.filter((args) => args.join(' ').includes('/approve')).map((args) => args.at(-1));
   assert.deepEqual(approved, [
     'repos/ashlrai/phantom/actions/runs/11/approve',
@@ -423,6 +427,89 @@ test('executePlan enables auto-merge, then settles; a refused --auto falls throu
   await assert.rejects(() => executePlan(plan, run), /auto merge is not allowed/);
 });
 
+const queueSha = sha('e');
+const queueRef = 'gh-readonly-queue/master/pr-9-' + sha('f');
+const refsPayload = (name = queueRef, oid = queueSha) => ({ data: { repository: { refs: { nodes: [{ name, target: { oid } }] } } } });
+
+test('queue ref lookup matches only this pull request merge queue ref', () => {
+  assert.equal(queueRefsArgs(repo, 9).some((arg) => arg === 'prefix=refs/heads/gh-readonly-queue/master/pr-9-'), true);
+  assert.deepEqual(queueRefFor(refsPayload(), 9), { ref: queueRef, sha: queueSha });
+  assert.deepEqual(queueRefFor(refsPayload('refs/heads/' + queueRef), 9), { ref: queueRef, sha: queueSha });
+  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/master/pr-90-' + sha('f')), 9), null);
+  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/master/pr-8-' + sha('f')), 9), null);
+  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/main/pr-9-' + sha('f')), 9), null);
+  assert.equal(queueRefFor(refsPayload(queueRef, 'short'), 9), null);
+  assert.equal(queueRefFor({}, 9), null);
+  assert.deepEqual(dispatchQueueArgs(repo, queueRef), ['workflow', 'run', 'ci.yml', '--repo', repo, '--ref', queueRef]);
+  for (const bad of ['master', 'revert/selftest-9', 'gh-readonly-queue/main/pr-9-' + sha('f'), queueRef + ';x']) {
+    assert.throws(() => dispatchQueueArgs(repo, bad));
+  }
+  const ci = (event, head = queueSha, path = '.github/workflows/ci.yml') => ({ head_sha: head, event, path });
+  assert.equal(queueChecksStarted({ workflow_runs: [ci('merge_group')] }, queueSha), true);
+  assert.equal(queueChecksStarted({ workflow_runs: [ci('workflow_dispatch')] }, queueSha), true);
+  assert.equal(queueChecksStarted({ workflow_runs: [ci('merge_group', queueSha, '.github/workflows/merge-queue-reaper.yml')] }, queueSha), false);
+  assert.equal(queueChecksStarted({ workflow_runs: [ci('pull_request')] }, queueSha), false);
+  assert.equal(queueChecksStarted({ workflow_runs: [ci('merge_group', sha('a'))] }, queueSha), false);
+  assert.equal(queueChecksStarted({}, queueSha), false);
+});
+
+function queueHarness({ refs = [refsPayload()], runs = {} } = {}) {
+  const calls = [];
+  const logs = [];
+  let refPoll = -1;
+  const run = async (tool, args) => {
+    calls.push(args);
+    const text = args.join(' ');
+    if (text.includes('enqueuePullRequest')) return '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}';
+    if (text.includes('refPrefix')) {
+      refPoll += 1;
+      return JSON.stringify(refs[Math.min(refPoll, refs.length - 1)]);
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      return JSON.stringify({ data: { repository: { pullRequest: { ...ownPull, id: pullNode, headRefOid: headSha, state: 'OPEN', merged: false, isInMergeQueue: true, mergeStateStatus: 'CLEAN' } } } });
+    }
+    if (text.includes('/actions/runs?head_sha=')) {
+      const requested = text.split('/actions/runs?head_sha=')[1].split('&')[0];
+      return JSON.stringify({ workflow_runs: runs[requested] ?? [] });
+    }
+    if (args[0] === 'workflow' && args[1] === 'run') return '';
+    throw new Error('unexpected command ' + text);
+  };
+  return { run, calls, logs, log: (line) => logs.push(line), sleep: async () => {} };
+}
+const dispatchesOf = (h) => h.calls.filter((args) => args[0] === 'workflow' && args[1] === 'run').map((args) => args.at(-1));
+
+test('a queued revert with no merge_group run gets ci.yml dispatched once on its queue ref', async () => {
+  const h = queueHarness();
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1] });
+  assert.equal(result.result, 'in-merge-queue');
+  assert.equal(result.dispatches, 1);
+  assert.deepEqual(dispatchesOf(h), [queueRef]);
+});
+
+test('a queued revert whose queue sha already has a merge_group run is not dispatched', async () => {
+  const h = queueHarness({ runs: { [queueSha]: [{ head_sha: queueSha, event: 'merge_group', path: '.github/workflows/ci.yml' }] } });
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1] });
+  assert.equal(result.dispatches, 0);
+  assert.deepEqual(dispatchesOf(h), []);
+});
+
+test('a rebuilt merge group with a new queue sha is checked and dispatched again', async () => {
+  const nextSha = sha('b');
+  const nextRef = 'gh-readonly-queue/master/pr-9-' + sha('c');
+  const h = queueHarness({ refs: [refsPayload(), refsPayload(nextRef, nextSha)] });
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1] });
+  assert.equal(result.dispatches, 2);
+  assert.deepEqual(dispatchesOf(h), [queueRef, nextRef]);
+});
+
+test('a queue ref of another pull request is never dispatched', async () => {
+  const h = queueHarness({ refs: [refsPayload('gh-readonly-queue/master/pr-10-' + sha('f'))] });
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1] });
+  assert.equal(result.dispatches, 0);
+  assert.deepEqual(dispatchesOf(h), []);
+});
+
 test('ci.yml dispatches revert branches through the same check names and keeps the token job narrow', () => {
   const workflow = parse(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
   assert.equal(workflow.permissions.contents, 'read');
@@ -434,7 +521,7 @@ test('ci.yml dispatches revert branches through the same check names and keeps t
   assert.equal(workflow.on.pull_request_target, undefined);
   assert.equal(workflow.on.workflow_dispatch.inputs.autorevert_selftest.type, 'boolean');
   assert.equal(workflow.on.workflow_dispatch.inputs.autorevert_selftest.default, false);
-  const fast = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))";
+  const fast = "github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')))";
   assert.equal(workflow.jobs['fast-gate'].if, fast);
   assert.equal(workflow.jobs['clean-tree'].if, fast);
   assert.equal(workflow.jobs.quick.if, fast);
