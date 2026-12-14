@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { queueReportFromText } from '../core/queue-metrics.js';
 import { readQueueVisits } from '../core/queue/journal.js';
 import { estimateQueueStats } from '../core/queue/stats.js';
+import { queueFail } from './queue-envelope.js';
 
 const HELP = `Usage: phm queue [--json]
        phm queue top <id> | lane <id> <lane> | drop <id> [--dry-run] [--json]
@@ -46,6 +47,7 @@ top, lane and drop steer one queued job; see phm queue top --help.
 Job queue: use phm queue <command> --help for options; see docs/QUEUE.md.`;
 
 async function cmdQueueStats(args: string[]): Promise<number> {
+  const json = args.includes('--json');
   let windows: number[] | undefined;
   for (let i = 1; i < args.length; i++) {
     if (args[i] === '--json') continue;
@@ -53,11 +55,11 @@ async function cmdQueueStats(args: string[]): Promise<number> {
       const seconds = Number(args[++i]);
       if (Number.isFinite(seconds) && seconds > 0 && Number.isFinite(seconds * 1000)) { windows = [seconds * 1000]; continue; }
     }
-    console.error(HELP); return 2;
+    return queueFail(json, { command: 'stats', code: 'usage', message: HELP, fix: 'Run: phm queue --help', readOnly: true });
   }
   try {
     const stats = estimateQueueStats(await readQueueVisits(), Date.now(), windows);
-    if (args.includes('--json')) console.log(JSON.stringify(stats));
+    if (json) console.log(JSON.stringify(stats));
     else {
       for (const [scope, rows] of [['station', stats.stations], ['pool', stats.pools]] as const) {
         for (const row of rows) for (const w of row.windows) {
@@ -69,22 +71,26 @@ async function cmdQueueStats(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Queue statistics unavailable';
-    if (args.includes('--json')) console.log(JSON.stringify({ error: message }));
-    else console.error(message);
-    return 1;
+    return queueFail(json, { command: 'stats', code: 'error', message, fix: 'Run: phm queue --help', readOnly: true });
   }
 }
 
 async function cmdQueueReport(args: string[]): Promise<number> {
-  let file: string | undefined;
-  let json = false;
+  // --json is order-independent for the envelope but a doubled spelling is
+  // still the refused flag every verb parser rejects, so the loop tracks
+  // sightings while `json` answers includes() for every exit below.
+  const json = args.includes('--json');
+  let file: string | undefined, jsonSeen = false;
   for (let i = 1; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--json' && !json) json = true;
-    else if (arg === '--events' && file === undefined && args[i + 1] && !args[i + 1]!.startsWith('--')) file = args[++i];
-    else { console.error(HELP); return 2; }
+    if (arg === '--json') {
+      if (jsonSeen) return queueFail(json, { command: 'report', code: 'usage', message: HELP, fix: 'Run: phm queue --help', readOnly: true });
+      jsonSeen = true; continue;
+    }
+    if (arg === '--events' && file === undefined && args[i + 1] && !args[i + 1]!.startsWith('--')) { file = args[++i]; continue; }
+    return queueFail(json, { command: 'report', code: 'usage', message: HELP, fix: 'Run: phm queue --help', readOnly: true });
   }
-  if (!file) { console.error(HELP); return 2; }
+  if (!file) return queueFail(json, { command: 'report', code: 'usage', message: HELP, fix: 'Run: phm queue --help', readOnly: true });
   try {
     const report = queueReportFromText(await readFile(file, 'utf8'));
     if (json) console.log(JSON.stringify(report, null, 2));
@@ -96,8 +102,10 @@ async function cmdQueueReport(args: string[]): Promise<number> {
     }
     return 0;
   } catch (err) {
-    console.error(`queue report: ${err instanceof Error ? err.message : 'Unable to read events'}`);
-    return 1;
+    // --json used to print nothing on stdout here — only stderr prose — so a
+    // script could not tell the failure verdict from empty output.
+    return queueFail(json, { command: 'report', code: 'error',
+      message: `queue report: ${err instanceof Error ? err.message : 'Unable to read events'}`, fix: 'Run: phm queue --help', readOnly: true });
   }
 }
 
@@ -138,8 +146,10 @@ export async function cmdQueue(args: string[]): Promise<number> {
   }
   if (args.length === 0 || args.includes('--help') || args.includes('-h')) { console.log(HELP); return 0; }
   if (args[0] === 'stuck') {
-    if (args.slice(1).some(arg => arg !== '--json')) { console.error(HELP); return 2; }
     const jsonOut = args.includes('--json');
+    if (args.slice(1).some(arg => arg !== '--json')) {
+      return queueFail(jsonOut, { command: 'stuck', code: 'usage', message: HELP, fix: 'Run: phm queue --help', readOnly: true });
+    }
     // The same runs-root default readStuckQueue applies, resolved once so a
     // failed read can name the exact queue file it probed — the same honesty
     // phm fleet unfed gives a missing status.json.
@@ -160,14 +170,11 @@ export async function cmdQueue(args: string[]): Promise<number> {
       const message = missing
         ? `No dispatcher queue at ${queuePath}: this machine has no fleet router-queue.md. phm queue stuck reads the local dispatcher's queue — run it on a node running the fleet, or set ASHLR_RUNS_DIR to a runs root that has one.`
         : `Cannot read the dispatcher queue at ${queuePath}: the file exists but cannot be read.`;
-      if (jsonOut) console.log(JSON.stringify({ error: message }));
-      else console.error(message);
-      return 1;
+      return queueFail(jsonOut, { command: 'stuck', code: 'error', message, fix: 'Run: phm queue --help', readOnly: true });
     }
   }
   if (args[0] === 'stats') return cmdQueueStats(args);
   if (args[0] === 'report') return cmdQueueReport(args);
   if (args[0] === 'visits-sync') return (await import('./queue-visits-sync.js')).cmdQueueVisitsSync(args.slice(1));
-  console.error(HELP);
-  return 2;
+  return queueFail(args.includes('--json'), { command: 'queue', code: 'usage', message: HELP });
 }

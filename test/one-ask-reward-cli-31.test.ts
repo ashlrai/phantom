@@ -44,7 +44,7 @@ describe('fleet lane-reward', () => {
       { event: 'precheck_skip', job: 'RQ-FAKE-B9', lane: 'lane-b' },
     );
     const report = await readLaneReward({ deps: deps({ jobsText: read(text) }) });
-    expect(report).toMatchObject({ schema: 'fleet.lane-reward.v1', source: 'healthy', weight: 1,
+    expect(report).toMatchObject({ schema: 'fleet.lane-reward.v1', readOnly: true, source: 'healthy', weight: 1,
       attempts: 5, scored: 2, unscored: 3, meanReward: 0 });
     expect(report.lanes.map(lane => lane.lane)).toEqual(['lane-a', 'lane-b']);
     expect(report.lanes[0]).toMatchObject({ attempts: 3, scored: 1, unscored: 2, meanReward: 0,

@@ -8,10 +8,12 @@
  * (src/core/router/weight-replay-sync.ts, launched every twentieth
  * tick inside the foundry.selfImprove block of runReflectionMaintenance
  * in src/core/daemon/loop.ts — resident non-dry-run ticks only) folds
- * the same outcome read into a router-eval.v1 dataset, replays BOTH
- * the learned weight table and the `logged` baseline policy through
- * evaluateRouterPolicy, and appends one `router.weight-replay.v1` row
- * to `<runs>/metrics/router-weight-replay.jsonl`, deduplicated by an
+ * the same outcome read into a router-eval.v1 dataset, replays the
+ * learned weight table, the recorded tune-weights journal table and
+ * the complete builtin policy suite (logged, strict-pool, cheapest,
+ * hold-all) through evaluateRouterPolicy, and
+ * appends one `router.weight-replay.v1` row to
+ * `<runs>/metrics/router-weight-replay.jsonl`, deduplicated by an
  * evidence_sha content hash. `phm fleet router-weights` surfaces the
  * newest row as `latest_replay`.
  *
@@ -39,6 +41,33 @@
  *    each row already replays the full dataset — so no recurrence bar
  *    applies; the prompt quotes how many retained in-window rows
  *    cross the same bar as context.
+ *  - control-breach (ungated — recorded evidence, not pipeline
+ *    health): the newest in-window row's hold-all slice — the eval
+ *    harness's designed negative control, which holds every decision
+ *    and must therefore observe nothing — reports a nonzero observed
+ *    count. That is the integrity tripwire weight-replay-sync.ts
+ *    documents: an observed hold-all outcome means
+ *    evaluateRouterPolicy's change detection or the HOLD_ALL policy
+ *    itself broke, and every other slice's verdicts on that row are
+ *    suspect. Rows predating the builtin-suite fields carry no
+ *    hold-all slice and never emit; a null or absent slice stays
+ *    unknown, never a guessed breach.
+ *  - baseline-drift (ungated — recorded evidence, not pipeline
+ *    health): the newest in-window row's logged slice — the
+ *    recorded-choice baseline every other slice's verdict is read
+ *    against — reports a nonzero changed, unobserved or rejected
+ *    count. Those fields are designed zeros: loggedPolicy replays
+ *    each job's recorded chosen arm verbatim, an unchanged decision
+ *    resolves recorded/held/pending and never reaches the
+ *    counterfactual arms lookup, and a parsed dataset already
+ *    guarantees chosen sits inside candidates — so a nonzero means
+ *    the replay machinery drifted (duplicate dataset ids collapsing
+ *    the chosen map, decide() reading a field it must not,
+ *    slimPolicy mislabeling a sibling slice, resolveOne's change
+ *    detection) and every sibling slice's verdict on the row is
+ *    suspect — the positive mirror of the hold-all tripwire. logged
+ *    is a required slice, so an absent one never reaches this fold;
+ *    null coverage fields stay unknown and never fire.
  *  - pipeline health (foundry.selfImprove === true only): an
  *    unreadable or non-file journal (the sync's dedup read gets the
  *    same state and returns 'ledger-blocked', so nothing has appended
@@ -344,7 +373,7 @@ function joinHealthText(row: WeightReplayRow): string {
   return parts.length === 0 ? '' : ` Join health: ${parts.join('; ')}.`;
 }
 
-const EVIDENCE = 'The evidence is <runs>/metrics/router-weight-replay.jsonl — one router.weight-replay.v1 row per changed evidence window, appended by syncWeightReplay (src/core/router/weight-replay-sync.ts) as the \'weight-replay-sync\' off-tick job every twentieth tick inside the foundry.selfImprove block of runReflectionMaintenance (src/core/daemon/loop.ts), resident non-dry-run ticks only. Each pass folds readRouterOutcomes (src/core/router/outcomes.ts) — the same bounded metrics/jobs.jsonl plus side-ledger projection `phm eval dataset` and `phm fleet router-weights` share — into a router-eval.v1 dataset, replays the learned weight table (proposeRouterWeights\'s proposed_weight map through weightsRouterPolicy) and the `logged` baseline (builtinRouterPolicy) through evaluateRouterPolicy (src/core/eval/router-eval.ts), and dedups appends by evidence_sha. `phm fleet router-weights --json` surfaces the newest row as latest_replay; the rows are in-sample evidence — the weights were computed from the same window they are scored on, an upper bound on fit, never held-out proof.';
+const EVIDENCE = 'The evidence is <runs>/metrics/router-weight-replay.jsonl — one router.weight-replay.v1 row per changed evidence window, appended by syncWeightReplay (src/core/router/weight-replay-sync.ts) as the \'weight-replay-sync\' off-tick job every twentieth tick inside the foundry.selfImprove block of runReflectionMaintenance (src/core/daemon/loop.ts), resident non-dry-run ticks only. Each pass folds readRouterOutcomes (src/core/router/outcomes.ts) — the same bounded metrics/jobs.jsonl plus side-ledger projection `phm eval dataset` and `phm fleet router-weights` share — into a router-eval.v1 dataset, replays the learned weight table (proposeRouterWeights\'s proposed_weight map through weightsRouterPolicy), the recorded tune-weights journal table (the newest router.weights.v1 multipliers readTuneWeightTable folds, rescaled to eval weights) and the complete builtin policy suite — `logged` (the recorded-choice baseline), `strict-pool` (the counterfactual pool-faithful routing verdict), `cheapest` (the counterfactual cost-greedy verdict) and `hold-all` (the harness\'s negative control) — through evaluateRouterPolicy (src/core/eval/router-eval.ts), and dedups appends by evidence_sha. `phm fleet router-weights --json` surfaces the newest row as latest_replay; the rows are in-sample evidence — the weights were computed from the same window they are scored on, an upper bound on fit, never held-out proof.';
 
 const NO_CHANGE = 'If the journal has since recorded a sub-bar or fully-observed verdict, the weight table was tightened or the weight consumer wired, the divergence traces to work-class misclassification or lane placement already fixed, or the only missing piece is owner-side (foundry.selfImprove deliberately off, a pinned ops revision, the KILL switch, host sleep) — report no-change and name the evidence.';
 
@@ -357,7 +386,9 @@ type SignalKind =
   | 'journal-missing'
   | 'journal-corrupt'
   | 'journal-future-dated'
-  | 'divergence-unverifiable';
+  | 'divergence-unverifiable'
+  | 'control-breach'
+  | 'baseline-drift';
 
 interface Signal {
   kind: SignalKind;
@@ -415,7 +446,7 @@ function journalCorruptSignal(invalidLines: number, path: string): Signal {
     prompt: [
       `The weight-replay journal at ${path} reads as a regular file, but every one of its ${invalidLines} non-blank retained line(s) fails JSON.parse or parseWeightReplayRow — torn appends, hand edits, or rows written by a different or older contract.`,
       '',
-      `appendLedgerLine writes each router.weight-replay.v1 row as one complete JSON line, so a parse failure means either a crash mid-append left a partial line, the file was written by something other than syncWeightReplay, or the row shape drifted from what parseWeightReplayRow (src/core/router/weight-replay-sync.ts) validates — schema, a parseable 'at', a non-empty evidence_sha, a sane dataset count/hash and both policy slices with their metric reports. While foundry.selfImprove === true the next changed-evidence pass appends a fresh valid row, but the corrupt prefix keeps failing validation for every reader — including the dedup scan, which only trusts the newest parseable row.`,
+      `appendLedgerLine writes each router.weight-replay.v1 row as one complete JSON line, so a parse failure means either a crash mid-append left a partial line, the file was written by something other than syncWeightReplay, or the row shape drifted from what parseWeightReplayRow (src/core/router/weight-replay-sync.ts) validates — schema, a parseable 'at', a non-empty evidence_sha, a sane dataset count/hash and the required policy slices (weights, logged; tune_weights, strict_pool, cheapest and hold_all validated when the row carries them) with their metric reports. While foundry.selfImprove === true the next changed-evidence pass appends a fresh valid row, but the corrupt prefix keeps failing validation for every reader — including the dedup scan, which only trusts the newest parseable row.`,
       '',
       'What is in scope: read the first failing line directly and compare its keys to the WeightReplayRow interface; check whether a torn write or foreign process touched the file (the runs dir is host-local state); check whether the writer\'s shape drifted from the validator in a recent change. If a fresh pass has already appended a valid row and the corrupt lines are old history — report no-change and name the evidence.',
       '',
@@ -475,7 +506,7 @@ function divergenceUnverifiableSignal(
     prompt: [
       `Phantom's learned router-weight table would reroute ${cov.unobserved ?? 'unknown'} of ${cov.jobs ?? 'unknown'} recorded jobs${pct} — and every one of those reroutes replays 'unobserved', so the fleet's counterfactual check cannot say whether the learned weights beat the logged baseline.`,
       '',
-      `The newest in-window router.weight-replay.v1 row (at ${row.at}, evidence_sha ${evidenceSha}…) folded ${cov.jobs ?? 'unknown'} jobs and replayed both policies through evaluateRouterPolicy. Learned-table coverage: changed=${cov.changed ?? 'unknown'} unobserved=${cov.unobserved ?? 'unknown'} observed=${cov.observed ?? 'unknown'} resolved=${cov.resolved ?? 'unknown'} held=${cov.held ?? 'unknown'} pending=${cov.pending ?? 'unknown'} rejected=${cov.rejected ?? 'unknown'}. Logged-baseline coverage: changed=${loggedCov.changed ?? 'unknown'} unobserved=${loggedCov.unobserved ?? 'unknown'} observed=${loggedCov.observed ?? 'unknown'} resolved=${loggedCov.resolved ?? 'unknown'}.`,
+      `The newest in-window router.weight-replay.v1 row (at ${row.at}, evidence_sha ${evidenceSha}…) folded ${cov.jobs ?? 'unknown'} jobs and replayed its policy slices — the learned table, the recorded tune-weights journal table when the journal read, and the logged baseline — through evaluateRouterPolicy. Learned-table coverage: changed=${cov.changed ?? 'unknown'} unobserved=${cov.unobserved ?? 'unknown'} observed=${cov.observed ?? 'unknown'} resolved=${cov.resolved ?? 'unknown'} held=${cov.held ?? 'unknown'} pending=${cov.pending ?? 'unknown'} rejected=${cov.rejected ?? 'unknown'}. Logged-baseline coverage: changed=${loggedCov.changed ?? 'unknown'} unobserved=${loggedCov.unobserved ?? 'unknown'} observed=${loggedCov.observed ?? 'unknown'} resolved=${loggedCov.resolved ?? 'unknown'}.`,
       `Metric reports over each policy's observed subset — learned: ${policyMetricsText(row.policies.weights)}; logged: ${policyMetricsText(row.policies.logged)}. The subsets differ: the learned table's reports cover only the decisions it left unchanged (recorded outcomes) because changed decisions carry no counterfactual arms on live folds, while logged replays every recorded choice — the rates are recorded figures, not a like-for-like policy verdict.`,
       `Proposals behind the table: ${pProposed ?? 'unknown'} proposed / ${pRefused ?? 'unknown'} refused of ${pGroups ?? 'unknown'} groups over ${pKnown ?? 'unknown'} known / ${pUnknown ?? 'unknown'} unknown / ${pUnclassified ?? 'unknown'} unclassified outcomes; weight_table ${table.length} entr${table.length === 1 ? 'y' : 'ies'} (${nonNeutral.length} non-neutral${examples === '' ? '' : `, e.g. ${examples}`}); dataset unattributed=${unattributed ?? 'unknown'}.${joinHealthText(row)} ${ctx.inWindowCrossing} of ${ctx.inWindowRows} retained in-window rows cross the same bar${ctx.floors}.`,
       '',
@@ -484,6 +515,85 @@ function divergenceUnverifiableSignal(
       `The gap is evidence, not math: resolveOne (src/core/eval/router-eval.ts) marks a changed decision 'unobserved' when the job carries no frozen arms entry, and foldRouterEvalDataset (src/core/eval/router-dataset.ts) never emits arms — so a table that disagrees with recorded routing is scored only on the decisions it left alone. Find which side owns it: whether proposeRouterWeights' evidence floors (the fold's known-outcome minimum and 0.1 shift cap in src/core/router/weight-proposals.ts) justify rerouting this many jobs or the table is overfit to the window it was scored on; whether outcome capture can record counterfactual arms for dispatched jobs — the arms mechanism the eval contract already understands — so replays become verifiable instead of in-sample; or whether the divergence traces to work-class misclassification, lane placement, or a cause already fixed — ${NO_CHANGE}`,
       '',
       EVIDENCE,
+    ].join('\n'),
+  };
+}
+
+/**
+ * The hold-all negative-control tripwire: the slice replays a policy
+ * that holds every decision, so its coverage.observed — recorded plus
+ * counterfactual resolutions — must stay 0. A nonzero count means the
+ * eval harness resolved an outcome for a decision the control never
+ * dispatched: change detection or the HOLD_ALL policy broke, and the
+ * row's other slices are suspect. An absent or null slice (rows
+ * predating the builtin-suite fields) reads unknown and never fires.
+ */
+function holdAllBreached(row: WeightReplayRow): boolean {
+  const observed = coverageOf(row.policies.hold_all ?? undefined).observed;
+  return observed !== null && observed > 0;
+}
+
+function controlBreachSignal(row: WeightReplayRow): Signal {
+  const cov = coverageOf(row.policies.hold_all ?? undefined);
+  const evidenceSha = fieldText(row.evidence_sha, 16);
+  return {
+    kind: 'control-breach',
+    title: `Weight-replay negative control observed ${cov.observed ?? 'unknown'} outcome(s) — eval harness integrity in doubt`,
+    prompt: [
+      `The newest in-window router.weight-replay.v1 row (at ${row.at}, evidence_sha ${evidenceSha}…) records its hold-all policy slice with observed=${cov.observed ?? 'unknown'} — the negative control that holds every decision and must observe nothing.`,
+      '',
+      `hold-all replays HOLD_ALL (src/core/eval/router-eval.ts): every job's replayed arm is a hold, so no decision can resolve 'recorded' or 'counterfactual' — coverage.observed counts exactly those two resolutions and must stay 0 while changed counts the reroutes and unobserved/held carry the rest (this row: jobs=${cov.jobs ?? 'unknown'} changed=${cov.changed ?? 'unknown'} unobserved=${cov.unobserved ?? 'unknown'} held=${cov.held ?? 'unknown'} pending=${cov.pending ?? 'unknown'} resolved=${cov.resolved ?? 'unknown'}). A nonzero observed means either the policy stopped holding — decide() returning an arm — or evaluateRouterPolicy/resolveOne's change detection started marking held replays as observed outcomes; either way the row's other slices (weights, logged, tune_weights, strict_pool, cheapest) were scored by the same broken machinery and their verdicts cannot be trusted.`,
+      '',
+      `Reproduce read-only: the newest row is ${journalPathText('<runs>')}; re-run the same fold with \`phm eval router --policy hold-all\` over \`phm eval dataset\` output and compare its coverage.observed — or inspect HOLD_ALL and resolveOne in src/core/eval/router-eval.ts and the slimPolicy wiring in src/core/router/weight-replay-sync.ts for what changed. If a fresh row now records observed=0 the breach was transient and this item is stale — report no-change and name the evidence.`,
+      '',
+      EVIDENCE,
+      '',
+      NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
+/**
+ * The logged-baseline tripwire: the slice replays each job's recorded
+ * `chosen` arm verbatim (loggedPolicy binds the dataset's own chosen
+ * column at construction), so on a well-formed dataset its coverage
+ * must read changed=0, unobserved=0, rejected=0 — nothing the baseline
+ * replays can differ from the record, resolve counterfactually, or pick
+ * an arm the parsed candidates exclude. A nonzero count means the
+ * replay machinery drifted and every sibling slice's verdict on the
+ * row is suspect — the positive mirror of the hold-all tripwire.
+ * logged is a required slice (parseWeightReplayRow refuses rows
+ * without it), so an absent one never reaches this fold; null
+ * coverage fields read unknown and never fire.
+ */
+function baselineDrifted(row: WeightReplayRow): boolean {
+  const cov = coverageOf(row.policies.logged);
+  return (cov.changed !== null && cov.changed > 0)
+    || (cov.unobserved !== null && cov.unobserved > 0)
+    || (cov.rejected !== null && cov.rejected > 0);
+}
+
+function baselineDriftSignal(row: WeightReplayRow): Signal {
+  const cov = coverageOf(row.policies.logged);
+  const drift = [
+    cov.changed !== null && cov.changed > 0 ? `changed=${cov.changed}` : null,
+    cov.unobserved !== null && cov.unobserved > 0 ? `unobserved=${cov.unobserved}` : null,
+    cov.rejected !== null && cov.rejected > 0 ? `rejected=${cov.rejected}` : null,
+  ].filter((part): part is string => part !== null).join(', ');
+  const evidenceSha = fieldText(row.evidence_sha, 16);
+  return {
+    kind: 'baseline-drift',
+    title: `Weight-replay logged baseline drifted (${drift}) — sibling slice verdicts are suspect`,
+    prompt: [
+      `The newest in-window router.weight-replay.v1 row (at ${row.at}, evidence_sha ${evidenceSha}…) records its logged baseline slice with ${drift} — the recorded-choice replay that must reproduce the logged history verbatim.`,
+      '',
+      `logged replays loggedPolicy (src/core/eval/router-eval.ts): each job's decide() returns its recorded chosen arm bound at construction, so coverage.changed, coverage.unobserved and coverage.rejected are designed zeros — an unchanged decision resolves recorded/held/pending and never reaches the counterfactual arms lookup, and the dataset parser already guarantees a string chosen sits inside candidates (this row: jobs=${cov.jobs ?? 'unknown'} changed=${cov.changed ?? 'unknown'} unobserved=${cov.unobserved ?? 'unknown'} rejected=${cov.rejected ?? 'unknown'} observed=${cov.observed ?? 'unknown'} resolved=${cov.resolved ?? 'unknown'}). A nonzero count means the machinery drifted: duplicate job ids in the folded dataset collapsing loggedPolicy's chosen map onto another row's arm, decide() reading a field the policy view must not carry, slimPolicy (src/core/router/weight-replay-sync.ts) stamping a sibling slice's report as logged, or resolveOne's change detection — and because weights, tune_weights, strict_pool and cheapest are all scored against this same baseline, their divergence and metric verdicts on this row cannot be trusted.`,
+      '',
+      `Reproduce read-only: the newest row is ${journalPathText('<runs>')}; re-run the fold with \`phm eval router --policy logged\` over \`phm eval dataset\` output and compare its coverage — or inspect loggedPolicy, resolveOne and the slimPolicy wiring for what changed. If a fresh row now records the designed zeros the drift was transient and this item is stale — report no-change and name the evidence.`,
+      '',
+      EVIDENCE,
+      '',
+      NO_CHANGE,
     ].join('\n'),
   };
 }
@@ -577,17 +687,25 @@ export async function weightReplayBacklogItems(
       }
       if (newest !== null) {
         const newestMs = Date.parse(newest.at);
-        if (newestMs >= nowMs - windowMs && crossesDivergenceBar(newest)) {
+        if (newestMs >= nowMs - windowMs) {
           const inWindow = scan.rows.filter((row) => {
             const ms = Date.parse(row.at);
             return Number.isFinite(ms) && ms >= nowMs - windowMs && ms <= nowMs + WEIGHT_REPLAY_FUTURE_SKEW_MS;
           });
           const floors = `${scan.truncated || scan.lineCapHit ? ' — retained-tail counts are a recorded floor' : ''}`;
-          signals.push(divergenceUnverifiableSignal(newest, {
-            inWindowRows: inWindow.length,
-            inWindowCrossing: inWindow.filter(crossesDivergenceBar).length,
-            floors,
-          }));
+          if (crossesDivergenceBar(newest)) {
+            signals.push(divergenceUnverifiableSignal(newest, {
+              inWindowRows: inWindow.length,
+              inWindowCrossing: inWindow.filter(crossesDivergenceBar).length,
+              floors,
+            }));
+          }
+          if (holdAllBreached(newest)) {
+            signals.push(controlBreachSignal(newest));
+          }
+          if (baselineDrifted(newest)) {
+            signals.push(baselineDriftSignal(newest));
+          }
         }
       }
     }

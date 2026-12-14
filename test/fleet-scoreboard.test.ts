@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { createFleetRunsApi } from '../src/core/verse/fleet-runs-api.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
-import { buildScoreboard, scoreboardDays, SCORE_KEYS, SCOREBOARD_SCHEMA, trendOf } from '../src/core/fleet/scoreboard.js';
+import { buildScoreboard, scoreboardDays, SCORE_KEYS, SCOREBOARD_MAX_DAYS, SCOREBOARD_SCHEMA, trendOf } from '../src/core/fleet/scoreboard.js';
 import { cmdFleetScore } from '../src/cli/fleet-score.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
@@ -139,6 +139,16 @@ describe('phm fleet score', () => {
     expect((await run(['--days', '99'], '')).code).toBe(2);
     expect((await run(['--nope'], '')).code).toBe(2);
     expect((await run(['--help'])).out).toContain('Usage: phm fleet score');
+  });
+  it('answers a --json usage failure with the typed report envelope', async () => {
+    const bad = await run(['--nope', '--json']);
+    expect(bad.code).toBe(2);
+    expect(JSON.parse(bad.out)).toEqual({ schema: 'fleet.scoreboard.v1', readOnly: true, error: 'unknown or incomplete option --nope' });
+    expect(bad.err).toContain('phm fleet score: unknown or incomplete option --nope');
+    const days = await run(['--days', '99', '--json']);
+    expect(days.code).toBe(2);
+    expect(JSON.parse(days.out)).toEqual({ schema: 'fleet.scoreboard.v1', readOnly: true, error: `--days takes a whole number from 1 to ${SCOREBOARD_MAX_DAYS}` });
+    expect(days.err).toContain('phm fleet score: --days takes a whole number');
   });
   it('is registered as a fleet verb', async () => {
     expect(resolveFleetSubcommand('score')).toEqual({ module: './fleet-score.js', exportName: 'cmdFleetScore' });

@@ -44,7 +44,7 @@ export function fleetChecksRed(text: string, hours: number, now: number) {
       checks_unknown: rows.filter(row => row.unknown).length,
       newest_red_pr_urls: red.slice(0, 3).map(row => row.url), red: rows.length >= 5 && red_share > 0.5 };
   });
-  return { schema: 'fleet.checks-red.v1', hours, by_repo, red: by_repo.some(row => row.red), ignored_rows: ignored };
+  return { schema: 'fleet.checks-red.v1', readOnly: true, hours, by_repo, red: by_repo.some(row => row.red), ignored_rows: ignored };
 }
 
 export async function cmdFleetChecksRed(args: string[], deps: FleetChecksRedDependencies = {
@@ -71,5 +71,13 @@ export async function cmdFleetChecksRed(args: string[], deps: FleetChecksRedDepe
       ...(report.by_repo.length ? [] : ['No merged PRs in this window.']),
     ].join('\n'));
     return report.red ? 1 : 0;
-  } catch { console.error('Unable to read jobs ledger.'); return 1; }
+  } catch {
+    // --json still answers with the report envelope: no by_repo key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    // Exit 1 also means a red verdict, so only this envelope tells the two apart.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.checks-red.v1', readOnly: true, error: 'unable to read jobs ledger' }));
+    console.error('Unable to read jobs ledger.');
+    return 1;
+  }
 }

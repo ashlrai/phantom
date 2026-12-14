@@ -11,6 +11,7 @@ export interface KeptWorktreeReaders {
 }
 export interface KeptWorktreeReport {
   schema: 'fleet.kept-worktrees.v1';
+  readOnly: true;
   jobs: { job: string; ageHours: number | null; state: string; done: boolean }[];
   doneCount: number;
   red: boolean;
@@ -50,13 +51,18 @@ export async function readKeptWorktrees(deps: KeptWorktreeReaders = {}): Promise
     return { job, ageHours, state, done: state === 'MERGED' || state === 'CLOSED' };
   }));
   const doneCount = jobs.filter(job => job.done).length;
-  return { schema: 'fleet.kept-worktrees.v1', jobs, doneCount, red: doneCount >= 10 };
+  return { schema: 'fleet.kept-worktrees.v1', readOnly: true, jobs, doneCount, red: doneCount >= 10 };
 }
 
 const usage = 'Usage: ashlr fleet kept-worktrees [--json]\nRead-only report of kept worktrees: age in hours, latest outcome, and done for MERGED or CLOSED. Red and exit 1 at 10 done worktrees. Unknown ages are null in JSON.';
 export async function cmdFleetKeptWorktrees(args: string[], deps: KeptWorktreeReaders = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet report family follows.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.kept-worktrees.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   try {
     const report = await readKeptWorktrees(deps);
     console.log(args.includes('--json') ? JSON.stringify(report) : [

@@ -42,6 +42,7 @@ import {
 import { cmdFleetOutsideOutcomes } from '../src/cli/fleet-outside-outcomes.js';
 import { recordRevertOutcomes } from '../src/core/improve/revert-ledger.js';
 import type { RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import type { RouterOutcomeEvidenceRow } from '../src/core/router/outcomes.js';
 
 let scratch: string;
 const NOW = new Date('2026-11-20T12:00:00Z');
@@ -185,6 +186,69 @@ describe('listOutsidePrOutcomes', () => {
     expect(result.agents.every((a) => a.kept === a.prs && a.unknown === 0)).toBe(true);
   });
 
+  it('joins authority-ledger revert evidence into the standing revert set', async () => {
+    // acme/widgets#7 merged outside the scan ledger's recorded set: the
+    // merge pipeline's own merge:landed/revert:landed records name it —
+    // the evidence a community PR carries when it lands and is reverted
+    // through the sanctioned path the git-history scan cannot reach.
+    const mergeLanding = 'acme/widgets#7@' + SHA_A.slice(0, 12);
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      { kind: 'merge:landed', landingId: mergeLanding },
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: mergeLanding },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ authorityEvidence: () => evidence }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'yes' });
+    // Scan-ledger verdicts still stand beside the authority join.
+    expect(byNumber.get(11)).toMatchObject({ reverted: 'yes' });
+    expect(byNumber.get(13)).toMatchObject({ reverted: 'no' });
+    // ext-dev's only in-window merge moved kept → reverted.
+    expect(result.authors).toContainEqual({ author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 1, kept: 0, unknown: 0 });
+  });
+
+  it('ignores authority rows that do not resolve to a recorded merge landing', async () => {
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      // revert:landed whose revertsLandingId names no merge:landed row.
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: 'acme/widgets#99@' + SHA_A.slice(0, 12) },
+      // merge:landed with an unparseable landing id contributes no key.
+      { kind: 'merge:landed', landingId: 'not a landing id' },
+      // revert:landed with no revertsLandingId resolves nothing.
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: null },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ authorityEvidence: () => evidence }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'no' });
+    expect(result.authors).toContainEqual({ author: 'ext-dev', agent: null, model: null, prs: 1, reverted: 0, kept: 1, unknown: 0 });
+  });
+
+  it('treats a throwing authority read as no evidence', async () => {
+    const result = await listOutsidePrOutcomes(await fixtureOpts({
+      authorityEvidence: () => { throw new Error('ledger gone'); },
+    }));
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'no' });
+    expect(byNumber.get(11)).toMatchObject({ reverted: 'yes' });
+  });
+
+  it('reports a positive authority revert even when the scan ledger is unreadable', async () => {
+    const bad = join(scratch, 'improve', 'corrupt.jsonl');
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(join(scratch, 'improve'), { recursive: true });
+    await writeFile(bad, 'not json\n');
+    const mergeLanding = 'acme/widgets#7@' + SHA_A.slice(0, 12);
+    const evidence: RouterOutcomeEvidenceRow[] = [
+      { kind: 'merge:landed', landingId: mergeLanding },
+      { kind: 'revert:landed', landingId: 'acme/widgets#7@' + SHA_B.slice(0, 12), revertsLandingId: mergeLanding },
+    ];
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ revertLedgerPath: bad, authorityEvidence: () => evidence }));
+    expect(result.revertLedger).toBe('unreadable');
+    const byNumber = new Map(result.repos[0]!.prs.map((pr) => [pr.number, pr]));
+    // Recorded evidence is not a guess: the chain-verified revert still
+    // reports 'yes'; every verdict without one stays 'unknown'.
+    expect(byNumber.get(7)).toMatchObject({ reverted: 'yes' });
+    expect(byNumber.get(13)).toMatchObject({ reverted: 'unknown' });
+  });
+
   it('degrades per-repo when gh returns an unparseable list', async () => {
     const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) =>
       args.join(' ') === '--version' ? 'gh version 2.99.0' : 'garbage';
@@ -301,6 +365,34 @@ describe('listOutsidePrOutcomes', () => {
     expect(byNumber.get(70)).toMatchObject({ baseRefName: 'master', baseIsDefault: true });
     expect(byNumber.get(71)).toMatchObject({ baseRefName: 'feature/parent', baseIsDefault: false });
     expect(byNumber.get(72)).toMatchObject({ baseRefName: null, baseIsDefault: null });
+  });
+
+  it('tallies a non-default-base merge\'s journaled \'no\' as unknown in the author/agent rollups', async () => {
+    const rows = [
+      // #80 merged into a feature branch: the standing revert ledger
+      // scans only default-branch history, so its 'no' is unverifiable —
+      // the rollup tallies unknown, never kept.
+      { number: 80, title: 'stacked', author: { login: 'ext-dev' }, headRefName: 'fix/a', mergedAt: '2026-11-15T00:00:00Z', baseRefName: 'feature/parent' },
+      // #81 merged to the recorded default branch: 'no' is a verifiable kept.
+      { number: 81, title: 'on default', author: { login: 'ext-dev' }, headRefName: 'fix/b', mergedAt: '2026-11-14T00:00:00Z', baseRefName: 'master' },
+      // #82 records no base ref → baseIsDefault null: absent evidence
+      // never reclassifies the journaled 'no' — it stays kept.
+      { number: 82, title: 'no base field', author: { login: 'ext-dev' }, headRefName: 'fix/c', mergedAt: '2026-11-13T00:00:00Z' },
+    ];
+    const gh: NonNullable<ListOutsidePrOutcomesOptions['gh']> = async (_cwd, args) => {
+      const key = args.join(' ');
+      if (key === '--version') return 'gh version 2.99.0';
+      if (key.startsWith('pr list')) return JSON.stringify(rows);
+      if (key.startsWith('api ')) return JSON.stringify({ default_branch: 'master' });
+      return null;
+    };
+    const result = await listOutsidePrOutcomes(await fixtureOpts({ gh }));
+    expect(result.authors).toEqual([
+      { author: 'ext-dev', agent: null, model: null, prs: 3, reverted: 0, kept: 2, unknown: 1 },
+    ]);
+    expect(result.agents).toEqual([
+      { agent: null, model: null, prs: 3, reverted: 0, kept: 2, unknown: 1 },
+    ]);
   });
 
   it('keeps the base verdict unknown when the default-branch read fails or nothing survives', async () => {
@@ -1048,6 +1140,19 @@ describe('cmdFleetOutsideOutcomes argument parsing', () => {
       expect(await cmdFleetOutsideOutcomes([...args, '--json'], { list: stubList(calls) })).toBe(2);
       expect(calls).toEqual([]);
     }
+  });
+
+  it('answers --json usage failures with the typed report envelope', async () => {
+    const calls: ListOutsidePrOutcomesOptions[] = [];
+    const logSpy = vi.mocked(console.log);
+    expect(await cmdFleetOutsideOutcomes(['--days=abc'], { list: stubList(calls) })).toBe(2);
+    expect(logSpy).not.toHaveBeenCalled();
+    expect(await cmdFleetOutsideOutcomes(['--days=abc', '--json'], { list: stubList(calls) })).toBe(2);
+    expect(JSON.parse(String(logSpy.mock.calls.at(-1)?.[0]))).toEqual({
+      schema: 'fleet.outside-outcomes.v1', readOnly: true,
+      error: 'Usage: phm fleet outside-outcomes [--days <n>] [--author <login>] [--agent <product|unattributed>] [--json]',
+    });
+    expect(calls).toEqual([]);
   });
 
   it('keeps boolean flags bare: --json=1 and --help=x are usage errors', async () => {

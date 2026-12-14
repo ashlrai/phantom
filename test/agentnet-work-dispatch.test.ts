@@ -450,6 +450,44 @@ describe('bounded peer work feed dispatch', () => {
     expect(existsSync(store.path)).toBe(false);
     expect(existsSync(join(root, 'agentnet/work-dispatch.json'))).toBe(false);
   });
+  it('narrows the work.post candidate set by repo scope like every other bus read', async () => {
+    admit();
+    admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage', repo: 'other/repo',
+      claimKeys: ['queue:RQ-TEST', 'path:other/repo:docs/AGENT-BUS.md'],
+      dispatch: { tier: 'fast' as const, scope: 'Add coverage.', acceptance: 'Tests pass.' } });
+    // Unfiltered still sees both proposals; --repo keeps only the proposals
+    // whose body provably scopes to it — the work.post's own slug or a
+    // repo-scoped declared claim key — under the same busBodyRepoMatch
+    // verdict `peers read --repo` and every other bus read's --repo apply.
+    expect(await consumePeerWork(session(1), {}, options())).toMatchObject({ dryRun: true, admitted: 2, matched: 2 });
+    expect(await consumePeerWork(session(1), { filters: { repo: 'ashlrai/phantom' } }, options()))
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 1 });
+    expect(await consumePeerWork(session(1), { filters: { repo: 'ASHLRai/Phantom' } }, options()))
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 1 });
+    expect(await consumePeerWork(session(1), { filters: { repo: 'other/repo' } }, options()))
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 1 });
+    expect(await consumePeerWork(session(1), { filters: { repo: 'missing/repo' } }, options()))
+      .toMatchObject({ dryRun: true, admitted: 2, matched: 0, results: [] });
+    // --repo composes with the job filter and never widens the candidate set.
+    expect(await consumePeerWork(session(1), { filters: { repo: 'ashlrai/phantom', job: 'RQ-DOCS' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 1 });
+    expect(await consumePeerWork(session(1), { filters: { repo: 'other/repo', job: 'RQ-DOCS' } }, options()))
+      .toMatchObject({ admitted: 2, matched: 0, results: [] });
+    // A malformed repo slug refuses the whole call before the lock, journal
+    // or queue write — the same invalid-filter verdict every filter gives.
+    expect(await consumePeerWork(session(1), { apply: true, filters: { repo: 'not-a-repo' } }, options()))
+      .toMatchObject({ status: 'refused', reason: 'invalid-filter' });
+    expect(existsSync(store.path)).toBe(false);
+    expect(existsSync(join(root, 'agentnet/work-dispatch.json'))).toBe(false);
+    // The CLI wires the same flag through the shared subset: a matching repo
+    // narrows the page, a foreign one empties it, and a bad slug refuses.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdAgentnet(['peers', 'dispatch', '--repo', 'ashlrai/phantom', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 1 });
+    expect(await cmdAgentnet(['peers', 'dispatch', '--repo', 'missing/repo', '--json'], options(), session(1))).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ dryRun: true, matched: 0 });
+    expect(await cmdAgentnet(['peers', 'dispatch', '--repo', 'not-a-repo', '--json'], options(), session(1))).toBe(1);
+  });
   it('applies the filters to selective consume: the match admits, the rest stay pending', async () => {
     admit();
     admit({ ...work(), jobId: 'RQ-TEST', title: 'Add coverage',

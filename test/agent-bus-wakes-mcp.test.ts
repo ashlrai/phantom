@@ -72,6 +72,7 @@ describe('ashlr_agent_bus_wakes registration', () => {
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         key: { type: 'string' },
+        repo: { type: 'string' },
         referent: { enum: ['resolved', 'unresolved'] },
         channel: { type: 'string' },
         topic: { type: 'string' },
@@ -105,6 +106,7 @@ describe('ashlr_agent_bus_wakes argument gates', () => {
       { result: 'bogus' }, { result: 'released' },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'repo:o' }, { key: 'repo:o/n extra' },
       { key: 'path:o/n:../up' }, { key: 'queue:' }, { key: 'pr:o/n#0' }, { key: '' }, { key: 5 }, { key: null },
+      { repo: 'o' }, { repo: 'o/n extra' }, { repo: 'has space' }, { repo: '' }, { repo: 'o//n' }, { repo: 5 }, { repo: null },
       { referent: 'unknown' }, { referent: 'maybe' },
       { since: 'not-a-time' }, { since: 5 }, { before: 'not-a-time' }, { before: -1 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
@@ -220,5 +222,21 @@ describe('ashlr_agent_bus_wakes read', () => {
     const spaced = payload(await callNativeTool(NAME, { key: 'path:o/n:src/my dir/**' }));
     expect(spaced['status']).toBe('ok');
     expect(spaced['matched']).toBe(0);
+  });
+
+  it('passes the repo filter through and reports an honest empty match on unresolved referents', async () => {
+    wake('wk-a', 'agent:nova', 'agent:atlas');
+    // Every bus.send referent here resolves unresolved — no live message
+    // was posted — so no hint can prove a repo scope.
+    const page = payload(await callNativeTool(NAME, { agent: 'agent:nova', repo: 'o/n' }));
+    expect(page['status']).toBe('ok');
+    expect(page['matched']).toBe(0);
+    expect(page['wakes']).toEqual([]);
+    // A well-formed slug nothing scopes to is the same honest empty page,
+    // and the fleet-wide read answers identically.
+    const fleet = payload(await callNativeTool(NAME, { repo: 'O/N' }));
+    expect(fleet['status']).toBe('ok');
+    expect(fleet['scope']).toBe('fleet');
+    expect(fleet['matched']).toBe(0);
   });
 });

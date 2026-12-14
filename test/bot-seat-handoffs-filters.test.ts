@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { filterSeatHandoffsPlan, planSeatHandoffs, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
+import { filterSeatHandoffsPlan, planSeatHandoffs, readSeatHandoffsPlan, seatHandoffFeedCitation, type QuotaEvidence, type SeatHandoffsFilter, type SeatHandoffsPlan, type SeatOptions } from '../src/core/bots/seats.js';
 import { acquireCoordination, teamClaimKey } from '../src/core/agents/claim-store.js';
 import type { BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { runBotsCli } from '../src/cli/bots.js';
@@ -147,6 +147,43 @@ it('matches node-job handoff refs through the feed jobs the key blocks', async (
   expect(calls).toBeGreaterThan(0);
 });
 
+it('narrows pending handoff records by the repo their claim keys scope to', async () => {
+  const { o } = await fixture();
+  const plan = await planSeatHandoffs(o);
+  // helper's pending bus-claim refs are pr: keys scoping to o/r — --repo
+  // keeps records whose claim-key scope names the repo, the same
+  // claimKeyRepoMatch verdict every bus --repo read applies, and decides on
+  // the claim key's own text: no feed citation ever runs for it.
+  let calls = 0;
+  const byRepo = filterSeatHandoffsPlan(plan, { repo: 'o/r' },
+    () => { calls++; return []; }, () => { calls++; return []; });
+  expect(calls).toBe(0);
+  expect(byRepo.seats).toHaveLength(1);
+  expect(byRepo.seats[0]!.handoffs.map(h => h.work.ref)).toEqual(['pr:o/r#20', 'pr:o/r#21']);
+  expect(byRepo.filter).toEqual({ repo: 'o/r' });
+  // A repo no record's work scopes to returns the honest empty plan.
+  expect(filterSeatHandoffsPlan(plan, { repo: 'other/repo' }).seats).toEqual([]);
+  // --repo composes with the seat/state predicates and the other record filters.
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', seat: 'helper' }))).toEqual(['helper']);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', state: 'idle' }))).toEqual([]);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', key: 'pr:o/r#20' }))).toEqual(['helper']);
+  expect(seatIds(filterSeatHandoffsPlan(plan, { repo: 'o/r', contains: 'o/r#21' }))).toEqual(['helper']);
+  // A node-job ref is a job id proving no repo — it never matches, so a
+  // seat holding only node-job work drops out under --repo entirely.
+  const nodePlan: SeatHandoffsPlan = {
+    schema: plan.schema, apply: false,
+    seats: [{
+      seatId: 'helper', participantId: 'helper', state: 'draining', eligible: true,
+      handoffs: [{
+        schema: 'phantom-bot-handoff.v1', handoffId: 'nh-1', seatId: 'helper',
+        work: { kind: 'node-job', ref: 'job-1' }, done: 'unknown', left: 'unknown',
+        branch: null, pr: null, createdAt: iso(),
+      }],
+    }],
+  };
+  expect(filterSeatHandoffsPlan(nodePlan, { repo: 'o/r' }).seats).toEqual([]);
+});
+
 it('echoes the applied filter and treats an empty filter as the whole roster', async () => {
   const { o } = await fixture();
   const plan = await planSeatHandoffs(o);
@@ -194,20 +231,33 @@ it('CLI handoffs honors the read filters and refuses them under --apply', async 
   expect(result.code).toBe(0);
   expect(result.body.seats).toEqual([]);
   expect(result.body.filter).toEqual({ key: 'pr:o/r#99' });
+  // --repo narrows records to the repo their claim keys scope to: both of
+  // helper's pr:o/r#2x records survive under o/r — the value normalizes to
+  // the lowercase key every bus --repo read shares — none under another
+  // repo, and the applied filter echoes back.
+  result = await run(['--repo', 'O/R']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toHaveLength(1);
+  expect(result.body.seats[0].handoffs.map((h: { work: { ref: string } }) => h.work.ref)).toEqual(['pr:o/r#20', 'pr:o/r#21']);
+  expect(result.body.filter).toEqual({ repo: 'o/r' });
+  result = await run(['--repo', 'other/repo']);
+  expect(result.code).toBe(0);
+  expect(result.body.seats).toEqual([]);
+  expect(result.body.filter).toEqual({ repo: 'other/repo' });
   // No match is an honestly empty filtered view, not an error.
   result = await run(['--seat', 'missing']);
   expect(result.code).toBe(0);
   expect(result.body.seats).toEqual([]);
   expect(result.body.filter).toEqual({ seat: 'missing' });
   // Filters are read-only: they never combine with the fleet apply.
-  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x'], ['--apply', '--key', 'pr:o/r#20']]) {
+  for (const args of [['--apply', '--seat', 'helper'], ['--apply', '--state', 'idle'], ['--apply', '--pending'], ['--apply', '--contains', 'x'], ['--apply', '--key', 'pr:o/r#20'], ['--apply', '--repo', 'o/r']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);
     expect(result.body.error).toContain('--apply');
   }
   // Invalid values and the contradictory pair fail before any store read.
-  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)], ['--key', 'not-a-key'], ['--key', 'bogus:thing']]) {
+  for (const args of [['--state', 'bogus'], ['--eligible', '--ineligible'], ['--contains', ''], ['--contains', 'x'.repeat(513)], ['--key', 'not-a-key'], ['--key', 'bogus:thing'], ['--repo', 'not-a-repo'], ['--repo', 'a/b/c'], ['--repo', '']]) {
     result = await run(args);
     expect(result.code).toBe(1);
     expect(result.body.ok).toBe(false);
@@ -258,6 +308,160 @@ it('cites feed jobs a live team claim provably blocks, matching claim list --job
   expect(blind('path:ashlrai/phantom:src/**')).toEqual([]);
 });
 
+it('joins the journaled notice-debt ledger into the handoffs plan read', async () => {
+  const { o, root } = await fixture();
+  // The fixture journals old-handoff for idler with no receipts file, so both
+  // channels are owed — the same ledger work mine and the inbox seats source read.
+  const plan = await readSeatHandoffsPlan({}, o);
+  expect(plan.notices).toMatchObject({ status: 'ok', skipped: 0 });
+  const owed = plan.notices?.status === 'ok' ? plan.notices.owed : [];
+  expect(owed).toHaveLength(1);
+  expect(owed[0]).toMatchObject({ handoffId: 'old-handoff', seatId: 'idler',
+    work: { kind: 'bus-claim', ref: 'pr:o/r#9' }, owed: ['bus', 'owner'] });
+  // A confirmed receipt retires its channel; the failed one stays owed with
+  // its last recorded status.
+  await writeFile(join(root, 'handoff-notices.json'), JSON.stringify({ 'old-handoff': { bus: 'posted', owner: 'failed' } }));
+  const partial = await readSeatHandoffsPlan({}, o);
+  const partialOwed = partial.notices?.status === 'ok' ? partial.notices.owed : [];
+  expect(partialOwed).toHaveLength(1);
+  expect(partialOwed[0]).toMatchObject({ owed: ['owner'], owner: 'failed' });
+  // Both channels confirmed retires the record from the debt ledger entirely.
+  await writeFile(join(root, 'handoff-notices.json'), JSON.stringify({ 'old-handoff': { bus: 'posted', owner: 'sent' } }));
+  const settled = await readSeatHandoffsPlan({}, o);
+  expect(settled.notices?.status === 'ok' ? settled.notices.owed : ['x']).toEqual([]);
+});
+
+it('narrows the joined notice ledger by seat and held-work filters only', async () => {
+  const { o, root } = await fixture();
+  // A second journaled record for reviewer exercises participant-label seat
+  // matching on the debt side alongside the idler bus-claim record.
+  const record = { schema: 'phantom-bot-handoff.v1', handoffId: 'rev-handoff', seatId: 'reviewer',
+    work: { kind: 'node-job', ref: 'job-77' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() };
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${JSON.stringify({ schema: 'phantom-bot-handoff.v1', handoffId: 'old-handoff', seatId: 'idler', work: { kind: 'bus-claim', ref: 'pr:o/r#9' }, done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt: iso() })}\n${JSON.stringify(record)}\n`);
+  const owedIds = (plan: SeatHandoffsPlan) => plan.notices?.status === 'ok' ? plan.notices.owed.map(n => n.handoffId) : [];
+  // --seat matches the seat id or the bus participant label, the same rule
+  // the pending records obey — resolved through the roster, not the slice.
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'idler' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'rev-bot' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ seat: 'helper' }, o))).toEqual([]);
+  // Record filters decide on the held-work ref: --key overlaps the bus-claim
+  // ref on claimKeysOverlap, --contains matches the node-job ref text, --job
+  // cites a node-job by equality and a bus-claim only through the feed —
+  // absent a citation it never matches, so pr:o/r#9 as a job id stays out.
+  expect(owedIds(await readSeatHandoffsPlan({ key: 'pr:o/r#9' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ contains: 'job-77' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ job: 'job-77' }, o))).toEqual(['rev-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ job: 'pr:o/r#9' }, o))).toEqual([]);
+  // --repo narrows on the same claim-key scope verdict: the bus-claim ref
+  // pr:o/r#9 names o/r and survives, the node-job ref job-77 is a job id
+  // proving no repo and drops — under any other repo the debt is empty.
+  expect(owedIds(await readSeatHandoffsPlan({ repo: 'o/r' }, o))).toEqual(['old-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ repo: 'other/repo' }, o))).toEqual([]);
+  // Seat-posture predicates select pending-work seats and never narrow debt:
+  // idler and reviewer owe their notices whether or not the state filter
+  // keeps their seats in the plan slice.
+  const byState = await readSeatHandoffsPlan({ state: 'active' }, o);
+  expect(byState.seats.map(s => s.seatId)).toEqual(['reviewer']);
+  expect(owedIds(byState)).toEqual(['old-handoff', 'rev-handoff']);
+  const byPending = await readSeatHandoffsPlan({ pending: true }, o);
+  expect(owedIds(byPending)).toEqual(['old-handoff', 'rev-handoff']);
+});
+
+it('narrows the notice-debt ledger by the journaled createdAt window only', async () => {
+  const { o, root } = await fixture();
+  // Two journaled handoffs at distinct creation times; with no receipts file
+  // both owe every channel, so the window selects purely by createdAt.
+  const older = Date.parse('2026-11-17T00:00:00Z');
+  const newer = Date.parse('2026-11-18T06:00:00Z');
+  const record = (handoffId: string, createdAt: string) => JSON.stringify({ schema: 'phantom-bot-handoff.v1',
+    handoffId, seatId: 'idler', work: { kind: 'bus-claim', ref: `pr:o/r#${handoffId}` },
+    done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt });
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${record('older-handoff', iso(older))}\n${record('newer-handoff', iso(newer))}\n`);
+  const owedIds = (plan: SeatHandoffsPlan) => plan.notices?.status === 'ok' ? plan.notices.owed.map(n => n.handoffId) : [];
+  const mid = Date.parse('2026-11-18T00:00:00Z');
+  // --since keeps only the newer journaled record; --before only the older —
+  // the pair reads one [since, before) window on the journaled stamp.
+  expect(owedIds(await readSeatHandoffsPlan({ since: mid }, o))).toEqual(['newer-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ before: mid }, o))).toEqual(['older-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ since: older, before: mid }, o))).toEqual(['older-handoff']);
+  // A record whose journal stamp is absent or unparseable never satisfies a
+  // bounded window — unknown stays out, never counted as in-window.
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${record('unstamped', 'not-a-date')}\n${record('newer-handoff', iso(newer))}\n`);
+  expect(owedIds(await readSeatHandoffsPlan({ since: 0 }, o))).toEqual(['newer-handoff']);
+  // The window narrows the notice ledger alone: pending seat records carry
+  // no journal time, so the seat plan slice is unaffected and the applied
+  // window still echoes on the read's filter.
+  const windowed = await readSeatHandoffsPlan({ since: mid }, o);
+  expect(windowed.seats.map(s => s.seatId)).toContain('helper');
+  expect(windowed.filter).toEqual({ since: mid });
+});
+
+it('CLI handoffs honors --since/--before on the notice ledger and refuses them under --apply', async () => {
+  const { home } = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  const run = async (args: string[]) => {
+    out.length = 0;
+    const code = await runBotsCli(['handoffs', ...args, '--json'], emit, home);
+    return { code, body: JSON.parse(out.pop()!) };
+  };
+  // The fixture's old-handoff is journaled at 2026-11-18T12:00:00Z; ISO
+  // cutoffs make the window deterministic regardless of the real clock.
+  let result = await run(['--since', '2026-11-18T00:00:00.000Z']);
+  expect(result.code).toBe(0);
+  expect(result.body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  expect(result.body.filter).toEqual({ since: Date.parse('2026-11-18T00:00:00.000Z') });
+  result = await run(['--since', '2026-11-19T00:00:00.000Z']);
+  expect(result.body.notices.owed).toEqual([]);
+  expect(result.body.seats.length).toBeGreaterThan(0);
+  result = await run(['--before', '2026-11-19T00:00:00.000Z', '--since', '2026-11-18T00:00:00.000Z']);
+  expect(result.body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  // --since/--before are read filters: refused under --apply like the rest.
+  for (const args of [['--apply', '--since', '1h'], ['--apply', '--before', '1d']]) {
+    result = await run(args);
+    expect(result.code).toBe(1);
+    expect(result.body.ok).toBe(false);
+    expect(result.body.error).toContain('--apply');
+  }
+  // Malformed windows fail before any store read.
+  for (const args of [['--since', 'bogus'], ['--before', 'not-a-time'], ['--since', '']]) {
+    result = await run(args);
+    expect(result.code).toBe(1);
+    expect(result.body.ok).toBe(false);
+  }
+});
+
+it('reports missing and unreadable notice ledgers honestly, never empty debt', async () => {
+  const { o, root } = await fixture();
+  // No journal at all: no handoff was ever applied, so no notice can be owed.
+  await rm(join(root, 'handoffs.jsonl'));
+  expect(await readSeatHandoffsPlan({}, o).then(p => p.notices)).toEqual({ status: 'missing' });
+  // A receipts file that is not the plain object saveReceipts writes degrades
+  // the whole ledger read — unknown stays unknown, never an empty owed list.
+  const { o: o2, root: root2 } = await fixture();
+  await writeFile(join(root2, 'handoff-notices.json'), '[]');
+  expect(await readSeatHandoffsPlan({}, o2).then(p => p.notices)).toEqual({ status: 'unavailable' });
+});
+
+it('CLI handoffs carries the notice-debt ledger in JSON and frame', async () => {
+  const { home } = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  expect(await runBotsCli(['handoffs', '--json'], emit, home)).toBe(0);
+  const body = JSON.parse(out.pop()!);
+  expect(body.notices).toMatchObject({ status: 'ok', skipped: 0 });
+  expect(body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  // --seat narrows the ledger the same way it narrows pending records.
+  expect(await runBotsCli(['handoffs', '--seat', 'helper', '--json'], emit, home)).toBe(0);
+  expect(JSON.parse(out.pop()!).notices.owed).toEqual([]);
+  // The framed read marks the same debt under BOT SEATS markers.
+  expect(await runBotsCli(['handoffs', '--frame', 'claude'], emit, home)).toBe(0);
+  const framed = out.join('\n');
+  expect(framed).toContain('notice id=old-handoff');
+  expect(framed).toContain('notices=owed:1');
+});
+
 it('keeps the read filters off the other bots verbs', async () => {
   const { home } = await fixture();
   const out: string[] = [], emit = (text: string) => out.push(text);
@@ -267,4 +471,9 @@ it('keeps the read filters off the other bots verbs', async () => {
   expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --pending');
   expect(await runBotsCli(['handoff', '--seat', 'helper', '--contains', 'x'], emit, home)).toBe(1);
   expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --contains');
+  // --repo belongs to the fleet plan read alone: seats and handoff refuse it.
+  expect(await runBotsCli(['seats', '--repo', 'o/r', '--json'], emit, home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --repo');
+  expect(await runBotsCli(['handoff', '--seat', 'helper', '--repo', 'o/r'], emit, home)).toBe(1);
+  expect(JSON.parse(out.pop()!).error).toBe('Invalid option: --repo');
 });

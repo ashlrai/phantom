@@ -64,7 +64,15 @@ it('handles help and invalid options and identifies the executable registration 
 
 it('fleet entry refuses tick-cost as an unregistered subcommand', async () => {
   const error = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   expect(await cmdFleet(['tick-cost', '--json'])).toBe(2);
+  // --json answers the refusal with the typed usage envelope on stdout, the
+  // same shape every sibling dispatcher emits; stderr stays silent.
+  const envelope = JSON.parse(String(log.mock.calls.at(-1)![0])) as { schemaVersion: number; command: string; error: { code: string; message: string } };
+  expect(envelope).toMatchObject({ schemaVersion: 1, command: 'fleet', error: { code: 'usage' } });
+  expect(envelope.error.message).toContain('unknown fleet subcommand: tick-cost');
+  expect(error).not.toHaveBeenCalled();
+  // Text mode keeps the stderr diagnostic naming the unregistered verb.
+  expect(await cmdFleet(['tick-cost'])).toBe(2);
   expect(error.mock.calls.map(c => String(c[0])).join('')).toContain('unknown fleet subcommand: tick-cost');
 });

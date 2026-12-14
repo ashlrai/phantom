@@ -335,7 +335,7 @@ export function automergeCanaryStoreDirectory(): string {
   return join(stateRoot(), 'fleet', 'automerge-canary');
 }
 
-export function automergeCanaryStoreLockPath(): string {
+function automergeCanaryStoreLockPath(): string {
   return join(automergeCanaryStoreDirectory(), '.controller.lock');
 }
 

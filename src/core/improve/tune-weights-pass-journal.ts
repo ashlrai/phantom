@@ -66,31 +66,75 @@
  *                            state (a missing journal is the clean
  *                            first-run ledger the pass appends
  *                            against).
- *  - 'empty-cohorts'       — state:'ok' with cohorts:0: the outcome
- *                            fold read cleanly yet produced zero
- *                            (work_class, lane) cohorts — either the
- *                            fleet is genuinely idle or the ledger
- *                            dialect drifted past what the outcome
- *                            fold recognizes, and the tallies alone
- *                            cannot tell those apart (the
+ *  - 'src-<source>-<state>' — one per side source the fold joined
+ *                            whose reported read state is present-but-
+ *                            broken, where <source> is a
+ *                            TuneWeightsSourceName ('eval', 'spend',
+ *                            'market', 'emptyTags', 'dupcheck',
+ *                            'mergeEvents', 'redMaster',
+ *                            'revertLedger', 'authority', 'reward',
+ *                            'launchCost', 'crossReview',
+ *                            'reviewSignal', 'jobCost', 'workMarket',
+ *                            'routeShadow') and <state> is one of
+ *                            'unreadable' | 'not-file' | 'too-large' |
+ *                            'broken' | 'degraded'. These are all
+ *                            side sources — enrichment and verdict
+ *                            joins behind the cohort tallies, never
+ *                            the fold's fact producers — so they
+ *                            signal only on a present-but-broken
+ *                            read, the learn-propose convention: a
+ *                            'missing' side ledger may simply have no
+ *                            evidence yet (the eval never ran, no
+ *                            review was recorded, the reaper never
+ *                            fired) and stays detail-only, while
+ *                            'unreadable'/'not-file'/'too-large'/
+ *                            'broken'/'degraded' means evidence that
+ *                            should be there could not be read — a
+ *                            broken revert or authority join lets
+ *                            reverted merges count as held and
+ *                            silently inflates the merge rates the
+ *                            weights come from, and a broken
+ *                            work-market read drops the route_decision
+ *                            attribution fallback, so the pass must
+ *                            not look identical to a healthy fold.
+ *                            'skipped' (the authority opt-out this
+ *                            caller never sets), 'healthy' (the
+ *                            lane-scores read state), 'read' and
+ *                            'missing' never signal.
+ *  - 'empty-cohorts'       — state:'ok' with cohorts:0 while the
+ *                            work-market attribution fallback read
+ *                            cleanly ('read' or 'missing'): the
+ *                            outcome fold read cleanly yet produced
+ *                            zero (work_class, lane) cohorts — either
+ *                            the fleet is genuinely idle or the
+ *                            ledger dialect drifted past what the
+ *                            outcome fold recognizes, and the tallies
+ *                            alone cannot tell those apart (the
  *                            weight-replay 'empty-dataset' precedent).
  *                            Cohorts that exist but all fall below
  *                            min_sample or a zero pool merge rate emit
  *                            no weight BY DESIGN — sparse evidence is
  *                            the fold working, not a degraded pass —
  *                            so weightsProposed:0 alone never signals.
+ *                            A pass whose workMarket read is
+ *                            present-but-broken never emits it: zero
+ *                            cohorts may be an attribution artifact
+ *                            of the dark join, and the src-workMarket-*
+ *                            signal already names the real cause.
  *
  * Designed absences emit NO signal: state:'skipped' (an aborted pass —
  * the daemon caller does not journal aborted passes at all), a
  * 'missing' weights journal (first run — the pass appends against the
- * clean empty ledger), an unchanged evidence window's dedup hit
- * (appended:0, deduplicated:N is the mechanism working), and a pass
- * over a fleet with self-improvement off — the job simply does not
- * launch, which is expected silence, not evidence.
+ * clean empty ledger), a 'missing' or truncated side source (above —
+ * bounded tails clipping older bytes are normal on a busy fleet), an
+ * unchanged evidence window's dedup hit (appended:0,
+ * deduplicated:N is the mechanism working), and a pass over a fleet
+ * with self-improvement off — the job simply does not launch, which
+ * is expected silence, not evidence.
  *
  * Honesty rules: the row records only what the pass reported —
  * signals derive from the result's own fields, detail is the pass's
- * own tallies plus the two ledger read states formatted compactly
+ * own tallies plus the per-source read states formatted compactly
  * (scrubbed, bounded), and nothing is inferred. A state:'error'
  * result journals 'pass-error' with the bounded error text only —
  * its null tallies are untrusted and never printed as measured. The
@@ -104,15 +148,20 @@ import { dirname, join } from 'node:path';
 
 import { scrubSecrets } from '../util/scrub.js';
 import type { TuneWeightsSyncResult } from '../router/tune-weights-sync.js';
+import {
+  TUNE_WEIGHTS_ADVERSE_SOURCE_STATES,
+  TUNE_WEIGHTS_SOURCE_NAMES,
+  type TuneWeightsSourceName,
+} from '../router/tune-weight-sources.js';
 
 /** Journal path relative to the runs dir: metrics/improve-tune-weights-sync.jsonl. */
 export const TUNE_WEIGHTS_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-tune-weights-sync.jsonl');
-/** Signal keys kept per row; the vocabulary is bounded by the two source cells plus the pass-level keys. */
-export const TUNE_WEIGHTS_PASS_MAX_SIGNALS = 8;
+/** Signal keys kept per row; the vocabulary is bounded by the source cells plus the pass-level keys (pass-error, src-ledger-*, src-journal-*, empty-cohorts). */
+export const TUNE_WEIGHTS_PASS_MAX_SIGNALS = 20;
 /** Per-signal character bound; signal keys are module constants plus bounded state names. */
 const MAX_SIGNAL_CHARS = 96;
-/** Detail bound after scrubbing — a compact tally line, never a payload. */
-export const TUNE_WEIGHTS_PASS_MAX_DETAIL_CHARS = 400;
+/** Detail bound after scrubbing — a compact tally line plus the sixteen source states, never a payload. */
+export const TUNE_WEIGHTS_PASS_MAX_DETAIL_CHARS = 512;
 /** Tally parts kept per detail line. */
 const MAX_DETAIL_PARTS = 10;
 /** Error text kept inside an error row's detail before the shared scrub/bound. */
@@ -145,9 +194,11 @@ export function tuneWeightsPassJournalPath(runsDir?: string): string {
 
 /**
  * Classify one completed pass into bounded adverse signals. Pass-level
- * failure leads, then the two source cells in ledger-then-journal order
- * so the same pass always yields the same row, then the empty-cohorts
- * verdict last — it is only meaningful once the fold reported.
+ * failure leads, then the two primary source cells in ledger-then-
+ * journal order so the same pass always yields the same row, then the
+ * side sources in TUNE_WEIGHTS_SOURCE_NAMES order, then the
+ * empty-cohorts verdict last — it is only meaningful once the fold
+ * reported and the attribution fallback read cleanly.
  */
 function classifyPass(result: TuneWeightsSyncResult): string[] {
   const signals: string[] = [];
@@ -170,6 +221,19 @@ function classifyPass(result: TuneWeightsSyncResult): string[] {
         && ADVERSE_JOURNAL_STATES.has(result.journalState)) {
       signal(`src-journal-${result.journalState}`);
     }
+    // Per-side-source cells: only a reported, present-but-broken read
+    // signals — 'missing'/'skipped'/'healthy'/'read' are designed
+    // absences or clean reads (the learn-propose convention), and an
+    // unreported sources map means the fold never reached the join
+    // reads, so there is nothing honest to classify.
+    const sources = result.sources;
+    if (sources !== undefined) {
+      for (const name of TUNE_WEIGHTS_SOURCE_NAMES) {
+        const read = sources[name];
+        if (read === undefined || !TUNE_WEIGHTS_ADVERSE_SOURCE_STATES.has(read.state)) continue;
+        signal(`src-${name}-${read.state}`);
+      }
+    }
     // The empty-cohorts verdict needs the fold's own completeness
     // evidence: state 'ok' means the outcome read reported 'read' and
     // the journal gate permitted the append — a zero cohort count over
@@ -180,7 +244,14 @@ function classifyPass(result: TuneWeightsSyncResult): string[] {
     // cohorts count (a partial result) stays silent: unknown is not
     // an empty fold. Refused cohorts (below min_sample, zero pool
     // merge rate) still count — sparse evidence is the fold working.
-    if (result.state === 'ok' && result.cohorts === 0) {
+    // A present-but-broken workMarket read suppresses it too: zero
+    // cohorts may be an attribution artifact of the dark join, and
+    // the src-workMarket-* signal already names the real cause —
+    // 'missing'/'read' stay clean because the fallback simply has
+    // nothing (or everything) to offer.
+    const workMarketAdverse = sources?.workMarket !== undefined
+      && TUNE_WEIGHTS_ADVERSE_SOURCE_STATES.has(sources.workMarket.state);
+    if (result.state === 'ok' && result.cohorts === 0 && !workMarketAdverse) {
       signal('empty-cohorts');
     }
   }
@@ -203,6 +274,23 @@ function tallyDetail(result: TuneWeightsSyncResult): string {
     .slice(0, MAX_DETAIL_PARTS)
     .map(([key, value]) => `${key}=${value}`)
     .join(' ');
+}
+
+/**
+ * Compact per-source read-state suffix: `src=eval:healthy spend:read
+ * ...` with a `+T` marker on truncated tails, or `src=unreported` when
+ * the pass never reached the fold. Absent keys inside a reported map
+ * stay 'unreported' per source — unknown is never a guessed 'read'.
+ */
+function sourceDetail(result: TuneWeightsSyncResult): string {
+  const sources = result.sources;
+  if (sources === undefined) return 'src=unreported';
+  const parts = TUNE_WEIGHTS_SOURCE_NAMES.map((name: TuneWeightsSourceName) => {
+    const read = sources[name];
+    if (read === undefined) return `${name}:unreported`;
+    return `${name}:${read.state}${read.truncated ? '+T' : ''}`;
+  });
+  return `src=${parts.join(' ')}`;
 }
 
 /** One journaled pass row — the contract tune-weights-pass-backlog.ts validates. */
@@ -252,10 +340,12 @@ export function appendTuneWeightsPass(
   const signals = classifyPass(result);
   // A reported 'error' measured nothing trustworthy — the bounded
   // error text the sync carried is the detail, never the null
-  // tallies.
+  // tallies. Every other completed pass records its tallies plus the
+  // per-source join states, so a degraded join reads differently from
+  // a healthy one even before its signal recurs into a backlog item.
   const detail = result.state === 'error'
     ? [`error=${(result.error ?? 'tune-weights sync failed').slice(0, MAX_ERROR_DETAIL_CHARS)}`]
-    : [tallyDetail(result)];
+    : [tallyDetail(result), sourceDetail(result)];
   appendTuneWeightsRow({
     v: 1,
     at: (opts.now ?? new Date()).toISOString(),

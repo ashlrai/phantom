@@ -545,7 +545,9 @@ function readFileTail(filePath: string): { text: string; truncated: boolean } | 
     ) return null;
     const size = before.size;
     if (size <= 0) return { text: '', truncated: false };
-    const bytes = Math.min(size, MAX_FILE_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const bytes = Math.min(size, MAX_FILE_BYTES + 1);
     const start = Math.max(0, size - bytes);
     const buffer = Buffer.alloc(bytes);
     fd = openSync(filePath, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);

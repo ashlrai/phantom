@@ -116,7 +116,9 @@ async function tail(file: () => string): Promise<FeedTail> {
     handle = await open(file(), 'r');
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error('not a regular file');
-    const offset = Math.max(0, stat.size - MAX_READ_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const offset = Math.max(0, stat.size - MAX_READ_BYTES - 1);
     const buffer = Buffer.alloc(stat.size - offset);
     let bytes = 0;
     while (bytes < buffer.length) {
@@ -148,7 +150,9 @@ function tailSync(file: string): FeedTail {
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) throw new Error('not a regular file');
-    const offset = Math.max(0, stat.size - MAX_READ_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const offset = Math.max(0, stat.size - MAX_READ_BYTES - 1);
     const buffer = Buffer.alloc(stat.size - offset);
     let bytes = 0;
     while (bytes < buffer.length) {

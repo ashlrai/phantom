@@ -123,6 +123,41 @@ describe('ready supply', () => {
     expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('degraded');
   });
 
+  it('keeps lane-open supply unknown when the source is missing or degraded, exact zero when healthy and empty', async () => {
+    const dir = await fixture();
+    // No ready.tsv at all: the lane-open count is unknown, never a fabricated zero.
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toBeNull();
+    // A healthy file with rows but none lane-open is a measured zero, not unknown.
+    await writeFile(join(dir, 'queue', 'ready.tsv'), 'RQ-PHX-HINTED\tphantom\tcodex\twork\t/q/hinted.md\n');
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toEqual({ total: 0, phantom: 0, filler: 0 });
+    // An over-bound read parses only a prefix — the lane-open count stays unknown.
+    await writeFile(join(dir, 'queue', 'ready.tsv'), Buffer.alloc(2 * 1024 * 1024 + 1));
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toBeNull();
+    // A parse the row bound cut short cannot prove the count either.
+    await writeFile(join(dir, 'queue', 'ready.tsv'),
+      Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\twork\t/p/${i}.md`).join('\n'));
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toBeNull();
+  });
+
+  it('keeps lane-open supply unknown while a dropped row no market-invalid verdict explains may hide open work', async () => {
+    const dir = await fixture();
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-PHX-OPEN\tphantom\t\twork\t/q/open.md',
+      // 'bad id' fails every dialect and the generic reader — an unexplained
+      // drop that could be an open row in a format this reader does not know.
+      'bad id\tREADY\tzeta',
+    ].join('\n'));
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toBeNull();
+    // A drop the market itself rejects (invalid_requirements — here a repo
+    // cell the dispatcher's ok-check refuses) is proven dead work: the
+    // lane-open count stays exact.
+    await writeFile(join(dir, 'queue', 'ready.tsv'), [
+      'RQ-PHX-OPEN\tphantom\t\twork\t/q/open.md',
+      'RQ-DEAD\tphantom/ashlrai\tclaude\twork\t/q/dead.md',
+    ].join('\n'));
+    expect((await readReadySupply({ runsDir: dir, now })).unhinted).toEqual({ total: 1, phantom: 1, filler: 0 });
+  });
+
   it('reports missing and degraded sources without throwing', async () => {
     const dir = await fixture();
     expect((await readReadySupply({ runsDir: dir, now })).sourceState).toBe('missing');

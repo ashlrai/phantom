@@ -159,11 +159,14 @@ export function ledgerOutcomeState(row: Record<string, unknown>, event: string |
 // jobs.jsonl carries, so every ledger consumer sees the same evidence:
 // learn/propose.ts's failure clusters fold them beside the jobs tail,
 // the learned-skills consumers (fleet/skill-nudge.ts,
-// fleet/skill-jobs-evidence.ts) prepend them ahead of it, and every
+// fleet/skill-jobs-evidence.ts) prepend them ahead of it, every
 // learnFleetOutcomes caller prepends them through
 // router/outcomes.ts readTerminationOutcomeRows (or this module's
 // helper synchronously, on the learned-seat path) so the fold's
-// job_terminated post-pass can close the attempt the kill ended.
+// job_terminated post-pass can close the attempt the kill ended, and
+// readRouterOutcomes joins the same rows ahead of its jobs tail so the
+// router outcome fold's own post-pass resolves the kill as the
+// recorded non-merge for jobs no verdict source resolved.
 //
 // Synthesized rows are marked `event:'job_terminated'` — a name no
 // producer writes — so a consumer can always tell termination evidence

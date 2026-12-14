@@ -155,7 +155,7 @@ export function outcomeSummaryLine(lane: string, counts: Record<JobOutcome, numb
 }
 
 /** Pure: the rollup over classified jobs. `rows` null means the ledger was unreadable. */
-export function rollupJobOutcomes(rows: readonly JobOutcomeRow[] | null, hours: number, lane: string | null): JobOutcomesReport {
+function rollupJobOutcomes(rows: readonly JobOutcomeRow[] | null, hours: number, lane: string | null): JobOutcomesReport {
   const jobs = [...(rows ?? [])].sort((a, b) => a.job.localeCompare(b.job));
   const lanes = [...new Set(jobs.map(row => row.lane))].sort().map((name): LaneOutcomes => {
     const own = jobs.filter(row => row.lane === name);

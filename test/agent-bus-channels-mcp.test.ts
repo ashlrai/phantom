@@ -88,7 +88,10 @@ describe('ashlr_agent_bus_channels registration', () => {
     expect(tool).toBeDefined();
     expect(tool!.inputSchema).toMatchObject({
       type: 'object', required: [], additionalProperties: false,
-      properties: { agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' } },
+      properties: {
+        agent: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' },
+        contains: { type: 'string', minLength: 1, maxLength: 512 },
+      },
     });
   });
 });
@@ -106,9 +109,19 @@ describe('ashlr_agent_bus_channels argument gates', () => {
   });
 
   it('refuses caller roots, runs dirs, clocks and unknown keys', async () => {
-    for (const key of ['root', 'runsDir', 'cwd', 'now', 'path', 'home', 'channel', 'limit', 'extra', 'contains']) {
+    for (const key of ['root', 'runsDir', 'cwd', 'now', 'path', 'home', 'channel', 'limit', 'extra']) {
       const result = await callNativeTool(NAME, { [key]: '/tmp/evil' });
       expect(result.isError, key).toBe(true);
+    }
+  });
+
+  it('refuses a contains value the shared bus-read rule rejects before any store read', async () => {
+    for (const args of [
+      { contains: '   ' }, { contains: '' }, { contains: 5 }, { contains: null },
+      { contains: 'x'.repeat(600) }, { agent: 'devin', contains: '  ' },
+    ]) {
+      const result = await callNativeTool(NAME, args);
+      expect(result.isError, JSON.stringify(args)).toBe(true);
     }
   });
 
@@ -162,6 +175,28 @@ describe('ashlr_agent_bus_channels read', () => {
     expect(aliased['agent']).toBe('devin');
     expect((aliased['channels'] as ChannelRow[]).map(channel => channel.name))
       .toEqual(['alerts', 'dev-notes', 'ops']);
+  });
+
+  it('narrows the roster to channel names carrying the contains needle', async () => {
+    seedRegistry();
+    const page = await read({ contains: 'OPS' });
+    expect(page['status']).toBe('ok');
+    expect(page['contains']).toBe('ops');
+    expect((page['channels'] as ChannelRow[]).map(channel => channel.name)).toEqual(['ops']);
+    // The needle composes conjunctively with the agent membership filter.
+    const mine = await read({ agent: 'devin', contains: 'alert' });
+    expect(mine['agent']).toBe('devin');
+    expect(mine['contains']).toBe('alert');
+    expect((mine['channels'] as ChannelRow[]).map(channel => channel.name)).toEqual(['alerts']);
+    // A needle nothing carries is an honest empty roster, never the whole directory.
+    const none = await read({ contains: 'zzz' });
+    expect(none['status']).toBe('ok');
+    expect(none['contains']).toBe('zzz');
+    expect(none['channels']).toEqual([]);
+    // An unfiltered read carries no contains field at all.
+    const all = await read({});
+    expect(all['status']).toBe('ok');
+    expect('contains' in all).toBe(false);
   });
 
   it('answers an honest empty roster for a registered non-member', async () => {

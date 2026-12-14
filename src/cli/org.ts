@@ -114,15 +114,64 @@ function noLeftovers(args: string[]): void {
   if (args.length) throw new OrgError(`Unexpected argument${args.length === 1 ? '' : 's'} ${args.map((a) => `'${a}'`).join(' ')}. Run: phm org --help`);
 }
 
+/** The team-org verbs that only read org.toml and the joins directory — show
+ * and plan mutate nothing (init, join and leave do), so their --json replies
+ * carry `readOnly: true` on the success and error envelopes, the same marker
+ * the sibling node-fleet and fleet lane reports use, so a --json consumer
+ * tells a report from an actionable reply without keeping a verb table. The
+ * bare `phm org` live tree is a different fleet.org.v1 projection, not one of
+ * these point-in-time reports. */
+const ORG_READ_ONLY: ReadonlySet<string> = new Set(['show', 'plan']);
+
 /** Argument-shape failures: exit 2. Under --json the caller gets the parseable
  * envelope on stdout; text mode keeps the full usage on stderr. */
 function orgUsage(json: boolean, command: string, message = 'Invalid org arguments'): number {
   if (json) {
-    console.log(JSON.stringify({ schema: 'org.error.v1', command, error: { code: 'usage', message: `${message}. Run: phm org --help` } }));
+    console.log(JSON.stringify({ schema: 'org.error.v1', command, ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}), error: { code: 'usage', message: `${message}. Run: phm org --help` } }));
     return 2;
   }
   console.error(ORG_USAGE);
   return 2;
+}
+
+/** The self-serve pointer set org's not-configured surfaces share. org.toml
+ *  is the team-org file: a machine with none has no org leader to copy it
+ *  from, but it can still contribute code, offer compute and find work
+ *  through the surfaces the contributor plan names — the same pointer set
+ *  `phm node contributor`'s answers carry, so a first run that lands on
+ *  `phm org join`/`show`/`plan` learns the works-today paths instead of
+ *  dead-ending on "get a copy from your org leader". `suffix` is the prose
+ *  half `message` embeds; `fields` is the structured half a --json consumer
+ *  reads without parsing prose — the same field names `phm fleet supply`'s
+ *  unreadable-metrics report and the contributor plan carry, sourced from
+ *  the same CONTRIBUTOR_* constants so a drifted command spelling fails in
+ *  one place. The command spellings come from contributor.ts's canonical
+ *  constants; the import is lazy because that module pulls the node router's
+ *  graph, which org's TOML verbs have no other use for (the same deferral
+ *  fleet-supply.ts makes), and a load failure degrades to no suffix and no
+ *  fields rather than masking the org guidance itself. */
+async function contributorSelfServe(): Promise<{
+  suffix: string;
+  fields: {
+    repo: string; repoUrl: string; workDiscovery: string; readiness: string;
+    nodeJoin: string; guide: string; guideUrl: string;
+  };
+} | null> {
+  try {
+    const c = await import('../core/drive/nodes/contributor.js');
+    return {
+      suffix: ` Not part of a team org? This machine can still contribute without one: \`${c.CONTRIBUTOR_WORK_COMMAND}\` lists the open starter work, \`${c.CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor readiness and \`${c.CONTRIBUTOR_NODE_JOIN_COMMAND}\` offers its compute in a local scope it creates — credentials never pooled (${c.CONTRIBUTOR_GUIDE}).`,
+      fields: {
+        repo: c.CONTRIBUTOR_REPO,
+        repoUrl: c.CONTRIBUTOR_REPO_URL,
+        workDiscovery: c.CONTRIBUTOR_WORK_COMMAND,
+        readiness: c.CONTRIBUTOR_READINESS_COMMAND,
+        nodeJoin: c.CONTRIBUTOR_NODE_JOIN_COMMAND,
+        guide: c.CONTRIBUTOR_GUIDE,
+        guideUrl: `${c.CONTRIBUTOR_REPO_URL}/blob/master/${c.CONTRIBUTOR_GUIDE}`,
+      },
+    };
+  } catch { return null; }
 }
 
 /** Operational and validation failures: exit 1. OrgError is the org model
@@ -135,11 +184,21 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
  * 'rejected', which a --json consumer reads as "the org refused this". `file`
  * names the org.toml path probed (the --file override when given), the field
  * plan's not-configured answer already exposes. */
-function orgFailure(json: boolean, command: string, err: unknown, file?: string): number {
-  const message = err instanceof Error ? err.message : String(err);
+async function orgFailure(json: boolean, command: string, err: unknown, file?: string): Promise<number> {
+  let message = err instanceof Error ? err.message : String(err);
   const notConfigured = err instanceof OrgNotConfiguredError;
+  // Resolved once so the prose suffix and the structured fields can never
+  // drift: plan's not-configured answer carries the same pointer set, and
+  // join/show's error envelope does too — top level, the same placement
+  // node-fleet's refused-join pointers and plan's answer use — so a --json
+  // consumer that lands on the entry-point verbs first acts on the
+  // works-today paths without parsing `error.message` prose.
+  const selfServe = notConfigured ? await contributorSelfServe() : null;
+  if (selfServe !== null) message += selfServe.suffix;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
+      ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}),
+      ...(selfServe?.fields ?? {}),
       error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
         message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
@@ -262,7 +321,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
   // the caller asked for JSON even when parsing fails first.
   const json = args.includes('--json');
   if (!args.some((arg, i) => !arg.startsWith('-') && args[i - 1] !== '--minutes' && args[i - 1] !== '--file')) {
-    try { return await liveOrg(args); } catch (err) { return orgFailure(json, 'org', err); }
+    try { return await liveOrg(args); } catch (err) { return await orgFailure(json, 'org', err); }
   }
   if (json) args.splice(args.indexOf('--json'), 1);
   const print = (v: unknown, text: string) => { console.log(json ? JSON.stringify(v, null, 2) : text); return 0; };
@@ -335,9 +394,18 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     }
     const queueFile = sub === 'plan' ? one(rest, '--queue') : undefined;
     if (sub === 'plan') noLeftovers(rest);
+    // show and join take their flags before org.toml is probed — the same
+    // order plan, init and leave keep — so a malformed invocation is refused
+    // on the arguments alone and a missing org file never masks the usage
+    // error. join's member/machine checks still run after the load: they
+    // name what the file declares.
+    if (sub === 'show') noLeftovers(rest);
+    const joinArgs = sub === 'join'
+      ? { member: one(rest, '--member'), machine: one(rest, '--machine'), laneArgs: takeLanes(rest) }
+      : null;
+    if (joinArgs !== null) noLeftovers(rest);
     const org = loadOrg(file);
     if (sub === 'show') {
-      noLeftovers(rest);
       const joins = readJoins();
       // Records copied here before an org.toml edit can name members, machines
       // or lanes the file no longer declares; show/plan match only what still
@@ -357,12 +425,10 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       }
       lines.push(`Opt-in counts join records held on this machine (${joinsDir()}); each machine sees only its own joins directory.`);
       for (const d of drift) lines.push(joinDriftLine(d));
-      return print({ schema: 'org.show.v1', file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
+      return print({ schema: 'org.show.v1', readOnly: true, file, org, joins, joinDrift: drift, joinsDir: joinsDir() }, lines.join('\n'));
     }
-    if (sub === 'join') {
-      const member = one(rest, '--member'), machine = one(rest, '--machine');
-      const laneArgs = takeLanes(rest);
-      noLeftovers(rest);
+    if (joinArgs !== null) {
+      const { member, machine, laneArgs } = joinArgs;
       if (!member || !machine) {
         // --machine asserts which of the member's declared computers this join
         // records, so it stays explicit — but the refusal can still hand back
@@ -523,7 +589,7 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     });
     // The plan covers only the join records this machine holds; a member's
     // machine sees a partial org, so say which records counted.
-    return print({ ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
+    return print({ readOnly: true, ...plan, joinDrift: drift, joinsDir: joinsDir() }, [`Plan for ${plan.leader}: ${plan.assignments.length} assigned, ${plan.unassigned.length} unassigned, ${plan.held.length} lanes held`,
       ...queueNote,
       // The budgets are the quota-window basis every assignment drew on: JSON
       // carries them per lane, but text mode showed only the outcome, so a
@@ -542,18 +608,29 @@ export async function cmdOrg(argv: string[]): Promise<number> {
     if (command === 'plan' && err instanceof OrgNotConfiguredError) {
       // A first run on a machine with no org.toml must not dead-end: name the
       // probed file and print the same guidance join/show give — where a copy
-      // comes from and how to start a new org — instead of a bare skip notice.
-      // --json carries it too: a parsing consumer never sees the text line, so
-      // `message` holds the same remediation `error.message` gives join/show.
-      return print({ schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
+      // comes from, how to start a new org, and the self-serve contributor
+      // paths a machine with no org leader can still take — instead of a bare
+      // skip notice. --json carries it too: a parsing consumer never sees the
+      // text line, so `message` holds the same remediation `error.message`
+      // gives join/show, and the pointer commands ride as fields beside it —
+      // this report is a successful read, so its consumers act on fields,
+      // never on prose.
+      const selfServe = await contributorSelfServe();
+      const message = `${err.message}${selfServe?.suffix ?? ''}`;
+      return print({ schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: file ?? orgFile(), message: err.message },
-      `Team org not configured; planning skipped. ${err.message}`);
+        file: file ?? orgFile(), message,
+        // The same structured contributor pointer set fleet supply's
+        // unreadable-metrics report and the contributor surfaces carry —
+        // emitted only on this not-configured answer, so a --json consumer
+        // acts on the works-today paths without parsing `message` prose.
+        ...(selfServe?.fields ?? {}) },
+      `Team org not configured; planning skipped. ${message}`);
     }
     // join/show reach here on the same missing org.toml plan special-cases
     // above: orgFailure codes it 'not-configured' (not 'rejected') and names
     // the probed file, so a first run's --json answer says setup is missing
     // rather than that the org refused the request.
-    return orgFailure(json, command, err, file);
+    return await orgFailure(json, command, err, file);
   }
 }

@@ -168,7 +168,7 @@ const finishedOf = (state: string): boolean | null =>
   LIVE_STATES.has(state) ? false : ['unknown', 'orphaned', 'invalid'].includes(state) ? null : true;
 const gb = (bytes: number): number => round1(bytes / 1e9);
 
-export function summarizeWorktrees(audit: WtAuditReport | null): HostDiskWorktrees {
+function summarizeWorktrees(audit: WtAuditReport | null): HostDiskWorktrees {
   if (!audit || audit.sources.worktrees !== 'healthy') {
     return { folders: null, finished: null, reapable: null, reapableGb: null, sizesComplete: false, largest: [] };
   }

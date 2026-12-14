@@ -55,9 +55,9 @@ it('reads the ledger pending-work states the unified inbox projects', () => {
   const f = fixture(); const dir = join(f.options.runsDir, 'leader');
   expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'missing' });
   writeFileSync(join(dir, 'owner-reply.json'), JSON.stringify({ 'plan-0123456789abcdef': 'sent', 'plan-ffffffffffffffff': 'pending' }));
-  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: ['plan-ffffffffffffffff'] });
+  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: ['plan-ffffffffffffffff'], keys: 2 });
   writeFileSync(join(dir, 'owner-reply.json'), '{}');
-  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: [] });
+  expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'ok', pending: [], keys: 0 });
   for (const text of ['not json', JSON.stringify({ 'plan-0123456789abcdef': 'maybe' }), JSON.stringify(['plan-0123456789abcdef'])]) {
     writeFileSync(join(dir, 'owner-reply.json'), text);
     expect(readOwnerReplyLedger(f.options.runsDir)).toEqual({ status: 'unavailable' });

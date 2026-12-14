@@ -1,8 +1,9 @@
 /**
  * `phm channels` (no verb) — one row per messaging channel the owner can reach
  * the Leader on: is it connected, when did it last carry a message each way,
- * how busy was it in the last 24 h, how many senders are verified, and the one
- * plain next step when it is not connected.
+ * how busy was it in the last 24 h, how many sends are still queued outbound,
+ * how many senders are verified, and the one plain next step when it is not
+ * connected.
  *
  * No second registry: the channel list is RECEIVER_CHANNELS (channel-envelope),
  * the inbox channels' setup state is `buildChannelsStatus` (channels.ts), and
@@ -23,6 +24,7 @@ import { loadConfigReadOnlyStrict } from '../config.js';
 import { readEmailDropConfig } from '../comms/email-drop-config.js';
 import { imessageAllowlist } from '../integrations/imessage.js';
 import { buildSlackBridgeStatus } from '../agents/slack-status.js';
+import { readSlackSendReceipts } from '../agents/slack-send-receipts.js';
 import { redactEmails, redactHomePaths } from '../util/scrub.js';
 import { createRemoteDeviceStore } from '../web/remote-device-store.js';
 import { RECEIVER_CHANNELS, type ReceiverChannel } from './channel-envelope.js';
@@ -86,6 +88,17 @@ export interface ChannelFacts {
    * latest. Absent means the receipt coverage was complete (or the read
    * never ran — test fixtures). */
   outboundReceiptsPartial?: true;
+  /**
+   * Slack outbound sends still unconfirmed — send-store `attempted` receipts,
+   * folded from the same `readSlackSendReceipts` read `phm channels slack
+   * status` counts as `uncertainSends` and the unified inbox `slack-sends`
+   * source itemizes, so the three surfaces can never disagree. 'unknown'
+   * when the store read degraded or could not run: skipped or structurally
+   * damaged rows leave coverage unproven, and a floor never passes as the
+   * count. Absent when the reader did not measure it (test fixtures) — the
+   * row then stays 'unknown'.
+   */
+  slackPendingOutbound?: Unknowable<number>;
   verified: { email: Unknowable<number>; mobile: Unknowable<number>; slack: Unknowable<number>; imessage: Unknowable<number> };
   emailConfig: 'ok' | 'missing' | 'invalid';
   /**
@@ -148,6 +161,20 @@ function lastOutboundAcross(facts: ChannelFacts, channel: ReceiverChannel, dedic
   if (dedicated === 'unknown') return receipt ?? 'unknown';
   if (dedicated === null) return receipt;
   return receipt !== null && Date.parse(receipt) > Date.parse(dedicated) ? receipt : dedicated;
+}
+
+/**
+ * Queued outbound on the channel's `phm channels status` ledger — the same
+ * `ChannelsStatus` read this overview already folds in for `received` and
+ * `lastSeenAt`, so the count costs no extra IO. 'unknown' when the ledger
+ * has no row for the channel or when the row's own pending read could not
+ * prove a count; never a guessed 0. Slack is a relay channel outside
+ * INBOUND_CHANNELS: its unconfirmed send attempts live on the transport
+ * send store instead, which the reader folds into `slackPendingOutbound`.
+ */
+function pendingOutboundOf(facts: ChannelFacts, channel: ReceiverChannel): Unknowable<number> {
+  if (channel === 'slack') return facts.slackPendingOutbound ?? 'unknown';
+  return facts.status.channels.find((r) => r.kind === channel)?.pendingOutbound ?? 'unknown';
 }
 
 function within24h(times: Unknowable<string[]>, nowMs: number, parse: (t: string) => number = Date.parse): Unknowable<number> {
@@ -253,6 +280,7 @@ function relayRow(channel: ChannelName, facts: ChannelFacts, nowMs: number): Cha
     lastInboundAt: newest(relay.inbound),
     lastOutboundAt: lastOutboundAcross(facts, channel, newest(relay.replies)),
     messages24h: within24h(relay.inbound, nowMs),
+    pendingOutbound: pendingOutboundOf(facts, channel),
     ...(relay24hIsFloor(relay.inbound, relay.inboundOmitted, nowMs) ? { messages24hFloor: true as const } : {}),
     verifiedSenders: facts.verified[channel],
     address: maskAddress(facts.addresses[channel]),
@@ -291,8 +319,8 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
     if (!row) {
       rows.push({
         channel, label: LABELS[channel], state: 'unknown', reason: 'no status reader for this channel',
-        lastInboundAt: 'unknown', lastOutboundAt: 'unknown', messages24h: 'unknown', verifiedSenders: 'unknown',
-        address: null, next: null,
+        lastInboundAt: 'unknown', lastOutboundAt: 'unknown', messages24h: 'unknown', pendingOutbound: 'unknown',
+        verifiedSenders: 'unknown', address: null, next: null,
       });
       continue;
     }
@@ -328,6 +356,7 @@ export function buildChannelsOverview(facts: ChannelFacts): ChannelsOverview {
       // page and cli have no owner-channel receipts, so they stay unknown.
       lastOutboundAt: provenOutboundAt(facts, channel) ?? 'unknown',
       messages24h: facts.inbox === null ? 'unknown' : within24h(inboxBy.get(channel) ?? [], nowMs, parseInboxAt),
+      pendingOutbound: row.pendingOutbound,
       ...(inbox24hFloor ? { messages24hFloor: true as const } : {}),
       // Only channels inside the receipts vocabulary can have an outbound
       // the bounded tail failed to observe — mobile, page and cli have no
@@ -441,6 +470,14 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
     }
 
     const slackStatus = await settle(() => buildSlackBridgeStatus({ runsDir }));
+    // The send store `phm channels slack status` counts `uncertainSends`
+    // from — the same bounded read, so this row's pendingOutbound can never
+    // disagree with it. A degraded read (skipped or damaged rows) proves no
+    // count: 'unknown', never a floor passed off as the total.
+    const slackSends = await settle(() => readSlackSendReceipts({}));
+    const slackPendingOutbound: Unknowable<number> = slackSends === 'unknown' || slackSends.state === 'degraded'
+      ? 'unknown'
+      : slackSends.receipts.filter((r) => r.state === 'attempted').length;
     const imessageHandle = typeof cfg.comms?.imessageHandle === 'string' ? cfg.comms.imessageHandle : '';
     const telegramChat = typeof cfg.comms?.telegram?.chatId === 'string' ? cfg.comms.telegram.chatId : '';
     // The detailed read carries the tail coverage: a truncated or damaged
@@ -457,6 +494,7 @@ export function createDefaultChannelsReader(opts: DefaultChannelsReaderOptions =
       relay,
       outboundAt: delivered.latest,
       ...(delivered.truncated || delivered.skipped > 0 ? { outboundReceiptsPartial: true as const } : {}),
+      slackPendingOutbound,
       verified: {
         email: await settle(() => emailPairedCount(runsDir)),
         mobile: await settle(opts.mobileDevices ?? (() => createRemoteDeviceStore().list().filter((d) => d.revokedAt === null).length)),

@@ -11,6 +11,7 @@ const REASONS: Record<LaneHealthState, string> = {
   starved: 'starved: 5 free slots, 0 ready rows for 40 min',
   wasteful: 'wasteful: 8 starts, 1 merged PR in 60 min',
   drained: 'drained: credit is spent, nothing launched here would run',
+  unknown: 'unknown: no queue, live-job, launch or merge evidence for this lane',
 };
 
 describe('LaneHealthBadge', () => {

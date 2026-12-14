@@ -27,6 +27,14 @@ it('reads real git history as JSON newest first and supports text and limits', a
     expect(await cmdFleetPathHistory(['absent', '--ref', 'HEAD'])).toBe(0);
     expect(log.mock.calls.at(-1)![0]).toBe('no fleet jobs touched absent');
     expect(await cmdFleetPathHistory(['file', '--limit', '0'])).toBe(2);
+    const failures = log.mock.calls.length;
     expect(await cmdFleetPathHistory(['file', '--ref', 'missing-ref'])).toBe(1);
+    expect(log.mock.calls.length).toBe(failures);
+    expect(error).toHaveBeenLastCalledWith('error: unable to read path history from git');
+    expect(await cmdFleetPathHistory(['file', '--ref', 'missing-ref', '--json'])).toBe(1);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.path-history.v1', readOnly: true, error: 'unable to read path history from git',
+    });
+    expect(error).toHaveBeenLastCalledWith('error: unable to read path history from git');
   } finally { process.chdir(cwd); log.mockRestore(); error.mockRestore(); rmSync(dir, { recursive: true, force: true }); }
 });

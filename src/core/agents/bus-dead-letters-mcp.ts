@@ -8,7 +8,8 @@
  * own filter set — the classified `reason`, the ORIGINAL envelope's
  * sender/recipient labels, the `to`↔`with` exchange pairwise, channel/topic,
  * kind, priority, the retained body's job citation, claim-key overlap,
- * thread label, reply citation and result outcome and the receipt window —
+ * thread label, reply citation, result outcome and repo scope and the
+ * receipt window —
  * none of which the raw
  * `fleet_bus_inbox` page or the status probe computes, and
  * `fleet_agent_work`'s deadLetters section narrows to one agent's
@@ -51,6 +52,7 @@ import {
 } from './bus-dead-letters.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** Largest `limit` the tool accepts — the same bound `phm agents bus dead-letters --limit` keeps. */
@@ -63,7 +65,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 const DEAD_LETTER_KEYS = new Set([
   'limit', 'since', 'before', 'contains', 'priority', 'id', 'reason',
   'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'bodyKind', 'job', 'key',
-  'thread', 'inReplyTo', 'result',
+  'thread', 'inReplyTo', 'result', 'repo',
 ]);
 const LABEL_KEYS = ['id', 'from', 'excludeFrom', 'to', 'with', 'bodyKind', 'job', 'thread', 'inReplyTo'] as const;
 
@@ -87,6 +89,8 @@ export interface AgentBusDeadLettersFilters {
   thread?: string;
   inReplyTo?: string;
   result?: WorkResultOutcome;
+  /** Keep only letters whose retained ORIGINAL body provably scopes to this `owner/name` repo — the normalized lowercase key `busWorkFeedRepoKey` returns. */
+  repo?: string;
 }
 
 export interface AgentBusDeadLettersArgs {
@@ -102,10 +106,11 @@ export interface AgentBusDeadLettersArgs {
  * the same value rules `phm agents bus dead-letters` flags and the other bus
  * reads share: printable routing labels, the P0–P3 priority enum, the closed
  * dead-letter reason set, the channel-name grammar for `channel`/`topic`,
- * the shared `since`/`before` grammar and the bounded `contains` needle
- * normalized by `busReadContains`. Unknown keys, caller roots, paths,
- * working directories and malformed values are all refused before the store
- * is touched.
+ * the shared `since`/`before` grammar, the bounded `contains` needle
+ * normalized by `busReadContains` and the `owner/name` repo slug `repo`
+ * normalizes through `busWorkFeedRepoKey`. Unknown keys, caller roots,
+ * paths, working directories and malformed values are all refused before
+ * the store is touched.
  */
 export function parseAgentBusDeadLettersArgs(args: Record<string, unknown>): AgentBusDeadLettersArgs | null {
   if (Object.keys(args).some(key => !DEAD_LETTER_KEYS.has(key))) return null;
@@ -176,6 +181,18 @@ export function parseAgentBusDeadLettersArgs(args: Record<string, unknown>): Age
   if (result !== undefined) {
     if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
     filters.result = result as WorkResultOutcome;
+  }
+  // `repo` takes the owner/name slug grammar every bus read's `--repo`
+  // shares, normalized through `busWorkFeedRepoKey` to the lowercase key
+  // `busBodyRepoMatch` compares — wider than nothing but narrower than a
+  // label, so a value outside the slug grammar is refused before the
+  // store is touched, never an empty page.
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
   }
 
   return { limit, filters };

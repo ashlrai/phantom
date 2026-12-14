@@ -73,6 +73,10 @@ describe('ashlr_agent_bus_work registration', () => {
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         diverged: { type: 'boolean' },
         seats: { type: 'boolean' },
+        repo: { type: 'string' },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
       },
     });
   });
@@ -109,10 +113,18 @@ describe('ashlr_agent_bus_work argument gates', () => {
     expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'bogus' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'bad repo' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'a/b' })).isError).not.toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 'yes' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 1 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: true })).isError).not.toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: false })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', status: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', status: 'queued' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', provider: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', provider: 'claude' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', tier: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', tier: 'fast' })).isError).not.toBe(true);
   });
 
   it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
@@ -171,6 +183,27 @@ describe('ashlr_agent_bus_work digest', () => {
     expect(keyed['status']).toBe('ok');
     expect(keyed['key']).toBe('repo:a/b');
     expect((keyed['next'] as { matched: number }).matched).toBe(0);
+
+    // `repo` applies the shared owner/name rule and echoes the normalized
+    // key — claimable work bodies declare no repo, so the pending-work
+    // sections come back honestly empty under it too.
+    const repod = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'A/B' }));
+    expect(repod['status']).toBe('ok');
+    expect(repod['repo']).toBe('a/b');
+    expect((repod['next'] as { matched: number }).matched).toBe(0);
+
+    // `status`/`provider`/`tier` apply the shared feed-job attribute rules
+    // and echo back — `jobStatus` because `status` is the result's own
+    // discriminant. The fixture announces no work, so the job-derived
+    // sections come back honestly empty under them.
+    const attr = payload(await callNativeTool(NAME,
+      { agent: 'worker-a', status: 'queued', provider: 'claude', tier: 'fast' }));
+    expect(attr['status']).toBe('ok');
+    expect(attr['jobStatus']).toBe('queued');
+    expect(attr['provider']).toBe('claude');
+    expect(attr['tier']).toBe('fast');
+    expect((attr['jobs'] as { open: number }).open).toBe(0);
+    expect((attr['announced'] as { matched: number }).matched).toBe(0);
   });
 
   it('serves the diverged verdict on feed-job items and narrows under diverged:true', async () => {

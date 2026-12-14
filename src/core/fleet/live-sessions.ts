@@ -25,9 +25,9 @@ import type { FleetSessionV1 } from './runs-sessions.js';
 import type { SubagentRecord } from '../subagent/spawn.js';
 import { buildSessionTree, leaderPassFresh, sessionRecords, type LeaderSessionFacts, type SessionNode, type SessionTreeV1 } from './session-tree.js';
 
-export const LIVE_SESSIONS_SCHEMA = 'fleet.live-sessions.v1';
+const LIVE_SESSIONS_SCHEMA = 'fleet.live-sessions.v1';
 /** A running session with no new output for longer than this is "quiet". */
-export const SESSION_QUIET_MINUTES = 10;
+const SESSION_QUIET_MINUTES = 10;
 const QUIET_MS = SESSION_QUIET_MINUTES * 60_000;
 const SHOWN: ReadonlySet<string> = new Set(['launching', 'running', 'publishing', 'unknown']);
 /** Fields that can read "unknown", in the order `unknown` lists them. */

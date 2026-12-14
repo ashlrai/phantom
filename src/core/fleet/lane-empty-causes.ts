@@ -26,10 +26,10 @@ import { pairLaunchOutcomes } from './lane-empty-streak.js';
 
 export const EMPTY_CAUSES = ['duplicate-landed', 'prompt-unclear', 'launch-auth-error', 'timeout', 'no-diff'] as const;
 export type EmptyCause = typeof EMPTY_CAUSES[number];
-export type EmptyFixArea = 'admission-dedupe' | 'prompt-composition' | 'lane-routing';
+type EmptyFixArea = 'admission-dedupe' | 'prompt-composition' | 'lane-routing';
 
 /** Where each cause is fixed: the dispatcher's three levers. */
-export const EMPTY_CAUSE_FIX: Readonly<Record<EmptyCause, EmptyFixArea>> = {
+const EMPTY_CAUSE_FIX: Readonly<Record<EmptyCause, EmptyFixArea>> = {
   'duplicate-landed': 'admission-dedupe',
   'prompt-unclear': 'prompt-composition',
   'launch-auth-error': 'lane-routing',
@@ -59,7 +59,7 @@ export interface EmptyJobEvidence {
   timedOut: boolean;
 }
 
-export interface ClassifiedEmpty {
+interface ClassifiedEmpty {
   job: string;
   at: string;
   cause: EmptyCause;
@@ -183,7 +183,7 @@ export function emptyFinishes(jobsText: string, lane: string): Map<string, Empty
   return out;
 }
 
-export interface LaneEmptyCandidate { job: string; ms: number; finish: EmptyFinish | null }
+interface LaneEmptyCandidate { job: string; ms: number; finish: EmptyFinish | null }
 
 /** Pure: the lane's newest `limit` empty runs from both sources, newest first, one per job. */
 export function laneEmptyCandidates(eventsText: string | null, jobsText: string | null, lane: string, limit: number): LaneEmptyCandidate[] {

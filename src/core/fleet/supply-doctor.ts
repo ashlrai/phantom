@@ -97,12 +97,14 @@ async function readTail(path: string): Promise<string> {
   if (!stat.isFile()) throw new Error('not a file');
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
-    const start = Math.max(0, stat.size - TAIL_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - TAIL_BYTES - 1);
     const buffer = Buffer.alloc(stat.size - start);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.subarray(0, bytesRead).toString('utf8');
     // A cut first line is partial: drop it.
-    return start > 0 ? text.slice(text.indexOf('\n') + 1) : text;
+    return start > 0 ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text;
   } finally { await handle.close(); }
 }
 

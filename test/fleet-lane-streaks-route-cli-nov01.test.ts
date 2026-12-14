@@ -68,7 +68,7 @@ describe('GET /api/verse/runs-history/lane-streaks', () => {
     const result = await call('GET', `${PATH}?minutes=60`);
     expect(result.handled).toBe(true);
     expect(result.status).toBe(200);
-    expect(result.json).toMatchObject({ v: 1, source: 'ok', windowMinutes: 60 });
+    expect(result.json).toMatchObject({ v: 1, readOnly: true, source: 'ok', windowMinutes: 60 });
     expect(Number.isFinite(Date.parse(result.json!.generatedAt as string))).toBe(true);
     expect(result.json!.lanes).toEqual([
       expect.objectContaining({
@@ -99,7 +99,7 @@ describe('GET /api/verse/runs-history/lane-streaks', () => {
     for (const readDispatchEvents of [async () => null, async () => { throw new Error('gone'); }]) {
       const result = await call('GET', `${PATH}?minutes=60`, deps({ readDispatchEvents }));
       expect(result.status).toBe(200);
-      expect(result.json).toMatchObject({ v: 1, source: 'unavailable', windowMinutes: 60, lanes: [] });
+      expect(result.json).toMatchObject({ v: 1, readOnly: true, source: 'unavailable', windowMinutes: 60, lanes: [] });
     }
   });
 });
@@ -120,7 +120,7 @@ describe('ashlr fleet lane-streaks', () => {
     expect(code).toBe(2);
     expect(lines).toHaveLength(1);
     const report = JSON.parse(lines[0]!) as Record<string, unknown>;
-    expect(report).toMatchObject({ v: 1, source: 'ok', windowMinutes: 90, malformedLines: 0 });
+    expect(report).toMatchObject({ v: 1, readOnly: true, source: 'ok', windowMinutes: 90, malformedLines: 0 });
     expect(report.lanes).toEqual([
       expect.objectContaining({ lane: 'claude-api', verdict: 'burning', launches: 3, empties: 3, published: 0 }),
     ]);
@@ -152,6 +152,16 @@ describe('ashlr fleet lane-streaks', () => {
     const help = await run(['--help'], async () => { throw new Error('must not read'); });
     expect(help.code).toBe(0);
     expect(help.lines[0]).toContain('lane-streaks');
+  });
+
+  it('answers --json refusals with the report envelope and keeps exit 1', async () => {
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--minutes', '5'], ['--json', '--minutes', 'abc']]) {
+      const { code, lines } = await run(args, async () => NOV01);
+      expect(code).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(JSON.parse(lines[0]!)).toMatchObject({ v: 1, readOnly: true,
+        error: expect.stringContaining('bad flag or value') });
+    }
   });
 
   it('honors --minutes N', async () => {

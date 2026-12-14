@@ -72,7 +72,10 @@
  *  - Reverts are context, not the signal. An unreviewed row's standing
  *    revert verdict is quoted per example and tallied, since a merge
  *    that was both unreviewed and reverted corroborates the pattern —
- *    but the sibling feeds own the revert signal itself.
+ *    but the sibling feeds own the revert signal itself. A merge
+ *    journaled `baseIsDefault: false` targeted a non-default branch the
+ *    default-branch revert ledger cannot check, so its 'no' quotes as
+ *    unverifiable, never implied standing.
  *  - Review decisions are context, not the bar. gh's computed
  *    reviewDecision tallies over the evidence-carrying rows — APPROVED,
  *    CHANGES_REQUESTED, REVIEW_REQUIRED, or no usable decision — are
@@ -171,7 +174,7 @@ export interface OutsidePrReviewBacklogCell {
   /** Unreviewed merges by journaled agent attribution (null = unattributed), most unreviewed first. */
   agents: Array<{ agent: string | null; unreviewed: number }>;
   /** Up to MAX_EXAMPLES unreviewed merges, most recent merge first. */
-  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; decision: OutsidePrReviewDecision | null; reverted: OutsidePrOutcomeJournalRow['reverted'] }>;
+  examples: Array<{ number: number; title: string; author: string | null; mergedAt: string; decision: OutsidePrReviewDecision | null; reverted: OutsidePrOutcomeJournalRow['reverted']; baseIsDefault: OutsidePrOutcomeJournalRow['baseIsDefault'] }>;
   /** ISO bounds of the unreviewed merges' mergedAt; null when none carried a parseable one. */
   firstUnreviewed: string | null;
   lastUnreviewed: string | null;
@@ -271,6 +274,7 @@ export function foldOutsidePrReviewCells(
           mergedAt: row.mergedAt,
           decision: row.reviews?.decision ?? null,
           reverted: row.reverted,
+          baseIsDefault: row.baseIsDefault,
         })),
       firstUnreviewed: times.length === 0 ? null : new Date(Math.min(...times)).toISOString(),
       lastUnreviewed: times.length === 0 ? null : new Date(Math.max(...times)).toISOString(),
@@ -339,7 +343,7 @@ function examplesText(cell: OutsidePrReviewBacklogCell): string {
     const title = example.title === '' ? '' : ` '${example.title}'`;
     const author = example.author === null ? '' : ` by ${example.author}`;
     const decision = example.decision === null ? 'no recorded decision' : DECISION_LABELS[example.decision];
-    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : '';
+    const reverted = example.reverted === 'yes' ? ', now standing reverted' : example.reverted === 'unknown' ? ', revert verdict unknown' : example.baseIsDefault === false ? ', revert verdict unverifiable (non-default base)' : '';
     return `#${example.number}${title}${author} (merged ${example.mergedAt}, zero recorded reviewers${decision === 'no recorded decision' ? '' : `, ${decision}`}${reverted})`;
   });
   return ` Example unreviewed merges (most recent first): ${parts.join('; ')}.`;
