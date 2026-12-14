@@ -215,9 +215,11 @@ test('legacy exhaustive qualification still requires all fifteen source-owned ga
   // Lane selection and the stable merge result are ancillary to release
   // authority. The fast profile combines its build and smoke job; all fifteen
   // source-owned qualification jobs remain required by the legacy profile.
-  const laneNames = ['Secret-shape scan', 'Secret scan (diff)', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)', 'Fast gate (typecheck + affected tests)', 'Classify PR site lane', 'Site PR (ecosystem)', 'Docs PR (docs-only)', 'Merge Gate', 'Daily fixup queue', 'Desktop release smoke', 'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Master full qualification'];
-  assert.equal(names.length, 30);
-  assert.equal(new Set(names).size, 30);
+  const laneNames = ['Secret-shape scan', 'Secret scan (diff)', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)', 'Fast gate (typecheck + affected tests)', 'Classify PR site lane', 'Site PR (ecosystem)', 'Docs PR (docs-only)', 'Merge Gate', 'Daily fixup queue', 'Desktop release smoke', 'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Master full qualification',
+    // Native fast-gate, install-smoke and merge-queue gate legs, the aggregate Security Gate and the auto-revert jobs.
+    'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)', 'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)', 'Security Gate', 'Auto-revert red master', 'Auto-revert selftest'];
+  assert.equal(names.length, 44);
+  assert.equal(new Set(names).size, 44);
   assert.deepEqual([...required.map((job) => job.name), ...laneNames].sort(), names.sort());
   const f = official();
   const completed = required.map((job, index) => ({ ...f.job, id: index + 10, name: job.name, labels: job.labels,
