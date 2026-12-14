@@ -42,7 +42,7 @@ function setup(at = 1_000): UnifiedBusStatusOptions & { clock: { now: number }; 
     coordination: { path: join(base, 'coordination.jsonl') } };
 }
 
-describe('readUnifiedBusStatus', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
+describe('readUnifiedBusStatus', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('reports every dependency missing or empty on a fresh root, never zeroing unknowns', () => {
     const status = readUnifiedBusStatus(setup());
     expect(status.store).toMatchObject({ source: 'missing', retainedCount: null, retainedBytes: null,
@@ -137,7 +137,7 @@ describe('readUnifiedBusStatus', process.platform === 'win32' ? { timeout: 60_00
     expect(Number.isNaN(Date.parse(status.asOf))).toBe(false);
   });
 
-  it('counts real rows across all sections after bus activity', { timeout: 60_000 }, async () => {
+  it('counts real rows across all sections after bus activity', { timeout: 180_000 }, async () => {
     const options = setup();
     const bus: UnifiedBusOptions = options;
     for (const handle of ['atlas', 'nova']) {

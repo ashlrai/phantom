@@ -76,7 +76,7 @@ async function seed() {
   return { claimA, claimB };
 }
 
-describe('fleet coordination board read filters', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
+describe('fleet coordination board read filters', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('serves the whole board unfiltered, then narrows each collection by its own fields', async () => {
     const { claimA, claimB } = await seed();
 

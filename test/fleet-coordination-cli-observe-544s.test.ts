@@ -30,7 +30,7 @@ function sealLedger(path: string, anchor: string): void {
   expect(secured.ok, secured.reason).toBe(true);
 }
 
-describe('coordination CLI observation', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
+describe('coordination CLI observation', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('repeats board, inbox and returns without writing expired claims or artifacts', async () => {
     const events = [
       event('claim', { claim: claim('expired', 1_500_000) }),

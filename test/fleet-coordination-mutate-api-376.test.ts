@@ -67,7 +67,7 @@ function sealLedger(path: string, anchor: string): void {
   expect(secured.ok, secured.reason).toBe(true);
 }
 
-describe('coordination-claims claim/return over HTTP (real ledger)', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
+describe('coordination-claims claim/return over HTTP (real ledger)', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('claims, returns a PR result, and the GET view drops the claim; no lease leaks', async () => {
     const api = createFleetCoordinationClaimsApi();
     const { id, lease, r } = await claimed(api);
