@@ -13,7 +13,14 @@
  * tokens-per-merge, ci-first-pass, wall-time-per-merge,
  * review-acceptance, merge-latency, empty-finish-rate,
  * merge-queue-friction, review-load, launch-failure-rate,
- * provider-wall-rate, empty-error-rate and pool-throttle-rate — accrue
+ * provider-wall-rate, empty-error-rate, pool-throttle-rate,
+ * queue-wait, nonzero-exit-rate, revert-rate, publish-yield,
+ * empty-starvation-rate, pool-pct-per-merge, publish-wait,
+ * diff-size, session-handoff-rate, launch-give-up-rate,
+ * break-master-rate, ci-wall, batch-retry-rate, noop-rate,
+ * cost-per-merge, cache-write-share, recovery-respawn-rate,
+ * launch-footprint, cpu-footprint, memory-headroom, passk,
+ * node-failure-rate and session-pool-lease-rate — accrue
  * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
@@ -47,15 +54,16 @@
  *    route-id-shaped eligible_lanes, the support_status vocabulary,
  *    string-or-null lanes), so the overview's per-policy cells never
  *    count a row the per-policy report would drop. Disagreement is
- *    recomputed as live_lane !== shadow_lane — the stored `disagreed`
- *    flag is never trusted. Fields the tallies do not consume
- *    (reason_codes, lane_stats, behavior_propensities) are not
- *    re-validated; the report's own parser defaults or drops them
- *    without rejecting the row either. work_class, tier_hint and
- *    shadow_lane ARE consumed — by the disagreement counterfactual
- *    below — and get the report parser's own defaulting (an invalid
- *    work_class reads as the pre-field null, a non-string tier_hint
- *    as 'work'), never a rejection.
+ *    recomputed as both lanes recorded and differing — the stored
+ *    `disagreed` flag is never trusted, and a no_candidates row's null
+ *    shadow_lane is absent evidence, never a divergence. Fields the
+ *    tallies do not consume (reason_codes, lane_stats,
+ *    behavior_propensities) are not re-validated; the report's own
+ *    parser defaults or drops them without rejecting the row either.
+ *    work_class, tier_hint and shadow_lane ARE consumed — by the
+ *    disagreement counterfactual below — and get the report parser's
+ *    own defaulting (an invalid work_class reads as the pre-field
+ *    null, a non-string tier_hint as 'work'), never a rejection.
  *  - The outcome join is the report's own: a record pairs only when
  *    its job id joins an outcome AND the joined outcome's recorded
  *    repo is absent or equal — a cross-repo join never counts —
@@ -146,7 +154,8 @@ interface OverviewRecord {
  * The writer's contract, field by field — the same rejection conditions
  * parseShadowRecord (shadow-policy.ts) applies, so a row counts here
  * exactly when the per-policy report would count it. `disagreed` is
- * recomputed from the lanes, never read from the stored flag.
+ * recomputed from the lanes — both recorded and differing — never read
+ * from the stored flag.
  */
 function parseOverviewRecord(raw: unknown): OverviewRecord | null {
   if (!isLedgerRecord(raw)) return null;
@@ -175,7 +184,10 @@ function parseOverviewRecord(raw: unknown): OverviewRecord | null {
     policy,
     repo,
     job: job as string | null,
-    disagreed: live !== shadow,
+    // Same disagreement rule parseShadowRecord applies: both lanes must
+    // be recorded and differ — a no_candidates row's null shadow_lane is
+    // absent evidence, never a divergence.
+    disagreed: live !== null && shadow !== null && live !== shadow,
     support: support as OverviewRecord['support'],
     shadow_lane: shadow as string | null,
     work_class: workClass.success ? workClass.data : null,

@@ -96,13 +96,13 @@
  *    usual no-change escape.
  */
 import { createHash } from 'node:crypto';
-import { closeSync, constants, existsSync, fstatSync, openSync, readSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { readLedgerTail } from '../router/outcomes.js';
+import { readLedgerTail, readLedgerTailSync } from '../router/outcomes.js';
 
 /** Items one call may emit: recurring + unresolved red-master, slow + regressed gate times. */
 export const MERGE_BISECT_BACKLOG_MAX_ITEMS = 4;
@@ -294,47 +294,6 @@ export function redMasterBreakageKeys(contents: string): ReadonlySet<string> {
   return keys;
 }
 
-/**
- * Synchronous bounded-tail read of one journal — the sync mirror of
- * readLedgerTail's contract for callers that cannot await: last
- * `maxBytes` of a regular file, first partial line dropped when
- * truncated, O_NOFOLLOW so a symlinked journal is refused rather than
- * followed. Returns the text only on a clean read; every failure maps
- * to null so the caller contributes nothing.
- */
-function readJournalTailSync(path: string, maxBytes: number): string | null {
-  let fd: number;
-  try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch {
-    return null;
-  }
-  try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return null;
-    const truncated = stat.size > maxBytes;
-    const start = truncated ? stat.size - maxBytes : 0;
-    const length = stat.size - start;
-    const buf = Buffer.alloc(length);
-    let offset = 0;
-    while (offset < length) {
-      const n = readSync(fd, buf, offset, length - offset, start + offset);
-      if (n === 0) break;
-      offset += n;
-    }
-    let text = buf.subarray(0, offset).toString('utf8');
-    if (truncated) {
-      const newline = text.indexOf('\n');
-      text = newline < 0 ? '' : text.slice(newline + 1);
-    }
-    return text;
-  } catch {
-    return null;
-  } finally {
-    try { closeSync(fd); } catch { /* already closed */ }
-  }
-}
-
 export interface RedMasterBreakageIndex {
   /** 'missing' = no journal file; 'read' = tail parsed; 'unreadable' = the file exists but cannot be trusted. */
   state: 'missing' | 'read' | 'unreadable';
@@ -364,7 +323,7 @@ const CULPRIT_SHA40 = /^[0-9a-f]{40}$/;
  * guessed.
  */
 export function readRedMasterBreakageIndex(path: string, maxBytes = MERGE_BISECT_TAIL_BYTES): RedMasterBreakageIndex {
-  const text = readJournalTailSync(path, maxBytes);
+  const text = readLedgerTailSync(path, maxBytes);
   if (text === null) {
     return { state: existsSync(path) ? 'unreadable' : 'missing', byPr: new Map() };
   }

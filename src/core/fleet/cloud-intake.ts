@@ -100,13 +100,13 @@ import { mirrorNameForPath, mirrorPathFor, readMirrorState } from './mirrors.js'
 
 /** Producer identity the host vouches for (family `claude` — G6 then needs a codex / grok judge). */
 export const CLOUD_INTAKE_ENGINE_MODEL = 'claude:cloud' as const;
-export const CLOUD_INTAKE_ENGINE_TIER = 'frontier' as const;
+const CLOUD_INTAKE_ENGINE_TIER = 'frontier' as const;
 /** Tasks examined per call (each costs up to four `gh` calls). */
 export const CLOUD_INTAKE_MAX_TASKS_PER_TICK = 6;
 /** Wall-clock budget per call; the tick hook also bounds the whole call. */
-export const CLOUD_INTAKE_BUDGET_MS = 60_000;
+const CLOUD_INTAKE_BUDGET_MS = 60_000;
 /** A cloud diff larger than this is never ingested (the mirror's G3 would not see the same bytes GitHub truncates). */
-export const CLOUD_INTAKE_MAX_DIFF_BYTES = 256 * 1024;
+const CLOUD_INTAKE_MAX_DIFF_BYTES = 256 * 1024;
 
 const PR_VIEW_FIELDS = 'number,url,state,isDraft,headRefOid,headRefName,baseRefName,isCrossRepository,body';
 
@@ -145,7 +145,7 @@ export interface CloudIntakeSource<T extends CloudIntakeTask = CloudTaskV1> {
 }
 
 /** The Claude cloud lane (3.13): exactly the identity and words the intake always used. */
-export const CLOUD_INTAKE_SOURCE: CloudIntakeSource<CloudTaskV1> = Object.freeze({
+const CLOUD_INTAKE_SOURCE: CloudIntakeSource<CloudTaskV1> = Object.freeze({
   kind: 'cloud',
   branchPrefix: CLOUD_BRANCH_PREFIX,
   reportFence: CLOUD_REPORT_FENCE,
@@ -246,7 +246,7 @@ function defaultMirrorFor(nameWithOwner: string): CloudIntakeMirror | null {
   }
 }
 
-export function defaultCloudIntakeDeps(): CloudIntakeDeps {
+function defaultCloudIntakeDeps(): CloudIntakeDeps {
   return {
     gh: defaultCloudGh,
     listTasks: () => listCloudTasks(Number.MAX_SAFE_INTEGER),

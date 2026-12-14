@@ -80,8 +80,8 @@ const HOT_WEIGHT = 2;
 const COLD_WEIGHT = 1;
 /** Weight at which one predicted merge's conflict likelihood saturates at 1. */
 const PER_MERGE_SATURATION = 4;
-export const CONFLICT_RISK_BAND_HIGH = 0.6;
-export const CONFLICT_RISK_BAND_MEDIUM = 0.3;
+const CONFLICT_RISK_BAND_HIGH = 0.6;
+const CONFLICT_RISK_BAND_MEDIUM = 0.3;
 /** Hot lookback when merge velocity cannot project a horizon. */
 const FALLBACK_HOT_WINDOW_HOURS = 24;
 const MAX_HOT_WINDOW_HOURS = 168;

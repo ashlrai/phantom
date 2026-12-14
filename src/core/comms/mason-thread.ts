@@ -2,8 +2,9 @@
  *
  * Merges what already exists, writes nothing and sends nothing:
  *   - the owner thread (his messages and the leader's replies, every channel),
- *   - the shared inbox MASON-INBOX.md (what the bridges wrote, with the
- *     channels each entry was also seen on),
+ *   - the shared inbox MASON-INBOX.md (the keyed channel-line entries the
+ *     bridges wrote, plus the `## … ET` heading rows and id-less channel
+ *     lines other writers leave — each with every channel it was seen on),
  *   - the order trace (which jobs each inbox entry was routed to),
  *   - the bus reply state (received, assigned, running, blocked, verified).
  *
@@ -21,7 +22,7 @@ import { handoffAnswerScope } from '../fleet/handoff-body.js';
 import { readAgentRegistry } from '../agents/bus-identity.js';
 import { CROSS_CHANNEL_WINDOW_MS, normalizeForDedupe } from '../fleet/cross-channel-dedupe.js';
 import { readInboxEntries, readRecentChannelEntries } from '../fleet/mason-inbox.js';
-import { readOrderTrace, type OrderTraceJob, type OrderTraceV1 } from '../fleet/order-trace.js';
+import { readOrderTrace, parseOrderAt, type OrderTraceJob, type OrderTraceV1 } from '../fleet/order-trace.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 const TEXT_MAX = 500;
@@ -85,6 +86,16 @@ interface Draft {
 
 const JOB_STATE: Record<OrderTraceJob['state'], WorkItemState> = { queued: 'ASSIGNED', launched: 'RUNNING', published: 'RUNNING', merged: 'VERIFIED' };
 const clip = (text: string): string => scrubSecrets(text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX - 1)}…` : text);
+
+/** Channel label a `## … ET` heading's source claims: canonical rows already parse to the bare channel (`(Operator, bus)` yields `bus`); dated-fallback rows keep the whole parenthetical, where the tail after the last comma is the channel claim. Anything outside the channel grammar is 'unknown', never a guessed channel. */
+function headingChannel(source: string): string {
+  const whole = source.trim().toLowerCase();
+  const tail = whole.slice(whole.lastIndexOf(',') + 1).trim();
+  for (const candidate of [whole, tail]) {
+    if (MASON_THREAD_CHANNEL.test(candidate)) return candidate;
+  }
+  return 'unknown';
+}
 
 /** Fold a later sighting into the first when it is the same request. */
 function sameRequest(a: Draft, b: Draft): boolean {
@@ -150,6 +161,38 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
     drafts.push({
       at: e.receivedAt, dir: 'in', store: 'inbox', channel: e.channels[0] ?? 'unknown', text: e.text,
       channels: new Set(e.channels), jobs: new Map((order?.jobs ?? []).map(j => [j.id, j])), busId: e.id,
+    });
+  }
+
+  // The inbox's other record forms never reach `entries`: `## … ET` heading
+  // rows — leader-network's owner→leader writes for requests no channel
+  // receiver saw (bus composes, peer and handoff deliveries) plus rows that
+  // predate the channel-line format — and channel lines without an `id:` tag.
+  // parseInbox already returned them in `inbox.entries`; each becomes an
+  // inbox sighting under the same window unless a keyed channel-line entry
+  // records the same request — same normalized text inside the dedupe window
+  // on an overlapping channel — in which case that entry is the same
+  // sighting and the heading adds nothing.
+  const keyed = new Map<string, { at: number; channels: ReadonlySet<string> }[]>();
+  for (const e of entries) {
+    const key = normalizeForDedupe(e.text);
+    const list = keyed.get(key);
+    const sighting = { at: e.receivedAt, channels: new Set(e.channels) };
+    if (list) list.push(sighting); else keyed.set(key, [sighting]);
+  }
+  for (const entry of inbox.entries) {
+    if (entry.id !== undefined) continue;
+    const at = parseOrderAt(entry.at);
+    if (at === null || at < opts.sinceMs || (opts.beforeMs !== undefined && at >= opts.beforeMs)) continue;
+    const channel = entry.channel ?? headingChannel(entry.source);
+    const channels = entry.channel !== undefined ? [entry.channel, ...(entry.alsoChannels ?? [])] : [channel];
+    const covered = (keyed.get(normalizeForDedupe(entry.text)) ?? [])
+      .some(s => Math.abs(s.at - at) < CROSS_CHANNEL_WINDOW_MS && channels.some(c => s.channels.has(c)));
+    if (covered) continue;
+    const order = trace?.orders.find(o => o.at === entry.at && o.source === entry.source && o.requestId === entry.requestId);
+    drafts.push({
+      at, dir: 'in', store: 'inbox', channel, text: entry.text,
+      channels: new Set(channels), jobs: new Map((order?.jobs ?? []).map(j => [j.id, j])), busId: null,
     });
   }
 

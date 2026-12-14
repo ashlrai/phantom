@@ -270,7 +270,7 @@ export function projectAgentMessages(rows: readonly BusInboxReceipt[],
  * `from`/`to` labels keep folding through `identityOf`; a caller passing
  * only `identityOf` keeps the historical fold on both sides.
  */
-export function filterAgentMessages(messages: readonly AgentMessage[], query: AgentMessagesQuery,
+function filterAgentMessages(messages: readonly AgentMessage[], query: AgentMessagesQuery,
   identityOf?: AgentIdentityKeyFor, refKeyFor?: AgentIdentityKeyFor): AgentMessage[] {
   const want = (value: string | undefined) => value ? agentName(value).toLowerCase() : null;
   const agent = want(query.agent), peer = want(query.with), from = want(query.from), exclude = want(query.excludeFrom);

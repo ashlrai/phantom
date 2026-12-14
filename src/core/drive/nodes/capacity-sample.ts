@@ -20,7 +20,7 @@ export function nodeSampleHostId(host: () => string = hostname): string {
   return host().replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
 }
 
-export interface BeatCapacityReport {
+interface BeatCapacityReport {
   /** Ready to pass as `phm node beat --capacity`; null when the beat must omit the flag. */
   readonly sample: NodeCapacitySample | null;
   /** 'unreportable-held' when the measured hold is one the sample schema cannot express. */

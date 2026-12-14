@@ -64,6 +64,22 @@ describe('phm fleet lane-supply', () => {
     expect(await cmdFleetLaneSupply(['--bogus'], read)).toBe(2);
     read.mockClear();
     expect(await cmdFleetLaneSupply(['--help'], read)).toBe(0);
+    expect(await cmdFleetLaneSupply(['--json', '--help'], read)).toBe(0);
+    expect(await cmdFleetLaneSupply(['--help', '--json'], read)).toBe(0);
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('answers --json usage refusals with the fleet.lane-supply.v1 envelope on stdout', async () => {
+    const out = capture();
+    const read = vi.fn(async () => { throw new Error('must not read'); });
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--json']]) {
+      out.length = 0;
+      expect(await cmdFleetLaneSupply(args, read)).toBe(2);
+      expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'fleet.lane-supply.v1', readOnly: true, error: expect.any(String) });
+    }
+    expect(read).not.toHaveBeenCalled();
+    out.length = 0;
+    expect(await cmdFleetLaneSupply(['--bogus'], read)).toBe(2);
+    expect(out).toHaveLength(0);
   });
 });

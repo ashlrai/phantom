@@ -18,8 +18,8 @@ import { unblockFor } from './fleet-held.js';
  * Malformed lines are counted and skipped; unrelated text is ignored.
  */
 export const LANES_HELD_SCHEMA = 'lanes.held.v1';
-export const LANE_HELD_WINDOW_MINUTES = 60;
-export const SELF_HELD_MIN = 3;
+const LANE_HELD_WINDOW_MINUTES = 60;
+const SELF_HELD_MIN = 3;
 
 export interface LaneHeldRow {
   lane: string;
@@ -31,7 +31,7 @@ export interface LaneHeldRow {
   /** The plain skip reason when self-held, else null. */
   reason: string | null;
 }
-export interface LanesHeldReport {
+interface LanesHeldReport {
   schema: typeof LANES_HELD_SCHEMA;
   readOnly: true;
   generatedAt: string;
@@ -144,7 +144,7 @@ export interface LaneHeld {
 /** One `<job>.launch` file: its verdict line and modified time (ms). */
 export interface LaunchFile { job: string; verdict: string; atMs: number }
 
-export interface LaneHeldInput {
+interface LaneHeldInput {
   launches: readonly LaunchFile[];
   laneOf(job: string): string | null;
   /** When the lane's usage reading was taken (ms), or null. */

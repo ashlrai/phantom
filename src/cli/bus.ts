@@ -12,8 +12,13 @@ import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContain
 import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
 import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 
-export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
-  send --from <label> --to <label> --body <json> [--id <id>] [--priority P0|P1|P2|P3] [--ttl <ms>]
+/**
+ * Everything after `Usage: <command> <send|inbox|ack> [--json]` — the
+ * send/inbox/ack synopsis and the shared filter docs every bus-mailbox
+ * spelling prints, exported so `ashlr fleet bus-mailbox` renders the
+ * identical text and the surfaces can never disagree.
+ */
+export const BUS_MAILBOX_USAGE_BODY = `  send --from <label> --to <label> --body <json> [--id <id>] [--priority P0|P1|P2|P3] [--ttl <ms>]
   inbox --to <label> [--limit <1..1000>] [--from <label>] [--exclude-from <label>]
         [--with <label>] [--priority P0|P1|P2|P3] [--job <id>] [--channel <name>] [--topic <t>]
         [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>]
@@ -99,6 +104,9 @@ No remote dispatch or agent execution. Use Phantom Secrets phm_<name> references
 History is retained, with at most 5000 messages and 64 MiB including reserved
 acknowledgment space. Capacity refusal preserves existing inboxes and acknowledgments.
 JSON mode emits one object, including errors. --help / -h performs no work.`;
+
+export const BUS_USAGE = `Usage: phm bus <send|inbox|ack> [--json]
+${BUS_MAILBOX_USAGE_BODY}`;
 
 class UsageError extends Error {}
 
@@ -268,8 +276,22 @@ function inboxMatch(values: Map<string, string>, to: string): ((message: BusMail
   };
 }
 
-/** Factory injection keeps parsing tests independent of persistence; production always uses the real core. */
-export async function cmdBus(argv: string[], load: () => BusMailbox = createBusMailbox): Promise<number> {
+export interface BusMailboxCliDeps {
+  /** The stderr prefix a human usage/operational error carries ('phm bus', 'fleet bus-mailbox'). */
+  readonly label: string;
+  /** Factory injection keeps parsing tests independent of persistence; production always uses the real core. */
+  readonly load?: () => BusMailbox;
+}
+
+/**
+ * The one parse-and-dispatch both `phm bus` and the fleet spelling
+ * `ashlr fleet bus-mailbox` run — the same send/inbox/ack grammar, the same
+ * inbox filters, the same JSON envelopes and the same exit codes (0 success,
+ * 1 operational error, 2 usage), so the two surfaces can never disagree;
+ * `usage` and `deps.label` are the only per-spelling text.
+ */
+export async function runBusMailboxCli(argv: string[], usage: string, deps: BusMailboxCliDeps): Promise<number> {
+  const load = deps.load ?? createBusMailbox;
   const separator = argv.indexOf('--');
   const json = argv.slice(0, separator < 0 ? undefined : separator).includes('--json');
   const output = (value: unknown, human: string): void => { console.log(json ? JSON.stringify(value) : human); };
@@ -304,7 +326,7 @@ export async function cmdBus(argv: string[], load: () => BusMailbox = createBusM
         help = true;
       } else { args.push(token); }
     }
-    if (help && (sub === '--help' || sub === '-h' || allowed)) { output({ ok: true, usage: BUS_USAGE }, BUS_USAGE); return 0; }
+    if (help && (sub === '--help' || sub === '-h' || allowed)) { output({ ok: true, usage }, usage); return 0; }
     if (!allowed || !sub) throw new UsageError('Expected send, inbox or ack.');
     const operands = args.slice(1);
     for (const token of args.slice(1, literalStart)) {
@@ -359,10 +381,15 @@ export async function cmdBus(argv: string[], load: () => BusMailbox = createBusM
     return 0;
   } catch (error) {
     // Never echo raw argv, JSON parser exceptions or filesystem error paths.
-    const usage = error instanceof UsageError || (error instanceof BusMailboxError && error.code === 'invalid-address');
+    const isUsage = error instanceof UsageError || (error instanceof BusMailboxError && error.code === 'invalid-address');
     const message = error instanceof UsageError || error instanceof BusMailboxError ? error.message : 'Bus operation failed.';
-    if (json) output({ ok: false, error: { code: usage ? 'usage' : error instanceof BusMailboxError ? error.code : 'operation-failed', message } }, '');
-    else console.error(`phm bus: ${message}${usage ? '\n' + BUS_USAGE : ''}`);
-    return usage ? 2 : 1;
+    if (json) output({ ok: false, error: { code: isUsage ? 'usage' : error instanceof BusMailboxError ? error.code : 'operation-failed', message } }, '');
+    else console.error(`${deps.label}: ${message}${isUsage ? '\n' + usage : ''}`);
+    return isUsage ? 2 : 1;
   }
+}
+
+/** Factory injection keeps parsing tests independent of persistence; production always uses the real core. */
+export async function cmdBus(argv: string[], load: () => BusMailbox = createBusMailbox): Promise<number> {
+  return runBusMailboxCli(argv, BUS_USAGE, { label: 'phm bus', load });
 }

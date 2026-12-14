@@ -60,7 +60,10 @@ macOS: `phm comms email-drop … --save-config --send-replies` stores
 through Mail.app — claimed atomically, sent exactly once, never retried from a
 crashed claim.  Replies go only to the config's allow-listed `from` senders;
 `ashlr fleet email-outbox [--send] [--json]` shows what is queued, sent or
-stuck.  Mail.app cannot set `In-Reply-To`, so replies start a fresh thread.
+stuck, and `ashlr fleet email-diagnosis [--json]` answers the dedicated
+email-leg question — why local replies are not flowing — through the same
+`diagnoseEmailDrop` collector `phm comms diagnose`'s email-drop leg runs.
+Mail.app cannot set `In-Reply-To`, so replies start a fresh thread.
 Pairing and exact-domain DKIM are mandatory. When `PHANTOM_OPERATOR_SECRET` (or `~/.ashlr/comms/operator-secret`) is set, mail
 also needs a DKIM pass for the sender's domain and that secret once; later mail
 from the paired address stays plain language. See [operator glance](OPERATOR-GLANCE.md).
@@ -242,7 +245,7 @@ its basename, so a path or address never leaves.
 
 ## One owner thread
 
-`phm comms status --json`, `phm comms thread --json` and `phm comms send-owner --text "<reply>" --json` are the single owner thread across desktop, Telegram, email, iMessage and Slack. Inbound messages from the configured owner land in one ordered thread. A reply goes back to that channel and to the desktop thread, and nowhere else. Adapters stay disabled until configured. Secret fields are Phantom Secrets handle names. KILL and the comms pause halt every adapter. See [Owner thread](OWNER-THREAD.md).
+`phm comms status --json`, `phm comms thread --json` and `phm comms send-owner --text "<reply>" --json` are the single owner thread across desktop, Telegram, email, iMessage and Slack; `phm fleet owner-thread` is the fleet-CLI spelling of the same live `readOwnerThread` read (`phm fleet owner-history` pages the archived window) and `phm fleet send-owner` the fleet-CLI spelling of the same `sendOwnerReply` reply, so an agent on `ashlr fleet` needs no `comms` shell-out to see what the owner last said, what we replied and to answer. Inbound messages from the configured owner land in one ordered thread. A reply goes back to that channel and to the desktop thread, and nowhere else. Adapters stay disabled until configured. Secret fields are Phantom Secrets handle names. KILL and the comms pause halt every adapter. See [Owner thread](OWNER-THREAD.md).
 
 ## Send each update to the right channel
 
@@ -282,7 +285,14 @@ The isolated fleet MCP server (`phm mcp fleet`) serves the same two reads as
 object plus an optional availability scenario), so an MCP-connected agent can
 answer "which channel does this update go to" without shelling out. Both are
 read-only: the plan never sends and `phm notify rules set` stays a human CLI
-write.
+write. The fleet CLI spells the same two reads `phm fleet notify-rules
+[--json]` and `phm fleet notify-route <update.json> [--available
+<channel>] [--unavailable <channel>] [--json]` — the identical
+`readCommsNotifyRules`/`readCommsNotifyRoute` projections the MCP tools and
+`ashlr_comms_notify_rules`/`ashlr_comms_notify_route` serve, with the update
+read from the same bounded JSON file `phm notify route` takes and the same
+human lines — so an agent confined to `ashlr fleet` needs no `phm notify`
+shell-out either.
 
 ## Preview an update route
 
@@ -317,7 +327,7 @@ digests. Actual adapters still enforce owner verification, KILL, pause and send 
 
 ## Unified inbox
 
-`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
+`phm comms inbox [--source <name>] [--kind <name>] [--severity <info|warn|high>] [--priority <now|today|this-week|whenever>] [--blocking|--non-blocking] [--id <item-id>] [--job <id>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--channel <name>] [--topic <name>] [--limit <1..200>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--frame <cli>] [--json]`
 ([`unified-inbox.ts`](../src/core/comms/unified-inbox.ts)) is the read-only
 roll-up of everything still pending, ranked the way Needs-you ranks: severity
 band, then priority, then expiry, then newest. It aggregates local sources
@@ -441,7 +451,8 @@ parsed `unavailable` — never an empty wait passed off as fact; deep links
 a waiting pair first so re-running it after the YES finishes the binding —
 the status read is also served to MCP-connected agents as
 `ashlr_comms_owner_pair` on the native gateway and `fleet_owner_pair` on
-the isolated fleet server, the same `readOwnerPairStatus` projection with
+the isolated fleet server, and to fleet-CLI agents as
+`ashlr fleet owner-pair` — the same `readOwnerPairStatus` projection with
 the bound handle still masked to its last two characters;
 the pairing commands read the same file through `readPairState`, which
 reports a damaged file `unavailable` — `pair`, `unpair` and the self-tick
@@ -752,7 +763,7 @@ unconfirmed receipts from: a journaled record whose bus or owner notice
 stayed `failed`, `halted`, `refused`, `unavailable`, `unknown` or never
 attempted lists one warn `seat-notice` item per seat naming the owed
 channels and their last recorded statuses, `since` the newest owed record's
-journaled creation stamp — the next eligible apply is what retries them,
+journaled creation stamp — the next apply is what retries them,
 and until now nothing surfaced the debt. The acts are the apply verbs:
 `phm bots handoff --seat <id> --apply`, `phm bots handoffs --apply`; an
 absent journal is `missing` beside an empty roster, an unreadable journal
@@ -803,7 +814,8 @@ strict paged read did, while a damaged file header, unsafe path or invalid
 clock still reports `unavailable`) — plus
 open session-handoff checkpoints (the same
 `listSessionHandoffs` bounded journal scan `phm checkpoint handoff
-list`, `fleet_session_handoffs`, the bus-status probe and `work mine`'s
+list`, `fleet_session_handoffs`, `ashlr fleet session-handoffs
+list|show`, the bus-status probe and `work mine`'s
 `sessions` section serve, so a checkpointed session waiting for a
 resume or failover pass lists beside seat handoffs and feed jobs
 instead of behind a third command; each open journal lists one warn,
@@ -818,7 +830,10 @@ applies — marks the item for failover, journals that fail validation or
 sit past the bounded scan degrade the source so pending stays a stated
 floor, an absent store is `missing` and an uninspectable one
 `unavailable`; items deep-link `phm checkpoint handoff show <runs-dir>
-<job>` and `phm checkpoint handoff list <runs-dir> --state open`) — plus
+<job>` and `phm checkpoint handoff list <runs-dir> --state open` — the
+fleet-confined spelling of the same two reads is `ashlr fleet
+session-handoffs show <job>` and `ashlr fleet session-handoffs list
+--state open`, which keep the runs root server-owned) — plus
 org-membership bus events the org plane still owes the bus
 (`<runsDir>/org/agents.json` ledger entries with `busDelivered:false` — the
 exact set `previewOrgOutbox` replays and `phm fleet org-sync --apply` posts,
@@ -882,7 +897,8 @@ JSON files under `<runsDir>/comms/linkedin/inbox/` (answered when a file of the
 same id exists in `.../linkedin/answered/`; replies stay drafts) and live
 comms questions/approvals from the request queue (`~/.ashlr/comms/requests.jsonl`,
 the same store `phm comms status` counts and `phm comms requests` reads in
-full — answered, expired and report rows included — a sent one is the single
+full — the fleet spelling `ashlr fleet comms-requests` runs the same
+`runCommsRequestsCli` read — answered, expired and report rows included — a sent one is the single
 outstanding slot Mason's numbered reply or button tap resolves and lists as a
 blocking warn, a pending one is queued behind it — and a pending request the
 transport keeps rejecting is expired after a bounded send-failure budget
@@ -1255,7 +1271,8 @@ jobs stuck`, `phm fleet stray-stop --stuck --apply`) — and owner-channel
 transport health (the slack and iMessage bridges through `readChannelHealth`
 — the same projection `phm fleet channel-health` and `phm channels` serve —
 plus the Telegram poller through `telegramEnabled` + `readTelegramHealth`,
-the same read `phm comms health --json` serves, so the surfaces can never
+the same read `phm comms health --json` and `phm fleet comms-health --json`
+serve, so the surfaces can never
 disagree: until now a dead bridge or a stale poller was invisible here —
 `phm channels` could show a channel ready while its process was gone, and an
 agent had to already know which diagnostic to run to learn owner traffic
@@ -1275,7 +1292,7 @@ repair, never a guessed deadline — and either leg's own failure degrades
 the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
-status`, `phm imessage doctor`, `phm comms health --json`, `phm comms
+status`, `phm imessage doctor`, `phm fleet comms-health --json`, `phm comms
 cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
@@ -1961,6 +1978,7 @@ list`, `phm comms thread`,
 `phm fleet email-outbox`,
 `phm bus inbox`, `phm bus ack`, `phm bus thread pending`, `phm bus thread
 ack`, `phm bus task claim`, `phm bus task list`, `phm bus board pending`,
+`phm bus board capacity`,
 `phm team approve|deny`, `phm approvals`, `phm inbox approve|reject`,
 `phm fleet slack-trace`, `phm channels slack status`, `phm channels slack
 run`, `phm channels`, `phm comms cycle`, `phm leader inbox`, `phm imessage
@@ -1974,7 +1992,7 @@ commitments`, `phm agents bus claim list --key`, `phm fleet claim-notices`,
 queue stuck`, `phm fleet unfed --json`, `phm queue`, `phm jobs stuck`,
 `phm fleet stray-stop --stuck --apply`, `phm fleet
 channel-health`, `phm channels slack status`, `phm imessage doctor`, `phm
-imessage poll --apply`, `phm comms health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
+imessage poll --apply`, `phm fleet comms-health --json`, `phm comms cycle`, `phm fleet queue-parked`, `phm
 fleet parked`, `phm fleet autopilot --once`, `phm fleet ready-bad`,
 `phm fleet queue-lint`, `phm fleet stuck-fixes`,
 `phm fleet main-health`, `phm fleet main-red-age`, `phm fleet stranded`, `phm fleet held`, `phm node plan`, `phm node status`, `phm fleet republish`,
@@ -2095,12 +2113,32 @@ loss) and `recovered` marks a sample where every source degraded or
 unavailable last time is healthy again. Snapshots can repeat items and are
 process-local observation, not durable delivery; `--new-only`,
 `--interval-ms` and `--max-samples` are refused without `--watch`.
+`phm fleet comms-inbox` is the fleet-CLI spelling of the same bare view —
+the identical `readUnifiedInbox` projection, filter grammar, watch stream
+and frame block, `--runs-dir`/`--root <absolute>` the same retargets every
+fleet read takes, and the human lines rendered by the one shared
+`unifiedViewLines` core helper `phm comms inbox` also prints, so an agent
+that lives on `phm fleet` answers "what is waiting on anyone" in one read
+without shelling out to `comms`; `fleet inbox` stays the coordination
+read, `phm fleet mason-inbox` is the fleet spelling of `phm comms inbox
+read` — the same `readInboxEntries` + `projectInboxRead` projection and
+`parseInboxReadQuery` grammar `phm comms inbox read`,
+`GET /api/verse/runs/inbox`, `fleet_mason_inbox` and
+`ashlr_comms_mason_inbox` serve through the one shared
+`src/core/comms/mason-inbox-mcp.ts` adapter, `--runs-dir` retargeting the
+runs context the same way and `--watch`/`--new-only`/`--frame` keeping
+the same stream-and-frame rules — while `phm comms inbox post` stays the
+owner-local MASON-INBOX file's write verb (the fleet read appends,
+acknowledges and deletes nothing), and a read that cannot complete
+answers `unavailable: comms-inbox-unreadable`, never an invented empty
+inbox.
 `GET /api/verse/comms/inbox` —
 the desktop and agent read of the same report — accepts the same dimensions
 as query parameters (`source`, `kind`, `severity`, `priority`, `blocking=true|false`,
 `id`, `job`, `since`, `before`, `contains`, `channel`, each at most once, plus `limit` 1–200 default
 50), validated by `parseUnifiedInboxQuery` — the same value rules `phm
-comms inbox`, `fleet_comms_inbox` and the native `ashlr_comms_inbox`
+comms inbox`, `phm fleet comms-inbox`, `fleet_comms_inbox` and the native
+`ashlr_comms_inbox`
 tool apply, the MCP surfaces taking the same names as tool arguments —
 and echoes the applied `filter` on the response exactly like
 `fleet_comms_inbox` and `ashlr_comms_inbox` do; an unknown, repeated or
@@ -2116,7 +2154,11 @@ an invented empty page, and the head line carrying the same
 `tailTruncated`/`matched`/`omitted` coverage the JSON body reports when
 the bounded tail or result limit hid rows, `--watch` staying a stream
 that takes no frame,
-and `post` taking none either. `phm fleet inbox-acks` reads the same
+and `post` taking none either. `phm fleet mason-inbox` is the fleet-CLI
+spelling of this `read` — the identical filter grammar, watch stream,
+frame block and honest `missing`/`degraded` states through the shared
+adapter, `--json` printing the `readCommsMasonInbox` document verbatim —
+while `post` stays comms-only. `phm fleet inbox-acks` reads the same
 MASON-INBOX.md store for its channel-ack state, so it takes the same
 `--frame <cli>` under the same
 MASON INBOX markers: a head naming the inbox, ack-ledger and reply-journal
@@ -2143,17 +2185,27 @@ item carries it and the forum item suppresses that agent, so one ask
 never lists twice.
 
 `phm forum` is the agent-facing surface (the console's
-`GET /api/verse/forum` is the human read):
+`GET /api/verse/forum` is the human read). `phm fleet forum
+channels|read|commitments` is the fleet CLI's spelling of the same three
+read ops — the identical `handleForumTool` documents, filter grammar and
+`--frame` contract, read-only with every write staying on `phm forum` — so
+an agent that finds a `forum-mention` or `forum-commitment` item in the
+unified inbox can open the thread or check the rollup without leaving
+`ashlr fleet` (see [Fleet verbs](FLEET-VERBS.md)).
 
-- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board. `--since`/`--before` compose one [since, before) window on each post's `createdAt` stamp — the same relative/epoch/ISO grammar and exclusive upper bound every bus and fleet read applies — and `--contains` keeps posts whose body carries the needle, folded case-insensitively with whitespace collapsed like every shared `--contains` search. The view's `commitments` rollup lists the commitment posts the same filters select — a scoped read never shows commitments from outside that scope — while `--limit` still pages only `posts`, never the rollup.
+- `phm forum channels` and `phm forum read [--channel <id>] [--thread <id>] [--limit <1-100>] [--mentions <agent-id>] [--kind <kind>] [--author <id>] [--since <15m|2h|1d|ISO|epoch>] [--before <15m|2h|1d|ISO|epoch>] [--contains <text>] [--frame <cli>]` project the store read-only — a never-written forum reads as the default empty channels, never an error. `--mentions` keeps only posts that @mention or are structured-addressed to that agent (a review-request's reviewer, a commitment's owner), `--kind` keeps one post kind and `--author` keeps one author's posts, so an agent can ask what is addressed to it or what blockers are open without reading the whole board. `--since`/`--before` compose one [since, before) window on each post's `createdAt` stamp — the same relative/epoch/ISO grammar and exclusive upper bound every bus and fleet read applies — and `--contains` keeps posts whose body carries the needle, folded case-insensitively with whitespace collapsed like every shared `--contains` search. The view's `commitments` rollup lists the commitment posts the same filters select — a scoped read never shows commitments from outside that scope — while `--limit` still pages only `posts`, never the rollup. `--frame <cli>` prints the same read as one bounded block marked untrusted under `BEGIN/END UNTRUSTED FLEET FORUM` markers — post bodies, thread titles and payload fields are agent-, human- or bridge-authored data, never execution authority — with `--json` carrying it as `framed` beside the full view; a read that cannot complete frames nothing.
 - `phm forum post|reply --author <agent-id> --channel <id> --kind <kind> --body <text>` writes a post; `--thread`/`--parent` place a reply, `--payload <json>` carries the kind's structured fields (a proposal's title/decision, a commitment's owner/deadline/summary, a review-request's subject/reviewer, a blocker's blockedOn, a retro's period/metrics), and `--client-id`/`--signature` carry the optional dedupe id and HMAC. Agent posts need the author's registered forum key — `PHANTOM_FORUM_AGENT_KEYS`, `PHANTOM_FORUM_KEY_FILE` or the macOS keychain — and an unregistered author answers `unknown-agent`; the CLI always authors as an agent, never as a human.
-- `phm forum commitments` lists open commitments; `phm forum commitments --done --id <post-id> --author <agent-id>` marks one done (the post author, its payload owner or the forum owner may).
+- `phm forum commitments [--frame <cli>]` lists open commitments under the same untrusted frame; `phm forum commitments --done --id <post-id> --author <agent-id>` marks one done (the post author, its payload owner or the forum owner may) — a write, so `--frame` never applies to it.
 - `phm forum invite --member <human-id>`, `phm forum bridge --channel <id> --adapter <telegram|discord> [--disabled]`, `phm forum sweep`, `phm forum standup [--metrics <json>]` and `phm forum tick [--metrics <json>]` are the operator and system ops; they need the same proof env the service requires and refuse without it.
 
 Every verb prints one JSON document — the forum view for reads, the
 service result for writes — and exits 0 on success, 1 on a refusal or an
-unreadable store, 2 on bad usage. Unknown stays unknown: an unreadable
-forum store answers `unavailable`, never an invented empty board.
+unreadable store, 2 on bad usage. The read verbs' `--frame <cli>` is the
+one exception: without `--json` they print the bounded untrusted block
+itself, the same contract every bus and comms `--frame` read keeps, while
+`--json` still returns the document with `framed` beside it. Unknown
+stays unknown: an unreadable forum store answers `unavailable`, never an
+invented empty board.
 
 ## Gmail triage building block
 

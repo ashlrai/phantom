@@ -130,4 +130,18 @@ describe('ashlr fleet aborts', () => {
     expect(err).toHaveBeenCalled();
     expect(await cmdFleetAborts(['--help'])).toBe(0);
   });
+
+  it('answers a --json usage refusal with the fleet.aborts.v1 envelope on stdout', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const reader = vi.fn(async (_path: string) => FIXTURE);
+    for (const args of [['--bogus', '--json'], ['--json', 'extra'], ['--json', '--json']]) {
+      out.mockClear();
+      expect(await cmdFleetAborts(args, reader, () => NOW)).toBe(2);
+      const printed = JSON.parse(String(out.mock.calls[0]![0]));
+      expect(printed).toEqual({ schema: FLEET_ABORTS_SCHEMA, readOnly: true, error: expect.stringContaining('Usage: ashlr fleet aborts') });
+      expect(err).toHaveBeenCalled();
+    }
+    expect(reader).not.toHaveBeenCalled();
+  });
 });

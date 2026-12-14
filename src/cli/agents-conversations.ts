@@ -163,6 +163,12 @@ const CONTAINS_MAX = 512;
 export async function runAgentsConversationsCli(args: string[], out: (text: string) => void = console.log,
   err: (text: string) => void = console.error, options: BusInboxOptions = {}): Promise<number> {
   if (args.some(arg => arg === '--help' || arg === '-h')) { out(AGENTS_CONVERSATIONS_USAGE); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet and bus read reports follow.
+  const refuse = (stderr: string): number => {
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'agents.conversations.v1', readOnly: true, error: stderr.split('\n')[0] }));
+    err(stderr); return 2;
+  };
   let json = false, waitingOnly = false, blockedOnly = false, agent: string | undefined, job: string | undefined, waitingOn: string | undefined;
   let state: ConversationState | undefined, limit: number | undefined, sinceRaw: string | undefined, beforeRaw: string | undefined, contains: string | undefined;
   let inReplyTo: string | undefined, id: string | undefined, channel: string | undefined, topic: string | undefined, priority: BusPriority | undefined, from: string | undefined, excludeFrom: string | undefined, to: string | undefined;
@@ -194,57 +200,52 @@ export async function runAgentsConversationsCli(args: string[], out: (text: stri
     else if (arg === '--body-kind' && bodyKind === undefined && value !== undefined && JOB_ID.test(value) && !value.startsWith('--')) { bodyKind = value; i++; }
     else if (arg === '--result' && resultOutcome === undefined && value !== undefined && !value.startsWith('--')) {
       if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(value)) {
-        err(`--result takes one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
-        return 2;
+        return refuse(`--result takes one of ${WORK_RESULT_OUTCOMES.join(', ')}.`);
       }
       resultOutcome = value as WorkResultOutcome; i++;
     }
     else if (arg === '--kind' && kind === undefined && value !== undefined && !value.startsWith('--')) {
       if (!(AGENT_MESSAGE_KINDS as readonly string[]).includes(value)) {
-        err(`--kind takes one of ${AGENT_MESSAGE_KINDS.join(', ')}.`);
-        return 2;
+        return refuse(`--kind takes one of ${AGENT_MESSAGE_KINDS.join(', ')}.`);
       }
       kind = value as AgentMessageKind; i++;
     }
     else if (arg === '--state' && state === undefined && value !== undefined && !value.startsWith('--')) {
       if (!(CONVERSATION_STATES as readonly string[]).includes(value)) {
-        err(`--state takes one of ${CONVERSATION_STATES.join(', ')}.`);
-        return 2;
+        return refuse(`--state takes one of ${CONVERSATION_STATES.join(', ')}.`);
       }
       state = value as ConversationState; i++;
     }
     else if (arg === '--key' && claimKey === undefined && value !== undefined && !value.startsWith('--')) {
       if (parseClaimKey(value) === undefined) {
-        err('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
-        return 2;
+        return refuse('--key must be a v2 claim key (repo:, path:, queue: or pr:).');
       }
       claimKey = value; i++;
     }
     else if (arg === '--repo' && repo === undefined && value !== undefined && !value.startsWith('--')) {
       if (busWorkFeedRepoKey(value) === undefined) {
-        err('--repo takes an owner/name repo slug.');
-        return 2;
+        return refuse('--repo takes an owner/name repo slug.');
       }
       repo = value; i++;
     }
     else if (arg === '--limit' && limit === undefined && value !== undefined && /^[1-9][0-9]*$/.test(value) && Number(value) <= LIMIT_MAX) { limit = Number(value); i++; }
     else if (arg === '--frame' && frame === undefined && value !== undefined && !value.startsWith('--')) { frame = value; i++; }
-    else { err(AGENTS_CONVERSATIONS_USAGE); return 2; }
+    else { return refuse(AGENTS_CONVERSATIONS_USAGE); }
   }
-  if (job !== undefined && !JOB_ID.test(job)) { err('--job takes a job id (printable label, 1-128 chars).'); return 2; }
-  if (withPeer !== undefined && agent === undefined) { err('--with takes the other agent and needs --agent.'); return 2; }
+  if (job !== undefined && !JOB_ID.test(job)) { return refuse('--job takes a job id (printable label, 1-128 chars).'); }
+  if (withPeer !== undefined && agent === undefined) { return refuse('--with takes the other agent and needs --agent.'); }
   let adapter: BusCliAdapter | undefined;
   if (frame !== undefined) {
     const { getBusCliAdapter } = await import('../core/agents/bus-cli-adapters.js');
     adapter = getBusCliAdapter(frame);
-    if (adapter === undefined) { err(AGENTS_CONVERSATIONS_USAGE); return 2; }
+    if (adapter === undefined) { return refuse(AGENTS_CONVERSATIONS_USAGE); }
   }
   // Relative cutoffs resolve against the read's own clock so a frozen `now`
   // in tests and the live clock in production agree on "15m ago".
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw, options.now?.() ?? Date.now());
-  if (sinceRaw !== undefined && since === null) { err('--since takes 15m, 2h, 1d, epoch ms or an ISO time.'); return 2; }
+  if (sinceRaw !== undefined && since === null) { return refuse('--since takes 15m, 2h, 1d, epoch ms or an ISO time.'); }
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw, options.now?.() ?? Date.now());
-  if (beforeRaw !== undefined && before === null) { err('--before takes 15m, 2h, 1d, epoch ms or an ISO time.'); return 2; }
+  if (beforeRaw !== undefined && before === null) { return refuse('--before takes 15m, 2h, 1d, epoch ms or an ISO time.'); }
   const { formatAgentConversationsText, readAgentConversations } = await import('../core/fleet/agent-conversations.js');
   const result = readAgentConversations({ agent, waitingOnly, blockedOnly, job, waitingOn, state, since: since ?? undefined, before: before ?? undefined, contains, inReplyTo, id, channel, topic, priority, from, excludeFrom, to, with: withPeer, thread, bodyKind, result: resultOutcome, kind, key: claimKey, repo, limit }, options);
   if (adapter !== undefined) {

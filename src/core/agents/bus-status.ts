@@ -1920,3 +1920,145 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
 
   return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, conversations, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, inboundMirror, channels, sendGate };
 }
+
+/**
+ * The shared human rendering of the unified bus health probe — one
+ * `section state key=value` line per dependency `readUnifiedBusStatus`
+ * (and the async `readUnifiedBusStatusWithChannelHealth` composition)
+ * reports, with `unknown` standing in for every count a section could
+ * not prove. `phm agents bus status`, `phm fleet bus-status` and the
+ * bus-status MCP adapters print exactly these lines, so the surfaces
+ * can never disagree about what the probe saw; `--frame <cli>` wraps
+ * them through `frameBusStatus` at the CLI edge.
+ */
+export function formatUnifiedBusStatus(result: UnifiedBusStatus): string[] {
+  const unknown = 'unknown';
+  return [
+    `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
+      `bytes=${result.store.retainedBytes ?? unknown}/${result.store.maxBytes} ` +
+      `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown} ` +
+      `skipped=${result.store.skipped ?? unknown}`,
+    `registry ${result.registry.source} identities=${result.registry.identities ?? unknown} channels=${result.registry.channels ?? unknown}`,
+    `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} skipped=${result.wakes.skipped ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
+    `hoplog ${result.hoplog.state} bytes=${result.hoplog.bytes ?? unknown} ` +
+      `hops=${result.hoplog.hops ?? unknown} skipped=${result.hoplog.skippedRows ?? unknown} ` +
+      `truncated=${result.hoplog.truncated ?? unknown}`,
+    `coordination ${result.coordination.source} liveClaims=${result.coordination.liveClaims ?? unknown} statuses=${result.coordination.statuses ?? unknown}`,
+    `workClaims ${result.workClaims.source} claims=${result.workClaims.claims ?? unknown} ` +
+      `live=${result.workClaims.live ?? unknown} completed=${result.workClaims.completed ?? unknown} ` +
+      `expired=${result.workClaims.expired ?? unknown}`,
+    `claimDrift ${result.claimDrift.state} matched=${result.claimDrift.matched ?? unknown} ` +
+      `busOnly=${result.claimDrift.busOnly ?? unknown} coordOnly=${result.claimDrift.coordOnly ?? unknown} ` +
+      `ownerMismatch=${result.claimDrift.ownerMismatch ?? unknown}`,
+    `feed ${result.feed.status}${result.feed.reason === undefined ? '' : `:${result.feed.reason}`} ` +
+      `jobs=${result.feed.jobs ?? unknown} skipped=${result.feed.skipped ?? unknown}` +
+      `${result.feed.receipt === undefined ? '' : ` receipt=${result.feed.receipt}`}`,
+    `conversations ${result.conversations.source} threads=${result.conversations.threads ?? unknown} ` +
+      `waiting=${result.conversations.waiting ?? unknown} blocked=${result.conversations.blocked ?? unknown} ` +
+      `skipped=${result.conversations.skipped ?? unknown}`,
+    `mailbox ${result.mailbox.source} pending=${result.mailbox.pending ?? unknown}`,
+    `ownerChat ${result.ownerChat.source} receipts=${result.ownerChat.receipts ?? unknown}`,
+    `board ${result.board.source} threads=${result.board.threads ?? unknown} ` +
+      `tasks=${result.board.tasks ?? unknown} pending=${result.board.pendingDeliveries ?? unknown} ` +
+      `claims=${result.board.claims ?? unknown}`,
+    `seats ${result.seats.source} seats=${result.seats.seats ?? unknown} ` +
+      `states=${result.seats.states ?? unknown} handoffs=${result.seats.handoffs ?? unknown} ` +
+      `notices=${result.seats.notices ?? unknown}`,
+    `peerDispatch ${result.peerDispatch.source} receipts=${result.peerDispatch.receipts ?? unknown} ` +
+      `unpublished=${result.peerDispatch.unpublished ?? unknown}`,
+    `peerLedger ${result.peerLedger.source} liveRows=${result.peerLedger.liveRows ?? unknown}`,
+    `peerBindings ${result.peerBindings.source} peers=${result.peerBindings.peers ?? unknown} ` +
+      `active=${result.peerBindings.active ?? unknown}`,
+    `peerDispatchPolicy ${result.peerDispatchPolicy.source} peers=${result.peerDispatchPolicy.peers ?? unknown} ` +
+      `repositories=${result.peerDispatchPolicy.repositories ?? unknown}`,
+    `peerInbox ${result.peerInbox.source} pending=${result.peerInbox.pending ?? unknown} ` +
+      `skipped=${result.peerInbox.skipped ?? unknown} ` +
+      `truncated=${result.peerInbox.truncated ?? unknown}`,
+    `deadLetters ${result.deadLetters.source} pending=${result.deadLetters.pending ?? unknown} ` +
+      `exhausted=${result.deadLetters.reasons?.exhausted ?? unknown} ` +
+      `expired=${result.deadLetters.reasons?.expired ?? unknown} ` +
+      `noRoute=${result.deadLetters.reasons?.noRoute ?? unknown} ` +
+      `other=${result.deadLetters.reasons?.other ?? unknown} ` +
+      `skipped=${result.deadLetters.skipped ?? unknown} ` +
+      `truncated=${result.deadLetters.truncated ?? unknown}`,
+    `workerHandoffs ${result.workerHandoffs.source} pending=${result.workerHandoffs.pending ?? unknown} ` +
+      `answered=${result.workerHandoffs.answered ?? unknown} ` +
+      `skipped=${result.workerHandoffs.skipped ?? unknown} ` +
+      `truncated=${result.workerHandoffs.truncated ?? unknown}`,
+    `contextReplies ${result.contextReplies.source} pending=${result.contextReplies.pending ?? unknown} ` +
+      `expired=${result.contextReplies.expired ?? unknown} ` +
+      `corrupt=${result.contextReplies.corrupt ?? unknown} ` +
+      `truncated=${result.contextReplies.truncated ?? unknown}`,
+    `sessionHandoffs ${result.sessionHandoffs.source} journals=${result.sessionHandoffs.journals ?? unknown} ` +
+      `open=${result.sessionHandoffs.open ?? unknown} ` +
+      `awaitingFailover=${result.sessionHandoffs.awaitingFailover ?? unknown} ` +
+      `unreadable=${result.sessionHandoffs.unreadable ?? unknown} ` +
+      `truncated=${result.sessionHandoffs.truncated ?? unknown}`,
+    `fleetCoordination ${result.fleetCoordination.source} messages=${result.fleetCoordination.messages ?? unknown} ` +
+      `proposals=${result.fleetCoordination.proposals ?? unknown} returns=${result.fleetCoordination.returns ?? unknown}`,
+    `orgOutbox ${result.orgOutbox.source} pending=${result.orgOutbox.pending ?? unknown}`,
+    `forum ${result.forum.source} posts=${result.forum.posts ?? unknown} ` +
+      `threads=${result.forum.threads ?? unknown} channels=${result.forum.channels ?? unknown} ` +
+      `wakes=${result.forum.wakes ?? unknown}`,
+    `subagents ${result.subagents.source} records=${result.subagents.records ?? unknown} ` +
+      `unsettled=${result.subagents.unsettled ?? unknown} ` +
+      `unreadable=${result.subagents.unreadable ?? unknown} ` +
+      `truncated=${result.subagents.truncated ?? unknown}`,
+    `trail ${result.trail.source} claims=${result.trail.claims ?? unknown} ` +
+      `live=${result.trail.live ?? unknown} expired=${result.trail.expired ?? unknown} ` +
+      `unreadable=${result.trail.unreadable ?? unknown} ` +
+      `truncated=${result.trail.truncated ?? unknown}`,
+    `busMirror ${result.busMirror.state} pending=${result.busMirror.pending ?? unknown} ` +
+      `stale=${result.busMirror.stale ?? unknown} ` +
+      `cursor=${result.busMirror.cursor ?? unknown}` +
+      `${result.busMirror.pendingSince === null ? '' : ` since=${result.busMirror.pendingSince}`}` +
+      `${result.busMirror.omitted === null ? '' : ` omitted=${result.busMirror.omitted}`}` +
+      `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
+    `inboundMirror ownerThread=${result.inboundMirror.ownerThread.source} ` +
+      `pending=${result.inboundMirror.ownerThread.pending ?? unknown} ` +
+      `live=${result.inboundMirror.ownerThread.live ?? unknown} ` +
+      `channelReceipts=${result.inboundMirror.channelReceipts.source} ` +
+      `pending=${result.inboundMirror.channelReceipts.pending ?? unknown} ` +
+      `retryable=${result.inboundMirror.channelReceipts.retryable ?? unknown}`,
+    `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
+      `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
+    // The async read always sets channelHealth and agentSessions;
+    // the guards keep a hand-built probe result from printing an
+    // invented verdict.
+    ...(result.channelHealth === undefined ? [] : [
+      `channelHealth ${result.channelHealth.channels === null ? 'unavailable' :
+        result.channelHealth.channels.map(c => `${c.channel}=${c.state}`).join(' ')}`,
+    ]),
+    ...(result.agentSessions === undefined ? [] : [
+      `agentSessions ${result.agentSessions.source === 'unavailable' ? 'unavailable' :
+        `${result.agentSessions.source} sessions=${result.agentSessions.sessions ?? unknown} ` +
+        `rescheduling=${result.agentSessions.rescheduling ?? unknown} ` +
+        `degraded=${result.agentSessions.degraded ?? unknown}`}`,
+    ]),
+    // The async read always sets commsAgent; the guard keeps a
+    // hand-built probe result from printing an invented verdict.
+    ...(result.commsAgent === undefined ? [] : [
+      `commsAgent ${result.commsAgent.source === 'unavailable' ? 'unavailable' :
+        `${result.commsAgent.source} inbox=${result.commsAgent.inbox ?? unknown} ` +
+        `drafts=${result.commsAgent.drafts ?? unknown} ` +
+        `sends=${result.commsAgent.sendsLogged ?? unknown} ` +
+        `notices=${result.commsAgent.ownerNotices ?? unknown} ` +
+        `archived=${result.commsAgent.archived ?? unknown} ` +
+        `lastRun=${result.commsAgent.lastRun.source}` +
+        `${result.commsAgent.lastRun.run === null ? '' : ` at=${result.commsAgent.lastRun.run.at}`}` +
+        ` approvals=${result.commsAgent.standingApprovals === null ? unknown :
+          `${result.commsAgent.standingApprovals.accepted ? 'accepted' : 'refused'}:` +
+          `${result.commsAgent.standingApprovals.reason}`}` +
+        ` skippedDrafts=${result.commsAgent.skipped.drafts ?? unknown} ` +
+        `skippedSends=${result.commsAgent.skipped.sendLog ?? unknown} ` +
+        `skippedRuns=${result.commsAgent.skipped.runJournal ?? unknown} ` +
+        `skippedNotices=${result.commsAgent.skipped.ownerNotices ?? unknown} ` +
+        `skippedArchive=${result.commsAgent.skipped.archive ?? unknown}`}`,
+    ]),
+    `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
+      `pause=${result.sendGate.pause.state}` +
+      `${result.sendGate.pause.reason === null ? '' : `:${result.sendGate.pause.reason}`}` +
+      `${result.sendGate.pause.since === null ? '' : ` since=${result.sendGate.pause.since}`}`,
+    `as-of=${result.asOf}`,
+  ];
+}

@@ -15,13 +15,13 @@ import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInbox
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
 
-export const BUS_MIRROR_INTERVAL_MS = 30_000;
-export const BUS_MIRROR_HEADROOM_COUNT = 900;
-export const BUS_MIRROR_HEADROOM_BYTES = 0.9;
-export const BUS_MIRROR_EVENT_TEXT_MAX = 500;
+const BUS_MIRROR_INTERVAL_MS = 30_000;
+const BUS_MIRROR_HEADROOM_COUNT = 900;
+const BUS_MIRROR_HEADROOM_BYTES = 0.9;
+const BUS_MIRROR_EVENT_TEXT_MAX = 500;
 /** The widest feed page the mirror asks for; matches `clampLimit`'s ceiling and `readFleetBusFeed`'s own bound. */
-export const BUS_MIRROR_FEED_LIMIT_MAX = 500;
-export const BUS_MIRROR_JOB_RE = /\bRQ-PHX-[A-Z0-9]+/;
+const BUS_MIRROR_FEED_LIMIT_MAX = 500;
+const BUS_MIRROR_JOB_RE = /\bRQ-PHX-[A-Z0-9]+/;
 /** Lane names the dispatch log has ever used: the dispatcher's lanes plus the
  * current fleet engine ids. A whitespace-delimited token must match exactly. */
 export const BUS_MIRROR_KNOWN_LANES: ReadonlySet<string> = new Set([
@@ -202,7 +202,7 @@ export async function mirrorDispatchToBus(deps: MirrorDispatchDeps = {}): Promis
 /** Age bound past which a pending event counts as stalled: the mirror's own
  * 30s tick plus generous scheduling slack — anything older means passes are
  * not completing, not that one is mid-flight. */
-export const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
+const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
 /** Job tokens a lag verdict cites stay bounded like every other detail list. */
 const BUS_MIRROR_LAG_JOBS_MAX = 16;
 

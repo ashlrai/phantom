@@ -205,3 +205,47 @@ export function readNeedsYouAudit(options: Pick<NeedsYouOptions, 'runsDir'> = {}
   }
   return records;
 }
+
+// ---------------------------------------------------------------------------
+// Rendering — the one line/frame projection every surface shares, so
+// `phm needs-you` and `ashlr fleet needs-you` can never disagree about what
+// the reads print. Item text is already scrubbed and clipped by itemOf.
+// ---------------------------------------------------------------------------
+
+/** The classified list as the human read prints it: one numbered row per
+ * hard-limit item, then the auto trailer naming the audited resolve. */
+export function needsYouListLines(list: NeedsYouList): string[] {
+  const lines = list.hardLimit.length
+    ? [`${list.hardLimit.length} need you:`, ...list.hardLimit.map((item, n) =>
+      `  ${n + 1}. ${item.title} (${item.reason}) — ${item.answers.join(' / ')}: ${item.answer}`)]
+    : ['Nothing needs you.'];
+  if (list.auto.length) lines.push(`${list.auto.length} the fleet can handle: phm needs-you resolve --auto`);
+  return lines;
+}
+
+/** The framed list read: a ledger-state head, then the same rows the human read prints. */
+export function needsYouListFrameLines(list: NeedsYouList): string[] {
+  return [`needs-you ledger=${list.ledger} hardLimit=${list.counts.hardLimit} auto=${list.counts.auto}`, ...needsYouListLines(list)];
+}
+
+/** The batch message as lines — or the honest empty line when nothing waits on Mason. */
+export function needsYouBatchLines(batch: NeedsYouBatch): string[] {
+  return batch.message ? batch.message.split('\n') : ['Nothing needs you.'];
+}
+
+/** The framed batch read: a ledger/count head, then the message rows. */
+export function needsYouBatchFrameLines(batch: NeedsYouBatch): string[] {
+  return [`needs-you batch ledger=${batch.ledger} count=${batch.count}`, ...needsYouBatchLines(batch)];
+}
+
+/** Audit records as lines, oldest first — FAILED rows carry their bounded error. */
+export function needsYouAuditLines(records: readonly NeedsYouAuditRecord[]): string[] {
+  return records.length ? records.map(r => r.result === 'failed'
+    ? `${r.at}  FAILED ${r.action} — ${r.item.title}${r.error ? ` (${r.error})` : ''}`
+    : `${r.at}  ${r.action} — ${r.item.title}`) : ['Nothing resolved automatically yet.'];
+}
+
+/** The framed audit read: a record-count head, then the same rows the human read prints. */
+export function needsYouAuditFrameLines(records: readonly NeedsYouAuditRecord[]): string[] {
+  return [`needs-you audit records=${records.length}`, ...needsYouAuditLines(records)];
+}

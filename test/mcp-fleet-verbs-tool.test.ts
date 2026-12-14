@@ -48,7 +48,7 @@ describe('native MCP fleet verbs', () => {
   });
 
   it('round-trips through callNativeTool and refuses bad arguments', async () => {
-    const ok = await callNativeTool(name, { grep: 'verbs' });
+    const ok = await callNativeTool(name, { grep: 'fleet verbs' });
     expect(ok.isError).toBeUndefined();
     const body = JSON.parse(ok.content[0].text);
     expect(body.verbs.map((entry: { verb: string }) => entry.verb)).toEqual(['verbs']);

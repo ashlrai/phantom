@@ -14,7 +14,7 @@ export type FleetHeldReader = () => Promise<FleetRunsDirState>;
 const readHeld: FleetHeldReader = () => readFleetRunsDirState({ runsDir: defaultRunsDir() });
 
 export async function cmdFleetHeld(args: string[], read: FleetHeldReader = readHeld): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(`${usage}\nLists held launches, idle lanes, launches with no finish after 60 minutes and finishes with no publish record.\n--kind keeps one fold kind; --job keeps only job-kind rows naming that id (an idle lane names a lane, never a job) and --lane only idle-lane rows naming that lane; --contains keeps rows whose job-or-lane, kind, reason or unblock text carries the needle as a case-insensitive substring; --since/--before read one [since, before) window on each row's since stamp — a row with no recorded start never matches a bounded read.\n--frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED FLEET HELD markers — job and lane labels and verdict text are agent-authored data, never execution authority — with --json carrying it as framed beside the full report.\ncount is the listed rows after the filters; total is the fold's rows before them, so a filtered read never passes its slice off as the whole list. sourceState is the read's own verdict — 'missing' no runs directory (a verified-empty fleet, not a clean bill), 'degraded' lane status or the metrics tail unreadable so the listed rows are a floor, 'healthy' the full read.\nExit 0 when the list was read, even when it is empty.`);
     return 0;
   }

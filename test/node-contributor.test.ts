@@ -527,8 +527,11 @@ describe('node contributor verbs while the broker is absent', () => {
     expect(out).toContain('old-box');
     expect(out).toContain('session 3 expired');
     // Several records each carry their own session number, so the clause
-    // gives the flag form rather than one stale exact command.
-    expect(out).toContain('phm node leave --node <id> --session <n>');
+    // names each record's exact retire command — the same spelling the
+    // row's `leave` field carries in --json — not a template to fill in.
+    expect(out).toContain('phm node leave --node mini-8gb --session 7');
+    expect(out).toContain('phm node leave --node old-box --session 3');
+    expect(out).not.toContain('--node <id>');
     expect(out).toContain('docs/add-a-computer.md');
   });
 
@@ -613,6 +616,33 @@ describe('node contributor argument handling', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // The read-only contributor commands — the bare plan and `status` — mark
+  // their success envelopes readOnly like the sibling node status/list/plan/
+  // result reports, so a usage failure on the same invocation carries the
+  // marker too: a --json consumer tells a report from an actionable reply
+  // without re-running to learn which it almost got. join enrolls and leave
+  // revokes, and an unknown verb proves nothing, so those failures stay
+  // unmarked.
+  it.each([
+    [['contributor', 'status', 'extra', '--json'], true],
+    [['contributor', 'status', '--json', '--json'], true],
+    [['contributor', '--json', '--json'], true],
+    [['contributor', '--bogus', '--json'], true],
+    [['contributor', '--bogus', 'status', '--json'], true],
+    [['contributor', 'join', 'extra', '--json'], false],
+    [['contributor', 'leave', 'extra', '--json'], false],
+    [['contributor', 'bogus', '--json'], false],
+    [['contributor', 'join', '--json', '--json'], false],
+  ])('marks the usage envelope readOnly only for read-only invocations %j (%#)', async (args: string[], readOnly: boolean) => {
+    const { log, error } = capture();
+    expect(await cmdNode(args)).toBe(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(parsed).toMatchObject({ schemaVersion: 1, command: 'contributor', error: { code: 'usage' } });
+    expect(parsed.readOnly).toBe(readOnly ? true : undefined);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   // The usage error names the constraint that failed, not a bare "invalid
   // arguments": a first-run contributor's only signal is error.message, and
   // the specific line answers the mistake directly. Argument values are
@@ -685,15 +715,18 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'alpha', owners: ['solo'], lanes: ['gh'], session: 5, sessionLive: false, routingLive: false, openJobs: 0, running: 0, phmVersion: '0.0.1',
-        recovery: 'phm node join --node alpha --owner solo --caps gh --watch' },
-      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, usage: 100, phmVersion: '1.2.3' },
+        recovery: 'phm node join --node alpha --owner solo --caps gh --watch',
+        leave: 'phm node leave --node alpha --session 5' },
+      { nodeId: 'zeta', owners: ['team'], lanes: ['build'], session: 2, sessionLive: true, routingLive: true, openJobs: 0, running: 0, usage: 100, phmVersion: '1.2.3',
+        leave: 'phm node leave --node zeta --session 2' },
     ]);
   });
 
   it('defaults missing owners and caps to empty lists and an empty store to no rows', () => {
     const bare = contributorLocalNodes(state([{ nodeId: 'n1', session: 1, heartbeatAt: 0, expiresAt: 10 }]));
     expect(bare).toEqual([{ nodeId: 'n1', owners: [], lanes: [], session: 1, sessionLive: false, routingLive: false, openJobs: 0, running: 0,
-      recovery: 'phm node join --node n1 --owner <scope> --watch' }]);
+      recovery: 'phm node join --node n1 --owner <scope> --watch',
+      leave: 'phm node leave --node n1 --session 1' }]);
     expect(contributorLocalNodes(state([]))).toEqual([]);
   });
 
@@ -706,9 +739,11 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       { nodeId: 'fresh', session: 9, heartbeatAt: 399_000, expiresAt: 500_000, owners: ['mason'] },
     ], 400_000));
     expect(out).toEqual([
-      { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0, running: 0 },
+      { nodeId: 'fresh', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true, openJobs: 0, running: 0,
+        leave: 'phm node leave --node fresh --session 9' },
       { nodeId: 'renew-only', owners: ['mason'], lanes: [], session: 4, sessionLive: true, routingLive: false, openJobs: 0, running: 0,
-        recovery: 'phm node beat --node renew-only --session 4 --watch' },
+        recovery: 'phm node beat --node renew-only --session 4 --watch',
+        leave: 'phm node leave --node renew-only --session 4' },
     ]);
   });
 
@@ -736,6 +771,10 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       recovery: 'phm node beat --node stale-box --session 7 --watch',
     });
     expect(out.find(n => n.nodeId === 'live-box')).not.toHaveProperty('recovery');
+    // leave is unconditional, unlike recovery: every record can be retired,
+    // routing-live or not, so the command rides every row.
+    expect(out.find(n => n.nodeId === 'live-box')).toMatchObject({
+      leave: 'phm node leave --node live-box --session 9' });
   });
 
   it('never pins a measured slot sample into the recovery rejoin', () => {
@@ -776,9 +815,11 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'clear-box', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 2, auth: 'ok', held: null },
+        openJobs: 0, running: 0, slots: 2, auth: 'ok', held: null,
+        leave: 'phm node leave --node clear-box --session 8' },
       { nodeId: 'held-box', owners: ['mason'], lanes: ['build', 'gh'], session: 3, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 0, auth: 'missing', held: 'memory-pressure' },
+        openJobs: 0, running: 0, slots: 0, auth: 'missing', held: 'memory-pressure',
+        leave: 'phm node leave --node held-box --session 3' },
     ]);
   });
 
@@ -803,11 +844,14 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     ]));
     expect(out).toEqual([
       { nodeId: 'bounded-clear', owners: ['mason'], lanes: [], session: 8, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 2, slotsBound: 4, held: null },
+        openJobs: 0, running: 0, slots: 2, slotsBound: 4, held: null,
+        leave: 'phm node leave --node bounded-clear --session 8' },
       { nodeId: 'bounded-held', owners: ['mason'], lanes: ['build'], session: 3, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 0, slotsBound: 4, held: 'memory-pressure' },
+        openJobs: 0, running: 0, slots: 0, slotsBound: 4, held: 'memory-pressure',
+        leave: 'phm node leave --node bounded-held --session 3' },
       { nodeId: 'unbounded', owners: ['mason'], lanes: [], session: 9, sessionLive: true, routingLive: true,
-        openJobs: 0, running: 0, slots: 6, held: null },
+        openJobs: 0, running: 0, slots: 6, held: null,
+        leave: 'phm node leave --node unbounded --session 9' },
     ]);
   });
 
@@ -848,7 +892,8 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       { id: 'needs-gh', state: 'pending', owner: 'mason', requires: ['gh'] },
       // A real missing cap joins capsNeeded.
       { id: 'needs-deploy', state: 'pending', owner: 'mason', requires: ['deploy'] },
-      // Join-managed caps fence on caps but stay out of capsNeeded.
+      // Join-managed caps fence on caps but stay out of capsNeeded: the
+      // version marker lands on capsVersion, the lane cap on capsLanePlan.
       { id: 'needs-version', state: 'pending', owner: 'mason', requires: ['phm-99.0.0'] },
       { id: 'needs-omlx', state: 'pending', owner: 'mason', requires: ['omlx'] },
       // This session's own decline fences with no cap or auth kind.
@@ -859,7 +904,7 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out).toEqual([
       expect.objectContaining({
         nodeId: 'worker', openJobs: 1,
-        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'] },
+        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'], capsVersion: ['phm-99.0.0'] },
       }),
     ]);
   });
@@ -887,6 +932,50 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     // The same claims under a dead leader epoch act for nobody.
     s.leader = null;
     expect(contributorLocalNodes(s)[0]).toMatchObject({ openJobs: 2, running: 0 });
+  });
+
+  it('names the pull command only on a node the router plan routes work to', () => {
+    // `pull` is the claim counterpart to `leave`: present exactly when
+    // planRoutes assigns this node a job on this read — the same plan,
+    // clock and owner scope `phm node pull` runs — so the field names the
+    // command that returns work rather than one that would answer empty.
+    const s = state([
+      { nodeId: 'worker', session: 1, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'idle', session: 2, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'expired', session: 3, heartbeatAt: 100_000, expiresAt: 300_000,
+        owners: ['mason'], caps: ['build'] },
+      // Session still live but the heartbeat is past NODE_OFFLINE_MS — the
+      // renew-only record the router offers nothing.
+      { nodeId: 'stale', session: 4, heartbeatAt: 99_000, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'other-scope', session: 5, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['team'], caps: ['build'] },
+    ], 400_000, [
+      { id: 'plain', state: 'pending', owner: 'mason' },
+      { id: 'team-job', state: 'pending', owner: 'team' },
+    ]);
+    const out = contributorLocalNodes(s);
+    const byId = new Map(out.map(n => [n.nodeId, n]));
+    // worker and idle are both live and in mason's scope, but planRoutes
+    // sends each job to exactly one best node: 'plain' goes to the
+    // lexicographically-first live candidate and 'team-job' to other-scope,
+    // so only those two rows carry the claim command.
+    const assigned = out.filter(n => n.pull !== undefined).map(n => n.nodeId).sort();
+    expect(assigned).toEqual(expect.arrayContaining(['other-scope']));
+    expect(byId.get('other-scope')!.pull).toBe('phm node pull --node other-scope --session 5');
+    // The mason-scope job lands on one of worker/idle; whichever wins carries
+    // the command and the loser does not — never both, never neither.
+    const masonPull = ['worker', 'idle'].filter(id => byId.get(id)!.pull !== undefined);
+    expect(masonPull).toHaveLength(1);
+    expect(byId.get(masonPull[0]!)!.pull).toBe(`phm node pull --node ${masonPull[0]} --session ${masonPull[0] === 'worker' ? 1 : 2}`);
+    // An expired session, a heartbeat-stale node and a live node whose scope
+    // the pending jobs never enter are never route targets, so no pull.
+    expect(byId.get('expired')!.pull).toBeUndefined();
+    expect(byId.get('stale')!.pull).toBeUndefined();
+    // Every row still carries its leave command regardless of routing.
+    for (const n of out) expect(n.leave).toBe(`phm node leave --node ${n.nodeId} --session ${n.session}`);
   });
 });
 

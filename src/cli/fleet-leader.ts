@@ -1,11 +1,23 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { localTimestamp } from '../core/fleet/runs-parked-queue.js';
+import { localTimestamp, readSource } from '../core/fleet/runs-parked-queue.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 const usage = 'Usage: ashlr fleet leader [--json]\nRead the last 12 leader runs from the last 2000 dispatch log lines. Read-only.';
 type Reader = (path: string) => Promise<string>;
+/**
+ * The planner journal is append-only and never rotated, so the report reads
+ * a bounded tail rather than the whole file. The fold only ever consumes the
+ * last 2000 lines, and this tail holds far more than that even at generous
+ * line lengths — a smaller file reads whole either way.
+ */
+const LEADER_EVENTS_TAIL_BYTES = 8 * 1024 * 1024;
+const readEventsTail: Reader = async (path) => {
+  const tail = await readSource(path, LEADER_EVENTS_TAIL_BYTES, true);
+  if (tail.state !== 'healthy') throw new Error(`unreadable: ${path}`);
+  return tail.text;
+};
 export interface FleetLeaderRun { time: string; status: 'ok' | 'failed'; reason: string | null }
 export interface FleetLeaderReport {
   schema: 'fleet.leader.v1'; readOnly: true; runs: FleetLeaderRun[];
@@ -19,7 +31,7 @@ export async function readFleetLeader(options: FleetLeaderOptions = {}): Promise
   // dispatch-events.log and leader/opus-run-*.out files: the documented
   // ASHLR_RUNS_DIR override, else ~/.ashlr-runs.
   const base = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
-  const text = await (options.readEvents ?? (path => readFile(path, 'utf8')))(join(base, 'queue', 'dispatch-events.log'));
+  const text = await (options.readEvents ?? readEventsTail)(join(base, 'queue', 'dispatch-events.log'));
   const lines = text.split(/\r?\n/);
   if (lines.at(-1) === '') lines.pop();
   const matches = lines.slice(-2000).filter(line => line.includes(' OPUS-LEADER rc=')).slice(-12);
@@ -54,7 +66,14 @@ export async function readFleetLeader(options: FleetLeaderOptions = {}): Promise
 
 export async function cmdFleetLeader(args: string[], options: FleetLeaderOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the unfed/lane-starve report family
+    // follows. The report envelope is the one the sibling read reports emit.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.leader.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  }
   try {
     const report = await readFleetLeader(options);
     if (args.includes('--json')) console.log(JSON.stringify(report));

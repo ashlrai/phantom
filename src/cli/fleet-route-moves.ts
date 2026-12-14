@@ -42,6 +42,9 @@ export async function cmdFleetRouteMoves(args: string[]): Promise<number> {
   }
   console.log(json ? JSON.stringify(report) : [
     `Last ${hours} hours: ${report.moves} moves, ${report.refused} refused`,
+    // journalStart is the retained evidence floor — journal content older
+    // than it (cut by the bounded tail read or simply absent) is not counted.
+    `Journal evidence from ${report.journalStart ?? 'unknown'}`,
     'By route (moves, refused):', ...report.pairs.map(p => `  ${p.from} -> ${p.to}: ${p.moves}, ${p.refused}`),
     'By tier (moves, refused):', ...report.tiers.map(t => `  ${t.tier}: ${t.moves}, ${t.refused}`),
     // The managed supervisor's ROUTE_HOLD lines carry the hysteresis reason
