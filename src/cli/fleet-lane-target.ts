@@ -52,10 +52,16 @@ export async function cmdFleetLaneTarget(args: string[]): Promise<number> {
     return 0;
   }
   const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--runs-dir', '--reason'] });
-  if (bad) {
-    process.stderr.write(red('error: ') + `fleet lane-target: ${bad.message}\n${USAGE}\n`);
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet verbs follow. The verb
+  // can write a target, so the envelope is not marked read-only.
+  const refuse = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-target',
+      error: { code: 'usage', message: `fleet lane-target: ${message}`, fix: 'Run: phm fleet lane-target --help' } }));
+    process.stderr.write(red('error: ') + `fleet lane-target: ${message}\n${USAGE}\n`);
     return 2;
-  }
+  };
+  if (bad) return refuse(bad.message);
   let json = false;
   let runsDir: string | undefined;
   let reason: string | undefined;
@@ -69,16 +75,13 @@ export async function cmdFleetLaneTarget(args: string[]): Promise<number> {
     else positional.push(arg);
   }
   if (runsDir !== undefined && !isAbsolute(runsDir)) {
-    process.stderr.write(red('error: ') + `fleet lane-target: --runs-dir requires an absolute path\n${USAGE}\n`);
-    return 2;
+    return refuse('--runs-dir requires an absolute path');
   }
   if (positional.length > 2) {
-    process.stderr.write(red('error: ') + `fleet lane-target: expected at most <lane> <target>, got ${positional.length} arguments\n${USAGE}\n`);
-    return 2;
+    return refuse(`expected at most <lane> <target>, got ${positional.length} arguments`);
   }
   if (reason !== undefined && positional.length < 2) {
-    process.stderr.write(red('error: ') + `fleet lane-target: --reason only applies when setting a target\n${USAGE}\n`);
-    return 2;
+    return refuse('--reason only applies when setting a target');
   }
   const [lane, targetArg] = positional;
   const snapshot = await readLaneTargets({ runsDir });
@@ -89,6 +92,11 @@ export async function cmdFleetLaneTarget(args: string[]): Promise<number> {
   const row = snapshot.lanes.find(l => l.lane === lane);
   if (targetArg === undefined) {
     if (!row) {
+      // --json gets the same command envelope on stdout with the typed
+      // 'lane-unknown' code so a consumer branches without parsing prose.
+      if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-target',
+        error: { code: 'lane-unknown', message: `fleet lane-target: lane-unknown: ${lane}`,
+          fix: `Run: phm fleet lane-target --help (or omit <lane> to list every lane)` } }));
       process.stderr.write(red('error: ') + `fleet lane-target: lane-unknown: ${lane}` +
         `${snapshot.sourceState === 'healthy' ? '' : ` (slots.json ${snapshot.sourceState})`}\n`);
       return 1;
@@ -97,8 +105,7 @@ export async function cmdFleetLaneTarget(args: string[]): Promise<number> {
     return 0;
   }
   if (!/^\d+$/.test(targetArg)) {
-    process.stderr.write(red('error: ') + `fleet lane-target: invalid-target: expected a non-negative integer, got: ${targetArg}\n${USAGE}\n`);
-    return 2;
+    return refuse(`invalid-target: expected a non-negative integer, got: ${targetArg}`);
   }
   try {
     const next = await setLaneTarget(lane, Number(targetArg), {
@@ -114,6 +121,13 @@ export async function cmdFleetLaneTarget(args: string[]): Promise<number> {
       `${updated?.held ? `\nheld: ${updated.heldReason ?? 'no reason recorded'}${updated.heldUntil ? ` until ${updated.heldUntil}` : ''}; the target applies when the hold lifts` : ''}`);
     return 0;
   } catch (error) {
+    // --json gets the same command envelope on stdout — the LaneTargetError
+    // code ('out-of-range', 'unavailable', ...) rides as error.code so a
+    // consumer branches without parsing prose.
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-target',
+      error: { code: error instanceof LaneTargetError ? error.code : 'unavailable',
+        message: `fleet lane-target: ${error instanceof LaneTargetError ? error.code : 'unavailable'}: ${(error as Error).message}`,
+        fix: 'Check the lane name and target bounds (see --help), then retry.' } }));
     if (error instanceof LaneTargetError) {
       process.stderr.write(red('error: ') + `fleet lane-target: ${error.code}: ${error.message}\n`);
     } else {

@@ -14,7 +14,7 @@ import { ledgerLifecycleEvent } from './jobs-ledger-dialect.js';
 import { outcomePercentile } from './outcome-metrics.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 
-export const MERGES_LATENCY_SCHEMA = 'merges.latency.v1' as const;
+const MERGES_LATENCY_SCHEMA = 'merges.latency.v1' as const;
 export const MERGES_LATENCY_BY = ['lane', 'repo'] as const;
 export type MergesLatencyBy = (typeof MERGES_LATENCY_BY)[number];
 export const MERGES_LATENCY_MAX_HOURS = 24 * 30;

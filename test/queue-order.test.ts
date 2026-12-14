@@ -298,7 +298,8 @@ describe('phm queue', () => {
     expect(await run(['drop', 'RQ-ONE'])).toMatchObject({ code: 0, out: 'Dropped RQ-ONE (was 2 of 4). Its row is kept in queue/dropped.tsv.' });
     expect(await ids()).not.toContain('RQ-ONE');
     expect(await run(['top', 'RQ-NOPE'])).toMatchObject({ code: 1, err: 'That job is not in the queue.' });
-    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ error: 'That job is not in the queue.', code: 'job-not-found' });
+    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ schemaVersion: 1, command: 'top',
+      error: { code: 'job-not-found', message: 'That job is not in the queue.', fix: 'Run: phm queue top --help' } });
     for (const bad of [['top'], ['lane', 'RQ-ONE'], ['drop', 'RQ-ONE', 'extra'], ['top', 'RQ-ONE', '--force']]) expect((await run(bad)).code).toBe(2);
     expect((await run(['top', '--help'])).out).toContain('phm queue drop <id>');
   });

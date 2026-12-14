@@ -136,6 +136,38 @@ describe('M375 complete post-merge window inspector', () => {
     });
   });
 
+  it('detects the fleet post-merge-watch revert phrasing as deterministic evidence', () => {
+    const fixture = repoWithMerge();
+    const revert = commit(
+      fixture.repo,
+      `Revert "fleet proposal p-375" (#77)\n\nReverts ${fixture.merge} (PR #42) after the post-merge watch found it red: checks failed`,
+      '2026-01-02T00:00:00.000Z',
+      true,
+    );
+
+    expect(inspectPostMergeWindow(input(fixture))).toMatchObject({
+      state: 'complete',
+      adverse: {
+        outcome: 'reverted',
+        basis: 'git-revert-reference',
+        confidence: 'deterministic',
+        commit: revert,
+      },
+    });
+  });
+
+  it('does not treat a sha-suffixed Reverts line as deterministic evidence', () => {
+    const fixture = repoWithMerge();
+    commit(
+      fixture.repo,
+      `docs: mention rollback\n\nReverts ${fixture.merge}0 (PR #1) after the watch found it red`,
+      '2026-01-02T00:00:00.000Z',
+      true,
+    );
+
+    expect(inspectPostMergeWindow(input(fixture))).toMatchObject({ state: 'complete', adverse: null });
+  });
+
   it('gives a deterministic revert precedence over an earlier overlapping fix', () => {
     const fixture = repoWithMerge();
     change(fixture, 'fix: repair the merge', '2026-01-02T00:00:00.000Z');

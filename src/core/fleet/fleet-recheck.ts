@@ -110,7 +110,7 @@ import {
   type RuntimeIdentity,
 } from './runtime-identity.js';
 
-export const FLEET_RECHECK_SCHEMA = 'fleet.recheck.v1';
+const FLEET_RECHECK_SCHEMA = 'fleet.recheck.v1';
 /** Per-reader bound; a stalled reader can never hold the verdict open. */
 export const SECTION_TIMEOUT_MS = 5_000;
 /** A runtime identity observation verifies only when captured within the same

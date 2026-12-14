@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
+import { cmdFleetRunsRead } from '../src/cli/fleet-runs-read.js';
 
 const mock = vi.hoisted(() => ({ runs: vi.fn(), journal: vi.fn(), parked: vi.fn(), queue: vi.fn() }));
 vi.mock('../src/core/fleet/runs-dir-state.js', () => ({ readFleetRunsDirState: mock.runs }));
@@ -90,5 +91,36 @@ describe('fleet host runs read commands', () => {
     expect(await cmdFleet(['--help'])).toBe(0);
     for (const verb of ['runs', 'journal', 'parked']) expect(output.join('\n')).toContain(`phm fleet ${verb}`);
     expect(mock.runs).not.toHaveBeenCalled(); expect(mock.journal).not.toHaveBeenCalled(); expect(mock.parked).not.toHaveBeenCalled();
+  });
+});
+
+describe('fleet runs-read registry-convention path', () => {
+  // `phm fleet runs-read <rest>` reaches cmdFleetRunsRead through the subcommand
+  // registry as one array argument — the rest lands in the verb slot while args
+  // keeps its default. The named runs/journal/parked verbs never take this shape.
+  it.each([
+    [['--json'], 'parked', mock.parked, parked],
+    [['parked', '--json'], 'parked', mock.parked, parked],
+    [['journal', '--json'], 'journal', mock.journal, journal],
+    [['runs', '--json'], 'runs', mock.runs, runs],
+  ] as const)('reads the %s view through the convention call', async (rest, _view, reader, fixture) => {
+    expect(await cmdFleetRunsRead([...rest])).toBe(0);
+    expect(JSON.parse(output.join('\n'))).toEqual(fixture);
+    expect(reader).toHaveBeenCalledOnce();
+  });
+
+  it('honors --help and rejects bad flags instead of emitting a projection', async () => {
+    expect(await cmdFleetRunsRead(['--help'])).toBe(0);
+    expect(output.join('\n')).toContain('Usage: phm fleet runs-read');
+    output = [];
+    expect(await cmdFleetRunsRead(['--bad'])).toBe(2);
+    expect(errors).toContain('invalid fleet runs-read arguments');
+    expect(mock.runs).not.toHaveBeenCalled(); expect(mock.journal).not.toHaveBeenCalled(); expect(mock.parked).not.toHaveBeenCalled();
+  });
+
+  it('resolves through cmdFleet end to end', async () => {
+    expect(await cmdFleet(['runs-read', 'parked', '--json'])).toBe(0);
+    expect(JSON.parse(output.join('\n'))).toEqual(parked);
+    expect(mock.parked).toHaveBeenCalledOnce();
   });
 });

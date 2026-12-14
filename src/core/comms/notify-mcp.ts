@@ -50,11 +50,11 @@
  */
 import { fixedOwnerConfigDir, loadOwnerThreadSettings, NOTIFY_CHANNELS,
   type NotifyAvailability, type NotifyChannel } from './owner-channel.js';
-import { planUpdateDelivery, readNotifyRules } from './notify-rules.js';
+import { NOTIFY_UPDATE_FILE_MAX_BYTES, planUpdateDelivery, readNotifyRules } from './notify-rules.js';
 import type { NotifyDeliveryPlan, NotifyRulesView, NotifyUpdate } from './notify-rules-schema.js';
 
 /** The CLI's update-file bound: `phm notify route <update.json>` refuses larger files. */
-export const COMMS_NOTIFY_UPDATE_MAX_BYTES = 64 * 1024;
+export const COMMS_NOTIFY_UPDATE_MAX_BYTES = NOTIFY_UPDATE_FILE_MAX_BYTES;
 
 const UPDATE_FIELDS = new Set(['id', 'type', 'source', 'text', 'status', 'to']);
 const UPDATE_STRING_FIELDS = new Set(['id', 'type', 'source', 'text', 'status']);

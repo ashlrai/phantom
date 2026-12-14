@@ -105,7 +105,7 @@ for scoped peer work and local delivery evidence.
 One line per goal. Add `--json` for typed output; `phm commands` lists every command.
 
 - **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
-- **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list`
+- **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list`, `phm role status`
 - **Spend plans:** `phm spend`, `phm pools`, `phm pools waste`, `phm browser doctor`
 - **Talk to the leader:** `phm needs-you`, `phm asks`, `phm decisions`, `phm decide --question <text> --options <a,b>`, `phm mason thread`, `phm outbox from-log`, `phm bots list`
 - **Release:** `phm releases`, `phm publish orphans`, `phm publish resume --branch <job>`

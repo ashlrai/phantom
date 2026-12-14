@@ -1,6 +1,7 @@
-import { applySeatHandoff, applySeatHandoffs, filterBotSeatsRoster, filterBotSeatsRosterByClaimKey, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterBotSeatsRoster, filterBotSeatsRosterByAcceptsNewWork, filterBotSeatsRosterByClaimKey, filterBotSeatsRosterByState, listSeats, planSeatHandoff, readSeatHandoffsPlan, sendSeatMessage, type SeatState } from '../core/bots/seats.js';
 import { busWorkFeedRepoKey } from '../core/agents/bus-work-feed-read.js';
 import { parseClaimKey } from '../core/agents/bus-v2-schema.js';
+import { parseSince } from '../core/fleet/agent-messages.js';
 import { explainPhantomBot, listPhantomBots, planPhantomBot, readPhantomBot } from '../core/agents/phantom-bot.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBots, frameSeatHandoffPlan, frameSeatHandoffsApply, frameSeatHandoffsPlan } from '../core/agents/bus-cli-adapters.js';
@@ -8,12 +9,15 @@ import { frameBotSeats, framePhantomBot, framePhantomBotExplain, framePhantomBot
 const VALUE_FLAGS = ['--seat', '--id', '--outcome', '--profile', '--needs', '--min-tier', '--max-tier', '--max-cost-class', '--from', '--to', '--text', '--frame'];
 // `handoffs` alone takes the fleet-plan filters; `--seat` is already a shared
 // value flag, the rest join it only for this verb so no other verb accepts them.
-const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key', '--repo'];
+const HANDOFFS_VALUE_FLAGS = [...VALUE_FLAGS, '--state', '--contains', '--job', '--key', '--repo', '--since', '--before'];
 // `seats` and `handoffs` each take the v2 claim-key filter under their own
 // verdict — roster claims for seats, held-work refs for handoffs; it joins
 // the shared value flags only for these verbs so no other verb accepts it.
-const SEATS_VALUE_FLAGS = [...VALUE_FLAGS, '--key'];
+// `seats` alone takes --state and the acceptsNewWork pair — the roster
+// posture fields every row already reports.
+const SEATS_VALUE_FLAGS = [...VALUE_FLAGS, '--key', '--state'];
 const BASE_FLAGS = ['--json', '--dry-run', '--apply'];
+const SEATS_FLAGS = [...BASE_FLAGS, '--accepts-new-work', '--not-accepting-new-work'];
 const HANDOFFS_FLAGS = [...BASE_FLAGS, '--pending', '--eligible', '--ineligible'];
 // `message` alone takes the shared v2 note fields; the wider set keeps -h
 // detection honest for them without letting the other verbs accept them.
@@ -52,7 +56,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
   try {
     const [verb, ...args] = argv;
     if (!verb || ['help', '--help', '-h'].includes(verb) || wantsHelp(args)) {
-      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--repo <owner/name>] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
+      out('phm bots list|seats|handoffs [--seat <id>] [--state <active|draining|idle>] [--eligible|--ineligible] [--pending] [--job <id>] [--contains <text>] [--key <claimKey>] [--repo <owner/name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--accepts-new-work|--not-accepting-new-work] [--apply]|handoff --seat <id> [--apply]|show <id>|explain <id>|create --dry-run --id <id> --outcome <text> --profile <id>|message --from <seat> --to <seat|owner> --text <text> [--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>] [--json] [--frame <cli>]'); return 0;
     }
     const name = ['show', 'explain'].includes(verb) ? args.shift()! : '';
     // --ref is the one repeatable message flag: collect every occurrence
@@ -69,7 +73,7 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       }
     }
     const opts = options(args,
-      verb === 'handoffs' ? HANDOFFS_FLAGS : BASE_FLAGS,
+      verb === 'seats' ? SEATS_FLAGS : verb === 'handoffs' ? HANDOFFS_FLAGS : BASE_FLAGS,
       verb === 'seats' ? SEATS_VALUE_FLAGS : verb === 'message' ? MESSAGE_VALUE_FLAGS : verb === 'handoffs' ? HANDOFFS_VALUE_FLAGS : VALUE_FLAGS);
     const frameValue = opts['--frame'];
     if (frameValue !== undefined && !(BUS_CLIS as readonly string[]).includes(frameValue)) {
@@ -86,16 +90,25 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
       if (opts['--key'] !== undefined && parseClaimKey(opts['--key']) === undefined) {
         throw new Error('Invalid --key (expected a v2 claim key: repo:, path:, queue: or pr:).');
       }
+      if (opts['--state'] !== undefined && !['active', 'draining', 'idle'].includes(opts['--state'])) {
+        throw new Error('Invalid --state (expected active, draining or idle).');
+      }
+      if (opts['--accepts-new-work'] !== undefined && opts['--not-accepting-new-work'] !== undefined) {
+        throw new Error('--accepts-new-work and --not-accepting-new-work are contradictory.');
+      }
       let view = await listSeats({ home });
       if (opts['--seat'] !== undefined) view = filterBotSeatsRoster(view, opts['--seat']);
       if (opts['--key'] !== undefined) view = filterBotSeatsRosterByClaimKey(view, opts['--key']);
+      if (opts['--state'] !== undefined) view = filterBotSeatsRosterByState(view, opts['--state'] as SeatState['state']);
+      if (opts['--accepts-new-work'] !== undefined) view = filterBotSeatsRosterByAcceptsNewWork(view, true);
+      if (opts['--not-accepting-new-work'] !== undefined) view = filterBotSeatsRosterByAcceptsNewWork(view, false);
       result = view;
       framed = cli === undefined ? undefined : frameBotSeats(cli, view);
     } else if (verb === 'handoffs') {
       const filtered = opts['--seat'] !== undefined || opts['--state'] !== undefined ||
         opts['--pending'] !== undefined || opts['--eligible'] !== undefined || opts['--ineligible'] !== undefined ||
         opts['--job'] !== undefined || opts['--contains'] !== undefined || opts['--key'] !== undefined ||
-        opts['--repo'] !== undefined;
+        opts['--repo'] !== undefined || opts['--since'] !== undefined || opts['--before'] !== undefined;
       if (opts['--apply']) {
         // A filtered apply would silently skip seats the filter hid — refuse
         // instead of draining a subset the caller may not have meant.
@@ -120,6 +133,20 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
         if (opts['--repo'] !== undefined && repo === undefined) {
           throw new Error('Invalid --repo (expected an owner/name repo slug).');
         }
+        // --since/--before take the shared bus time grammar (15m, 2h, 1d,
+        // epoch ms or an ISO time) resolved to the epoch-ms window the
+        // notice-debt ledger's journaled createdAt narrows under.
+        const windowMs = (flag: '--since' | '--before'): number | undefined => {
+          const raw = opts[flag];
+          if (raw === undefined) return undefined;
+          const resolved = parseSince(raw);
+          if (resolved === null || !Number.isSafeInteger(resolved) || resolved < 0) {
+            throw new Error(`Invalid ${flag} (expected 15m, 2h, 1d, epoch ms or an ISO time).`);
+          }
+          return resolved;
+        };
+        const since = windowMs('--since');
+        const before = windowMs('--before');
         const plan = await readSeatHandoffsPlan({
           ...(opts['--seat'] === undefined ? {} : { seat: opts['--seat'] }),
           ...(opts['--state'] === undefined ? {} : { state: opts['--state'] as SeatState['state'] }),
@@ -130,6 +157,8 @@ export async function runBotsCli(argv: string[], out = console.log, home?: strin
           ...(opts['--key'] === undefined ? {} : { key: opts['--key'] }),
           ...(repo === undefined ? {} : { repo }),
           ...(opts['--contains'] === undefined ? {} : { contains: opts['--contains'] }),
+          ...(since === undefined ? {} : { since }),
+          ...(before === undefined ? {} : { before }),
         }, { home });
         result = plan;
         framed = cli === undefined ? undefined : frameSeatHandoffsPlan(cli, plan);

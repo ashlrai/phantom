@@ -426,6 +426,7 @@
 /test/enroll-secrets-offer.test.ts @masonwyatt23
 /test/enrollment-read-directory-churn.test.ts @masonwyatt23
 /test/episodic-memory.test.ts @masonwyatt23
+/test/evidence-tail-boundary.test.ts @masonwyatt23
 /test/execution-feedback-case.test.ts @masonwyatt23
 /test/execution-leases-310b.test.ts @masonwyatt23
 /test/external-skill-audit-trust-roots.test.ts @masonwyatt23
@@ -680,6 +681,7 @@
 /test/improve-ci-rerun-pass-backlog.test.ts @masonwyatt23
 /test/improve-ci-rerun-pass-journal.test.ts @masonwyatt23
 /test/improve-claim-bindings-backlog.test.ts @masonwyatt23
+/test/improve-claim-move-backlog.test.ts @masonwyatt23
 /test/improve-claim-notice-state-backlog.test.ts @masonwyatt23
 /test/improve-claude-recovery-backlog.test.ts @masonwyatt23
 /test/improve-cli-boundary.test.ts @masonwyatt23
@@ -695,6 +697,7 @@
 /test/improve-coordination-backlog.test.ts @masonwyatt23
 /test/improve-cos-reconcile-backlog.test.ts @masonwyatt23
 /test/improve-counterfactual-calibration-backlog.test.ts @masonwyatt23
+/test/improve-cover-outcome-backlog.test.ts @masonwyatt23
 /test/improve-credit-release-backlog.test.ts @masonwyatt23
 /test/improve-cruise-actions-backlog.test.ts @masonwyatt23
 /test/improve-cruise-alerts-backlog.test.ts @masonwyatt23
@@ -737,8 +740,11 @@
 /test/improve-experiment-backlog.test.ts @masonwyatt23
 /test/improve-experiment-cli.test.ts @masonwyatt23
 /test/improve-experiment-observe.test.ts @masonwyatt23
+/test/improve-experiment-pass-journal.test.ts @masonwyatt23
+/test/improve-experiment-policy-apply.test.ts @masonwyatt23
 /test/improve-experiment-stamp.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
+/test/improve-failure-class-backlog.test.ts @masonwyatt23
 /test/improve-feedback-submissions-backlog.test.ts @masonwyatt23
 /test/improve-flash-refused-backlog.test.ts @masonwyatt23
 /test/improve-fleet-ctl-violation-backlog.test.ts @masonwyatt23
@@ -756,10 +762,12 @@
 /test/improve-genome-hub-backlog.test.ts @masonwyatt23
 /test/improve-git-contention-backlog.test.ts @masonwyatt23
 /test/improve-goal-drift-backlog.test.ts @masonwyatt23
+/test/improve-grokbot-watch-backlog.test.ts @masonwyatt23
 /test/improve-growth-backlog.test.ts @masonwyatt23
 /test/improve-guardian-repair-backlog.test.ts @masonwyatt23
 /test/improve-harness-backlog.test.ts @masonwyatt23
 /test/improve-harness-outcome-backlog.test.ts @masonwyatt23
+/test/improve-harness-prediction-backlog.test.ts @masonwyatt23
 /test/improve-harness-queue-backlog.test.ts @masonwyatt23
 /test/improve-hot-patch.test.ts @masonwyatt23
 /test/improve-idea-verdict-backlog.test.ts @masonwyatt23
@@ -813,10 +821,13 @@
 /test/improve-lost-launch-backlog.test.ts @masonwyatt23
 /test/improve-market-posture-backlog.test.ts @masonwyatt23
 /test/improve-market-ranking-backlog.test.ts @masonwyatt23
+/test/improve-market-view-calibration-backlog.test.ts @masonwyatt23
 /test/improve-measure-sync.test.ts @masonwyatt23
 /test/improve-memory-backlog.test.ts @masonwyatt23
 /test/improve-merge-bisect-backlog.test.ts @masonwyatt23
+/test/improve-merge-queue-block-backlog.test.ts @masonwyatt23
 /test/improve-merged-per-day-backlog.test.ts @masonwyatt23
+/test/improve-mergerate-park-backlog.test.ts @masonwyatt23
 /test/improve-metrics-producer-pass-backlog.test.ts @masonwyatt23
 /test/improve-metrics-producer-pass-journal.test.ts @masonwyatt23
 /test/improve-mirror-state-backlog.test.ts @masonwyatt23
@@ -830,6 +841,7 @@
 /test/improve-nightly-retro-backlog.test.ts @masonwyatt23
 /test/improve-node-bridge-backlog.test.ts @masonwyatt23
 /test/improve-node-capacity-backlog.test.ts @masonwyatt23
+/test/improve-node-runner-backlog.test.ts @masonwyatt23
 /test/improve-node-state-backlog.test.ts @masonwyatt23
 /test/improve-nodes-offload-backlog.test.ts @masonwyatt23
 /test/improve-northstar-backlog.test.ts @masonwyatt23
@@ -852,6 +864,7 @@
 /test/improve-outside-pr-closed-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-diff-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-held-backlog.test.ts @masonwyatt23
+/test/improve-outside-pr-model-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-review-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-scan-backlog.test.ts @masonwyatt23
 /test/improve-outside-pr-sync-pass-backlog.test.ts @masonwyatt23
@@ -886,6 +899,7 @@
 /test/improve-proposal-pr-backlog.test.ts @masonwyatt23
 /test/improve-proposal-pr-states.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
+/test/improve-publish-judge-backlog.test.ts @masonwyatt23
 /test/improve-pulse-sync-backlog.test.ts @masonwyatt23
 /test/improve-queue-gate-backlog.test.ts @masonwyatt23
 /test/improve-queue-reroute-backlog.test.ts @masonwyatt23
@@ -909,6 +923,7 @@
 /test/improve-release-tamper-backlog.test.ts @masonwyatt23
 /test/improve-remap-backlog.test.ts @masonwyatt23
 /test/improve-repair-handoff-backlog.test.ts @masonwyatt23
+/test/improve-repo-reap-backlog.test.ts @masonwyatt23
 /test/improve-repo-share-backlog.test.ts @masonwyatt23
 /test/improve-research-intake-backlog.test.ts @masonwyatt23
 /test/improve-reset-release-backlog.test.ts @masonwyatt23
@@ -944,6 +959,8 @@
 /test/improve-scheduled-sync-backlog.test.ts @masonwyatt23
 /test/improve-scheduled-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-scorecard-history-backlog.test.ts @masonwyatt23
+/test/improve-scorecard-snapshot-pass-backlog.test.ts @masonwyatt23
+/test/improve-scorecard-snapshot-pass-journal.test.ts @masonwyatt23
 /test/improve-scorecard-source-backlog.test.ts @masonwyatt23
 /test/improve-scorecard-trend-backlog.test.ts @masonwyatt23
 /test/improve-seat-decision-backlog.test.ts @masonwyatt23
@@ -996,6 +1013,8 @@
 /test/improve-telemetry-sync-pass-backlog.test.ts @masonwyatt23
 /test/improve-telemetry-sync-pass-journal.test.ts @masonwyatt23
 /test/improve-test-supply-backlog.test.ts @masonwyatt23
+/test/improve-test-supply-derive-backlog.test.ts @masonwyatt23
+/test/improve-test-supply-outcome-backlog.test.ts @masonwyatt23
 /test/improve-test-supply-probe-pass-backlog.test.ts @masonwyatt23
 /test/improve-test-supply-probe-pass-journal.test.ts @masonwyatt23
 /test/improve-tick-health-backlog.test.ts @masonwyatt23
@@ -1090,6 +1109,7 @@
 /test/learn-retro-nightly-report.test.ts @masonwyatt23
 /test/learn-retro-sweep-315.test.ts @masonwyatt23
 /test/learn-retro-sweep-timer-315.test.ts @masonwyatt23
+/test/learned-routing-adverse-observations.test.ts @masonwyatt23
 /test/learned-seat-evidence.test.ts @masonwyatt23
 /test/legacy-collector-reconciliation-driver.test.ts @masonwyatt23
 /test/legacy-judge-lanes-310.test.ts @masonwyatt23
@@ -1717,6 +1737,7 @@
 /test/router-market-move-outcomes.test.ts @masonwyatt23
 /test/router-market-reason-outcomes.test.ts @masonwyatt23
 /test/router-market-reject-outcomes.test.ts @masonwyatt23
+/test/router-market-view-calibration.test.ts @masonwyatt23
 /test/router-market-view-outcomes.test.ts @masonwyatt23
 /test/router-merge-queue-reason-outcomes.test.ts @masonwyatt23
 /test/router-merge-signal-outcomes.test.ts @masonwyatt23
@@ -1741,6 +1762,7 @@
 /test/router-repo-outcomes.test.ts @masonwyatt23
 /test/router-review-load-outcomes.test.ts @masonwyatt23
 /test/router-session-pool-outcomes.test.ts @masonwyatt23
+/test/router-shadow-policy-overview.test.ts @masonwyatt23
 /test/router-shadow-policy.test.ts @masonwyatt23
 /test/router-shadow-request-sync.test.ts @masonwyatt23
 /test/router-shared-helpers.test.ts @masonwyatt23
@@ -1748,6 +1770,7 @@
 /test/router-sublane-outcomes.test.ts @masonwyatt23
 /test/router-task-arms.test.ts @masonwyatt23
 /test/router-task-outcome-outcomes.test.ts @masonwyatt23
+/test/router-termination-outcomes.test.ts @masonwyatt23
 /test/router-tier-outcomes.test.ts @masonwyatt23
 /test/router-token-mix-outcomes.test.ts @masonwyatt23
 /test/router-tune-weights-sync.test.ts @masonwyatt23

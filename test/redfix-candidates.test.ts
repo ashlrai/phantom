@@ -83,5 +83,17 @@ describe('redfix pre-emit scan', () => {
       expect(await cmdFleetRedCandidates(['--bucket', 'other'])).toBe(2);
     } finally { output.mockRestore(); error.mockRestore(); }
   });
+  it('a --json usage refusal on phm jobs redfix-candidates answers the report envelope on stdout', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(await cmdJobsRedfixCandidates(['--bogus', '--json'], async () => [])).toBe(2);
+      expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({ schema: 'jobs.redfix-candidates.v1', readOnly: true, error: 'Usage: phm jobs redfix-candidates [--json]' });
+      expect(await cmdJobsRedfixCandidates(['--json', 'extra'], async () => [])).toBe(2);
+      expect(JSON.parse(String(output.mock.calls[1]?.[0]))).toMatchObject({ schema: 'jobs.redfix-candidates.v1', readOnly: true });
+      expect(await cmdJobsRedfixCandidates(['--bogus'], async () => [])).toBe(2);
+      expect(output).toHaveBeenCalledTimes(2);
+    } finally { output.mockRestore(); error.mockRestore(); }
+  });
 
 });

@@ -79,7 +79,13 @@ two journals into a `proposalPrs` block — per-PR rows plus per-state and
 per-kind tallies, per recorded PR url so a proposal reopened as a new draft
 keeps each verdict — and every completed pass journals one row to
 `metrics/improve-scheduled-syncs.jsonl` so the shared scheduled-sync feed
-folds recurring adverse signals and stalls into discovery.
+folds recurring adverse signals and stalls into discovery. Because GitHub's
+PR state never changes after a revert, a journaled `merged` is resolved
+through the shared standing revert set (`standingRevertedPrKeys` — the same
+union the outcome ledger, fleet outcome fold, outside-PR verdicts and eval
+report join) and reported as `reverted` when the merge did not hold: it is
+post-merge harm, counted as its own tally and never folded into held
+acceptance or review rejection.
 
 ### Measured outcomes (`src/core/improve/outcomes.ts`, `measure.ts`, `promote.ts`)
 
@@ -147,7 +153,12 @@ A proposal earns credit only from a metric it declares up front:
   ranks on (`pickOrder` in `--json`): per area kind, the measured
   `kindLeverage` value (null = unmeasured, never zero) and the
   merge/revert cell `backlogAreaOutcomes` resolves from task outcomes,
-  fleet merge state and the revert journal — the two signals
+  fleet merge state, the revert journal and the standing revert set
+  (`revertedPrKeys`: outcome ledger, cloud-task revert flags, the scan
+  journal, post-merge observations and the authority ledger's verified
+  revert landings — consulted only for a merged carrier the journal and
+  task fields left unresolved, with a recorded re-land still winning) —
+  the two signals
   `cloud/backlog.ts`'s `ordered()` combines into its proven /
   unmeasured / last tiers, now computed by the shared `areaPickTier` so
   the report and the picker can never disagree. A kind with no evidence
@@ -202,17 +213,22 @@ with a randomized holdout, not with hit counts:
   ledger from checkout-free evidence — a merged task's recorded
   `outcome.mergeSha`/`revertedBy`, the fleet merge-state landing record for
   a superseded task's intake proposal (the merge machinery's own merge SHA,
-  covering landings whose tracker read failed or predates it), and the
+  covering landings whose tracker read failed or predates it), the
   newest record per PR in `improve/revert-outcomes.jsonl` (the
   git-verified revert journal `phm fleet reverts --record` writes and the
   cloud scheduler's hourly `syncRevertOutcomes` pass appends, whose
-  `relandedBy` is positive re-land evidence). Both delivery lanes feed the pass — Devin
+  `relandedBy` is positive re-land evidence), and the merge-bisect
+  pipeline's `metrics/red-master.jsonl` breakage journal, whose recorded
+  culprit commits become `broke-master` observations — permanent incident
+  evidence that `scoreOutcomes` reads beside the merge state as a
+  regression reason (`broke-master-after-merge`), never as merge state
+  itself. Both delivery lanes feed the pass — Devin
   tasks carry no `outcome` block, so their merge evidence is the fleet
   merge-state record and the revert journal. Evidence keys on the carrier PR: a proposal
   whose ledger `pr` event still names the closed cloud PR is re-pointed at
   the fleet PR that superseded it. A standing revert clears only on re-land
-  evidence; an unreadable revert journal contributes nothing rather than a
-  stale prefix.
+  evidence; an unreadable revert or red-master journal contributes nothing
+  rather than a stale prefix.
 * Cloud retros cite that evidence: a PR closed with failing checks becomes a
   lesson candidate naming the checks and `owner/repo#n @sha`; a review that
   asked for changes or a revert is cited as the cause. Candidates still need
@@ -245,9 +261,18 @@ clobbered, conflicting same-version rows abort the feed, and a file whose
 merged rows are unchanged is left byte-for-byte intact.
 
 The jobs half folds the tail of the fleet jobs ledger
-(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus terminal
+(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus the
+synthesized `job_terminated` rows the runs directory's termination
+journals carry — the watchdog's REAP kills on `dispatch-events.log`,
+stray-stop kills on `queue/job-stops.jsonl` and ghost closes on
+`queue/stuck-jobs.jsonl`, deaths that never reach a terminal jobs.jsonl
+row — plus terminal
 cloud and Devin task records and the outside-PR outcome journal
 (`<runs>/metrics/outside-pr-outcomes.jsonl`) into `retro-input/jobs.jsonl`.
+A synthesized kill resolves `failed` only for a job the retained tail
+never resolved to a terminal verdict: recorded jobs.jsonl outcomes stay
+authoritative, the same never-override rule the sibling outcome folds
+apply.
 Only explicit
 terminal outcomes become jobs (MERGED counts as `succeeded`;
 FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as
@@ -258,8 +283,8 @@ attribution, else `model:<model>`), and rows that cannot prove attribution are s
 stays unknown. A merged-then-reverted task counts as `failed`, matching the
 fleet revert rule. Fleet merges join the same standing revert set every
 other outcome consumer reads (`improve/reverted.ts revertedPrKeys` —
-outcome-ledger, cloud-task and `improve/revert-outcomes.jsonl`
-detections):
+outcome-ledger, cloud-task, `improve/revert-outcomes.jsonl`,
+post-merge-observation and authority-ledger detections):
 a merge verdict whose own unambiguous PR claim stands in that set counts
 `failed`, restamped at feed time so the correction wins the
 latest-observation merge over the stale `succeeded` row, while a contested

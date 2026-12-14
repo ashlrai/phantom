@@ -61,6 +61,16 @@ describe('syncBetScoring', () => {
     expect(score).toHaveBeenCalledTimes(1);
   });
 
+  it('passes through a cycle skip reason without tallying phantom decisions', async () => {
+    const dir = runs();
+    append(dir, launch('RQ-BET-A'));
+    const res = await syncBetScoring({
+      runsDir: dir,
+      scoreCycle: async () => ({ decisions: [], written: false, shareFile: null, reason: 'jobs-ledger-unreadable' }),
+    });
+    expect(res).toMatchObject({ intact: true, bets: 1, launched: 1, decisions: 0, appended: 0, reason: 'jobs-ledger-unreadable' });
+  });
+
   it('counts appended as zero when the cycle reports nothing written', async () => {
     const dir = runs();
     append(dir, launch('RQ-BET-A'));
@@ -136,5 +146,27 @@ describe('syncBetScoring end to end', () => {
     // A second pass finds no launched bet and skips the cycle entirely.
     const again = await syncBetScoring({ runsDir: dir, readers, scoreCycle: vi.fn(async () => scoreResult([])) });
     expect(again).toMatchObject({ launched: 0, reason: 'no-launched-bets' });
+  });
+
+  it('reports jobs-ledger-unreadable end to end and leaves the bet unscored', async () => {
+    const dir = runs();
+    mkdirSync(join(dir, 'metrics'), { recursive: true });
+    const { launchBet } = await import('../src/core/metrics/bets-store.js');
+    // maxCycles:1 — before the refusal this bet was killed on cycle 1 over
+    // fabricated zero observations while jobs.jsonl could not be read.
+    await launchBet(dir, { id: 'RQ-BET-A', hypothesis: 'h', metric: 'merges_per_hour.6h', budget: { maxLaneHours: 1, maxCycles: 1 } }, new Date(T0));
+    const readers: LoopReaders = {
+      runsDir: dir, now: () => T0,
+      readText: async (path) => {
+        try { return { text: readFileSync(path, 'utf8'), truncated: false }; } catch { return null; }
+      },
+      gh: async () => null, installed: async () => null, nodes: () => null, peerTasks: async () => null, ncpu: () => 8,
+    };
+    // metrics/jobs.jsonl does not exist under dir, so every read misses and
+    // collectLoop's jobsText is null.
+    const res = await syncBetScoring({ runsDir: dir, readers });
+    expect(res).toMatchObject({ intact: true, bets: 1, launched: 1, decisions: 0, appended: 0, reason: 'jobs-ledger-unreadable' });
+    const after = await readBets(dir);
+    expect(after.bets[0]).toMatchObject({ status: 'launched', cycles: 0 });
   });
 });

@@ -207,7 +207,13 @@ export async function runFleetDoctor(o: FleetDoctorOptions = {}): Promise<FleetD
 
 export async function cmdFleetDoctor(args: string[], opts: FleetDoctorOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(USAGE); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.doctor.v1', readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE); return 2;
+  }
   const report = await runFleetDoctor(opts);
   if (args[0] === '--json') console.log(JSON.stringify(report));
   else for (const c of report.checks) console.log(`${c.level} ${c.name}: ${c.reason}${c.nextStep ? ` Next: ${c.nextStep}` : ''}`);

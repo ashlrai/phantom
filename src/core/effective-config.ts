@@ -329,8 +329,8 @@ const KNOWN_FOUNDRY_KEYS: ReadonlySet<string> = new Set([
   'sandboxExternal', 'scanDependencyBumps', 'scanDeps', 'scanHygiene',
   'scanLint', 'scanTodos', 'selfHeal', 'selfImprove', 'simpleConductor',
   'skillLibrary', 'specContract', 'stallIdleMs', 'strategistModel',
-  'subscriptionMaxPercent', 'tasteCritic', 'timeoutMs', 'usePhantom',
-  'verifyToGreen', 'visualGrounding',
+  'subscriptionMaxPercent', 'tasteCritic', 'testSupplyApply', 'timeoutMs',
+  'usePhantom', 'verifyToGreen', 'visualGrounding',
 ]);
 
 export function buildEffectiveConfigSnapshot(
