@@ -612,8 +612,18 @@ executor lane: `foldLaneOutcomes`
 outcome per recorded `lane` — the jobs.jsonl `lane` cell or its
 `pool`/`arm` dialect alias the outcome fold resolved — reporting the
 same jobs, resolved, held, reverted, held-merge rate, CI first-pass
-rate, mean `cost_usd` and mean `wall_s` figures, plus the recorded
-empty-finish verdict. The lane is the fleet's primary routing
+rate, mean `cost_usd`, mean `wall_s` and recorded merge latency
+(`ttm_s_mean` over `ttm_known` — the opened-to-merged seconds the
+weight fold's per-group `ttm_s_mean` reads), plus the recorded
+empty-finish verdict and the merge-queue evidence the lane's
+standing PRs carried: `mq_known` coverage and the per-signal
+`mq_blocked`/`mq_check_failures`/`mq_required_check_failures`/
+`mq_checks_passed`/`mq_conflicts`/`mq_retries`/`mq_recuts` member
+counts — how many of the lane's merge-observed PRs recorded a formal
+block, a failed or merge-blocking check observation, the
+all-required-green `checks_passed` boundary, a merge conflict, a
+merge-retry request or a recut request. The lane is the fleet's
+primary routing
 dimension — the dispatch claim picks the executor and every routing
 label (sublane, ab, arm, lane_hint/lane_override, the market's
 preferred/chosen lanes) hangs off it — so this is the per-lane
@@ -622,15 +632,18 @@ outcome verdict the per-job `lane=` label, the `models` block's
 (`lanes.yield.v1`'s last-50-launches merge yield feeding the
 admission ranker), the lane-yield empty-rate verdict, `phm lanes
 health`'s operational tallies, the weight fold's (work_class, lane)
-proposals and lane-auto-score's fused index cannot show: which lanes
-actually produce held merges, first-pass CI and diffs at what cost
-and wall over the whole retained window — pooling every recorded
-outcome for the lane even when its model, tier, repo or class stayed
-unrecorded — and which lanes keep finishing empty while the market
-keeps routing them work. Cells sort by jobs descending then lane and
-cap at 64; the block covers the whole retained window, not just the
-`--limit` page, and stays empty when no retained outcome carried a
-recorded lane.
+proposals, lane-auto-score's fused index and the merge_queue_reasons /
+merge_signals blocks pooled across every lane cannot show: which lanes
+actually produce held merges, first-pass CI and diffs at what cost,
+wall and merge latency over the whole retained window — pooling every
+recorded outcome for the lane even when its model, tier, repo or
+class stayed unrecorded — which lanes keep finishing empty while the
+market keeps routing them work, and which lanes' PRs traverse the
+merge queue clean versus fighting a block, a red check, a conflict, a
+retry or a recut before they land. Cells sort by jobs descending then
+lane and cap at 64; the block covers the whole retained window, not
+just the `--limit` page, and stays empty when no retained outcome
+carried a recorded lane.
 The report's `tiers` block is the same rollup for the recorded queue
 tier: `foldTierOutcomes` (`src/core/router/tier-outcomes.ts`) tallies
 every retained-window outcome per recorded `tier` — an outcome joins a
