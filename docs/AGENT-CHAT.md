@@ -62,7 +62,16 @@ identically, so an MCP-connected agent reads the same transcript, the same
 `unknown-channel`/`unavailable`/`retryable` verdicts and the same honest
 `matched`/`omitted`/`skipped` counts without shelling out to `phm`. Both
 tools are read-only, accept no caller root, path or cwd, and `--frame
-<cli>` stays a CLI-only rendering neither tool takes.
+<cli>` stays a CLI-only rendering neither tool takes. The same read is
+also spelled `ashlr fleet chat list|read` (`src/cli/fleet-chat.ts`) for an
+agent confined to the fleet surface — `list` takes the channel filters,
+`read <thread>` pages one `run:`/`outcome:` thread, the channel filters
+fill the same `parseAgentBusChatArgs` arguments the MCP tools take,
+`--root
+<absolute>` retargets the bus store the fleet reads share, and the
+verdicts map to the fleet exit split (0 `ok`, 2 usage/`invalid`, 1
+`unknown-channel`/`unavailable`/`retryable`) — so the CLI, the fleet
+verb and both MCP tools can never disagree.
 
 `--frame <cli>` prints the same read as one bounded block marked untrusted
 under BEGIN/END UNTRUSTED AGENT BUS CHAT markers — the same frame every other

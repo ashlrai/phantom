@@ -7,6 +7,7 @@ import { decidePairing, type PairingLane } from '../routing/pairing.js';
 import { readTypedDecisions } from '../router/typed-decisions.js';
 import { readLaneAutoDecisions } from '../router/lane-auto-decisions.js';
 import { buildShadowPolicyReport, DEFAULT_SHADOW_POLICY } from '../router/shadow-policy.js';
+import { buildShadowPolicyOverview } from '../router/shadow-policy-overview.js';
 import { validResetCalendarPool } from '../routing/reset-pressure.js';
 import { loadRouteSources } from '../routing/decision-candidates.js';
 import { withRunwayYield } from './route-yield.js';
@@ -22,11 +23,13 @@ export async function postureEvidence(root: string) {
     try {
       const stat = await fd.stat();
       if (!stat.isFile()) return null;
-      const start = Math.max(0, stat.size - 256 * 1024);
-      const bytes = Buffer.alloc(Math.min(stat.size, 256 * 1024));
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, stat.size - 256 * 1024 - 1);
+      const bytes = Buffer.alloc(stat.size - start);
       const { bytesRead } = await fd.read(bytes, 0, bytes.length, start);
       tail = bytes.subarray(0, bytesRead).toString('utf8');
-      if (start > 0) tail = tail.slice(tail.indexOf('\n') + 1);
+      if (start > 0) tail = tail.slice(tail.indexOf('\n') < 0 ? tail.length : tail.indexOf('\n') + 1);
     } finally { await fd.close(); }
     const rows: Record<string, unknown>[] = [];
     for (const line of tail.split('\n').reverse()) {
@@ -90,6 +93,14 @@ export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 
   // tallies. `phm route shadow report --policy <name>` is the per-policy view.
   const shadowRead = await buildShadowPolicyReport({ runsDir: root, policy: DEFAULT_SHADOW_POLICY });
   const shadow_comparison = shadowRead.state === 'read' ? shadowRead : null;
+  // shadow_policies is the cross-policy companion: the same journal and
+  // outcome join folded once for EVERY registered policy's headline
+  // tallies, so the other policies' accrued matched evidence is visible
+  // here instead of only inside each `phm route shadow report --policy`
+  // call. The overview deliberately carries no off-policy IPS/SNIPS —
+  // that estimate stays the per-policy report's verdict.
+  const shadowOverview = await buildShadowPolicyOverview({ runsDir: root });
+  const shadow_policies = shadowOverview.state === 'read' ? shadowOverview : null;
   const sources = await withRunwayYield(root, await loadRouteSources(root), now * 1000);
   const request = routeRequestSchema.safeParse(sources.request);
   if (request.success) decision = await decideRoute(request.data, sources, { backends: [], nowMs: now * 1000 });
@@ -122,8 +133,8 @@ export async function explainRoutes(root = defaultRunsDir(), now = Date.now() / 
       return { job, pool: receipt.pool, decidedAt: receipt.decided_at, wasteReason: typeof receipt.waste_reason === 'string' ? receipt.waste_reason : null,
         'route-moves-per-hour': receipt.moves.filter(t => t > now - 3600 && t <= now).length };
     });
-    return { available: true, 'route-moves-per-hour': lines.reduce((sum, line) => sum + line['route-moves-per-hour'], 0), lines, laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison };
+    return { available: true, 'route-moves-per-hour': lines.reduce((sum, line) => sum + line['route-moves-per-hour'], 0), lines, laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison, shadow_policies };
   } catch {
-    return { available: false, 'route-moves-per-hour': null, lines: [], laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison };
+    return { available: false, 'route-moves-per-hour': null, lines: [], laneQuality, pairing, decision, posture, typed_decisions, lane_auto, fallback_chain, fallback_used, shadow_comparison, shadow_policies };
   }
 }

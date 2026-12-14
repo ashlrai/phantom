@@ -36,7 +36,7 @@
  * Every filter validates before the follower runs and maps onto the same
  * `BusFollowRequest` fields `phm fleet bus-follow` flags and
  * `phm comms bus watch`/`read` share — `to`, `channel`, `groupTopic`,
- * `job`, `key`, `from`, `excludeFrom`, `with`, `priority`, `thread`, the
+ * `job`, `key`, `repo`, `from`, `excludeFrom`, `with`, `priority`, `thread`, the
  * `[since, before)` receivedAt window, `contains`, `id`, `inReplyTo`,
  * `kind`, `topic`, `bodyKind` and `result` — resolved once through
  * `validBusFollowRequest`, the stream's own grammar gate, so an MCP
@@ -67,13 +67,13 @@ export const AGENT_BUS_STREAM_MAX_RECORDS = 200;
 
 const STREAM_KEYS = new Set([
   'after', 'durationMs', 'intervalMs', 'untilReply',
-  'to', 'channel', 'groupTopic', 'job', 'key', 'from', 'excludeFrom', 'with',
+  'to', 'channel', 'groupTopic', 'job', 'key', 'repo', 'from', 'excludeFrom', 'with',
   'priority', 'thread', 'since', 'before', 'contains', 'id', 'inReplyTo',
   'kind', 'topic', 'bodyKind', 'result',
 ]);
 /** The filter fields that carry a printable string the stream's own validator re-checks. */
 const STRING_FILTER_KEYS = [
-  'to', 'channel', 'groupTopic', 'job', 'key', 'from', 'excludeFrom', 'with',
+  'to', 'channel', 'groupTopic', 'job', 'key', 'repo', 'from', 'excludeFrom', 'with',
   'priority', 'thread', 'id', 'inReplyTo', 'kind', 'topic', 'bodyKind', 'result',
 ] as const;
 

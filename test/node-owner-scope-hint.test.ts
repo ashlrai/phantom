@@ -255,7 +255,34 @@ describe('an --owner the store does not know names the scopes it does', () => {
     expect(multi).toContain('phm node join --owner acme,personal');
   });
 
-  it('the --json view stays the pure scope-filtered projection', async () => {
+  it('a mixed --owner list names each requested scope the store does not know', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    // ops (node-owned) and personal (job-owned) are scopes the store knows;
+    // acme and typo are not — the populated view must name them rather than
+    // let the known members' rows read as the whole answer.
+    const out = await statusText(store, ['--owner', 'ops,personal,acme,typo']);
+    expect(out).toContain('node box');
+    expect(out).toContain("This store does not know requested scopes 'acme', 'typo'");
+    expect(out).toContain('it knows: ops, personal');
+    // A request naming only real scopes — node-owned and job-owned alike —
+    // prints no such note.
+    const clean = await statusText(store, ['--owner', 'ops,personal']);
+    expect(clean).toContain('job j1');
+    expect(clean).not.toContain('does not know requested scope');
+    // list annotates identically.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('list', ['--owner', 'ops,acme'], { store })).toBe(0);
+      expect(lines.at(-1)).toContain("This store does not know requested scope 'acme'");
+      expect(lines.at(-1)).toContain('it knows: ops, personal');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('the --json view stays the scope-filtered projection plus the scope correction', async () => {
     const store = new MemoryStore();
     const nodes = new DriveNodes(store);
     executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
@@ -263,11 +290,73 @@ describe('an --owner the store does not know names the scopes it does', () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {
+      // An --owner the store does not know empties the view; --json carries
+      // the same "this store knows" correction text prints, under the
+      // knownScopes field join/result/withdraw already use — an agent
+      // consumer reads it structured instead of parsing the scope line.
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store })).toBe(0);
       const parsed = JSON.parse(lines.at(-1)!);
-      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'hostLatency', 'jobs', 'nodes', 'owners', 'readOnly', 'routes', 'schemaVersion']);
+      expect(Object.keys(parsed).sort()).toEqual(['asOf', 'command', 'hostLatency', 'jobs', 'knownScopes', 'nodes', 'owners', 'readOnly', 'routes', 'schemaVersion']);
       expect(parsed.nodes).toEqual([]);
       expect(parsed.jobs).toEqual([]);
+      expect(parsed.knownScopes).toEqual(['ops', 'personal']);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('--json names the requested scopes a populated view could not serve', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // ops and personal are known; acme and typo are not — the populated
+      // view's rows would otherwise absorb the miss silently. unknownScopes
+      // carries the same {missing, known} verdict the text note prints.
+      expect(await cmdNodeFleet('status', ['--owner', 'ops,personal,acme,typo', '--json'], { store })).toBe(0);
+      const parsed = JSON.parse(lines.at(-1)!);
+      expect(parsed.nodes.map((n: { nodeId: string }) => n.nodeId)).toEqual(['box']);
+      expect(parsed.unknownScopes).toEqual({ missing: ['acme', 'typo'], known: ['ops', 'personal'] });
+      expect(parsed).not.toHaveProperty('knownScopes');
+      lines.length = 0;
+      // A request naming only real scopes — node-owned and job-owned alike —
+      // attaches neither correction field.
+      expect(await cmdNodeFleet('status', ['--owner', 'ops,personal', '--json'], { store })).toBe(0);
+      const clean = JSON.parse(lines.at(-1)!);
+      expect(clean).not.toHaveProperty('knownScopes');
+      expect(clean).not.toHaveProperty('unknownScopes');
+      lines.length = 0;
+      // list annotates identically.
+      expect(await cmdNodeFleet('list', ['--owner', 'ops,acme', '--json'], { store })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).unknownScopes).toEqual({ missing: ['acme'], known: ['ops', 'personal'] });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('--json scope corrections stay absent where none can exist', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      // A bare status resolves the store's one scope itself — never a
+      // mistyped --owner — so the default read attaches no correction.
+      const store = new MemoryStore();
+      const nodes = new DriveNodes(store);
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+      expect(await cmdNodeFleet('status', ['--json'], { store })).toBe(0);
+      const bare = JSON.parse(lines.at(-1)!);
+      expect(bare.owners).toEqual(['acme']);
+      expect(bare).not.toHaveProperty('knownScopes');
+      expect(bare).not.toHaveProperty('unknownScopes');
+      lines.length = 0;
+      // An empty store has no scopes to name — the correction stays absent
+      // rather than printing an empty list, the same rule join follows.
+      const empty = new MemoryStore();
+      expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], { store: empty })).toBe(0);
+      const fresh = JSON.parse(lines.at(-1)!);
+      expect(fresh.nodes).toEqual([]);
+      expect(fresh).not.toHaveProperty('knownScopes');
+      expect(fresh).not.toHaveProperty('unknownScopes');
     } finally { vi.restoreAllMocks(); }
   });
 });
@@ -314,7 +403,7 @@ describe('plan on an empty queue names the scopes the store knows', () => {
     expect(out).toBe('No jobs queued in any owner scope. This store knows: ops. Enqueue one: phm node enqueue --job <id> --owner ops');
   });
 
-  it('an empty store leads with the join a node-less scope needs; --json stays the bare routes array', async () => {
+  it('an empty store leads with the join a node-less scope needs; --json names the scopes the store knows', async () => {
     const store = new MemoryStore();
     // No node belongs to 'acme' yet, so enqueued work would have nothing to
     // route to: the note names the join first, then keeps the enqueue line
@@ -328,7 +417,17 @@ describe('plan on an empty queue names the scopes the store knows', () => {
       const nodes = new DriveNodes(populated);
       executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
       expect(await cmdNodeFleet('plan', ['--owner', 'typo', '--json'], { store: populated })).toBe(0);
-      expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', readOnly: true, routes: [] });
+      // Every requested scope is absent, so --json names the scopes the
+      // store does know under knownScopes — the same field join, result,
+      // withdraw and status/list attach — instead of leaving {routes:[]}
+      // to read as an empty queue. `empty` carries the same queue reading
+      // the text note prints: no jobs under 'typo', no node serves it, so
+      // the join leads and the enqueue keeps the mistyped scope's own name
+      // (knownScopes above is the correction).
+      expect(JSON.parse(lines.at(-1)!)).toEqual({ schemaVersion: 1, command: 'plan', readOnly: true, routes: [],
+        knownScopes: ['ops'],
+        empty: { jobs: 0, join: 'phm node join --owner typo --watch',
+          enqueue: 'phm node enqueue --job <id> --owner typo' } });
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -345,6 +444,201 @@ describe('plan on an empty queue names the scopes the store knows', () => {
     expect(out).toContain("No node belongs to owner 'acme' yet");
     expect(out).toContain('phm node join --owner acme --watch');
     expect(out).toContain('phm node enqueue --job <id> --owner acme');
+  });
+});
+
+describe('plan carries the scope correction status/list carry', () => {
+  async function planJson(store: MemoryStore, args: string[]): Promise<Record<string, unknown>> {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('plan', args, { store })).toBe(0);
+      return JSON.parse(lines.at(-1)!);
+    } finally { vi.restoreAllMocks(); }
+  }
+  async function planText(store: MemoryStore, args: string[]): Promise<string> {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('plan', args, { store })).toBe(0);
+      return lines.at(-1)!;
+    } finally { vi.restoreAllMocks(); }
+  }
+
+  it('--json names the requested scopes a partial --owner could not serve', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'personal'], nodes);
+    // ops and personal are known scopes; acme and typo are not. The routes
+    // array alone cannot tell the miss — j1's unrouted route reads the same
+    // whether 'acme,typo' were served or absent — so unknownScopes carries
+    // the same {missing, known} verdict status/list attach to a populated
+    // view, and knownScopes stays absent because the request was not all-miss.
+    const out = await planJson(store, ['--owner', 'ops,personal,acme,typo', '--json']);
+    expect(out.unknownScopes).toEqual({ missing: ['acme', 'typo'], known: ['ops', 'personal'] });
+    expect(out).not.toHaveProperty('knownScopes');
+    // A request naming only real scopes — node-owned and job-owned alike —
+    // attaches neither correction field.
+    const clean = await planJson(store, ['--owner', 'ops,personal', '--json']);
+    expect(clean).not.toHaveProperty('knownScopes');
+    expect(clean).not.toHaveProperty('unknownScopes');
+  });
+
+  it('--json keeps the correction beside populated routes', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'ops'], nodes);
+    // j1 routes to box under 'ops'; 'typo' contributes nothing, but the
+    // envelope still names it — scope membership decides the verdict, never
+    // the route count.
+    const out = await planJson(store, ['--owner', 'ops,typo', '--json']);
+    expect(out.routes).toEqual([expect.objectContaining({ jobId: 'j1', nodeId: 'box' })]);
+    expect(out.unknownScopes).toEqual({ missing: ['typo'], known: ['ops'] });
+  });
+
+  it('--json scope corrections stay absent where none can exist', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    // A bare plan scopes every owner itself — never a mistyped --owner — so
+    // the default read attaches no correction.
+    const bare = await planJson(store, ['--json']);
+    expect(bare).not.toHaveProperty('knownScopes');
+    expect(bare).not.toHaveProperty('unknownScopes');
+    // An empty store has no scopes to name — the correction stays absent
+    // rather than printing an empty list, the same rule status/list follow.
+    const fresh = await planJson(new MemoryStore(), ['--owner', 'acme', '--json']);
+    expect(fresh.routes).toEqual([]);
+    expect(fresh).not.toHaveProperty('knownScopes');
+    expect(fresh).not.toHaveProperty('unknownScopes');
+  });
+
+  it('text appends the does-not-know line after a populated plan', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'ops'], nodes);
+    const out = await planText(store, ['--owner', 'ops,typo']);
+    expect(out).toContain('j1 -> box');
+    expect(out).toContain("This store does not know requested scope 'typo' — it knows: ops.");
+  });
+
+  it('text appends the line after a counted-jobs empty plan planEmpty cannot name', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    // j1 is producer-withdrawn under 'ops': the requested set still holds a
+    // job, so planEmpty counts it (as withdrawn) instead of naming the
+    // store's scopes — the missing-scope line still owes the 'typo'
+    // correction the populated case prints.
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'ops'], nodes);
+    executeNodeFleet('withdraw', ['--job', 'j1', '--owner', 'ops'], nodes);
+    const out = await planText(store, ['--owner', 'ops,typo']);
+    expect(out).toContain('No routable jobs.');
+    expect(out).toContain('1 withdrawn');
+    expect(out).toContain("This store does not know requested scope 'typo' — it knows: ops.");
+  });
+});
+
+describe('plan --json empty carries the queue reading text prints', () => {
+  async function planJson(store: NodesStore, args: string[]): Promise<Record<string, unknown>> {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeFleet('plan', args, { store })).toBe(0);
+      return JSON.parse(lines.at(-1)!);
+    } finally { vi.restoreAllMocks(); }
+  }
+
+  it('a node-less scope leads with join and keeps the enqueue command', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    // 'acme' has no node: the join leads exactly as the text note prints it,
+    // and knownScopes beside it corrects a mistyped scope without parsing
+    // either command.
+    const out = await planJson(store, ['--owner', 'acme', '--json']);
+    expect(out.routes).toEqual([]);
+    expect(out.knownScopes).toEqual(['ops']);
+    expect(out.empty).toEqual({ jobs: 0,
+      join: 'phm node join --owner acme --watch',
+      enqueue: 'phm node enqueue --job <id> --owner acme' });
+  });
+
+  it('a served scope with no jobs carries only the enqueue command', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'ops'], nodes);
+    // 'ops' owns a node, so nothing leads with a join — the empty queue takes
+    // the plain enqueue line, and no scope correction attaches.
+    const out = await planJson(store, ['--owner', 'ops', '--json']);
+    expect(out.routes).toEqual([]);
+    expect(out).not.toHaveProperty('knownScopes');
+    expect(out).not.toHaveProperty('unknownScopes');
+    expect(out.empty).toEqual({ jobs: 0, enqueue: 'phm node enqueue --job <id> --owner ops' });
+  });
+
+  it('a bare plan on an empty store targets <scope> in both commands', async () => {
+    const out = await planJson(new MemoryStore(), ['--json']);
+    expect(out.routes).toEqual([]);
+    expect(out.empty).toEqual({ jobs: 0,
+      join: 'phm node join --owner <scope> --watch',
+      enqueue: 'phm node enqueue --job <id> --owner <scope>' });
+  });
+
+  it('a populated route set carries no empty field', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    executeNodeFleet('join', ['--node', 'box', '--owner', 'acme'], nodes);
+    executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes);
+    const out = await planJson(store, ['--owner', 'acme', '--json']);
+    expect((out.routes as unknown[]).length).toBeGreaterThan(0);
+    expect(out).not.toHaveProperty('empty');
+  });
+
+  it('jobs that are all claimed or finished report the state tally, not an empty queue', async () => {
+    const store = new MemoryStore();
+    const nodes = new DriveNodes(store);
+    const joined = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--slots', '4'], nodes) as { session: number };
+    for (const jobId of ['j1', 'j2', 'j3']) executeNodeFleet('enqueue', ['--job', jobId, '--owner', 'acme'], nodes);
+    // j3 is withdrawn by its producer up front; the other two are pulled —
+    // one stays claimed-running, the other completes. None is routable, so
+    // routes reads empty while the scope still holds three jobs — the tally
+    // says which states they sit in, whichever pull order served them.
+    executeNodeFleet('withdraw', ['--job', 'j3', '--owner', 'acme'], nodes);
+    const claims: { jobId: string; token: number; leaderToken: number }[] = [];
+    for (let i = 0; i < 2; i++) {
+      const pulled = executeNodeFleet('pull', ['--node', 'box', '--session', String(joined.session)], nodes) as
+        { pulled: boolean; claim: { jobId: string; token: number; leaderToken: number } };
+      expect(pulled.pulled).toBe(true);
+      claims.push(pulled.claim);
+    }
+    const done = claims[1]!;
+    executeNodeFleet('complete', ['--job', done.jobId, '--node', 'box', '--session', String(joined.session),
+      '--token', String(done.token), '--leader-token', String(done.leaderToken)], nodes);
+    const out = await planJson(store, ['--owner', 'acme', '--json']);
+    expect(out.routes).toEqual([]);
+    expect(out.empty).toEqual({ jobs: 3, states: { pending: 0, running: 1, completed: 1, withdrawn: 1 } });
+  });
+
+  it('a snapshot that cannot be read reports unreadable, never a guessed empty queue', async () => {
+    // plan's own read succeeds; the diagnostic snapshot after it fails. The
+    // envelope must say the queue state is unknown rather than invent an
+    // empty queue with commands to run.
+    const inner = new MemoryStore();
+    let calls = 0;
+    const store: NodesStore = {
+      transaction<T>(fn: (state: NodesState) => T): T {
+        calls += 1;
+        if (calls === 2) throw new Error('snapshot unavailable');
+        return inner.transaction(fn);
+      },
+    };
+    const out = await planJson(store, ['--json']);
+    expect(out.routes).toEqual([]);
+    expect(out.empty).toEqual({ unreadable: true });
   });
 });
 
@@ -449,8 +743,8 @@ describe('unrouted-job join fixes carry --watch on the standalone path', () => {
       lines.length = 0;
       // seed()'s j2/j3 sit under 'ops' and each carry a different fix (caps,
       // capacity), so each keeps its own line — grouping never merges
-      // distinct reasons. (plan --owner is a single scope; j1's 'acme' owner
-      // fix is covered by the shared-fix case above.)
+      // distinct reasons. (j1's 'acme' owner fix is covered by the
+      // shared-fix case above.)
       const { store } = seed();
       expect(await cmdNodeFleet('plan', ['--owner', 'ops'], { store })).toBe(0);
       const out = lines.at(-1)!;

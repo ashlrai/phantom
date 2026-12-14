@@ -15,6 +15,8 @@ import {
   commitAutonomousVendorState,
   autonomousVendorIdentityCurrent,
   captureAutonomousVendorIdentityCheck,
+  type AutonomousEnvInput,
+  type AutonomousEnvOverlay,
 } from '../src/core/sandbox/autonomous-env.js';
 import { CUSTODY_HELPER_PATH, custodyDataDir } from '../src/core/authority/custody-client.js';
 
@@ -25,6 +27,26 @@ function scratch(): { home: string; run: string } {
   mkdirSync(home, { recursive: true });
   mkdirSync(run, { mode: 0o700 });
   return { home, run };
+}
+
+const WINDOWS = process.platform === 'win32';
+/** Windows refuses the run dir before any later check, so that refusal is the one a rejected input meets there. */
+const refusal = (posix: RegExp): RegExp => (WINDOWS ? /must be mode 0700/ : posix);
+
+/**
+ * The overlay for an input the contract accepts. Native Windows cannot express
+ * mode 0700 (mkdir and chmod ignore it), so no run dir is private there and
+ * buildSandboxLauncher refuses autonomous confinement as well. On Windows this
+ * asserts that real refusal, and that nothing was generated, and returns null.
+ */
+function build(input: AutonomousEnvInput): AutonomousEnvOverlay | null {
+  if (!WINDOWS) return buildAutonomousEnvOverlay(input);
+  expect(statSync(input.runTmpDir).mode & 0o077).not.toBe(0);
+  expect(() => buildAutonomousEnvOverlay(input)).toThrow(`autonomous env: runTmpDir ${input.runTmpDir} must be mode 0700`);
+  for (const dir of ['home', 'tmp', 'xdg', 'cache', 'claude', 'vendor-home']) {
+    expect(existsSync(join(input.runTmpDir, dir)), dir).toBe(false);
+  }
+  return null;
 }
 
 const jwt = (claims: Record<string, string>): string =>
@@ -66,18 +88,8 @@ describe('engine classes fail closed', () => {
 describe('buildAutonomousEnvOverlay', () => {
   it('creates private ephemeral homes or fails closed when Windows cannot enforce mode 0700', () => {
     const { home, run } = scratch();
-    const build = () => buildAutonomousEnvOverlay({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
-    if (process.platform === 'win32') {
-      // mkdir's mode is unsupported on Windows; autonomous confinement also
-      // refuses it in buildSandboxLauncher. Keep the private-directory gate.
-      expect(statSync(run).mode & 0o077).not.toBe(0);
-      expect(build).toThrow(`autonomous env: runTmpDir ${run} must be mode 0700`);
-      for (const dir of ['home', 'tmp', 'xdg', 'cache']) {
-        expect(existsSync(join(run, dir)), dir).toBe(false);
-      }
-      return;
-    }
-    const o = build();
+    const o = build({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin:/bin' });
+    if (!o) return;
     for (const key of ['HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME',
       'npm_config_cache', 'YARN_CACHE_FOLDER', 'BUN_INSTALL_CACHE_DIR', 'PIP_CACHE_DIR', 'GOCACHE', 'GOMODCACHE', 'CARGO_HOME']) {
       const value = o.set[key]!;
@@ -94,7 +106,8 @@ describe('buildAutonomousEnvOverlay', () => {
 
   it('never puts a secret in `set` and removes known credential variables', () => {
     const { home, run } = scratch();
-    const o = buildAutonomousEnvOverlay({ engine: 'claude-cli', runTmpDir: run, home, seatId: 'claude-a', path: '/usr/bin' });
+    const o = build({ engine: 'claude-cli', runTmpDir: run, home, seatId: 'claude-a', path: '/usr/bin' });
+    if (!o) return;
     expect(Object.keys(o.set).some((k) => /TOKEN|SECRET|API_KEY/.test(k) && k !== 'CLAUDE_CODE_OAUTH_TOKEN')).toBe(false);
     expect(o.set['CLAUDE_CODE_OAUTH_TOKEN']).toBeUndefined();
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_API_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'SSH_AUTH_SOCK', 'NODE_OPTIONS', 'GIT_DIR', 'GROK_HOME']) {
@@ -110,7 +123,8 @@ describe('buildAutonomousEnvOverlay', () => {
 
   it('denies the custody dir, authority state, native profiles and the helper', () => {
     const { home, run } = scratch();
-    const o = buildAutonomousEnvOverlay({ engine: 'local-coder', runTmpDir: run, home, seatId: null });
+    const o = build({ engine: 'local-coder', runTmpDir: run, home, seatId: null });
+    if (!o) return;
     expect(o.deniedReadPaths).toContain(custodyDataDir(home));
     for (const rel of ['.ashlr/authority', '.ashlr/activation', '.ashlr/foundry', '.ashlr/native-profiles', 'Library/Keychains', '.ssh']) {
       expect(o.deniedReadPaths).toContain(join(home, rel));
@@ -125,10 +139,11 @@ describe('buildAutonomousEnvOverlay', () => {
     const { home, run } = scratch();
     mkdirSync(join(home, '.cargo', 'bin'), { recursive: true });
     mkdirSync(join(home, '.local', 'bin'), { recursive: true });
-    const o = buildAutonomousEnvOverlay({
+    const o = build({
       engine: 'local-coder', runTmpDir: run, home, seatId: null,
       path: `${home}/.local/bin:${home}/.cargo/bin:/opt/homebrew/bin:/usr/bin:relative/bin`,
     });
+    if (!o) return;
     const parts = o.set['PATH']!.split(':');
     expect(parts).toContain(join(home, '.cargo', 'bin'));
     expect(parts).not.toContain(join(home, '.local', 'bin'));
@@ -152,17 +167,17 @@ describe('buildAutonomousEnvOverlay', () => {
     const inside = join(home, '.ashlr', 'authority', 'run');
     mkdirSync(inside, { recursive: true, mode: 0o700 });
     chmodSync(inside, 0o700);
-    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: inside, home, seatId: null })).toThrow(/protected/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: inside, home, seatId: null })).toThrow(refusal(/protected/));
     const wraps = realpathSync(mkdtempSync(join(tmpdir(), 'autonomous-wrap-')));
     chmodSync(wraps, 0o700);
     mkdirSync(join(wraps, 'home'));
-    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: wraps, home: join(wraps, 'home'), seatId: null })).toThrow(/contain the home/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: wraps, home: join(wraps, 'home'), seatId: null })).toThrow(refusal(/contain the home/));
   });
 
   it('refuses a symlink planted where an ephemeral home goes', () => {
     const { home, run } = scratch();
     symlinkSync(home, join(run, 'home'));
-    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: run, home, seatId: null })).toThrow(/plain directory/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: run, home, seatId: null })).toThrow(refusal(/plain directory/));
   });
 
   it('makes named executables readable, never protected ones', () => {
@@ -170,13 +185,13 @@ describe('buildAutonomousEnvOverlay', () => {
     const bin = join(home, '.grok', 'downloads', 'grok-1');
     mkdirSync(join(home, '.grok', 'downloads'), { recursive: true });
     writeFileSync(bin, '#!/bin/sh\n', { mode: 0o755 });
-    const o = buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: run, home, seatId: null, executables: [bin] });
-    expect(o.readOnlyPaths).toContain(bin);
+    const o = build({ engine: 'local', runTmpDir: run, home, seatId: null, executables: [bin] });
+    if (o) expect(o.readOnlyPaths).toContain(bin);
     const hidden = join(home, '.ashlr', 'authority', 'tool');
     mkdirSync(join(home, '.ashlr', 'authority'), { recursive: true });
     writeFileSync(hidden, 'x', { mode: 0o755 });
     const run2 = scratch();
-    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: run2.run, home, seatId: null, executables: [hidden] })).toThrow(/protected/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'local', runTmpDir: run2.run, home, seatId: null, executables: [hidden] })).toThrow(refusal(/protected/));
   });
 });
 
@@ -184,7 +199,8 @@ describe('grok / codex state is a per-run snapshot', () => {
   it('copies only the files the CLI needs (0600) and denies the real home', () => {
     const { home, run } = scratch();
     const state = grokSeat(home);
-    const o = buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    const o = build({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    if (!o) return;
     const vendor = o.set['GROK_HOME']!;
     expect(vendor).toBe(join(run, 'vendor-home'));
     expect(readFileSync(join(vendor, 'auth.json'), 'utf8')).toBe(grokAuth('user-1', 'refresh-1'));
@@ -199,18 +215,19 @@ describe('grok / codex state is a per-run snapshot', () => {
 
   it('fails closed without a signed-in seat', () => {
     const { home, run } = scratch();
-    expect(() => buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' })).toThrow(/no pinned GROK_HOME/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' })).toThrow(refusal(/no pinned GROK_HOME/));
     const state = join(home, 'state');
     mkdirSync(state, { mode: 0o700 });
     chmodSync(state, 0o700);
     const run2 = scratch().run;
-    expect(() => buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run2, home, seatId: 'grok-a', nativeStatePath: state })).toThrow(/auth\.json/);
+    expect(() => buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run2, home, seatId: 'grok-a', nativeStatePath: state })).toThrow(refusal(/auth\.json/));
   });
 
   it('writes a refreshed token back only for the same account, and only if nothing else changed it', () => {
     const { home, run } = scratch();
     const state = grokSeat(home);
-    const o = buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    const o = build({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    if (!o) return;
     const copy = join(o.set['GROK_HOME']!, 'auth.json');
 
     expect(commitAutonomousVendorState(o).skipped).toEqual([{ file: join(realpathSync(state), 'auth.json'), reason: 'unchanged' }]);
@@ -225,7 +242,8 @@ describe('grok / codex state is a per-run snapshot', () => {
   it('refuses a swapped account, a forged identity, a concurrent refresh and garbage', () => {
     const { home, run } = scratch();
     const state = grokSeat(home);
-    const o = buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    const o = build({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    if (!o) return;
     const copy = join(o.set['GROK_HOME']!, 'auth.json');
     const real = join(realpathSync(state), 'auth.json');
     const before = readFileSync(real, 'utf8');
@@ -249,7 +267,8 @@ describe('grok / codex state is a per-run snapshot', () => {
 describe('applyAutonomousEnvOverlay', () => {
   it('drops loader injection and credentials, applies the overlay, keeps unrelated config', () => {
     const { home, run } = scratch();
-    const o = buildAutonomousEnvOverlay({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin' });
+    const o = build({ engine: 'local-coder', runTmpDir: run, home, seatId: null, path: '/usr/bin' });
+    if (!o) return;
     const env = applyAutonomousEnvOverlay({
       HOME: '/Users/real', DYLD_INSERT_LIBRARIES: '/x.dylib', LD_PRELOAD: '/y.so', GITHUB_TOKEN: 'ghp_x',
       SSH_AUTH_SOCK: '/tmp/agent', GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: '/blocker',
@@ -267,7 +286,8 @@ describe('applyAutonomousEnvOverlay', () => {
 describe('selected account pre-spawn identity fence', () => {
   it('retains only host-memory same-account admission across cleanup and routine token refresh', () => {
     const {home,run} = scratch();const real = grokSeat(home);
-    const overlay = buildAutonomousEnvOverlay({engine:'grok-cli',runTmpDir:run,home,seatId:'grok-a'});
+    const overlay = build({engine:'grok-cli',runTmpDir:run,home,seatId:'grok-a'});
+    if (!overlay) return;
     const current = captureAutonomousVendorIdentityCheck(overlay);
     expect(current()).toBe(true);
     rmSync(run,{recursive:true,force:true});
@@ -279,7 +299,8 @@ describe('selected account pre-spawn identity fence', () => {
 
   it.each(['real-account-changed', 'copied-account-changed', 'missing-copy'] as const)('refuses %s without writing the real account', (kind) => {
     const { home, run } = scratch();const real = grokSeat(home);
-    const overlay = buildAutonomousEnvOverlay({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    const overlay = build({ engine: 'grok-cli', runTmpDir: run, home, seatId: 'grok-a' });
+    if (!overlay) return;
     expect(autonomousVendorIdentityCurrent(overlay)).toBe(true);
     const copy = join(overlay.set.GROK_HOME!, 'auth.json');
     if (kind === 'real-account-changed') writeFileSync(join(real, 'auth.json'), grokAuth('other-account', 'other-refresh'));

@@ -175,9 +175,6 @@ export interface PublishDripJobFact {
   repo: PublishDripRepo;
 }
 
-/** The marker fold's four verdicts. */
-export type PublishDripVerdict = 'waiting' | 'settled' | 'residue' | 'unresolved';
-
 export interface PublishDripMarkerCells {
   waiting: PublishDripJobFact[];
   settled: PublishDripJobFact[];

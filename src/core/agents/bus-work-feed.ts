@@ -118,7 +118,12 @@ export function projectBusWorkFeed(receipts: readonly unknown[], participants: r
       jobs.set(post.data.jobId, { id: post.data.jobId, owner: from, to, provider,
         repo: post.data.repo, title: post.data.title, priority: checked.value.priority,
         ...(post.data.dispatch === undefined ? {} : { dispatch: post.data.dispatch }),
-        claimKeys: post.data.claimKeys, status: 'queued', updatedAt: row.receivedAt });
+        // A job's claim keys name a scope set: a declaration repeating one
+        // scope would only make the claim-next walk retry an identical
+        // acquire against the attempt budget and repeat the key across the
+        // hold, block and display projections, so the job keeps each
+        // declared scope once, in declaration order.
+        claimKeys: [...new Set(post.data.claimKeys)], status: 'queued', updatedAt: row.receivedAt });
       citations.set(post.data.jobId, { post: checked.value.id, status: null });
     } else if (body.kind === 'work.status') {
       const status = workStatusBodySchema.safeParse(body);

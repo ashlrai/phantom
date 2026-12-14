@@ -1,11 +1,15 @@
 /**
  * RQ-PHX-EMAILDIAGNOSE04SQU1 — the comms diagnose projection behind
- * `phm comms diagnose --json` and the fleet MCP `fleet_comms_diagnose`
- * tool: one read-only rollup answering "is comms healthy" from local
+ * `phm comms diagnose --json`, `ashlr fleet comms-diagnose` and the
+ * fleet MCP `fleet_comms_diagnose`/`ashlr_comms_diagnose` tools: one
+ * read-only rollup answering "is comms healthy" from local
  * evidence alone.
  *
  * The projection joins the same per-leg reads the CLI always ran —
- * transport/credential/poller from the comms config, the request ledger,
+ * transport/credential/poller from the comms config, the iMessage
+ * readiness leg (`buildDoctorReport`, the same read-only report `phm
+ * imessage doctor` serves, gated on a configured iMessage handle), the
+ * request ledger,
  * the local bus inbox, the local receiver inbox, the email-drop leg
  * (`diagnoseEmailDrop`), the owner-thread status, the teammate
  * reply-gap read, the Comms-role status (`commsStatus` — the agent that
@@ -26,7 +30,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { loadConfigReadOnlyStrict } from '../config.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
-import { commsEnabled } from '../integrations/imessage.js';
+import { buildDoctorReport, commsEnabled, type DoctorCheck } from '../integrations/imessage.js';
 import { readCommsRequests } from './requests.js';
 import { inspectBusInbox } from '../fleet/bus-inbox.js';
 import { readInboxEntries } from '../fleet/mason-inbox.js';
@@ -70,6 +74,10 @@ export interface CommsDiagnoseAgentLeg {
   halted: boolean;
 }
 
+/** The `buildDoctorReport` read `phm imessage doctor` serves — the
+ * iMessage readiness leg's evidence source. */
+export type IMessageDoctorRead = Awaited<ReturnType<typeof buildDoctorReport>>;
+
 export interface CommsDiagnoseDeps {
   /** Email-drop runs root; default ~/.ashlr-runs (test seam). Also the
    * owner-thread root when `ownerStatus` is not injected — the thread's
@@ -89,6 +97,11 @@ export interface CommsDiagnoseDeps {
    * `commsRunsRoot(runsDir)` — the same store root `phm comms-agent
    * status` resolves (test seam). */
   commsAgentStatus?: (runsDir: string) => Promise<CommsAgentStatusRead>;
+  /** iMessage readiness reader; default `buildDoctorReport({ cfg })` —
+   * the same read-only report `phm imessage doctor` serves, run only when
+   * the resolved transport is iMessage and a handle is configured (test
+   * seam). */
+  imessageDoctor?: (cfg: AshlrConfig | null) => Promise<IMessageDoctorRead>;
 }
 
 export interface CommsDiagnoseResult {
@@ -101,6 +114,16 @@ export interface CommsDiagnoseResult {
   requests: {
     pending: number | null;
     outstanding: number | null;
+    /** Pending requests whose consecutive send attempts keep failing —
+     * the same `sendFailures` count `phm comms requests` prints per row
+     * and the unified inbox's request items suffix, folded to one
+     * ledger-wide count here. Only a `pending` row carries a live
+     * failure count (`noteSendFailure` touches pending rows alone; an
+     * answered/expired row's count is resolved history and a sent row's
+     * send already landed), so the count reads pending rows only. Null
+     * when the store is unreadable — unknown stays unknown, never a
+     * fabricated zero. */
+    sendFailing: number | null;
     availability: 'not-established';
     /** `windowed` marks a tail-windowed store read and `skipped` counts
      * damaged rows the parse dropped: either way the counts above cover
@@ -191,6 +214,80 @@ function projectCommsAgentLeg(read: unknown): CommsDiagnoseAgentLeg | null {
   };
 }
 
+/** The iMessage readiness leg's one next step — the same read-only
+ * report `phm imessage doctor` prints, where the rollup keeps only the
+ * fixed-code verdict and never the check prose. */
+const IMESSAGE_DOCTOR_NEXT = 'phm imessage doctor --json';
+
+/**
+ * Per-doctor-check projection to the rollup's check ids and fixed-code
+ * reasons. The doctor report's `detail`/`fixHint` prose — app names,
+ * paths, allowlist counts — never crosses this boundary: only each
+ * check's verdict state maps, so the rollup can name WHICH readiness
+ * gate fails without carrying environment descriptions. `null` marks a
+ * doctor check with no readiness verdict to project (`responsible_binary`
+ * is info-only context). A doctor state outside the check's own
+ * vocabulary reports `unavailable` under the check's fallback reason —
+ * unknown stays unknown, never an invented pass or fail.
+ */
+const IMESSAGE_DOCTOR_CHECKS: Record<DoctorCheck['id'], {
+  id: string;
+  verdicts: Record<string, { state: CommsDiagnoseState; reason: string }>;
+  fallback: string;
+} | null> = {
+  config_handle: {
+    id: 'imessage-config',
+    verdicts: {
+      set: { state: 'ok', reason: 'imessage-handle-configured' },
+      not_set: { state: 'blocked', reason: 'imessage-handle-not-set' },
+      unavailable: { state: 'unavailable', reason: 'imessage-config-unreadable' },
+    },
+    fallback: 'imessage-config-unknown',
+  },
+  chat_db_readable: {
+    id: 'imessage-chat-db',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-chat-db-readable' },
+      blocked_full_disk_access: { state: 'blocked', reason: 'imessage-full-disk-access-required' },
+      missing: { state: 'blocked', reason: 'imessage-chat-db-missing' },
+    },
+    fallback: 'imessage-chat-db-unknown',
+  },
+  sqlite3_present: {
+    id: 'imessage-sqlite3',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-sqlite3-present' },
+      missing: { state: 'blocked', reason: 'imessage-sqlite3-missing' },
+    },
+    fallback: 'imessage-sqlite3-unknown',
+  },
+  automation_messages: {
+    id: 'imessage-automation',
+    verdicts: {
+      ok: { state: 'ok', reason: 'imessage-automation-authorized' },
+      blocked: { state: 'blocked', reason: 'imessage-automation-denied' },
+      error: { state: 'blocked', reason: 'imessage-automation-error' },
+      // No send attempted yet: the Automation/Messages permission is
+      // unproven, not failed — unavailable, never an all-clear.
+      unknown: { state: 'unavailable', reason: 'imessage-automation-unproven' },
+    },
+    fallback: 'imessage-automation-unknown',
+  },
+  responsible_binary: null,
+};
+
+/** Project one doctor read's checks to the rollup's fixed-code list. */
+function projectIMessageDoctorChecks(rows: readonly DoctorCheck[]): CommsDiagnoseCheck[] {
+  const out: CommsDiagnoseCheck[] = [];
+  for (const row of rows) {
+    const spec = IMESSAGE_DOCTOR_CHECKS[row.id];
+    if (spec == null) continue;
+    const verdict = spec.verdicts[row.state] ?? { state: 'unavailable' as const, reason: spec.fallback };
+    out.push({ id: spec.id, state: verdict.state, reason: verdict.reason, nextStep: IMESSAGE_DOCTOR_NEXT });
+  }
+  return out;
+}
+
 /**
  * One comms diagnose read — the identical projection `phm comms diagnose
  * --json` prints, so the CLI and `fleet_comms_diagnose` can never diverge.
@@ -204,8 +301,10 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   let transport: 'telegram' | 'imessage' | 'unsupported' = 'unsupported';
   let enabled: boolean | null = null, configured: boolean | null = null;
   let credential: { present: boolean; source: 'config' | 'environment' | 'missing' } | null = null;
+  let loadedCfg: AshlrConfig | null = null;
   try {
     const cfg = (deps.cfg ?? loadConfigReadOnlyStrict)();
+    loadedCfg = cfg;
     transport = cfg.comms?.channel === 'telegram' ? 'telegram'
       : cfg.comms?.channel === undefined || cfg.comms.channel === 'imessage' ? 'imessage' : 'unsupported';
     enabled = cfg.comms?.enabled === true;
@@ -230,6 +329,33 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   } catch {
     add('configuration', 'unavailable', 'configuration-unreadable');
   }
+  // iMessage readiness leg: when the resolved transport is iMessage and a
+  // handle is configured, the rollup joins the same read-only
+  // `buildDoctorReport` `phm imessage doctor` serves — chat.db readability
+  // (Full Disk Access), sqlite3 presence and the Automation/Messages
+  // permission last-send evidence — projected to fixed-code checks, so an
+  // agent asking "is comms healthy" no longer has to know to check a
+  // second surface for the one transport whose credential/poller legs
+  // stay unsupported. The gate is the configured handle, not the channel
+  // default: transport resolves 'imessage' for an absent comms.channel
+  // too, and an unconfigured install already reports transport-incomplete
+  // — spending the doctor read's subprocess probes on it would prove
+  // nothing new. A throwing or malformed read degrades the leg to one
+  // unavailable check; a doctor state outside its own vocabulary reports
+  // unavailable the same way — unknown stays unknown, never an all-clear.
+  if (transport === 'imessage' && configured === true) {
+    let doctorChecks: CommsDiagnoseCheck[] | null = null;
+    try {
+      const report = await (deps.imessageDoctor ?? ((c) => buildDoctorReport({ cfg: c })))(loadedCfg);
+      doctorChecks = report !== null && typeof report === 'object' && Array.isArray(report.checks)
+        ? projectIMessageDoctorChecks(report.checks) : null;
+    } catch { doctorChecks = null; }
+    if (doctorChecks === null) {
+      add('imessage-doctor', 'unavailable', 'imessage-doctor-unreadable', IMESSAGE_DOCTOR_NEXT);
+    } else {
+      for (const check of doctorChecks) checks.push(check);
+    }
+  }
   // The honest request-store read: an unreadable store reports unknown
   // counts — never the fabricated zeros listRequests' silent degrade gives —
   // the same degrade-to-unavailable rule the bus and receiver legs apply.
@@ -238,11 +364,32 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     : requestRead.requests.filter(row => row?.status === 'pending').length;
   const outstanding = requestRead.status === 'unavailable' ? null
     : requestRead.requests.filter(row => row?.status === 'sent' && row?.type !== 'report').length;
+  // A pending row carrying sendFailures is a request whose sends the
+  // transport keeps rejecting — each failure counts toward the
+  // undelivered-expiry budget, so it is different comms debt than a
+  // healthy pending row and the check names it apart. The count is a
+  // safe-integer read of the store's own field: a malformed value is
+  // not a failure count, and an unreadable store reports null.
+  const sendFailing = requestRead.status === 'unavailable' ? null
+    : requestRead.requests.filter(row => row?.status === 'pending' &&
+        typeof row?.sendFailures === 'number' && Number.isSafeInteger(row.sendFailures) && row.sendFailures > 0).length;
+  // A windowed tail read or dropped damaged rows leave every count above a
+  // proven floor, never the whole queue — the same partial-coverage rule
+  // commsRequestsPendingOutbound applies on the channels overview and the
+  // windowed/skipped flags the result already carries. Observed debt still
+  // blocks; only the all-clear degrades, because rows the read could not
+  // see may still hold live pending requests.
+  const requestPartial = requestRead.status === 'available' &&
+    (requestRead.windowed === true || (requestRead.skipped ?? 0) > 0);
   add('requests', requestRead.status === 'unavailable' ? 'unavailable'
-    : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked' : 'ok',
+    : (pending ?? 0) > 0 || (outstanding ?? 0) > 0 ? 'blocked'
+    : requestPartial ? 'unavailable' : 'ok',
     requestRead.status === 'unavailable' ? 'requests-store-unavailable'
-    : (pending ?? 0) > 0 ? 'pending-requests-observed'
-    : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed' : 'no-requests-observed-reader-may-degrade');
+    : (pending ?? 0) > 0 ? ((sendFailing ?? 0) > 0 ? 'pending-requests-send-failing' : 'pending-requests-observed')
+    : (outstanding ?? 0) > 0 ? 'awaiting-reply-observed'
+    : requestPartial ? 'requests-store-partial-coverage' : 'no-requests-observed-reader-may-degrade',
+    requestPartial && (pending ?? 0) === 0 && (outstanding ?? 0) === 0
+      ? 'phm comms requests --json' : undefined);
   const bus = inspectBusInbox();
   add('local-bus', bus.source === 'available' ? 'ok' : 'unavailable', `bus-source-${bus.source}`, 'phm comms bus status');
   const inbox = await readInboxEntries();
@@ -365,7 +512,7 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
   return {
     schemaVersion: 1, readOnly: true, transport, enabled, configured, credential,
     requests: {
-      pending, outstanding, availability: 'not-established',
+      pending, outstanding, sendFailing, availability: 'not-established',
       ...(requestRead.windowed === true ? { windowed: true as const } : {}),
       ...(requestRead.skipped !== undefined ? { skipped: requestRead.skipped } : {}),
     },
@@ -383,4 +530,24 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     },
     email, commsAgent, checks,
   };
+}
+
+/**
+ * The human-readable lines `phm comms diagnose` and `ashlr fleet
+ * comms-diagnose` both print — one renderer in core so the two spellings
+ * can never disagree on a check's verdict, count or coverage note. Every
+ * line is fixed-code evidence: check ids, states, reasons and next steps
+ * plus the request-store and email-outbox counts the result already
+ * carries — never paths, handles, addresses, subjects, bodies, tokens or
+ * exception text.
+ */
+export function commsDiagnoseLines(result: CommsDiagnoseResult): string[] {
+  const lines = ['Channel diagnostics (local evidence only; delivery unverified)'];
+  for (const check of result.checks) lines.push(`${check.id}: ${check.state} (${check.reason}); next: ${check.nextStep}`);
+  if (result.requests.windowed === true) lines.push('requests-store: read covered the newest tail only — older records unobserved');
+  if (result.requests.skipped !== undefined && result.requests.skipped > 0) lines.push(`requests-store: ${result.requests.skipped} damaged request record${result.requests.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  if (result.requests.sendFailing !== null && result.requests.sendFailing > 0) lines.push(`requests-store: ${result.requests.sendFailing} pending request${result.requests.sendFailing === 1 ? '' : 's'} recording failed sends — each rejection counts toward the undelivered-expiry budget`);
+  if (result.email.counts) lines.push(`email-outbox-counts: queued=${result.email.counts.queued} drafted=${result.email.counts.drafted} sent=${result.email.counts.sent} stuck=${result.email.counts.stuck} (local evidence only)`);
+  lines.push('email: config and counts are local evidence only; not Gmail triage coverage or proof of delivery');
+  return lines;
 }

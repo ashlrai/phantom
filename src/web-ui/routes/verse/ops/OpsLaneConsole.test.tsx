@@ -23,7 +23,7 @@ const UNKNOWN_LANE: FleetLaneView = {
 };
 
 const snapshot = (over: Partial<FleetLaneSnapshot> = {}): FleetLaneSnapshot => ({
-  holdSource: 'healthy', notes: [], schema: 'fleet.lanes.v1', generatedAt: new Date(Date.now() - 12_000).toISOString(), mergeWindowMinutes: 60,
+  holdSource: 'healthy', notes: [], schema: 'fleet.lanes.v1', readOnly: true, generatedAt: new Date(Date.now() - 12_000).toISOString(), mergeWindowMinutes: 60,
   mergesInWindow: null,
   sources: {
     queue: { state: 'healthy', file: 'ready.tsv', rows: 4, dropped: 0, invalid: 0, unhinted: 0, truncated: false }, queueState: { state: 'healthy', file: 'queue.v1.json', jobs: 3 },

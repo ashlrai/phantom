@@ -110,10 +110,15 @@ async function readLedgerTail(file: string, maxBytes: number): Promise<{ text: s
   try {
     handle = await open(file, 'r');
     const { size } = await handle.stat();
-    const length = Math.min(size, maxBytes), buffer = Buffer.alloc(length);
-    if (length > 0) await handle.read(buffer, 0, length, size - length);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, size - maxBytes - 1);
+    const buffer = Buffer.alloc(size - start);
+    if (buffer.length > 0) await handle.read(buffer, 0, buffer.length, start);
     const text = buffer.toString('utf8');
-    return size > length ? { text: text.slice(text.indexOf('\n') + 1), truncated: true } : { text, truncated: false };
+    return start > 0
+      ? { text: text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1), truncated: true }
+      : { text, truncated: false };
   } catch { return null; } finally { await handle?.close().catch(() => undefined); }
 }
 

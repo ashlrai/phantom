@@ -8,6 +8,11 @@ export async function cmdFleetHostload(args: string[], ps?: () => Promise<string
     console.log(`${USAGE}\nTop process families by CPU; children count with their parent. Read-only.`); return 0;
   }
   if (args.length > 1 || args.some(a => a !== '--json')) {
+    // --json still answers with the standard command envelope — read off raw
+    // argv since the failing token can precede the --json flag — so a --json
+    // consumer never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'hostload', readOnly: true,
+      error: { code: 'usage', message: USAGE, fix: 'Run: phm fleet hostload --help' } }));
     console.error(USAGE); return 2;
   }
   const report = await readHostFamilies(ps);

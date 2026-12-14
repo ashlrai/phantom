@@ -174,7 +174,7 @@ describe('readUnifiedBusStatusWithChannelHealth agentSessions section', () => {
 
 function commsRead(over: Partial<UnifiedBusCommsAgentRead> = {}): UnifiedBusCommsAgentRead {
   return {
-    inbox: 2, drafts: 1, sendsLogged: 14, ownerNotices: 3,
+    inbox: 2, drafts: 1, sendsLogged: 14, ownerNotices: 3, archived: 9,
     standingApprovals: { accepted: true, reason: 'ok', approvalCount: 2, ownerCount: 1 },
     lastRun: { source: 'available', run: {
       at: '2026-01-01T00:00:00.000Z', lane: 'comms', laneReason: 'router chose comms',
@@ -182,7 +182,7 @@ function commsRead(over: Partial<UnifiedBusCommsAgentRead> = {}): UnifiedBusComm
       sendOutcomes: { sent: 1, drafted: 2, refused: 0 },
       summaries: [{ id: 'm_1', class: 'person', summary: 'mail-derived text' }],
     } },
-    skipped: { drafts: 0, sendLog: 1, runJournal: 0, ownerNotices: 2 },
+    skipped: { drafts: 0, sendLog: 1, runJournal: 0, ownerNotices: 2, archive: 1 },
     ...over,
   };
 }
@@ -198,13 +198,13 @@ describe('readUnifiedBusStatusWithChannelHealth commsAgent section', () => {
     const status = await readUnifiedBusStatusWithChannelHealth(setup(),
       { commsAgent: async () => commsRead() });
     expect(status.commsAgent).toEqual({
-      source: 'available', inbox: 2, drafts: 1, sendsLogged: 14, ownerNotices: 3,
+      source: 'available', inbox: 2, drafts: 1, sendsLogged: 14, ownerNotices: 3, archived: 9,
       standingApprovals: { accepted: true, reason: 'ok', approvalCount: 2, ownerCount: 1 },
       lastRun: { source: 'available', run: {
         at: '2026-01-01T00:00:00.000Z', lane: 'comms', laneReason: 'router chose comms',
         kept: 5, archived: 3, drafted: 2,
         sendOutcomes: { sent: 1, drafted: 2, refused: 0 } } },
-      skipped: { drafts: 0, sendLog: 1, runJournal: 0, ownerNotices: 2 },
+      skipped: { drafts: 0, sendLog: 1, runJournal: 0, ownerNotices: 2, archive: 1 },
     });
     // The pass's per-message triage summaries are mail-derived text —
     // they stay with `phm comms-agent runs`, never the health probe.
@@ -225,9 +225,9 @@ describe('readUnifiedBusStatusWithChannelHealth commsAgent section', () => {
       { commsAgent: async () => { throw new Error('status-read-failed'); } });
     expect(status.commsAgent).toEqual({
       source: 'unavailable', inbox: null, drafts: null, sendsLogged: null,
-      ownerNotices: null, standingApprovals: null,
+      ownerNotices: null, archived: null, standingApprovals: null,
       lastRun: { source: 'unavailable', run: null },
-      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null },
+      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null, archive: null },
     });
     // One section's failure cannot hide the other sections' verdicts.
     expect(status.store.source).toBe('missing');
@@ -252,9 +252,9 @@ describe('readUnifiedBusStatusWithChannelHealth commsAgent section', () => {
       { commsAgent: async () => malformed });
     expect(status.commsAgent).toEqual({
       source: 'available', inbox: null, drafts: null, sendsLogged: null,
-      ownerNotices: null, standingApprovals: null,
+      ownerNotices: null, archived: null, standingApprovals: null,
       lastRun: { source: 'unavailable', run: null },
-      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null },
+      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null, archive: null },
     });
   });
 
@@ -275,9 +275,9 @@ describe('readUnifiedBusStatusWithChannelHealth commsAgent section', () => {
   it('keeps a missing run journal honest — missing stays missing, never a fabricated pass', async () => {
     const status = await readUnifiedBusStatusWithChannelHealth(setup(), {
       commsAgent: async () => commsRead({
-        inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0,
+        inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0, archived: 0,
         lastRun: { source: 'missing', run: null },
-        skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0 },
+        skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0, archive: 0 },
       }),
     });
     expect(status.commsAgent?.lastRun).toEqual({ source: 'missing', run: null });
@@ -320,10 +320,10 @@ describe('bus status surfaces', () => {
     // stores: real zeros, a missing run journal and the absent
     // standing-approvals file's accepted 'missing' verdict.
     expect(probe.commsAgent).toEqual({
-      source: 'available', inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0,
+      source: 'available', inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0, archived: 0,
       standingApprovals: { accepted: true, reason: 'missing', approvalCount: 0, ownerCount: 0 },
       lastRun: { source: 'missing', run: null },
-      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0 },
+      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0, archive: 0 },
     });
   });
 
@@ -351,8 +351,8 @@ describe('bus status surfaces', () => {
     const sessionsLine = text.join('\n').split('\n').find(l => l.startsWith('agentSessions '));
     expect(sessionsLine).toBe('agentSessions missing sessions=0 rescheduling=0 degraded=0');
     const commsLine = text.join('\n').split('\n').find(l => l.startsWith('commsAgent '));
-    expect(commsLine).toBe('commsAgent available inbox=0 drafts=0 sends=0 notices=0 ' +
+    expect(commsLine).toBe('commsAgent available inbox=0 drafts=0 sends=0 notices=0 archived=0 ' +
       'lastRun=missing approvals=accepted:missing ' +
-      'skippedDrafts=0 skippedSends=0 skippedRuns=0 skippedNotices=0');
+      'skippedDrafts=0 skippedSends=0 skippedRuns=0 skippedNotices=0 skippedArchive=0');
   });
 });

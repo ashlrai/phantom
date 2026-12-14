@@ -1,5 +1,6 @@
 import { scrubSecrets } from '../../util/scrub.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
+import { capSpellSuggestions } from './cap-suggest.js';
 import { isVersionCap } from './phm-version.js';
 import { isNodeCapacity, NODE_HEARTBEAT_MS, type NodeAuth, type NodeRecord, type NodesState } from './state.js';
 import type { QueueJobV1 } from './queue-v1.js';
@@ -112,7 +113,15 @@ export function openJobsForNode(state: NodesState, node: NodeRecord, owners?: Re
  * in each kind), and `capsNeeded` is the sorted union of required caps a
  * `--caps` rejoin could advertise — join-managed caps excluded: version-report
  * caps and the local-model lane caps the join's lane plan owns, the same rule
- * pull applies. `declined` is session-scoped: it names jobs this
+ * pull applies. `capsLanePlan` names that excluded local-model half: the
+ * sorted union of required local-model caps the lane plan owns, so a fenced
+ * count whose `capsNeeded` is empty still says which caps a `phm node lanes`
+ * re-derivation — not a `--caps` paste — would serve. `capsVersion` names the
+ * other excluded half: the sorted union of required `phm-<version>` build
+ * caps the node does not advertise, so a fenced count still says which build
+ * the node must run (`phm node self-update`) — no `--caps` paste can serve
+ * them either. `declined` is
+ * session-scoped: it names jobs this
  * node's CURRENT session declined, so an expired record's stale session
  * still answers for the record it carries. Present only where the registry
  * is standalone — the same rule `openJobs` follows. */
@@ -120,10 +129,12 @@ export function fencedJobsForNode(
   state: NodesState,
   node: NodeRecord,
   owners?: ReadonlySet<string>,
-): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } {
+): { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] } {
   const now = state.observedAt;
   const fencedBy = { caps: 0, auth: 0, declined: 0 };
   const capsNeeded = new Set<string>();
+  const capsLanePlan = new Set<string>();
+  const capsVersion = new Set<string>();
   let jobs = 0;
   for (const job of state.jobs) {
     if (job.owner === undefined || node.owners?.includes(job.owner) !== true) continue;
@@ -137,14 +148,20 @@ export function fencedJobsForNode(
       if (kind === 'caps') {
         fencedBy.caps++;
         if (b.startsWith('caps:')) {
-          for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
+          for (const cap of b.slice(5).split(',')) {
+            if (isLocalModelCap(cap)) capsLanePlan.add(cap);
+            else if (isVersionCap(cap)) capsVersion.add(cap);
+            else capsNeeded.add(cap);
+          }
         }
       } else if (kind === 'auth') fencedBy.auth++;
       else if (kind === 'declined') fencedBy.declined++;
     }
   }
   return { jobs, caps: fencedBy.caps, auth: fencedBy.auth, declined: fencedBy.declined,
-    capsNeeded: [...capsNeeded].sort() };
+    capsNeeded: [...capsNeeded].sort(),
+    ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}),
+    ...(capsVersion.size ? { capsVersion: [...capsVersion].sort() } : {}) };
 }
 
 /** The parenthetical plan/status note for a job still awaiting a taker that
@@ -206,6 +223,24 @@ function ghAuthNote(requires: string[], pooled: boolean): string {
   return pooled
     ? ' gh jobs also need a working gh login on that machine — run \'gh auth login\' there; the worker\'s own beats report the login.'
     : ' gh jobs also need a working gh login on that machine — run \'gh auth login\' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok.';
+}
+
+/** Advisory clause for required caps that near-miss a known lane spelling —
+ * the same advice-only check the join reply's and the enqueue's
+ * capSuggestions run, applied to the requires a join fix is about to bake
+ * into --caps. The enqueue's note is one-shot: plan, status, result and a
+ * later pull print this fix long after it, and without the clause the
+ * suggested --caps teaches the operator to advertise the misspelling — the
+ * job then "routes" to a lane nobody meant. Capability names are open, so
+ * the fix still serves the job as typed; the clause only says the spelling
+ * may not be what was meant, and names the remedy a stored job needs —
+ * withdraw and a new id, since requires cannot change and job ids are
+ * single-use. Empty when no require near-misses. */
+function requiresCapNote(job: QueueJobV1, requires: readonly string[]): string {
+  const pairs = Object.entries(capSpellSuggestions(requires))
+    .map(([typed, fix]) => `'${typed}' looks like '${fix}'`);
+  if (pairs.length === 0) return '';
+  return ` Required caps that look like misspellings of known lanes: ${pairs.join(', ')} — jobs route on exact cap names; if the corrected name was meant, withdraw this job (phm node withdraw --job ${job.id} --owner ${job.owner}) and enqueue a new id with --requires naming it (job ids are single-use, capability names are open — the job stands as typed).`;
 }
 
 /** The caps fix names one concrete rejoin instead of "a node": the in-scope
@@ -277,7 +312,7 @@ function capsRejoinFix(job: QueueJobV1, candidates: NodeRecord[], pooled: boolea
   // does not already advertise: one it does carry comes back through the
   // lane plan's re-derivation, so no caveat is owed for it.
   const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
-  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
+  return `No node owned by '${job.owner}' advertises every required cap (${requires.join(',')}).${requiresCapNote(job, requires)}${versionCapNote(versioned)}${pooled ? '' : localModelCapNote(localMissing)}${ghAuthNote(requires, pooled)} On ${best.nodeId}, ${recovery}`;
 }
 
 /** The owner scopes the store knows beyond `owner` — node profiles and job
@@ -320,7 +355,7 @@ function firstJoinFix(job: QueueJobV1, requires: string[], pooled: boolean, othe
   const caps = requires.filter(c => !isVersionCap(c) && (pooled || !isLocalModelCap(c)));
   const capsArg = caps.length ? ` --caps ${caps.join(',')}` : '';
   const known = otherScopes.length ? ` This store knows: ${otherScopes.join(', ')}.` : '';
-  return `No live node belongs to owner '${job.owner}'.${known}${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
+  return `No live node belongs to owner '${job.owner}'.${known}${requiresCapNote(job, requires)}${versionCapNote(requires.filter(isVersionCap))}${pooled ? '' : localModelCapNote(requires.filter(isLocalModelCap))}${ghAuthNote(requires, pooled)} Run: phm node join --owner ${job.owner}${capsArg}`;
 }
 
 /** The fix when no routing-live node belongs to the job's owner scope but a
@@ -391,7 +426,7 @@ function expiredRejoinFix(job: QueueJobV1, state: NodesState, now: number): stri
   const slots = best.slotsBound === undefined ? '' : ` --slots ${best.slotsBound}`;
   const owners = best.owners?.join(',') ?? job.owner!;
   const localMissing = requires.filter(c => isLocalModelCap(c) && !(best.caps ?? []).includes(c));
-  return `No live node belongs to owner '${job.owner}'.${versionCapNote(requires.filter(isVersionCap))}${localModelCapNote(localMissing)}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
+  return `No live node belongs to owner '${job.owner}'.${requiresCapNote(job, requires)}${versionCapNote(requires.filter(isVersionCap))}${localModelCapNote(localMissing)}${ghAuthNote(requires, false)} On ${best.nodeId}, rejoin with: phm node join --node ${best.nodeId} --owner ${owners}${capsArg}${slots}`;
 }
 
 /** An observation timestamp is evidence only inside two heartbeat intervals:
@@ -522,11 +557,13 @@ function authFix(job: QueueJobV1, nodes: NodeRecord[], state: NodesState, authSt
  * retain their load policy.
  * Pure: the same state and clock always produce the same plan. Jobs without an
  * owner scope are never routed, so a legacy job cannot leak across scopes.
- * An owner filter limits the returned assignments after every owner has
+ * An owner filter — one scope or the comma-separated scope list join/status/
+ * list accept — limits the returned assignments after every owner has
  * competed for shared slots and host capacity in queue order, matching pull.
  * A standalone queue tallies claims without building the pool host view.
  */
-export function planRoutes(state: NodesState, now: number, owner?: string): RouteAssignment[] {
+export function planRoutes(state: NodesState, now: number, owner?: string | readonly string[]): RouteAssignment[] {
+  const scope = owner === undefined ? undefined : new Set(typeof owner === 'string' ? [owner] : owner);
   const capacity = state.pool ? nodeCapacityView(state, now) : [];
   const hosts = new Map(capacity.flatMap(h => h.nodeIds.map(id => [id, h] as const)));
   // Ranking snapshot taken before any assignment. A measured median of zero is
@@ -668,12 +705,12 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
       if (host) reserved.set(host.hostId, (reserved.get(host.hostId) ?? 0) + 1);
       load.set(best.nodeId, load.get(best.nodeId)! + CLAIM_LOAD);
       claims.set(best.nodeId, claims.get(best.nodeId)! + 1);
-      if (owner === undefined || job.owner === owner) {
+      if (scope === undefined || scope.has(job.owner)) {
         plan.push({ jobId: job.id, owner: job.owner, nodeId: best.nodeId });
       }
       continue;
     }
-    if (owner !== undefined && job.owner !== owner) continue;
+    if (scope !== undefined && !scope.has(job.owner)) continue;
     const requires = job.requires ?? [];
     const inScope = nodes.filter(n => n.owners?.includes(job.owner!));
     // The "no node advertises" claim needs the literal check: a node blocked on
@@ -701,5 +738,5 @@ export function planRoutes(state: NodesState, now: number, owner?: string): Rout
     plan.push({ jobId: job.id, owner: job.owner, nodeId: null, fix });
   }
   // Scope the preview after every owner's jobs have reserved shared slots, matching pull and status.
-  return owner === undefined ? plan : plan.filter(assignment => assignment.owner === owner);
+  return scope === undefined ? plan : plan.filter(assignment => scope.has(assignment.owner));
 }

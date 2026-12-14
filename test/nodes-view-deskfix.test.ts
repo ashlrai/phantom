@@ -48,6 +48,7 @@ describe('buildNodesSnapshot (phantom.nodes.v1)', () => {
   it('reports a missing inventory without throwing', () => {
     const snap = buildNodesSnapshot({ dir, nowMs: NOW });
     expect(snap.schema).toBe('phantom.nodes.v1');
+    expect(snap.readOnly).toBe(true);
     expect(snap.nodes).toEqual([]);
     expect(snap.leaderId).toBeNull();
     expect(snap.error).toBe('inventory missing');

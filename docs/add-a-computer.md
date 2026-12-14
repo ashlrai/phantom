@@ -39,7 +39,9 @@ the repo-relative path alone cannot resolve).
 To join and stay live in one step, add `--watch` to the join itself:
 `phm node join --owner acme --caps build,gh --watch` prints the join answer —
 its keep-alive line notes the watch is already beating at the `--every`
-interval — then holds the new session with the same beat watch described
+interval, and the `--json` reply names that running watch under `watch`
+(`everySeconds`), so a scripted join does not read `next` as a step still
+owed — then holds the new session with the same beat watch described
 below (`--every <seconds>` works too). It is refused on a pool-configured Mac —
 there `phm node worker` holds the live sessions instead.
 
@@ -57,11 +59,21 @@ then advertises those lanes plus any local-model caps. The join reply names
 the detected set under `autoCaps` in `--json` and in a plain-words line in
 text mode; a probe that finds no sign-ins reports `autoCaps: []` and says so,
 since the node then advertises no sign-in lanes. A provider CLI that is
-installed but not signed in never reaches `autoCaps`, so the reply names it
-under `providerSignIn` in `--json` (`signed-out` when the CLI's own status
-check refuses, `unknown` when the check could not complete) and in a
-plain-words line with the lane's login command — the most common
-first-run gap is a CLI installed but never logged in. `gh` is not a
+installed but not signed in — or not installed at all — never reaches
+`autoCaps`, so the reply names it under `providerSignIn` in `--json`
+(`signed-out` when the CLI's own status check refuses, `unknown` when the
+check could not complete, `absent` when no allowlisted binary exists — the
+install gap, whose fix names the provider's login command for after the
+install) and in a plain-words line with the lane's login command — the most
+common first-run gap is a CLI installed but never logged in. The `--json`
+reply also carries `providerLogin` beside the verdicts — the same per-provider
+login command `phm node contributor status --json` reports, keyed only for
+the verdicts a login answers (`signed-out` and `unknown`; `absent` needs the
+install first and `ok` needs none), so a scripted join fixes the sign-in
+without re-deriving the command or making a second status read. One
+exception keeps the reply to one fact per line: an absent provider the
+advertised caps already claim (a `claude` or `pack:claude-file` cap) stays
+with `unverifiedCaps`, which names that missing binary. `gh` is not a
 provider lane, so it never appears under `providerSignIn`: its skipped
 verdict is named separately under `ghSignIn` below. Sign in to a provider CLI
 or `gh` and join again, or pass `--caps` to choose the advertisement
@@ -71,9 +83,11 @@ capability is refused: omit the flag to auto-detect or name at least one.
 One check still runs on an explicit list: when it names a provider lane —
 `codex`, `claude` or a provider pack cap such as `pack:codex-file`, which
 executes that provider's CLI — the join pays the same per-provider sign-in
-probe once and reports a failed or unverifiable check under `providerSignIn`
-exactly as a bare join does, since the cap would otherwise advertise a lane
-whose CLI cannot serve. A `--caps` naming no provider lane pays nothing.
+probe once and reports a failed, unverifiable or unclaimed-absent check
+under `providerSignIn` exactly as a bare join does, since the cap would
+otherwise advertise a lane whose CLI cannot serve; an absent provider the
+list itself claims stays with `unverifiedCaps` instead. A `--caps` naming
+no provider lane pays nothing.
 The bare join also reports `installedClis` in `--json` (and names them in
 text mode): the community agent CLIs whose binaries are installed on this
 computer — `aider`, `gemini`, `copilot`, `goose`, `droid` and the other
@@ -102,12 +116,31 @@ advertises the corrected caps: a job requiring the corrected name will not
 route to a node still advertising the misspelling. Capability names are
 open, so the join stands as typed — the suggestion is advice for a likely
 typo, never a refusal, and exact known spellings, `phm-<version>` stamps,
-short prefixes and custom names never appear. A `phm-<version>` stamp in
+short prefixes and custom names never appear. The same vocabulary check
+re-runs on every standing read so the one-shot warning cannot be the only
+flag: `phm node status` and `phm node list` annotate the node's line
+`cap-suggest=<typed>-><suggested>` for live and expired records alike — an
+expired node's profile-restoring rejoin carries the same caps — `phm nodes`
+tags each affected row `cap suggestions <typed>-><suggested>` including
+peers (the check reads only the advertised names, so it needs no machine
+probe), `phm nodes doctor` adds a non-blocking caveat per affected computer
+(never a gap — `ready` does not wait on a spelling guess), and `phm node
+contributor status` carries the map as `capSuggestions` on each `localNodes`
+row plus a `cap-suggest=` text clause. A `phm-<version>` stamp in
 `--caps` is join-managed — the node always advertises the build it runs — so
 a requested spelling the advertisement does not carry is reported under
 `replacedVersionCaps` in `--json` and named in text, the same adjusted-input
 honesty as the fields above; a stamp matching the running build, or any
-request when the build's version cannot be named, earns no field. `phm node status` and
+request when the build's version cannot be named, earns no field. An
+`omlx-*` cap in `--caps` is lane-plan-managed the same way — the join
+advertises the plan's own local-model set, never a tier the plan did not
+pick — so a requested local cap the plan does not produce is reported under
+`replacedLocalModelCaps` in `--json` and named in text with the `phm node
+lanes` pointer; a requested spelling the plan does produce survives through
+the union, and a plan that cannot run leaves the request untouched. Any
+advertised `pack:*` cap — which claims an automated runner only the pool's
+`phm node worker` has — is reported under `packCaps` in `--json` and named
+in text with its manual-work consequence. `phm node status` and
 `phm node list` re-run the same file-presence check on every read and tag the
 node's line `unverified-caps=<cap>` for any advertised agent CLI still missing
 a binary — a cap installed (or removed) after the join reads correctly, and
@@ -146,6 +179,19 @@ route here`: the stamp is a real requirement a job can name, but it is not a
 lane, so a bare join on a machine with no provider sign-in reads as serving
 nothing until `--caps` or a sign-in advertises one. The `--json` view's
 `lanes` field already reports the advertised caps minus the stamp.
+`phm node status` and `phm node list` also re-run the join's
+installed-agent-CLI probe on every read and tag the node's line
+`installed-clis=<cap>` for any community CLI this machine has installed
+that the node's advertised caps do not cover — the inverse of
+`unverified-caps=`: caps are frozen at join in both directions, so a CLI
+installed after the join leaves capacity unadvertised while `phm nodes
+doctor` and `phm node contributor status` already name it. The clause
+carries the fix the same way its siblings do — the leave+rejoin a live
+node takes, or the `join --watch` an expired node's hint prints, with the
+missing names folded into `--caps` beside the whole advertised profile —
+and the `--json` view stays the plain caps list. A pool witness's member
+nodes are skipped: their caps are set by their own machines, so this
+machine's installed CLIs say nothing about them.
 Capability names are open, not a fixed list: a job's `--requires` is matched
 against the caps a node advertises, so name the agent CLIs this computer can
 run — `codex`, `claude`, `aider`, `gemini`, `copilot`, `goose`, `droid` and the
@@ -172,7 +218,14 @@ is simply not advertised — the reply names that skipped verdict under
 `ghSignIn` (`missing`, `absent` or `unknown` — `absent` means no gh binary
 resolved, so the fix names installing gh first) with the same
 `gh auth login` + rejoin fix, so an installed-but-logged-out or missing gh
-never reads as "no sign-in detected".
+never reads as "no sign-in detected". The `--json` reply also carries
+`ghLogin` — `gh auth login` itself — beside `ghAuth` or `ghSignIn` when
+the join's gh check read `missing` or `unknown`: the same action-half
+field `providerLogin` gives provider lanes, emitted only for the verdicts
+a login answers (`absent` folds to `ghAuth` `unknown` but still withholds
+the command since the install comes first, `ok` needs none, and a check
+that never ran claims none), so a scripted join fixes the auth lane
+without re-deriving the command or a second status read.
 An explicit `--caps` join runs no sign-in probe, so `ghSignIn` never appears
 there — `ghAuth` still reports when the advertised caps include `gh`.
 The reply also reports `lanes` in `--json` — the advertised caps minus the
@@ -222,7 +275,10 @@ installed and `omlx serve` runs when the same read's `cli` verdict proves
 the binary absent (`--json` carries `cli` beside `endpoint` only on `down`,
 the one verdict whose fix it refines). `phm node
 join` advertises the resulting `omlx` caps automatically — the same merge a
-pool join or worker performs. Before the file exists, a bare join names the
+pool join or worker performs, and the plan's set outright: an `omlx-*`
+spelling in `--caps` cannot pin a tier the plan did not pick — the join
+replaces it with the plan's caps and reports the dropped names under
+`replacedLocalModelCaps` (above). Before the file exists, a bare join names the
 enable command itself — `localLaneInit` under `--json`, a plain-words line in
 text mode — since local-model lanes are the compute path no sign-in probe or
 `--caps` entry can name; the hint appears only when `--init` is the actual
@@ -303,6 +359,11 @@ On this computer the probe also lists any community agent CLI it finds
 installed even when the node never advertised the cap — real capacity a
 re-join naming it in `--caps` could claim; once joined it prints as a
 `caveat:` line, never a gap.
+A store this computer's `phm node` verbs must read — the standalone
+`nodes.json`, a backup's witness store, or an invalid pool config — makes
+them refuse, so the doctor prints the repair as this computer's fix line and
+keeps `ready` false; a pool primary whose display mirror alone is unreadable
+still reaches the witness over SSH and is judged on its lanes as usual.
 A computer that never joined the pool gets the enrollment command as its one
 fix line instead of per-check unknowns. This computer before its first join —
 or after `phm node leave` removed its record — is the same: it has advertised
@@ -344,8 +405,8 @@ left), says so and prints a first `join` instead — unless the id differs from
 a recorded one only by letter case (node ids are case-sensitive; the default
 id, your hostname, is not), in which case the error names that spelling and
 the fix retries under it or rejoins under it when its session is dead
-(`phm nodes` and `phm node status` print the same hint ending in `--watch`, so
-the suggested rejoin also keeps the session live). For `beat` and `pull`, if
+(`phm nodes` and `phm node status` print the same per-node hints ending in `--watch`, so
+the suggested rejoins also keep the sessions live). For `beat` and `pull`, if
 the node already rejoined under a newer session the fix names that session and
 the exact `leave` command instead, so you can resume without hunting for the
 number; a claim verb names the live session for the re-pull instead, since its
@@ -369,11 +430,18 @@ command that takes the next one. Jobs in an owner the node did not join, or
 whose required caps it does not advertise, never count; an empty scope
 leaves the field absent. The complement rides the same reply as `fenced` —
 the scoped jobs this advertisement cannot take, in the `{ jobs, caps, auth,
-declined, capsNeeded }` shape an empty `pull` reports — so a join into a
-scope already holding work the caps do not cover names the fence kinds and
-the caps a `--caps` re-join could advertise, with the leave-then-rejoin
-command that adds them, instead of reading like an empty queue. Run the
-whole loop here — enqueue, plan, pull:
+declined, capsNeeded, capsLanePlan?, capsVersion? }` shape an empty `pull` reports — so a
+join into a scope already holding work the caps do not cover names the fence
+kinds and the caps a `--caps` re-join could advertise, with the leave-then-rejoin
+command that adds them, instead of reading like an empty queue. When nothing
+routes to the new node — an empty scope, or work its caps fence out — the
+reply carries `tryJob` instead: `owner` plus the same enqueue → plan → pull
+loop with this join's scope and session already filled in, so proving the
+node takes work needs no doc fetch. `routedJobs` and `tryJob` never appear
+together — real work already names its pull. The enqueue keeps a `<jobId>`
+placeholder because job ids are single-use and yours to choose; `owner`
+names the first joined scope, and any joined scope works for the bare job.
+Run the whole loop here — enqueue, plan, pull:
 
 ```sh
 phm node enqueue --job hello-1 --owner acme --json
@@ -412,6 +480,26 @@ phm node status --owner acme --json
 Job ids are single-use: a repeat `enqueue` under an existing id changes
 nothing, and its `--json` reply names the stored job's state and which spec
 fields differ — pick a new id for different work.
+
+To retire a job you no longer want — enqueued under the wrong owner, with
+requirements no node you control can meet, or simply abandoned — fence it
+with `withdraw`, which takes the same `--job`/`--owner` pair `enqueue` did:
+
+```sh
+phm node withdraw --job hello-1 --owner acme
+```
+
+A pending job, or one whose claim already lapsed, turns terminal at once and
+can never run. A job a node still holds answers `held` and names the
+claiming node and its lease expiry; run the same command again once the
+claim lapses or the job completes — a completed job then reads back
+`completed`, a lapsed one withdraws. The `held` reply's `next` field prints
+that same retry command so a scripted `--json` producer drives the retry
+off the reply instead of rebuilding it. Withdrawal ends the job like
+completion does — the id stays reserved under the single-use rule, so
+different work still needs a new id — and an unknown id or another owner's
+job answers `absent`, naming the other owner scopes the store knows when it
+knows any (a mistyped `--owner` is the usual cause).
 
 `--requires` narrows which nodes may take the job: a comma-separated list of
 capabilities the claiming node must advertise, so a job that needs `codex`
@@ -467,7 +555,11 @@ node works the printed task itself and answers with `complete --result`, so
 `--requires` names only the lane capabilities the work needs — do not add
 `pack:*` entries: a `pack:<name>` capability advertises an automated runner,
 which only the SSH pool's `phm node worker` has (see
-[NODE-ROUTER.md](NODE-ROUTER.md#capabilities-come-from-a-local-probe)).
+[NODE-ROUTER.md](NODE-ROUTER.md#capabilities-come-from-a-local-probe)). If a
+`--caps` join advertises `pack:*` names anyway, the reply reports them under
+`packCaps` in `--json` and names the consequence in text — the join stands
+(capability names are open), but pack jobs then arrive for a hand-run
+pull/complete rather than an automated runner.
 
 ```sh
 TASK='Summarize README.md in one sentence.'
@@ -482,9 +574,13 @@ phm node pull --node <nodeId> --session 1
 4000 characters and 16 KiB joined — and `--task-sha256` is `sha256:` plus the
 lowercase hex sha256 of the exact joined text; the store refuses a mismatch.
 An embedded task requires `--pack codex-file`, and the two flags together or
-neither. `pull` prints the task text with the lease commands; do the work and
-run the printed `complete` command with your result text before the 30-second
-claim lapses — `phm node renew --watch` keeps a longer job's lease alive.
+neither. When the task text already lives in a file, `--task-file <path>`
+(or `-` to read stdin) is the whole-text spelling of the same pair — enqueue
+computes the digest and part split itself, and it cannot be combined with
+`--task-part`/`--task-sha256`. `pull` prints the task text with the lease
+commands; do the work and run the printed `complete` command with your
+result text before the 30-second claim lapses — `phm node renew --watch`
+keeps a longer job's lease alive.
 
 ## Read the same fleet as the leader
 
@@ -536,8 +632,10 @@ Use the current session number (it changes on rejoin) and the token numbers
 its own, after which the job can be pulled again. `--result` is the text
 `phm node result` reads back. A job's `--requires` caps must be ones the node
 advertised at join — enqueue without it and any live node in the scope can
-take the job. Jobs carry secret names only; each node resolves them from its
-own custody, so no credential ever travels with the work.
+take the job. A job that needs secrets declares their NAMES with
+`--secrets NAME[,NAME]` — SCREAMING_SNAKE_CASE names such as `DEPLOY_KEY`,
+never values; each node resolves them from its own custody, so no credential
+ever travels with the work.
 
 ## The open contributor fleet (planned)
 
@@ -550,8 +648,9 @@ that work today — this document's local node, a fork pull request and the
 team pool by invitation — and `status`/`leave` answer truthfully
 (`enrolled:false`, `left:false`) so scripts never mistake the stub for a
 live enrollment. Both report this machine's local-registry nodes; `leave`'s
-text names them as nodes it does not touch, with the `phm node leave` that
-retires one — the contributor fleet and this local enrollment are separate.
+text names them as nodes it does not touch, with the exact `phm node leave`
+command that retires each — the contributor fleet and this local enrollment
+are separate.
 `status` also reports this machine's readiness for those
 paths: `runtime` (the Node.js verdict — `supported:false` names the stable
 22.15.0+ floor upgrade before `npm ci`, the test suites or `phm node join`
@@ -570,9 +669,10 @@ live or expired, sorted by node id; each carries `nodeId`, `owners`,
 (routable jobs waiting for the node) and `running` (its live claims), and
 — present only when the read has something to say — `fenced` (the fenced
 complement of `openJobs` — the same `{ jobs, caps, auth, declined,
-capsNeeded }` breakdown an empty `pull` reports, present only when at
-least one job waits behind a cap, auth or decline fence, so `openJobs: 0`
-beside it names a fenced queue while `openJobs: 0` without it reads an
+capsNeeded, capsLanePlan?, capsVersion? }` breakdown an empty `pull` reports, present only
+when at least one job waits behind a cap, auth or decline fence, so
+`openJobs: 0` beside it names a fenced queue while `openJobs: 0` without it
+reads an
 empty queue), `usage` (the live
 load the node last self-reported on a heartbeat, in permille 0-1000 — the
 same `usage` `phm node status`/`list` report and the router's placement
@@ -597,8 +697,29 @@ transient hold correctly keeps the caps, so this liveness leg is the one
 `localLaneState` cannot see; `up`, `unknown` and an unprobed read attach
 nothing) and `recovery` (the command that
 restores routing — the profile-restoring rejoin for an expired session,
-`beat --watch` for a stale heartbeat — absent on a routing-live node)),
-`installedClis`, `capsHint` (the `--caps` value that keeps this machine's
+`beat --watch` for a stale heartbeat — absent on a routing-live node) and
+`leave` (the command that retires the record — `phm node leave --node
+<nodeId> --session <session>`, present on every row since every record can
+be left — the retire counterpart to `recovery`'s restore) and `pull` (the
+command that claims the node's next routed job — `phm node pull --node
+<nodeId> --session <session>`, present only on a node the router's plan
+assigns work to on this read, so it names the claim that returns a job
+rather than one that would answer empty — the claim counterpart between
+`recovery`'s restore and `leave`'s retire)),
+`nodePool` (`true` only when this machine is configured into the team
+node pool — the same `node-pool/config.json` check `phm node` delegates
+on — so a `localNodes: null` beside it reads as the known pool state,
+nodes living on the primary's witness, rather than the unreadable-store
+unknown an absent field keeps; absent on every non-pool machine, and text
+mode then names the pool compute path in place of the standalone
+`join --watch` offer that is refused there), `localNodesStore` (the store's
+own failure reason — `corrupt`, `unsafe`, `capacity`, `invalid` or
+`unreadable` — present only when the real registry read threw on a
+non-pool machine, so the one `localNodes: null` that is a broken
+`~/.ashlr/nodes` store every `phm node` verb refuses on is named rather
+than reading as the pool witness's known null or a healthy read; absent on
+a never-joined machine, a pool Mac and a healthy store, and text mode then
+prints the reason and the repair the fleet verbs name), `installedClis`, `capsHint` (the `--caps` value that keeps this machine's
 current advertisement while adding the `installedClis` — the joined
 nodes' advertised lanes minus the plan-owned local-model caps the join
 re-derives, or the lanes a bare join auto-detects when the registry
@@ -693,9 +814,19 @@ unproven), `ghFork` (whether the gh-signed-in account already holds the fork
 `git remote add fork`, `git push fork` and `gh pr create` need —
 `present`, `absent` or `unknown`, reported only when `ghAuth` reads `ok`
 since `gh api` cannot answer under any other gh verdict; `absent` names
-the fork command in text), `providerSignIn`
+the fork command in text), `ghLogin` (the gh sign-in command —
+`gh auth login` — emitted only for the `missing`/`unknown` `ghAuth`
+verdicts a login answers, `absent` waits on the gh install and `ok`
+needs none; the same action field the join reply's `ghLogin` carries,
+the gh counterpart of `providerLogin` for the credential the fork
+pull-request path needs), `providerSignIn`
 (the codex/claude sign-in verdicts a bare `phm node join` advertises lanes
 from — `ok`, `signed-out`, `unknown` or `absent` per provider) and
+`providerLogin` (the same login command keyed per provider, emitted only
+for the `signed-out`/`unknown` verdicts a login answers — `ok` needs none
+and `absent` needs the install first — so a `--json` consumer fixes the
+verdict without re-deriving the command, and absent when no reported
+provider needs one) and
 `checkout` (whether the working directory sits inside a phantom clone,
 plus that checkout's dependency state — and, when the working directory
 sits outside one, `foundElsewhere` names a phantom clone discovered at a
@@ -889,6 +1020,11 @@ repo-relative path and fetchable URL — the same fields the plan and every
 verb answer carry) and in a
 plain-words line naming those commands — the honest answer for a machine that
 wants shared work beyond the SSH pool's computers-you-control scope (see
-[The open contributor fleet](#the-open-contributor-fleet-planned) above).
+[The open contributor fleet](#the-open-contributor-fleet-planned) above). A
+`join --json` refused after its arguments parse — an unsupported
+runtime, a bad `--caps`, an unreadable store — carries the same
+`guide`/`guideUrl`/`contributorFleet` fields on its error envelope, so a
+first-run refusal still names this walkthrough and the works-today paths
+instead of ending at the fix line.
 See the [node router guide](NODE-ROUTER.md) for routing, leases, and this
 limit.

@@ -66,6 +66,18 @@ export function realHome(): string | null {
   }
 }
 
+/** State root home: a relocated absolute `$HOME` wins — tests and containers
+ * rely on it — else the passwd account home. `$HOME` unset, empty or
+ * relative makes `os.homedir()` echo it verbatim, and joining a state
+ * directory onto that would resolve the root against the caller's cwd,
+ * scattering per-directory state. Unlike `realHome()` this always honours a
+ * relocated `$HOME`; it is the resolver for state, never for safety gates.
+ * Null when neither names an absolute directory — callers must refuse
+ * rather than invent a location. */
+export function stateHome(): string | null {
+  return processHome() ?? accountHome();
+}
+
 /** Vitest only. Safety paths follow `os.homedir()` so a relocated HOME stays isolated. */
 export function useProcessHomeForTest(): void {
   assertTestOnly();

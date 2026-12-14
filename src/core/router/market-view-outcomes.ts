@@ -9,8 +9,15 @@
  * instant (contrib/mac/work_market.py): each lane's recorded
  * `empty_rate`/`yield_rate` (the fleet's own recent finish-derived
  * estimates, [0, 1] fractions), `latency_s` (recorded model-latency
- * estimate), `cost_class` and `posture` labels, and the `running`/
- * `target` pair the market's saturation sort reads. The outcome fold
+ * estimate), `cost_class` and `posture` labels, the `running`/
+ * `target` pair the market's saturation sort reads, and the
+ * quota-window state the market's own sort leads with:
+ * `deadline_priority` (the soonest expiring window still projected
+ * to leave capacity unused — the sort's first key), `advisory_target`
+ * (the fleet resource plan's per-lane ceiling behind the
+ * `below_advisory_target` sort input) and `spend_down`'s
+ * `projected_unused_pct` (the projected unspent subscription
+ * allowance). The outcome fold
  * joins each job's newest decision row and attaches the entry for the
  * lane that actually ran the job as `o.market_view`
  * (src/core/router/outcomes.ts) — the market's recorded view of the
@@ -24,10 +31,12 @@
  * items without touching outcomes at all, and the weight fold reads
  * only chosen_lane/override/work_class. The dose-response question
  * went unreported: do jobs whose executor's recorded yield estimate,
- * empty-rate, latency, utilization, cost class or posture read one
+ * empty-rate, latency, utilization, advisory utilization, deadline
+ * lead, spend-down projection, cost class or posture read one
  * way merge, pass CI first time and finish clean and fast at the same
  * rate jobs whose executor read another — and do the market's own
- * recorded lane-quality signals actually predict realized yield?
+ * recorded lane-quality and quota-window signals actually predict
+ * realized yield?
  *
  * foldMarketViewOutcomes is that rollup: one tally per recorded
  * (signal, band) pair over the caller's outcome set — the retained
@@ -37,8 +46,8 @@
  *
  * Honesty rules, same as every other outcome consumer:
  *  - The signal and band are the recorded labels only. An outcome
- *    joins a cell for each of its six view fields that is non-null —
- *    up to six cells per outcome, once per recorded signal — banded
+ *    joins a cell for each of its nine view fields that is non-null —
+ *    up to nine cells per outcome, once per recorded signal — banded
  *    by each signal's fixed ladder for the numeric figures and kept
  *    as the recorded bounded label for cost_class/posture. Outcomes
  *    with `market_view` null — no resolved decision, no standing
@@ -46,7 +55,11 @@
  *    ranking_inputs — and outcomes whose view field stayed null for
  *    a given signal join no cell for that signal: the untallied
  *    remainder per signal is the no-recorded-reading cohort, never
- *    guessed onto a band.
+ *    guessed onto a band. For the quota-window signals that means a
+ *    lane with no recorded deadline, no advisory target or no fresh
+ *    spend-down projection joins no cell — the no-pressure and
+ *    no-projection cohorts stay untallied rather than banded as
+ *    zero.
  *  - The view describes the lane that ran the job at its newest
  *    recorded decision — decision-time market evidence about the
  *    executor, correlation never a causal claim that the reading
@@ -66,26 +79,34 @@
  *    `empty_known` — each null when its denominator is zero.
  *    `figure_known`/`figure_mean` report the exact in-band mean of
  *    the cell's own signal figure — the recorded rate, latency
- *    seconds or utilization ratio — and `figure_known` equals
- *    `jobs` inside a numeric cell by construction. Label cells
- *    (cost_class, posture) carry no numeric figure: `figure_known`
- *    stays 0 and `figure_mean` null there, coverage honestly zero
- *    rather than a guessed mean.
+ *    seconds, utilization or advisory-utilization ratio, deadline
+ *    lead seconds or projected-unused percentage — and
+ *    `figure_known` equals `jobs` inside a numeric cell by
+ *    construction. Label cells (cost_class, posture) carry no
+ *    numeric figure: `figure_known` stays 0 and `figure_mean` null
+ *    there, coverage honestly zero rather than a guessed mean.
  *  - The ladders are the fold's fixed choice, not producer
  *    thresholds: a shared quartile ladder for the two [0, 1]
  *    fractions (`frac_0_025` … `frac_075_1`), the fleet's canonical
  *    seconds ladder for latency (`secs_0_59` … `secs_7200_plus`,
- *    the same edges wall_times bands), and a saturation-aware
- *    ladder for utilization (`util_0_50`, `util_50_90`,
- *    `util_90_100`, `util_100_plus` — the market's own
- *    `running >= target` verdict lands inside the top band).
+ *    the same edges wall_times bands), a saturation-aware
+ *    ladder for utilization and advisory utilization
+ *    (`util_0_50`, `util_50_90`, `util_90_100`, `util_100_plus` —
+ *    the market's own `running >= target` verdict lands inside the
+ *    top band), a deadline ladder on the lead's own edges
+ *    (`dl_0_3599` … `dl_259200_plus` — inside the hour, inside the
+ *    work day, inside the day, inside three days, beyond) and a
+ *    quartile ladder for the spend-down projected-unused
+ *    percentage (`sdu_0_25` … `sdu_75_100`).
  *  - Deterministic order: cells present signal by signal in the
  *    fields' declaration order — `yield_rate`, `empty_rate`,
- *    `latency_s`, `utilization`, `cost_class`, `posture` — numeric
+ *    `latency_s`, `utilization`, `advisory_utilization`,
+ *    `deadline_lead_s`, `spend_down_projected_unused_pct`,
+ *    `cost_class`, `posture` — numeric
  *    ladders running low to steep (the dose-response read the block
  *    exists for), label cells alphabetically. The result is capped
  *    at MARKET_VIEW_OUTCOMES_MAX_CELLS; the numeric vocabulary is
- *    closed at eighteen cells and labels stay inside the
+ *    closed at thirty-one cells and labels stay inside the
  *    producers' bounded words, the cap only bounds a pathological
  *    ledger or future vocabulary growth.
  */
@@ -95,10 +116,10 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * Most market-view cells one fold returns. The numeric vocabulary
- * is closed — four signals on four/six/four-band ladders — and the
- * label signals stay inside the producers' bounded words, so the
- * cap only guards a pathological ledger or future vocabulary
- * growth, never the honest cells.
+ * is closed — seven signals banding to thirty-one cells across the
+ * shared ladders — and the label signals stay inside the producers'
+ * bounded words, so the cap only guards a pathological ledger or
+ * future vocabulary growth, never the honest cells.
  */
 export const MARKET_VIEW_OUTCOMES_MAX_CELLS = 48;
 
@@ -106,14 +127,21 @@ export const MARKET_VIEW_OUTCOMES_MAX_CELLS = 48;
  * The recorded market-view signal a cell belongs to.
  * `yield_rate`/`empty_rate` are the lane's recorded [0, 1] rate
  * estimates; `latency_s` its recorded model-latency seconds;
- * `utilization` the derived running/target saturation ratio;
- * `cost_class`/`posture` the lane's recorded bounded labels.
+ * `utilization`/`advisory_utilization` the derived running/target
+ * and running/advisory-target saturation ratios; `deadline_lead_s`
+ * the derived seconds until the lane's soonest expiring quota
+ * window; `spend_down_projected_unused_pct` the recorded projected
+ * unspent subscription allowance; `cost_class`/`posture` the lane's
+ * recorded bounded labels.
  */
 export type MarketViewSignal =
   | 'yield_rate'
   | 'empty_rate'
   | 'latency_s'
   | 'utilization'
+  | 'advisory_utilization'
+  | 'deadline_lead_s'
+  | 'spend_down_projected_unused_pct'
   | 'cost_class'
   | 'posture';
 
@@ -146,7 +174,7 @@ const secsBandOf = (v: number): MarketViewBand => {
   return 'secs_7200_plus';
 };
 
-/** The saturation-aware utilization ladder — the market's `running >= target` verdict lands in `util_100_plus`. */
+/** The saturation-aware utilization ladder — the market's `running >= target` verdict lands in `util_100_plus`; advisory_utilization bands on the same edges. */
 const utilBandOf = (v: number): MarketViewBand => {
   if (v < 0.5) return 'util_0_50';
   if (v < 0.9) return 'util_50_90';
@@ -154,10 +182,36 @@ const utilBandOf = (v: number): MarketViewBand => {
   return 'util_100_plus';
 };
 
+/**
+ * The deadline-lead ladder — seconds from the decision to the
+ * lane's soonest expiring quota window, urgent lead first: inside
+ * the hour, inside the six-hour work day, inside the day, inside
+ * three days, beyond. The fold's fixed edges, not producer
+ * thresholds; a lead recorded slightly negative (the window's end
+ * preceding the row's timestamp) lands in the tightest band.
+ */
+const dlBandOf = (v: number): MarketViewBand => {
+  if (v < 3600) return 'dl_0_3599';
+  if (v < 21600) return 'dl_3600_21599';
+  if (v < 86400) return 'dl_21600_86399';
+  if (v < 259200) return 'dl_86400_259199';
+  return 'dl_259200_plus';
+};
+
+/** The spend-down projected-unused ladder — quartiles of the recorded [0, 100] percentage. */
+const sduBandOf = (v: number): MarketViewBand => {
+  if (v < 25) return 'sdu_0_25';
+  if (v < 50) return 'sdu_25_50';
+  if (v < 75) return 'sdu_50_75';
+  return 'sdu_75_100';
+};
+
 /** Ladder ranks for the numeric signals, cheap to steep; label signals rank alphabetically at sort time. */
 const FRAC_ORDER: readonly MarketViewBand[] = ['frac_0_025', 'frac_025_05', 'frac_05_075', 'frac_075_1'];
 const SECS_ORDER: readonly MarketViewBand[] = ['secs_0_59', 'secs_60_299', 'secs_300_899', 'secs_900_3599', 'secs_3600_7199', 'secs_7200_plus'];
 const UTIL_ORDER: readonly MarketViewBand[] = ['util_0_50', 'util_50_90', 'util_90_100', 'util_100_plus'];
+const DL_ORDER: readonly MarketViewBand[] = ['dl_0_3599', 'dl_3600_21599', 'dl_21600_86399', 'dl_86400_259199', 'dl_259200_plus'];
+const SDU_ORDER: readonly MarketViewBand[] = ['sdu_0_25', 'sdu_25_50', 'sdu_50_75', 'sdu_75_100'];
 
 const SIGNAL_SPECS: readonly {
   signal: MarketViewSignal;
@@ -171,8 +225,11 @@ const SIGNAL_SPECS: readonly {
   { signal: 'empty_rate', rank: 1, numeric: true, figure: (v) => v.empty_rate, bandOf: (r) => fracBandOf(r as number), order: FRAC_ORDER },
   { signal: 'latency_s', rank: 2, numeric: true, figure: (v) => v.latency_s, bandOf: (r) => secsBandOf(r as number), order: SECS_ORDER },
   { signal: 'utilization', rank: 3, numeric: true, figure: (v) => v.utilization, bandOf: (r) => utilBandOf(r as number), order: UTIL_ORDER },
-  { signal: 'cost_class', rank: 4, numeric: false, figure: (v) => v.cost_class, bandOf: (r) => r as string, order: null },
-  { signal: 'posture', rank: 5, numeric: false, figure: (v) => v.posture, bandOf: (r) => r as string, order: null },
+  { signal: 'advisory_utilization', rank: 4, numeric: true, figure: (v) => v.advisory_utilization, bandOf: (r) => utilBandOf(r as number), order: UTIL_ORDER },
+  { signal: 'deadline_lead_s', rank: 5, numeric: true, figure: (v) => v.deadline_lead_s, bandOf: (r) => dlBandOf(r as number), order: DL_ORDER },
+  { signal: 'spend_down_projected_unused_pct', rank: 6, numeric: true, figure: (v) => v.spend_down_projected_unused_pct, bandOf: (r) => sduBandOf(r as number), order: SDU_ORDER },
+  { signal: 'cost_class', rank: 7, numeric: false, figure: (v) => v.cost_class, bandOf: (r) => r as string, order: null },
+  { signal: 'posture', rank: 8, numeric: false, figure: (v) => v.posture, bandOf: (r) => r as string, order: null },
 ];
 
 export interface MarketViewOutcomeTally {
@@ -183,7 +240,7 @@ export interface MarketViewOutcomeTally {
   /**
    * Outcome-signal memberships in the set whose standing market_view
    * recorded this band for this signal — an outcome joins once per
-   * recorded signal, so the same job can appear in up to six cells.
+   * recorded signal, so the same job can appear in up to nine cells.
    */
   jobs: number;
   /** Of those memberships, outcomes whose standing merge verdict is recorded (`merged` non-null). */
@@ -214,7 +271,7 @@ export interface MarketViewOutcomeTally {
   empty_rate: number | null;
   /** Of those memberships, outcomes with a recorded numeric figure for this signal — equals jobs inside a numeric cell by construction; label signals carry no figure so this stays 0. */
   figure_known: number;
-  /** Mean recorded signal figure over figure_known — the rate fraction, latency seconds or utilization ratio; null when figure_known is 0 (always inside label cells). */
+  /** Mean recorded signal figure over figure_known — the rate fraction, latency seconds, utilization or advisory-utilization ratio, deadline-lead seconds or projected-unused percentage; null when figure_known is 0 (always inside label cells). */
   figure_mean: number | null;
 }
 
@@ -252,7 +309,7 @@ const newCell = (spec: (typeof SIGNAL_SPECS)[number], band: MarketViewBand): Mar
  * Pure: tally the recorded market-view signals across an outcome
  * set. An outcome joins the cell its standing `market_view` field
  * for each signal bands into — once per signal whose field is
- * non-null, so one outcome can feed up to six cells. Cells present
+ * non-null, so one outcome can feed up to nine cells. Cells present
  * signal by signal in declaration order, numeric ladders running
  * low to steep and label cells alphabetically; the result is
  * capped at MARKET_VIEW_OUTCOMES_MAX_CELLS. Every rate and mean

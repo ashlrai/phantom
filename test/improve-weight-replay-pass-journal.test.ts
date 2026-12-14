@@ -100,6 +100,70 @@ describe('appendWeightReplayPass', () => {
     expect(row!['detail']).toContain('journal=missing');
   });
 
+  it('signals present-but-broken side sources in row order and keeps designed absences silent', async () => {
+    appendWeightReplayPass(pass({
+      sources: {
+        // Adverse: present-but-broken reads signal in WEIGHT_REPLAY_SOURCE_NAMES order.
+        authority: { state: 'broken', truncated: false },
+        eval: { state: 'degraded', truncated: false },
+        revert_ledger: { state: 'unreadable', truncated: false },
+        router_weights: { state: 'not-file', truncated: false },
+        // Designed absences and clean reads never signal.
+        spend: { state: 'missing', truncated: false },
+        market: { state: 'read', truncated: true },
+        empty_tags: { state: 'missing', truncated: false },
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual([
+      'src-eval-degraded',
+      'src-revert_ledger-unreadable',
+      'src-authority-broken',
+      'src-router_weights-not-file',
+    ]);
+    // The detail records every reported source state — the +T marker
+    // flags the clipped market tail — plus 'unreported' for the keys
+    // the row never reported.
+    const detail = row!['detail'] as string;
+    expect(detail).toContain('eval:degraded');
+    expect(detail).toContain('authority:broken');
+    expect(detail).toContain('revert_ledger:unreadable');
+    expect(detail).toContain('router_weights:not-file');
+    expect(detail).toContain('spend:missing');
+    expect(detail).toContain('market:read+T');
+    expect(detail).toContain('job_cost:unreported');
+  });
+
+  it('records src=unreported when the pass never built a row', async () => {
+    appendWeightReplayPass(pass(), { journalPath });
+    const [row] = await rows();
+    expect(row!['detail']).toContain('src=unreported');
+  });
+
+  it('suppresses empty-dataset when the market join is present-but-broken', async () => {
+    // Zero dataset jobs over a dark market read may be an artifact —
+    // market_lane is the fallback arm `chosen` needs — so the
+    // src-market-* signal names the real cause and empty-dataset
+    // stays silent.
+    appendWeightReplayPass(pass({
+      datasetJobs: 0,
+      sources: { market: { state: 'unreadable', truncated: false } },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row!['signals']).toEqual(['src-market-unreadable']);
+
+    // A 'missing' market read is a designed absence — the join simply
+    // has nothing to offer — so empty-dataset still signals.
+    await rm(journalPath);
+    appendWeightReplayPass(pass({
+      datasetJobs: 0,
+      sources: { market: { state: 'missing', truncated: false } },
+    }), { journalPath });
+    const [row2] = await rows();
+    expect(row2!['signals']).toEqual(['empty-dataset']);
+  });
+
   it('signals empty-dataset only on a clean read that produced zero dataset jobs', async () => {
     appendWeightReplayPass(pass({ datasetJobs: 0 }), { journalPath });
     let [row] = await rows();

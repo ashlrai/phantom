@@ -23,9 +23,12 @@ export interface NodeWatchFlags {
 /** The dispatcher-level watch switch, bare or with an inline `=value`: both
  * spellings route to the watch parser so `--watch=x` is refused there as a
  * valued switch instead of reaching the verb parser, which would report the
- * documented flag as unknown. */
+ * documented flag as unknown. `--every` routes too: it is a documented watch
+ * flag, so a stray interval (no `--watch`) is refused there as missing its
+ * switch rather than reported unknown by the verb parser. */
 export function hasNodeWatchFlag(args: readonly string[]): boolean {
-  return args.some(a => a === '--watch' || a.startsWith('--watch='));
+  return args.some(a => a === '--watch' || a.startsWith('--watch=') ||
+    a === '--every' || a.startsWith('--every='));
 }
 
 function everySeconds(raw: string): number | null {
@@ -65,6 +68,14 @@ export function parseNodeWatchFlags(args: string[]): NodeWatchFlags | { error: s
       continue;
     }
     base.push(arg);
+  }
+  // --every tunes the repeat interval, so it means nothing without --watch:
+  // hasNodeWatchFlag routed a stray interval here on purpose, and the verb
+  // parser would otherwise misreport the documented flag as unknown. Name
+  // the missing switch instead — the same "name the real defect" rule the
+  // fleet parser applies to a valued --json.
+  if (!watch && every !== undefined) {
+    return { error: '--every only applies together with --watch — add --watch to repeat on the interval, or drop --every for a single pass.' };
   }
   const seconds = every ?? NODE_WATCH_DEFAULT_SECONDS;
   return { base, everyMs: Math.round(seconds * 1000), everySeconds: seconds };

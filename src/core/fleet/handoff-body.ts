@@ -122,6 +122,26 @@ function sentByAddressee(replyFrom: string, addressee: string, scope?: HandoffAn
 }
 
 /**
+ * Whether one envelope's routing labels answer a request's participant pair —
+ * the "routed recipient -> sender" direction every reply path publishes: the
+ * reply's `to` is the request's `from` — the literal label or any label of
+ * its identity — and its `from` is the request's `to` — the literal label,
+ * any label of its identity, or, for a `group:<channel>:<topic>` address, a
+ * member of that channel: the room is the assignee set, the same membership
+ * rule the pending-work matchers apply to channel mail. Without a scope only
+ * literal label equality counts, so an unreadable registry narrows the check
+ * rather than widening it. Routing labels correlate replies; they never
+ * authenticate the responder.
+ */
+export function busReplyAnswersRequest(
+  request: { from: string; to: string },
+  reply: { from: string; to: string },
+  scope?: HandoffAnswerScope,
+): boolean {
+  return routedToAssigner(reply.to, request.from, scope) && sentByAddressee(reply.from, request.to, scope);
+}
+
+/**
  * Whether a live `worker-handoff` envelope has been answered: a live reply
  * routed recipient -> sender — the exact direction the handoff verbs publish —
  * cites the handoff id through `inReplyTo`/`replyTo`. This is the same durable
@@ -141,7 +161,5 @@ export function workerHandoffAnswered(
   cites: readonly BusReplyCitation[],
   scope?: HandoffAnswerScope,
 ): boolean {
-  return cites.some(c => c.citedId === handoff.id &&
-    routedToAssigner(c.to, handoff.from, scope) &&
-    sentByAddressee(c.from, handoff.to, scope));
+  return cites.some(c => c.citedId === handoff.id && busReplyAnswersRequest(handoff, c, scope));
 }

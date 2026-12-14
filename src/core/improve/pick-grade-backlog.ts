@@ -109,11 +109,14 @@ export const PICK_GRADE_MIN_DAYS = 2;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds apply. */
 const PICK_GRADE_FUTURE_SKEW_MS = 300_000;
 /**
- * Bounded tail per journal — the same 16 MiB readLedgerTail bound
- * syncPickGrades applies to the picks and jobs journals, so this fold
- * sees exactly the pick set and coverage horizon the grader does. The
- * grades journal is append-only and small; the same bound keeps its
- * read honest via the coverage-start rule rather than unbounded.
+ * Bounded tail per journal — the shared 16 MiB readLedgerTail bound
+ * (ROUTER_OUTCOME_LEDGER_LIMIT). syncPickGrades escalates past it through
+ * PICK_GRADE_TAIL_STEPS while a still-ungraded pick is coverage-blocked,
+ * so this fold's jobs horizon is the shared floor, not the widest coverage
+ * the grader can reach: a pick stranded here may still grade on the next
+ * select pass, and drops out of both cells once its grade row lands. The
+ * grades journal is append-only and small; the same bound keeps its read
+ * honest via the coverage-start rule rather than unbounded.
  */
 const PICK_GRADE_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
 /** Pick ids quoted inside one prompt before the remainder is summarized. */

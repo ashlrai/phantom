@@ -67,10 +67,12 @@ accepts the optional filters `--from`, `--exclude-from`, `--to`, `--with`,
 `--before`, `--contains`, `--id`, `--kind`, `--body-kind`, `--priority`,
 `--peer-kind`, `--thread` (the
 same flag `send` uses to stamp a thread), `--reply-to` (the same flag `send`
-uses to stamp the parent citation), `--job`, `--result` and `--key`; they parse
+uses to stamp the parent citation), `--job`, `--result`, `--repo` and `--key`;
+they parse
 through `parsePeerInboxFilters` — the same printable-label bound, `parseSince`
 time grammar, `busReadContains` needle, `BUS_PRIORITIES` band,
-`WORK_RESULT_OUTCOMES` enum and `parseClaimKey` claim-key grammar every
+`WORK_RESULT_OUTCOMES` enum, `busWorkFeedRepoKey` repo-slug normalization and
+`parseClaimKey` claim-key grammar every
 other bus read applies — and narrow only the admitted page
 `peerInboxMessageMatches` returns. `from`/`excludeFrom`/`to`/`with` compare the
 envelope's own callsign/topic labels verbatim and never resolve through the
@@ -87,7 +89,11 @@ the inner kind of a `peer.message` body only, `thread` the `peer.message`
 payload's `threadId` or a note/context body's `thread`, `replyTo` the
 `peer.message` payload's own `replyTo` parent citation — the exact
 own-field match that answers "who replied to envelope X" — `job` the shared
-`busBodyJobMatch` citation, `result` the `work.result` outcome and `key` the
+`busBodyJobMatch` citation, `result` the `work.result` outcome, `repo` the
+shared `busBodyRepoMatch` verdict — a `work.post` body's own `repo` slug
+equal case-insensitively, or any claim key the body declares repo-scoped to
+it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and never
+matches), a body naming no repo never matching — and `key` the
 shared `busBodyClaimKeyMatch`/`claimKeysOverlap` overlap: a `work.post` body's
 `claimKeys` entry or a `work.result`/`work.claim`/`work.release` body's own
 `claimKey`, where a `repo:` query also matches declared `path:` keys in that
@@ -130,13 +136,15 @@ labels, a non-ok page carries no frame, and `--frame` outside the bus CLI
 vocabulary is a usage error. `peers dispatch` accepts the subset of those
 read-only flags that can match a `work.post` proposal — `--from`,
 `--exclude-from`, `--to`, `--since`, `--before`, `--contains`, `--id`,
-`--priority`, `--job` and `--key` (a `work.post` body declares `claimKeys`,
-so the claim-key overlap can match it) — and applies them through the same
+`--priority`, `--job`, `--repo` and `--key` (a `work.post` body declares
+`claimKeys` and a `repo` slug, so the claim-key overlap and repo scope can
+match it) — and applies them through the same
 `parsePeerInboxFilters`/`peerInboxMessageMatches` pair to narrow which admitted
 proposals `consumePeerWork` consumes; the kind/peer-kind/thread/reply-to/result
 dimensions a `work.post` never carries and `--frame`
 stay refused there. Every other `agentnet` verb refuses the
-read-only flags and `--frame`.
+read-only flags; `--frame` is accepted only by `peers read`,
+`peers work-feed` and `peers mesh`.
 
 `agentnet/mesh-read.ts` owns `PeerWorkFeedQuery` and
 `readPeerFleet(view: 'mesh' | 'work-feed', session: PeerSession, options?: PeerBusOptions, feed?: PeerWorkFeedQuery)`.
@@ -163,8 +171,14 @@ other verb refuse the feed-only flags, and the read-only peer-inbox filters
 `work-feed`: the feed query has no sender, kind or thread dimension.
 `peers work-feed --frame <cli>` attaches the same `formatBusWorkFeed` block
 `phm fleet work-feed` frames under the shared WORK FEED markers as `framed`
-on the JSON page — a refused or unreadable feed frames its own state line —
-while `peers mesh` takes no frame.
+on the JSON page — a refused or unreadable feed frames its own state line.
+`peers mesh --frame <cli>` attaches the same `formatAgentMeshLines` block
+`ashlr agents mesh status --frame` frames under the shared AGENT BUS MESH
+markers — the identical `agent-mesh.v1` rows, whose `currentTask` is
+published observation text a peer's next turn must read as marked-untrusted
+data exactly like the local read's — while a mesh read that cannot complete
+(`unavailable`) holds no observation fields and frames nothing; `peers mesh`
+still takes no filters and every other verb refuses `--frame`.
 
 Host-owned `~/.ashlr/agentnet/bindings.json` is a private 0600 strict JSON object
 `{version:1, peers:[]}` (max 128). Each binding has `callsign`, `lane`, `sessionId`,

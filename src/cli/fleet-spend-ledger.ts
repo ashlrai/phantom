@@ -57,14 +57,22 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(USAGE); return 0; }
   let file: string | undefined;
   let json = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_SPEND_LEDGER_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--json') json = true;
     else if (a === '--file' && file === undefined && args[i + 1] !== undefined) file = args[++i];
     else if (a.startsWith('--file=') && file === undefined) file = a.slice('--file='.length);
-    else { console.error(USAGE); return 2; }
+    else return usageFail();
   }
-  if (!file || !isAbsolute(file)) { console.error(USAGE); return 2; }
+  if (!file || !isAbsolute(file)) return usageFail();
   let read: SpendLedgerRead;
   try {
     read = readSpendLedger(file);

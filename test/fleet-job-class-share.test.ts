@@ -41,14 +41,24 @@ describe('classifyJobShare', () => {
       'RQ-PS99A101231Q8', 'RQ-DRAIN-CTX', 'RQ-LAND-9', 'RQ-LAND', 'RQ-PHX-JOBCLASSSHARE01', 'manual',
       'RQ-STACK12A20261031Q8', 'RQ-PS1A251031Q8-retry'];
     expect(ids.map(classifyJobShare)).toEqual(['author', 'author', 'author', 'author', 'author', 'author',
-      'drain', 'drain', 'drain', 'real', 'real', 'real', 'real']);
+      'drain', 'drain', 'drain', 'real', 'real', 'author', 'real']);
+  });
+
+  it('classifies author ids whose A<digits>Q8 stamp is not six digits', () => {
+    // The stamp is any digit run — A11180 (five), A2 (one), A20261031 (eight)
+    // are the same auto-authored filler the canonical FILLER_ID and
+    // `phm fleet filler` count; a fixed-width stamp read them as 'real' and
+    // inflated the real-work share the report exists to measure.
+    const ids = ['RQ-MD0A11180Q8', 'RQ-MD1A2Q8', 'RQ-STACK12A20261031Q8', 'RQ-LOCUS1A111623Q8',
+      'RQ-MDXA2Q8', 'RQ-NEEDSYOUN19NQ8', 'RQ-PS1A251031Q8-retry'];
+    expect(ids.map(classifyJobShare)).toEqual(['author', 'author', 'author', 'author', 'real', 'real', 'real']);
   });
 });
 
 describe('jobClassShare', () => {
   it('reports per-lane jobs, tokens and class token shares plus a total row', () => {
     const report = jobClassShare(fixture, 6, now);
-    expect(report).toMatchObject({ schema: 'fleet.job-class-share.v1', hours: 6, malformed: 2 });
+    expect(report).toMatchObject({ schema: 'fleet.job-class-share.v1', readOnly: true, hours: 6, malformed: 2 });
     expect(report.rows).toEqual([
       { lane: 'claude', jobs: 2, tokens: 1000, author_pct: 0, drain_pct: 50, real_pct: 50 },
       { lane: 'codex-personal', jobs: 2, tokens: 10000, author_pct: 86, drain_pct: 0, real_pct: 14 },
@@ -180,7 +190,7 @@ describe('cmdFleetJobClassShare', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetJobClassShare(['--json'], async () => { throw new Error('private path'); }, now)).toBe(1);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.job-class-share.v1', error: 'metrics unavailable' });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.job-class-share.v1', readOnly: true, error: 'metrics unavailable' });
     expect(error).not.toHaveBeenCalled();
   });
 });

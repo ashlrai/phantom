@@ -21,13 +21,14 @@
  */
 
 import { cmdCommsOwner, cmdCommsOwnerStatus } from './comms-owner-thread.js';
+import { commsHealthLines } from '../core/comms/health-mcp.js';
 import { cmdCommsDiagnose } from './comms-diagnose.js';
 import { cmdCommsBus } from './comms-bus.js';
 import { cmdCommsInbox } from './comms-inbox.js';
 import { cmdCommsLeaderNetwork } from './comms-leader-network.js';
 import { cmdCommsRequests } from './comms-requests.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
-import { loadConfig } from '../core/config.js';
+import { loadConfig, loadConfigReadOnly } from '../core/config.js';
 import { commsEnabled } from '../core/integrations/imessage.js';
 import { readTelegramHealth, telegramEnabled } from '../core/integrations/telegram.js';
 import { listRequests, postRequest, readCommsQueue } from '../core/comms/requests.js';
@@ -662,6 +663,21 @@ export async function cmdComms(args: string[]): Promise<number> {
   if (spec) {
     const bad = rejectUnknownOptions(args.slice(1), spec.allowed);
     if (bad) {
+      // A --json read answers the usage refusal with the standard command
+      // envelope on stdout — {schemaVersion, command, readOnly,
+      // error:{code,message,fix}} — the same shape the fleet verbs and node
+      // reads print, so a --json consumer never parses prose on stderr for
+      // the verdict. --json is read off raw argv because the failing token
+      // can precede it, and only verbs whose spec accepts --json take this
+      // path: diagnose, health and status are all read-only reports, so the
+      // envelope carries readOnly; a verb without a --json mode keeps the
+      // text refusal (--json is itself the rejected option there).
+      if (args.includes('--json') && spec.allowed.flags?.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: verb, readOnly: true,
+          error: { code: 'usage', message: `${bad.message}\n${spec.usage}`,
+            fix: `Run: phm comms ${verb} --help` } }));
+        return 2;
+      }
       console.error(bad.message);
       console.error(spec.usage);
       return 2;
@@ -673,8 +689,13 @@ export async function cmdComms(args: string[]): Promise<number> {
     case 'diagnose':
       return cmdCommsDiagnose(args.includes('--json'));
     case 'health': {
-      const health = readTelegramHealth(await loadConfig());
-      console.log(args.includes('--json') ? JSON.stringify(health) : `Telegram poller: ${health.pollerAlive ? 'alive (recent heartbeat)' : 'stale or never polled'}\nLast poll: ${health.lastPoll ?? 'never'}\nLast update id: ${health.lastUpdateId ?? 'none'}\nToken present: ${health.tokenPresent ? 'yes' : 'no'}\nError: ${health.error ?? 'none'}`);
+      // The health leg is a read: loadConfigReadOnly resolves the same
+      // config without bootstrapping or rewriting it the way loadConfig
+      // does on a missing file, and commsHealthLines is the one renderer
+      // `ashlr fleet comms-health` shares — the surfaces print
+      // byte-identical lines and can never disagree.
+      const health = readTelegramHealth(loadConfigReadOnly());
+      console.log(args.includes('--json') ? JSON.stringify(health) : commsHealthLines(health).join('\n'));
       return 0;
     }
     case 'status':

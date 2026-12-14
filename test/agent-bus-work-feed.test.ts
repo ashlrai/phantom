@@ -63,6 +63,17 @@ describe('retained v2 work projection', () => {
     expect(plain.feed.jobs[0]?.title).toBe('Review');
     expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
   });
+  it('keeps each declared claim scope once when a post repeats one', () => {
+    // A work.post claimKeys list names a scope set; a repeated spelling would
+    // only make the claim-next walk retry an identical acquire and repeat the
+    // key across the hold, block and display projections. The job keeps each
+    // declared scope once, in declaration order.
+    const repeated = { ...post, claimKeys: ['repo:a/b', 'path:a/b:src/**', 'repo:a/b', 'queue:job-9', 'path:a/b:src/**'] };
+    const result = projectBusWorkFeed([receipt(repeated)]);
+    if (result.status !== 'ok') throw new Error('fixture refused');
+    expect(result.feed.jobs[0]?.claimKeys).toEqual(['repo:a/b', 'path:a/b:src/**', 'queue:job-9']);
+    expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
+  });
   it('carries the announcement envelope\'s priority band onto the job and keeps it across status moves', () => {
     const urgent = { ...post, jobId: 'urgent' };
     const quiet = { ...post, jobId: 'quiet' };
