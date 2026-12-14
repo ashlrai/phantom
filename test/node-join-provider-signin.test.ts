@@ -9,8 +9,11 @@
  * non-ok ones under `providerSignIn` with the verdict (`signed-out` is the
  * CLI's own refusal, `unknown` a check that could not complete, `absent` no
  * allowlisted binary — the install gap `ghSignIn`'s `absent` and
- * contributor status's `providerSignIn` already name) plus, in text mode,
- * the provider's login command and the re-join that advertises the lane.
+ * contributor status's `providerSignIn` already name) plus, in `--json`,
+ * `providerLogin` — the per-provider login command keyed beside the verdicts
+ * a login answers (`signed-out`/`unknown`; `absent` needs the install first),
+ * the same action half contributor status reports — and, in text mode, the
+ * provider's login command and the re-join that advertises the lane.
  * 'ok' providers are the autoCaps themselves, and an explicit --caps skips
  * the lane probe — unless it names a provider lane (codex, claude or a
  * provider pack cap), which pays the same per-provider sign-in check once
@@ -121,6 +124,10 @@ describe('join providerSignIn reply', () => {
       // providerSignIn does — the bare join's "no sign-ins detected" line
       // alone cannot tell "claude never installed" from "nothing probed".
       expect(reply.providerSignIn).toEqual({ codex: 'absent', claude: 'signed-out' });
+      // providerLogin is providerSignIn's action half: the signed-out claude
+      // gets its login command, the absent codex does not — it needs the
+      // install first, the same boundary contributor status draws.
+      expect(reply.providerLogin).toEqual({ claude: 'claude auth login' });
       // The binary path never rides the reply — verdicts only.
       expect(JSON.stringify(reply)).not.toContain('/opt/homebrew');
       lines.length = 0;
@@ -145,6 +152,9 @@ describe('join providerSignIn reply', () => {
       const reply = JSON.parse(lines.at(-1)!);
       expect(reply.autoCaps).toEqual(['codex']);
       expect(reply.providerSignIn).toEqual({ claude: 'unknown' });
+      // An 'unknown' verdict is one a login can still answer — providerLogin
+      // names the command beside it, same as contributor status.
+      expect(reply.providerLogin).toEqual({ claude: 'claude auth login' });
       lines.length = 0;
       expect(await cmdNodeFleet('join', ['--node', 'm-unknown-text', '--owner', 'acme'],
         { store, phmVersion: version, probeAuth: () => 'unknown' as const, providerStates: () => [codexOk, unknownClaude], installedClis: () => [] })).toBe(0);
@@ -233,6 +243,9 @@ describe('join providerSignIn reply', () => {
       const okReply = JSON.parse(lines.at(-1)!);
       expect(okReply.autoCaps).toEqual(['claude', 'codex']);
       expect(okReply.providerSignIn).toBeUndefined();
+      // providerLogin emits only beside a providerSignIn verdict a login
+      // answers — all-ok providers need none.
+      expect(okReply).not.toHaveProperty('providerLogin');
       lines.length = 0;
       // An explicit --caps naming no provider lane skips the sign-in probe
       // entirely: providerStates is never consulted and the reply carries
@@ -242,6 +255,7 @@ describe('join providerSignIn reply', () => {
         { store, phmVersion: version, providerStates: states, installedClis: () => [] })).toBe(0);
       const reply = JSON.parse(lines.at(-1)!);
       expect(reply.providerSignIn).toBeUndefined();
+      expect(reply).not.toHaveProperty('providerLogin');
       expect(reply.autoCaps).toBeUndefined();
       expect(states).not.toHaveBeenCalled();
     } finally { vi.restoreAllMocks(); }
@@ -263,6 +277,10 @@ describe('join providerSignIn reply', () => {
       // unclaimed claude absent verdict rides along with its re-join hint.
       expect(reply.caps).toEqual(['codex', 'phm-9.9.9']);
       expect(reply.providerSignIn).toEqual({ codex: 'signed-out', claude: 'absent' });
+      // The advertised codex's signed-out verdict gets its login command;
+      // the unclaimed claude absent verdict needs the install first, so it
+      // earns no providerLogin entry — the same boundary status draws.
+      expect(reply.providerLogin).toEqual({ codex: 'codex login' });
       expect(reply.autoCaps).toBeUndefined();
       lines.length = 0;
       expect(await cmdNodeFleet('join', ['--node', 'm-explicit-text', '--owner', 'acme', '--caps', 'codex'], deps)).toBe(0);
@@ -314,6 +332,11 @@ describe('join providerSignIn reply', () => {
         { store, phmVersion: version, providerStates: states, cliBinaryDeps: { executable: () => true } })).toBe(0);
       const reply = JSON.parse(lines.at(-1)!);
       expect(reply.providerSignIn).toEqual({ claude: 'absent' });
+      // An 'absent'-only map earns no providerLogin: the missing binary needs
+      // the install before any login command can run — the same boundary
+      // contributor status draws, so the field stays absent rather than
+      // naming a fix that cannot work yet.
+      expect(reply).not.toHaveProperty('providerLogin');
       expect(states).toHaveBeenCalledTimes(1);
       lines.length = 0;
       expect(await cmdNodeFleet('join', ['--node', 'm-explicit-absent-text', '--owner', 'acme', '--caps', 'codex'],

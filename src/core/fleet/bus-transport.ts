@@ -205,8 +205,8 @@ export interface BusRouter {
   plan(role: string): Promise<CandidatePlan>;
 }
 
-export const BUS_ROUTER_DEFAULT_ATTEMPTS = 5;
-export const BUS_ROUTER_DEFAULT_BACKOFF: BusRouterBackoff = Object.freeze({ baseMs: 500, factor: 2, maxMs: 30_000 });
+const BUS_ROUTER_DEFAULT_ATTEMPTS = 5;
+const BUS_ROUTER_DEFAULT_BACKOFF: BusRouterBackoff = Object.freeze({ baseMs: 500, factor: 2, maxMs: 30_000 });
 
 /** Delay before the attempt after `attempt` (1-based): base * factor^(attempt-1), capped. */
 export function backoffDelay(attempt: number, backoff: BusRouterBackoff = BUS_ROUTER_DEFAULT_BACKOFF): number {

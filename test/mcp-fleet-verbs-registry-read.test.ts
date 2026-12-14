@@ -16,7 +16,7 @@ describe('fleet verb registry discovery', () => {
       expect.objectContaining({ verb: 'needs', usage: expect.any(String) }),
       expect.objectContaining({ verb: 'verbs', usage: expect.any(String) }),
     ]));
-    expect(fleetVerbsCatalog('verbs')).toMatchObject({
+    expect(fleetVerbsCatalog('fleet verbs')).toMatchObject({
       schema: 'fleet.verbs.v1', count: 1, verbs: [{ verb: 'verbs' }],
     });
   });

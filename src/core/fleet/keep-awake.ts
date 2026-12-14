@@ -8,9 +8,9 @@ import { spawn as nodeSpawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export const KEEP_AWAKE_SCHEMA = 'fleet.awake.v1';
+const KEEP_AWAKE_SCHEMA = 'fleet.awake.v1';
 /** The single switch: present = on. Delete it to turn keep-awake off. */
-export const KEEP_AWAKE_FILE = 'queue/keep-awake.on';
+const KEEP_AWAKE_FILE = 'queue/keep-awake.on';
 const LAST_FILE = 'queue/keep-awake-last.json';
 
 export type AwakeState = 'off' | 'held' | 'queue-empty' | 'on-battery' | 'power-unknown' | 'not-macos' | 'unavailable';

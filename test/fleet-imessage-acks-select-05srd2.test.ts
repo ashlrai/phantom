@@ -58,10 +58,19 @@ describe('iMessage acknowledgement row selection', () => {
   });
   it('rejects invalid, missing and repeated options', async () => {
     const { dir } = fixture();
-    for (const args of [['--rowid'], ['--rowid', '0'], ['--rowid', '-1'], ['--rowid', '1.0'], ['--rowid', '01'], ['--rowid', '9007199254740992'], ['--rowid', '1', '--rowid', '2'], ['--rowid', '1', '--wat'], ['--limit', '1', '--limit', '2'], ['--json', '--json']]) {
+    for (const args of [['--rowid'], ['--rowid', '0'], ['--rowid', '-1'], ['--rowid', '1.0'], ['--rowid', '01'], ['--rowid', '9007199254740992'], ['--rowid', '1', '--rowid', '2'], ['--rowid', '1', '--wat'], ['--limit', '1', '--limit', '2']]) {
       const result = await run(dir, args);
       expect(result.code).toBe(2);
       expect(result.out).toBe('');
+      expect(result.errors).toContain('Usage:');
+    }
+    // --json refusals answer the typed command envelope on stdout; --json is
+    // read off raw argv, so a duplicate or a token after the failure counts.
+    for (const args of [['--json', '--json'], ['--rowid', '0', '--json'], ['--wat', '--json']]) {
+      const result = await run(dir, args);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.out)).toMatchObject({ schemaVersion: 1, command: 'imessage-acks', readOnly: true,
+        error: { code: 'usage' } });
       expect(result.errors).toContain('Usage:');
     }
     writeFileSync(join(dir, 'imessage', 'acks.jsonl'), `${row(Number.MAX_SAFE_INTEGER)}\n`);

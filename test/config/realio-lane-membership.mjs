@@ -95,6 +95,7 @@ export const REAL_IO_TEST_FILES = [
   'test/agent-checkpoints.test.ts', // Restarts a real Node process and observes fresh Git state.
   'test/session-handoff.test.ts', // Real Git worktrees, private durable journals and Agent Bus claim locks across turns.
   'test/bus-cli.test.ts', // Real CLI subprocesses and concurrent durable mailbox sends in disposable homes.
+  'test/fleet-bus-mailbox.test.ts', // Real CLI subprocess round-trip through the fleet dispatch into a disposable-home mailbox.
   'test/agent-tools-registry.test.ts', // Spawns a real child to read the tool registry.
   'test/constitution-recutnonphxold60.test.ts', // Spawns the CLI through tsx to prove `constitution` dispatches.
   'test/phantom-discovery.test.ts', // Compiles the generated client with a real tsc child.

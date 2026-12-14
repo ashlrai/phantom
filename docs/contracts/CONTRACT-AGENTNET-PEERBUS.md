@@ -143,7 +143,8 @@ match it) — and applies them through the same
 proposals `consumePeerWork` consumes; the kind/peer-kind/thread/reply-to/result
 dimensions a `work.post` never carries and `--frame`
 stay refused there. Every other `agentnet` verb refuses the
-read-only flags and `--frame`.
+read-only flags; `--frame` is accepted only by `peers read`,
+`peers work-feed` and `peers mesh`.
 
 `agentnet/mesh-read.ts` owns `PeerWorkFeedQuery` and
 `readPeerFleet(view: 'mesh' | 'work-feed', session: PeerSession, options?: PeerBusOptions, feed?: PeerWorkFeedQuery)`.
@@ -170,8 +171,14 @@ other verb refuse the feed-only flags, and the read-only peer-inbox filters
 `work-feed`: the feed query has no sender, kind or thread dimension.
 `peers work-feed --frame <cli>` attaches the same `formatBusWorkFeed` block
 `phm fleet work-feed` frames under the shared WORK FEED markers as `framed`
-on the JSON page — a refused or unreadable feed frames its own state line —
-while `peers mesh` takes no frame.
+on the JSON page — a refused or unreadable feed frames its own state line.
+`peers mesh --frame <cli>` attaches the same `formatAgentMeshLines` block
+`ashlr agents mesh status --frame` frames under the shared AGENT BUS MESH
+markers — the identical `agent-mesh.v1` rows, whose `currentTask` is
+published observation text a peer's next turn must read as marked-untrusted
+data exactly like the local read's — while a mesh read that cannot complete
+(`unavailable`) holds no observation fields and frames nothing; `peers mesh`
+still takes no filters and every other verb refuses `--frame`.
 
 Host-owned `~/.ashlr/agentnet/bindings.json` is a private 0600 strict JSON object
 `{version:1, peers:[]}` (max 128). Each binding has `callsign`, `lane`, `sessionId`,

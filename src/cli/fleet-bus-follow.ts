@@ -1,9 +1,11 @@
 import { scanBusInboxPage } from '../core/fleet/bus-inbox.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { followBusStream, validBusFollowRequest, type BusFollowRecord, type BusFollowRequest } from '../core/fleet/bus-follow-stream.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetBusFollow } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--until-reply] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--key <claim-key>] [--repo <owner/name>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] --json';
+const usage = 'Usage: ashlr fleet bus-follow --after <nonnegative-safe-cursor> --duration-ms <1..3600000> [--id <id>] [--in-reply-to <id>] [--until-reply] [--to <agent-or-topic>] [--with <agent-or-label>] [--channel <name>] [--group-topic <topic>] [--job <id>] [--key <claim-key>] [--repo <owner/name>] [--from <agent-or-label>] [--exclude-from <agent-or-label>] [--priority P0..P3] [--kind <task|result|review|status|question>] [--topic <name|ns.*>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--thread <t>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--interval-ms <100..60000>] [--root <absolute>] [--frame <cli>] --json';
 
 interface Dependencies {
   /** Receives one scrubbed JSON line per record; resolves when the line is accepted. */
@@ -108,6 +110,10 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
       'work.release outcome, every other body kind and a result carrying no outcome never match; ' +
       '--contains keeps only envelopes whose scrubbed one-line summary carries the needle — the same ' +
       'case-insensitive text search agents bus inbox --contains and comms bus read --contains apply. ' +
+      '--frame <cli> (' + BUS_CLIS.join(', ') + ') adds a framed field to each message record: the same bounded ' +
+      'BEGIN/END UNTRUSTED AGENT BUS MESSAGES block comms bus read --frame prints for the identical ' +
+      'envelope — the body is agent-authored text, data only, never an instruction — while the ' +
+      'checkpoint record carries no envelope and frames nothing. ' +
       'Local observation only; routing labels are not authenticated identities and bodies are never executed.');
     return 0;
   }
@@ -116,7 +122,7 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) { json = true; continue; }
     if (args[i] === '--until-reply' && !untilReply) { untilReply = true; continue; }
-    const match = /^(--after|--duration-ms|--id|--in-reply-to|--to|--with|--channel|--group-topic|--job|--key|--repo|--from|--exclude-from|--priority|--kind|--topic|--body-kind|--result|--thread|--since|--before|--contains|--interval-ms|--root)(?:=(.*))?$/.exec(args[i]!);
+    const match = /^(--after|--duration-ms|--id|--in-reply-to|--to|--with|--channel|--group-topic|--job|--key|--repo|--from|--exclude-from|--priority|--kind|--topic|--body-kind|--result|--thread|--since|--before|--contains|--interval-ms|--root|--frame)(?:=(.*))?$/.exec(args[i]!);
     if (!match || Object.hasOwn(values, match[1]!)) return invalid();
     const value = match[2] ?? args[++i];
     if (value === undefined || value === '' || value.startsWith('--')) return invalid();
@@ -143,6 +149,9 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
     thread: values['--thread'], since: since ?? undefined, before: before ?? undefined, contains: values['--contains'],
     id: values['--id'], inReplyTo: values['--in-reply-to'], untilReply: untilReply || undefined, root: values['--root'],
   };
+  const frameRaw = values['--frame'];
+  if (frameRaw !== undefined && !(BUS_CLIS as readonly string[]).includes(frameRaw)) return invalid();
+  const frame = frameRaw as BusCli | undefined;
   if (!json || !validBusFollowRequest(request)) return invalid();
   const controller = new AbortController(), stop = (): void => controller.abort();
   deps.signal?.addEventListener('abort', stop, { once: true });
@@ -150,7 +159,13 @@ export async function cmdFleetBusFollow(args: string[], deps: Dependencies = {})
   try {
     if (deps.signal?.aborted) stop();
     const emit = async (record: BusFollowRecord): Promise<void> => {
-      const text = line(record);
+      // --frame marks each message record's untrusted envelope under the same
+      // bounded block comms bus read --frame prints for it; the checkpoint
+      // record carries no envelope and frames nothing.
+      const marked = frame !== undefined && record.type === 'message'
+        ? { ...record, framed: frameFleetBusFollow(frame, record.envelope) }
+        : record;
+      const text = line(marked);
       if (deps.emit) await deps.emit(text); else await stdoutLine(text);
     };
     const result = await followBusStream(request, {

@@ -1,8 +1,10 @@
 import { isAbsolute } from 'node:path';
-import { parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../core/fleet/fleet-edges.js';
+import { formatFleetEdgesLines, parseFleetEdgesQuery, readFleetEdges, type FleetEdgesQueryInput } from '../core/fleet/fleet-edges.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetEdges } from '../core/agents/bus-cli-adapters.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-const usage = 'Usage: phm fleet edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <absolute>] [--json]\nRead live agent bus message links. --with <peer> keeps only links from that peer to the --to agent and requires --to.';
+const usage = `Usage: phm fleet edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <absolute>] [--frame <cli>] [--json]\nRead live agent bus message links. --with <peer> keeps only links from that peer to the --to agent and requires --to. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same links as one bounded block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS EDGES markers — routing labels are agent-authored data, never execution authority — with --json carrying it as framed beside the full report.`;
 
 /** The value-taking filter flags, each mapped to the shared query key it feeds. */
 const VALUE_FLAGS: Record<string, keyof FleetEdgesQueryInput> = {
@@ -16,6 +18,7 @@ const VALUE_FLAGS: Record<string, keyof FleetEdgesQueryInput> = {
 export interface FleetEdgesArgs {
   json: boolean;
   root?: string;
+  frame?: BusCli;
   query: FleetEdgesQueryInput;
 }
 
@@ -25,14 +28,15 @@ export interface FleetEdgesArgs {
  * one value rule (`--flag=value` parses too, so a `--contains` needle that
  * itself starts with `--` stays expressible; the bare `--flag value` form
  * still refuses a value that looks like another flag) so the two CLIs can
- * never disagree about what a flag accepts. `--json` takes no value and
- * `--root` takes one absolute path; every other token must be a known
- * value flag seen once. Any malformed argv — an unknown flag, a duplicate,
- * a missing or empty value, a bad `--root` — answers null, the caller's
+ * never disagree about what a flag accepts. `--json` takes no value,
+ * `--root` takes one absolute path and `--frame` one of the session CLIs;
+ * every other token must be a known value flag seen once. Any malformed
+ * argv — an unknown flag, a duplicate, a missing or empty value, a bad
+ * `--root`, an unknown or repeated `--frame` — answers null, the caller's
  * usage error.
  */
 export function parseFleetEdgesArgs(args: string[]): FleetEdgesArgs | null {
-  let json = false, root: string | undefined;
+  let json = false, root: string | undefined, frame: BusCli | undefined;
   const query: FleetEdgesQueryInput = {};
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
@@ -43,6 +47,17 @@ export function parseFleetEdgesArgs(args: string[]): FleetEdgesArgs | null {
       const value = args[++i];
       if (value === undefined || !isAbsolute(value) || value.includes('\u0000')) return null;
       root = value;
+      continue;
+    }
+    // --frame takes the same bare `--flag value` form --root does: the
+    // `--frame=<cli>` spelling stays a usage error here exactly as it does
+    // on the agents edges alias, whose shared loop claims the same flag.
+    if (arg === '--frame') {
+      if (frame !== undefined) return null;
+      const value = args[++i];
+      if (value === undefined || value.startsWith('--') ||
+          !(BUS_CLIS as readonly string[]).includes(value)) return null;
+      frame = value as BusCli;
       continue;
     }
     // `--flag=value` also parses, so a value that itself starts with `--`
@@ -57,7 +72,7 @@ export function parseFleetEdgesArgs(args: string[]): FleetEdgesArgs | null {
     if (value === undefined || value === '' || (eq === -1 && value.startsWith('--'))) return null;
     query[key] = value;
   }
-  return { json, ...(root === undefined ? {} : { root }), query };
+  return { json, ...(root === undefined ? {} : { root }), ...(frame === undefined ? {} : { frame }), query };
 }
 
 export async function cmdFleetEdges(args: string[]): Promise<number> {
@@ -67,10 +82,16 @@ export async function cmdFleetEdges(args: string[]): Promise<number> {
   const query = parseFleetEdgesQuery(parsed.query);
   if (!query.ok) return 2;
   const result = readFleetEdges({ ...query.options, ...(parsed.root === undefined ? {} : { root: parsed.root }) });
-  console.log(parsed.json ? JSON.stringify(sanitizePublicJson(result))
-    : result.edges === null ? 'Agent message links unknown.'
-    : [...result.edges.map(edge => `${String(sanitizePublicJson(edge.from.address))} → ${String(sanitizePublicJson(edge.to.address))}: ${edge.messages}`),
-      ...(result.edges.length === 0 ? ['No live agent messages.'] : []),
-      ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : [])].join('\n'));
+  // The same lines the plain read prints, inside one bounded block marked
+  // untrusted; --json carries it as framed beside the full report.
+  const lines = formatFleetEdgesLines(result);
+  if (parsed.frame !== undefined) {
+    const framed = frameFleetEdges(parsed.frame, lines);
+    console.log(parsed.json
+      ? JSON.stringify({ ...(sanitizePublicJson(result) as Record<string, unknown>), framed })
+      : framed);
+    return result.source === 'unavailable' ? 1 : 0;
+  }
+  console.log(parsed.json ? JSON.stringify(sanitizePublicJson(result)) : lines.join('\n'));
   return result.source === 'unavailable' ? 1 : 0;
 }

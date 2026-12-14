@@ -8,6 +8,7 @@
  * manual-hold and never overwritten.
  */
 import { isAbsolute } from 'node:path';
+import { LaneHoldError } from '../core/fleet/runs-lane-hold.js';
 import { placeLaneHold } from '../core/fleet/runs-lane-hold-place.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
@@ -31,7 +32,15 @@ const safe = (value: unknown): string => JSON.stringify(sanitizePublicJson(value
 export async function cmdFleetLaneHold(args: string[], deps: Dependencies = {}): Promise<number> {
   const output = deps.output ?? ((text: string) => console.log(text));
   const error = deps.error ?? ((text: string) => console.error(text));
-  const invalid = (): number => { error(`Invalid arguments. ${usage.split('\n')[0]}`); return 2; };
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet verbs follow. The verb
+  // writes a hold, so the envelope is not marked read-only.
+  const invalid = (): number => {
+    const message = `Invalid arguments. ${usage.split('\n')[0]}`;
+    if (args.includes('--json')) output(JSON.stringify({ schemaVersion: 1, command: 'lane-hold',
+      error: { code: 'usage', message, fix: 'Run: phm fleet lane-hold --help' } }));
+    error(message); return 2;
+  };
   if (args.includes('--help') || args.includes('-h')) { output(usage); return 0; }
   let json = false, lane: string | undefined, minutesArg: string | undefined, reason: string | undefined, runsDir: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -65,7 +74,15 @@ export async function cmdFleetLaneHold(args: string[], deps: Dependencies = {}):
     }
     return 0;
   } catch (err) {
-    error(`fleet lane-hold failed: ${safe(err instanceof Error ? err.message : String(err))}`);
+    const detail = err instanceof Error ? err.message : String(err);
+    // --json gets the same command envelope on stdout — the LaneHoldError
+    // code ('unknown-lane', 'not-held', 'manual-hold', 'unavailable') rides
+    // as error.code so a consumer branches without parsing prose.
+    if (json) output(JSON.stringify({ schemaVersion: 1, command: 'lane-hold',
+      error: { code: err instanceof LaneHoldError ? err.code : 'error',
+        message: `fleet lane-hold failed: ${String(sanitizePublicJson(detail))}`,
+        fix: 'Check the lane name, --minutes and --reason, then retry.' } }));
+    error(`fleet lane-hold failed: ${safe(detail)}`);
     return 1;
   }
 }

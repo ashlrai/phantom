@@ -209,6 +209,30 @@ describe('fleet_agent_work argument parsing', () => {
     }
   });
 
+  it('maps the shared feed-job attribute filters onto the read options', () => {
+    // `status`/`provider`/`tier` are the same closed enums every sibling
+    // work read's feed-job filters validate — parsed values pass through
+    // verbatim and anything outside the enum is refused before the read.
+    for (const status of ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated']) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', status })).toEqual({ agent: 'a', status });
+    }
+    for (const status of ['bogus', 'QUEUED', '', 5, null, true]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', status })).toBeNull();
+    }
+    for (const provider of ['claude', 'devin', 'glm', 'codex-personal', 'local']) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', provider })).toEqual({ agent: 'a', provider });
+    }
+    for (const provider of ['bogus', 'Claude', '', 5, null, true]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', provider })).toBeNull();
+    }
+    for (const tier of ['fast', 'mid', 'work', 'frontier']) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', tier })).toEqual({ agent: 'a', tier });
+    }
+    for (const tier of ['bogus', 'FAST', 'standard', '', 5, null, true]) {
+      expect(parseFleetAgentWorkArgs({ agent: 'a', tier })).toBeNull();
+    }
+  });
+
   it('accepts the seats section toggle as a strict boolean', () => {
     expect(parseFleetAgentWorkArgs({ agent: 'a', seats: true })).toEqual({ agent: 'a', seats: true });
     expect(parseFleetAgentWorkArgs({ agent: 'a', seats: false })).toEqual({ agent: 'a', seats: false });
@@ -260,6 +284,12 @@ describe('fleet_agent_work argument parsing', () => {
       { agent: 'a', thread: 'has space' }, { agent: 'a', thread: '' }, { agent: 'a', thread: 5 },
       { agent: 'a', repo: 'bad repo' }, { agent: 'a', repo: 'no-slash' }, { agent: 'a', repo: '' },
       { agent: 'a', repo: 5 }, { agent: 'a', repo: null },
+      { agent: 'a', status: 'bogus' }, { agent: 'a', status: 'QUEUED' }, { agent: 'a', status: '' },
+      { agent: 'a', status: 5 }, { agent: 'a', status: null },
+      { agent: 'a', provider: 'bogus' }, { agent: 'a', provider: 'Claude' }, { agent: 'a', provider: '' },
+      { agent: 'a', provider: 5 }, { agent: 'a', provider: null },
+      { agent: 'a', tier: 'bogus' }, { agent: 'a', tier: 'FAST' }, { agent: 'a', tier: 'standard' },
+      { agent: 'a', tier: '' }, { agent: 'a', tier: 5 }, { agent: 'a', tier: null },
       { agent: 'a', limit: 10 }, { agent: 'a', after: 0 }, { agent: 'a', matched: true },
     ]) expect(parseFleetAgentWorkArgs(bad)).toBeNull();
   });
@@ -381,6 +411,12 @@ describe('fleet_agent_work MCP tool', () => {
     expect(tool?.inputSchema.properties?.['thread'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['status'])
+      .toMatchObject({ type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] });
+    expect(tool?.inputSchema.properties?.['provider'])
+      .toMatchObject({ type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] });
+    expect(tool?.inputSchema.properties?.['tier'])
+      .toMatchObject({ type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] });
     expect(tool?.inputSchema.properties?.['seats']).toMatchObject({ type: 'boolean' });
   });
 

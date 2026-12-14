@@ -439,7 +439,7 @@ it('recovers a crash after the durable journal append without duplicate release 
   expect(ownerNotice).toHaveBeenCalledTimes(1); expect(busPost).toHaveBeenCalledTimes(1);
   expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
 });
-it('retries unconfirmed handoff notices on the next eligible apply until they land', async () => {
+it('retries unconfirmed handoff notices on the next apply until they land', async () => {
   const o = await fixture();
   acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#4', owner: 'helper', sourceId: 'notify-claim', leaseMs: 10000, leaseUntil: now + 10000, now });
   let busFails = true, ownerHalts = true;
@@ -485,6 +485,76 @@ it('retries only the unconfirmed notice channels and treats dedupe answers as de
   expect(again.handoffs[0]!.notifications).toEqual({ bus: 'duplicate', owner: 'accepted' });
   expect(busPost).toHaveBeenCalledTimes(1);
   expect(ownerNotice).toHaveBeenCalledTimes(2);
+});
+it('retries owed handoff notices on an active seat without touching its live work', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#70', owner: 'helper', sourceId: 'active-debt-old', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  // Drain once with both notices unconfirmed: the record journals, the claim
+  // releases and the receipts stay failed/halted — owed debt.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  let busFails = true;
+  const busPost = vi.fn(async () => { if (busFails) throw new Error(`sk-${'A'.repeat(32)}`); return { status: 'posted' }; });
+  const ownerNotice = vi.fn(async () => ({ status: 'halted' }));
+  const first = await applySeatHandoff('helper', { ...o, readQuota: async () => exhausted, busPost, ownerNotice });
+  expect(first.handoffs[0]!.notifications).toEqual({ bus: 'failed', owner: 'halted' });
+  // The seat recovers to active and picks up new live work — work a handoff
+  // must never touch now that the seat is no longer a candidate.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'active', since: iso(), exhaustedReset: null } }));
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#71', owner: 'helper', sourceId: 'active-debt-new', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  busFails = false;
+  const ownerOk = vi.fn(async () => ({ status: 'accepted' }));
+  const retry = await applySeatHandoff('helper', { ...o, readQuota: async () => measured, busPost, ownerNotice: ownerOk });
+  // Only the journaled record's owed notices resent — the live claim is no
+  // handoff candidate, so nothing new journals and nothing releases.
+  expect(retry.handoffs).toHaveLength(1);
+  expect(retry.handoffs[0]!.handoffId).toBe(first.handoffs[0]!.handoffId);
+  expect(retry.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
+  expect(retry.state).toBe('active');
+  expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live).map(c => c.key)).toEqual(['pr:o/r#71']);
+  expect(busPost).toHaveBeenCalledTimes(2);
+  expect(ownerOk).toHaveBeenCalledTimes(1);
+  // With the debt settled an active seat refuses again — no work, no notices.
+  await expect(applySeatHandoff('helper', { ...o, readQuota: async () => measured, busPost, ownerNotice: ownerOk }))
+    .rejects.toThrow('Seat must be draining or idle with open work.');
+  expect(busPost).toHaveBeenCalledTimes(2);
+});
+it('fleet apply retries owed notices on work-ineligible seats and skips clean ones', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#80', owner: 'helper', sourceId: 'fleet-debt-old', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#81', owner: 'reviewer', sourceId: 'fleet-clean', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'draining', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'active', since: iso(), exhaustedReset: null },
+  }));
+  const busPost = vi.fn(async () => ({ status: 'failed' }));
+  const ownerNotice = vi.fn(async () => ({ status: 'halted' }));
+  // Measured quota keeps reviewer's active projection honest — exhausted
+  // would drain it and make its claim a handoff candidate.
+  const first = await applySeatHandoffs({ ...o, readQuota: async () => measured, busPost, ownerNotice });
+  expect(first.seats.map(s => [s.seatId, s.outcome])).toEqual([['helper', 'applied'], ['reviewer', 'skipped']]);
+  // helper journaled its handoff with unconfirmed notices, then recovered to
+  // active — still owed the retry, and holding new live work of its own.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'active', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'active', since: iso(), exhaustedReset: null },
+  }));
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#82', owner: 'helper', sourceId: 'fleet-debt-new', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  const result = await applySeatHandoffs({ ...o, readQuota: async () => measured,
+    busPost: async () => ({ status: 'posted' }), ownerNotice: async () => ({ status: 'accepted' }) });
+  // helper is ineligible for work yet still attempted — applied means the
+  // owed notices resent, never a release; reviewer's clean active seat
+  // stays skipped.
+  expect(result.seats.map(s => [s.seatId, s.eligible, s.outcome])).toEqual([['helper', false, 'applied'], ['reviewer', false, 'skipped']]);
+  expect(result.seats[0]).toMatchObject({ state: 'active', handoffs: [expect.objectContaining({
+    work: { kind: 'bus-claim', ref: 'pr:o/r#80' }, notifications: { bus: 'posted', owner: 'accepted' } })] });
+  expect(result.seats[1]).toMatchObject({ state: 'active', handoffs: [] });
+  // No new journal record and every live claim — both seats' — untouched.
+  expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live).map(c => c.key).sort()).toEqual(['pr:o/r#81', 'pr:o/r#82']);
 });
 it('reads seat handoff notice debt from the journal and receipts ledger', async () => {
   const o = await fixture();

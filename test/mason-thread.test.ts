@@ -86,6 +86,48 @@ it('keeps jobs and skips the unknown gap when the trace inbox read was only tail
   expect(thread.gaps.join(' ')).not.toContain('could not be read');
 });
 
+it('lists legacy heading inbox entries the keyed channel-line read cannot see', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  // leader-network's write shape for an owner→leader request no channel
+  // receiver saw — a bus-channel compose: `## <at> ET (Operator, bus)
+  // PRIORITY P0 [leader-network:<64hex>]`.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${'a'.repeat(64)}]\ncompose the release notes\n`);
+  const thread = await f.read();
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ dir: 'in', channel: 'bus', text: 'compose the release notes', state: 'RECEIVED', job_ids: [] });
+});
+
+it('links jobs for legacy heading entries through the order trace', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const requestId = 'b'.repeat(64);
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${requestId}]\ncompose the release notes\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${requestId}]\ncompose the release notes\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [
+    { at: entry!.at, source: entry!.source, requestId: entry!.requestId, key: 'k', jobs: [{ id: 'RQ-LEGACY', lane: null, state: 'launched', url: null }] },
+  ] });
+  const thread = await readMasonThread({ runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace });
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ channel: 'bus', state: 'RUNNING', job_ids: ['RQ-LEGACY'] });
+});
+
+it('does not double-count a request a keyed channel-line entry already records', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  // The same request recorded twice: the channel receiver's keyed line and
+  // leader-network's heading for the same delivery — one item, not two.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `2026-11-19T11:55:00.000Z [src:telegram id:tg-1] ship the release notes\n` +
+    `## 2026-11-19 06:55 ET (Operator, telegram) PRIORITY P0 [leader-network:${'c'.repeat(64)}]\nship the release notes\n`);
+  const thread = await f.read();
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ channel: 'telegram', text: 'ship the release notes' });
+});
+
 it('says unknown when the stores cannot be read', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });

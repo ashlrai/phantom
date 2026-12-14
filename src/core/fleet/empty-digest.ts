@@ -7,7 +7,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { classifyFinalEmpty, FINAL_EMPTY_LOG_LINES, type FinalEmptyReason } from './empty-final-reason.js';
 
 export const EMPTY_DIGEST_SCHEMA = 'jobs.empty-digest.v1';
-export const EMPTY_DIGEST_EXAMPLES = 2;
+const EMPTY_DIGEST_EXAMPLES = 2;
 const QUOTE_MAX = 160;
 
 export type EmptyDigestReason = Exclude<FinalEmptyReason, 'unknown'> | 'secret-shape gate' | 'no gh on this lane' | 'other';
@@ -39,7 +39,7 @@ export interface EmptyDigest { schema: typeof EMPTY_DIGEST_SCHEMA; total: number
 const tail = (text: string | null): string[] => (text ?? '').split(/\r?\n/).slice(-FINAL_EMPTY_LOG_LINES);
 
 /** First non-empty line of the final log window, redacted and shortened. */
-export function firstLogLine(log: string | null): string | null {
+function firstLogLine(log: string | null): string | null {
   const line = tail(log).map(l => l.replace(/\s+/g, ' ').trim()).find(Boolean);
   if (!line) return null;
   return scrubSecrets(line.length > QUOTE_MAX ? `${line.slice(0, QUOTE_MAX - 1)}…` : line);

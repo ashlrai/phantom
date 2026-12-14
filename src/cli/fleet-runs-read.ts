@@ -190,13 +190,26 @@ function boundSample<T extends object>(state: T, verb: Verb | string, n: number)
 }
 
 /** Read only the host's standard runs directory; callers cannot supply paths. */
-export async function cmdFleetRunsRead(verb: Verb | string, args: string[] = [], deps: Readers = readers, watchOptions: WatchOptions = {}): Promise<number> {
+export async function cmdFleetRunsRead(verb: Verb | string | string[], args: string[] = [], deps: Readers = readers, watchOptions: WatchOptions = {}): Promise<number> {
   // `fleet runs-read <rest>` reaches this export through registry convention:
-  // the rest args land in `verb`'s slot and `args` stays unset. The named
-  // runs/journal/parked entry points already pass both parameters.
-  if (!Array.isArray(args)) {
-    args = Array.isArray(verb) ? verb : [];
-    verb = 'runs-read';
+  // the whole rest lands in `verb`'s slot as one array while `args` keeps its
+  // default — an array `verb` is the only call shape that means "no verb was
+  // named", since the named runs/journal/parked entry points always pass the
+  // verb string and the flag list separately. Its first word may still pick
+  // the view (`runs-read parked --json` reads the parked queue); anything
+  // else is the runs-read flag list itself. Without this the array stayed in
+  // `verb`, every flag comparison missed and the command always emitted the
+  // parked text projection with --json and --help swallowed.
+  if (Array.isArray(verb)) {
+    const rest = verb;
+    const head = rest[0];
+    if (head === 'runs' || head === 'journal' || head === 'parked') {
+      verb = head;
+      args = rest.slice(1);
+    } else {
+      verb = 'runs-read';
+      args = rest;
+    }
   }
   const usage = `Usage: phm fleet ${verb} [--json] [--help]${verb === 'journal' ? ' [--rejections-only]' : ' [--lane <lane>]'} [--sample <1..${SAMPLE_MAX}>] [--watch] [--interval-ms <1000..60000>]${verb === 'runs' ? ' [--check-ready | --wait-ready --lane <lane> --timeout-ms <1..3600000>]' : ''}`;
   const seen = new Set<string>();

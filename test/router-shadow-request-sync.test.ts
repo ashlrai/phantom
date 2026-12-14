@@ -5,10 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdRoute } from '../src/cli/route.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  buildShadowRouteRequestRow, CI_FIRST_PASS_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, parseShadowRouteRequestRow, PROVIDER_WALL_RATE_SHADOW_POLICY, recordShadowRouteRequest,
-  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY,
-  SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
-  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
+  ACUS_PER_MERGE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowRouteRequestRow, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DIFF_BREADTH_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, parseShadowRouteRequestRow, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowRouteRequest, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, REVIEW_UNJUDGED_RATE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY,
+  ALREADY_DONE_RATE_SHADOW_POLICY, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, SHADOW_POLICY_NAMES, SHADOW_REQUEST_SCHEMA, SHADOW_REQUESTS_LEDGER_RELATIVE,
+  tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
 } from '../src/core/router/shadow-policy.js';
 import {
   syncRouteShadowEvaluations, SHADOW_EVAL_STATE_RELATIVE, SHADOW_EVAL_STATE_SCHEMA,
@@ -124,15 +124,30 @@ describe('syncRouteShadowEvaluations', () => {
   it('evaluates recorded requests into route.shadow.v1 rows using the recorded live pick', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-LIVE-1' }), { lane: 'alpha', model: 'm', reason_codes: ['x'] }, 1));
     const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
-    // One request row, eleven policy records: class-failure-avoidance,
+    // One request row, fifty-six always-on policy records: class-failure-avoidance,
     // tokens-per-merge, ci-first-pass, wall-time-per-merge,
     // review-acceptance, merge-latency, empty-finish-rate,
-    // merge-queue-friction, review-load, launch-failure-rate and
-    // provider-wall-rate all rank on the outcome fold the run already read.
-    expect(result).toMatchObject({ state: 'read', requests_seen: 1, invalid_rows: 0, evaluated: 11, failed: 0, deferred_rows: 0 });
+    // merge-queue-friction, review-load, launch-failure-rate,
+    // provider-wall-rate, empty-error-rate, pool-throttle-rate,
+    // queue-wait, nonzero-exit-rate, revert-rate, publish-yield,
+    // empty-starvation-rate, pool-pct-per-merge, publish-wait,
+    // diff-size, session-handoff-rate, launch-give-up-rate,
+    // break-master-rate, ci-wall, batch-retry-rate,
+    // noop-rate, cost-per-merge, cache-write-share,
+    // recovery-respawn-rate, launch-footprint, cpu-footprint,
+    // memory-headroom, node-failure-rate, session-pool-lease-rate,
+    // quota-wall-rate, modeled-cost-per-merge, review-defect-rate,
+    // skip-decline-rate, defer-rate, preferred-lane-keep-rate,
+    // usage-coverage, already-done-rate, repeat-task-rate,
+    // failure-class-coverage, merge-conflict-rate, acus-per-merge,
+    // merge-check-failure-rate, merge-recut-rate, hint-execution-rate,
+    // merge-retry-rate, merge-review-block-rate, review-unjudged-rate,
+    // launch-local-failure-rate and diff-breadth
+    // all rank on the outcome fold the run already read.
+    expect(result).toMatchObject({ state: 'read', requests_seen: 1, invalid_rows: 0, evaluated: 56, failed: 0, deferred_rows: 0 });
 
     const rows = shadowRows().map(l => JSON.parse(l));
-    expect(rows).toHaveLength(11);
+    expect(rows).toHaveLength(56);
     expect(rows[0]).toMatchObject({
       schema: 'route.shadow.v1', advisory: true, dispatched: false,
       job: 'RQ-LIVE-1', repo: 'phantom', live_lane: 'alpha', shadow_lane: 'beta',
@@ -198,6 +213,205 @@ describe('syncRouteShadowEvaluations', () => {
       policy: PROVIDER_WALL_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
       disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence.
+    expect(rows[11]).toMatchObject({
+      policy: EMPTY_ERROR_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence.
+    expect(rows[12]).toMatchObject({
+      policy: POOL_THROTTLE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
+    // And no outcome carried queue-wait evidence either, so
+    // queue-wait reports the same honest absence.
+    expect(rows[13]).toMatchObject({
+      policy: QUEUE_WAIT_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_queue_wait_evidence'],
+    });
+    // And no finish row recorded an exit status either, so
+    // nonzero-exit-rate reports the same honest absence.
+    expect(rows[14]).toMatchObject({
+      policy: NONZERO_EXIT_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_exit_evidence'],
+    });
+    // revert-rate reads the merge verdict the same outcomes did record:
+    // beta's three held merges clear the bar at a 0 revert rate while
+    // alpha's single merged outcome stays under it, so the durable lane
+    // disagrees with the live pick.
+    expect(rows[15]).toMatchObject({
+      policy: REVERT_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'beta',
+      disagreed: true, support_status: 'supported', reason_codes: ['revert_preference', 'no_escalation'],
+    });
+    // And no outcome's standing publish row recorded a verdict either, so
+    // publish-yield reports the same honest absence.
+    expect(rows[16]).toMatchObject({
+      policy: PUBLISH_YIELD_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_publish_evidence'],
+    });
+    // And no outcome's job carried a recorded empty-job WHY tag either,
+    // so empty-starvation-rate reports the same honest absence.
+    expect(rows[17]).toMatchObject({
+      policy: EMPTY_STARVATION_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_empty_starvation_evidence'],
+    });
+    // And no held merge recorded pool_pct_used either, so
+    // pool-pct-per-merge reports the same honest absence beside them.
+    expect(rows[18]).toMatchObject({
+      policy: POOL_PCT_PER_MERGE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_pool_pct_evidence'],
+    });
+    // And no outcome proves a wall-check channel was live either —
+    // no claim, advisory or market evaluation — so
+    // session-handoff-rate reports the same honest absence.
+    expect(rows[21]).toMatchObject({
+      policy: SESSION_HANDOFF_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_handoff_evidence'],
+    });
+    // And no outcome carries a severity-resolved launch-attempt
+    // receipt either — no claim, launch_failed verdict or recorded
+    // action — so launch-give-up-rate reports the same honest
+    // absence.
+    expect(rows[22]).toMatchObject({
+      policy: LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_launch_giveup_evidence'],
+    });
+    // break-master-rate reads the same merge verdicts revert-rate did:
+    // beta's three merged outcomes clear the bar at a 0 breakage rate
+    // (none carried red_master evidence) while alpha's single merged
+    // outcome stays under it, so the clean lane disagrees with live.
+    expect(rows[23]).toMatchObject({
+      policy: BREAK_MASTER_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'beta',
+      disagreed: true, support_status: 'supported', reason_codes: ['break_master_preference', 'no_escalation'],
+    });
+    // ci-wall reads the same outcome fold but none of the fixture
+    // outcomes carried a recorded ci_wall_s boundary pair, so the
+    // policy reports the same honest absence the other
+    // evidence-gated policies did above.
+    expect(rows[24]).toMatchObject({
+      policy: CI_WALL_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_ci_wall_evidence'],
+    });
+    // And no outcome's member carried a recorded task_outcome word
+    // either — solo jobs record none — so batch-retry-rate reports
+    // the same honest absence beside them.
+    expect(rows[25]).toMatchObject({
+      policy: BATCH_RETRY_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_batch_retry_evidence'],
+    });
+    // And no outcome recorded a finish verdict or a claude_recovery
+    // spawn receipt either, so recovery-respawn-rate reports the same
+    // honest absence.
+    expect(rows[29]).toMatchObject({
+      policy: RECOVERY_RESPAWN_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_respawn_evidence'],
+    });
+    // And no outcome resolved a launch-cost probe row either, so
+    // launch-footprint reports the same honest absence.
+    expect(rows[30]).toMatchObject({
+      policy: LAUNCH_FOOTPRINT_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_launch_proc_evidence'],
+    });
+    // cpu-footprint reads the same probe rows' CPU figure, so it
+    // reports the same honest absence.
+    expect(rows[31]).toMatchObject({
+      policy: CPU_FOOTPRINT_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_cpu_footprint_evidence'],
+    });
+    // And no outcome's standing launch row recorded a host memory
+    // reading either, so memory-headroom reports the same honest
+    // absence.
+    expect(rows[32]).toMatchObject({
+      policy: MEMORY_HEADROOM_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_memory_headroom_evidence'],
+    });
+    // And no outcome carried an eval pass^k score either, so passk
+    // reports the same honest absence.
+    expect(rows[33]).toMatchObject({
+      policy: PASSK_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_passk_evidence'],
+    });
+    // And no outcome carried a node-runner verdict either, so
+    // node-failure-rate reports the same honest absence.
+    expect(rows[34]).toMatchObject({
+      policy: NODE_FAILURE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_node_failure_evidence'],
+    });
+    // And no outcome carried a session-pool finish verdict either, so
+    // session-pool-lease-rate reports the same honest absence.
+    expect(rows[35]).toMatchObject({
+      policy: SESSION_POOL_LEASE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_session_pool_evidence'],
+    });
+    // And no held merge recorded modeled_cost_usd either, so
+    // modeled-cost-per-merge reports the same honest absence.
+    expect(rows[37]).toMatchObject({
+      policy: MODELED_COST_PER_MERGE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_modeled_cost_evidence'],
+    });
+    // And no outcome joined a review verdict with a usable reason list
+    // either, so review-defect-rate reports the same honest absence.
+    expect(rows[38]).toMatchObject({
+      policy: REVIEW_DEFECT_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_review_defect_evidence'],
+    });
+    // And no outcome carried a standing skip-gate decline verdict either,
+    // so skip-decline-rate reports the same honest absence.
+    expect(rows[39]).toMatchObject({
+      policy: SKIP_DECLINE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_skip_decline_evidence'],
+    });
+    // And no outcome recorded an acus figure either, so acus-per-merge
+    // reports the same honest absence beside them.
+    expect(rows[47]).toMatchObject({
+      policy: ACUS_PER_MERGE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_acus_evidence'],
+    });
+    // And no outcome carried merge-queue evidence either, so
+    // merge-check-failure-rate reports the same honest absence.
+    expect(rows[48]).toMatchObject({
+      policy: MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_merge_check_failure_evidence'],
+    });
+    // And no outcome carried a recut request either, so
+    // merge-recut-rate reports the same honest absence.
+    expect(rows[49]).toMatchObject({
+      policy: MERGE_RECUT_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_merge_recut_evidence'],
+    });
+    // And no outcome carried a hinted-and-executed verdict either, so
+    // hint-execution-rate reports the same honest absence.
+    expect(rows[50]).toMatchObject({
+      policy: HINT_EXECUTION_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_hint_execution_evidence'],
+    });
+    // And no outcome carried merge-retry evidence either, so
+    // merge-retry-rate reports the same honest absence.
+    expect(rows[51]).toMatchObject({
+      policy: MERGE_RETRY_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_merge_retry_evidence'],
+    });
+    // And no outcome carried a review verdict of any kind either, so
+    // review-unjudged-rate reports the same honest absence.
+    expect(rows[53]).toMatchObject({
+      policy: REVIEW_UNJUDGED_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_review_unjudged_evidence'],
+    });
+    // No outcome carried a claim receipt or a launch_failed receipt
+    // either, so launch-local-failure-rate reports the same honest
+    // absence.
+    expect(rows[54]).toMatchObject({
+      policy: LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_launch_local_failure_evidence'],
+    });
+    // And no outcome carried a recorded diff_files either, so
+    // diff-breadth reports the same honest absence beside them.
+    expect(rows[55]).toMatchObject({
+      policy: DIFF_BREADTH_SHADOW_POLICY, live_lane: 'alpha', shadow_lane: 'alpha',
+      disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_diff_breadth_evidence'],
+    });
     // Watermark persisted past the one row.
     const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
     expect(state).toMatchObject({ schema: SHADOW_EVAL_STATE_SCHEMA, offset: requestRows()[0]!.length + 1 });
@@ -205,7 +419,23 @@ describe('syncRouteShadowEvaluations', () => {
     // Second run sees nothing new.
     const again = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
     expect(again).toMatchObject({ requests_seen: 0, evaluated: 0 });
-    expect(shadowRows()).toHaveLength(11);
+    expect(shadowRows()).toHaveLength(56);
+  });
+
+  it('evaluates every registered policy — the registry is the sync\'s only policy source', async () => {
+    // The sync derives its per-request evaluation set from
+    // SHADOW_POLICY_NAMES, so a policy registered in shadow-policy.ts is
+    // evaluated on production traffic by construction. This pins the
+    // invariant the hardcoded list used to carry by hand: every name in
+    // the registry minus the weights-conditional tune-weights lands
+    // exactly one route.shadow.v1 record per request row.
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-ALL-POLICIES' }), { lane: 'alpha' }, 1));
+    const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    const expected = SHADOW_POLICY_NAMES.filter(p => p !== TUNE_WEIGHTS_SHADOW_POLICY);
+    expect(result).toMatchObject({ evaluated: expected.length, failed: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    expect(rows).toHaveLength(expected.length);
+    expect(new Set(rows.map(r => r.policy))).toEqual(new Set(expected));
   });
 
   it('skips malformed lines, honors the per-run cap, and defers the rest', async () => {
@@ -214,15 +444,15 @@ describe('syncRouteShadowEvaluations', () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-B' }), { lane: 'alpha' }, 2));
 
     const first = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
-    // Eleven always-on policies: the row cap floors at the policy count, so
-    // one request's eleven records land and the second request defers whole.
-    expect(first).toMatchObject({ requests_seen: 3, invalid_rows: 1, evaluated: 11, deferred_rows: 1 });
-    expect(shadowRows()).toHaveLength(11);
+    // Fifty-six always-on policies: the row cap floors at the policy count, so
+    // one request's fifty-six records land and the second request defers whole.
+    expect(first).toMatchObject({ requests_seen: 3, invalid_rows: 1, evaluated: 56, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(56);
 
     const second = await syncRouteShadowEvaluations({ runsDir: runs, maxEvals: 1, deps: deps() });
-    expect(second).toMatchObject({ requests_seen: 1, evaluated: 11, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(22);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-A', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B', 'RQ-B']);
+    expect(second).toMatchObject({ requests_seen: 1, evaluated: 56, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(112);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual([...Array(56).fill('RQ-A'), ...Array(56).fill('RQ-B')]);
   });
 
   it('defers valid rows when evidence reads fail and retries next run', async () => {
@@ -233,8 +463,8 @@ describe('syncRouteShadowEvaluations', () => {
     expect(() => readFileSync(join(runs, 'metrics/route.shadow.jsonl'), 'utf8')).toThrow();
 
     const recovered = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
-    expect(recovered).toMatchObject({ evaluated: 11, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(11);
+    expect(recovered).toMatchObject({ evaluated: 56, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(56);
   });
 
   it('counts evaluation failures without stalling the journal', async () => {
@@ -244,25 +474,26 @@ describe('syncRouteShadowEvaluations', () => {
       record: async () => { throw new Error('never reached'); },
     });
     const result = await syncRouteShadowEvaluations({ runsDir: runs, deps: boom });
-    // All eleven always-on policies' evaluations throw — counted per policy,
+    // All fifty-six always-on policies' evaluations throw — counted per policy,
     // never retried, and the watermark still advances past the row.
-    expect(result).toMatchObject({ evaluated: 0, failed: 11, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 0, failed: 56, deferred_rows: 0 });
     // The failed row still advanced the watermark — poison cannot stall.
     const state = JSON.parse(readFileSync(join(runs, SHADOW_EVAL_STATE_RELATIVE), 'utf8'));
     expect(state.offset).toBeGreaterThan(0);
   });
 
-  it('evaluates tune-weights, tokens-per-merge, ci-first-pass, wall-time-per-merge, review-acceptance, merge-latency, empty-finish-rate, merge-queue-friction, review-load, launch-failure-rate and provider-wall-rate beside class-failure-avoidance', async () => {
+  it('evaluates tune-weights, tokens-per-merge, ci-first-pass, wall-time-per-merge, review-acceptance, merge-latency, empty-finish-rate, merge-queue-friction, review-load, launch-failure-rate, provider-wall-rate, empty-error-rate, pool-throttle-rate, queue-wait, nonzero-exit-rate, revert-rate, publish-yield, empty-starvation-rate, pool-pct-per-merge, publish-wait, diff-size, session-handoff-rate, launch-give-up-rate, break-master-rate, ci-wall, batch-retry-rate, noop-rate, cost-per-merge, cache-write-share, recovery-respawn-rate, launch-footprint, cpu-footprint, memory-headroom and passk beside class-failure-avoidance', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-1' }), { lane: 'alpha' }, 1));
     const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
     const result = await syncRouteShadowEvaluations({
       runsDir: runs,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    // One request row, twelve policy records.
-    expect(result).toMatchObject({ evaluated: 12, failed: 0, deferred_rows: 0 });
+    // One request row, fifty-seven policy records — the fifty-six
+    // outcome-evidence policies plus tune-weights on the live weights read.
+    expect(result).toMatchObject({ evaluated: 57, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
-    expect(rows).toHaveLength(12);
+    expect(rows).toHaveLength(57);
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     expect(byPolicy['class-failure-avoidance']).toMatchObject({ live_lane: 'alpha', shadow_lane: 'beta', disagreed: true });
     // tune-weights: beta's recorded 1.2 beats unproposed alpha's 1.0 prior.
@@ -333,6 +564,152 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
+    // And no outcome carried queue-wait evidence either, so
+    // queue-wait reports the same honest absence beside them.
+    expect(byPolicy[QUEUE_WAIT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_queue_wait_evidence'],
+    });
+    // revert-rate reads the merge verdicts the same outcomes recorded:
+    // beta's three held merges clear the bar at a 0 revert rate while
+    // alpha's single merged outcome stays under it.
+    expect(byPolicy[REVERT_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['revert_preference', 'no_escalation'],
+    });
+    // And no outcome's standing publish row recorded a verdict either,
+    // so publish-yield reports the same honest absence beside them.
+    expect(byPolicy[PUBLISH_YIELD_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_publish_evidence'],
+    });
+    // And no outcome's job carried a recorded empty-job WHY tag either,
+    // so empty-starvation-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_STARVATION_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_starvation_evidence'],
+    });
+    // And no held merge recorded pool_pct_used either, so
+    // pool-pct-per-merge reports the same honest absence beside them.
+    expect(byPolicy[POOL_PCT_PER_MERGE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_pct_evidence'],
+    });
+    // And no outcome carried publish-wait evidence either, so
+    // publish-wait reports the same honest absence beside them.
+    expect(byPolicy[PUBLISH_WAIT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_publish_wait_evidence'],
+    });
+    // And no outcome carried diff-size evidence either, so
+    // diff-size reports the same honest absence beside them.
+    expect(byPolicy[DIFF_SIZE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_diff_evidence'],
+    });
+    // And no outcome proves a wall-check channel was live either —
+    // no claim, advisory or market evaluation — so
+    // session-handoff-rate reports the same honest absence.
+    expect(byPolicy[SESSION_HANDOFF_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_handoff_evidence'],
+    });
+    // And no outcome carries a severity-resolved launch-attempt
+    // receipt either, so launch-give-up-rate reports the same
+    // honest absence beside them.
+    expect(byPolicy[LAUNCH_GIVE_UP_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_launch_giveup_evidence'],
+    });
+    // break-master-rate reads the same merge verdicts revert-rate did:
+    // beta's three merged outcomes clear the bar at a 0 breakage rate
+    // while alpha's single merged outcome stays under it.
+    expect(byPolicy[BREAK_MASTER_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['break_master_preference', 'no_escalation'],
+    });
+    // And no outcome carried a recorded ci_wall_s boundary pair
+    // either, so ci-wall reports the same honest absence beside
+    // them.
+    expect(byPolicy[CI_WALL_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_ci_wall_evidence'],
+    });
+    // And no outcome's member carried a recorded task_outcome word
+    // either — solo jobs record none — so batch-retry-rate reports
+    // the same honest absence beside them.
+    expect(byPolicy[BATCH_RETRY_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_batch_retry_evidence'],
+    });
+    // And no held merge recorded cost_usd either, so
+    // cost-per-merge reports the same honest absence beside them.
+    expect(byPolicy[COST_PER_MERGE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_cost_evidence'],
+    });
+    // And no outcome carried a complete token breakdown either, so
+    // cache-write-share reports the same honest absence beside them.
+    expect(byPolicy[CACHE_WRITE_SHARE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_cache_write_evidence'],
+    });
+    // And no outcome recorded a finish verdict or a claude_recovery
+    // spawn receipt either, so recovery-respawn-rate reports the same
+    // honest absence beside them.
+    expect(byPolicy[RECOVERY_RESPAWN_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_respawn_evidence'],
+    });
+    // And no outcome resolved a launch-cost probe row either, so
+    // launch-footprint reports the same honest absence beside them.
+    expect(byPolicy[LAUNCH_FOOTPRINT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_launch_proc_evidence'],
+    });
+    // cpu-footprint reads the same probe rows' CPU figure, so it
+    // reports the same honest absence beside them.
+    expect(byPolicy[CPU_FOOTPRINT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_cpu_footprint_evidence'],
+    });
+    // And no outcome's standing launch row recorded a host memory
+    // reading either, so memory-headroom reports the same honest
+    // absence beside them.
+    expect(byPolicy[MEMORY_HEADROOM_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_memory_headroom_evidence'],
+    });
+    // And no outcome carried an eval pass^k score either, so passk
+    // reports the same honest absence beside them.
+    expect(byPolicy[PASSK_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_passk_evidence'],
+    });
+    // And no outcome carried a node-runner verdict either, so
+    // node-failure-rate reports the same honest absence beside them.
+    expect(byPolicy[NODE_FAILURE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_node_failure_evidence'],
+    });
+    // And no outcome carried a session-pool finish verdict either, so
+    // session-pool-lease-rate reports the same honest absence beside them.
+    expect(byPolicy[SESSION_POOL_LEASE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_session_pool_evidence'],
+    });
   });
 
   it('evaluates tokens-per-merge on recorded token evidence without any weights journal', async () => {
@@ -345,7 +722,7 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => tokenOutcomes }),
     });
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded 400 tokens each against alpha's 1000 —
@@ -413,6 +790,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates ci-first-pass on recorded CI verdicts without any weights journal', async () => {
@@ -425,9 +814,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ciOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort went 3/3 first-pass against alpha's 1/3 — the
@@ -489,6 +878,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates wall-time-per-merge on recorded wall evidence without any weights journal', async () => {
@@ -501,9 +902,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded a 300s mean wall against alpha's
@@ -553,6 +954,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates review-acceptance on recorded review verdicts without any weights journal', async () => {
@@ -572,9 +985,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => reviewOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort went 3/3 accepted against alpha's 2/3 — the
@@ -630,6 +1043,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates merge-latency on recorded merge-latency evidence without any weights journal', async () => {
@@ -642,9 +1067,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => ttmOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's held merges recorded a 1800s mean opened-to-merged against
@@ -694,6 +1119,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates empty-finish-rate on recorded finish verdicts without any weights journal', async () => {
@@ -717,9 +1154,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => emptyOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded zero empty finishes against alpha's 1-in-4 —
@@ -763,6 +1200,18 @@ describe('syncRouteShadowEvaluations', () => {
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
     });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
+    });
   });
 
   it('evaluates merge-queue-friction on recorded merge-queue evidence without any weights journal', async () => {
@@ -797,9 +1246,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => frictionOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded zero queue friction against alpha's 2-in-4 —
@@ -829,6 +1278,18 @@ describe('syncRouteShadowEvaluations', () => {
     expect(byPolicy[PROVIDER_WALL_RATE_SHADOW_POLICY]).toMatchObject({
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
+    });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
     });
   });
 
@@ -865,9 +1326,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => loadOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a mean of 2 findings against alpha's 6 —
@@ -897,6 +1358,18 @@ describe('syncRouteShadowEvaluations', () => {
     expect(byPolicy[PROVIDER_WALL_RATE_SHADOW_POLICY]).toMatchObject({
       live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
       support_status: 'insufficient_support', reason_codes: ['no_provider_wall_evidence'],
+    });
+    // And no finish row carried an empty-diff classification either, so
+    // empty-error-rate reports the same honest absence beside them.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_empty_error_evidence'],
+    });
+    // And no outcome carried run evidence either, so pool-throttle-rate
+    // reports the same honest absence beside them.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'insufficient_support', reason_codes: ['no_pool_throttle_evidence'],
     });
   });
 
@@ -930,9 +1403,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => launchOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 launch-failure rate against
@@ -981,9 +1454,9 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ outcomes: async () => wallOutcomes }),
     });
-    // Eleven outcome-evidence policies evaluate; tune-weights stays out
+    // Fifty-six always-on policies evaluate; tune-weights stays out
     // while the weights journal retains nothing.
-    expect(result).toMatchObject({ evaluated: 11, failed: 0, deferred_rows: 0 });
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
     const rows = shadowRows().map(l => JSON.parse(l));
     const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
     // beta's cohort recorded a 1-in-4 provider-wall rate against
@@ -998,16 +1471,259 @@ describe('syncRouteShadowEvaluations', () => {
     ]);
   });
 
+  it('evaluates empty-error-rate on recorded empty-class evidence without any weights journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-EE-1' }), { lane: 'alpha' }, 1));
+    const eeOutcome = (job_id: string, lane: string, merged: boolean | null, empty_class: RouterOutcome['empty_class']): RouterOutcome => ({
+      ...mkOutcome(job_id, lane, merged), empty_class,
+    });
+    const classOutcomes = [
+      // alpha (live): four classification-evidenced outcomes, two
+      // carrying an 'error'-class empty finish — the tally counts
+      // every member outcome, so the in-flight claim's recorded
+      // classification counts the same as a held merge's: an
+      // infra-error empty is recorded on the job regardless of merge
+      // resolution — a retried-then-merged job still burned the
+      // error-class finish the merge verdict cannot see.
+      eeOutcome('e1', 'alpha', true, 'no_diff'),
+      eeOutcome('e2', 'alpha', true, 'error'),
+      eeOutcome('e3', 'alpha', false, 'unknown'),
+      eeOutcome('e4', 'alpha', null, 'error'),
+      // beta: four classification-evidenced outcomes, one 'error' —
+      // strictly lower rate (1 over 4 against alpha's 2 over 4). The
+      // no_diff and unknown labels stay in the denominator as
+      // classified non-error evidence, the same split the producer's
+      // own empty_error_rate rollup keeps.
+      eeOutcome('e5', 'beta', true, 'no_diff'),
+      eeOutcome('e6', 'beta', true, 'no_diff'),
+      eeOutcome('e7', 'beta', false, 'unknown'),
+      eeOutcome('e8', 'beta', true, 'error'),
+      // An outcome whose retained window recorded no empty-diff
+      // classification contributes nothing — unknown empty behavior
+      // is never scored.
+      eeOutcome('e9', 'alpha', true, null),
+    ];
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ outcomes: async () => classOutcomes }),
+    });
+    // Fifty-six always-on policies evaluate; tune-weights stays out
+    // while the weights journal retains nothing.
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    // beta's cohort recorded a 1-in-4 error-class share against
+    // alpha's 2-in-4 — the clean-classification pick disagrees with
+    // the live alpha lane.
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['empty_error_preference', 'no_escalation'],
+    });
+    expect(byPolicy[EMPTY_ERROR_RATE_SHADOW_POLICY].lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', empty_error_known: 4, empty_error_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', empty_error_known: 4, empty_error_rate: 0.25 }),
+    ]);
+  });
+
+  it('evaluates pool-throttle-rate on recorded pool-throttle evidence without any weights journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-PT-1' }), { lane: 'alpha' }, 1));
+    const ptOutcome = (job_id: string, lane: string, merged: boolean | null, claimed: boolean, throttled: boolean): RouterOutcome => ({
+      ...mkOutcome(job_id, lane, merged), claimed,
+      pool_kind: throttled ? 'usage_limit' : null,
+    });
+    const throttleOutcomes = [
+      // alpha (live): four run-evidenced outcomes, two carrying a
+      // recorded pool receipt — a slot-throttle detection the merge
+      // verdict cannot see: a throttled run that recovered and
+      // merged still burned the limit window.
+      ptOutcome('p1', 'alpha', true, true, false),
+      ptOutcome('p2', 'alpha', true, true, true),
+      ptOutcome('p3', 'alpha', false, true, true),
+      ptOutcome('p4', 'alpha', null, true, false),
+      // beta: four run-evidenced outcomes, one recorded pool receipt —
+      // strictly lower rate (1 over 4 against alpha's 2 over 4). The
+      // pool-only row proves the run without a surviving claim
+      // receipt — detection-time execution evidence.
+      ptOutcome('p5', 'beta', true, true, false),
+      ptOutcome('p6', 'beta', true, true, false),
+      ptOutcome('p7', 'beta', false, true, false),
+      ptOutcome('p8', 'beta', true, false, true),
+      // An outcome whose retained window carries neither a claim, a
+      // provider-wall receipt nor a pool receipt contributes nothing —
+      // unknown throttle behavior is never scored.
+      ptOutcome('p9', 'alpha', true, false, false),
+    ];
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ outcomes: async () => throttleOutcomes }),
+    });
+    // Fifty-six always-on policies evaluate; tune-weights stays out
+    // while the weights journal retains nothing.
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    // beta's cohort recorded a 1-in-4 slot-throttle rate against
+    // alpha's 2-in-4 — the low-throttle pick disagrees with the live
+    // alpha lane.
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['pool_throttle_preference', 'no_escalation'],
+    });
+    expect(byPolicy[POOL_THROTTLE_RATE_SHADOW_POLICY].lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', pool_throttle_known: 4, pool_throttle_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', pool_throttle_known: 4, pool_throttle_rate: 0.25 }),
+    ]);
+  });
+
+  it('evaluates queue-wait on recorded queue-wait evidence without any weights journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-QW-1' }), { lane: 'alpha' }, 1));
+    const qwOutcome = (job_id: string, lane: string, merged: boolean | null, wait: number | null): RouterOutcome => ({
+      ...mkOutcome(job_id, lane, merged), queue_wait_s: wait,
+    });
+    const waitOutcomes = [
+      // alpha (live): four outcomes carrying recorded queue waits —
+      // the tally counts every member outcome, so the in-flight
+      // claim's wait counts the same as a held merge's: the wait is
+      // recorded on the job before its run resolves.
+      qwOutcome('w1', 'alpha', true, 100),
+      qwOutcome('w2', 'alpha', true, 200),
+      qwOutcome('w3', 'alpha', false, 300),
+      qwOutcome('w4', 'alpha', null, 400),
+      // beta: four recorded waits averaging far lower — strictly
+      // undercutting alpha's 250s mean.
+      qwOutcome('w5', 'beta', true, 10),
+      qwOutcome('w6', 'beta', true, 20),
+      qwOutcome('w7', 'beta', false, 30),
+      qwOutcome('w8', 'beta', true, 40),
+      // An outcome whose retained window recorded no
+      // arrival→first-dispatch pair contributes nothing — unknown
+      // wait is never scored as a zero.
+      qwOutcome('w9', 'alpha', true, null),
+    ];
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ outcomes: async () => waitOutcomes }),
+    });
+    // Fifty-six always-on policies evaluate; tune-weights stays out
+    // while the weights journal retains nothing.
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    // beta's cohort recorded a 25s mean queue wait against alpha's
+    // 250s — the low-wait pick disagrees with the live alpha lane.
+    expect(byPolicy[QUEUE_WAIT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['queue_wait_preference', 'no_escalation'],
+    });
+    expect(byPolicy[QUEUE_WAIT_SHADOW_POLICY].lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', queue_wait_known: 4, queue_wait_s_mean: 250 }),
+      expect.objectContaining({ lane: 'beta', queue_wait_known: 4, queue_wait_s_mean: 25 }),
+    ]);
+  });
+
+  it('evaluates publish-wait on recorded publish-wait evidence without any weights journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-PW-1' }), { lane: 'alpha' }, 1));
+    const pwOutcome = (job_id: string, lane: string, merged: boolean | null, wait: number | null): RouterOutcome => ({
+      ...mkOutcome(job_id, lane, merged), publish_wait_s: wait,
+    });
+    const waitOutcomes = [
+      // alpha (live): four outcomes carrying recorded publish waits —
+      // the tally counts every member outcome, so the in-flight
+      // claim's wait counts the same as a held merge's: the wait is
+      // recorded when finished work reaches the station, before its
+      // merge resolution.
+      pwOutcome('p1', 'alpha', true, 100),
+      pwOutcome('p2', 'alpha', true, 200),
+      pwOutcome('p3', 'alpha', false, 300),
+      pwOutcome('p4', 'alpha', null, 400),
+      // beta: four recorded waits averaging far lower — strictly
+      // undercutting alpha's 250s mean.
+      pwOutcome('p5', 'beta', true, 10),
+      pwOutcome('p6', 'beta', true, 20),
+      pwOutcome('p7', 'beta', false, 30),
+      pwOutcome('p8', 'beta', true, 40),
+      // An outcome whose retained window recorded no finish→publish
+      // pair contributes nothing — unknown wait is never scored as a
+      // zero.
+      pwOutcome('p9', 'alpha', true, null),
+    ];
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ outcomes: async () => waitOutcomes }),
+    });
+    // Fifty-six always-on policies evaluate; tune-weights stays out
+    // while the weights journal retains nothing.
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    // beta's cohort recorded a 25s mean publish wait against alpha's
+    // 250s — the low-wait pick disagrees with the live alpha lane.
+    expect(byPolicy[PUBLISH_WAIT_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['publish_wait_preference', 'no_escalation'],
+    });
+    expect(byPolicy[PUBLISH_WAIT_SHADOW_POLICY].lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', publish_wait_known: 4, publish_wait_s_mean: 250 }),
+      expect.objectContaining({ lane: 'beta', publish_wait_known: 4, publish_wait_s_mean: 25 }),
+    ]);
+  });
+
+  it('evaluates diff-size on recorded diff-size evidence without any weights journal', async () => {
+    await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-DS-1' }), { lane: 'alpha' }, 1));
+    const dsOutcome = (job_id: string, lane: string, merged: boolean | null, lines: number | null): RouterOutcome => ({
+      ...mkOutcome(job_id, lane, merged), diff_lines: lines,
+    });
+    const sizeOutcomes = [
+      // alpha (live): four outcomes carrying recorded diff sizes —
+      // the tally counts every member outcome, so the in-flight
+      // claim's size counts the same as a held merge's: the size is
+      // recorded when the job's last finish ran, before its merge
+      // resolution.
+      dsOutcome('d1', 'alpha', true, 1000),
+      dsOutcome('d2', 'alpha', true, 2000),
+      dsOutcome('d3', 'alpha', false, 3000),
+      dsOutcome('d4', 'alpha', null, 4000),
+      // beta: four recorded sizes averaging far lower — strictly
+      // undercutting alpha's 2500-line mean.
+      dsOutcome('d5', 'beta', true, 100),
+      dsOutcome('d6', 'beta', true, 200),
+      dsOutcome('d7', 'beta', false, 300),
+      dsOutcome('d8', 'beta', true, 400),
+      // An outcome whose retained window recorded no usable line
+      // total contributes nothing — unknown size is never scored as
+      // a guessed small or large diff.
+      dsOutcome('d9', 'alpha', true, null),
+    ];
+    const result = await syncRouteShadowEvaluations({
+      runsDir: runs,
+      deps: deps({ outcomes: async () => sizeOutcomes }),
+    });
+    // Fifty-six always-on policies evaluate; tune-weights stays out
+    // while the weights journal retains nothing.
+    expect(result).toMatchObject({ evaluated: 56, failed: 0, deferred_rows: 0 });
+    const rows = shadowRows().map(l => JSON.parse(l));
+    const byPolicy = Object.fromEntries(rows.map(r => [r.policy, r]));
+    // beta's cohort recorded a 250-line mean diff against alpha's
+    // 2500 — the small-diff pick disagrees with the live alpha lane.
+    expect(byPolicy[DIFF_SIZE_SHADOW_POLICY]).toMatchObject({
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['diff_size_preference', 'no_escalation'],
+    });
+    expect(byPolicy[DIFF_SIZE_SHADOW_POLICY].lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', diff_lines_known: 4, diff_lines_mean: 2500 }),
+      expect.objectContaining({ lane: 'beta', diff_lines_known: 4, diff_lines_mean: 250 }),
+    ]);
+  });
+
   it('records only the outcome-evidence policies when the weights read is missing, empty, unreadable-state or throwing', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-TW-2' }), { lane: 'alpha' }, 1));
     // Empty class-scoped table: no usable proposals -> tune-weights stays
-    // out while the eleven outcome-evidence policies still record.
+    // out while the fifty-six outcome-evidence policies still record.
     const empty = await syncRouteShadowEvaluations({
       runsDir: runs,
       deps: deps({ weights: async () => weightRead(new Map()) }),
     });
-    expect(empty.evaluated).toBe(11);
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]);
+    expect(empty.evaluated).toBe(56);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY, REVIEW_UNJUDGED_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, DIFF_BREADTH_SHADOW_POLICY]);
     // The watermark stays — only the output ledger resets between cases.
     rmSync(join(runs, 'metrics/route.shadow.jsonl'));
 
@@ -1017,8 +1733,8 @@ describe('syncRouteShadowEvaluations', () => {
       runsDir: runs,
       deps: deps({ weights: async () => { throw new Error('weights down'); } }),
     });
-    expect(threw).toMatchObject({ state: 'read', evaluated: 11 });
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]);
+    expect(threw).toMatchObject({ state: 'read', evaluated: 56 });
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY, REVIEW_UNJUDGED_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, DIFF_BREADTH_SHADOW_POLICY]);
     rmSync(join(runs, 'metrics/route.shadow.jsonl'));
 
     // A non-read state (missing journal) is the same absence.
@@ -1029,32 +1745,56 @@ describe('syncRouteShadowEvaluations', () => {
         weights: async () => ({ state: 'missing', path: 'x', weights: new Map(), proposals: 0, malformed: 0, truncated: false }),
       }),
     });
-    expect(missing.evaluated).toBe(11);
-    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY]);
+    expect(missing.evaluated).toBe(56);
+    expect(shadowRows().map(l => JSON.parse(l).policy)).toEqual(['class-failure-avoidance', TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CACHE_WRITE_SHARE_SHADOW_POLICY, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, PASSK_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY, REVIEW_UNJUDGED_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, DIFF_BREADTH_SHADOW_POLICY]);
   });
 
   it('admits a request row only when every policy record fits the per-run cap', async () => {
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-A' }), { lane: 'alpha' }, 1));
     await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: 'RQ-CAP-B' }), { lane: 'alpha' }, 2));
     const table = new Map([[tuneWeightEvidenceKey('standard', 'beta'), 1.2]]);
-    // maxEvals 1 under twelve policies: the row cap floors at the policy
-    // count so the journal cannot stall — one row's twelve records land,
+    // maxEvals 1 under fifty-seven policies: the row cap floors at the policy
+    // count so the journal cannot stall — one row's fifty-seven records land,
     // the second row defers whole rather than half-evaluating.
     const first = await syncRouteShadowEvaluations({
       runsDir: runs, maxEvals: 1,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    expect(first).toMatchObject({ evaluated: 12, deferred_rows: 1 });
-    expect(shadowRows()).toHaveLength(12);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A']);
+    expect(first).toMatchObject({ evaluated: 57, deferred_rows: 1 });
+    expect(shadowRows()).toHaveLength(57);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(Array(57).fill('RQ-CAP-A'));
 
     const second = await syncRouteShadowEvaluations({
       runsDir: runs, maxEvals: 1,
       deps: deps({ weights: async () => weightRead(table) }),
     });
-    expect(second).toMatchObject({ evaluated: 12, deferred_rows: 0 });
-    expect(shadowRows()).toHaveLength(24);
-    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual(['RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-A', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B', 'RQ-CAP-B']);
+    expect(second).toMatchObject({ evaluated: 57, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(114);
+    expect(shadowRows().map(l => JSON.parse(l).job)).toEqual([...Array(57).fill('RQ-CAP-A'), ...Array(57).fill('RQ-CAP-B')]);
+  });
+
+  it('drains MAX_SHADOW_REQUESTS_PER_RUN request rows per run on the default budget', async () => {
+    // Twelve pending requests under the default (record-denominated
+    // override absent) budget: the floor admits ten full request
+    // evaluations — 560 records at fifty-six policies — and defers the
+    // remaining two whole. The flat 100-record cap this replaces
+    // admitted barely one request at the current registry size, so the
+    // request floor is what keeps the per-cadence drain at the rate the
+    // original ~11-policy registry provided.
+    for (let i = 1; i <= 12; i++) {
+      await recordShadowRouteRequest(runs, buildShadowRouteRequestRow(mkRequest({ job: `RQ-DEF-${i}` }), { lane: 'alpha' }, i));
+    }
+    const first = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(first).toMatchObject({ requests_seen: 12, invalid_rows: 0, evaluated: 560, failed: 0, deferred_rows: 2 });
+    expect(shadowRows()).toHaveLength(560);
+    expect(new Set(shadowRows().map(l => JSON.parse(l).job))).toEqual(
+      new Set(Array.from({ length: 10 }, (_, i) => `RQ-DEF-${i + 1}`)),
+    );
+
+    const second = await syncRouteShadowEvaluations({ runsDir: runs, deps: deps() });
+    expect(second).toMatchObject({ requests_seen: 2, evaluated: 112, failed: 0, deferred_rows: 0 });
+    expect(shadowRows()).toHaveLength(672);
+    expect(shadowRows().slice(-112).map(l => JSON.parse(l).job)).toEqual([...Array(56).fill('RQ-DEF-11'), ...Array(56).fill('RQ-DEF-12')]);
   });
 });
 

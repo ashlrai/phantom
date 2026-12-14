@@ -2175,7 +2175,14 @@ describe('fleet supply work', () => {
       ]) {
         log.mockClear();
         expect(await cmdFleetSupplyWork(args)).toBe(0);
-        expect(log.mock.calls.flat().join('\n')).toContain('phm fleet supply --lane <lane>');
+        const printed = log.mock.calls.flat().join('\n');
+        expect(printed).toContain('phm fleet supply --lane <lane>');
+        // The work usage alone is a two-line skeleton; --help must answer the
+        // same full reference `phm fleet supply --help` prints — the shared
+        // description naming what --contributor lists and where the
+        // contribution flow is documented — not stop at the flag spellings.
+        expect(printed).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(printed).toContain('Default: counts launches');
       }
     } finally { log.mockRestore(); }
   });
@@ -2442,6 +2449,28 @@ describe('fleet supply work', () => {
         expect(await cmdFleetSupplyWork(args)).toBe(2);
       }
       for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
+    });
+
+    it('names the mode flag an orphaned --n needs rather than a lane-id error', async () => {
+      // `--n` bounds a mode's page — the --lane suggestion count or the
+      // --contributor ranked window. With neither mode flag it has nothing
+      // to bound, so the refusal names the missing mode: the lane-id check
+      // must never answer a --lane the caller never typed as malformed.
+      // Fails before any source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        for (const args of [['--n', '5'], ['--n=5'], ['--n', '5', '--json']]) {
+          err.mockClear(); log.mockClear();
+          expect(await cmdFleetSupplyWork(args)).toBe(2);
+          const text = args.includes('--json')
+            ? JSON.parse(log.mock.calls[0]![0]).error.message
+            : err.mock.calls[0]![0];
+          expect(text).toContain('--n');
+          expect(text).toContain('--contributor');
+          expect(text).not.toContain('must be a lane id');
+        }
+      } finally { err.mockRestore(); log.mockRestore(); }
     });
 
     it('rejects malformed --skip values before any source read', async () => {
@@ -4329,6 +4358,119 @@ describe('fleet supply work', () => {
         // "no pickable items" claim would be false.
         expect(text).toContain('ROADMAP.md:1 — Roadmap only');
         expect(text).not.toContain('No pickable items');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the no-verified-clean verdict when every ranked item carries doubt', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The all-doubtful page: every issue the scan found is possibly-
+        // landed or tracker-flagged and no checkout-local item exists, so
+        // the whole ranked supply sits in a doubt tier. The per-item marks
+        // and the landed/flagged notices name each item's doubt, but only
+        // this verdict says the page holds no verified-clean candidate at
+        // all — an all-doubtful list must not read as equal options.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(8001, 'Landed work', ['help wanted']),
+            issue(8002, 'Flagged work', ['help wanted', 'wontfix']),
+          ],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readMergedRefs: async (n: number) =>
+            n === 8001 ? { refs: [9701], truncated: false } : { refs: [], truncated: false },
+        };
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        let text = out.join('\n');
+        expect(text).toContain('No verified-clean supply');
+        expect(text).toContain('possibly-landed');
+        expect(text).toContain('agent-ready');
+        expect(text).toContain('docs/COMMUNITY.md#how-feedback-gets-triaged');
+        // The verdict is a supply-wide claim, not a per-page one: a clean
+        // issue anywhere in the ranked supply keeps it silent even when
+        // the doubtful items still fill the page.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...deps,
+          readIssues: async () => [
+            issue(8003, 'Clean work', ['help wanted']),
+            issue(8001, 'Landed work', ['help wanted']),
+            issue(8002, 'Flagged work', ['help wanted', 'wontfix']),
+          ],
+        })).toBe(0);
+        text = out.join('\n');
+        expect(text).not.toContain('No verified-clean supply');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('stays silent on the no-verified-clean verdict when doubt is only check-first evidence', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Clean-tier items carrying only non-demoting marks — a closed-
+        // unmerged prior attempt and an open in-flight claim — are still
+        // verified-clean supply: the marks say "check before starting",
+        // not "this may be landed or unpickable". Counting them as doubt
+        // would cry exhausted-clean-supply over a healthy page.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Attempted work', source: 'GitHub issue #8101', dataClass: 'public' as const,
+            labels: ['help wanted'],
+            guidance: 'Reference "Fixes #8101" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 1, refs: new Map([[8101, [8200]]]) }),
+          readMergedRefs: async () => ({ refs: [], unmerged: [8150], truncated: false }),
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        // The item lists with both check-first marks and stays clean-tier.
+        expect(text).toContain('GitHub issue #8101');
+        expect(text).toContain('in flight:');
+        expect(text).toContain('unmerged PR');
+        expect(text).not.toContain('No verified-clean supply');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the no-verified-clean verdict when every landed-work check is unfinished', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Every issue's timeline read failed, so no landed-work verdict
+        // completed: the items sit in the clean tier by default but none
+        // is verified-clean — an absent mark is an unrun check, not a
+        // clean bill. The verdict names that doubt rather than letting
+        // the page read as untouched supply.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Unchecked work', source: 'GitHub issue #8201', dataClass: 'public' as const,
+            labels: ['help wanted'],
+            guidance: 'Reference "Fixes #8201" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          // A null read is the unreadable-timeline verdict: the issue lands
+          // under mergedRefsUnknown and its landed check never completed.
+          readMergedRefs: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('merged-refs unknown');
+        expect(text).toContain('No verified-clean supply');
+        expect(text).toContain('unfinished merged-reference check');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 

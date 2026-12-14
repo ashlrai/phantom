@@ -51,3 +51,19 @@ it('handles help and rejects invalid arguments before reading', async () => {
   }
   expect(read).not.toHaveBeenCalled();
 });
+
+it('answers a --json usage failure with the standard command envelope, not bare stderr', async () => {
+  const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const read = vi.fn(fixture);
+  expect(await cmdFleetMains(['--wat', '--json'], { read })).toBe(2);
+  expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+    schemaVersion: 1, command: 'mains', readOnly: true,
+    error: { code: 'usage', message: 'ashlr fleet mains [--json]', fix: 'Run: phm fleet mains --help' },
+  });
+  expect(err).toHaveBeenCalledOnce();
+  out.mockClear();
+  expect(await cmdFleetMains(['--json', '--json'], { read })).toBe(2);
+  expect(JSON.parse(String(out.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'mains', readOnly: true });
+  expect(read).not.toHaveBeenCalled();
+});

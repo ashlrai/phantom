@@ -95,7 +95,7 @@ export function buildMapMessages(scan: { source: MapMessages['source']; matched:
 }
 
 /** `limit` is a whole number from 1 to 100; null when it is anything else. */
-export function parseMapMessagesLimit(value: string): number | null {
+function parseMapMessagesLimit(value: string): number | null {
   return /^[1-9][0-9]{0,3}$/.test(value) && Number(value) <= MAP_MESSAGES_MAX_LIMIT ? Number(value) : null;
 }
 
@@ -106,7 +106,7 @@ export function parseMapMessagesLimit(value: string): number | null {
  * validated by the same parser — so the CLI, the API and `phm messages`
  * itself can never disagree on what a value means.
  */
-export function parseMapMessagesQuery(input: MapMessagesFlags = {}, now = Date.now()):
+function parseMapMessagesQuery(input: MapMessagesFlags = {}, now = Date.now()):
   { ok: true; query: AgentMessagesQuery & { since: number; limit: number } } | { ok: false; error: string } {
   const since = parseSince(input.since ?? MAP_MESSAGES_DEFAULT_SINCE, now);
   if (since === null) return { ok: false, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' };

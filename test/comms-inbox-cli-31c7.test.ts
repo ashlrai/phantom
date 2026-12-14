@@ -44,6 +44,27 @@ it('posts to the shared inbox with cli attribution and returns receiver duplicat
   expect(output()).toEqual({ sourceState: inbox.sourceState, entries: inbox.entries.map(({ at, source, priority, text }) => ({ at, source, priority, text })) });
 });
 
+it('filters the read to the one entry whose own id strictly equals --id', async () => {
+  const { runsDir, file, command, output } = setup();
+  writeFileSync(file, 'first fake order', { mode: 0o600 });
+  expect(await command(['post', '--file', file])).toBe(0);
+  writeFileSync(file, 'second fake order', { mode: 0o600 });
+  expect(await command(['post', '--file', file])).toBe(0);
+  const inbox = await readInboxEntries({ runsDir });
+  expect(inbox.sourceState).toBe('healthy');
+  expect(inbox.entries).toHaveLength(2);
+  const older = inbox.entries[1]!;
+  expect(older.id).toBeTruthy();
+  expect(await command(['read', '--id', older.id!, '--json'])).toBe(0);
+  expect(output().entries.map((entry: { text: string }) => entry.text)).toEqual(['first fake order']);
+  // A well-formed id no entry owns is an honest empty page; a malformed
+  // value refuses before the store read like every other flag.
+  expect(await command(['read', '--id', 'cli-0000000000000000', '--json'])).toBe(0);
+  expect(output().entries).toEqual([]);
+  expect(await command(['read', '--id', 'has space', '--json'])).toBe(2);
+  expect(output()).toEqual({ status: 'invalid' });
+});
+
 it('refuses empty, secret-shaped and oversized input without appending', async () => {
   const { runsDir, file, command, output } = setup();
   for (const [body, reason] of [

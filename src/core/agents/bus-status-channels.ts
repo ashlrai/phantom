@@ -61,9 +61,9 @@
  * the sync read leaves `channelHealth`/`agentSessions`/`commsAgent`
  * absent rather than reporting sections it never ran — the same
  * optional-section contract `work mine`'s `seats`/`forum`/`peers`/
- * `peerDispatch`/`trail` reads keep. The `status` verb and both
- * bus-status MCP tools serve this composition, so the CLI and MCP
- * surfaces stay identical.
+ * `peerDispatch`/`trail` reads keep. The `status` verb, the
+ * `phm fleet bus-status` verb and both bus-status MCP tools serve this
+ * composition, so the CLI and MCP surfaces stay identical.
  *
  * Read-only: the probe takes no writer lock, writes nothing, sends
  * nothing and grants nothing; the health projection itself never reads
