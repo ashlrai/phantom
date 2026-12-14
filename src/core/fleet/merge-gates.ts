@@ -84,17 +84,17 @@ import {
   type WouldMergeRecord,
 } from './fleet-types.js';
 
-export const GATE_ROW_DOMAIN = 'ashlr:gate-result:v1\0';
-export const GATES_DIGEST_DOMAIN = 'ashlr:gates:v1\0';
+const GATE_ROW_DOMAIN = 'ashlr:gate-result:v1\0';
+const GATES_DIGEST_DOMAIN = 'ashlr:gates:v1\0';
 
 /** A judge's ship stays usable this long (it is bound to the diff hash, so a changed diff never reuses it). */
-export const JUDGE_VERDICT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const JUDGE_VERDICT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** SPEC-310B §2 G6: wait this long for the preferred judge lane, then any other qualifying lane. */
 export const JUDGE_PREFERENCE_WAIT_MS = 24 * 60 * 60 * 1000;
 /** Required checks still pending this long after the PR head was pushed are treated as failed. */
-export const CHECKS_MAX_PENDING_MS = 24 * 60 * 60 * 1000;
+const CHECKS_MAX_PENDING_MS = 24 * 60 * 60 * 1000;
 /** "Merges per day" is a rolling 24 h window: never more than the cap in ANY 24 h span. */
-export const DAILY_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
+const DAILY_CAP_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 const MAX_REASON_CHARS = 400;
 
@@ -223,7 +223,7 @@ export function openGatesDigest(rows: readonly Pick<GateResult, 'gate' | 'digest
   return sha256(`${GATES_DIGEST_DOMAIN}open\0${ordered.join('\n')}`);
 }
 
-export type GateLedgerAppend = (row: GateResult, grantId: string | null) => { ok: true } | { ok: false; reason: string };
+type GateLedgerAppend = (row: GateResult, grantId: string | null) => { ok: true } | { ok: false; reason: string };
 
 /**
  * Append a gate row unless the SAME decision (same digest) is already
@@ -311,7 +311,7 @@ export function mergeWithheldBecause(
 // G0 — authority
 // ---------------------------------------------------------------------------
 
-export interface G0Input {
+interface G0Input {
   /** `revert`: a post-merge-watch revert (U4). Holds and the daily cap do not apply; Stop still does. */
   purpose: 'change' | 'revert';
   policy: EffectivePolicy | null;
@@ -433,7 +433,7 @@ export function evaluateG0(input: G0Input): GateEvaluation {
 // G1 — protected paths
 // ---------------------------------------------------------------------------
 
-export interface G1Input {
+interface G1Input {
   /** Paths the diff touches (both sides of renames); null = the diff could not be parsed. */
   paths: readonly string[] | null;
   selfRepo: boolean;
@@ -518,7 +518,7 @@ export interface G2Input {
   producerLocal: boolean;
 }
 
-export interface G2Caps {
+interface G2Caps {
   maxRisk: MergeRisk;
   maxFiles: number;
   maxLines: number;
@@ -630,7 +630,7 @@ export function evaluateG2(input: G2Input): GateEvaluation & { caps: G2Caps } {
 // G3 — verification
 // ---------------------------------------------------------------------------
 
-export interface G3Input {
+interface G3Input {
   /** null = verification could not be run at all this pass. */
   verify: {
     ok: boolean;
@@ -808,7 +808,7 @@ export function allowedJudgeLanes(
   return widened ? lanes : lanes.slice(0, 1);
 }
 
-export interface G6Input {
+interface G6Input {
   proposalId: string;
   producerModel: string | undefined;
   diff: string;
@@ -824,7 +824,7 @@ export interface G6Input {
   eliteDirect?: { allow: readonly string[] | null } | null;
 }
 
-export interface G6Evaluation extends GateEvaluation {
+interface G6Evaluation extends GateEvaluation {
   judgeId: JudgeId | null;
   /** The latest verdict is missing / stale / from an ineligible judge — the pass may call a judge. */
   needsJudge: boolean;
@@ -1069,7 +1069,7 @@ export interface StatusObservation {
   state: string;
 }
 
-export interface G7ChecksInput {
+interface G7ChecksInput {
   enforcement: RepoEnforcement;
   /** Required contexts read from the server (rulesets + classic protection); null = unreadable. */
   required: readonly RequiredCheck[] | null;
@@ -1098,7 +1098,7 @@ export interface G7ChecksInput {
 const OK_CONCLUSIONS = new Set(['success', 'neutral', 'skipped']);
 const RED_CONCLUSIONS = new Set(['failure', 'timed_out', 'action_required', 'startup_failure']);
 
-export type CheckState = 'green' | 'red' | 'pending';
+type CheckState = 'green' | 'red' | 'pending';
 
 /** G7's run→state mapping; exported for the merge autopilot's identical read. */
 export function runState(run: CheckRunObservation): CheckState {

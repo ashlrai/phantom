@@ -489,6 +489,26 @@ authenticated identities, and a seat-to-seat send still needs both
 participantIds registered as bus identities — the same
 unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send` reports.
 
+`ashlr fleet seat-message --from <seat> --to <seat|owner> --text <text>
+[--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>]
+[--root <abs>] [--json]` is the fleet-CLI spelling of the same send —
+the verb an agent confined to `ashlr fleet` uses to speak AS a configured
+seat without shelling out to `phm` or reaching for an MCP server. It
+delegates to the same `runAgentBusSeatMessage` runner the MCP tool
+dispatches to, so the roster pre-check, seat/participantId resolution,
+owner-notice leg, secret-shape scrub and every honest verdict can never
+disagree across surfaces, and it prints the same
+`agent-bus.seat-message.v1` receipt as one JSON line either way. The
+flag grammar is the CLI's exact set — `--kind` outside note|context, a
+stray operand, a duplicate value flag or a `--ref` list over the v2
+bound is a usage error before dispatch — and `--root <absolute>`
+retargets only the fleet root the send resolves while the seat store
+(`~/.phantom/bots`), runs dir and owner-thread settings stay
+server-owned, the same split `phm bots message` keeps. Exit 0 on
+`posted`/`duplicate`/`accepted`/`sent`, 2 on `invalid` or a usage error
+(the fleet write-verb convention `fleet bus-send` keeps), 1 on any other
+refused or failed status.
+
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,
 kind/provider, state, admission, quota evidence, current claims/jobs and recent
 handoffs. Unknown readings have no numeric meter. There is no web apply route.

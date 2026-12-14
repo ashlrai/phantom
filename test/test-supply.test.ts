@@ -91,6 +91,33 @@ describe('planTestSupply diagnostics', () => {
     ]);
   });
 
+  it('carries journal provenance through to drops so plans can attribute consumed supply', () => {
+    const result = planTestSupply({
+      candidates: [
+        { repo: 'phantom', file: 'test/known.test.ts', title: 'Case 1', journal: true, source: 'review-signals' },
+        { repo: 'phantom', file: '../escape.test.ts', title: 'Bad path', journal: true },
+        { repo: 'phantom', file: 'test/busy.test.ts', title: 'Case 9', journal: true, source: 'flake-journal' },
+        { repo: 'phantom', file: 'test/plain.test.ts', title: 'Case 7' },
+      ],
+      existing: [{ repo: 'phantom', file: 'test/known.test.ts', title: 'Case 1' }],
+      activeFiles: [{ repo: 'phantom', file: 'test/busy.test.ts' }],
+      queue: '',
+    });
+    const byReason = (reason: string) => result.dropped.filter(d => d.reason === reason);
+    expect(byReason('already-known')[0]).toMatchObject({ journal: true, source: 'review-signals' });
+    expect(byReason('invalid-input')[0]).toMatchObject({ journal: true });
+    expect(byReason('invalid-input')[0]!.source).toBeUndefined();
+    expect(byReason('file-busy')[0]).toMatchObject({ journal: true, source: 'flake-journal' });
+    // Exactly the three journal rows dropped — the unmarked candidate
+    // survives into its (below-minimum) group and never drops, so no
+    // drop lacks provenance here.
+    expect(result.dropped).toHaveLength(3);
+    expect(result.dropped.every(d => d.journal === true)).toBe(true);
+    expect(result.withheld).toEqual([
+      { repo: 'phantom', file: 'test/plain.test.ts', cases: 1, reason: 'below-minimum' },
+    ]);
+  });
+
   it('reports an already-queued batch as withheld instead of minting a twin', () => {
     // A READY row would mark the file busy first; the id check fires on
     // non-active rows (DONE/DROPPED) that still record the batch id.

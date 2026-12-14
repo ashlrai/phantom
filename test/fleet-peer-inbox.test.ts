@@ -258,9 +258,19 @@ describe('fleet peer-inbox', () => {
       ['--repo', 'not-a-repo'], ['--frame', 'gemini'], ['--root', 'relative/path'],
       ['--unknown-flag'], ['--from'], ['--json', '--json'], ['--matched', '--matched'],
     ]) {
+      const before = log.mock.calls.length;
       expect(await cmdFleetPeerInbox(['--root', root, 'atlas', ...args])).toBe(2);
+      // A --json usage refusal answers the typed command envelope on
+      // stdout; every other refusal stays stderr-only.
+      if (args.includes('--json')) {
+        expect(log.mock.calls.length).toBe(before + 1);
+        expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+          schemaVersion: 1, command: 'peer-inbox', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet peer-inbox --help' } });
+      } else {
+        expect(log.mock.calls.length).toBe(before);
+      }
     }
-    expect(log.mock.calls).toHaveLength(0);
     expect(err.mock.calls.length).toBeGreaterThan(0);
   });
 });

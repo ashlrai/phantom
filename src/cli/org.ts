@@ -187,10 +187,18 @@ async function contributorSelfServe(): Promise<{
 async function orgFailure(json: boolean, command: string, err: unknown, file?: string): Promise<number> {
   let message = err instanceof Error ? err.message : String(err);
   const notConfigured = err instanceof OrgNotConfiguredError;
-  if (notConfigured) message += (await contributorSelfServe())?.suffix ?? '';
+  // Resolved once so the prose suffix and the structured fields can never
+  // drift: plan's not-configured answer carries the same pointer set, and
+  // join/show's error envelope does too — top level, the same placement
+  // node-fleet's refused-join pointers and plan's answer use — so a --json
+  // consumer that lands on the entry-point verbs first acts on the
+  // works-today paths without parsing `error.message` prose.
+  const selfServe = notConfigured ? await contributorSelfServe() : null;
+  if (selfServe !== null) message += selfServe.suffix;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
       ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}),
+      ...(selfServe?.fields ?? {}),
       error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
         message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
