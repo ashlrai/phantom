@@ -129,15 +129,17 @@ export function experimentKindIsPerJob(kind: ExperimentKind): boolean {
  * The per-job kinds whose stamped arm labels reach a landed policy
  * consumer — a path that resolves the arm's pinned policyDigest through
  * the improve.policy-document.v1 store and applies the document to the
- * job's behavior before dispatch. Today only 'prompt':
- * src/core/improve/experiment-policy-apply.ts appends the arm's prompt
- * fragment to the job's dispatch prompt file. 'routing' still stamps
- * and tallies but nothing blends a candidate policy per arm, so its
- * completedPerArm measures task-mix noise. A kind joins this set only
- * when its consumer lands; the live-exposure backlog cell reads it to
- * scope the "no consumer" gap honestly.
+ * job's behavior before dispatch. 'prompt' and 'routing' both land in
+ * src/core/improve/experiment-policy-apply.ts: a 'prompt' arm's
+ * fragment is appended to the job's dispatch prompt file, and a
+ * 'routing' arm's lane hint is written onto the job's preferred_lane
+ * surfaces (the router-queue.md envelope attrs and the ready.tsv spec
+ * cell) so the work market's choose() sees a hint that differs per
+ * arm. A kind joins this set only when its consumer lands; the
+ * live-exposure backlog cell reads it to scope the "no consumer" gap
+ * honestly.
  */
-export const EXPERIMENT_POLICY_CONSUMER_KINDS: readonly ExperimentKind[] = ['prompt'];
+export const EXPERIMENT_POLICY_CONSUMER_KINDS: readonly ExperimentKind[] = ['prompt', 'routing'];
 const POLICY_CONSUMER_KIND_SET: ReadonlySet<ExperimentKind> = new Set(EXPERIMENT_POLICY_CONSUMER_KINDS);
 
 /** True when a stamped arm of this kind reaches a landed policy consumer (see EXPERIMENT_POLICY_CONSUMER_KINDS). */

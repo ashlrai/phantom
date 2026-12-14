@@ -1,9 +1,11 @@
 /**
  * improve.experiment-policy-apply — the per-job policy consumer that
  * resolves each stamped job's arm policyDigest through the
- * improve.policy-document.v1 store and appends the arm's prompt fragment
- * to the job's dispatch prompt file. Hermetic: journal, policy-document
- * store, queue, jobs-ledger and prompt fixtures live in mkdtemp dirs.
+ * improve.policy-document.v1 store and applies it before launch:
+ * 'prompt' fragments append to the job's dispatch prompt file and
+ * 'routing' lane hints write onto the job's preferred_lane queue
+ * surfaces. Hermetic: journal, policy-document store, queue, ready.tsv,
+ * jobs-ledger and prompt fixtures live in mkdtemp dirs.
  */
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -13,8 +15,11 @@ import {
   EXPERIMENT_POLICY_APPLY_PLAN_SCHEMA,
   EXPERIMENT_POLICY_APPLY_SCHEMA,
   EXPERIMENT_POLICY_FRAGMENT_MAX,
+  EXPERIMENT_ROUTING_APPLY_PLAN_SCHEMA,
   planExperimentPolicyApply,
+  planExperimentRoutingApply,
   promptPolicyFragment,
+  routingPolicyLane,
   syncExperimentPolicyApply,
 } from '../src/core/improve/experiment-policy-apply.js';
 import {
@@ -100,6 +105,18 @@ function promptDoc(surface: string, content: unknown): PolicyDocument {
   return doc;
 }
 
+function routingDoc(surface: string, content: unknown): PolicyDocument {
+  const doc = canonicalPolicyDocument({
+    schema: 'improve.policy-document.v1',
+    kind: 'routing',
+    surface,
+    revision: 'r1',
+    content,
+  });
+  if (!doc) throw new Error('fixture document failed validation');
+  return doc;
+}
+
 const BASE_FRAGMENT = 'Keep the diff minimal and run the affected tests first.';
 const CANDIDATE_FRAGMENT = 'Always add a regression test beside every fix.';
 
@@ -113,10 +130,12 @@ const CANDIDATE_FRAGMENT = 'Always add a regression test beside every fix.';
 function fixture(opts: {
   state?: 'canary' | 'expanded';
   kind?: ExperimentRecord['kind'];
+  docKind?: 'prompt' | 'routing';
   baseContent?: unknown;
   candidateContent?: unknown;
   publishDocs?: boolean;
   queue?: string;
+  ready?: string;
   jobs?: string;
   prompts?: Record<string, string>;
 } = {}) {
@@ -125,8 +144,11 @@ function fixture(opts: {
   let baseDigest = D('1');
   let candidateDigest = D('2');
   if (opts.publishDocs !== false) {
-    const basePut = putPolicyDocument(promptDoc('base.fragment', opts.baseContent ?? { fragment: BASE_FRAGMENT }), { dir });
-    const candPut = putPolicyDocument(promptDoc('cand.fragment', opts.candidateContent ?? { fragment: CANDIDATE_FRAGMENT }), { dir });
+    const makeDoc = opts.docKind === 'routing' ? routingDoc : promptDoc;
+    const baseContent = opts.baseContent ?? (opts.docKind === 'routing' ? { preferred_lane: 'claude' } : { fragment: BASE_FRAGMENT });
+    const candidateContent = opts.candidateContent ?? (opts.docKind === 'routing' ? { preferred_lane: 'devin' } : { fragment: CANDIDATE_FRAGMENT });
+    const basePut = putPolicyDocument(makeDoc('base.fragment', baseContent), { dir });
+    const candPut = putPolicyDocument(makeDoc('cand.fragment', candidateContent), { dir });
     if (basePut.ok) baseDigest = basePut.digest;
     if (candPut.ok) candidateDigest = candPut.digest;
   }
@@ -150,6 +172,8 @@ function fixture(opts: {
   mkdirSync(promptsDir, { recursive: true });
   const queuePath = join(queueDir, 'router-queue.md');
   writeFileSync(queuePath, opts.queue ?? '');
+  const readyPath = join(queueDir, 'ready.tsv');
+  if (opts.ready !== undefined) writeFileSync(readyPath, opts.ready);
   const jobsDir = join(runsDir, 'metrics');
   mkdirSync(jobsDir, { recursive: true });
   const jobsPath = join(jobsDir, 'jobs.jsonl');
@@ -157,7 +181,7 @@ function fixture(opts: {
   for (const [jobId, text] of Object.entries(opts.prompts ?? {})) {
     writeFileSync(join(promptsDir, `${jobId}.md`), text);
   }
-  return { dir, journalPath, runsDir, queuePath, jobsPath, promptsDir, baseDigest, candidateDigest };
+  return { dir, journalPath, runsDir, queuePath, readyPath, jobsPath, promptsDir, baseDigest, candidateDigest };
 }
 
 const QUEUE = [
@@ -336,6 +360,242 @@ describe('planExperimentPolicyApply', () => {
   });
 });
 
+describe('routingPolicyLane', () => {
+  it('extracts lane hints and rejects non-lane content', () => {
+    expect(routingPolicyLane(routingDoc('s', 'claude'))).toBe('claude');
+    expect(routingPolicyLane(routingDoc('s', { preferred_lane: 'devin' }))).toBe('devin');
+    expect(routingPolicyLane(routingDoc('s', { preferred_lane: 'devin', weights: { a: 1 } }))).toBe('devin');
+    expect(routingPolicyLane(routingDoc('s', { other: 'x' }))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', 42))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', 'Bad Lane!'))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', '-leading-dash'))).toBeNull();
+    // Local pins and the no-preference sentinel never become hints.
+    expect(routingPolicyLane(routingDoc('s', 'codex-local'))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', 'omlx'))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', 'any'))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', { preferred_lane: 'codex-local' }))).toBeNull();
+    expect(routingPolicyLane(routingDoc('s', 'claude-api'))).toBe('claude-api');
+    // A non-routing document never yields a lane even when content matches.
+    expect(routingPolicyLane(promptDoc('s', { preferred_lane: 'claude' }))).toBeNull();
+    expect(routingPolicyLane(promptDoc('s', 'claude'))).toBeNull();
+  });
+});
+
+describe('planExperimentRoutingApply', () => {
+  function liveRecords(f: ReturnType<typeof fixture>) {
+    return liveExperimentRecords(readExperimentJournal(f.journalPath));
+  }
+
+  const ROUTE_QUEUE = [
+    '- READY RQ-R-1 (P1, repo=phantom, ab=exp-apply-1 arm=candidate): cand',
+    '- READY RQ-R-2 (P1, repo=phantom, ab=exp-apply-1 arm=control, preferred_lane=old-lane): ctrl stale hint',
+    '- READY RQ-R-3 (P1, repo=phantom, ab=exp-apply-1 arm=control): ctrl2',
+    '- READY RQ-R-4 (P1, repo=phantom): unlabeled',
+    '- RUNNING RQ-R-5 (P1, repo=phantom, ab=exp-apply-1 arm=candidate): running',
+    '',
+  ].join('\n');
+
+  const ROUTE_READY = [
+    'RQ-R-1\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-R-1.md\t{"needs":["git"]}',
+    'RQ-R-2\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-R-2.md\t{"preferred_lane":"devin","needs":["git"]}',
+    'RQ-R-3\tashlrai/phantom\tclaude\tfrontier\tprompts/RQ-R-3.md',
+    'RQ-R-9\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-R-9.md\t{"needs":[]}',
+    '',
+  ].join('\n');
+
+  function routeFixture(opts: Parameters<typeof fixture>[0] = {}) {
+    return fixture({ kind: 'routing', docKind: 'routing', queue: ROUTE_QUEUE, ready: ROUTE_READY, ...opts });
+  }
+
+  it('plans per-arm lane hints onto envelope attrs and spec cells', () => {
+    const f = routeFixture();
+    const store = readPolicyDocumentStore({ dir: f.dir });
+    const plan = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store,
+    });
+    expect(plan.schema).toBe(EXPERIMENT_ROUTING_APPLY_PLAN_SCHEMA);
+    expect(plan.experiments).toHaveLength(1);
+    expect(plan.experiments[0]!.base.resolution).toBe('lane');
+    expect(plan.experiments[0]!.candidate.resolution).toBe('lane');
+    expect(plan.counts.labeled).toBe(3);
+    expect(plan.counts.running).toBe(1);
+    expect(plan.counts.resolved).toBe(3);
+    expect(plan.counts.planned).toBe(3);
+    expect(plan.counts.queueEdits).toBe(3);
+    expect(plan.counts.readyEdits).toBe(2);
+    expect(plan.counts.readyAlready).toBe(0);
+    expect(plan.counts.readyNoRow).toBe(0);
+    expect(plan.counts.readyInvalid).toBe(0);
+    expect(plan.editsTruncated).toBe(false);
+
+    // Envelope edits: append where no lane attr exists, replace where one does.
+    const q1 = plan.queueEdits.find((e) => e.jobId === 'RQ-R-1')!;
+    expect(q1.preferredLane).toBe('devin');
+    expect(q1.after).toContain('arm=candidate, preferred_lane=devin');
+    const q2 = plan.queueEdits.find((e) => e.jobId === 'RQ-R-2')!;
+    expect(q2.preferredLane).toBe('claude');
+    expect(q2.after).toContain('preferred_lane=claude');
+    expect(q2.after).not.toContain('old-lane');
+    const q3 = plan.queueEdits.find((e) => e.jobId === 'RQ-R-3')!;
+    expect(q3.after).toContain('arm=control, preferred_lane=claude');
+
+    // Spec-cell edits carry only the spec cell rewrite.
+    const r1 = plan.readyEdits.find((e) => e.jobId === 'RQ-R-1')!;
+    expect(r1.after).toContain('{"needs":["git"],"preferred_lane":"devin"}');
+    const r2 = plan.readyEdits.find((e) => e.jobId === 'RQ-R-2')!;
+    expect(r2.after).toContain('{"preferred_lane":"claude","needs":["git"]}');
+    // The spec-less RQ-R-3 row is delegated to the envelope edit.
+    expect(plan.readyEdits.some((e) => e.jobId === 'RQ-R-3')).toBe(false);
+  });
+
+  it('counts already-covered surfaces and delegates spec-less rows to the envelope', () => {
+    const queue = [
+      '- READY RQ-A-1 (P1, repo=phantom, ab=exp-apply-1 arm=candidate, preferred_lane=devin): t',
+      '- READY RQ-A-2 (P1, repo=phantom, ab=exp-apply-1 arm=control, pool=claude): t',
+      '',
+    ].join('\n');
+    const ready = [
+      'RQ-A-1\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-A-1.md\t{"preferred_lane":"devin"}',
+      'RQ-A-2\tashlrai/phantom\tclaude\tfrontier\tprompts/RQ-A-2.md',
+      '',
+    ].join('\n');
+    const f = routeFixture({ queue, ready });
+    const plan = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: queue,
+      readyText: ready,
+      store: readPolicyDocumentStore({ dir: f.dir }),
+    });
+    // pool=claude already expresses the control arm's lane via
+    // from_envelope precedence — no envelope edit needed.
+    expect(plan.counts.queueAlready).toBe(2);
+    expect(plan.counts.readyAlready).toBe(1);
+    expect(plan.counts.alreadyCovered).toBe(2);
+    expect(plan.counts.planned).toBe(0);
+    expect(plan.queueEdits).toEqual([]);
+    expect(plan.readyEdits).toEqual([]);
+    expect(plan.editsTruncated).toBe(false);
+  });
+
+  it('distinguishes default, unknown, mismatch and invalid arm resolutions', () => {
+    // Store read fine but holds nothing for the pinned digests → 'default'.
+    const f = routeFixture({ publishDocs: false });
+    putPolicyDocument(routingDoc('unrelated', { preferred_lane: 'devin' }), { dir: f.dir });
+    const planDefault = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store: readPolicyDocumentStore({ dir: f.dir }),
+    });
+    expect(planDefault.counts.policyDefault).toBe(3);
+    expect(planDefault.counts.resolved).toBe(0);
+    expect(planDefault.queueEdits).toEqual([]);
+
+    // Missing store → every digest 'unknown', nothing planned.
+    const g = routeFixture({ publishDocs: false });
+    const planUnknown = planExperimentRoutingApply({
+      experiments: liveRecords(g),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store: readPolicyDocumentStore({ dir: g.dir }),
+    });
+    expect(planUnknown.counts.policyUnknown).toBe(3);
+    expect(planUnknown.counts.planned).toBe(0);
+
+    // Routing-kind record pinned to prompt documents → 'mismatch'.
+    const h = routeFixture({ docKind: 'prompt' });
+    const planMismatch = planExperimentRoutingApply({
+      experiments: liveRecords(h),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store: readPolicyDocumentStore({ dir: h.dir }),
+    });
+    expect(planMismatch.counts.policyMismatch).toBe(3);
+    expect(planMismatch.counts.planned).toBe(0);
+
+    // Routing documents whose content is not lane-shaped → 'invalid'.
+    const i = routeFixture({
+      baseContent: { preferred_lane: 'codex-local' },
+      candidateContent: 'not a lane!!',
+    });
+    const planInvalid = planExperimentRoutingApply({
+      experiments: liveRecords(i),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store: readPolicyDocumentStore({ dir: i.dir }),
+    });
+    expect(planInvalid.counts.policyInvalid).toBe(3);
+    expect(planInvalid.counts.planned).toBe(0);
+    expect(planInvalid.experiments[0]!.base.resolution).toBe('invalid');
+    expect(planInvalid.experiments[0]!.candidate.resolution).toBe('invalid');
+  });
+
+  it('honors the edit cap and reports truncation honestly', () => {
+    const f = routeFixture();
+    const plan = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: ROUTE_QUEUE,
+      readyText: ROUTE_READY,
+      store: readPolicyDocumentStore({ dir: f.dir }),
+      maxEdits: 1,
+    });
+    // First job's envelope edit lands; everything after is withheld.
+    expect(plan.queueEdits).toHaveLength(1);
+    expect(plan.readyEdits).toHaveLength(0);
+    expect(plan.editsTruncated).toBe(true);
+    expect(plan.counts.planned).toBe(1);
+    expect(plan.counts.uncovered).toBe(2);
+  });
+
+  it('counts invalid spec cells and uncovered jobs without repairing them', () => {
+    const queue = [
+      '- READY RQ-B-1 (P1, repo=phantom, ab=exp-apply-1 arm=candidate, preferred_lane=devin): t',
+      '- READY RQ-B-2 (P1, repo=phantom, ab=exp-apply-1 arm=control): t',
+      '',
+    ].join('\n');
+    const ready = [
+      'RQ-B-1\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-B-1.md\t{"bogus_key":1}',
+      'RQ-B-2\tashlrai/phantom\tclaude\tfrontier\tprompts/RQ-B-2.md\tnot-json',
+      '',
+    ].join('\n');
+    const f = routeFixture({ queue, ready });
+    const plan = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: queue,
+      readyText: ready,
+      store: readPolicyDocumentStore({ dir: f.dir }),
+    });
+    // RQ-B-1's envelope already carries the lane but its cell is a foreign
+    // spec shape — nothing emitted, honestly uncovered. RQ-B-2's dead cell
+    // does not block its envelope edit.
+    expect(plan.counts.queueAlready).toBe(1);
+    expect(plan.counts.readyInvalid).toBe(2);
+    expect(plan.counts.uncovered).toBe(1);
+    expect(plan.counts.alreadyCovered).toBe(0);
+    expect(plan.counts.planned).toBe(1);
+    expect(plan.queueEdits.map((e) => e.jobId)).toEqual(['RQ-B-2']);
+    expect(plan.readyEdits).toEqual([]);
+  });
+
+  it('plans envelope edits alone when no ready text was read', () => {
+    const f = routeFixture();
+    const plan = planExperimentRoutingApply({
+      experiments: liveRecords(f),
+      queueText: ROUTE_QUEUE,
+      readyText: null,
+      store: readPolicyDocumentStore({ dir: f.dir }),
+    });
+    expect(plan.counts.queueEdits).toBe(3);
+    expect(plan.counts.readyEdits).toBe(0);
+    expect(plan.counts.readyNoRow).toBe(0);
+    expect(plan.counts.readyInvalid).toBe(0);
+    expect(plan.counts.planned).toBe(3);
+  });
+});
+
 describe('syncExperimentPolicyApply', () => {
   it('plans without writing by default and reports honest states', async () => {
     const f = fixture({ queue: QUEUE, jobs: JOBS, prompts: PROMPTS });
@@ -347,10 +607,13 @@ describe('syncExperimentPolicyApply', () => {
     expect(res.storeState).toBe('read');
     expect(res.liveExperiments).toBe(1);
     expect(res.livePromptExperiments).toBe(1);
+    expect(res.liveRoutingExperiments).toBe(0);
     expect(res.queueState).toBe('read');
     expect(res.jobsState).toBe('read');
+    expect(res.readyState).toBe('not-read');
     expect(res.plan).not.toBeNull();
     expect(res.plan!.counts.planned).toBe(2);
+    expect(res.routingPlan).toBeNull();
     // Nothing was written.
     expect(readFileSync(join(f.promptsDir, 'RQ-APPLY-1.md'), 'utf8')).toBe(PROMPTS['RQ-APPLY-1']);
     expect(readFileSync(join(f.promptsDir, 'RQ-APPLY-2.md'), 'utf8')).toBe(PROMPTS['RQ-APPLY-2']);
@@ -423,7 +686,9 @@ describe('syncExperimentPolicyApply', () => {
     const idle = await syncExperimentPolicyApply({ journalPath: quietJournal, runsDir: f.runsDir });
     expect(idle.liveExperiments).toBe(0);
     expect(idle.livePromptExperiments).toBe(0);
+    expect(idle.liveRoutingExperiments).toBe(0);
     expect(idle.plan).toBeNull();
+    expect(idle.routingPlan).toBeNull();
     expect(idle.queueState).toBe('not-read');
     expect(idle.jobsState).toBe('not-read');
   });
@@ -434,6 +699,76 @@ describe('syncExperimentPolicyApply', () => {
     expect(res.storeState).toBe('missing');
     expect(res.plan!.counts.policyUnknown).toBe(2);
     expect(res.plan!.counts.planned).toBe(0);
+  });
+
+  it('writes routing lane hints onto queue surfaces under ready.lock, idempotently', async () => {
+    const queue = [
+      '- READY RQ-R-1 (P1, repo=phantom, ab=exp-apply-1 arm=candidate): cand',
+      '- READY RQ-R-2 (P1, repo=phantom, ab=exp-apply-1 arm=control, preferred_lane=old-lane): ctrl',
+      '- READY RQ-R-3 (P1, repo=phantom, ab=exp-apply-1 arm=control): ctrl2',
+      '',
+    ].join('\n');
+    const ready = [
+      'RQ-R-1\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-R-1.md\t{"needs":["git"]}',
+      'RQ-R-2\tashlrai/phantom\tdevin\tfrontier\tprompts/RQ-R-2.md\t{"preferred_lane":"devin"}',
+      'RQ-R-3\tashlrai/phantom\tclaude\tfrontier\tprompts/RQ-R-3.md',
+      '',
+    ].join('\n');
+    const f = fixture({ kind: 'routing', docKind: 'routing', queue, ready, jobs: '' });
+
+    // Dry run: the plan is computed, nothing is written.
+    const dry = await syncExperimentPolicyApply({ runsDir: f.runsDir, journalPath: f.journalPath });
+    expect(dry.applied).toBe(false);
+    expect(dry.liveRoutingExperiments).toBe(1);
+    expect(dry.livePromptExperiments).toBe(0);
+    expect(dry.readyState).toBe('read');
+    expect(dry.routingPlan).not.toBeNull();
+    expect(dry.routingPlan!.counts.planned).toBe(3);
+    expect(dry.routingFiles).toBeNull();
+    expect(readFileSync(f.queuePath, 'utf8')).toBe(queue);
+    expect(readFileSync(f.readyPath, 'utf8')).toBe(ready);
+
+    const res = await syncExperimentPolicyApply({ runsDir: f.runsDir, journalPath: f.journalPath, apply: true });
+    expect(res.applied).toBe(true);
+    expect(res.error).toBeUndefined();
+    expect(res.routingFiles).not.toBeNull();
+    expect(res.routingFiles!.queueWrites).toBe(1);
+    expect(res.routingFiles!.readyWrites).toBe(1);
+    expect(res.routingFiles!.pending).toBe(0);
+    expect(res.routingFiles!.writeFailed).toBe(0);
+
+    const queueAfter = readFileSync(f.queuePath, 'utf8');
+    expect(queueAfter).toContain('arm=candidate, preferred_lane=devin');
+    expect(queueAfter).toContain('arm=control, preferred_lane=claude');
+    expect(queueAfter).not.toContain('old-lane');
+    const readyAfter = readFileSync(f.readyPath, 'utf8');
+    expect(readyAfter).toContain('{"needs":["git"],"preferred_lane":"devin"}');
+    expect(readyAfter).toContain('{"preferred_lane":"claude"}');
+    // The spec-less RQ-R-3 row was delegated to its envelope — untouched.
+    expect(readyAfter.split('\n')[2]).toBe('RQ-R-3\tashlrai/phantom\tclaude\tfrontier\tprompts/RQ-R-3.md');
+
+    // Rerun: every surface already carries the arm lane — zero writes.
+    const again = await syncExperimentPolicyApply({ runsDir: f.runsDir, journalPath: f.journalPath, apply: true });
+    expect(again.applied).toBe(false);
+    expect(again.routingPlan!.counts.alreadyCovered).toBe(3);
+    expect(again.routingPlan!.counts.planned).toBe(0);
+    expect(again.routingFiles!.attempts).toBe(1);
+    expect(again.routingFiles!.queueWrites).toBe(0);
+    expect(again.routingFiles!.readyWrites).toBe(0);
+    expect(again.routingFiles!.pending).toBe(0);
+    expect(readFileSync(f.queuePath, 'utf8')).toBe(queueAfter);
+    expect(readFileSync(f.readyPath, 'utf8')).toBe(readyAfter);
+  });
+
+  it('reports a missing ready.tsv as zero rows — envelope coverage only', async () => {
+    const queue = '- READY RQ-M-1 (P1, repo=phantom, ab=exp-apply-1 arm=candidate): t\n';
+    const f = fixture({ kind: 'routing', docKind: 'routing', queue, jobs: '' });
+    const res = await syncExperimentPolicyApply({ runsDir: f.runsDir, journalPath: f.journalPath });
+    expect(res.readyState).toBe('missing');
+    expect(res.routingPlan).not.toBeNull();
+    expect(res.routingPlan!.counts.readyNoRow).toBe(1);
+    expect(res.routingPlan!.counts.queueEdits).toBe(1);
+    expect(res.routingPlan!.counts.readyEdits).toBe(0);
   });
 });
 

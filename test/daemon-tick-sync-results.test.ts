@@ -38,7 +38,7 @@ const mocks = vi.hoisted(() => ({
   promptEvalSync: vi.fn(async () => ({ state: 'ok' })),
   judgePlaybookSync: vi.fn(async () => ({ state: 'read' })),
   experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read' })),
-  experimentPolicyApply: vi.fn(async () => ({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read' })),
+  experimentPolicyApply: vi.fn(async () => ({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read', readyState: 'read' })),
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
@@ -107,7 +107,7 @@ beforeEach(() => {
   mocks.promptEvalSync.mockResolvedValue({ state: 'ok' });
   mocks.judgePlaybookSync.mockResolvedValue({ state: 'read' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read' });
-  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read', readyState: 'read' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'read' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
@@ -283,7 +283,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.routeShadowSync.mockResolvedValue({ state: 'deferred' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read' });
-  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'unreadable', queueState: 'read', jobsState: 'read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'unreadable', queueState: 'read', jobsState: 'read', readyState: 'read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'degraded', detail: 'one or more repo reads failed' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'append-failed', failedWindows: ['30d'] });
 
@@ -323,6 +323,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   const applyJournal = experimentPassJournalPath('experiment-policy-apply');
   const applyRows = (await readFile(applyJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(applyRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['src-store-unreadable'] });
+  expect(await settled('experiment-policy-apply')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-policy-apply: journal=read queue=read jobs=read store=unreadable ready=read' });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
   // ...and the journaled pass row carries the export-degraded signal.
@@ -348,7 +349,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.routeShadowSync.mockResolvedValue({ state: 'missing' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
-  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'missing', storeState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'missing', storeState: 'missing', queueState: 'not-read', jobsState: 'not-read', readyState: 'not-read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'missing', detail: 'gh not available' });
 
   const result = await tickWithLedger();

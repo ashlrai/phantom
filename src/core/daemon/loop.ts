@@ -6033,15 +6033,18 @@ export async function tick(
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
         }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
-      // Experiment policy application: the per-job consumer the stamp
+      // Experiment policy application: the per-job consumers the stamp
       // labels were missing. For every live-exposure 'prompt'-kind
       // experiment, resolve each stamped job's arm policyDigest through
       // the policy-document store and append the arm's prompt fragment
-      // to the job's prompts/<job>.md before dispatch commits it — so
-      // completedPerArm measures a real policy delta instead of
-      // identical-policy task-mix noise. Best-effort; overlay writes
-      // are idempotent and independent. launchOffTickJob keeps it
-      // single-flight.
+      // to the job's prompts/<job>.md before dispatch commits it; for
+      // 'routing'-kind, write the arm's preferred_lane onto the job's
+      // queue hint surfaces (router-queue.md envelope attrs and the
+      // ready.tsv spec cell) — so each arm's stamped jobs run its own
+      // policy and completedPerArm measures a real policy delta instead
+      // of identical-policy task-mix noise. Best-effort; overlay/queue
+      // writes are idempotent and independent. launchOffTickJob keeps
+      // it single-flight.
       launchOffTickJob('experiment-policy-apply', async signal => {
         const { syncExperimentPolicyApply } = await import('../improve/experiment-policy-apply.js');
         const { appendExperimentPolicyApplyPass, appendExperimentPassError } = await import('../improve/experiment-pass-journal.js');
@@ -6070,8 +6073,8 @@ export async function tick(
         } catch { /* pass journal is observability only */ }
         if (result.error !== undefined) throw new Error(`experiment-policy-apply: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
-        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || degraded.includes(result.storeState)) {
-          throw new Error(`experiment-policy-apply: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState} store=${result.storeState}`);
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || degraded.includes(result.storeState) || degraded.includes(result.readyState)) {
+          throw new Error(`experiment-policy-apply: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState} store=${result.storeState} ready=${result.readyState}`);
         }
         if (result.journalState === 'missing' || result.queueState === 'missing') {
           return skipTickPhase(`experiment-policy-apply: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);

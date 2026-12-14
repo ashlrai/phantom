@@ -770,9 +770,9 @@ degraded queue read now leaves adverse rows (`pass-error`,
 missing journal or queue stays a designed absence) instead of looking
 identical to a healthy pass over a quiet window.
 An `experiment-policy-apply` off-tick job on the same `selfImprove`
-cadence is the first consumer that turns a stamped arm into behavior
+cadence is the consumer that turns a stamped arm into behavior
 (`src/core/improve/experiment-policy-apply.ts`): for every live
-`improve.experiment.v1` record of kind `prompt` it resolves each
+`improve.experiment.v1` record of a per-job kind it resolves each
 READY/CLAIMED `router-queue.md` line's stamped `ab=`/`arm=` labels
 through the sibling `improve.policy-document.v1` store — the candidate
 arm's `candidate.policyDigest`, the control arm's `base.policyDigest` —
@@ -823,6 +823,33 @@ journals sit on the pass-journal cadence feed's watch list, so a dark
 producer surfaces as a staleness item. `routing`-kind exposure still
 stamps and tallies but has no consumer — its arms run identical
 policy until a dispatch-side lane decision consumer lands.
+and applies the document before launch, so the two arms run behavior
+that actually differs and `completedPerArm` measures a real policy
+delta instead of task-mix noise. For `prompt` experiments the
+document's prompt fragment is appended, delimited and bounded, to the
+job's dispatch prompt file (`queue/prompts/<job>.md`, the file restock
+generates and dispatchd reads at claim). For `routing` experiments the
+document's lane hint is written onto the job's `preferred_lane`
+surfaces — the `router-queue.md` envelope attrs (which restock and
+dispatchd's `from_envelope` read for spec-less rows) and the
+`ready.tsv` spec cell (which `requirements()` reads directly) — so the
+work market's `choose()` sees a hint that differs per arm; the lane
+value must satisfy the market's `[a-z][a-z0-9-]*` vocabulary and may
+not name a local lane (`codex-local`, `omlx` — a local pin would
+strand the arm's jobs behind `local_execution_required`) or the `any`
+no-preference sentinel. Only the stamp's own labels allocate overlays
+(never re-derived), jobs with an execution-or-terminal jobs-ledger row
+are skipped exactly like the stamp pass skips them, a digest with no
+stored document resolves `default` and runs the incumbent policy, and
+an unreadable store leaves every resolution `unknown` — nothing
+applies rather than a guessed policy. Prompt writes are tmp+rename
+inside `queue/prompts/` and idempotent through the overlay's
+`ab=<id>` marker; routing writes go through the dispatcher's
+`ready.lock` with a whole-file before-snapshot check and retry, and a
+surface already carrying the arm's lane counts covered, so a file
+restock regenerates, a pass that races a launch, or a queue rewrite
+self-heals on the next tick; `phm improve experiment apply [--apply]
+[--json]` runs the same pass by hand.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
 router-eval.v1 dataset, replays the learned weight table
@@ -1227,7 +1254,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `hypothesis-promote` | 1 min        | `TICK_PHASE_HYPOTHESIS_PROMOTE_MS`; resident off-tick OPEN harness hypotheses → bounded experiment-queue drain |
 | `judge-lessons`  | 1 min            | `TICK_PHASE_JUDGE_LESSONS_MS`; resident off-tick judge-trace → ACE judge-playbook lesson feed (acePlaybook only) |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
-| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer |
+| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer and 'routing'-arm → preferred_lane queue-surface hint writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |
