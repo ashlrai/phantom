@@ -493,7 +493,7 @@ describe('M30 CI workflow', () => {
     expect(receipt.permissions).toBeUndefined();
     expect(receipt.needs.slice().sort()).toEqual(Object.keys(jobs).filter(id =>
       !['master-full', 'fixup-queue', 'release-suites', 'release-gate-autotag',
-        'fast-windows-1', 'fast-windows-2', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
+        'fast-windows-1', 'fast-windows-2', 'fast-windows-3', 'fast-windows-4', 'fast-macos', 'install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos',
         'gate-linux', 'gate-windows', 'gate-macos', 'security-gate'].includes(id)).sort());
     expect(runs('master-full', 'schedule', 'refs/heads/master')).toBe(true);
     expect(runs('master-full', 'schedule', 'refs/heads/master', '0,30 * * * *')).toBe(false);
@@ -1262,8 +1262,8 @@ echo pending=true; exit 2
       if (matrix?.shard) return matrix.shard.map((shard) => job.name.replace('${{ matrix.shard }}', String(shard)));
       return [job.name];
     });
-    expect(names).toHaveLength(40);
-    expect(new Set(names).size).toBe(40);
+    expect(names).toHaveLength(42);
+    expect(new Set(names).size).toBe(42);
     expect(names).toContain('Gate (linux)');
     expect(names).toContain('Gate (windows)');
     expect(names).toContain('Gate (macos)');
@@ -1272,6 +1272,8 @@ echo pending=true; exit 2
     expect(names).toContain('install smoke (macos)');
     expect(names).toContain('Fast gate (windows 1/2)');
     expect(names).toContain('Fast gate (windows 2/2)');
+    expect(names).toContain('Fast gate (windows 3/4)');
+    expect(names).toContain('Fast gate (windows 4/4)');
     expect(names).toContain('Fast gate (macos)');
     expect(names).toContain('Release suites (build + signing path)');
     expect(names).toContain('Dispatch Auto-tag for green release-gate SHA');
