@@ -34,13 +34,10 @@ export const WINDOWS_FAST_TESTS = Object.freeze([
 // POSIX mode bits, macOS/Windows HOME trust-anchor paths) that require native
 // Windows and macOS fast-gate coverage when modified.
 const OS_SENSITIVE_FILES = Object.freeze([
-  'src/core/fleet/coordination.ts',
   'src/core/fleet/pace-stops.ts',
   'src/core/queue/dedupe.ts',
   'src/core/verse/preferences.ts',
   'test/comms-bus-contains-filter.test.ts',
-  'test/fleet-coordination-board-filters.test.ts',
-  'test/fleet-coordination-windows-ledger.test.ts',
   'test/improve-claim-notice-state-backlog.test.ts',
   'test/verse-composer-engine-310.test.ts',
 ]);
