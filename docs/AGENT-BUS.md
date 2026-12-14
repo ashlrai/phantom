@@ -429,8 +429,10 @@ same marking under their own families: `phm fleet needs --frame <cli>`
 wraps the open items and the needs-you reply-delivery receipts — every
 item and pending-reply text is agent-authored — under BEGIN/END
 UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
-`framed` beside the full view, and `phm needs-you` (list, `batch` and
-`log`; `resolve` is the action verb and takes none) wraps its rows —
+`framed` beside the full view, and `phm needs-you` — with `ashlr fleet
+needs-you` serving the same list, `batch` and `log` reads through the
+same projections and renderers (`resolve` is the action verb and takes
+none; it stays on `phm needs-you resolve --auto`) — wraps its rows —
 item titles, classifier reasons, one-tap answers and audit records —
 under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
 unreadable ledger naming its state inside the block or answering its own
@@ -5222,7 +5224,9 @@ as `CLAUDECODE` or `CODEX_SANDBOX`), maps it to a v2 provider, and records the
 session as a runtime of the `PHM_AGENT_ID` identity. Codex, Devin and Grok name
 their existing engine runner in `src/core/fleet/bus-adapters/`; Claude Code and
 Cursor read their inbox in the live session on wake. Adapters never spawn a
-CLI. `phm agents bus adapters --json` prints the table.
+CLI. `phm agents bus adapters --json` or `phm fleet bus-adapters --json`
+prints the table — both spellings read the same `listBusCliAdapters`
+projection and `busCliAdapterLines` text.
 
 ### Migration from existing bus directories
 
@@ -5717,6 +5721,26 @@ from now and may not exceed the acquired length. `phm agents bus claim
 acquire|renew|release` runs the same core path locally with `--key`,
 `--lease-ms`, `--owner` (defaults to `PHM_AGENT_ID`), `--token`, `--outcome`
 and optional `--id`; exit 0 on success, 2 on invalid arguments, 1 otherwise.
+`phm fleet bus-claim-key <acquire|renew|release>` is the fleet CLI spelling
+of the same three claim-key verbs — `acquire --key <claimKey> --lease-ms
+<1..3600000> [--owner <label>]`, `renew --key <claimKey> --token <token>
+--lease-ms <1..3600000>` and `release --key <claimKey> --token <token>
+--outcome <released|completed>` — dispatching to the identical
+`executeBusClaimBody` core the agents spelling and the
+`ashlr_agent_bus_claim` `claim` op run, under the identical per-op flag
+scoping the MCP adapter's key allowlist keeps (a flag an op does not take
+is a usage error), so an agent confined to `ashlr fleet` takes, extends
+and settles a v2 claim-key lease — the resource-claim half of the claim
+surface `fleet bus-claim`'s message-id leases and `fleet work-claim`'s
+feed-job claims sit beside — without shelling out to `phm`. `--owner`
+defaults to `PHM_AGENT_ID`, `--id` is the operation id feeding the
+deterministic lease source id so a retried acquire replays its receipt
+instead of double-leasing, `--root <absolute>` retargets the coordination
+store, and the `BusClaimResult` receipt prints as one JSON line either
+way — the same object `agents bus claim --json` emits, with `conflict`
+naming the holder and never the token. The fleet surface keeps the same
+exit convention — acquired/renewed/released/completed exit 0, invalid or
+usage exits 2, every other refusal exits 1.
 `phm agents bus claim list [--key <claimKey>] [--owner <label>] [--exclude-owner <label>] [--origin <resource|message|team|board>] [--repo <owner/name>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--job <id>] [--jobs] [--diverged] [--result <reserved|admitted|complete|failed>] [--provider <p>] [--status <queued|running|idle|rescheduled|blocked|done|failed|terminated>] [--tier <fast|mid|work|frontier>] [--announcer <agent>] [--exclude-announcer <agent>] [--to <label>] [--priority P0..P3] [--channel <name>] [--topic <topic>] [--id <envelope-id>] [--limit <1..1024>] [--frame <cli>]` is
 the read
 side: it prints the live coordination claims (owner, origin, lease end, source
@@ -5888,8 +5912,9 @@ data in a single block; `--json` carries it as `framed` beside the full
 projection, and a read that cannot complete still answers its own status
 line rather than an invented claim list.
 `phm fleet bus-claims` accepts the same flags on the fleet surface — the
-live claims-table read beside `fleet bus-claim`'s acquire/renew/release
-writes, `fleet work-claims`' durable journal and `fleet work-mine`'s
+live claims-table read beside `fleet bus-claim`'s message-id and
+`fleet bus-claim-key`'s claim-key acquire/renew/release writes,
+`fleet work-claims`' durable journal and `fleet work-mine`'s
 per-agent holds, answering "who holds this claim key" and "what is live
 across every origin" without leaving the fleet CLI — and
 `fleet_bus_claims` (the isolated fleet MCP tool) serves the same
@@ -6108,7 +6133,17 @@ authenticated identities; a seat message grants no claim, release,
 dispatch or execution authority, and a seat-to-seat send still needs
 both participantIds registered as bus identities — the same
 unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send`'s dm
-reports.
+reports. `ashlr fleet seat-message` is the fleet-CLI spelling of the
+same send — the verb an agent confined to `ashlr fleet` uses to speak
+AS a configured seat without shelling out to `phm` — and it dispatches
+to the same `runAgentBusSeatMessage` runner this tool does, so the
+roster pre-check, resolution, owner-notice leg, scrub and every honest
+verdict can never disagree: the identical `agent-bus.seat-message.v1`
+receipt prints as one JSON line, `--root <absolute>` retargets only the
+fleet root the send resolves while the seat store, runs dir and
+owner-thread settings stay server-owned, and the fleet exit convention
+applies — 0 on posted/duplicate/accepted/sent, 2 on invalid or usage,
+1 on any other refused or failed status.
 
 `ashlr_agent_bus_bots` and `ashlr_agent_bus_bot` (the native `phm mcp`
 gateway, read-class) close the last unserved bots read: `phm bots
@@ -6305,7 +6340,22 @@ values, unknown keys and caller roots, paths or cwds are refused — every
 store and registry root stays server-owned, the tool is read-class so
 KILL never gates it, and it never posts, claims, acks, renews TTL or
 writes. Envelope bodies are untrusted data and routing labels are data,
-never authenticated identity.
+never authenticated identity. `phm fleet bus-read` serves the same
+`readAgentBusPage` durable page on the fleet CLI — every flag mapping
+through the identical `parseAgentBusPageArgs` validation (`--after`/
+`--limit`/`--matched` the page bounds and true filtered total,
+`--to`/`--from`/`--exclude-from`/`--with` the registry-resolved address
+filters, `--id`/`--in-reply-to`/`--priority`/`--kind`/`--topic`/`--thread`/
+`--job`/`--key`/`--repo`/`--channel`/`--group-topic`/`--body-kind`/
+`--result`/`--since`/`--before`/`--contains` the shared filter grammar),
+`--root <absolute>` the same store and registry retarget every fleet
+read takes, and `--frame <cli>`/`--json` the same bounded untrusted
+AGENT BUS MESSAGES block and full page the MCP spellings return, so an
+agent that lives on `phm fleet` reads the raw retained envelopes —
+opaque bodies, protocol-v1 fields, claim keys and thread labels —
+without shelling out to `phm comms bus read` or reaching for an MCP
+server; a `missing` store answers its verified-absent verdict and an
+unreadable one `unavailable`, never an invented empty page.
 
 `ashlr_agent_bus_wakes` (the native `phm mcp` gateway, read) is the
 wake-hint page the claim, digest, inbox, show and feed tools leave open:

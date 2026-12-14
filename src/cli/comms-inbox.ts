@@ -208,7 +208,7 @@ function printUnified(report: UnifiedInbox): void {
 }
 
 /** One projected MASON-INBOX entry as `comms inbox read` reports it. */
-interface InboxReadEntry {
+export interface InboxReadEntry {
   at: string;
   source: string;
   priority: string | null;
@@ -219,8 +219,10 @@ interface InboxReadEntry {
  * JSON read prints, nothing more — `omittedUndated` appears only when a
  * time window dropped entries whose `at` never parsed, and the coverage
  * pair `tailTruncated`/`matched`/`omitted` only when the bounded tail or
- * the result limit hid rows. */
-interface InboxReadSnapshot {
+ * the result limit hid rows. `phm fleet mason-inbox` frames and renders
+ * the same lines off the shared `readCommsMasonInbox` document, which
+ * carries this exact field set. */
+export interface InboxReadSnapshot {
   sourceState: 'healthy' | 'missing' | 'degraded';
   entries: readonly InboxReadEntry[];
   omittedUndated?: number;
@@ -234,7 +236,7 @@ interface InboxReadSnapshot {
  * invented empty page — the undated-omitted count when a window applied and
  * the coverage fields when the bounded tail or result limit hid rows, then
  * one `[at source priority] text` row per entry. */
-function inboxReadFrameLines(result: InboxReadSnapshot): string[] {
+export function inboxReadFrameLines(result: InboxReadSnapshot): string[] {
   const lines = [`comms inbox read sourceState=${result.sourceState}` +
     `${result.omittedUndated === undefined ? '' : ` omittedUndated=${result.omittedUndated}`}` +
     `${result.tailTruncated === true ? ' tailTruncated=true' : ''}` +

@@ -84,7 +84,7 @@ describe('fleet verb catalog effect inference', () => {
       'admission', 'bus-follow', 'bus-status', 'bus-thread', 'canary-ladder',
       'caps-route', 'channel-health', 'ci-nightly', 'coding-regret',
       'coding-sample', 'defer-stale', 'dot-evidence', 'draft-check',
-      'edges', 'eval-report', 'gmail-status', 'idle-slots', 'job-precheck',
+      'edges', 'email-diagnosis', 'eval-report', 'gmail-status', 'idle-slots', 'job-precheck',
       'job-read', 'job-shape', 'lane-stall', 'lane-starve', 'launch-stall',
       'launch-wait', 'launchable', 'launches', 'message-graph', 'messages',
       'needs', 'peer-ledger', 'queue-shape', 'rebase-plan', 'recheck',

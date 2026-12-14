@@ -36,8 +36,8 @@
  * per-pass heartbeat (improve-model-race.jsonl needs
  * foundry.modelRacing.enabled, improve-judge-playbook-sync.jsonl needs
  * foundry.acePlaybook, improve-post-merge-stability.jsonl only records
- * when a monitored repo has a candidate, scorecard-snapshot writes no
- * pass journal, and invent runs on its own maintenance phase).
+ * when a monitored repo has a candidate, and invent runs on its own
+ * maintenance phase).
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. Each journal is read once through readLedgerTail's
@@ -163,6 +163,7 @@ export const PASS_JOURNAL_CADENCE_WATCHED: readonly string[] = [
   'improve-runs-history-sample.jsonl',
   'improve-ci-boundary-sync.jsonl',
   'improve-learn-propose.jsonl',
+  'improve-scorecard-snapshot.jsonl',
   'improve-weight-replay-sync.jsonl',
   'improve-tune-weights-sync.jsonl',
   'improve-prompt-eval-sync.jsonl',

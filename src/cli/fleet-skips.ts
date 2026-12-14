@@ -35,7 +35,9 @@ export const readJobsTail: SkipsReader = async (lines) => {
     const fh = await open(join(homedir(), '.ashlr-runs', 'metrics', 'jobs.jsonl'), 'r');
     try {
       const { size } = await fh.stat();
-      const len = Math.min(size, TAIL_BYTES);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const len = Math.min(size, TAIL_BYTES + 1);
       const buf = Buffer.alloc(len);
       await fh.read(buf, 0, len, size - len);
       const all = buf.toString('utf8').split(/\r?\n/);

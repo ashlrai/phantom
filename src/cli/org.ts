@@ -134,23 +134,44 @@ function orgUsage(json: boolean, command: string, message = 'Invalid org argumen
   return 2;
 }
 
-/** The self-serve pointer appended to org's not-configured guidance. org.toml
+/** The self-serve pointer set org's not-configured surfaces share. org.toml
  *  is the team-org file: a machine with none has no org leader to copy it
  *  from, but it can still contribute code, offer compute and find work
  *  through the surfaces the contributor plan names — the same pointer set
  *  `phm node contributor`'s answers carry, so a first run that lands on
  *  `phm org join`/`show`/`plan` learns the works-today paths instead of
- *  dead-ending on "get a copy from your org leader". The command spellings
- *  come from contributor.ts's canonical constants; the import is lazy
- *  because that module pulls the node router's graph, which org's TOML
- *  verbs have no other use for (the same deferral fleet-supply.ts makes),
- *  and a load failure degrades to no suffix rather than masking the org
- *  guidance itself. */
-async function notConfiguredSuffix(): Promise<string> {
+ *  dead-ending on "get a copy from your org leader". `suffix` is the prose
+ *  half `message` embeds; `fields` is the structured half a --json consumer
+ *  reads without parsing prose — the same field names `phm fleet supply`'s
+ *  unreadable-metrics report and the contributor plan carry, sourced from
+ *  the same CONTRIBUTOR_* constants so a drifted command spelling fails in
+ *  one place. The command spellings come from contributor.ts's canonical
+ *  constants; the import is lazy because that module pulls the node router's
+ *  graph, which org's TOML verbs have no other use for (the same deferral
+ *  fleet-supply.ts makes), and a load failure degrades to no suffix and no
+ *  fields rather than masking the org guidance itself. */
+async function contributorSelfServe(): Promise<{
+  suffix: string;
+  fields: {
+    repo: string; repoUrl: string; workDiscovery: string; readiness: string;
+    nodeJoin: string; guide: string; guideUrl: string;
+  };
+} | null> {
   try {
     const c = await import('../core/drive/nodes/contributor.js');
-    return ` Not part of a team org? This machine can still contribute without one: \`${c.CONTRIBUTOR_WORK_COMMAND}\` lists the open starter work, \`${c.CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor readiness and \`${c.CONTRIBUTOR_NODE_JOIN_COMMAND}\` offers its compute in a local scope it creates — credentials never pooled (${c.CONTRIBUTOR_GUIDE}).`;
-  } catch { return ''; }
+    return {
+      suffix: ` Not part of a team org? This machine can still contribute without one: \`${c.CONTRIBUTOR_WORK_COMMAND}\` lists the open starter work, \`${c.CONTRIBUTOR_READINESS_COMMAND}\` reports this machine's contributor readiness and \`${c.CONTRIBUTOR_NODE_JOIN_COMMAND}\` offers its compute in a local scope it creates — credentials never pooled (${c.CONTRIBUTOR_GUIDE}).`,
+      fields: {
+        repo: c.CONTRIBUTOR_REPO,
+        repoUrl: c.CONTRIBUTOR_REPO_URL,
+        workDiscovery: c.CONTRIBUTOR_WORK_COMMAND,
+        readiness: c.CONTRIBUTOR_READINESS_COMMAND,
+        nodeJoin: c.CONTRIBUTOR_NODE_JOIN_COMMAND,
+        guide: c.CONTRIBUTOR_GUIDE,
+        guideUrl: `${c.CONTRIBUTOR_REPO_URL}/blob/master/${c.CONTRIBUTOR_GUIDE}`,
+      },
+    };
+  } catch { return null; }
 }
 
 /** Operational and validation failures: exit 1. OrgError is the org model
@@ -166,10 +187,18 @@ async function notConfiguredSuffix(): Promise<string> {
 async function orgFailure(json: boolean, command: string, err: unknown, file?: string): Promise<number> {
   let message = err instanceof Error ? err.message : String(err);
   const notConfigured = err instanceof OrgNotConfiguredError;
-  if (notConfigured) message += await notConfiguredSuffix();
+  // Resolved once so the prose suffix and the structured fields can never
+  // drift: plan's not-configured answer carries the same pointer set, and
+  // join/show's error envelope does too — top level, the same placement
+  // node-fleet's refused-join pointers and plan's answer use — so a --json
+  // consumer that lands on the entry-point verbs first acts on the
+  // works-today paths without parsing `error.message` prose.
+  const selfServe = notConfigured ? await contributorSelfServe() : null;
+  if (selfServe !== null) message += selfServe.suffix;
   if (json) {
     console.log(JSON.stringify({ schema: 'org.error.v1', command,
       ...(ORG_READ_ONLY.has(command) ? { readOnly: true } : {}),
+      ...(selfServe?.fields ?? {}),
       error: { code: notConfigured ? 'not-configured' : err instanceof OrgError ? 'rejected' : 'error',
         message, ...(notConfigured && file !== undefined ? { file } : {}) } }));
     return 1;
@@ -583,11 +612,19 @@ export async function cmdOrg(argv: string[]): Promise<number> {
       // paths a machine with no org leader can still take — instead of a bare
       // skip notice. --json carries it too: a parsing consumer never sees the
       // text line, so `message` holds the same remediation `error.message`
-      // gives join/show.
-      const message = `${err.message}${await notConfiguredSuffix()}`;
+      // gives join/show, and the pointer commands ride as fields beside it —
+      // this report is a successful read, so its consumers act on fields,
+      // never on prose.
+      const selfServe = await contributorSelfServe();
+      const message = `${err.message}${selfServe?.suffix ?? ''}`;
       return print({ schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: file ?? orgFile(), message },
+        file: file ?? orgFile(), message,
+        // The same structured contributor pointer set fleet supply's
+        // unreadable-metrics report and the contributor surfaces carry —
+        // emitted only on this not-configured answer, so a --json consumer
+        // acts on the works-today paths without parsing `message` prose.
+        ...(selfServe?.fields ?? {}) },
       `Team org not configured; planning skipped. ${message}`);
     }
     // join/show reach here on the same missing org.toml plan special-cases

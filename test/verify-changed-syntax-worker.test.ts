@@ -96,6 +96,13 @@ function poolFixture() {
   for (const name of ['realio-lane-membership.mjs', 'serial-cpu-lane-membership.mjs']) {
     writeFileSync(join(dir, 'test/config', name), readFileSync(fileURLToPath(new URL(`../test/config/${name}`, import.meta.url))));
   }
+  // verify-changed.mjs imports ci-fast-select's related-test selection; a
+  // real checkout has the module closure and budget, so the fixture does too.
+  mkdirSync(join(dir, '.github/scripts'), { recursive: true });
+  for (const name of ['ci-fast-select.mjs', 'ci-changed-paths.mjs', 'ci-dep-graph.mjs', 'ci-site-lane.mjs']) {
+    writeFileSync(join(dir, '.github/scripts', name), readFileSync(fileURLToPath(new URL('../.github/scripts/' + name, import.meta.url))));
+  }
+  writeFileSync(join(dir, '.github/fast-gate-budget.json'), readFileSync(fileURLToPath(new URL('../.github/fast-gate-budget.json', import.meta.url))));
   writeFileSync(join(dir, '.gitignore'), '.ashlr-gate/\nnode_modules/\n');
   writeFileSync(join(dir, 'package-lock.json'), '{"lockfileVersion":3}');
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' });

@@ -575,7 +575,11 @@ With `--json`, a failed `phm org` call prints
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
 exit 1), `not-configured` (no org.toml exists to act on — `join` and `show`
 exit 1 with `error.file` naming the probed path, the same missing-setup state
-`plan` reports as `state: "not-configured"`) or `error` (operational failure,
+`plan` reports as `state: "not-configured"`, and the envelope carries plan's
+self-serve contributor pointer fields — `repo`/`repoUrl`, `workDiscovery`,
+`readiness`, `nodeJoin`, `guide`/`guideUrl` — at top level so a first run that
+lands on join or show gets the same runnable pointers without parsing
+`error.message`) or `error` (operational failure,
 exit 1). Without `--json` the same failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
@@ -587,7 +591,11 @@ which text mode prints after "planning skipped". A machine with no org leader
 to copy a file from also gets the self-serve contributor paths in the same
 message — `phm fleet supply --contributor --json` for pickable work,
 `phm node contributor status --json` for readiness and `phm node join --owner
-<scope> --watch` to offer the machine's compute (see
+<scope> --watch` to offer the machine's compute — and as the structured
+fields `repo`/`repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`,
+`guide`/`guideUrl`, the same pointer set `phm fleet supply`'s unreadable
+report and the contributor surfaces carry, so a --json consumer never parses
+the prose (see
 [add a computer](add-a-computer.md) and
 [contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)). The
 leader skips team planning and does not interpret null plan fields as zero

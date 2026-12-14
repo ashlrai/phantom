@@ -596,7 +596,23 @@ persistence), `append-failed` (a due append returned false, with the
 failed window(s)) or `error` — and the job settles it like the sibling
 syncs: `wrote` records ok, `fresh`/`unsupported` record skipped, and a
 refused or thrown pass records degraded with the state as `lastError`,
-so a dead persistence path no longer reads as a healthy `ok`.
+so a dead persistence path no longer reads as a healthy `ok`. Every
+completed pass also journals one bounded `{v:1, at, state, signals[],
+detail}` row to `metrics/improve-scorecard-snapshot.jsonl`
+(`src/core/improve/scorecard-snapshot-pass-journal.ts`) — healthy
+passes included, so the journal doubles as the pass's heartbeat —
+carrying the pass's own state word and, on `append-failed`, the failed
+window list; a refused append lands an `append-failed` signal row and
+a pass that reported or threw an error lands `pass-error`, so a dead
+persistence path stops looking identical to a healthy throttle check.
+The journal sits on the pass-journal cadence feed's watch list, so a
+producer that stops being recorded surfaces as a staleness item; the
+scorecard-history backlog feeds keep owning the frozen-journal
+consequence fold — which cannot distinguish a refused append from a
+pass that never ran — while `scorecard-snapshot-pass-backlog.ts` folds
+the journal's recurring adverse signals (`pass-error`,
+`append-failed`) into `improve discover` — three adverse rows across
+two UTC days, still seen inside the last day, no clean pass since.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
@@ -737,7 +753,23 @@ unverifiable journal or a degraded read now leaves adverse rows
 (`pass-error`, `src-journal-<state>`, `src-store-<state>`,
 `src-queue-<state>`, `src-jobs-<state>`; a missing store with no live
 prompt experiment stays a designed absence) instead of looking
-identical to a healthy pass over a quiet window. Both experiment pass
+identical to a healthy pass over a quiet window — plus `write-failed`,
+which marks a planned overlay's tmp+rename write under
+`queue/prompts/` throwing: every source can read clean and the pass
+still settles `ok` while the overlay never lands, so
+`experiment-backlog.ts` folds the journal's recurring `write-failed`
+rows (the feed's three-row/two-day bar, last sighting inside a day,
+no signal-free pass since) into an `improve discover` item — the one
+apply outcome no source-state signal or current-state cell can name;
+the journal's other signals stay owned by tick-health and this feed's
+own cells. The stamp pass's journal rows are owned the same way —
+`pass-error` by tick-health, `src-journal-*`/`src-queue-*`/`src-jobs-*`
+by this feed's journal-health, queue-stamps and live-exposure cells —
+so `experiment-backlog.ts` adds only the degraded-source item for it:
+a present-but-unreadable `improve-experiment-stamp.jsonl` emits one
+`improve discover` item instead of going dark, since the cadence feed
+defers exactly that case to a pass-backlog degraded item. Both
+experiment pass
 journals sit on the pass-journal cadence feed's watch list, so a dark
 producer surfaces as a staleness item. `routing`-kind exposure still
 stamps and tallies but has no consumer — its arms run identical

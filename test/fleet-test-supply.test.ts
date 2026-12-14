@@ -402,8 +402,8 @@ describe('phm fleet test-supply append', () => {
     const read = readTestSupplyCandidatesFile(journal);
     expect(read.state).toBe('read');
     expect(read.cases).toEqual([
-      { repo: 'phantom', file: 'test/x.test.ts', title: 'handles y' },
-      { repo: 'phantom', file: 'test/x.test.ts', title: 'rejects z' },
+      { repo: 'phantom', file: 'test/x.test.ts', title: 'handles y', journal: true, source: 'review-signals' },
+      { repo: 'phantom', file: 'test/x.test.ts', title: 'rejects z', journal: true, source: 'review-signals' },
     ]);
     expect(read.rows).toBe(2);
     const raw = readFileSync(journal, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
@@ -466,7 +466,7 @@ describe('phm fleet test-supply append', () => {
       const { code } = await run(['append', 'phantom', 'test/x.test.ts', 'default path', '--apply', '--json']);
       expect(code).toBe(0);
       const read = readTestSupplyCandidatesFile(join(dir, 'runs', 'metrics', 'test-supply-candidates.jsonl'));
-      expect(read.cases).toEqual([{ repo: 'phantom', file: 'test/x.test.ts', title: 'default path' }]);
+      expect(read.cases).toEqual([{ repo: 'phantom', file: 'test/x.test.ts', title: 'default path', journal: true }]);
     } finally {
       if (saved === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = saved;
     }
