@@ -86,7 +86,7 @@ it('does not list the phone command when the route is absent', async () => {
   await searchPhone();
   await waitFor(() => expect(getQuerySnapshot(palettePhoneQuery.key).data).toEqual({ kind: 'notInBuild' }));
   expect(screen.getAllByRole('option').map(option => option.textContent)).toEqual([
-    'Open pane: Board', 'Open pane: Dispatch', 'Open pane: Checks',
+    'Open pane: Dispatch', 'Open pane: Checks',
   ]);
   expect(screen.queryByRole('option', { name: /Copy phone URL|Open phone URL/ })).not.toBeInTheDocument();
 });

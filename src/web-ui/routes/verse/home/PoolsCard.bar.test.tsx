@@ -69,7 +69,7 @@ describe('Pools card as a resource bar', () => {
     expect(local).not.toHaveTextContent(/%|reset/);
     const card = within(screen.getByRole('region', { name: 'Pools' }));
     expect(card.getByText('Claude will not last to its reset')).toBeVisible();
-    expect(card.getByText('4 without a usage reading')).toBeVisible();
+    expect(card.getByText('5 without a usage reading')).toBeVisible();
     expect(card.getByText('Next reset: Grok in 10 h')).toBeVisible();
     expect(card.getByText(/^Read \d/)).toBeVisible();
   });

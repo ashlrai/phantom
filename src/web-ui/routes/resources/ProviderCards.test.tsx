@@ -17,7 +17,7 @@ describe('ProviderCards', () => {
     expect(mark).toHaveAttribute('data-provider', 'claude');
     expect(mark.querySelector('path')).not.toBeNull();
     expect(screen.getByRole('article', { name: 'xAI capacity' })).toHaveTextContent('Highest used unknown');
-    expect(screen.getAllByText(/No burn-down/).length).toBe(4);
+    expect(screen.getAllByText(/No burn-down/).length).toBe(5);
     expect(screen.getByRole('article', { name: 'Local models capacity' })).toHaveTextContent('Local models: unknown');
     expect(screen.getByText('40.0% used')).toBeInTheDocument();
   });

@@ -53,7 +53,7 @@ describe('Pools card: how each pool ends its window', () => {
   it('counts the endings under the tiles with the key to the bars', async () => {
     show([short, spare, unburnt]);
     await screen.findByRole('button', { name: /^Claude: 3% left/ });
-    const key = within(screen.getByRole('region', { name: 'Pools' })).getByText('At this burn: 1 runs dry early, 1 leaves usage unused, 4 not projected.').closest('p')!;
+    const key = within(screen.getByRole('region', { name: 'Pools' })).getByText('At this burn: 1 runs dry early, 1 leaves usage unused, 5 not projected.').closest('p')!;
     expect(key).toHaveTextContent(/used so far.*more by its reset.*unused at its reset/);
   });
   it('gives no key when no pool can be projected, and nothing at all when the read fails', async () => {
