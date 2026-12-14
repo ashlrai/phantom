@@ -13,6 +13,7 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import {
   OWNER_THREAD_CONTAINS_MAX,
   isOwnerThreadKey,
+  ownerCommsStatusLines,
   ownerThreadViewLines,
   readOwnerCommsStatus,
   readOwnerThread,
@@ -219,22 +220,11 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
     console.log(JSON.stringify(status));
     return 0;
   }
-  console.log(`owner thread: ${status.threadId} (messages: ${status.messages ?? 'unknown'})`);
-  console.log(`kill: ${status.kill}  paused: ${status.paused}`);
-  console.log(`awaiting reply: ${status.awaitingReply ?? 'unknown'}`);
-  console.log(`undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`);
-  console.log(`pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`);
-  console.log(`pending plan replies: ${status.pendingPlanReplies ?? 'unknown'}`);
-  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
-    console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
-  }
-  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
-    console.log('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
-  }
-  for (const adapter of status.adapters) {
-    console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
-    if (adapter.nextStep !== null) console.log(`    next: ${adapter.nextStep}`);
-  }
+  // The human lines render through the one shared `ownerCommsStatusLines`
+  // core helper `ashlr fleet comms-status` also prints, so the spellings
+  // can never disagree — the same discipline `ownerThreadViewLines` keeps
+  // for the thread read.
+  for (const line of ownerCommsStatusLines(status)) console.log(line);
   return 0;
 }
 

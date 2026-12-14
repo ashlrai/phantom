@@ -218,8 +218,11 @@ drop point for those rows:
   ```
 
   `repo`, `file` and `title` carry the same triple `--candidates` rows
-  do; `at` and `source` are optional provenance fields readers ignore
-  (the writer stamps `at` when omitted and caps `source` at 128 chars).
+  do; `at` and `source` are optional provenance fields (the writer
+  stamps `at` when omitted and caps `source` at 128 chars). Readers
+  mark journal-folded cases so plan drops can attribute consumed
+  supply — a `source` label rides the drop for provenance while the
+  probe's supply tallies stay counts only, never values.
 - **Writer**: `phm fleet test-supply append <repo> <file> <title>
   [<repo> <file> <title> ...] [--source <label>] [--journal <path>]
   [--apply] [--json]` is the agent-facing producer: each group of three
@@ -288,8 +291,19 @@ counted as `review_gap`; both join through the standing PR
 claim as the reviewer's own recorded finding), `task_outcome=failed`,
 and `failure_class` on unmerged jobs — and emits a `phm improve discover`
 backlog item naming the recurring areas while the candidates journal
-holds zero valid agent-derived rows; the feed retires on the first
-appended row. When the cross-review ledger never joined the outcome
+holds zero valid agent-derived rows. Once valid rows exist the bootstrap
+prompt retires, but the feed does not go silent: journal rows are
+consumed supply — each shipped case turns its row `already-known` at
+the next probe plan and malformed rows drop `invalid-input` — so when
+the newest probe pass measured every current journal row dead
+(`already-known` + `invalid-input` journal drops equal the measured
+`journalCandidates`, with no valid row appended since that scan) and
+the adverse areas still recur, a second item asks for FRESH candidates
+pointed at the same evidence — never a re-append of consumed triples.
+Live supply, rows appended after the scan, a queue-dark pass or a
+supply block without the drop tallies all stay quiet: exhaustion is a
+measured claim, not an inference. When the cross-review ledger never
+joined the outcome
 fold, the item's prompt says the review evidence is absent coverage,
 never a recorded zero. The
 apply-time consumer now exists but is opt-in: the same scheduled probe
@@ -314,7 +328,10 @@ carries counts only — files scanned/skipped, implemented and todo-mode
 cases, todo files, truncation flags, the queue read state, the
 candidates journal's read verdict with its valid/ignored row counts,
 and (when the queue read landed) the plan's batch/withhold/drop tallies
-and live `RQ-TESTSUPPLY-` id count — never titles, paths or queue text.
+plus the journal-sourced drop tallies (`journalDroppedAlreadyKnown`,
+`journalDroppedInvalidInput`, `journalDroppedFileBusy` — the consumed
+vs transient split of the agent-derived rows) and live
+`RQ-TESTSUPPLY-` id count — never titles, paths or queue text.
 The plan's candidate pool is the todo declarations plus whatever valid
 `test-supply-candidate.v1` rows the journal holds, so its tallies
 measure the full known supply, not just the scan's share.
@@ -360,7 +377,9 @@ Until a minted id lands, `phm improve discover` keeps reporting the gap:
 `queue/router-queue.md` window and emits a backlog item while zero
 `RQ-TESTSUPPLY-` ids appear, and `src/core/improve/test-supply-derive-backlog.ts`
 emits a second item naming the adverse outcome areas while the
-agent-derived candidates journal holds no valid rows.
+agent-derived candidates journal holds no valid rows — then a refill
+item once the probe measures every journal row consumed while those
+areas keep recurring.
 
 ## Exit codes
 

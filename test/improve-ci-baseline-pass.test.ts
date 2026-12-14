@@ -123,6 +123,20 @@ describe('appendCiBaselinePass', () => {
     });
     expect(row!['detail']).toContain('gh api failed');
   });
+
+  it('signals pr-evidence-blind when the open-PR list read failed — tallies stay empty', async () => {
+    appendCiBaselinePass(pass({
+      report: {
+        groups: [], freshness: [], master: { known: true },
+        errors: ['open PRs unreadable'],
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    // The pass completed and measured nothing PR-side: prsUnknown reads 0
+    // because freshness is empty, not because every PR proved fresh — the
+    // blindness is exactly what the tallies cannot show.
+    expect(row).toMatchObject({ state: 'degraded', signals: ['pr-evidence-blind'], groups: 0, prsUnknown: 0, masterKnown: 1 });
+  });
 });
 
 describe('ciBaselineSignalSlug / ciBaselinePassSignals', () => {
@@ -135,6 +149,35 @@ describe('ciBaselineSignalSlug / ciBaselinePassSignals', () => {
 
   it('returns no signals for a clean report', () => {
     expect(ciBaselinePassSignals(pass())).toEqual([]);
+  });
+
+  it('signals pr-evidence-blind on either blindness error and ranks it first', () => {
+    expect(ciBaselinePassSignals(pass({
+      report: { groups: [], freshness: [], master: { known: true }, errors: ['open PRs unreadable'] },
+    }))).toEqual(['pr-evidence-blind']);
+    expect(ciBaselinePassSignals(pass({
+      report: { groups: [], freshness: [], master: { known: true }, errors: ['invalid PR list'] },
+    }))).toEqual(['pr-evidence-blind']);
+    // Blindness leads the signal list even beside group and shadow signals.
+    expect(ciBaselinePassSignals(pass({
+      report: {
+        groups: [group('test/a.test.ts > s > c')],
+        freshness: [], master: { known: true },
+        errors: ['open PRs unreadable', 'PR list capped at 100'],
+      },
+      repairShadow: { candidates: [{ repairClass: 'refresh-generated-docs' }] },
+    }))).toEqual(['pr-evidence-blind', 'bg-test-a-test-ts-s-c', 'shadow-refresh-generated-docs']);
+  });
+
+  it('does not signal pr-evidence-blind for bounded or unrelated errors', () => {
+    // 'PR list capped at 100' is a designed bound on partial evidence.
+    expect(ciBaselinePassSignals(pass({
+      report: { groups: [], freshness: [], master: { known: true }, errors: ['PR list capped at 100'] },
+    }))).toEqual([]);
+    // Absent errors read as no recorded errors — never a guess.
+    expect(ciBaselinePassSignals(pass({
+      report: { groups: [], freshness: [], master: { known: true }, errors: [] },
+    }))).toEqual([]);
   });
 });
 
@@ -273,6 +316,28 @@ describe('ciBaselinePassBacklogItems', () => {
       journalRow('2026-12-09T10:00:00.000Z', ['pass-error'], { state: 'error', groups: null, sharedBaseline: null, masterFail: null, prsUnknown: null, masterKnown: null, queued: null, applied: null, detail: 'boom' }),
       journalRow('2026-12-09T12:00:00.000Z', ['pass-error'], { state: 'error', groups: null, sharedBaseline: null, masterFail: null, prsUnknown: null, masterKnown: null, queued: null, applied: null, detail: 'boom' }),
       journalRow('2026-12-09T18:00:00.000Z', []),
+    ]);
+    expect(await ciBaselinePassBacklogItems(opts())).toEqual([]);
+  });
+
+  it('emits a pr-evidence-blind item for recurring blind analyses and clears on recovery', async () => {
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', ['pr-evidence-blind']),
+      journalRow('2026-12-09T10:00:00.000Z', ['pr-evidence-blind']),
+      journalRow('2026-12-09T22:00:00.000Z', ['pr-evidence-blind']),
+    ]);
+    const items = await ciBaselinePassBacklogItems(opts());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('cannot read open PRs');
+    expect(items[0]!.prompt).toContain('pr-evidence-blind');
+    expect(items[0]!.prompt).toContain('open PRs unreadable');
+    expect(items[0]!.prompt).toContain('report.errors');
+    // A later completed analysis that read the PR list clears the cell.
+    await writeRows([
+      journalRow('2026-12-08T10:00:00.000Z', ['pr-evidence-blind']),
+      journalRow('2026-12-09T10:00:00.000Z', ['pr-evidence-blind']),
+      journalRow('2026-12-09T22:00:00.000Z', ['pr-evidence-blind']),
+      journalRow('2026-12-09T23:00:00.000Z', []),
     ]);
     expect(await ciBaselinePassBacklogItems(opts())).toEqual([]);
   });

@@ -312,6 +312,29 @@ A producer-withdrawn job stores `completed` with `producerWithdrawn` set, so
 the tally names it `withdrawn` beside `completed` rather than inflating
 "completed" with work that never ran — the same projection `status`,
 `result` and `withdraw` already give it.
+`--json` carries the same empty-route reading structured as `empty`, present
+only when `routes` is empty: `jobs` counts the scope's queued work of every
+state and `states` tallies it by state when any exist (`pending`, `running`,
+`completed`, plus `withdrawn` when a producer withdrawal is among them) —
+claimed or finished work is not routable, so the tally is what makes the
+empty route set honest; an empty queue reports `jobs: 0` with the
+`phm node enqueue` command text prints and, only when no node serves the
+requested scope, the `phm node join` command the note leads with (the
+standalone `--watch` spelling, bare on a pool witness); a snapshot that
+cannot be read reports `{unreadable: true}` — unknown stays unknown, never
+a guessed empty queue.
+`--json` carries the same scope correction structured, on the empty and the
+populated route set alike: routes alone cannot tell a mistyped `--owner`
+from an empty queue — every requested scope absent reads `{routes:[]}`
+identically — so an explicit `--owner` the store does not fully know
+attaches `knownScopes`, every owner scope the store does know, when every
+requested scope is absent, or `unknownScopes` `{missing, known}` naming the
+requested scopes a mixed list could not serve beside every scope it does —
+the same fields `join`, `status`, `list`, `result` and `withdraw` attach for
+the identical verdict. A bare `plan`, which scopes every owner itself, or a
+fully-known `--owner` attaches neither, and text mode prints the same
+does-not-know line after the routes — or after the empty note when that
+note counted jobs rather than naming the store's scopes itself.
 A routed job that declares secret names carries a parenthetical naming them
 and the manual pull it needs: every shipped automated runner — the pool
 worker, the reference runner and the light recipe — refuses a job that
@@ -319,6 +342,11 @@ carries secrets, so the job completes only through a manual `phm node pull`
 on its routed node, whose operator resolves each name from that machine's own
 custody. Routing still assigns the job — the pull is the point — but the
 annotation keeps it from reading as work the node's automation will pick up.
+`--json` carries the same fact structured: each assigned route reports the
+job's secret NAMES under `secrets` (never values — the same names
+`status --json`'s `jobs[].secrets` exposes), present only on a routed route —
+an unrouted job's blocker, not its secrets, is what stops it — so a
+plan→pull consumer sees the manual-pull requirement without parsing text.
 A routed route also names the claim command itself: `--json` carries `pull`
 on each assigned route — the `phm node pull --node <id> --session <n>` that
 claims the node's next job, present exactly when the routed node's live
@@ -454,7 +482,14 @@ annotate a
 secrets job still awaiting a taker (`pending`, or `running` on a claim no live
 session can act on) with the same manual-pull note `plan` prints — a claimed
 or finished job needs none — and an
-empty scope says so with the join command; each node's `lanes` lists its
+empty scope says so with the join command; an explicit `--owner` the store
+does not know gets the same mistyped-scope correction `--json` carries
+structured beside the view — `knownScopes` on the empty view (the other
+scopes the store knows, minus the requested ones — the field join, `result`
+and `withdraw` already use for the identical correction) and `unknownScopes`
+(`{missing, known}` — the requested scopes a populated view could not serve,
+the mixed `--owner` list case), so an agent consumer reads the verdict off
+the envelope instead of parsing the scope line; each node's `lanes` lists its
 advertised capability lanes — every cap but the `phm-<version>` build stamp,
 the same set `phm nodes` reports — so a community harness reads as a lane,
 never `[]`; `enqueue` says when the job id already
@@ -468,7 +503,12 @@ a name that near-misses a known lane (`gkemini` for `gemini`) is reported
 under `capSuggestions` in `--json` and named in text — jobs route on exact
 cap names, so the queued job waits for a node advertising the misspelling,
 and if the corrected name was meant the remedy is a new job id since the
-stored requires cannot change;
+stored requires cannot change. The same advice-only clause rides every route
+fix that would bake the requires into a suggested `--caps` — the first-join,
+expired-record and caps-rejoin fixes `plan`, `status`, `list`, `result` and
+the enqueue route reply print (an empty `pull` points at `plan`, which shows
+it) — so the hint survives the one-shot enqueue reply instead of letting the
+suggested rejoin teach the misspelling as an advertised lane;
 `withdraw` names `held` (a live claim still owns it — retry after it lapses),
 `completed` and `absent`; `renew` prints the lease expiry as a time;
 `complete` and `leave` name what happened — `complete` also names the `pull`
@@ -496,13 +536,22 @@ Add `--json` to any verb for deterministic output:
 The standalone fleet verbs that only read the registry — `status`, `list`,
 `plan` and `result` — also carry `readOnly: true` on both envelopes, the same
 marker the sibling fleet lane reports use, so a consumer tells a report from an
-actionable reply without a verb table; the mutating verbs omit it.
+actionable reply without a verb table; the mutating verbs omit it. `node lanes`
+draws the boundary its `light` sibling draws: a bare `lanes` only reads the
+config, probes the endpoint and cross-checks node records, so it carries
+`readOnly: true`, while `lanes --init` writes `local-lanes.json` and omits it.
 One refusal still carries reply fields beside `error`: a `join --json` whose
 arguments parse but whose join is then refused — the runtime floor, bad caps,
 an unreachable store — includes the same `guide`/`guideUrl`/`contributorFleet`
 first-run pointers a successful join reply carries, exactly when the
-walkthrough and the works-today paths matter most; a malformed argv and every
-other verb's failure keep the plain `{error}` shape.
+walkthrough and the works-today paths matter most. A refusal that lands after
+the join's machine probes already ran — a `node-live` re-join or a store
+failure, not the pre-probe runtime floor or bad caps — also carries the same
+advertisement fields the success reports (`autoCaps`, `capsHint`,
+`installedClis`, the provider/gh sign-in verdicts and their login fixes), so
+the leave-and-rejoin the fix names is as informed as the join that was
+refused; a malformed argv and every other verb's failure keep the plain
+`{error}` shape.
 Every `phm node` verb keeps that envelope — the fleet verbs, `pool`, `watch`,
 `worker`, `self-update`, `capacity`, `route`, `lanes`, `bridge`, and unknown
 verbs or bad arguments at the dispatcher. `error.code` names the refusal
@@ -513,7 +562,10 @@ with no `node-pool/config.json` gets `code:"error"` naming the missing
 configuration — and whether a standalone registry is present — with the
 configure-a-pool-or-use-standalone-verbs fix.
 The stdin/stdout protocols keep their own shapes: `run-once` replies and
-`rpc` requests, and `light`'s `muse.light.v1` report.
+`rpc` requests, and `light`'s `muse.light.v1` report. That report still
+follows the shared conventions where they apply: `status` and a bare
+`restock` — the invocations that write nothing — carry `readOnly: true`,
+and every refusal prints `error` as the same `{code,message,fix}` object.
 Exit codes: 0 ok, 1 lease or session lost or store unavailable, 2 bad usage.
 
 `phm node beat --capacity '<json>'` carries one self-measured host sample —

@@ -21,13 +21,13 @@ export interface StrandedBranch {
   /** Safe to run repeatedly: opens a PR only when none exists for the branch. */
   recover: string;
 }
-export interface RecoveredBranch {
+interface RecoveredBranch {
   job: string;
   branch: string;
   /** PR URL from the `RESULT PR` line that followed the abort. */
   pr: string;
 }
-export interface StrandedBranchesReport {
+interface StrandedBranchesReport {
   schema: 'jobs.stranded.v1';
   /** Window applied by `--since`, in hours; null when every log was considered. */
   sinceHours: number | null;

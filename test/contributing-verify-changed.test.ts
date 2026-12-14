@@ -33,15 +33,21 @@ describe('contributing verify-changed row', () => {
     const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf-8');
     const { jobs } = parse(workflow) as { jobs: Record<string, { if: string; 'runs-on': string }> };
     expect(jobs['fast-gate']['runs-on']).toBe('ubuntu-latest');
+    // The fast OS lanes: macos is a single job, windows is sharded in two.
+    const fastOsJobs = ['fast-macos', 'fast-windows-1', 'fast-windows-2'];
     for (const event of ['pull_request', 'merge_group']) {
       expect(jobs['fast-gate'].if).toContain(`github.event_name == '${event}'`);
+      for (const name of fastOsJobs) {
+        expect(jobs[name].if).toContain(`github.event_name == '${event}'`);
+      }
       for (const os of ['macos', 'windows']) {
-        expect(jobs[`fast-${os}`].if).toContain(`github.event_name == '${event}'`);
         expect(jobs[`install-smoke-${os}`].if).toContain(`github.event_name == '${event}'`);
       }
     }
+    for (const name of fastOsJobs) {
+      expect(jobs[name].if).toContain("needs.classify.outputs.os_sensitive == 'true'");
+    }
     for (const os of ['macos', 'windows']) {
-      expect(jobs[`fast-${os}`].if).toContain("needs.classify.outputs.os_sensitive == 'true'");
       expect(jobs[`install-smoke-${os}`].if).toContain("needs.classify.outputs.xplat_install == 'true'");
     }
     expect(content).toContain('for OS-sensitive changes and install smoke tests for cross-platform install');

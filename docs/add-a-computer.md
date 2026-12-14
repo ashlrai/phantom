@@ -574,9 +574,13 @@ phm node pull --node <nodeId> --session 1
 4000 characters and 16 KiB joined — and `--task-sha256` is `sha256:` plus the
 lowercase hex sha256 of the exact joined text; the store refuses a mismatch.
 An embedded task requires `--pack codex-file`, and the two flags together or
-neither. `pull` prints the task text with the lease commands; do the work and
-run the printed `complete` command with your result text before the 30-second
-claim lapses — `phm node renew --watch` keeps a longer job's lease alive.
+neither. When the task text already lives in a file, `--task-file <path>`
+(or `-` to read stdin) is the whole-text spelling of the same pair — enqueue
+computes the digest and part split itself, and it cannot be combined with
+`--task-part`/`--task-sha256`. `pull` prints the task text with the lease
+commands; do the work and run the printed `complete` command with your
+result text before the 30-second claim lapses — `phm node renew --watch`
+keeps a longer job's lease alive.
 
 ## Read the same fleet as the leader
 
@@ -628,8 +632,10 @@ Use the current session number (it changes on rejoin) and the token numbers
 its own, after which the job can be pulled again. `--result` is the text
 `phm node result` reads back. A job's `--requires` caps must be ones the node
 advertised at join — enqueue without it and any live node in the scope can
-take the job. Jobs carry secret names only; each node resolves them from its
-own custody, so no credential ever travels with the work.
+take the job. A job that needs secrets declares their NAMES with
+`--secrets NAME[,NAME]` — SCREAMING_SNAKE_CASE names such as `DEPLOY_KEY`,
+never values; each node resolves them from its own custody, so no credential
+ever travels with the work.
 
 ## The open contributor fleet (planned)
 

@@ -496,7 +496,9 @@
  *               serves, so the inbox and that surface can never disagree —
  *               plus the seat handoff notices that never confirmed delivery,
  *               the same `readSeatHandoffNotices` ledger
- *               `applySeatHandoff` retries unconfirmed receipts from. Only
+ *               `applySeatHandoff` retries unconfirmed receipts from — on
+ *               any seat, since notice debt is owed whether or not the seat
+ *               is a work-handoff candidate. Only
  *               eligible seats (draining, or idle while still holding
  *               work or handoff history) with pending — not yet journaled —
  *               handoff records list under `seat-handoff`: a draining seat
@@ -505,8 +507,8 @@
  *               notice stayed unconfirmed lists one warn `seat-notice` item
  *               per seat — `failed`, `halted`, `refused`, `unavailable`,
  *               `unknown` or never attempted — naming the owed channels and
- *               their last recorded statuses, because the next eligible
- *               apply is what retries them and nothing else surfaces the
+ *               their last recorded statuses, because the next apply is what
+ *               retries them and nothing else surfaces the
  *               debt. Seat handoffs are agent work, never Mason-blocking, so
  *               items are warn and non-blocking; `since` stays null on plan
  *               items because the plan's record timestamps are the read
@@ -5783,7 +5785,9 @@ const SEAT_DETAIL_REFS = 4;
  * `planSeatHandoffs` read `phm bots handoffs` serves, so this source and that
  * surface can never disagree — plus the seat handoff notices that never
  * confirmed delivery, the same `readSeatHandoffNotices` ledger
- * `applySeatHandoff` retries unconfirmed receipts from. Only eligible seats
+ * `applySeatHandoff` retries unconfirmed receipts from — on any seat, since
+ * notice debt is owed whether or not the seat is a work-handoff candidate.
+ * Only eligible seats
  * with pending (not yet journaled) handoff records list under
  * `seat-handoff`: a draining seat with nothing left to release is already on
  * its way to idle, not pending work, and an ineligible seat's held work is
@@ -5791,7 +5795,7 @@ const SEAT_DETAIL_REFS = 4;
  * stayed unconfirmed — `failed`, `halted`, `refused`, `unavailable`,
  * `unknown` or never attempted — lists one warn `seat-notice` item per seat
  * naming the owed channels and their last recorded statuses, because the
- * next eligible apply is what retries them and nothing else surfaces the
+ * next apply is what retries them and nothing else surfaces the
  * debt. Seat handoffs are agent work, never Mason-blocking, so items are
  * warn and non-blocking; plan items keep `since` null because the plan
  * stamps records at the read instant, not a real age, while a notice item
@@ -9749,13 +9753,13 @@ function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofix
 }
 
 
-/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+/** Display label and deep links per channel-health leg; telegram's diagnostic is the comms-health read — `phm fleet comms-health` on the fleet surface, `phm comms health` on the comms spelling — not `phm fleet channel-health`, which proves the Slack/iMessage bridge receipts. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
     ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
     : channel === 'imessage'
       ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
-      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+      : { label: 'Telegram', acts: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'] };
 
 /**
  * Owner-channel transport health — the slack and iMessage bridges through

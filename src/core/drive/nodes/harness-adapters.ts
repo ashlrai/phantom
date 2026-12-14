@@ -7,9 +7,9 @@
  * environment or credentials. Adding a provider means adding one row here.
  */
 
-export type HarnessKind = 'cloud-cli' | 'local-model';
+type HarnessKind = 'cloud-cli' | 'local-model';
 
-export interface HarnessAdapter {
+interface HarnessAdapter {
   /** Stable harness id used in node-capacity.json and by the router. */
   id: string;
   kind: HarnessKind;
