@@ -46,7 +46,10 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(diffNeedsOsLegs(['src/core/fleet/lanes.ts']), false);
   assert.equal(diffNeedsOsLegs(['test/unrelated-pure-unit.test.ts']), false);
   assert.equal(pathIsOsSensitive('scripts/install-custody.sh'), true);
+  assert.equal(pathIsOsSensitive('src/core/fleet/coordination.ts'), true);
   assert.equal(pathIsOsSensitive('src/core/fleet/pace-stops.ts'), true);
+  assert.equal(pathIsOsSensitive('test/fleet-coordination-board-filters.test.ts'), true);
+  assert.equal(pathIsOsSensitive('test/fleet-coordination-windows-ledger.test.ts'), true);
   assert.equal(pathIsOsSensitive('src/core/verse/preferences.ts'), true);
   assert.equal(pathIsOsSensitive('test/comms-bus-contains-filter.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/improve-claim-notice-state-backlog.test.ts'), true);
