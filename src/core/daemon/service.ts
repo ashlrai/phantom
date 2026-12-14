@@ -561,7 +561,10 @@ function launchdDisabled(domainTarget: string, label: string, timeoutMs?: number
   const matches = [...result.stdout.matchAll(
     new RegExp(`"${escapeRegExp(label)}"\\s*=>\\s*(enabled|disabled)(?:\\s|$)`, 'g'),
   )];
-  if (matches.length !== 1 || !matches[0]?.[1]) {
+  // A label with no override entry is launchd's default, which means enabled.
+  const mentions = result.stdout.match(new RegExp(`"${escapeRegExp(label)}"`, 'g'))?.length ?? 0;
+  if (mentions === 0 && matches.length === 0) return false;
+  if (mentions !== 1 || matches.length !== 1 || !matches[0]?.[1]) {
     throw new Error(`launchctl print-disabled did not contain exactly one native state for ${label}`);
   }
   return matches[0][1] === 'disabled';

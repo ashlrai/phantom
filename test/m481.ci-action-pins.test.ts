@@ -120,6 +120,12 @@ describe('M481 CI workflow action trust chain', () => {
     const refs = Object.values(refsByJob).flat();
 
     expect(refsByJob).toEqual({
+      autorevert: [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      ],
+      'autorevert-selftest': [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      ],
       'secret-shape': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
       ],
