@@ -188,8 +188,8 @@ describe('busWorkMineAnnouncedAnnotation', () => {
   });
 });
 
-describe('readBusWorkMine', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
-  it('composes claims, open jobs and wakes for one agent in one snapshot', { timeout: 180_000 }, async () => {
+describe('readBusWorkMine', () => {
+  it('composes claims, open jobs and wakes for one agent in one snapshot', async () => {
     const options = setup();
     register(options, 'atlas', 'nova');
     registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: 'opus' } }, options);
@@ -701,7 +701,7 @@ describe('readBusWorkMine', process.platform === 'win32' ? { timeout: 180_000 } 
     expect(alias.announced).toMatchObject({ status: 'ok', matched: 0, items: [] });
   });
 
-  it('caps shown announced jobs at fifty with the true total', { timeout: 20_000 }, async () => {
+  it('caps shown announced jobs at fifty with the true total', async () => {
     const options = setup();
     register(options, 'atlas');
     registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);

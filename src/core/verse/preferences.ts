@@ -160,26 +160,15 @@ const securedWindowsDirectories = new Set<string>();
  * else is never touched. Best effort: on failure the strict checks downstream
  * still refuse, exactly as before. Once per directory per process.
  *
- * A directory this call just created is secured against its parent with the
- * private-storage helper. icacls is only the fallback: on a temp directory it
- * can sit until its own timeout. A pre-existing directory still uses the
- * profile-anchored inspection.
+ * A directory this call just created holds only inherited entries, so it is
+ * locked down directly with icacls (fast); only a pre-existing directory pays
+ * for the PowerShell inspection before any repair.
  */
 function securePrivateDirectoryOnWindows(path: string, created: boolean): void {
   if (securedWindowsDirectories.has(path)) return;
-  // Secure a directory this process just created against its parent before
-  // icacls or a profile-anchored walk. icacls on a temp directory can sit
-  // until its own timeout, and the profile walk crosses Temp and fails.
-  if (created) {
-    const parent = dirname(path);
-    if (parent !== path && assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: parent }).ok) {
-      securedWindowsDirectories.add(path);
-      return;
-    }
-    if (lockDownFreshWindowsDirectory(path)) {
-      securedWindowsDirectories.add(path);
-      return;
-    }
+  if (created && lockDownFreshWindowsDirectory(path)) {
+    securedWindowsDirectories.add(path);
+    return;
   }
   const options = { anchorPath: trustAnchorFor(path) };
   const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
