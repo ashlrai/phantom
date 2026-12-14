@@ -1,3 +1,4 @@
+/* global process, console */
 // Secret-scan base for a workflow_dispatch on a merge queue ref or a revert/ ref.
 //
 // HEAD^1 hides every earlier commit of a multi-commit branch, so a dispatch on

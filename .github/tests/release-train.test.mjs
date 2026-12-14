@@ -1,4 +1,4 @@
-/* global Buffer, URL */
+/* global Buffer, URL, process */
 // RQ-NIGHT-RELEASE-1 dry run of the whole train: merged release PR -> tag ->
 // GitHub release -> published feed with the unsigned mac artifact -> installed
 // 3.29.15 reports 3.29.17 available. Hermetic: a fake GitHub remote records
