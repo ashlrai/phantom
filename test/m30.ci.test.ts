@@ -333,7 +333,7 @@ describe('M30 CI workflow', () => {
       job['runs-on'] === '${{ matrix.os }}'
         ? (job.strategy?.matrix?.include ?? []).map((row) => row.os)
         : [job['runs-on']];
-    const evaluateIf = (condition: string | undefined, event: string, lane: string, ref = '', release = 'false', ready = 'false', osSensitive = 'false', installSmoke = false, xplatInstall = 'false', windowsFast = false): boolean => {
+    const evaluateIf = (condition: string | undefined, event: string, lane: string, ref = '', release = 'false', ready = 'false', osSensitive = 'false', installSmoke = false, xplatInstall = 'false', windowsFast = false, releasePr = 'false', windowsInstall = 'false'): boolean => {
       if (condition === undefined) return true;
       const expression = condition
         .replace(/^\$\{\{\s*/, '').replace(/\s*\}\}$/, '')
@@ -342,6 +342,8 @@ describe('M30 CI workflow', () => {
         .replace(/\bgithub\.ref\b/g, 'ref')
         .replace(/\bgithub\.event\.schedule\b/g, 'schedule')
         .replace(/\bgithub\.event\.pull_request\.draft\b/g, 'draft')
+        .replace(/\bneeds\.classify\.outputs\.windows_install\b/g, 'windowsInstall')
+        .replace(/\bneeds\.classify\.outputs\.release_pr\b/g, 'releasePr')
         .replace(/\bneeds\.classify\.outputs\.xplat_install\b/g, 'xplatInstall')
         .replace(/\bneeds\.classify\.outputs\.os_sensitive\b/g, 'osSensitive')
         .replace(/\bneeds\.classify\.outputs\.lane\b/g, 'lane')
@@ -353,7 +355,7 @@ describe('M30 CI workflow', () => {
       // than fall through to a guessed result.
       expect(expression).not.toMatch(/\$\{\{|\}\}|github\.|needs\.|always|contains|fromJSON/);
       return Boolean(runInNewContext(`(${expression})`, {
-        event, lane, draft: false, ref, release, ready, osSensitive, installSmoke, xplatInstall, windowsFast, schedule: '17 */6 * * *',
+        event, lane, draft: false, ref, release, ready, osSensitive, installSmoke, xplatInstall, windowsFast, releasePr, windowsInstall, schedule: '17 */6 * * *',
         startsWith: (value: unknown, prefix: unknown) => String(value).startsWith(String(prefix)),
       }));
     };
@@ -385,9 +387,16 @@ describe('M30 CI workflow', () => {
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false'), `${id} skipped when the diff is not OS-sensitive`).toBe(false);
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} runs when the diff is OS-sensitive`).toBe(true);
       }
-      for (const id of ['install-smoke-linux', 'install-smoke-windows', 'install-smoke-macos']) {
+      for (const id of ['install-smoke-linux', 'install-smoke-macos']) {
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'false'), `${id} skipped outside the install filter`).toBe(false);
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'true'), `${id} runs for the install filter`).toBe(true);
+      }
+      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true', false, 'false', 'false'), `${event} windows smoke ignores the macOS install filter`).toBe(false);
+      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false', 'true'), `${event} windows smoke runs for packaging paths`).toBe(true);
+      expect(evaluateIf(jobs['fast-windows-3']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false'), `${event} full Windows shard 3 stays off unless this is a release PR`).toBe(false);
+      expect(evaluateIf(jobs['fast-windows-4']!.if, event, 'full', '', 'false', 'false', 'true', false, 'false', false, 'false'), `${event} full Windows shard 4 stays off the merge queue`).toBe(false);
+      if (event === 'pull_request') {
+        expect(evaluateIf(jobs['fast-windows-3']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'true'), 'release PR runs full Windows shard 3').toBe(true);
       }
     }
     // Classification cannot serialize or suppress the longest fast job.
@@ -1209,6 +1218,8 @@ echo pending=true; exit 2
     expect(jobs.classify?.outputs).toEqual({
       lane: '${{ steps.lane.outputs.lane }}',
       os_sensitive: '${{ steps.os.outputs.os_sensitive }}',
+      release_pr: '${{ steps.os.outputs.release_pr }}',
+      windows_install: '${{ steps.os.outputs.windows_install }}',
       xplat_install: '${{ steps.paths.outputs.xplat_install }}',
       release_gate: "${{ github.event_name == 'workflow_dispatch' && inputs.release_gate == true }}",
       mac_slice: '${{ steps.mac.outputs.mac_slice }}',

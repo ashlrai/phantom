@@ -174,7 +174,7 @@ jobs:
       # it (release_message_mismatch) and it is never published (#4098, #4735).
       # PR-only: the merge queue admits a PR after its PR checks pass.
       - name: Require release-please provenance for version bumps
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -744,6 +744,8 @@ jobs:
     outputs:
       lane: ${{ steps.lane.outputs.lane }}
       os_sensitive: ${{ steps.os.outputs.os_sensitive }}
+      release_pr: ${{ steps.os.outputs.release_pr }}
+      windows_install: ${{ steps.os.outputs.windows_install }}
       xplat_install: ${{ steps.paths.outputs.xplat_install }}
       release_gate: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate == true }}
       mac_slice: ${{ steps.mac.outputs.mac_slice }}
@@ -780,6 +782,7 @@ jobs:
         id: os
         env:
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node .github/scripts/ci-os-paths.mjs
@@ -803,7 +806,7 @@ jobs:
   fast-windows-1:
     name: Fast gate (windows 1/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true') || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
     # 2x the measured full-suite shard p90 (622s). A pull request that only
     # runs its affected shard finishes well inside this cap.
@@ -860,28 +863,28 @@ jobs:
         run: node .github/scripts/ci-fast-select.mjs
       - name: Decide whether this pull request shard has tests
         id: work
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
         run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
-        if: github.event_name != 'pull_request' || steps.work.outputs.run == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
       - name: Restore node_modules
         id: modules
-        if: github.event_name != 'pull_request' || steps.work.outputs.run == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        if: (github.event_name != 'pull_request' || steps.work.outputs.run == 'true') && steps.modules.outputs.cache-hit != 'true'
+        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Save node_modules
-        if: (github.event_name != 'pull_request' || steps.work.outputs.run == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -889,26 +892,26 @@ jobs:
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Restore Windows build
         id: dist
-        if: github.event_name == 'merge_group'
+        if: steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Build
-        if: github.event_name == 'merge_group' && steps.dist.outputs.cache-hit != 'true'
+        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
       - name: Save Windows build
-        if: github.event_name == 'merge_group' && steps.dist.outputs.cache-hit != 'true'
+        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Run affected tests (shard 1/2)
-        if: github.event_name == 'pull_request' && steps.work.outputs.run == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 1/4)
-        if: github.event_name == 'merge_group'
+        if: needs.classify.outputs.release_pr == 'true'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
@@ -924,7 +927,7 @@ jobs:
   fast-windows-2:
     name: Fast gate (windows 2/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true') || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -972,34 +975,34 @@ jobs:
         run: node .github/scripts/ci-fast-select.mjs
       - name: Hash typecheck inputs
         id: inputs
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-inputs.mjs plan
       - name: Decide whether this pull request shard has tests
         id: work
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
         run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
-        if: github.event_name != 'pull_request' || steps.work.outputs.run == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
       - name: Restore node_modules
         id: modules
-        if: github.event_name != 'pull_request' || steps.work.outputs.run == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        if: (github.event_name != 'pull_request' || steps.work.outputs.run == 'true') && steps.modules.outputs.cache-hit != 'true'
+        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Save node_modules
-        if: (github.event_name != 'pull_request' || steps.work.outputs.run == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1007,31 +1010,31 @@ jobs:
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Restore Windows build
         id: dist
-        if: github.event_name == 'merge_group'
+        if: steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Build
-        if: github.event_name == 'merge_group' && steps.dist.outputs.cache-hit != 'true'
+        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
       - name: Save Windows build
-        if: github.event_name == 'merge_group' && steps.dist.outputs.cache-hit != 'true'
+        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Core no-emit type check
-        if: github.event_name == 'pull_request' && steps.work.outputs.run == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         env:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests (shard 2/2)
-        if: github.event_name == 'pull_request' && steps.work.outputs.run == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 2/4)
-        if: github.event_name == 'merge_group'
+        if: needs.classify.outputs.release_pr == 'true'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
@@ -1047,7 +1050,7 @@ jobs:
   fast-windows-3:
     name: Fast gate (windows 3/4)
     needs: classify
-    if: (github.event_name == 'merge_group' && needs.classify.outputs.os_sensitive == 'true')
+    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -1060,7 +1063,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-          ref: ${{ github.event.merge_group.head_sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Set up Node.js 22
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -1107,7 +1110,7 @@ jobs:
   fast-windows-4:
     name: Fast gate (windows 4/4)
     needs: classify
-    if: (github.event_name == 'merge_group' && needs.classify.outputs.os_sensitive == 'true')
+    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -1120,7 +1123,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-          ref: ${{ github.event.merge_group.head_sha || github.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Set up Node.js 22
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
@@ -1259,7 +1262,7 @@ jobs:
   install-smoke-windows:
     name: install smoke (windows)
     needs: classify
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.xplat_install == 'true')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.windows_install == 'true')
     runs-on: windows-latest
     # 2x the measured p90 (1181s) of the install-and-build smoke.
     timeout-minutes: 40
@@ -1358,7 +1361,7 @@ jobs:
       - name: Require Windows jobs
         env:
           GATE_NEEDS: ${{ toJSON(needs) }}
-          GATE_REQUIRED_JOBS: ${{ (github.event_name == 'merge_group' && needs.classify.outputs.os_sensitive == 'true') && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || ((github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.os_sensitive == 'true')) && 'fast-windows-1,fast-windows-2' || '' }}
+          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true') && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || ((github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')) && 'fast-windows-1,fast-windows-2' || '' }}
         run: node .github/scripts/ci-os-gate.mjs
 
   gate-macos:

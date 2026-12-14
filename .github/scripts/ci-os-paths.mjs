@@ -53,28 +53,75 @@ export function diffNeedsOsLegs(paths) {
   return paths.some(pathIsOsSensitive);
 }
 
-function writeOutput(value) {
-  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `os_sensitive=${value}\n`);
-  console.log(`os sensitive: ${value}`);
+/** release-please opens version PRs on this prefix. The bot author is github-actions[bot]. */
+export const RELEASE_PLEASE_PREFIX = 'release-please--';
+
+export function isReleasePleaseRef(ref) {
+  const name = String(ref ?? '').replace(/^refs\/heads\//, '');
+  return name.startsWith(RELEASE_PLEASE_PREFIX);
+}
+
+// What `install smoke (windows)` actually exercises: npm ci, npm pack (prepack
+// build), the published bin, and the release manifest. Not the broad macOS
+// xplat_install filter.
+const WINDOWS_INSTALL_EXACT = new Set([
+  'package.json',
+  'package-lock.json',
+  'npm-shrinkwrap.json',
+  'install.sh',
+  'install.ps1',
+  'scripts/install.ps1',
+  'scripts/install-release.sh',
+  'scripts/install-desktop-artifacts.mjs',
+  'scripts/install-custody.sh',
+  '.github/scripts/ci-install-smoke.mjs',
+  'release-please-config.json',
+  '.release-please-manifest.json',
+]);
+
+export function pathNeedsWindowsInstall(file) {
+  const name = String(file).replace(/\\/g, '/');
+  return name.startsWith('bin/') || WINDOWS_INSTALL_EXACT.has(name);
+}
+
+export function diffNeedsWindowsInstall(paths) {
+  return paths.some(pathNeedsWindowsInstall);
+}
+
+function writeOutputs({ osSensitive, releasePr, windowsInstall }) {
+  const body = `os_sensitive=${osSensitive}\nrelease_pr=${releasePr}\nwindows_install=${windowsInstall}\n`;
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, body);
+  console.log(body.trimEnd());
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const event = process.env.EVENT_NAME ?? '';
   if (process.argv[2] === '--windows-tests') {
     console.log(WINDOWS_FAST_TESTS.join('\n'));
-  } else if (event !== 'pull_request' && event !== 'merge_group') {
-    writeOutput('false');
   } else {
-    try {
-      const paths = changedPaths({
-        base: process.env.ASHLR_CI_BASE_SHA,
-        head: process.env.ASHLR_CI_HEAD_SHA,
-        cwd: process.cwd(),
-      });
-      writeOutput(diffNeedsOsLegs(paths) ? 'true' : 'false');
-    } catch (error) {
-      console.error(error.message);
-      process.exitCode = 1;
+    const releasePr = event === 'pull_request' && isReleasePleaseRef(process.env.HEAD_REF);
+    if (event !== 'pull_request' && event !== 'merge_group') {
+      writeOutputs({ osSensitive: false, releasePr: false, windowsInstall: false });
+    } else {
+      try {
+        const paths = changedPaths({
+          base: process.env.ASHLR_CI_BASE_SHA,
+          head: process.env.ASHLR_CI_HEAD_SHA,
+          cwd: process.cwd(),
+        });
+        writeOutputs({
+          osSensitive: diffNeedsOsLegs(paths),
+          releasePr,
+          windowsInstall: releasePr || diffNeedsWindowsInstall(paths),
+        });
+      } catch (error) {
+        if (releasePr) {
+          writeOutputs({ osSensitive: true, releasePr: true, windowsInstall: true });
+        } else {
+          console.error(error.message);
+          process.exitCode = 1;
+        }
+      }
     }
   }
 }
