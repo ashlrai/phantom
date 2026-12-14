@@ -4657,8 +4657,9 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
   // check then fails closed (unknown), never "unaffected".
   //
   // Runner configs are discovered by name, not probed: `vitest.config.web.ts`,
-  // `vitest.config.coverage.mjs` and friends all govern suites, so the root
-  // listing (one API call) is filtered for the vitest config/workspace shape.
+  // `vitest.config.engineering-performance.ts` and friends all govern suites,
+  // so the root listing (one API call) is filtered for the vitest
+  // config/workspace shape.
   const VITEST_CONFIG_NAME = /^vitest\.(?:config|workspace)(?:\.[\w-]+)*\.[cm]?[jt]sx?$/;
   const HARNESS_AMBIENT_BASE = ['package.json', 'package-lock.json', 'pnpm-lock.yaml', 'tsconfig.json', 'jsconfig.json'];
   const HARNESS_QUOTED = /'([^']*)'|"([^"]*)"|`([^`]*)`/g;
