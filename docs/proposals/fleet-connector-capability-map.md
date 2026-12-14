@@ -79,6 +79,28 @@ The first PR after this proposal should expose inventory and evidence states
 only; no write routing. Subsequently test routing in shadow mode before any
 existing execution path consumes the recommendation.
 
+## Baseline for every engineering teammate
+
+Make the default goal end-to-end engineering on a repository the teammate is
+authorized to work in: read source and work items, edit an isolated branch,
+run build/lint/tests, read CI results, and open or update a PR. Preserve
+protected-branch, review and deployment gates. Verify the baseline with a
+disposable, owner-approved test repository before marking a lane ready.
+Connect the approved CLI, plugin, or MCP tool that fills a real gap; use the
+same task contract across providers. Do not require every lane to use the same
+connector or transfer credentials between teammates.
+
+Publish a gap report that separates missing adapters, authentication or scope,
+unavailable capacity, and failing smoke tests. A teammate may diagnose gaps,
+prepare ordinary code or test fixes, and open scoped PRs through the normal
+review flow. Enabling an integration, changing scopes, spending money, or
+granting access is a separate action under the existing approval policy. The
+fleet cannot change its own grants or approval rules in response to its findings.
+
+Measure how many lanes can complete the baseline, how long it takes to recover
+a failed handoff, and how often the map recommends a lane that cannot do the job.
+Use those results to prioritize fixes over adding redundant integrations.
+
 ## Acceptance examples
 
 | Scenario | Expected result |
