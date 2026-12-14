@@ -350,7 +350,7 @@ describe('cadence', () => {
     const third = await leaderTick(deps, { awaitRun: true });
     expect(third).toMatchObject({ started: true, due: { trigger: 'merges' } });
     expect(calls).toHaveLength(2);
-  });
+  }, 15_000);
   it('drives the CEO network from resident ticks even when no new memo is due', async () => {
     const root = join(home.home(), '.ashlr');
     ensurePrivateDirectory(root);

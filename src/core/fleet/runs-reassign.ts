@@ -50,7 +50,7 @@ import { DROP_JOB_LANES, DROP_JOB_TIERS } from './drop-job-writer.js';
 import { isPhantomJob, parseParkedState, readSource } from './runs-parked-queue.js';
 import { readyEnvelopeSpec, readySpecCell, resolveReadyMarketRow } from './unfed-market.js';
 import { readLaneTargets } from './runs-lane-targets.js';
-import { parseReadyRows, readReadyText, rewriteReadyRows, type ReadyRow } from './ready-row-edit.js';
+import { parseReadyRows, parseReadyRowsReport, readReadyText, rewriteReadyRows, type ReadyRow } from './ready-row-edit.js';
 
 export const REASSIGN_LOG = 'reassign.log';
 /** router-queue.md is append-mostly Markdown history; same bound the unfed and supply reads use. */
@@ -114,7 +114,7 @@ function queuedLane(row: ReadyRow, routerQueue: string | null = null): string {
 
 export type ReassignCode =
   'job-not-found' | 'job-launched' | 'job-parked' | 'lane-unknown' | 'lane-same' |
-  'lane-down' | 'lane-held' | 'tier-unknown' | 'queue-missing';
+  'lane-down' | 'lane-held' | 'tier-unknown' | 'queue-missing' | 'queue-too-large';
 
 export class ReassignError extends Error {
   readonly status: 404 | 422 | 503;
@@ -129,9 +129,10 @@ export class ReassignError extends Error {
       'lane-held': 'Lane is held',
       'tier-unknown': 'Unknown tier',
       'queue-missing': 'Queue is unavailable',
+      'queue-too-large': 'Queue is too large to plan safely',
     }[code]);
     this.name = 'ReassignError';
-    this.status = code === 'job-not-found' ? 404 : code === 'queue-missing' ? 503 : 422;
+    this.status = code === 'job-not-found' ? 404 : code === 'queue-missing' || code === 'queue-too-large' ? 503 : 422;
   }
 }
 
@@ -222,8 +223,13 @@ export async function reassignQueuedJobs(input: ReassignInput, opts: ReassignOpt
 
   let rows: ReadyRow[];
   try {
-    rows = parseReadyRows(await readReadyText(join(queueDir, 'ready.tsv')));
-  } catch {
+    const parsed = parseReadyRowsReport(await readReadyText(join(queueDir, 'ready.tsv')));
+    // A truncated parse is only a prefix: the plan — and any dry-run report —
+    // would silently miss rows past the bound. Refuse before planning.
+    if (parsed.truncated) throw new ReassignError('queue-too-large');
+    rows = parsed.rows;
+  } catch (error) {
+    if (error instanceof ReassignError) throw error;
     throw new ReassignError('queue-missing');
   }
   // Spec-less rows resolve their market hint from router-queue.md envelopes;

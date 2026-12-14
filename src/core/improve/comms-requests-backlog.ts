@@ -28,7 +28,7 @@
  *    expiries mean producers post faster than the channel drains, or
  *    dispatch is not cycling.
  *  - 'send-failures': a pending request expired after the transport
- *    rejected it MAX_REPORT_SEND_FAILURES times ('send failed N times')
+ *    rejected it MAX_SEND_FAILURES times ('send failed N times')
  *    — the iMessage/Telegram path kept refusing.
  *  - 'unclassified': an expiredReason outside the writer's current
  *    vocabulary (anything not 'migration:…' or 'send failed N times') —
@@ -399,7 +399,7 @@ function classNote(cell: CommsRequestCell): string {
     case 'never-sent':
       return 'each stayed pending until its TTL lapsed — the single outstanding question slot and the question cooldown meant later requests queued behind whatever held the slot, or the dispatch cycle was not running';
     case 'send-failures':
-      return 'each was a pending report the transport rejected until noteSendFailure retired it — the iMessage or Telegram send path kept refusing, and one failing report stops the report batch for the cycle';
+      return 'each was a pending request the transport rejected until noteSendFailure retired it — the iMessage or Telegram send path kept refusing; for a report one failing send stops the report batch for the cycle, and for a question/approval the single question slot stays held until the request expires';
     case 'unclassified':
       return 'each carries an expiredReason outside the writer\'s current vocabulary — a newer expireRequestsWhere caller or migration this fold does not know; the recorded reason is quoted verbatim';
   }

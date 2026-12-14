@@ -27,7 +27,10 @@ must be `ashlrai/phantom`, not your fork.
 
 One-time GitHub setup on this machine — a person runs it once and every agent
 on the machine reuses the sign-in. The `gh` commands below and `git push fork`
-both need it, and the fork must exist before the remote can push:
+both need it, and the fork must exist before the remote can push. When `gh` is
+not on PATH yet, install the GitHub CLI first —
+[cli.github.com](https://cli.github.com) has the installers for every
+platform:
 
 ```sh
 gh auth login                              # sign in to GitHub on this machine
@@ -71,7 +74,8 @@ npm ci
 ```
 
 Requires Node 22.15 or newer, git 2.23+ (`git switch`; on older git
-`git checkout -b` does the same), and the GitHub CLI (`gh`) signed in to the GitHub
+`git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
+[cli.github.com](https://cli.github.com)) signed in to the GitHub
 account that owns your fork — run `gh auth login` once; every `gh` step below
 (the issue and pull-request searches, `pr create`, `pr merge --auto`) goes
 through it. If you run several agents in parallel
@@ -98,16 +102,20 @@ gh issue list --repo ashlrai/phantom --state open --search "<keyword>"
 Have no area in mind yet? From inside your clone,
 `npx tsx src/cli/index.ts fleet supply --contributor` lists the open
 starter work as pickable items — `good first issue`, `help wanted` and
-`agent-ready` issues with their URLs, unchecked `ROADMAP.md` items and
+`agent-ready` issues with their URLs, unchecked `ROADMAP.md`/`docs/ROADMAP*.md` items and
 `TODO` comments —
 read-only, writing nothing (`phm fleet supply --contributor` is the same
 command once Phantom is installed; the `npx tsx` spelling keeps `--json`
 output clean, since `npm run` prints its own banner ahead of it). `--json`
 prints the same list typed for an agent. The report names the repository it
 scanned — `repo`/`repoUrl` — `guideUrl` fetches this contribution flow
-directly, and `readiness` names the `phm node contributor status --json`
+directly, `readiness` names the `phm node contributor status --json`
 command that reports this machine's contributor-readiness verdicts (the same
-pointer the plan, the verb answers and `phm node join`'s reply carry), while
+pointer the plan, the verb answers and `phm node join`'s reply carry), and
+`nodeJoin` names the `phm node join --owner <scope> --watch` works-today
+compute enrollment — the other self-serve contribution, offering this
+machine's compute beside the code path the items list (text mode's footer
+names both commands too) — while
 every item carries a fetchable `url` (the issue's page for
 tracker items, the file's `blob/master` URL anchored to its line for
 checkout-local ones), so nothing repo-relative dead-ends on a machine with
@@ -231,7 +239,7 @@ protected path, it waits for the owner's review; see
 Run these in the foreground and wait for each to finish:
 
 ```sh
-node scripts/verify-changed.mjs           # lint of changed files, one type check, changed vitest suites (unit and web lanes) run through the hermetic runner, orphaned test suites run when their inputs change, docs check when docs/deletions changed, doc-facts when doc/CLI inputs changed, generated-file freshness when index/launcher/caps inputs changed, version-sync check when metadata inputs changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
+node scripts/verify-changed.mjs           # lint of changed files, one type check, changed and related-import vitest suites (unit and web lanes) run through the hermetic runner, orphaned test suites run when their inputs change, docs check when docs/deletions changed, doc-facts when doc/CLI inputs changed, generated-file freshness when index/launcher/caps inputs changed, version-sync check when metadata inputs changed, quarantine check when tests/ledger changed, syntax check of changed files by type (table below)
 npm run test:ci -- test/<file>.test.ts    # affected backend suites, isolated HOME
 npm run test:web                          # only if src/web-ui/ or desktop/ changed
 npm run check:docs                        # if docs changed (verify-changed already ran it when the diff touched markdown or deleted files)
@@ -288,7 +296,8 @@ exit code is non-zero if any of them failed.
 | Doc facts | A `docs/` markdown or text page, a root markdown file, a `site/` page or README, `.mcp.json`, `package.json`, `test/doc-facts.test.ts` or any `.ts`/`.tsx`/`.mjs`/`.js` file under `src/` changed | `test/doc-facts.test.ts` holds the agent-facing docs to the real CLI: every `phm`/`ashlr` command, verb and `--flag` a listed doc or site page shows must exist, companion server names must match `.mcp.json`, documented `npm run` scripts must exist in `package.json`, and every `node <path>` script the docs name must exist in the checkout (`dist/` build output exempt). Fix the doc line the failure names, or restore the flag — a flag whose last `src/` spelling an unrelated edit removed fails here instead of on the scheduled `master` run. |
 | Generated-file freshness | A `docs/` page, `docs/llms-source.txt`, `docs/llms.txt` or the llms generator/page-model changed, or `bin/ashlr`, `scripts/canonical-launcher-digests.json` or `scripts/canonical-launcher-digests.mjs` changed; the caps suite also runs when `capabilities/registry.v1.json`, any file under `capabilities/generated/`, any file under `src/core/caps/`, or the generator's outside imports (`src/core/connectors/profile.ts`, `src/core/run/engine-registry.ts`, `src/core/run/model-catalog.ts`) changed | The same read-only checks Merge Gate's "Check generated files" job runs, plus `test/caps-registry.test.ts` for capability-adapter drift. A stale `docs/llms.txt`: run `node scripts/generate-docs-llms.mjs` and commit the result. A launcher digest missing from the manifest: run `npm run canonical-launcher-digests:regen` and commit the result. Stale `capabilities/generated/` adapters: run `npm run dev -- caps generate` (or `phm caps generate`) in the repo and commit the result, or revert the input change. |
 | Version sync check | `package.json`, `package-lock.json`, `desktop/package.json`, `desktop/src-tauri/tauri.conf.json`, `desktop/src-tauri/Cargo.toml`, `desktop/src-tauri/Cargo.lock`, `server.json`, `desktop/README.md`, `README.md`, `docs/QUICKSTART.md` or `scripts/sync-candidate-version.mjs` changed | The same read-only `--check` `npm run build` opens with (`check:version`), which every CI build job runs. A version bump that reached only some tracked files fails here with the drift JSON instead of at the CI build step — the `(version-sync)` failure the baseline analyzer groups. Sync every file with `node scripts/sync-candidate-version.mjs X.Y.Z` and commit the result. |
-| Changed vitest suites | A `.test.ts` file under `test/` at any depth changed (excluding the real-I/O and serial-CPU lane members), a `.test.{ts,tsx}` file under `src/web-ui/` or `desktop/` changed, or a colocated backend suite (`.test.{ts,tsx}` under `src/` outside `src/web-ui/` and `src/raycast/`) changed | The changed suites run through `scripts/test-ci.mjs`, the same hermetic runner Merge Gate's related-test step uses — a local test verdict instead of only a typecheck, which vitest's transpile-only load never gives. A colocated backend suite runs only through the `test/` suites whose imports resolve to it (the registration-shim convention), so its change runs those unit-lane registrars in the same step — resolved through the same import index the real-I/O lane lint applies; real-I/O and serial-CPU registrars stay with Merge Gate, and a deleted suite still resolves its registrars so a dangling import fails here. The web lane runs with `--config vitest.config.web.ts`, the invocation the prepush gate and Merge Gate's fast gate already use for the `web` bucket. At most 25 files run per invocation per lane (the fast gate's own cap); beyond that a `WARN` names the overflow and the rest stay with Merge Gate's import-graph selection. Real-I/O and serial-CPU members never run here — their real git/npm/fs cost and flake profile belong to the sharded hosted gate — and `test/contracts/` `.test.mjs` files sit outside the unit lane's include. With no installed `node_modules/vitest/vitest.mjs` the step prints `SKIP`. |
+| Lockfile consistency check | `package.json` or `package-lock.json` changed (deletions count) | `npm ci` refuses to install when the manifest and lock are out of sync; the lock's `packages['']` root mirrors the manifest's declared dependency specifiers, and this step compares them — a dependency edit that never ran `npm install` fails here naming each drifted `section.name` instead of at the first CI `npm ci`. Fix by running `npm install` (or `npm install <pkg>@<spec>`) and committing the regenerated lockfile; never hand-edit `package-lock.json`. |
+| Changed vitest suites | A `.test.ts` file under `test/` at any depth changed (excluding the real-I/O and serial-CPU lane members), a `.test.{ts,tsx}` file under `src/web-ui/` or `desktop/` changed, a colocated backend suite (`.test.{ts,tsx}` under `src/` outside `src/web-ui/` and `src/raycast/`) changed, or any changed `src/`/`test/`/`desktop/` source file (the related-import picks below) | The changed suites run through `scripts/test-ci.mjs`, the same hermetic runner Merge Gate's related-test step uses — a local test verdict instead of only a typecheck, which vitest's transpile-only load never gives. The same step also runs Merge Gate's related-test selection for changed sources — `selectRelated` from `.github/scripts/ci-fast-select.mjs` on its no-graph path: `<stem>.test.ts` name matches and direct test-file importers found by git grep (the same pick the preflight fixer uses), plus the colocated `src/web-ui/`/`desktop/` `<stem>.test.{ts,tsx}` beside a changed web implementation. verify-changed builds no dependency graph, so direct importers are the floor — transitive reach, the distance-ranked order and the versioned smoke set stay with Merge Gate; real-I/O, serial-CPU and dist-bound picks stay deferred to their lanes, only suites with a file on disk join the run, and a selection error warns and continues. Before this a changed source with no touched suite got only a typecheck locally. A colocated backend suite runs only through the `test/` suites whose imports resolve to it (the registration-shim convention), so its change runs those unit-lane registrars in the same step — resolved through the same import index the real-I/O lane lint applies; real-I/O and serial-CPU registrars stay with Merge Gate, and a deleted suite still resolves its registrars so a dangling import fails here. The web lane runs with `--config vitest.config.web.ts`, the invocation the prepush gate and Merge Gate's fast gate already use for the `web` bucket. At most 25 files run per invocation per lane (the fast gate's own cap); beyond that a `WARN` names the overflow and the rest stay with Merge Gate's import-graph selection. Real-I/O and serial-CPU members never run here — their real git/npm/fs cost and flake profile belong to the sharded hosted gate — and `test/contracts/` `.test.mjs` files sit outside the unit lane's include. With no installed `node_modules/vitest/vitest.mjs` the step prints `SKIP`. |
 | Orphaned test suites | A changed path matches a suite's inputs in the frozen `ORPHANED_TEST_SUITES` table — today the router supervisor's `node:test` suite (top-level `contrib/router/*.ts`), the router bash suite (every other `contrib/router/` path), the Mac bridge suite (`bridge.test.mjs`, `pr-create.sh`, `worktree-add.sh`), the root-level `contrib/mac` python unittest files and their modules, the release-autorun guard script, the cruise suite (every `contrib/cruise/` path) and the fleet sync suite (`fleet/sync.py`, `fleet/manifest.json`, `contrib/mac/install.sh` and the contrib/mac machinery namespace holding every manifest `src`) | These suites have no lane anywhere — vitest collects only `test/`/`src/web-ui/`/`desktop/`, the `.test.mjs` node:test selection covers `scripts/`/`tests/`/`test/`, and `mac-python.yml`'s unittest discover starts inside `contrib/mac/tests/` — so this step is their only automated verdict, locally or on the gate. Each suite runs whole under a scratch `HOME`/`TMPDIR`/`ASHLR_HOME` with its own timeout and prints its own `PASS`/`FAIL`/`SKIP <name>` line; the tsx suite prints `SKIP` when `node_modules/tsx` is absent and a `python3`/`bash` suite prints `SKIP` when its interpreter is unavailable; a `SKIP` is honest that the diff gets no test verdict anywhere. A deleted suite file selects nothing; a deleted input still selects it. `contrib/mac/sandbox/test-sb17-osa.sh` stays out — it is a live-environment Seatbelt probe, not a suite. |
 | ESLint | A JavaScript or TypeScript file changed | Fix the reported lines. |
 | Python syntax check | A `.py` file or an extensionless script with a python shebang changed | Fix the reported `SyntaxError`. The files are compiled with `python3` without writing bytecode; with no working `python3` the step prints `SKIP`. |
@@ -309,7 +318,7 @@ exit code is non-zero if any of them failed.
 | YAML syntax check | A `.yml`, `.yaml` or `.cff` file changed | Fix the parse error the bundled `yaml` package reports; every document of a multi-document file is checked and duplicate keys are errors. `.cff` is the Citation File Format (`CITATION.cff`), which is YAML. With no installed `yaml` package the step prints `SKIP`. |
 | TOML syntax check | A `.toml` file or a `Cargo.lock` manifest at any depth changed | Fix the parse error the bundled `smol-toml` package reports; `Cargo.lock` is TOML, e.g. `desktop/src-tauri/Cargo.lock`. With no installed `smol-toml` package the step prints `SKIP`. |
 | CSS syntax check | A `.css` file changed | Fix the `path:line:column` parse error `lightningcss` reports; it is the CSS parser Vite bundles for the web-ui build, so it applies the grammar the build does. When vite or `lightningcss` cannot be resolved under `node_modules`, the step prints `SKIP`. |
-| Snapshot syntax check | A Vitest `.snap` file changed | Fix the `path:line` parse error node's script parser reports, often a hand edit or a leftover merge-conflict marker; ESLint and the type check never read `.snap` files. The parser runs in-process, so the step never prints `SKIP`. |
+| Snapshot syntax check | A Vitest `.snap` file changed | Fix the `path:line` parse error node's script parser reports, often a hand edit or a leftover merge-conflict marker; ESLint and the type check never read `.snap` files. The parser runs in-process, so the step never prints `SKIP`. A changed module under `__snapshots__/` also selects the suite it snapshots for the changed-suite run — a parseable snapshot can still be semantically stale. |
 | Patch syntax check | A `.patch` or `.diff` file changed | Fix the parse error `git apply --stat` reports; it checks the unified-diff grammar without requiring the patch to apply in this checkout, so staged proposals against other revisions still verify. Git is already required to collect the changed set, so the step never prints `SKIP`. |
 | HTML payload syntax check | A `.html` or `.htm` file outside `test/fixtures/` changed | Fix the parse error reported for the named file and embedded block — an inline `<script>` (classic or `type="module"`), a JSON script type (`ld+json`, `importmap`, `speculationrules`, `+json`) or a `<style>` rule. External `src` scripts, inert `type` values, empty bodies and `<noscript>` scripts are skipped and `<template>` content is checked. With no installed `jsdom` package the step prints `SKIP`; `<style>` payloads warn-skip when `lightningcss` cannot be resolved through vite. |
 | Seatbelt syntax check | A `.sb` file changed | Fix the `path:line:column` structural error reported — `.sb` files are macOS Seatbelt sandbox profiles (the GATES-v3 confinement boundary under `contrib/mac/`), parsed in-process as s-expressions: balanced parentheses, terminated string and `#"..."` regex literals, and every top-level form a list headed by an atom. Operation names stay unchecked so new SBPL forms are never rejected. The parse needs no external tool, so the step never prints `SKIP`. |
@@ -606,12 +615,15 @@ its own files; they win if this table is older. The fleet publisher and
 
 A pull request is not the only way to contribute. You can also offer this
 computer's compute by joining the node router: run
-`phm node join --owner <scope>` on the computer you want to add. The same
-Phantom install then advertises the agent CLIs and local models it finds on
-the machine — file presence and exit-code sign-in checks only, no credential
-value is read or sent — and the node pulls queued jobs for the owner scopes
-it declares. Use your own owner scope for a standalone node; for a shared
-fleet, get the scope and enrollment setup from the fleet owner.
+`phm node join --owner <scope> --watch` on the computer you want to add and
+leave it running — `--watch` repeats the heartbeat that keeps the session
+live, while a bare join's session expires about 30 seconds after the last
+beat. The same Phantom install then advertises the agent CLIs and local
+models it finds on the machine — file presence and exit-code sign-in checks
+only, no credential value is read or sent — and the node pulls queued jobs
+for the owner scopes it declares. Use your own owner scope for a standalone
+node; for a shared fleet, get the scope and enrollment setup from the fleet
+owner.
 
 If you omit `--caps`, Phantom uses exit-code checks for supported local
 sign-ins and lists other installed agent CLIs as capability candidates. It
@@ -660,7 +672,10 @@ to keep" covers the joined lanes that stay unknown),
 the sign-in-free compute path: `localLaneInit` names `phm node lanes
 --init` on a supported machine with no local-lanes.json yet,
 `localLanes` a configured file's `invalid`/`advertised`/`held` state
-with the same loopback oMLX `endpoint` verdict on `advertised`; advisory
+with the same loopback oMLX `endpoint` verdict on `advertised` — plus
+`cli`, the `omlx` binary verdict paid only on `down`, which upgrades
+the named fix to install-then-serve when the CLI itself is absent;
+advisory
 like `pnpm`, never a `nextStep` blocker), `git` (the git verdict every path needs first — `missing`
 names the install fix in text), `gitVersion` (the `git --version`
 release the same probe reads, emitted only beside a `git` `ok` whose
@@ -731,10 +746,19 @@ gh-signed-in account already holds the fork `gh repo fork
 ashlrai/phantom --clone=false` creates — `git remote add fork`, `git
 push fork` and `gh pr create` all need it — `present`/`absent`/`unknown`,
 reported only when `ghAuth` reads `ok`; `absent` names the fork command
-in text),
+in text), `ghLogin` (the gh sign-in command — `gh auth login` — emitted
+only for the `missing`/`unknown` `ghAuth` verdicts a login answers,
+`absent` waits on the gh install and `ok` needs none; the same action
+field the join reply's `ghLogin` carries, the gh counterpart of
+`providerLogin`),
 `providerSignIn` (the codex/claude sign-in verdicts a bare join advertises
 lanes from — `ok`/`signed-out`/`unknown`/`absent` per provider, with the
-login fix in text) and `checkout` (whether the working directory sits
+login fix in text) and `providerLogin` (the same login command keyed per
+provider, emitted only for the `signed-out`/`unknown` verdicts a login
+answers — `ok` needs none and `absent` needs the install first — so a
+`--json` consumer fixes the verdict without re-deriving the command, and
+absent when no reported provider needs one) and `checkout` (whether the
+working directory sits
 inside a phantom clone — `{present, root}` naming the resolved checkout,
 `root` null when absent — the same ancestor walk `fleet supply
 --contributor` uses for its checkout-local sources, so the verdict answers
@@ -828,7 +852,18 @@ same admission `phm node capacity` pays, so `ok` at pressure level 1,
 `pressure` at the held levels 2 and 4 and `unknown` when telemetry
 cannot be read; every other probe can pass on a thrashing machine that
 still dead-ends at `npm ci`, a test run or `verify-changed.mjs`, so
-`pressure` names the close-apps fix in text), `nextStep` (the single
+`pressure` names the close-apps fix in text), `capacity` (the compute
+offer — `{slots, ramBytes, held}` from the node pool's own
+`assessNodeCapacity` admission read over this machine's RAM and the same
+memory and disk readings the verdicts above already pay for, so the field
+costs no third probe; `held` is `null` when the machine can offer slots —
+the count a `phm node join` starts from — and one of the admission hold
+codes (`memory-pressure`, `disk-unmeasured`, `cpu-pressure`,
+`host-slots-exhausted`, ...) when it cannot, the pre-lease offer
+`phm node measure` refines with live host-slot leases; advisory like
+`gitVersion` — offering compute is optional, so it never enters
+`nextStep`/`blockers` and text mode prints the same offer or hold as a
+clause), `nextStep` (the single
 highest-priority missing prerequisite the same verdicts imply, in the
 order the fork pull-request path hits them — a fix string, or `null`
 when no reported verdict names a blocker and text mode stays silent;
@@ -839,19 +874,27 @@ the same priority order, each as `{verdict, fix}` where `verdict` names
 the readiness field that produced it, so an agent fixes the whole
 prerequisite set in one pass and re-checks once instead of discovering
 each blocker only after re-running status; an empty array when nothing
-blocks, the same "no blocker" `nextStep`'s `null` reads). The plan's JSON output also
-includes `workDiscovery` and `readiness`.
+blocks, the same "no blocker" `nextStep`'s `null` reads; text mode
+prints the same verdict order as a `Blocking, in fix order:` clause
+when more than one verdict blocks — a single blocker needs no list
+since `Next:` already names it). The plan's JSON output also
+includes `workDiscovery`, `readiness`, `nodeJoin` and `guide`/`guideUrl` —
+the same runnable pointers the verb answers below enumerate.
 Every verb's `--json` answer carries `plan` (the command that prints this
 plan), `workDiscovery` (`phm fleet supply --contributor
 --json`, the read-only command that lists the pickable starter work),
 `readiness` (`phm node contributor status --json`, the read-only command that
 reports this machine's contributor-readiness verdicts and `nextStep` — the
 "can this machine contribute" check that runs today while every verb stays
-not-deployed) and
+not-deployed), `nodeJoin` (`phm node join --owner <scope> --watch`, the
+works-today compute enrollment — this machine joins the standalone node
+registry it creates itself and keeps the session live; single-host,
+credentials never pooled, the team pool staying by invitation) and
 `guide`/`guideUrl` (this document's repo-relative path and its fetchable URL
 on the default branch — the same `guide`/`guideUrl` pairing `phm node join`'s
 reply and the supply report carry), so a
-scripted first run lands on the work, the readiness check and the
+scripted first run lands on the work, the readiness check, the compute join
+and the
 walkthrough, not only the
 enrollment contract. The
 plan

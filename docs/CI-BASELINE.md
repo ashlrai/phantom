@@ -15,12 +15,50 @@ evidence, unknown reasons, and proposed update-branch commands.
 
 An additive `repairShadow` object is a deterministic advisory sample for offline
 repair-routing evaluation. Its first supported class, `refresh-generated-docs`,
-covers the exact generated-doc assertions on Phantom across four surfaces
-(`cli-docs`, `cli-reference`, `codemap` and `versioned-docs`). It needs verified master
+covers the exact generated-doc assertions on Phantom across five surfaces
+(`cli-docs`, `cli-reference`, `codemap`, `versioned-docs` and `docs-llms`); a
+second class, `refresh-generated-adapters`, covers the two
+`capabilities/generated` freshness assertions in `test/caps-registry.test.ts` as
+the `caps-adapters` surface (the repair there is `phm caps generate`, not a docs
+regen); a third class, `refresh-generated-manifest`, covers the clean-tree job's
+`scripts/canonical-launcher-digests.json > (generated)` identity as the
+`launcher-digests` surface (the repair is
+`canonical-launcher-digests.mjs --write`, not a docs regen); and a fourth
+class, `sync-candidate-version`, covers the build step's
+`scripts/sync-candidate-version.mjs > (version-sync)` identity as the
+`version-sync` surface (the check derives the expected version from
+`package.json`, so the repair is the same script's write mode with that
+version — a deterministic metadata sync, not a docs regen). The `docs-llms`
+surface is the same `docs/llms.txt` drift seen through the clean-tree job's own
+`(generated)` group identity rather than the docs-sync vitest assertion, and it
+folds into the same `refresh-generated-docs` candidate. Each class emits its own
+candidate when several drift at once. A candidate needs verified master
 failure and at least two unaffected PRs on distinct exact heads per assertion.
 It groups overlapping PRs once and returns at most eight example heads, without
 logs, excerpts, or free-form text. It is not a queue entry, authorization, or a
 command to run a model.
+
+Every completed analysis also appends one bounded row to
+`metrics/improve-ci-baseline.jsonl` under the runs dir (`$ASHLR_RUNS_DIR` else
+`~/.ashlr-runs`): the group/freshness/master tallies, per-group `bg-<slug>`
+and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
+(null when the flag was not passed). The journal is the analysis's durable
+memory — `phm improve discover` folds signals that recur across days into
+backlog items, so a master failure group or repair-shadow prediction that
+keeps appearing becomes work instead of being re-derived from scratch. The
+fold also derives one signal the writer never records: `master-unproven`
+fires on completed rows whose `masterKnown` tally is 0 — analyses that
+finished without being able to prove the master tip's checks — so a chronic
+evidence gap (unreadable or incomplete job logs, runs that never complete at
+the tip, or a failure shape the parsers do not recognize) becomes work
+instead of silently degrading every master verdict. The writer records one
+more signal the tallies cannot show: `pr-evidence-blind` fires when the
+analyzer's open-PR list read fails outright (`open PRs unreadable` or
+`invalid PR list` in the report's `errors`), leaving `prs` empty so every
+PR-side tally reads empty while the pass still completes — recurring blind
+analyses become work instead of a permanently clean-looking report. The
+append is
+best-effort: a journal write failure never changes the command's result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,
@@ -880,6 +918,36 @@ PR runs resolve to the event merge commit and can never prove head
 evidence; the parser's reach is master evidence, where a red
 pool-bridge verdict used to mark `masterKnown` false and queue no fix.
 
+The authority-surface-delta workflow gets the same step attribution.
+`.github/workflows/authority-surface-delta.yml` runs on every
+`pull_request` with checkout pinned to the pull request head SHA, so
+its job log is head-verifiable PR evidence. Its one build step is
+heterogeneous bash -- `set -euo pipefail`, a `build_one()` function
+running `npm ci`, `npx tsc` and `node scripts/authority-surface.mjs`
+twice (head, then a `git worktree add` base) and the closing `node
+scripts/authority-surface-delta.mjs` comparison -- so no
+every-line-is-X step qualification can claim it, and a failure that is
+not a tsc diagnostic or an `authority-surface: <error>` line (the npm
+ci resolves, the worktree add, the delta script's own usage or parse
+errors, a shell error) left the run's only evidence as the bare
+step-failure marker: every open PR read freshness-`unknown` with no
+master fix queued. The analyzer qualifies the step when its echoed
+script invokes the delta script -- a repository-unique signature no
+other workflow prints -- and emits once under
+`.github/workflows/authority-surface-delta.yml > (authority-delta)` on
+the runner's exit-code marker unless a shape an earlier parser owns
+appears in the step's own output: tsc diagnostics keep their
+`(typecheck)` groups, `authority-surface: <error>` lines keep their
+`(build)` group under `scripts/authority-surface.mjs`, and vitest/TAP
+failure shapes suppress like the helper gates. The excerpt prefers the
+step's `npm error` lines, then its last few non-empty lines, then the
+marker itself. The closed input list names the workflow step, both
+scripts it drives and the manifest/toolchain inputs `npm ci` and `tsc`
+read. Because the workflow is `pull_request`-only these groups are PR
+evidence -- `shared-baseline`, `pr-caused` or `unknown`, never
+`probable-flake` -- and a singleton unaffected observation stays
+`unknown` rather than guessing.
+
 ci.yml's own native broker gate gets per-step-kind attribution. The
 `native-macos-broker-foundation` job runs the desktop broker's Rust
 checks on macos-latest only off `pull_request`, `push` and
@@ -1434,6 +1502,22 @@ The off-tick job settles `skipped` on an aborted pass and `degraded` naming
 each `passError` repository, so a repo whose analyzer or maintenance keeps
 failing reaches the tick-health backlog feed instead of recording `ok` on
 every pass — the journal feed only sees rows a completed pass wrote.
+Every completed pass also journals one bounded `{v:1, at, state, signals[],
+detail}` row to `metrics/improve-ci-rerun.jsonl` under the runs dir
+(`src/core/improve/ci-rerun-pass-journal.ts`) — healthy passes included, so
+the journal doubles as the pass's heartbeat — carrying the summed per-repo
+tallies and the pass's own signals: `repo-pass-error` when one or more
+repos' whole maintenance threw into `passError`, `repo-errors` when a
+repo whose pass completed recorded analyzer `errors[]` degraded-evidence
+markers (gh API read failures, invalid metadata, incomplete pages,
+unreadable or capped PR lists) — a throwing repo's `errors[]` also holds
+its passError message, so it stays the `repo-pass-error` cell — while
+every pass still reported ok, and `pass-error` when the pass
+threw before reporting. `ci-rerun-pass-backlog.ts` folds recurring adverse
+rows — across two UTC days, still inside the last day, no clean pass since —
+into `improve discover`; there is no stall item, since the job launches only
+while off-tick maintenance is enabled with `ciRerun.repos` configured and
+the interval elapsed, so silence is a designed absence.
 
 Master pass evidence is also withheld when a
 checkout-verified master job fails without a parseable failure identity.

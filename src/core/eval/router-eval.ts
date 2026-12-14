@@ -72,6 +72,17 @@ export interface RouterEvalJob {
    * through the spec's matchers exactly as before.
    */
   prompt_class_id?: string;
+  /**
+   * Prompt-experiment assignment mode the dispatch recorded at decision
+   * time (routeSnapshot.promptVariant.mode on trajectory-sourced lines):
+   * 'ab' marks a deterministic mid-experiment bucket — the randomized
+   * evidence a cohort comparison may use — while 'promoted' marks
+   * post-promotion traffic that ran the recorded winner on every job and
+   * is not arm-randomized evidence. Absent on lane-population lines and
+   * on records no experiment stamped; consumers that need the
+   * distinction treat absent as unknown, never as 'ab'.
+   */
+  prompt_arm_mode?: string;
   /** Arms the router could have picked, recorded at decision time. */
   candidates: string[];
   /** The arm actually used; null only for 'held' outcomes. */
@@ -224,6 +235,7 @@ export function parseRouterEvalDataset(text: string, file = 'jobs.jsonl'): Route
       task: optString(file, line, rec, 'task'),
       work_class: optString(file, line, rec, 'work_class'),
       prompt_class_id: optString(file, line, rec, 'prompt_class_id'),
+      prompt_arm_mode: optString(file, line, rec, 'prompt_arm_mode'),
       candidates: candidates ?? [],
       chosen,
       outcome: outcome as RouterOutcome,
@@ -607,7 +619,20 @@ export interface RouterEvalReport {
   decisions?: DecisionRow[];
 }
 
-function ratioMetric(jobs: readonly ResolvedJob[], pick: (j: ResolvedJob) => number | undefined, resamples: number, seed: number): MetricReport {
+/**
+ * The outcome-bearing measures a cohort metric reads — the ResolvedJob
+ * fields the helpers consume, nothing else. Pending/held items carry
+ * `outcome: undefined` and stay out of every estimate, exactly as
+ * unresolved replays do.
+ */
+export interface OutcomeMetricItem {
+  outcome?: TerminalOutcome;
+  costUsd?: number;
+  tokens?: number;
+  wallTimeMs?: number;
+}
+
+function ratioMetric(jobs: readonly OutcomeMetricItem[], pick: (j: OutcomeMetricItem) => number | undefined, resamples: number, seed: number): MetricReport {
   const cohort = jobs.filter((j) => j.outcome !== undefined && pick(j) !== undefined);
   const merged = cohort.filter((j) => j.outcome === 'merged').length;
   const value = merged === 0 ? null : cohort.reduce((s, j) => s + pick(j)!, 0) / merged;
@@ -618,11 +643,47 @@ function ratioMetric(jobs: readonly ResolvedJob[], pick: (j: ResolvedJob) => num
   return { value, ci95: ci, n: cohort.length, ...(degenerate ? { degenerate } : {}) };
 }
 
-function meanMetric(jobs: readonly ResolvedJob[], pick: (j: ResolvedJob) => number | undefined, resamples: number, seed: number): MetricReport {
+function meanMetric(jobs: readonly OutcomeMetricItem[], pick: (j: OutcomeMetricItem) => number | undefined, resamples: number, seed: number): MetricReport {
   const cohort = jobs.filter((j) => j.outcome !== undefined && pick(j) !== undefined);
   const value = cohort.length === 0 ? null : cohort.reduce((s, j) => s + pick(j)!, 0) / cohort.length;
   const { ci, degenerate } = bootstrap(cohort, (sample) => sample.reduce((s, j) => s + pick(j)!, 0) / sample.length, resamples, seed);
   return { value, ci95: ci, n: cohort.length, ...(degenerate ? { degenerate } : {}) };
+}
+
+export interface OutcomeMetricReports {
+  mergeRate: MetricReport;
+  costPerMergedPrUsd: MetricReport;
+  tokensPerMergedPr: MetricReport;
+  wallTimeMsMean: MetricReport;
+}
+
+/**
+ * The same four headline metrics evaluateRouterPolicy reports, computed
+ * over an arbitrary outcome-bearing cohort — e.g. the jobs one prompt arm
+ * actually ran under recorded-arm (between-subjects) evidence, where no
+ * policy replay exists. Merge rate is the Wilson interval over terminal
+ * outcomes; the cost/token/wall figures are the same seeded bootstrap
+ * ratios and means the replay path produces, so a cohort report and a
+ * replay report are directly comparable.
+ */
+export function outcomeMetricReports(
+  items: readonly OutcomeMetricItem[],
+  opts: { resamples?: number; seed?: number } = {},
+): OutcomeMetricReports {
+  const resamples = Math.floor(opts.resamples ?? DEFAULT_RESAMPLES);
+  const seed = (opts.seed ?? DEFAULT_BOOTSTRAP_SEED) >>> 0;
+  const terminal = items.filter((j) => j.outcome !== undefined);
+  const merged = terminal.filter((j) => j.outcome === 'merged').length;
+  return {
+    mergeRate: {
+      value: terminal.length === 0 ? null : merged / terminal.length,
+      ci95: wilsonInterval(merged, terminal.length),
+      n: terminal.length,
+    },
+    costPerMergedPrUsd: ratioMetric(items, (j) => j.costUsd, resamples, seed),
+    tokensPerMergedPr: ratioMetric(items, (j) => j.tokens, resamples, seed + 1),
+    wallTimeMsMean: meanMetric(items, (j) => j.wallTimeMs, resamples, seed + 2),
+  };
 }
 
 /** Replay a policy over the frozen set and compute the benchmark report. */
@@ -632,7 +693,6 @@ export function evaluateRouterPolicy(dataset: RouterEvalDataset, policy: RouterP
   const catalog = dataset.meta.arms ?? {};
   const resolved = dataset.jobs.map((job) => resolveOne(policy, job, catalog));
   const terminal = resolved.filter((r) => r.outcome !== undefined);
-  const merged = terminal.filter((r) => r.outcome === 'merged').length;
 
   const perArm = new Map<string, ResolvedJob[]>();
   for (const r of resolved) {
@@ -679,14 +739,7 @@ export function evaluateRouterPolicy(dataset: RouterEvalDataset, policy: RouterP
       pending: count('pending'),
       resolved: terminal.length,
     },
-    mergeRate: {
-      value: terminal.length === 0 ? null : merged / terminal.length,
-      ci95: wilsonInterval(merged, terminal.length),
-      n: terminal.length,
-    },
-    costPerMergedPrUsd: ratioMetric(resolved, (j) => j.costUsd, resamples, seed),
-    tokensPerMergedPr: ratioMetric(resolved, (j) => j.tokens, resamples, seed + 1),
-    wallTimeMsMean: meanMetric(resolved, (j) => j.wallTimeMs, resamples, seed + 2),
+    ...outcomeMetricReports(resolved, { resamples, seed }),
     perArm: arms,
     bootstrap: { seed, resamples },
     ...(opts.includeDecisions ? { decisions: resolved.map((r) => r.decision) } : {}),

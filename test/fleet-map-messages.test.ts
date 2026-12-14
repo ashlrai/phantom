@@ -194,6 +194,31 @@ describe('fleet map messages', () => {
       .toEqual({ ok: false, error: '--key takes a v2 claim key (repo:, path:, queue: or pr:).' });
   });
 
+  it('the --repo filter keeps only bodies provably scoped to that repo', () => {
+    const root = store();
+    const post = (id: string, at: number, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from: 'claude', to: 'leader', priority: 'P2', ttl: 86_400_000, body },
+        { root, now: () => at }).status).toBe('posted');
+    post('r1', T0, { kind: 'work.post', jobId: 'RQ-REP1', title: 'ship it', repo: 'a/b',
+      claimKeys: ['repo:a/b', 'queue:peer-work-abc'] });
+    post('r2', T0 + 1_000, { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' });
+    post('r3', T0 + 2_000, { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-2', outcome: 'released' });
+    post('r4', T0 + 3_000, { kind: 'work.post', jobId: 'RQ-REP2', title: 'other', repo: 'c/d', claimKeys: ['repo:c/d'] });
+    post('r5', T0 + 4_000, { text: 'chat about a/b' });
+    // a/b keeps the post's own repo slug and the path:-scoped claim key; the
+    // queue:-only release, another repo's post and repo-less mail never match.
+    expect(read(root, { repo: 'a/b' }).matched).toBe(2);
+    expect(read(root, { repo: 'A/B' }).matched).toBe(2);
+    expect(read(root, { repo: 'c/d' }).matched).toBe(1);
+    expect(read(root, { repo: 'never/posted' })).toMatchObject({ matched: 0, messages: [] });
+    // --repo composes with the other filters on the same matched set.
+    expect(read(root, { repo: 'a/b', kind: 'ask' }).matched).toBe(1);
+    // A malformed repo slug is a usage error, never a silent empty page —
+    // the same refusal every other bus read's repo filter gives.
+    expect(readMapMessages({ repo: 'not-a-repo' }, { root, now: () => NOW }))
+      .toEqual({ ok: false, error: '--repo takes an owner/name repo slug.' });
+  });
+
   it('the pure builder shapes matched messages into newest-first map rows', () => {
     const bodies = new Map<string, unknown>([['a', { text: 'body text for a' }]]);
     const result = buildMapMessages({ source: 'available', skipped: 0,
@@ -244,10 +269,11 @@ describe('fleet map messages', () => {
     expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?bodyKind=note`, options).body as MapMessages).matched).toBe(0);
     expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?result=failed`, options).body as MapMessages).matched).toBe(0);
     expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?key=repo%3Aa%2Fb`, options).body as MapMessages).matched).toBe(0);
+    expect((mapMessagesResponse(`${MAP_MESSAGES_PATH}?repo=not-a-repo`, options).status)).toBe(400);
     for (const query of ['since=soon', 'since=1m&since=2m', 'root=/tmp', 'limit=0', 'limit=101', 'limit=x', 'limit=1&limit=2',
       'before=soon', 'before=', 'before=1h&before=2h', 'since=1h&bogus=1', 'kind=bogus', 'channel=BAD!', 'topic=BAD!', 'with=codex',
       'id=has%20space', 'contains=', 'agent=', 'bodyKind=has%20space', 'to=has%20space', 'result=released',
-      'key=not-a-key', 'key=repo%3Aa%2Fb&key=repo%3Ac%2Fd']) {
+      'key=not-a-key', 'key=repo%3Aa%2Fb&key=repo%3Ac%2Fd', 'repo=a%2Fb&repo=c%2Fd']) {
       expect(mapMessagesResponse(`${MAP_MESSAGES_PATH}?${query}`, options).status).toBe(400);
     }
     const req = Object.assign(Readable.from([]) as IncomingMessage, { url: MAP_MESSAGES_PATH, method: 'GET', headers: {} });
@@ -268,17 +294,18 @@ describe('fleet map messages', () => {
       ['--with', 'codex'], ['--channel', 'BAD CHANNEL!'], ['--topic', 'BAD TOPIC'], ['--id', 'has space'], ['--from', 'a', '--from', 'b'],
       ['--agent', 'claude', '--agent', 'codex'], ['--contains', 'two', '--contains', 'words'], ['--job'],
       ['--body-kind'], ['--body-kind', 'has space'], ['--to', 'has space'], ['--result'], ['--result', 'bogus'],
-      ['--key'], ['--key', 'not-a-key'], ['--key', 'repo:a/b', '--key', 'repo:c/d']]) {
+      ['--key'], ['--key', 'not-a-key'], ['--key', 'repo:a/b', '--key', 'repo:c/d'],
+      ['--repo'], ['--repo', 'not-a-repo'], ['--repo', 'a/b', '--repo', 'c/d']]) {
       expect(cmdFleetMapMessages(args)).toBe(2);
     }
-    expect(err).toHaveBeenCalledTimes(27);
+    expect(err).toHaveBeenCalledTimes(30);
     expect(cmdFleetMapMessages(['--json', '--limit', '5'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.map-messages.v1', version: 1 });
     expect(cmdFleetMapMessages(['--json', '--before', '1h'])).toBe(0);
     expect(cmdFleetMapMessages(['--json', '--kind', 'ask', '--from', 'claude', '--contains', 'docs',
       '--channel', 'build', '--topic', 'general', '--in-reply-to', 'm1', '--id', 'm2', '--agent', 'claude', '--with', 'codex',
       '--exclude-from', 'leader', '--priority', 'P2', '--job', 'RQ-ONE-1', '--thread', 'build',
-      '--body-kind', 'note', '--to', 'leader', '--result', 'failed', '--key', 'repo:a/b'])).toBe(0);
+      '--body-kind', 'note', '--to', 'leader', '--result', 'failed', '--key', 'repo:a/b', '--repo', 'a/b'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.map-messages.v1' });
     expect(await cmdFleetMessages(['--json', '--since', '1m', '--before', '2h'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toEqual([]);

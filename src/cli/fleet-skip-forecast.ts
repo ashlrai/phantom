@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { defaultRunsDir } from '../core/fleet/landed-closes-read.js';
 import { isPrecheckSkipRow } from '../core/fleet/jobs-ledger-dialect.js';
 
 const usage = 'Usage: ashlr fleet skip-forecast [--hours 6] [--json]\nList the top 10 repo and file pairs with code 13 skips and parks. Reads local records only.';
@@ -64,7 +64,10 @@ export async function cmdFleetSkipForecast(args: string[], injected: Partial<Ski
       if (!Number.isFinite(hours) || hours <= 0) { console.error(usage); return 2; }
     } else { console.error(usage); return 2; }
   }
-  const root = join(homedir(), '.ashlr-runs');
+  // The runs root resolves exactly as the sibling fleet reads do —
+  // ASHLR_RUNS_DIR first, else ~/.ashlr-runs — so a relocated fleet state is
+  // the ledger and queue this report folds, never a stale default-home copy.
+  const root = defaultRunsDir();
   try {
     const report = await readSkipForecast(hours, {
       readJobs: () => readFile(join(root, 'metrics', 'jobs.jsonl'), 'utf8'),

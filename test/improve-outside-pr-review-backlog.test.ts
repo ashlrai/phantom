@@ -72,7 +72,8 @@ const row = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: null, model: null,
-  mergedAt, createdAt: null, reviews, ci: null, diff: null, areas: null, reverted: 'no', ...over,
+  mergedAt, createdAt: null, reviews, ci: null, diff: null, areas: null,
+  baseRefName: null, baseIsDefault: null, reverted: 'no', ...over,
 });
 
 const unreviewed = (decision: OutsidePrReviewDecision | null = null): OutsidePrReviewEvidence => ({ decision, latest: 0 });
@@ -266,6 +267,24 @@ describe('outsidePrReviewBacklogItems', () => {
     expect(prompt).toContain('now standing reverted');
     // The reviewed merge's revert is the sibling feeds' signal, not this one's.
     expect(prompt).not.toContain('3 of the unreviewed merges now stand reverted');
+  });
+
+  it('quotes a non-default-base merge\'s unverifiable \'no\' on unreviewed examples', async () => {
+    const dir = await runsDir('runs-nondefault', [
+      outcomeLine('acme/widgets', 11, unreviewed(), 2, { reverted: 'yes' }),
+      // #12 merged into a feature branch: its journaled 'no' cannot be
+      // verified against default-branch history — quoted unverifiable,
+      // never implied standing.
+      outcomeLine('acme/widgets', 12, unreviewed(), 4, { reverted: 'no', baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #13's 'no' on the recorded default base stays a plain example.
+      outcomeLine('acme/widgets', 13, unreviewed(), 6, { reverted: 'no', baseRefName: 'master', baseIsDefault: true }),
+      scanLine(),
+    ]);
+    const items = await outsidePrReviewBacklogItems({ runsDir: dir, now: new Date(NOW) });
+    expect(items).toHaveLength(1);
+    const prompt = items[0]!.prompt;
+    expect(prompt).toContain('now standing reverted');
+    expect(prompt.match(/unverifiable \(non-default base\)/g)).toHaveLength(1);
   });
 
   it('emits nothing below the bar, for a missing journal, or an unreadable one', async () => {

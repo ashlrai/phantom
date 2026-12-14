@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig } from '../src/core/types.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 
-const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn(), scorecardSnapshot: vi.fn(() => ({ wrote: false })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })) }));
+const mocks = vi.hoisted(() => ({ replay: vi.fn(), outcomes: vi.fn(), learning: vi.fn(), credit: vi.fn(), regression: vi.fn(), scorecardSnapshot: vi.fn(() => ({ wrote: false, state: 'fresh' })), proposeSync: vi.fn(async () => ({ state: 'ok', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 })) }));
 vi.mock('../src/core/daemon/activation-permit.js', () => ({ consumeDaemonActivationPermit: () => ({ authorized: true, required: false, reason: 'test-authorized' }), isDaemonActivationCapability: () => true }));
 vi.mock('../src/core/fleet/self-heal.js', () => ({ runSelfHealCycle: async () => ({ checked: 0, checkedRepos: [], broken: [], healItems: [] }), queueSelfHealItem: () => true, pruneQueuedSelfHealItems: () => ({ scanned: 0, removed: 0, failed: false }) }));
 vi.mock('../src/core/fleet/counterfactual.js', () => ({ runCounterfactualReplay: mocks.replay }));
@@ -18,7 +18,7 @@ vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks
 vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 vi.mock('../src/core/fleet/regression-sentinel.js', () => ({ detectRegression: mocks.regression, bisectAndRevert: vi.fn() }));
 vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => ({
-  report: {}, reportPath: '/learn/reports/1.json',
+  report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
 }) }));
@@ -78,4 +78,36 @@ it('records shared-budget skips and still runs credit release and regression wit
   // The scorecard-snapshot off-tick job launches on the first selfImprove
   // tick (ticks.length % 20 === 0) and is skipped on the second.
   await vi.waitFor(() => expect(mocks.scorecardSnapshot).toHaveBeenCalledTimes(1));
+});
+
+it('settles failing ancillary stages onto the tick ledger as a degraded phase', async () => {
+  const cfg = makeCfg({ foundry: { counterfactual: true, outcomeWatcher: true, selfImprove: true, regressionSentinel: true } as AshlrConfig['foundry'] });
+  mocks.outcomes.mockRejectedValue(new Error('outcome journal read exploded'));
+  mocks.credit.mockImplementation(() => { throw new Error('credit ledger offline'); });
+  mocks.regression.mockRejectedValue(new Error('sentinel store unreachable'));
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+  try {
+    const result = await tick(cfg, { dryRun: false, offTickMaintenance: true });
+    const ancillary = result.phases?.find((row) => row.name === 'ancillary');
+    expect(ancillary?.status).toBe('degraded');
+    expect(ancillary?.error).toContain('outcome-watcher: outcome journal read exploded');
+    expect(ancillary?.error).toContain('post-merge-credit: credit ledger offline');
+    expect(ancillary?.error).toContain('regression-sentinel: sentinel store unreachable');
+    expect(ancillary?.error).not.toContain('counterfactual-replay');
+    expect(ancillary?.error).not.toContain('rejection-learning');
+    // Stage isolation is preserved: the healthy stages still ran, the per-stage
+    // warn lines still fire, and the tick itself settled normally.
+    expect(mocks.replay).toHaveBeenCalledTimes(1);
+    expect(mocks.learning).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls.some((call) => String(call[0]).includes('outcomeWatcher failed'))).toBe(true);
+    expect(warnSpy.mock.calls.some((call) => String(call[0]).includes('sweepPostMergeCreditReleases failed'))).toBe(true);
+    expect(warnSpy.mock.calls.some((call) => String(call[0]).includes('regressionSentinel failed'))).toBe(true);
+    // The degraded phase lands on the persisted tick record — the surface
+    // tick-health-backlog folds into recurring-failure items.
+    const persisted = loadDaemonState().ticks.at(-1);
+    expect(persisted?.phases?.find((row) => row.name === 'ancillary')?.status).toBe('degraded');
+  } finally {
+    warnSpy.mockRestore();
+  }
 });

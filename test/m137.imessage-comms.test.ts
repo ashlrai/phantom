@@ -605,6 +605,41 @@ describe('runCommsCycle', () => {
     });
   });
 
+  it('ignores a leading-integer reply with trailing text (safe start)', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const id = postRequest({ kind: 'gate', type: 'question', text: 'Merge?', options: ['yes', 'no'] });
+      markSent(id);
+
+      const nowMs = Date.now();
+      const ns = unixMsToAppleNs(nowMs + 1_000);
+      // Same swallow the Telegram NUMERIC_ANSWER_RE guards: "2 things…" opens
+      // with a digit but is conversation, never an option pick.
+      _injectStdout = `2 things I want you to see|${ns}\n`;
+
+      const result = await runCommsCycle(cfg);
+      expect(result.resolved).toBe(0);
+      expect(outstanding()?.id).toBe(id);
+    });
+  });
+
+  it('still resolves a punctuated numeric reply', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const id = postRequest({ kind: 'gate', type: 'question', text: 'Merge?', options: ['yes', 'no'] });
+      markSent(id);
+
+      const nowMs = Date.now();
+      const ns = unixMsToAppleNs(nowMs + 1_000);
+      _injectStdout = `2.|${ns}\n`;
+
+      const result = await runCommsCycle(cfg);
+      expect(result.resolved).toBe(1);
+      const r = listRequests({ status: 'answered' }).find((x) => x.id === id);
+      expect(r!.answerIndex).toBe(1);
+    });
+  });
+
   it('invokes resolution handler when a request is resolved', async () => {
     await withPlatform('darwin', async () => {
       const cfg = cfgEnabled(HANDLE);
@@ -655,6 +690,22 @@ describe('runCommsCycle', () => {
       const cfg = cfgEnabled(HANDLE);
       postRequest({ kind: 'test', type: 'question', text: 'Q?', options: ['a'] });
       await expect(runCommsCycle(cfg)).resolves.toBeDefined();
+    });
+  });
+
+  it('expires a question the transport keeps rejecting so it cannot wedge the slot', async () => {
+    await withPlatform('darwin', async () => {
+      const cfg = cfgEnabled(HANDLE);
+      const stuck = postRequest({ kind: 'gate', type: 'approval', text: 'Merge?', options: ['yes', 'no'] });
+      postRequest({ kind: 'next-q', type: 'question', text: 'Next?', options: ['a', 'b'] });
+      _injectErr = new Error('osascript failed');
+      for (let i = 0; i < 3; i++) await runCommsCycle(cfg);
+      const r = listRequests().find((x) => x.id === stuck);
+      expect(r!.status).toBe('expired');
+      expect(r!.expiredReason).toMatch(/send failed 3 times/);
+      expect(r!.sentAt).toBeUndefined();
+      // The queued question never reached the send slot while the approval held it.
+      expect(listRequests({ kind: 'next-q' })[0]!.sendFailures).toBeUndefined();
     });
   });
 });

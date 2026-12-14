@@ -7,7 +7,7 @@ import { cmdFleetSupplyWork } from '../src/core/fleet/supply-command.js';
 import { checkoutRemoteRepos, remoteUrlsFromConfig } from '../src/core/fleet/repo-identity.js';
 import { contributorItemFlagged, isSupplyIssue, phantomCheckoutRoot, planSupply, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, type SupplyContributorItem, type SupplyCandidate } from '../src/core/fleet/supply.js';
 import { readyEnvelopeSpec } from '../src/core/fleet/unfed-market.js';
-import { CONTRIBUTOR_READINESS_COMMAND } from '../src/core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../src/core/drive/nodes/contributor.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 
@@ -32,11 +32,54 @@ describe('fleet supply work', () => {
   it('reads unchecked roadmap items and real TODO comment lines', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-'));
     mkdirSync(join(root, 'src'));
+    mkdirSync(join(root, 'docs'));
     writeFileSync(join(root, 'ROADMAP.md'), '- [ ] Do the thing\n- [x] Done\n');
+    writeFileSync(join(root, 'docs', 'ROADMAP.md'), '- [ ] Docs roadmap item\n');
+    writeFileSync(join(root, 'docs', 'ROADMAP-NEXT.md'), '- [ ] Next roadmap item\n- [x] Shipped\n');
+    writeFileSync(join(root, 'docs', 'OTHER.md'), '- [ ] Not a roadmap file\n');
     writeFileSync(join(root, 'src', 'a.ts'), '// TODO(owner): Fix a thing\nconst s = "// TODO(owner): fake";\n');
-    expect(await readRoadmap(root)).toEqual([{ title: 'Do the thing', source: 'ROADMAP.md:1' }]);
+    // The root file keeps its ROADMAP.md:N spelling; docs/ROADMAP*.md files
+    // emit repo-relative docs/<name>:N refs — the same basename set
+    // bets-propose's roadmap source scans, so a `- [ ]` item where the
+    // project keeps its roadmap surfaces here too. Docs files sort by name,
+    // so ROADMAP-NEXT.md precedes ROADMAP.md.
+    expect(await readRoadmap(root)).toEqual([
+      { title: 'Do the thing', source: 'ROADMAP.md:1' },
+      { title: 'Next roadmap item', source: 'docs/ROADMAP-NEXT.md:1' },
+      { title: 'Docs roadmap item', source: 'docs/ROADMAP.md:1' },
+    ]);
     expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
+  });
+
+  it('reads docs/ROADMAP*.md items when no root ROADMAP.md exists', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-'));
+    try {
+      // This checkout's own layout: the roadmap lives under docs/, so the
+      // root file's absence is not the source's verdict — the docs scan
+      // still answers.
+      mkdirSync(join(root, 'docs'));
+      writeFileSync(join(root, 'docs', 'ROADMAP.md'), '- [ ] Verify the milestone index\n');
+      expect(await readRoadmap(root)).toEqual([
+        { title: 'Verify the milestone index', source: 'docs/ROADMAP.md:1' },
+      ]);
+      // A docs/ROADMAP*.md directory is not absence — the same
+      // missing-vs-degraded split the root file keeps.
+      rmSync(join(root, 'docs', 'ROADMAP.md'));
+      mkdirSync(join(root, 'docs', 'ROADMAP.md'));
+      await expect(readRoadmap(root)).rejects.toThrow();
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('classifies docs/ROADMAP*.md refs as roadmap items', () => {
+    const items = supplyContributorItems([
+      { title: 'Docs roadmap work', source: 'docs/ROADMAP.md:3' },
+      { title: 'Root roadmap work', source: 'ROADMAP.md:2' },
+      { title: 'Source todo work', source: 'src/core/x.ts:9' },
+    ], 5);
+    expect(items.map(i => i.kind)).toEqual(['roadmap', 'roadmap', 'todo']);
+    // The docs ref resolves to the same blob-URL shape the root ref does.
+    expect(items[0]!.url).toBe('https://github.com/ashlrai/phantom/blob/master/docs/ROADMAP.md#L3');
   });
 
   it('reads an absent ROADMAP.md as an empty source, not an unknown one', async () => {
@@ -197,11 +240,13 @@ describe('fleet supply work', () => {
     vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
     const code = await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5', '--json'], deps);
     return { code, report: JSON.parse(out[0]!) as {
+      readOnly: true;
       sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
-      lines: string[]; emitted: number; gap: number; promoted: number;
+      lines: string[]; emitted: number; gap: number; promoted: number; promotedLeading: number;
       inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
       mergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       mergedRefsUnknown: number[];
+      unmergedRefs: { issue: number; prs: number[]; truncated?: boolean }[];
       flagged: { issue: number; assigned?: true; locked?: true; triageHold?: string[]; notWorkable?: string[] }[];
     } };
   };
@@ -213,6 +258,10 @@ describe('fleet supply work', () => {
       writeFileSync(join(root, 'queue', 'router-queue.md'), queuedTitle);
       const { code, report } = await runSupply(supplyDeps(root));
       expect(code).toBe(0);
+      // The --lane suggestion only reads queue, roadmap, TODOs and the
+      // tracker — it writes no queue line — so the --json envelope carries
+      // the same readOnly marker the sibling fleet read reports do.
+      expect(report.readOnly).toBe(true);
       expect(report.sources.queue).toEqual({ status: 'ok', count: null });
       expect(report.lines).toHaveLength(1);
       expect(report.lines[0]).toContain('Brand new work');
@@ -633,7 +682,7 @@ describe('fleet supply work', () => {
       // the fix names the install first — the same remediation --contributor
       // prints for its GitHub sources.
       expect(report.sources.prs.fix).toContain('gh is not installed on this machine');
-      expect(report.sources.prs.fix).toContain('install gh and run `gh auth login`');
+      expect(report.sources.prs.fix).toContain('install gh from https://cli.github.com and run `gh auth login`');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -666,7 +715,7 @@ describe('fleet supply work', () => {
       // The same remediation block --contributor prints: the failed roadmap
       // read inside a checkout names the file remedy, matching its JSON fix.
       expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
-      expect(text).toContain('roadmap: could not read ROADMAP.md inside the phantom checkout — check it is readable');
+      expect(text).toContain('roadmap: could not read the roadmap files (ROADMAP.md or docs/ROADMAP*.md) inside the phantom checkout — check it is readable');
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -717,6 +766,49 @@ describe('fleet supply work', () => {
     expect(clean.lines.join('\n')).not.toContain('merged pull request');
   });
 
+  it('notes prior-attempt candidates in-band without demoting them', () => {
+    // The same closed-unmerged evidence --contributor marks: a pull request
+    // that referenced the issue and closed without merging is a completed
+    // attempt that landed nothing. planSupply keeps the candidate in its
+    // tier — nothing landed, so there is no landed-work verdict to verify
+    // against — and an emitted line carries the check-first note naming
+    // the PRs so the worker checks master and the closed PR first.
+    const { lines } = planSupply([
+      { title: 'Attempted ordinary work', source: 'GitHub issue #1', unmergedRefs: [9001] },
+      { title: 'Clean starter work', source: 'GitHub issue #2', labels: ['good first issue'] },
+      { title: 'Clean ordinary work', source: 'GitHub issue #3' },
+      { title: 'Attempted landed work', source: 'GitHub issue #4', landedRefs: [9002], unmergedRefs: [9003, 9004] },
+    ], '', 'codex-personal', 5);
+    expect(lines).toHaveLength(4);
+    // Clean tier keeps starter-first order, then the landed tier: the
+    // attempted-only candidate keeps its clean position ahead of the
+    // landed one — the unmerged evidence never demotes.
+    const order = ['Clean starter work', 'Attempted ordinary work', 'Clean ordinary work', 'Attempted landed work'];
+    const positions = order.map(title => lines.findIndex(l => l.includes(title)));
+    expect(positions.every((p, i) => p >= 0 && (i === 0 || p > positions[i - 1]!))).toBe(true);
+    // The attempted line names the closed-unmerged PR and the check-first
+    // instruction; clean lines carry no such note.
+    expect(lines[0]).not.toContain('closed without merging');
+    expect(lines[2]).not.toContain('closed without merging');
+    expect(lines[1]).toContain('pull request #9001 referenced this issue but closed without merging');
+    expect(lines[1]).toContain('a prior attempt that landed nothing');
+    expect(lines[1]).toContain('check whether the work landed another way or was rejected before implementing');
+    // A candidate carrying both outcomes names both notes — the landed
+    // verify-first evidence and the prior-attempt evidence are
+    // independent doubts on the same line.
+    expect(lines[3]).toContain('merged pull request #9002 referenced this issue');
+    expect(lines[3]).toContain('pull requests #9003, #9004 referenced this issue but closed without merging');
+    // An absent or invalid refs list is no attempt verdict: the candidate
+    // stays unmarked, the same unknown-stays-unknown rule landedRefs keeps.
+    const clean = planSupply([
+      { title: 'Empty refs', source: 'GitHub issue #8', unmergedRefs: [] },
+      { title: 'Bad refs', source: 'GitHub issue #9', unmergedRefs: [0, -4] },
+    ], '', 'codex-personal', 5);
+    expect(clean.lines[0]).toContain('Empty refs');
+    expect(clean.lines[1]).toContain('Bad refs');
+    expect(clean.lines.join('\n')).not.toContain('closed without merging');
+  });
+
   it('demotes issue candidates a merged pull request referenced and names them in mergedRefs', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
@@ -758,8 +850,44 @@ describe('fleet supply work', () => {
         expect(report.lines.findIndex(l => l.includes(title))).toBeLessThan(landedAt);
       }
       expect(report.lines.filter(l => l.includes('merged pull request'))).toHaveLength(1);
-      // Both emitted starter lines count as promoted, landed tier included.
+      // Both emitted starter lines count as promoted, landed tier included —
+      // but only the clean starter leads, so promotedLeading is the count the
+      // "suggested first" verdict may claim, the same split the text notice
+      // reads and a --json consumer cannot re-derive from the READY lines.
       expect(report.promoted).toBe(2);
+      expect(report.promotedLeading).toBe(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('reports promotedLeading zero when every emitted starter demoted off the leading tier', async () => {
+    // The --json half of the text notice's first-place gate: `promoted`
+    // counts every starter line the page carried, but a page whose marked
+    // candidates all landed or flagged emits them last — promotedLeading
+    // stays zero there, so a consumer never reads "starter work listed"
+    // as "starter work suggested first".
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string, extra?: { labels?: string[]; assigned?: boolean }) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const, ...extra,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8601, 'Landed starter work', { labels: ['good first issue'] }),
+          issueCandidate(8602, 'Flagged starter work', { labels: ['good first issue'], assigned: true }),
+          issueCandidate(8603, 'Clean ordinary work'),
+        ],
+        // The landed starter's merged reference demotes it; the flagged
+        // starter's tracker assignment does the same — neither leads.
+        readMergedRefs: async (issue: number) =>
+          issue === 8601 ? { refs: [8700], truncated: false } : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      expect(report.promoted).toBe(2);
+      expect(report.promotedLeading).toBe(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -830,6 +958,81 @@ describe('fleet supply work', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('reports closed-unmerged attempts under unmergedRefs and notes emitted lines without demoting', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Attempted issue work'),
+          issueCandidate(8586, 'Clean issue work'),
+        ],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: false, unmerged: [8587] }
+          : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      // The report names the attempt in the same {issue, prs} shape
+      // mergedRefs keeps — the same coverage every checked candidate gets,
+      // not just the emitted page.
+      expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8587] }]);
+      expect(report.mergedRefs).toEqual([]);
+      expect(report.mergedRefsUnknown).toEqual([]);
+      // Nothing landed through the closed PR, so the candidate keeps its
+      // clean-tier position — scan order puts the attempted issue first —
+      // and the emitted line names the PR in-band as check-first evidence.
+      const attemptedAt = report.lines.findIndex(l => l.includes('Attempted issue work'));
+      const cleanAt = report.lines.findIndex(l => l.includes('Clean issue work'));
+      expect(attemptedAt).toBeGreaterThanOrEqual(0);
+      expect(attemptedAt).toBeLessThan(cleanAt);
+      expect(report.lines[attemptedAt]).toContain('pull request #8587 referenced this issue but closed without merging');
+      expect(report.lines[attemptedAt]).toContain('a prior attempt that landed nothing');
+      expect(report.lines[attemptedAt]).toContain('check whether the work landed another way or was rejected before implementing');
+      expect(report.lines.filter(l => l.includes('closed without merging'))).toHaveLength(1);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('flags a page-bound-truncated unmerged walk as partial evidence in the lane report', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const { code, report } = await runSupply({
+        ...supplyDeps(root),
+        readIssues: async () => [
+          issueCandidate(8585, 'Attempted issue work'),
+          issueCandidate(8586, 'Clean issue work'),
+        ],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: true, unmerged: [8700] }
+          : { refs: [], truncated: false },
+      });
+      expect(code).toBe(0);
+      // The walk found a real closed-unmerged reference inside the bound,
+      // so the entry carries it — flagged truncated, a lower bound on the
+      // attempts that exist — and the issue joins mergedRefsUnknown like
+      // the merged half's truncated reads: pages past the bound were never
+      // read, so the check stays open alongside the found evidence.
+      expect(report.unmergedRefs).toEqual([{ issue: 8585, prs: [8700], truncated: true }]);
+      expect(report.mergedRefsUnknown).toEqual([8585]);
+      expect(report.sources.timelines).toEqual({ status: 'ok', count: 2, partial: true });
+      // The found attempt is still real evidence: the emitted line names
+      // it in-band even though the walk was partial.
+      const attemptedAt = report.lines.findIndex(l => l.includes('Attempted issue work'));
+      expect(report.lines[attemptedAt]).toContain('pull request #8700 referenced this issue but closed without merging');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('reads no timelines and reports the source ok-empty when no issue candidates exist', async () => {
     const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
     try {
@@ -886,7 +1089,46 @@ describe('fleet supply work', () => {
       // The source line and its caveat carry the same partial reading: one
       // timeline read returned, so the marks are a lower bound, not a miss.
       expect(text).toContain('timelines: 1 (partial)');
-      expect(text).toContain('landed-work marks and demotions are a lower bound');
+      expect(text).toContain('prior-attempt marks, are a lower bound');
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('prints the prior-attempt notice and the check-first line note in text mode', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+    try {
+      mkdirSync(join(root, 'queue'), { recursive: true });
+      writeFileSync(join(root, 'queue', 'router-queue.md'), '');
+      const issueCandidate = (n: number, title: string) => ({
+        title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+        guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+      });
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      expect(await cmdFleetSupplyWork(['--lane', 'codex-personal', '--n', '5'], {
+        ...supplyDeps(root),
+        readIssues: async () => [issueCandidate(8585, 'Attempted work'), issueCandidate(8586, 'Clean work')],
+        readMergedRefs: async (issue: number) => issue === 8585
+          ? { refs: [], truncated: false, unmerged: [8587] }
+          : { refs: [], truncated: false },
+      })).toBe(0);
+      const text = out.join('\n');
+      // The attempted candidate's own line carries the check-first note
+      // naming the closed-unmerged PR — the instruction reaches the
+      // worker in-band, the same way the landed note does.
+      expect(text).toContain('pull request #8587 referenced this issue but closed without merging');
+      expect(text).toContain('a prior attempt that landed nothing');
+      // The evidence is named once in a summary notice like the landed
+      // ranking's — and it claims no demotion, because none happens.
+      expect(text.match(/Prior attempts closed unmerged/g)).toHaveLength(1);
+      expect(text).toContain('issue #8585 (PR 8587)');
+      expect(text).toContain('never demote');
+      // The notice sits between the READY lines and the counts, after the
+      // landed ranking block — the attempted issue emitted first in scan
+      // order, proving the suggestion kept its clean-tier position.
+      const attemptedLine = text.indexOf('READY RQ-SUPPLY-');
+      const noticeAt = text.indexOf('Prior attempts closed unmerged');
+      expect(attemptedLine).toBeGreaterThanOrEqual(0);
+      expect(noticeAt).toBeGreaterThan(attemptedLine);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -1933,9 +2175,57 @@ describe('fleet supply work', () => {
       ]) {
         log.mockClear();
         expect(await cmdFleetSupplyWork(args)).toBe(0);
-        expect(log.mock.calls.flat().join('\n')).toContain('phm fleet supply --lane <lane>');
+        const printed = log.mock.calls.flat().join('\n');
+        expect(printed).toContain('phm fleet supply --lane <lane>');
+        // The work usage alone is a two-line skeleton; --help must answer the
+        // same full reference `phm fleet supply --help` prints — the shared
+        // description naming what --contributor lists and where the
+        // contribution flow is documented — not stop at the flag spellings.
+        expect(printed).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+        expect(printed).toContain('Default: counts launches');
       }
     } finally { log.mockRestore(); }
+  });
+
+  it('answers --json usage failures with the typed command envelope', async () => {
+    // `phm fleet supply --contributor --json` is the first command an outside
+    // contributor's agent runs; a malformed flag must still answer a parseable
+    // verdict on stdout — the same {schemaVersion, command, readOnly,
+    // error:{code,message,fix}} envelope the node, org and fleet-usage verbs
+    // print — never prose on stderr alone. The --json token is read off raw
+    // argv, so a bad value BEFORE it (`--n abc --json`) still answers typed:
+    // the parse loop has not consumed the flag yet when validation fails.
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      for (const [args, needle] of [
+        [['--contributor', '--lane', 'codex', '--json'], 'takes no --lane'],
+        [['--contributor', '--n', 'abc', '--json'], 'phm fleet supply'],
+        [['--n', 'abc', '--lane', 'build', '--json'], 'phm fleet supply'],
+        [['--contributor', '--skip', 'x', '--json'], 'phm fleet supply'],
+        [['--lane', 'build', '--skip', '2', '--json'], '--skip'],
+        [['--lane', '9bad', '--n', '5', '--json'], 'lane id'],
+        [['--lane', 'build', '--n', '500', '--json'], 'phm fleet supply'],
+        [['--contributor', '--bogus', '--json'], 'phm fleet supply'],
+        [['--json', '--json'], 'phm fleet supply'],
+      ] as const) {
+        log.mockClear(); err.mockClear();
+        expect(await cmdFleetSupplyWork([...args])).toBe(2);
+        const out = JSON.parse(log.mock.calls[0]![0]);
+        expect(out).toMatchObject({ schemaVersion: 1, command: 'supply', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet supply --help' } });
+        expect(out.error.message).toContain(needle);
+        // Under --json the refusal is the envelope alone — no prose on stderr.
+        expect(err).not.toHaveBeenCalled();
+      }
+      // Text mode is unchanged: the same refusals still print the usage (and
+      // its flag-conflict note) on stderr and nothing on stdout.
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetSupplyWork(['--contributor', '--lane', 'codex'])).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      expect(err.mock.calls[0]![0]).toContain('takes no --lane');
+      expect(err.mock.calls[0]![0]).toContain('phm fleet supply --lane <lane>');
+    } finally { log.mockRestore(); err.mockRestore(); }
   });
 
   describe('contributor mode', () => {
@@ -1965,9 +2255,9 @@ describe('fleet supply work', () => {
       vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
       const code = await cmdFleetSupplyWork(args, deps);
       return { code, report: JSON.parse(out[0]!) as {
-        schema: string; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string;
+        schema: string; readOnly: true; repo: string; repoUrl: string; guide: string; guideUrl: string; readiness: string; nodeJoin: string;
         checkoutElsewhere?: string; checkoutRemotes?: string[]; checkoutRemoteFix?: string;
-        requested: number; emitted: number; available: number; gap: number;
+        requested: number; skip: number; emitted: number; available: number; gap: number; nextSkip?: number;
         sources: Record<string, { status: string; count: number | null; fix?: string; total?: number }>;
         items: { kind: string; ref: string; title: string; url?: string; excerpt?: string; guidance?: string; labels?: string[]; createdAt?: string; updatedAt?: string; commentCount?: number; assigned?: boolean; locked?: boolean; goodFirstIssue?: true; triageHold?: string[]; notWorkable?: string[]; authorAssociation?: string; reactionCount?: number; inFlightPrs?: number[]; claimActivity?: string; landedRefs?: number[]; unmergedRefs?: number[]; mergedRefsUnknown?: boolean }[];
         inFlight: { issue: number; prs: number[]; claimActivity?: string }[];
@@ -1986,6 +2276,10 @@ describe('fleet supply work', () => {
         const { code, report } = await runContributor(['--contributor', '--json'], contributorDeps(root));
         expect(code).toBe(0);
         expect(report.schema).toBe('fleet.supply-contributor.v1');
+        // The listing only reads — issues, PRs and checkout files — and
+        // writes nothing, so the --json envelope carries the same readOnly
+        // marker the sibling fleet read reports do.
+        expect(report.readOnly).toBe(true);
         // The report names the tracker every repo-relative string resolves
         // against — guide and item refs — so a --json consumer with no clone
         // never guesses the repository, the same repo/repoUrl pair the
@@ -2000,6 +2294,13 @@ describe('fleet supply work', () => {
         // canonical constant, never a drifted copy.
         expect(report.readiness).toBe(CONTRIBUTOR_READINESS_COMMAND);
         expect(report.readiness).toBe('phm node contributor status --json');
+        // The report also names the works-today compute join every
+        // contributor --json surface carries as `nodeJoin` — sourced from
+        // the canonical constant, never a drifted copy — so a --json
+        // consumer that stops at this work-discovery surface still gets the
+        // runnable "offer compute" pointer alongside the work list.
+        expect(report.nodeJoin).toBe(CONTRIBUTOR_NODE_JOIN_COMMAND);
+        expect(report.nodeJoin).toBe('phm node join --owner <scope> --watch');
         expect(report.requested).toBe(20);
         expect(report.emitted).toBe(4);
         // The page held every deduplicated item, so available matches emitted.
@@ -2045,21 +2346,26 @@ describe('fleet supply work', () => {
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
-    it('names the contributor-readiness command in the JSON report and the text footer', async () => {
+    it('names the contributor-readiness command and the compute join in the JSON report and the text footer', async () => {
       const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
       try {
         // The work-discovery surface is where a contributor lands first, so
         // both output shapes point back at the readiness read the plan, the
-        // verb answers and `phm node join`'s reply all carry — a text reader
-        // gets the same pointer a --json consumer does.
+        // verb answers and `phm node join`'s reply all carry — and at the
+        // works-today compute join every contributor --json surface carries
+        // as `nodeJoin`: code via a fork pull request and compute via node
+        // join are the two self-serve contributions, and a text reader gets
+        // the same pointers a --json consumer does.
         const deps = contributorDeps(root);
         const { code, report } = await runContributor(['--contributor', '--json'], deps);
         expect(code).toBe(0);
         expect(report.readiness).toBe(CONTRIBUTOR_READINESS_COMMAND);
+        expect(report.nodeJoin).toBe(CONTRIBUTOR_NODE_JOIN_COMMAND);
         const out: string[] = [];
         vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
         expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
         expect(out.join('\n')).toContain(`contributor readiness: ${CONTRIBUTOR_READINESS_COMMAND}`);
+        expect(out.join('\n')).toContain(`offer this machine's compute: ${CONTRIBUTOR_NODE_JOIN_COMMAND}`);
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -2076,6 +2382,137 @@ describe('fleet supply work', () => {
           // keeps a full page from reading as the whole supply.
           expect(report.available).toBe(4);
         }
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('pages the ranked list with --skip and names the next offset', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // --skip reads the next window of the identical ranking --n bounds:
+        // the first page's tail becomes the second page's head, so supply
+        // ranked past the first --n items stays reachable instead of
+        // `available` naming work no flag could emit. The fixture ranks the
+        // two issues, then the roadmap line, then the todo comment.
+        const first = await runContributor(['--contributor', '--n', '2', '--json'], contributorDeps(root));
+        expect(first.code).toBe(0);
+        expect(first.report.items.map(i => i.ref)).toEqual(['GitHub issue #8585', 'GitHub issue #8582']);
+        expect(first.report.skip).toBe(0);
+        expect(first.report.nextSkip).toBe(2);
+        const second = await runContributor(['--contributor', '--n', '2', '--skip', '2', '--json'], contributorDeps(root));
+        expect(second.code).toBe(0);
+        expect(second.report.items.map(i => i.ref)).toEqual(['ROADMAP.md:4', 'src/core/x.ts:9']);
+        expect(second.report.skip).toBe(2);
+        expect(second.report.requested).toBe(2);
+        expect(second.report.emitted).toBe(2);
+        expect(second.report.available).toBe(4);
+        expect(second.report.gap).toBe(0);
+        // The page reached the end of the ranked list, so no further window
+        // exists and nextSkip stays absent rather than pointing past it.
+        expect(second.report).not.toHaveProperty('nextSkip');
+        // --skip=2 spells the same offset as --skip 2.
+        const eq = await runContributor(['--contributor', '--n=2', '--skip=2', '--json'], contributorDeps(root));
+        expect(eq.code).toBe(0);
+        expect(eq.report.items.map(i => i.ref)).toEqual(['ROADMAP.md:4', 'src/core/x.ts:9']);
+        expect(eq.report.skip).toBe(2);
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('reports an honest empty page when --skip passes the end of the ranked list', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // A skip beyond the ranked supply emits nothing rather than
+        // wrapping or clamping: emitted 0, gap the whole requested page,
+        // and no nextSkip since no window follows an empty one.
+        const { code, report } = await runContributor(['--contributor', '--n', '5', '--skip', '10', '--json'], contributorDeps(root));
+        expect(code).toBe(0);
+        expect(report.skip).toBe(10);
+        expect(report.emitted).toBe(0);
+        expect(report.available).toBe(4);
+        expect(report.gap).toBe(5);
+        expect(report.items).toEqual([]);
+        expect(report).not.toHaveProperty('nextSkip');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('refuses --skip without --contributor before any source read', async () => {
+      // --skip pages only the --contributor ranked list; the --lane
+      // suggestion path and a bare --n have no ranked window to skip into,
+      // so the flag is refused rather than silently ignored — the same
+      // fail-loud contract --contributor applies to --lane. All of these
+      // fail before any source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--lane', 'codex-personal', '--n', '5', '--skip', '2', '--json'],
+        ['--n', '5', '--skip', '2', '--json'],
+        ['--skip', '2', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('--skip');
+    });
+
+    it('names the mode flag an orphaned --n needs rather than a lane-id error', async () => {
+      // `--n` bounds a mode's page — the --lane suggestion count or the
+      // --contributor ranked window. With neither mode flag it has nothing
+      // to bound, so the refusal names the missing mode: the lane-id check
+      // must never answer a --lane the caller never typed as malformed.
+      // Fails before any source read, so no deps are needed.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      try {
+        for (const args of [['--n', '5'], ['--n=5'], ['--n', '5', '--json']]) {
+          err.mockClear(); log.mockClear();
+          expect(await cmdFleetSupplyWork(args)).toBe(2);
+          const text = args.includes('--json')
+            ? JSON.parse(log.mock.calls[0]![0]).error.message
+            : err.mock.calls[0]![0];
+          expect(text).toContain('--n');
+          expect(text).toContain('--contributor');
+          expect(text).not.toContain('must be a lane id');
+        }
+      } finally { err.mockRestore(); log.mockRestore(); }
+    });
+
+    it('rejects malformed --skip values before any source read', async () => {
+      // The usage line promises `--skip <n>` as a non-negative index; a
+      // non-digit, a negative, a leading zero, a value past the six-digit
+      // bound, a flag in the value's place, a missing value, an empty
+      // inline spelling and a duplicate all fail validation before any
+      // source read — the same fail-fast contract the --n bound pins.
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+      for (const args of [
+        ['--contributor', '--skip', 'abc', '--json'],
+        ['--contributor', '--skip', '-1', '--json'],
+        ['--contributor', '--skip', '007', '--json'],
+        ['--contributor', '--skip', '1000000', '--json'],
+        ['--contributor', '--skip', '--json'],
+        ['--contributor', '--skip'],
+        ['--contributor', '--skip='],
+        ['--contributor', '--skip', '2', '--skip', '3', '--json'],
+      ]) {
+        expect(await cmdFleetSupplyWork(args)).toBe(2);
+      }
+      for (const call of err.mock.calls) expect(call[0]).toContain('phm fleet supply');
+    });
+
+    it('names the skip offset and the next page in the text footer', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        // First page: four items ranked, --n 2 emits two and names the
+        // --skip that reaches the rest — the count alone used to say more
+        // existed with no flag that could show it.
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '2'], contributorDeps(root))).toBe(0);
+        let text = out.join('\n');
+        expect(text).toContain('Requested 2; found 2 of 4 available; gap 0. More supply remains — re-run with --skip 2 for the next page.');
+        // Second page: the skip offset is named and the page reaches the
+        // end of the ranked list, so no further-page hint prints.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor', '--n', '2', '--skip', '2'], contributorDeps(root))).toBe(0);
+        text = out.join('\n');
+        expect(text).toContain('Requested 2 after skipping 2; found 2 of 4 available; gap 0.');
+        expect(text).not.toContain('next page');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -3037,7 +3474,7 @@ describe('fleet supply work', () => {
         // the mergedRefs marks it produced are a lower bound on the
         // references that exist — and the source block names the doubt.
         expect(text).toContain('timelines: 1 (partial)');
-        expect(text).toContain('merged PR marks are a lower bound');
+        expect(text).toContain('merged and unmerged PR marks are a lower bound');
         const item8585 = text.indexOf('GitHub issue #8585');
         const item8582 = text.indexOf('GitHub issue #8582');
         const caveatAt = text.indexOf('merged-refs unknown');
@@ -3149,7 +3586,7 @@ describe('fleet supply work', () => {
         // Both reads returned so the source reports ok — flagged partial,
         // since the found references are a lower bound on what exists.
         expect(text).toContain('timelines: 2 (partial)');
-        expect(text).toContain('merged PR marks are a lower bound');
+        expect(text).toContain('merged and unmerged PR marks are a lower bound');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -3674,7 +4111,7 @@ describe('fleet supply work', () => {
         // todos never ran; prs hit the GitHub transport failure.
         expect(text).toContain('A source that reports unknown could not be read — it is not empty:');
         expect(text).toContain('prs: the GitHub scan could not be read');
-        expect(text).toContain('roadmap: reads ROADMAP.md inside the phantom checkout — run the command from the clone');
+        expect(text).toContain('roadmap: reads the roadmap files (ROADMAP.md or docs/ROADMAP*.md) inside the phantom checkout — run the command from the clone');
         expect(text).toContain('todos: reads the src/ TODO comments inside the phantom checkout');
         // Sources that read fine carry no fix line.
         const fixSection = text.slice(text.indexOf('could not be read — it is not empty:'));
@@ -3733,7 +4170,7 @@ describe('fleet supply work', () => {
         // the retry survives because the anonymous read needs no gh.
         for (const name of ['issues', 'prs']) {
           expect(report.sources[name]!.fix).toContain('gh is not installed on this machine');
-          expect(report.sources[name]!.fix).toContain('install gh and run `gh auth login`');
+          expect(report.sources[name]!.fix).toContain('install gh from https://cli.github.com and run `gh auth login`');
           expect(report.sources[name]!.fix).not.toContain('sign in to gh');
         }
         // The probe ran once for the whole report, not once per source, and
@@ -3776,7 +4213,7 @@ describe('fleet supply work', () => {
           expect(text).toContain(`${name}: the GitHub scan could not be read`);
         }
         expect(text).toContain('gh is not installed on this machine');
-        expect(text).toContain('install gh and run `gh auth login`');
+        expect(text).toContain('install gh from https://cli.github.com and run `gh auth login`');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -3921,6 +4358,119 @@ describe('fleet supply work', () => {
         // "no pickable items" claim would be false.
         expect(text).toContain('ROADMAP.md:1 — Roadmap only');
         expect(text).not.toContain('No pickable items');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the no-verified-clean verdict when every ranked item carries doubt', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // The all-doubtful page: every issue the scan found is possibly-
+        // landed or tracker-flagged and no checkout-local item exists, so
+        // the whole ranked supply sits in a doubt tier. The per-item marks
+        // and the landed/flagged notices name each item's doubt, but only
+        // this verdict says the page holds no verified-clean candidate at
+        // all — an all-doubtful list must not read as equal options.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const issue = (n: number, title: string, labels?: string[]) => ({
+          title, source: `GitHub issue #${n}`, dataClass: 'public' as const,
+          ...(labels === undefined ? {} : { labels }),
+          guidance: `Reference "Fixes #${n}" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.`,
+        });
+        const deps = {
+          ...contributorDeps(root),
+          readIssues: async () => [
+            issue(8001, 'Landed work', ['help wanted']),
+            issue(8002, 'Flagged work', ['help wanted', 'wontfix']),
+          ],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readMergedRefs: async (n: number) =>
+            n === 8001 ? { refs: [9701], truncated: false } : { refs: [], truncated: false },
+        };
+        expect(await cmdFleetSupplyWork(['--contributor'], deps)).toBe(0);
+        let text = out.join('\n');
+        expect(text).toContain('No verified-clean supply');
+        expect(text).toContain('possibly-landed');
+        expect(text).toContain('agent-ready');
+        expect(text).toContain('docs/COMMUNITY.md#how-feedback-gets-triaged');
+        // The verdict is a supply-wide claim, not a per-page one: a clean
+        // issue anywhere in the ranked supply keeps it silent even when
+        // the doubtful items still fill the page.
+        out.length = 0;
+        expect(await cmdFleetSupplyWork(['--contributor'], {
+          ...deps,
+          readIssues: async () => [
+            issue(8003, 'Clean work', ['help wanted']),
+            issue(8001, 'Landed work', ['help wanted']),
+            issue(8002, 'Flagged work', ['help wanted', 'wontfix']),
+          ],
+        })).toBe(0);
+        text = out.join('\n');
+        expect(text).not.toContain('No verified-clean supply');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('stays silent on the no-verified-clean verdict when doubt is only check-first evidence', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Clean-tier items carrying only non-demoting marks — a closed-
+        // unmerged prior attempt and an open in-flight claim — are still
+        // verified-clean supply: the marks say "check before starting",
+        // not "this may be landed or unpickable". Counting them as doubt
+        // would cry exhausted-clean-supply over a healthy page.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Attempted work', source: 'GitHub issue #8101', dataClass: 'public' as const,
+            labels: ['help wanted'],
+            guidance: 'Reference "Fixes #8101" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          readPrRefs: async () => ({ scanned: 1, refs: new Map([[8101, [8200]]]) }),
+          readMergedRefs: async () => ({ refs: [], unmerged: [8150], truncated: false }),
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        // The item lists with both check-first marks and stays clean-tier.
+        expect(text).toContain('GitHub issue #8101');
+        expect(text).toContain('in flight:');
+        expect(text).toContain('unmerged PR');
+        expect(text).not.toContain('No verified-clean supply');
+      } finally { rmSync(root, { recursive: true, force: true }); }
+    });
+
+    it('names the no-verified-clean verdict when every landed-work check is unfinished', async () => {
+      const root = mkdtempSync(join(tmpdir(), 'supply-runs-'));
+      try {
+        // Every issue's timeline read failed, so no landed-work verdict
+        // completed: the items sit in the clean tier by default but none
+        // is verified-clean — an absent mark is an unrun check, not a
+        // clean bill. The verdict names that doubt rather than letting
+        // the page read as untouched supply.
+        const out: string[] = [];
+        vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+        const code = await cmdFleetSupplyWork(['--contributor'], {
+          ...contributorDeps(root),
+          readIssues: async () => [{
+            title: 'Unchecked work', source: 'GitHub issue #8201', dataClass: 'public' as const,
+            labels: ['help wanted'],
+            guidance: 'Reference "Fixes #8201" in the PR body so the issue closes on merge. See docs/CONTRIBUTE-WITH-AN-AGENT.md for the contribution flow.',
+          }],
+          readRoadmap: async () => [],
+          readTodos: async () => [],
+          // A null read is the unreadable-timeline verdict: the issue lands
+          // under mergedRefsUnknown and its landed check never completed.
+          readMergedRefs: async () => null,
+        });
+        expect(code).toBe(0);
+        const text = out.join('\n');
+        expect(text).toContain('merged-refs unknown');
+        expect(text).toContain('No verified-clean supply');
+        expect(text).toContain('unfinished merged-reference check');
       } finally { rmSync(root, { recursive: true, force: true }); }
     });
 
@@ -4197,6 +4747,35 @@ describe('fleet supply work', () => {
       expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #9', labels: ['good first issue'] });
       expect(items[1]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #5' });
       expect(items[1]).not.toHaveProperty('labels');
+    });
+
+    it('supplyContributorItems collapses a checkout-local item into a later issue twin regardless of scan order', () => {
+      // The production gather emits issues before ROADMAP/TODO rows, but the
+      // function takes any candidate list: a local item scanned ahead of the
+      // issue describing the same work must still yield one listing — the
+      // authoritative issue — never two. The local side consults every issue
+      // candidate's title, not only the ones already emitted.
+      const items = supplyContributorItems([
+        // The checkout-local row scans first here; without the whole-issue
+        // title set it would emit, then the issue would emit beside it.
+        { title: 'Fix the flaky probe', source: 'src/core/probe.ts:11' },
+        { title: 'Fix the flaky probe', source: 'GitHub issue #5', labels: ['good first issue'] },
+        // A local item sharing only a non-issue title still emits on its own.
+        { title: 'Distinct local work', source: 'ROADMAP.md:3' },
+      ], 10);
+      expect(items.map(i => i.ref)).toEqual([
+        'GitHub issue #5', 'ROADMAP.md:3',
+      ]);
+      // The surviving item is the issue — tracker metadata, labels and the
+      // starter mark — not the weaker local row that named the same work.
+      expect(items[0]).toMatchObject({ kind: 'issue', ref: 'GitHub issue #5', goodFirstIssue: true });
+      // Order-independence holds in reverse too: issue first collapses the
+      // later local twin exactly as before.
+      const reversed = supplyContributorItems([
+        { title: 'Fix the flaky probe', source: 'GitHub issue #5' },
+        { title: 'Fix the flaky probe', source: 'src/core/probe.ts:11' },
+      ], 10);
+      expect(reversed.map(i => i.ref)).toEqual(['GitHub issue #5']);
     });
 
     it('supplyContributorItems links checkout-local refs only when they parse as repo paths', () => {

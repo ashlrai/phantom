@@ -43,6 +43,7 @@ describe('readNodesPool', () => {
   it('one node: this Mac alone, with its slots, load, memory, disk and offload setting', () => {
     const pool = readNodesPool({ view: deps([], registry([node('node-a', { slots: 3 })])), readOffload: () => false });
     expect(pool.schema).toBe(NODES_POOL_SCHEMA);
+    expect(pool.readOnly).toBe(true);
     expect(pool.nodes).toHaveLength(1);
     expect(pool.nodes[0]).toMatchObject({ name: 'node-a', isSelf: true, status: 'online', freeSlots: 3, jobsRunning: [], load: 1, freeMemoryBytes: 24 * GIB,
       freeMemoryPercent: 75, freeDiskGb: 214.7, offload: 'off', lastSeen: '2026-11-17T12:00:00.000Z' });
@@ -96,6 +97,23 @@ describe('readNodesPool', () => {
     expect(poolText(pool)).toContain('running unknown');
   });
 
+  it('an offline Mac with an unmeasured running count is named offline, not a silent reporter', () => {
+    // The standalone registry is single-host: this Mac reports its own running
+    // count while each tailnet peer's claims live in a registry this read
+    // cannot see, so jobsRunning stays unknown for both. The offline peer is a
+    // known state — named 'offline' on its own line — not a Mac failing to
+    // report, so the headline's "not reporting" counts only the online peer,
+    // the same set total.jobsUnknown reports.
+    const pool = readNodesPool({ view: deps([peer('node-b', true), peer('node-c', false)], localRegistry([node('node-a')])), readOffload: () => false });
+    expect(pool.nodes.map(n => [n.name, n.status, n.jobsRunning])).toEqual([
+      ['node-a', 'online', []], ['node-b', 'online', 'unknown'], ['node-c', 'offline', 'unknown'],
+    ]);
+    expect(pool.total).toMatchObject({ jobsRunning: 0, jobsUnknown: 1 });
+    const headline = poolText(pool).split('\n')[0];
+    expect(headline).toContain('1 Mac not reporting');
+    expect(headline).not.toContain('2 Macs not reporting');
+  });
+
   it('the headline counts reported jobs and names the Macs that stay silent about theirs', () => {
     // One Mac runs a job, one reports none, one cannot say — the total is a
     // lower bound and the headline must not let it read as the whole pool's.
@@ -105,7 +123,7 @@ describe('readNodesPool', () => {
       lastSeen: '2026-11-17T12:00:00.000Z', state: 'ready for work',
     });
     const pool: NodesPool = {
-      schema: NODES_POOL_SCHEMA, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z',
+      schema: NODES_POOL_SCHEMA, readOnly: true, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z',
       nodes: [mac('node-a', true, ['RQ-ONE']), mac('node-b', false, []), mac('node-c', false, 'unknown')],
       total: { macs: 3, online: 3, freeSlots: 6, slotsUnknown: 0, jobsRunning: 1, jobsUnknown: 1, line: '3 Macs, 6 free slots' },
       reasons: [],

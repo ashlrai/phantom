@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { parseReadyRows, rewriteReadyRows, type ReadyRow } from '../src/core/fleet/ready-row-edit.js';
+import { parseReadyRows, parseReadyRowsReport, rewriteReadyRows, type ReadyRow } from '../src/core/fleet/ready-row-edit.js';
 
 let root: string;
 let queueDir: string;
@@ -81,4 +81,22 @@ it('leaves no temp files behind, even when every attempt is reverted', async () 
   const sleep = async () => { await writeFile(path, original); };
   await rewriteReadyRows(queueDir, (rows) => rows.map((row) => retier(row, 'devin')), { sleep });
   expect((await readdir(queueDir)).filter((name) => name.includes('.tmp'))).toEqual([]);
+});
+
+it('parseReadyRowsReport flags a parse the row bound cut short', () => {
+  const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}`).join('\n') + '\n';
+  const parsed = parseReadyRowsReport(big);
+  expect(parsed.rows).toHaveLength(50_000);
+  expect(parsed.truncated).toBe(true);
+  // Exactly at the bound is whole; a tail of blanks and comments adds nothing.
+  expect(parseReadyRowsReport(Array.from({ length: 50_000 }, (_, i) => `RQ-T${i}`).join('\n') + '\n# tail\n\n').truncated).toBe(false);
+  expect(parseReadyRowsReport('RQ-A\tx\n# c\n\n').truncated).toBe(false);
+});
+
+it('rewriteReadyRows refuses a truncated parse instead of dropping the tail', async () => {
+  const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}`).join('\n') + '\n';
+  await writeFile(path, big);
+  const before = await readFile(path, 'utf8');
+  await expect(rewriteReadyRows(queueDir, (rows) => rows, { verifyMs: 0 })).rejects.toThrow('50000-row rewrite bound');
+  expect(await readFile(path, 'utf8')).toBe(before);
 });

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { appendFileSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { requireRepositoryMetadata, requireRepositoryReference } from './github-repository-binding.mjs';
+export { containsActiveMajorNomination } from '../../src/core/release/train.ts';
 
 const SHA = /^[a-f0-9]{40}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -49,22 +50,24 @@ export function previousPatch(version) {
 // or downgraded Release-As value falls back to nextPatch so release-please.yml's
 // exact-version check fails closed on the mismatch.
 const RELEASE_AS_TRAILER = /^\s*Release-As:\s*v?([^\s]+)\s*$/gim;
-export function expectedReleaseVersion(currentVersion, commits = []) {
-  const patch = nextPatch(currentVersion);
-  const major = nextMajor(currentVersion);
+function latestReleaseAs(commits) {
   let nominated = null;
   for (const entry of commits) {
     const message = typeof entry === 'string' ? entry : entry?.commit?.message;
     if (typeof message !== 'string') continue;
     const matches = [...message.matchAll(RELEASE_AS_TRAILER)].map(match => match[1]);
     if (matches.length === 0) continue;
-    // Match pinned Release Please (first Release-As per commit) while failing
-    // closed when a single commit carries conflicting Release-As footers.
-    const unique = new Set(matches);
-    nominated = unique.size === 1 ? matches[0] : null;
+    nominated = new Set(matches).size === 1 ? { version: matches[0], sha: entry?.sha } : null;
   }
-  return nominated === major ? major : patch;
+  return nominated;
 }
+
+export function expectedReleaseVersion(currentVersion, commits = []) {
+  const patch = nextPatch(currentVersion);
+  const major = nextMajor(currentVersion);
+  return latestReleaseAs(commits)?.version === major ? major : patch;
+}
+
 export function cadenceMinutes(raw = '30') {
   assert.match(raw, /^[1-9]\d*$/, 'invalid release cadence');
   const minutes = Number(raw);
@@ -186,6 +189,12 @@ function judgeRequiredChecks(names, runs) {
 
 const RELEASE_PR_BRANCH_PREFIX = 'release-please--';
 const RELEASE_PR_BRANCH_SCAN_CAP = 10;
+const CANONICAL_MAJOR_PR_BRANCH = 'release-please--branches--master--components--phantom';
+const CANONICAL_MAJOR_PR_TITLE = /^chore\(master\): release [1-9]\d*\.0\.0$/;
+const MAJOR_PR_NATIVE_CHECKS = [
+  'Fast gate (typecheck + affected tests)', 'Fast gate (windows 1/2)',
+  'Fast gate (windows 2/2)', 'Fast gate (macos)',
+];
 
 /**
  * Open release-please pull requests on this repository. Branch discovery uses
@@ -218,7 +227,8 @@ async function openReleasePrs(read, base, repository) {
       if (pr?.base?.ref !== 'master') continue;
       if (typeof pr?.title !== 'string' || !/^chore\([^)]+\): release \d+\.\d+\.\d+/.test(pr.title)) continue;
       if (!SHA.test(head?.sha ?? '') || !Number.isSafeInteger(pr?.number) || pr.number <= 0) continue;
-      found.push({ number: pr.number, sha: head.sha });
+      found.push({ number: pr.number, sha: head.sha,
+        canonicalMajor: branch === CANONICAL_MAJOR_PR_BRANCH && CANONICAL_MAJOR_PR_TITLE.test(pr.title) });
     }
   }
   return found;
@@ -258,7 +268,7 @@ async function releasePrChecksInFlight(read, base, repository, requiredNames, no
     return false;
   }
   if (!prs || prs.length === 0) return false;
-  const verdicts = await Promise.all(prs.map(async ({ number, sha }) => {
+  const verdicts = await Promise.all(prs.map(async ({ number, sha, canonicalMajor }) => {
     try {
       const detail = await read(`${base}/pulls/${number}`);
       if (detail?.number !== number || detail?.mergeable === false || detail?.base?.ref !== 'master') return false;
@@ -266,7 +276,20 @@ async function releasePrChecksInFlight(read, base, repository, requiredNames, no
       const [names, runs] = await Promise.all([requiredNames(), checkRunsOnSha(read, base, headSha)]);
       if (runs === 'unknown') return false;
       const verdict = judgeRequiredChecks(names, runs);
-      if (verdict === 'green') return true;
+      if (verdict === 'green') {
+        if (!canonicalMajor) return true;
+        // Merge Gate alone can be green after native failure. The train cannot
+        // enqueue that major, so freeze only an eligible or actively testing head.
+        const native = runs.filter(run => run.appId === ACTIONS_APP_ID && MAJOR_PR_NATIVE_CHECKS.includes(run.name));
+        if (MAJOR_PR_NATIVE_CHECKS.every(name => {
+          const rows = native.filter(run => run.name === name);
+          return rows.length > 0 && rows.every(run => run.status === 'completed' && run.conclusion === 'success');
+        })) return true;
+        const started = native.filter(run => run.status !== 'completed' &&
+          (run.conclusion === null || run.conclusion === '' || run.conclusion === 'success'))
+          .map(run => run.startedAt).filter(Number.isFinite);
+        return started.length > 0 && now - Math.min(...started) < RELEASE_PR_CI_FREEZE_MAX_MINUTES * 60_000;
+      }
       // Pending freezes only once every required context has a check-run row
       // on this head: all of CI has reported and is still settling. A missing
       // context means its checks may never have triggered — allow the update

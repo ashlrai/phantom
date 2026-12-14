@@ -26,24 +26,31 @@
  * sources share. `trail` — the expired stigmergy trail markers any agent
  * may claim or resume — is read by `bus-work-mine-trail.ts` through the
  * same `readTrailClaims` scan `phm trail list` and the unified inbox's
- * trail source serve.
+ * trail source serve. `agentSessions` — the resumable `agent-session.v1`
+ * sessions stuck in `rescheduling` — is read by
+ * `bus-work-mine-agent-sessions.ts` through the same
+ * `inspectAgentSessions` census `phm sessions list`, `agents bus
+ * status`'s `agentSessions` probe and the unified inbox's
+ * `agent-sessions` source share.
  *
  * These sections are async where the rest of the digest is synchronous:
  * the seat plan reads quota evidence (which can consult a custody
  * subprocess) and the coordination table, and the forum section reads the
  * forum store file, so `readBusWorkMineWithSeats` composes the synchronous
- * `readBusWorkMine` sections with these reads and leaves `seats`/`forum`
- * absent on the bare synchronous result rather than reporting a section it
- * never read.
+ * `readBusWorkMine` sections with these reads and leaves `seats`/`forum`/
+ * `agentSessions` absent on the bare synchronous result rather than
+ * reporting a section it never read.
  */
 import { agentLabels, readAgentRegistry, resolveAgent } from './bus-identity.js';
+import { claimKeyRepoMatch, claimKeysOverlap } from './bus-v2-schema.js';
+import { readBusWorkMineAgentSessions } from './bus-work-mine-agent-sessions.js';
 import { readBusWorkMineForum } from './bus-work-mine-forum.js';
 import { readBusWorkMinePeerDispatch } from './bus-work-mine-peer-dispatch.js';
 import { readBusWorkMinePeers } from './bus-work-mine-peers.js';
 import { readBusWorkMineTrail } from './bus-work-mine-trail.js';
 import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation, seatHandoffRecordMatch,
   type SeatHandoffNoticesRead, type SeatHandoffsPlan, type SeatOptions } from '../bots/seats.js';
-import { readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat,
+import { busWorkMineRepoKey, readBusWorkMine, type BusWorkMineOptions, type BusWorkMineResult, type BusWorkMineSeat,
   type BusWorkMineSeatNotice, type BusWorkMineSeatNotices, type BusWorkMineSeats } from './bus-work-mine.js';
 
 /** Seats with pending handoffs a digest shows; `matched` keeps the true total. */
@@ -65,7 +72,14 @@ const WORK_MINE_SEATS_MAX = 20;
  * exists to filter on, the record carries no wire band, seat work has no
  * per-record room, and a handoff record names no retained envelope id or
  * body citation — every listed record is current evidence and the section
- * stays whole like `channels`.
+ * stays whole like `channels`. `key` keeps only `bus-claim` records
+ * whose work ref overlaps the value under the shared `claimKeysOverlap`
+ * verdict — the ref IS the claim key the seat holds — while `node-job`
+ * refs are job ids, never claim keys, and never match, the same "unknown
+ * stays out" rule every other section's key filter follows. `repo`
+ * applies the same ref rule under `claimKeyRepoMatch`: only a `bus-claim`
+ * record's ref can prove a repo scope (`repo:`/`path:`/`pr:` keys naming
+ * it), a `node-job` ref names a job id and never matches.
  */
 export function busWorkMineSeatsFromPlan(
   plan: SeatHandoffsPlan,
@@ -73,19 +87,42 @@ export function busWorkMineSeatsFromPlan(
   job?: string,
   contains?: string,
   blockedJobIds?: (claimKey: string) => readonly string[],
+  key?: string,
+  repo?: string,
 ): BusWorkMineSeats {
   const needle = contains?.toLowerCase().replace(/\s+/g, ' ').trim();
   const matched: BusWorkMineSeat[] = [];
   for (const entry of plan.seats) {
     if (!entry.eligible || entry.handoffs.length === 0 || !denotes(entry)) continue;
-    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, job, needle, blockedJobIds));
+    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, job, needle, blockedJobIds) &&
+      seatHandoffKeyMatch(h, key) && seatHandoffRepoMatch(h, repo));
     if (handoffs.length === 0) continue;
     matched.push({ seatId: entry.seatId, participantId: entry.participantId, state: entry.state,
       handoffs: handoffs.map(h => ({ handoffId: h.handoffId, work: { kind: h.work.kind, ref: h.work.ref },
-        branch: h.branch, pr: h.pr })) });
+        branch: h.branch, pr: h.pr, act: 'seat-handoff-apply' as const })) });
   }
   const seats = matched.slice(0, WORK_MINE_SEATS_MAX);
   return { status: 'ok', matched: matched.length, seats, truncated: matched.length > seats.length };
+}
+
+/** A seat-handoff record's `--key` verdict: only a `bus-claim` record's
+ * work ref IS a claim key the shared `claimKeysOverlap` verdict can
+ * decide; a `node-job` ref is a job id and names no claim scope, so it
+ * never matches — the same "unknown stays out" rule every section's key
+ * filter follows. */
+function seatHandoffKeyMatch(handoff: { work: { kind: string; ref: string } }, key: string | undefined): boolean {
+  return key === undefined ||
+    (handoff.work.kind === 'bus-claim' && claimKeysOverlap(key, handoff.work.ref));
+}
+
+/** A seat-handoff record's `--repo` verdict: only a `bus-claim` record's
+ * work ref IS a claim key whose own scope `claimKeyRepoMatch` can place
+ * inside the repo — a `node-job` ref is a job id and names no repo, so
+ * it never matches, the same "unknown stays out" rule the key filter
+ * follows. */
+function seatHandoffRepoMatch(handoff: { work: { kind: string; ref: string } }, repo: string | undefined): boolean {
+  return repo === undefined ||
+    (handoff.work.kind === 'bus-claim' && claimKeyRepoMatch(handoff.work.ref, repo));
 }
 
 /**
@@ -116,7 +153,7 @@ export function busWorkMineSeatNoticesFromRead(
   read: SeatHandoffNoticesRead,
   plan: SeatHandoffsPlan | undefined,
   denotes: (seat: { seatId: string; participantId: string }) => boolean,
-  filters: { job?: string; contains?: string; sinceMs?: number; beforeMs?: number; id?: string } = {},
+  filters: { job?: string; contains?: string; sinceMs?: number; beforeMs?: number; id?: string; key?: string; repo?: string } = {},
   blockedJobIds?: (claimKey: string) => readonly string[],
 ): BusWorkMineSeatNotices {
   if (read.status === 'unavailable') return { status: 'unavailable' };
@@ -130,6 +167,8 @@ export function busWorkMineSeatNoticesFromRead(
     const entry = roster.get(record.seatId);
     if (!denotes({ seatId: record.seatId, participantId: entry?.participantId ?? '' })) return;
     if (!seatHandoffRecordMatch(record, filters.job, needle, blockedJobIds)) return;
+    if (!seatHandoffKeyMatch(record, filters.key)) return;
+    if (!seatHandoffRepoMatch(record, filters.repo)) return;
     if (filters.id !== undefined && record.handoffId !== filters.id) return;
     const ms = record.createdAt === null ? null : Date.parse(record.createdAt);
     if (filters.sinceMs !== undefined && (ms === null || ms < filters.sinceMs)) return;
@@ -141,6 +180,7 @@ export function busWorkMineSeatNoticesFromRead(
       ...(record.bus === undefined ? {} : { bus: record.bus }),
       ...(record.owner === undefined ? {} : { owner: record.owner }),
       createdAt: record.createdAt,
+      act: 'seat-handoff-apply' as const,
     } });
   });
   matched.sort((a, b) => {
@@ -204,37 +244,53 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
     : seatHandoffFeedCitation({ root: options.root, now: () => nowMs });
   const notices = busWorkMineSeatNoticesFromRead(noticesRead, plan, denotes,
     { job: options.job, contains: options.contains, sinceMs: options.since,
-      beforeMs: options.before, id: options.id }, blockedJobIds);
+      beforeMs: options.before, id: options.id, key: options.key,
+      repo: busWorkMineRepoKey(options) }, blockedJobIds);
   if (plan === undefined) {
     return { status: 'unavailable', reason: 'seat-handoff-plan-unreadable', notices };
   }
-  const seats = busWorkMineSeatsFromPlan(plan, denotes, options.job, options.contains, blockedJobIds);
+  const seats = busWorkMineSeatsFromPlan(plan, denotes, options.job, options.contains, blockedJobIds,
+    options.key, busWorkMineRepoKey(options));
   if (seats.status !== 'ok') return seats;
   return { ...seats, notices };
 }
 
 /**
  * The full `work mine` digest: every synchronous section plus the async
- * seat-handoff plan and fleet-forum pending read and the synchronous
- * peer/trail store reads, merged into one
+ * seat-handoff plan, fleet-forum pending read and agent-session census
+ * and the synchronous peer/trail store reads, merged into one
  * `BusWorkMineResult`. An invalid agent or job ref fails fast through
  * `readBusWorkMine` before any async section read runs. The forum read is
  * a single store file and always runs; the peer and trail reads are
- * bounded store scans and always run; `options.includeSeats === false`
- * skips only the seat plan — its roster/coordination/quota reads are the
- * expensive part — and returns the result with `seats` absent, the same
+ * bounded store scans and always run; the agent-session census is a
+ * bounded session-log fold and always runs — it is fleet-wide pending
+ * work like `sessions`/`subagents`, not seat-scoped, so
+ * `options.includeSeats === false` does not skip it (that flag exists to
+ * skip the seat plan's expensive quota/coordination reads, which the
+ * census never performs); `includeSeats === false` skips only the seat
+ * plan and returns the result with `seats` absent, the same
  * shape the synchronous `readBusWorkMine` returns for that section, for
  * callers that do not need seat-handoff work; absent or true keeps the
  * full digest.
  */
 export async function readBusWorkMineWithSeats(agent: string, options: BusWorkMineOptions = {}): Promise<BusWorkMineResult> {
-  const base = readBusWorkMine(agent, options);
+  // One frozen instant for the whole digest: `readBusWorkMine` samples
+  // `options.now` once for its synchronous sections, and each async section
+  // must judge live-versus-expired at that same instant — the `now` option's
+  // documented contract is "frozen once so every section reads the same
+  // instant". Without this pin each async read would sample `Date.now` at
+  // its own scan time and a lease boundary crossed mid-digest could give
+  // contradictory verdicts across sections of one `work mine` answer.
+  const nowMs = (options.now ?? Date.now)();
+  const frozen: BusWorkMineOptions = { ...options, now: () => nowMs };
+  const base = readBusWorkMine(agent, frozen);
   if (base.status !== 'ok') return base;
-  const forum = await readBusWorkMineForum(agent, options);
-  const peers = readBusWorkMinePeers(agent, options);
-  const peerDispatch = readBusWorkMinePeerDispatch(agent, options);
-  const trail = readBusWorkMineTrail(agent, options);
-  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail };
-  const seats = await readBusWorkMineSeats(agent, options);
-  return { ...base, seats, forum, peers, peerDispatch, trail };
+  const forum = await readBusWorkMineForum(agent, frozen);
+  const peers = readBusWorkMinePeers(agent, frozen);
+  const peerDispatch = readBusWorkMinePeerDispatch(agent, frozen);
+  const trail = readBusWorkMineTrail(agent, frozen);
+  const agentSessions = await readBusWorkMineAgentSessions(frozen);
+  if (options.includeSeats === false) return { ...base, forum, peers, peerDispatch, trail, agentSessions };
+  const seats = await readBusWorkMineSeats(agent, frozen);
+  return { ...base, seats, forum, peers, peerDispatch, trail, agentSessions };
 }

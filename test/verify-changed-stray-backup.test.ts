@@ -17,6 +17,9 @@ describe('strayBackupFiles', () => {
       'src/s.ts.temp',
       'src/r.ts.old',
       'src/q.ts.save',
+      'docs/CLI-REFERENCE.md.pre-mods',
+      'src/core/x.ts.pre-merge',
+      'src/y.ts.PRE-EDIT',
     ];
     expect(strayBackupFiles(changed, changed)).toEqual([...changed].sort());
   });
@@ -47,6 +50,11 @@ describe('strayBackupFiles', () => {
       'foo.v1-rc',
       'data.2024',
       'queue/ready.tsv',
+      'src/prefix.ts',
+      'docs/prepare.md',
+      'src/premium.css',
+      'config/pre-load.yaml',
+      'foo.pre-',
     ];
     expect(strayBackupFiles(changed, changed)).toEqual([]);
   });

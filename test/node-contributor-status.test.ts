@@ -3,7 +3,9 @@
  * the real LocalNodesStore read behind $ASHLR_HOME (no fs mocks) names a
  * joined node with its owners, lanes and session state, answers [] without
  * creating the store on a never-joined machine, and answers null (unknown
- * stays unknown) on a pool config or a corrupt store; `enrolled` stays false
+ * stays unknown) on a pool config or a corrupt store — `nodePool` then
+ * disambiguates the pool case as a known state, absent on every non-pool
+ * machine; `enrolled` stays false
  * — a local node is compute contributed, not a contributor-fleet session.
  * Status also reports `installedClis`, the community agent CLIs --caps could
  * advertise, through the installedClis/cliBinaryDeps seams, `git`, this
@@ -70,6 +72,7 @@ import { checkoutElsewhereCandidates, probeCheckoutElsewhere } from '../src/core
 import { contributorAutoCapsHint, contributorCapsHint, contributorCheckout, contributorForkPushUrl, contributorForkRemote, contributorGitSigningVerdict, contributorGitVersion, contributorOriginSync, contributorPnpmVersion, contributorPushTransport, contributorUpstreamRemote, PNPM_WORKTREE_PIN, type ContributorGitSigningRead } from '../src/core/drive/nodes/contributor.js';
 import { PNPM_VERSION } from '../scripts/worktree-install.mjs';
 import type { LocalLaneProbeDeps } from '../src/core/drive/nodes/local-model-caps.js';
+import type { NodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import { DriveNodes, LocalNodesStore } from '../src/core/drive/nodes/index.js';
 import { canonicalPath, privateDirectory } from '../src/core/universe/artifacts.js';
 
@@ -183,6 +186,8 @@ describe('phm node contributor status reads the local registry', () => {
       // slots is the effective bound the hold zeroed; slotsBound keeps the
       // durable --slots 2 the join advertised — the pair NodeView carries.
       openJobs: 2, running: 0, slots: 0, slotsBound: 2, auth: 'ok', held: 'memory-pressure',
+      // Every record can be left, so the retire command rides the row too.
+      leave: `phm node leave --node mini-8gb --session ${session!.session}`,
     }]);
   });
 
@@ -267,16 +272,148 @@ describe('phm node contributor status reads the local registry', () => {
   it('lists an expired node as sessionLive:false rather than hiding it', async () => {
     // A join stamped at clock 0 expires 30 s later; the status read runs on the
     // real clock, so the record is present but its session is dead.
-    new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
+    const joined = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 })
       .join('old-box', { owners: ['mason'], caps: ['build'] });
+    expect(joined).not.toBeNull();
     const { out } = await statusJson();
     expect(out['localNodes']).toEqual([
       { nodeId: 'old-box', owners: ['mason'], lanes: ['build'], session: expect.any(Number),
         sessionLive: false, routingLive: false, openJobs: 0, running: 0,
         // The expired session names the profile-restoring rejoin — the same
         // keep-alive join hint `phm node status` prints for the dead record.
-        recovery: 'phm node join --node old-box --owner mason --caps build --watch' },
+        recovery: 'phm node join --node old-box --owner mason --caps build --watch',
+        // And the retire command that clears the dead record — leave matches
+        // it without a liveness check.
+        leave: `phm node leave --node old-box --session ${joined!.session}` },
     ]);
+  });
+
+  it('unions the fenced jobs\' needed caps into an expired node\'s rejoin recovery', async () => {
+    // 'old-box' advertises build only; two queued jobs need caps it lacks, so
+    // they fence on caps. The expired session's recovery rejoin must carry
+    // those caps — the same union `phm node status`/`list` prints — so one
+    // join --watch restores the session AND picks the fenced work up, rather
+    // than leaving a second leave-then-rejoin for the caps alone.
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => 0 });
+    nodes.join('old-box', { owners: ['mason'], caps: ['build'] });
+    nodes.enqueue('codex-job', { owner: 'mason', requires: ['codex'] });
+    nodes.enqueue('gemini-job', { owner: 'mason', requires: ['gemini'] });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'old-box', sessionLive: false, routingLive: false,
+      fenced: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['codex', 'gemini'] },
+      recovery: 'phm node join --node old-box --owner mason --caps build,codex,gemini --watch',
+    })]);
+  });
+
+  it('keeps an expired bounded node\'s durable slots bound — never the stale measured zero — in text', async () => {
+    // A join advertised --slots 2; a later capacity hold zeroed the effective
+    // bound, then the session lapsed. The JSON keeps the measured pair
+    // (slots 0, slotsBound 2, held) but the text clause must name the bound a
+    // rejoin restores — slotsBound — the same rule `phm node status`'s
+    // expired line follows (node-status-slots-bound.test.ts). Without it a
+    // held-then-expired node reads "slots 0" as if zero were its configured
+    // capacity — the honest-capacity lie the bound split exists to prevent.
+    const realNow = Date.now();
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => realNow - 40_000 });
+    const session = nodes.join('old-box', { owners: ['mason'], caps: ['build'], slots: 2 });
+    expect(session).not.toBeNull();
+    nodes.heartbeat(session!, { capacity: {
+      hostId: 'old-box', sampledAtMs: realNow - 40_000, ramBytes: 8 * 1024 ** 3, slots: 0, held: 'memory-pressure',
+    } });
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'old-box', sessionLive: false, routingLive: false,
+      slots: 0, slotsBound: 2, held: 'memory-pressure',
+      // The rejoin hint restores the advertised bound, never the measured 0.
+      recovery: 'phm node join --node old-box --owner mason --caps build --slots 2 --watch',
+    })]);
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+          endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The expired session's durable bound is 2 — the measured hold's 0 is
+    // stale state a rejoin does not restore, so "slots 0" must not appear.
+    expect(body).toContain('slots 2');
+    expect(body).not.toContain('slots 0');
+  });
+
+  it('names the beat --watch recovery for a session-live node whose heartbeat went stale', async () => {
+    // renewClaim re-arms expiresAt without touching heartbeatAt, so a node kept
+    // alive only by claim renewals stays session-live while the router's
+    // freshness window closes — the same renew-only state `phm node status`
+    // marks "live (heartbeat stale)" (node-status-heartbeat-stale.test.ts).
+    // contributor status's localNodes must name the restoring beat, not the
+    // expired-session rejoin a bare `join --watch` would print.
+    const realNow = Date.now();
+    let now = realNow - 320_000; // heartbeatAt lands past NODE_OFFLINE_MS
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => now });
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('held-job', { owner: 'mason' });
+    const claim = nodes.claim(beat!.leader!, session!, 'held-job');
+    expect(claim).not.toBeNull();
+    // Renew the claim every 25 s: session and claim stay live, heartbeatAt
+    // stays at the join — past NODE_OFFLINE_MS the node stops routing new work.
+    while (now < realNow - 20_000) {
+      now += 25_000;
+      expect(nodes.renewClaim(claim!)).not.toBeNull();
+    }
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', sessionLive: true, routingLive: false,
+      recovery: `phm node beat --node mini-8gb --session ${session!.session} --watch`,
+    })]);
+    // Text mode renders the same verdict the status/list node line prints.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+        endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).toContain('live (heartbeat stale)');
+    expect(body).toContain(`run: phm node beat --node mini-8gb --session ${session!.session} --watch`);
+  });
+
+  it('carries --probe-auth on the stale-heartbeat beat recovery of a gh-advertising node', async () => {
+    // The same renew-only stale-heartbeat state as the test above, but the
+    // node advertises gh: a bare `beat --watch` refreshes the heartbeat yet
+    // never re-checks the stored login verdict, so gh jobs would stay fenced
+    // on a stale auth even after routing returns. Every other surface that
+    // names this recovery — join's `next` keep-alive, status/list's
+    // staleBeats, an empty pull and pull's `next` — already adds
+    // --probe-auth; localNodes' recovery must spell the same command.
+    const realNow = Date.now();
+    let now = realNow - 320_000; // heartbeatAt lands past NODE_OFFLINE_MS
+    const nodes = new DriveNodes(new LocalNodesStore(nodesDir()), { now: () => now });
+    const session = nodes.join('mini-8gb', { owners: ['mason'], caps: ['build', 'gh'] });
+    expect(session).not.toBeNull();
+    const beat = nodes.heartbeat(session!, {});
+    nodes.enqueue('held-job', { owner: 'mason' });
+    const claim = nodes.claim(beat!.leader!, session!, 'held-job');
+    expect(claim).not.toBeNull();
+    while (now < realNow - 20_000) {
+      now += 25_000;
+      expect(nodes.renewClaim(claim!)).not.toBeNull();
+    }
+    const { out } = await statusJson();
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', sessionLive: true, routingLive: false,
+      recovery: `phm node beat --node mini-8gb --session ${session!.session} --probe-auth --watch`,
+    })]);
+    // Text mode renders the same command the --json recovery field carries.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { git: () => 'ok', gitIdentity: () => 'ok', gitSigning: () => 'ok', npm: () => 'ok', pnpm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null, gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), localLanes: { platform: 'linux', configPath: join(dir, 'absent-local-lanes.json'),
+          endpoint: { fetch: (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch } } })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    expect(lines.join('\n')).toContain(`run: phm node beat --node mini-8gb --session ${session!.session} --probe-auth --watch`);
   });
 
   it('answers localNodes:null when the store file is corrupt — unknown, never []', async () => {
@@ -284,6 +421,70 @@ describe('phm node contributor status reads the local registry', () => {
     writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
     const { out } = await statusJson();
     expect(out).toMatchObject({ enrolled: false, localNodes: null });
+  });
+
+  it('names the broken store as localNodesStore when nodes.json is damaged', async () => {
+    // Build a real store so the directory passes privateDirectory's 0700
+    // check, then damage the state file — the read fails integrity, not
+    // permissions, so the reason is 'corrupt' and not the pool witness's
+    // silent null or the unsafe-directory verdict.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const { out } = await statusJson();
+    expect(out).toMatchObject({ enrolled: false, localNodes: null, localNodesStore: 'corrupt' });
+    // The pool field stays absent — this is a standalone machine whose store
+    // failed, the one null localNodesStore exists to disambiguate.
+    expect(out).not.toHaveProperty('nodePool');
+  });
+
+  it('keeps localNodesStore absent on a healthy store and on a pool Mac', async () => {
+    // A readable store — joined or never-joined — reports its nodes and no
+    // store verdict; the field's presence is always a real broken registry.
+    const joined = await statusJson();
+    expect(joined.out['localNodes']).toEqual([]);
+    expect(joined.out).not.toHaveProperty('localNodesStore');
+    mkdirSync(join(home, 'node-pool'), { recursive: true });
+    writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
+    const pooled = await statusJson();
+    expect(pooled.out).toMatchObject({ localNodes: null, nodePool: true });
+    expect(pooled.out).not.toHaveProperty('localNodesStore');
+  });
+
+  it('prints the broken-store clause and repair in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The clause names the damaged store and the repair the fleet verbs print,
+    // where the silent null previously read as "no nodes" with no signal the
+    // compute path is down.
+    expect(body).toContain('local node registry could not be read (nodes.json is damaged)');
+    expect(body).toContain('move it aside and rejoin');
+  });
+
+  it('names the real $ASHLR_HOME store path in the broken-store repair, not ~/.ashlr', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // docs/add-a-computer.md's scratch-home exercise sets ASHLR_HOME, so the
+    // repair must name that store — the default ~/.ashlr spelling would send
+    // the contributor to inspect a different (or absent) registry. The fleet
+    // verbs' store failures already print the home-contracted path; this
+    // clause now spells it the same way.
+    expect(body).toContain(`inspect ${join(home, 'nodes', 'nodes.json')}`);
+    expect(body).not.toContain('~/.ashlr/nodes');
   });
 
   it('answers localNodes:null on a pool-configured Mac even with a joined node', async () => {
@@ -295,6 +496,46 @@ describe('phm node contributor status reads the local registry', () => {
     writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
     const { out } = await statusJson();
     expect(out).toMatchObject({ localNodes: null });
+    // nodePool disambiguates that null: the pool config is a known state —
+    // this machine's compute path is the pool, not this store — where a
+    // corrupt store's null stays the unknown it always was.
+    expect(out).toMatchObject({ nodePool: true });
+  });
+
+  it('keeps nodePool absent on a machine with no pool config', async () => {
+    const { out } = await statusJson();
+    // existsSync is definitive for "no pool", so the field's absence is a
+    // verified negative — localNodes' [] already proves the read ran.
+    expect(out).toMatchObject({ localNodes: [] });
+    expect(out).not.toHaveProperty('nodePool');
+  });
+
+  it('names the pool compute path and drops the refused --watch pointer in text mode', async () => {
+    mkdirSync(join(home, 'node-pool'), { recursive: true });
+    writeFileSync(join(home, 'node-pool', 'config.json'), '{}');
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // The clause explains why localNodes stays silent; the footer swaps the
+    // standalone keep-alive offer — which join --watch refuses on a pool
+    // Mac — for the pool verbs the refusal itself names.
+    expect(body).toContain('configured into the team node pool');
+    expect(body).toContain('phm node worker --runner');
+    expect(body).not.toContain('`phm node join --owner <scope> --watch` joins it as a node');
+  });
+
+  it('keeps the standalone compute pointer and no pool clause without a pool config', async () => {
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    expect(body).not.toContain('configured into the team node pool');
+    expect(body).toContain('`phm node join --owner <scope> --watch` joins it as a node');
   });
 
   it('names an advertised agent-CLI cap with no binary as unverifiedCaps', async () => {
@@ -341,6 +582,41 @@ describe('phm node contributor status reads the local registry', () => {
       expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => false }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
     } finally { vi.restoreAllMocks(); }
     expect(lines.join('\n')).toContain('unverified-caps=aider');
+  });
+
+  it('carries capSuggestions on a localNodes row whose advertised caps near-miss known lanes', async () => {
+    // The join reply's capSuggestions warning is a one-shot field and caps
+    // are frozen at join — without the projection field a `--caps claudee`
+    // node reads ready here forever while jobs requiring 'claude' never
+    // route to it. The check is the same pure vocabulary match (no probe),
+    // derived from the advertised names alone, so live and expired records
+    // mark alike.
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'claudee', 'gkemini'] });
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => true } });
+    expect(out['localNodes']).toEqual([expect.objectContaining({
+      nodeId: 'mini-8gb', lanes: ['build', 'claudee', 'gkemini'],
+      capSuggestions: { claudee: 'claude', gkemini: 'gemini' },
+    })]);
+  });
+
+  it('omits capSuggestions when every advertised cap is a known spelling or a custom name', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'codex', 'custom-lane'] });
+    const { out } = await statusJson({ cliBinaryDeps: { executable: () => true } });
+    const node = (out['localNodes'] as Record<string, unknown>[])[0]!;
+    expect(node).not.toHaveProperty('capSuggestions');
+  });
+
+  it('prints the cap-suggest clause in text mode', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build', 'claudee', 'gkemini'] });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { cliBinaryDeps: { executable: () => true }, gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    expect(lines.join('\n')).toContain('cap-suggest=claudee->claude,gkemini->gemini');
   });
 
   it('marks localNodes lanes whose provider sign-in reads signed-out', async () => {
@@ -684,6 +960,27 @@ describe('phm node contributor status reads the local registry', () => {
     try {
       expect(await cmdNodeContributor(['join', '--json'], { installedClis: boom })).toBe(1);
       expect(await cmdNodeContributor(['leave', '--json'], { installedClis: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('marks the read-only contributor reports readOnly and leaves mutations unmarked', async () => {
+    // status and the bare plan only read this machine's probes, registry and
+    // checkout — they enroll, join or write nothing — so their --json replies
+    // carry readOnly like the sibling node-fleet reports. leave shares status's
+    // envelope but revokes the session, so the marker is status/plan-only.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    const deps: ContributorDeps = { localNodes: async () => [], ghAuth: () => 'ok', ghScopes: () => 'unknown',
+      fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok',
+      githubGit: () => 'ok', githubApi: () => 'ok' };
+    try {
+      expect(await cmdNodeContributor(['status', '--json'], deps)).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ verb: 'status', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeContributor(['leave', '--json'], deps)).toBe(0);
+      const left = JSON.parse(lines.at(-1)!);
+      expect(left.verb).toBe('leave');
+      expect(left.readOnly).toBeUndefined();
     } finally { vi.restoreAllMocks(); }
   });
 
@@ -1312,11 +1609,14 @@ describe('phm node contributor status reads the local registry', () => {
     const unknown = await run('unknown');
     expect(unknown).toContain('could not be checked');
     expect(unknown).toContain('gh auth login');
+    expect(unknown).toContain('cli.github.com');
     // 'absent' names the install fix outright — the same shape git's
-    // 'missing' clause takes — instead of 'unknown's could-not-check hedge.
+    // 'missing' clause takes — instead of 'unknown's could-not-check hedge,
+    // and names where gh comes from so a gh-less machine need not guess.
     const absent = await run('absent');
     expect(absent).toContain('gh) is not installed');
     expect(absent).toContain('gh auth login');
+    expect(absent).toContain('cli.github.com');
     expect(absent).not.toContain('gh) could not be checked');
   });
 
@@ -1527,6 +1827,66 @@ describe('phm node contributor status reads the local registry', () => {
       providerSignIn: () => ({ codex: 'unknown', claude: 'absent' }),
     });
     expect(out['providerSignIn']).toEqual({ codex: 'unknown', claude: 'absent' });
+  });
+
+  it('reports providerLogin — the per-provider sign-in command — beside providerSignIn on status --json', async () => {
+    // providerLogin is providerSignIn's action half: each 'signed-out' or
+    // 'unknown' provider maps to the login command its own CLI documents, so
+    // a scripted contributor fixes the verdict without re-deriving the
+    // command (claude's is `claude auth login`, not `claude login`). 'ok'
+    // needs no login and 'absent' needs the install first, so neither gets
+    // an entry — and a provider the probe never reported gets none either.
+    const { out } = await statusJson({
+      providerSignIn: () => ({ codex: 'signed-out', claude: 'ok' }),
+    });
+    expect(out['providerSignIn']).toEqual({ codex: 'signed-out', claude: 'ok' });
+    expect(out['providerLogin']).toEqual({ codex: 'codex login' });
+
+    const absent = await statusJson({
+      providerSignIn: () => ({ codex: 'absent', claude: 'unknown' }),
+    });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try — while 'absent' waits on the install.
+    expect(absent.out['providerLogin']).toEqual({ claude: 'claude auth login' });
+  });
+
+  it('omits providerLogin when no reported provider needs a login', async () => {
+    // An empty verdict map — or one whose every provider reads 'ok' or
+    // 'absent' — leaves nothing a login command answers, so the field stays
+    // absent rather than emitting an empty object a consumer must special-case.
+    const { out } = await statusJson({ providerSignIn: () => ({}) });
+    expect(out).not.toHaveProperty('providerLogin');
+    const allServed = await statusJson({ providerSignIn: () => ({ codex: 'ok', claude: 'absent' }) });
+    expect(allServed.out).not.toHaveProperty('providerLogin');
+  });
+
+  it('reports ghLogin — the gh sign-in command — beside ghAuth on status --json', async () => {
+    // ghLogin is ghAuth's action half, the same field the join reply carries:
+    // a 'missing' or 'unknown' verdict maps to `gh auth login`, so a scripted
+    // contributor fixes the sign-in without re-deriving the command or
+    // scanning blockers for it — the same convenience providerLogin gives
+    // each provider lane, for the credential the fork pull-request path
+    // needs most.
+    const { out } = await statusJson({ ghAuth: () => 'missing' });
+    expect(out['ghAuth']).toBe('missing');
+    expect(out['ghLogin']).toBe('gh auth login');
+
+    const unknown = await statusJson({ ghAuth: () => 'unknown' });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try.
+    expect(unknown.out['ghLogin']).toBe('gh auth login');
+  });
+
+  it('omits ghLogin when gh needs no login or cannot take one', async () => {
+    // 'ok' is already signed in and 'absent' waits on the gh install, so
+    // neither carries a login command — the same verdicts providerLogin
+    // withholds. The field also stays absent rather than emitting an empty
+    // value a consumer must special-case.
+    const signedIn = await statusJson({ ghAuth: () => 'ok' });
+    expect(signedIn.out).not.toHaveProperty('ghLogin');
+    const notInstalled = await statusJson({ ghAuth: () => 'absent' });
+    expect(notInstalled.out['ghAuth']).toBe('absent');
+    expect(notInstalled.out).not.toHaveProperty('ghLogin');
   });
 
   it('prints the provider clause per verdict in text mode', async () => {
@@ -1755,6 +2115,48 @@ describe('phm node contributor status reads the local registry', () => {
     // The clause stays silent when the field is absent — no checkout means
     // no repository to probe, so nothing prints even if a verdict arrived.
     expect(await run('ok', { present: false, root: null })).not.toContain('repository commands');
+  });
+
+  it('quotes a checkout path with spaces in the commands the fixes print', async () => {
+    // A checkout under a path with spaces — a user directory like
+    // "/Users/Mason Wyatt/phantom" — must still produce runnable commands:
+    // an unquoted path argument splits at the space and `cd`,
+    // `safe.directory` and `git -C` all fail on the first piece. The
+    // prose mentions of the same path stay bare; only the command
+    // arguments quote.
+    const spaced = '/work/my phantom';
+    // --json: nextStep and blockers[].fix carry the same quoted commands.
+    const absent = await statusJson({ checkout: async () => ({ present: false, root: null, foundElsewhere: spaced }) });
+    expect(absent.out['nextStep']).toContain(`cd '${spaced}'`);
+    const absentBlockers = absent.out['blockers'] as { verdict: string; fix: string }[];
+    expect(absentBlockers.find(b => b.verdict === 'checkout')?.fix).toContain(`cd '${spaced}'`);
+    for (const [gitRepo, command] of [['unsafe', `safe.directory '${spaced}'`], ['blocked', `git -C '${spaced}' status`]] as const) {
+      const { out } = await statusJson({
+        checkout: async () => ({ present: true, root: spaced }),
+        gitRepo: () => gitRepo,
+      });
+      const blockers = out['blockers'] as { verdict: string; fix: string }[];
+      expect(blockers.find(b => b.verdict === 'gitRepo')?.fix).toContain(command);
+    }
+    // Text mode: the checkout and gitRepo clauses print the same quoting.
+    const run = async (checkout: { present: boolean; root: string | null; foundElsewhere?: string },
+      gitRepo: 'ok' | 'unsafe' | 'blocked') => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => checkout, phmPublished: () => null, gitRepo: () => gitRepo, tree: () => 'complete', upstreamRemote: () => 'ok', forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current', disk: () => 80_000_000_000,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const elsewhere = await run({ present: false, root: null, foundElsewhere: spaced }, 'ok');
+    expect(elsewhere).toContain(`cd '${spaced}'`);
+    // The prose mention of the same path stays unquoted — only the command
+    // argument is shell-quoted.
+    expect(elsewhere).toContain(`one exists at ${spaced}`);
+    expect(await run({ present: true, root: spaced }, 'unsafe')).toContain(`safe.directory '${spaced}'`);
   });
 
   it('does not run the gitRepo probe on join or leave', async () => {
@@ -2159,6 +2561,77 @@ describe('phm node contributor status reads the local registry', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('reports capacity — the compute offer — on status --json', async () => {
+    // The capacity seam owns the whole {slots, ramBytes, held} read, the
+    // same shape `phm node pool status --json` emits: held null offers the
+    // slots a join starts from, a held code names why it offers nothing.
+    const ok = await statusJson({ capacity: () => ({ slots: 6, ramBytes: 32 * 1024 ** 3, held: null }) });
+    expect(ok.out).toMatchObject({ verb: 'status', capacity: { slots: 6, ramBytes: 32 * 1024 ** 3, held: null } });
+    const held = await statusJson({ capacity: () => ({ slots: 0, ramBytes: 8 * 1024 ** 3, held: 'memory-pressure' }) });
+    expect(held.out).toMatchObject({ capacity: { slots: 0, held: 'memory-pressure' } });
+    // Advisory like gitVersion: the offer rides --json beside the verdicts
+    // but never enters `readiness` or gates nextStep — offering compute is
+    // optional, so a held offer must not read as a contribution blocker.
+    expect(JSON.stringify(held.out['blockers'])).not.toContain('capacity');
+  });
+
+  it('derives capacity from the same memory and disk readings status already pays for', async () => {
+    // No capacity seam: assessNodeCapacity(totalmem(), memory, disk) folds
+    // the resolved probes — a pressure-level-4 memory reading holds the
+    // offer under the pool's own floor whatever this machine's RAM reads.
+    const { out } = await statusJson({ memory: () => ({ freePercent: 3, swapGb: 18, pressureLevel: 4 }) });
+    expect(out).toMatchObject({ capacity: { slots: 0, held: 'memory-pressure' } });
+    // And the healthy default the other statusJson tests ride: pressure
+    // level 1 plus the above-floor disk seam leaves the offer unheld on any
+    // machine with RAM to spare — slots is the machine's own count, so only
+    // its shape is pinned.
+    const ok = await statusJson();
+    const capacity = ok.out['capacity'] as { slots: number; held: string | null };
+    expect(Number.isSafeInteger(capacity.slots)).toBe(true);
+    expect(capacity.slots).toBeGreaterThanOrEqual(0);
+    expect(capacity.held === null || typeof capacity.held === 'string').toBe(true);
+  });
+
+  it('leaves capacity unreported when its probe cannot run', async () => {
+    const { out } = await statusJson({ capacity: () => null });
+    expect(out['capacity']).toBeUndefined();
+  });
+
+  it('prints the capacity clause per verdict in text mode', async () => {
+    const run = async (capacity: NodeCapacity | null) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        expect(await cmdNodeContributor(['status'], {
+          git: () => 'ok', gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+          checkout: async () => null, phmPublished: () => null, disk: () => 80_000_000_000,
+          memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }), capacity: () => capacity,
+        })).toBe(0);
+      } finally { vi.restoreAllMocks(); }
+      return lines.join('\n');
+    };
+    const ok = await run({ slots: 6, ramBytes: 32 * 1024 ** 3, held: null });
+    expect(ok).toContain('Compute capacity on this machine offers 6 slots');
+    expect(ok).toContain('could take compute work today');
+    const held = await run({ slots: 0, ramBytes: 8 * 1024 ** 3, held: 'memory-pressure' });
+    expect(held).toContain('Compute capacity on this machine is held (memory pressure)');
+    expect(held).toContain('offers no slots until the hold clears');
+    const unknown = await run(null);
+    expect(unknown).not.toContain('Compute capacity');
+  });
+
+  it('does not run the capacity probe on join or leave', async () => {
+    // capacity is a status-only read: the public-session verbs never assess
+    // this machine's compute offer, so a throwing seam would surface if
+    // either reached.
+    const boom = () => { throw new Error('capacity must not run on join/leave'); };
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await cmdNodeContributor(['join', '--json'], { capacity: boom })).toBe(1);
+      expect(await cmdNodeContributor(['leave', '--json'], { capacity: boom })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('starts the async status probes before the spawnSync chain runs', async () => {
     // The four probes whose default does real async I/O — the local-registry
     // read, the github.com and api.github.com fetches and the checkout walk —
@@ -2203,11 +2676,15 @@ describe('local-model lane state on contributor status', () => {
   /** The lane deps `phm node lanes`/`join` take, pinned to a scratch config
    *  path and a 16 GB Apple-Silicon plan — the same fixture shape
    *  node-local-lanes.test.ts uses, so a state asserted here is the state
-   *  those surfaces would report on the same machine. */
+   *  those surfaces would report on the same machine. The cli seam finds
+   *  no executable at any candidate path, so a proven-down endpoint's fix
+   *  deterministically names the commissioning install, never this host's
+   *  real omlx. */
   const laneDeps = (over: Partial<LocalLaneProbeDeps> = {}): LocalLaneProbeDeps => ({
     configPath: join(dir, 'local-lanes.json'), totalBytes: () => 16 * GiB,
     platform: 'darwin', arch: 'arm64', headroom: okHeadroom,
-    endpoint: { fetch: refusedFetch() as unknown as typeof fetch }, ...over,
+    endpoint: { fetch: refusedFetch() as unknown as typeof fetch },
+    cli: { executable: () => false }, ...over,
   });
   const enableLanes = () => writeFileSync(join(dir, 'local-lanes.json'), JSON.stringify({ schemaVersion: 1, enabled: true }));
 
@@ -2254,10 +2731,12 @@ describe('local-model lane state on contributor status', () => {
     expect(out['localLaneInit']).toBeUndefined();
   });
 
-  it('reports localLanes advertised — model, slots, caps — with the endpoint verdict', async () => {
+  it('reports localLanes advertised — model, slots, caps — with the endpoint and cli verdicts', async () => {
     // The deps() endpoint stub refuses the way an absent oMLX server does:
     // advertised caps that cannot serve jobs yet read 'down', never 'up' —
-    // the same honesty check `phm node lanes` and the join reply run.
+    // the same honesty check `phm node lanes` and the join reply run. The
+    // cli stub finds no `omlx` executable, so the reply carries 'missing' —
+    // the verdict the install-first fix reads.
     enableLanes();
     const { out } = await statusJson({ localLanes: laneDeps() });
     expect(out['localLanes']).toEqual({
@@ -2266,6 +2745,7 @@ describe('local-model lane state on contributor status', () => {
       slots: 2,
       caps: ['omlx', 'omlx-work'],
       endpoint: 'down',
+      cli: 'missing',
     });
     expect(out['localLaneInit']).toBeUndefined();
   });
@@ -2347,12 +2827,13 @@ describe('local-model lane state on contributor status', () => {
     // sign-in-free path in plain words.
     expect(await text({ localLanes: laneDeps() })).toContain('local model lanes with no provider sign-in');
     expect(await text({ localLanes: laneDeps() })).toContain('phm node lanes --init');
-    // Advertised with a refused endpoint: the clause names the caps and
-    // the `omlx serve` fix, never reads them as verified capacity.
+    // Advertised with a refused endpoint and no `omlx` CLI: the clause
+    // names the caps and the install-first fix, never reads them as
+    // verified capacity.
     enableLanes();
     const advertised = await text({ localLanes: laneDeps() });
     expect(advertised).toContain('Local model lanes advertised: omlx, omlx-work');
-    expect(advertised).toContain('omlx serve');
+    expect(advertised).toContain('until the `omlx` CLI is installed and `omlx serve` runs');
     // Held and invalid name their reasons; a disabled config and an
     // unsupported platform print no lane clause at all.
     writeFileSync(join(dir, 'local-lanes.json'), 'not json');
@@ -3722,6 +4203,12 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
       'fork\tssh://git@github.com/octocat/phantom.git (fetch)\nfork\tssh://git@github.com/octocat/phantom.git (push)\n',
       'fork\thttps://github.com/OctoCat/Phantom.GIT (fetch)\nfork\thttps://github.com/OctoCat/Phantom.GIT (push)\n',
       'fork\thttps://github.com/octocat/phantom/ (fetch)\nfork\thttps://github.com/octocat/phantom/ (push)\n',
+      // A partial clone (`git clone --filter=blob:none`, the documented
+      // sparse-checkout path) appends git's ` [<filter>]` promisor
+      // annotation to each fetch line — parsed output, not a malformed
+      // line that would degrade the verdict to 'unknown'.
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      'origin\thttps://github.com/octocat/phantom.git (fetch) [tree:0]\norigin\thttps://github.com/octocat/phantom.git (push) [blob:none]\n',
     ]) {
       expect(contributorForkRemote(out)).toBe('ok');
     }
@@ -3743,6 +4230,10 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
       'origin\thttps://github.com/octocat/phantom/tree/main (fetch)\norigin\thttps://github.com/octocat/phantom/tree/main (push)\n',
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
       'origin\thttps://github.com/ashlrai/phantom.git (fetch)\n',
+      // The same partial-clone annotation on an upstream-only listing —
+      // the positive 'missing' still answers, the filter suffix is not
+      // an unparseable line.
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
       '',
       '\n\n',
     ]) {
@@ -3759,6 +4250,11 @@ describe('contributorForkRemote classifies git remote -v output for the fork pus
     // cannot un-prove the remote that was found.
     expect(contributorForkRemote('garbage line\n')).toBe('unknown');
     expect(contributorForkRemote('trailing junk\nfork\thttps://github.com/octocat/phantom.git (push)\n')).toBe('unknown');
+    // The promisor annotation is exactly one bracketed suffix: trailing
+    // text without brackets, or a second bracketed suffix git never
+    // emits, is still a line the remote set cannot be accounted for.
+    expect(contributorForkRemote('fork\thttps://github.com/octocat/phantom.git (push) trailing\n')).toBe('unknown');
+    expect(contributorForkRemote('fork\thttps://github.com/octocat/phantom.git (push) [a] [b]\n')).toBe('unknown');
   });
 });
 
@@ -3781,6 +4277,11 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
       // either one naming canonical proves `git fetch origin` reaches
       // upstream.
       'origin\thttps://github.com/octocat/phantom.git (fetch)\norigin\thttps://github.com/ashlrai/phantom.git (fetch)\n',
+      // A partial clone's ` [<filter>]` promisor annotation rides the
+      // fetch lines — the documented sparse-checkout clone shape still
+      // proves 'ok' (and 'missing' below) instead of degrading to
+      // 'unknown' on output git completed fine.
+      'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\nfork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
     ]) {
       expect(contributorUpstreamRemote(out)).toBe('ok');
     }
@@ -3810,6 +4311,10 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
       'upstream\thttps://github.com/ashlrai/phantom.git (fetch)\nupstream\thttps://github.com/ashlrai/phantom.git (push)\n',
       'origin\thttps://github.com/ashlrai/phantom.git (push)\n',
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      // Partial-clone fetch annotations (` [<filter>]`) on a fork-first
+      // clone — still the positive 'missing': origin does not fetch
+      // upstream.
+      'origin\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/octocat/phantom.git (push)\n',
       '',
       '\n\n',
     ]) {
@@ -3828,6 +4333,8 @@ describe('contributorUpstreamRemote classifies git remote -v output for the cano
     expect(contributorUpstreamRemote('trailing junk\norigin\thttps://github.com/ashlrai/phantom.git (fetch)\n')).toBe('unknown');
     expect(contributorUpstreamRemote('origin\thttps://github.com/octocat/phantom.git (fetch)\ngarbage\n')).toBe('unknown');
     expect(contributorUpstreamRemote('origin\thttps://github.com/ashlrai/phantom.git (fetch)\ngarbage\n')).toBe('ok');
+    // One bracketed promisor suffix parses; anything more does not.
+    expect(contributorUpstreamRemote('origin\thttps://github.com/ashlrai/phantom.git (fetch) [a] [b]\n')).toBe('unknown');
   });
 });
 
@@ -3857,6 +4364,15 @@ describe('probeForkRemote reads the checkout fork-remote verdict through git rem
     expect(probeForkRemote('/work/phantom', missingRun, noBinary)).toBe('missing');
     // A remote-less checkout lists nothing — the positive 'missing'.
     expect(probeForkRemote('/work/phantom', emptyRun, noBinary)).toBe('missing');
+    // A partial clone's ` [<filter>]` promisor annotation on the fetch
+    // lines is parsed output — the documented sparse-checkout shape
+    // still answers 'missing' on an upstream-only listing.
+    const partialRun = (() => ({
+      status: 0,
+      stdout: 'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\n',
+      stderr: '', error: undefined,
+    })) as never;
+    expect(probeForkRemote('/work/phantom', partialRun, noBinary)).toBe('missing');
   });
 
   it('answers unknown when the check cannot complete — never a verdict', () => {
@@ -3924,6 +4440,14 @@ describe('probeUpstreamRemote reads the checkout upstream-remote verdict through
     expect(probeUpstreamRemote('/work/phantom', siblingRun, noBinary)).toBe('missing');
     // A remote-less checkout lists nothing — the positive 'missing'.
     expect(probeUpstreamRemote('/work/phantom', emptyRun, noBinary)).toBe('missing');
+    // The partial-clone ` [<filter>]` annotation on origin's fetch line
+    // still proves 'ok' — the documented sparse-checkout clone shape.
+    const partialRun = (() => ({
+      status: 0,
+      stdout: 'origin\thttps://github.com/ashlrai/phantom.git (fetch) [blob:none]\norigin\thttps://github.com/ashlrai/phantom.git (push)\nfork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      stderr: '', error: undefined,
+    })) as never;
+    expect(probeUpstreamRemote('/work/phantom', partialRun, noBinary)).toBe('ok');
   });
 
   it('answers unknown when the check cannot complete — never a verdict', () => {
@@ -3966,6 +4490,11 @@ describe('contributorForkPushUrl and contributorPushTransport isolate the fork p
     // every spelling isForkRemoteUrl accepts.
     expect(contributorForkPushUrl(
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+    )).toBe('https://github.com/octocat/phantom.git');
+    // The partial-clone ` [<filter>]` annotation on the fetch line does
+    // not hide the fork push url behind it.
+    expect(contributorForkPushUrl(
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
     )).toBe('https://github.com/octocat/phantom.git');
     expect(contributorForkPushUrl(
       'fork\thttps://github.com/octocat/phantom.git (fetch)\nfork\thttps://github.com/ashlrai/phantom.git (push)\n',
@@ -4014,6 +4543,12 @@ describe('probePushAuth proves push authentication through the fork remote trans
     // password answers 'ok'.
     const { run, calls } = runFor(httpsOut, () => ({ status: 0, stdout: 'username=octocat\npassword=secret-token\n', stderr: '', error: undefined }));
     expect(probePushAuth('/work/phantom', run, noBinary)).toBe('ok');
+    // The partial-clone ` [<filter>]` annotation on the fetch line does
+    // not hide the fork push url: the transport check still runs.
+    const partial = runFor(
+      'fork\thttps://github.com/octocat/phantom.git (fetch) [blob:none]\nfork\thttps://github.com/octocat/phantom.git (push)\n',
+      () => ({ status: 0, stdout: 'password=token\n', stderr: '', error: undefined }));
+    expect(probePushAuth('/work/phantom', partial.run, noBinary)).toBe('ok');
     expect(calls.map(c => [c.bin, c.args.join(' ')])).toEqual([
       ['git', '-C /work/phantom remote -v'],
       ['git', 'credential fill'],
@@ -4809,8 +5344,9 @@ describe('phm node contributor status nextStep', () => {
       .toContain('lockfile changed after the last install');
     expect((await statusJson({ gitIdentity: () => 'missing' })).out['nextStep'])
       .toContain('git config --global user.name');
-    expect((await statusJson({ ghAuth: () => 'absent' })).out['nextStep'])
-      .toContain('Install GitHub CLI');
+    const ghAbsentNext = (await statusJson({ ghAuth: () => 'absent' })).out['nextStep'];
+    expect(ghAbsentNext).toContain('Install GitHub CLI');
+    expect(ghAbsentNext).toContain('cli.github.com');
     expect((await statusJson({ ghAuth: () => 'missing' })).out['nextStep'])
       .toContain('gh auth login');
     expect((await statusJson({ ghScopes: () => 'missing' })).out['nextStep'])
@@ -5345,6 +5881,32 @@ describe('phm node contributor status blockers', () => {
     expect(out['nextStep']).toBe(blockers[0]!.fix);
   });
 
+  it('prints the same blocker order in text mode', async () => {
+    // The text clauses print each verdict's fix inline in field order and
+    // "Next:" names only the head — without the blockers clause a reader
+    // sees every fix yet not the sequence to run them in. The clause names
+    // the verdicts --json's `blockers` array carries, in the same
+    // fork-path order, so text and JSON consumers read one sequence. A
+    // single blocker needs no list — "Next:" already names it.
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], {
+        git: () => 'missing', npm: () => 'missing', ghAuth: () => 'missing',
+        gitIdentity: () => 'ok', gitSigning: () => 'ok', pnpm: () => 'ok',
+        npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok',
+        ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}),
+        checkout: async () => null, phmPublished: () => null,
+        gitRepo: () => 'ok', tree: () => 'complete', upstreamRemote: () => 'ok',
+        forkRemote: () => 'ok', pushAuth: () => 'ok', originSync: () => 'current',
+        disk: () => 80_000_000_000, memory: () => ({ freePercent: 55, swapGb: 0, pressureLevel: 1 }),
+      })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const out = lines.join('\n');
+    expect(out).toContain('Blocking, in fix order: git, npm, ghAuth');
+    expect(out).toContain('\nNext: Install git');
+  });
+
   it('omits non-blocking verdicts — unknown and advisory misses never block', async () => {
     // 'unknown' is a check that could not run, not a defect; pnpm 'missing'
     // is advisory (an optional worktree tool only the pnpm install path
@@ -5356,6 +5918,22 @@ describe('phm node contributor status blockers', () => {
       checkout: async () => null, phmPublished: () => null,
     });
     expect(out['blockers']).toEqual([]);
+  });
+
+  it('names the env-identity alternative in the gitIdentity fix', async () => {
+    // The verdict counts GIT_AUTHOR_*/GIT_COMMITTER_* per ident role, and
+    // text mode's clause plus CONTRIBUTE-WITH-AN-AGENT.md already name the
+    // export as the fix for an agent that may not write global git config —
+    // the --json blocker must carry the same alternative or a parsing
+    // consumer only ever sees the global-config spelling.
+    const { out } = await statusJson({ gitIdentity: () => 'missing' });
+    const blocker = (out['blockers'] as { verdict: string; fix: string }[])
+      .find((b) => b.verdict === 'gitIdentity');
+    expect(blocker).toBeDefined();
+    expect(blocker!.fix).toContain('git config --global user.name');
+    for (const key of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL']) {
+      expect(blocker!.fix).toContain(key);
+    }
   });
 
   it('reports checkout-scoped blockers only when a checkout resolved', async () => {
@@ -5464,19 +6042,23 @@ describe('phm node contributor status --json verdict coverage in the contributor
       // file-presence probe finds whatever the host happens to have, so the
       // fixture stubs one CLI to keep the emitted field set deterministic.
       installedClis: () => ['cursor'],
+      // providerLogin emits only beside a providerSignIn verdict a login
+      // answers — the default empty map leaves it absent, so the fixture
+      // stubs one signed-out provider to carry the field like the rest.
+      providerSignIn: () => ({ codex: 'signed-out' }),
     });
     expect(code).toBe(0);
     // schemaVersion/command wrap the answer; the rest of the non-verdict
     // keys are contributorPlan()'s navigation fields (where the work and
     // the flow live), not readiness verdicts — the surface this check
     // pins is the verdict list the guides enumerate.
-    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'guide', 'guideUrl', 'today']);
+    const envelope = new Set(['schemaVersion', 'command', 'verb', 'enrolled', 'broker', 'repo', 'repoUrl', 'plan', 'workDiscovery', 'readiness', 'nodeJoin', 'guide', 'guideUrl', 'today', 'readOnly']);
     const verdicts = Object.keys(out).filter((key) => !envelope.has(key)).sort();
     expect(verdicts).toEqual([
-      'blockers', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
+      'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerLogin', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');
@@ -5510,6 +6092,6 @@ describe('phm node contributor status --json verdict coverage in the contributor
     // One readiness-check sentence per guide; the older duplicated tail —
     // recognizable by its mid-sentence 'advertise),' splice — stays gone.
     expect(contribute).not.toContain('advertise), `ghAuth`');
-    expect(flat(contribute).match(/lands on the work, the readiness check and the walkthrough/g)).toHaveLength(1);
+    expect(flat(contribute).match(/lands on the work, the readiness check, the compute join and the walkthrough/g)).toHaveLength(1);
   });
 });

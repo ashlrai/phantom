@@ -636,6 +636,8 @@ export interface QueueVisitSyncResult {
   journalCompacted: boolean;
   /** Snapshot lines the compaction removed; 0 when no rewrite ran. */
   journalDropped: number;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function visitSyncBase(
@@ -753,8 +755,11 @@ export async function syncQueueVisits(opts: QueueVisitSyncOptions = {}): Promise
       result.journalDropped = compaction.dropped;
     }
     return result;
-  } catch {
-    return visitSyncBase('error', jobsPath, queuePath, journalPath);
+  } catch (err) {
+    return {
+      ...visitSyncBase('error', jobsPath, queuePath, journalPath),
+      error: (err instanceof Error ? err.message : String(err)).slice(0, 200),
+    };
   }
 }
 

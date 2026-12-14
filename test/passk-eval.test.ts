@@ -299,7 +299,7 @@ describe('evalPassKSchedule', () => {
   it('renders a nightly launchd plist on macOS', () => {
     const units = evalPassKSchedule({ phmPath: '/opt/phm/bin/ashlr', hour: 2, platform: 'darwin', home: '/tmp/home' });
     expect(units).toHaveLength(1);
-    expect(units[0]!.path).toBe(`/tmp/home/Library/LaunchAgents/${EVAL_PASSK_LABEL}.plist`);
+    expect(units[0]!.path).toBe(join('/tmp/home', 'Library', 'LaunchAgents', `${EVAL_PASSK_LABEL}.plist`));
     expect(units[0]!.contents).toContain(`<key>Label</key><string>${EVAL_PASSK_LABEL}</string>`);
     expect(units[0]!.contents).toContain('<key>Hour</key><integer>2</integer>');
     expect(units[0]!.contents).toContain('<string>eval</string><string>passk</string><string>--json</string>');

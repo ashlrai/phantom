@@ -13,8 +13,9 @@
  *     retention, team feedback), in their public form;
  *   - the fleet's own outcome learning: recurring breakage, revert, dirty,
  *     fixup, empty-failure, launch-death, publish-death, pool-cap,
- *     provider-wall, empty-cause, review-reject and
- *     low-merge patterns the jobs ledger and dispatch log already prove
+ *     provider-wall, empty-cause, review-reject, ci-failure, low-merge
+ *     and slow-merge patterns the jobs ledger and dispatch log already
+ *     prove
  *     (fleetLearningBacklogItems below), so the fleet's self-diagnosed
  *     improvement work reaches the backlog that does it;
  *   - the nightly local retro's proposals: recurring verification, scope,
@@ -52,6 +53,14 @@
  *     skips for want of a local provider or whose runs keep dying before
  *     a verdict reaches the backlog instead of leaving the lane-scores
  *     projection frozen on the last good report;
+ *   - the saved attention-eval reports: the metadata-only roll-ups
+ *     `phm eval attention --save` persists under
+ *     <eval root>/eval/attention/reports/ — the writer's own
+ *     repoAttention verdict and dataQuality warnings
+ *     (attentionReportBacklogItems below), so a deliberately saved
+ *     evaluation's concentrated-attention verdict or recurring
+ *     coverage warnings reach the backlog instead of sitting in a
+ *     write-only store;
  *   - the fleet friction fold's firing categories: the dispatch→merge drags
  *     `phm friction` scores over a 7-day window — empty finishes,
  *     anomalous diffs, requeues, lane auth, quota, invalid tiers, red
@@ -121,9 +130,11 @@
  *     outcome-watcher and post-merge-stability passes record to
  *     fleet/post-merge-observations.jsonl, folded through the same
  *     jobs-ledger join `phm fleet eval-report` prints into per-lane,
- *     per-tier, per-lane+tier and per-repo durability tallies
- *     (postMergeBacklogItems below), so merges that keep not holding
- *     become work instead of sitting in a report someone had to run;
+ *     per-tier, per-lane+tier and per-repo durability tallies plus the
+ *     standing revert union and red-master culprit keys every sibling
+ *     outcome consumer folds (postMergeBacklogItems below), so merges
+ *     that keep not holding become work instead of sitting in a
+ *     report someone had to run;
  *   - the post-merge watch store's own machinery health: the
  *     authority/post-merge-watch.json watches the daemon tick's
  *     advancePostMergeWatches pass steps every tick — a store the
@@ -148,7 +159,13 @@
  *     silently going dark — job-latency's ci/merge phases, visit-sync's
  *     pr-ci and merge-queue stations and reward-feed's ciWallMs staying
  *     unknown — becomes work instead of sitting in a state file only
- *     the sync itself reads;
+ *     the sync itself reads; the pass journal beside it
+ *     (ciBoundarySyncPassBacklogItems below) carries the same job's
+ *     per-pass outcomes — an unreadable jobs ledger, a degraded dedup
+ *     state file, an all-failing gh budget, a saturated read cap or
+ *     malformed ledger lines recurring across days — so a producer
+ *     that keeps reporting ok while stamping nothing becomes work
+ *     instead of looking identical to a healthy quiet pass;
  *   - the cutoff-observation capture's own machinery health: the
  *     scheduler state and authenticated checkpoint ledger the daemon's
  *     daily enrollment-cutoff forensics capture keeps under the
@@ -169,7 +186,13 @@
  *     (ciRerunBacklogItems below), so flake evidence the analyzer gets
  *     wrong, a rerun loop that cannot fire, and passes that keep dying
  *     mid-call become work instead of sitting in `phm ci reruns`, a
- *     report someone had to run;
+ *     report someone had to run; the pass journal beside it
+ *     (ciRerunPassBacklogItems below) carries the same job's per-pass
+ *     outcomes — a pass that threw before reporting, repos whose whole
+ *     maintenance threw into passError, and analyzer reports carrying
+ *     degraded-evidence errors[] recurring across days — so a rerun
+ *     loop that keeps failing or reading partial evidence stops
+ *     looking identical to a healthy quiet interval;
  *   - the CI turn-time metrics document: the
  *     ~/.ashlr/ci-metrics.json CiMetrics record computeDailyTtgS and
  *     mergeCiMetrics rebuild from each fleet repo's red→green 'CI'
@@ -225,7 +248,14 @@
  *     fleet's memory posture — or guard constants that never match the
  *     measured operating point — becomes work instead of sitting in
  *     `phm fleet vitals`' swapout_rate section, a report someone had
- *     to run;
+ *     to run; the pass journal beside it
+ *     (swapoutSyncPassBacklogItems below) carries the same job's
+ *     per-pass outcomes — a missing or degraded memstat producer
+ *     file, a hollow sample document, an unreadable dedup ledger
+ *     refusing every append, a stalled sample timestamp or a reported
+ *     failure recurring across days — so a producer that keeps
+ *     recording ok while the ledger starves becomes work instead of
+ *     looking identical to a healthy quiet pass;
  *   - the host disk sample files' recurring freeze-line evidence: the
  *     {at, free_gb} rows the self-tick appends to
  *     queue/host-disk-samples.json and the contrib sampler keeps in
@@ -868,6 +898,19 @@
  *     whose dispatched work kept failing, whose queue kept overflowing
  *     or whose candidates kept waiting out gates and limits never
  *     became work;
+ *   - the automations state cursors' failing trigger streaks: the
+ *     per-automation {lastPolledAt, nextRunAt, since, etags, branches,
+ *     lastError, pollErrorStreak, pollErrorSince} records collectEvents
+ *     persists into <ashlr home>/automations/state.json beside the
+ *     definitions in automations.json — every completed trigger check
+ *     (github-issues/ci-red polls, watch probes, schedule occurrences,
+ *     thrown checks) folds its outcome into the streak, so an enabled
+ *     polling-kind automation at AUTOMATION_POLL_MIN_STREAK consecutive
+ *     failures covering the target repo emits one item per automation
+ *     (automationPollBacklogItems below). Until now lastError was a
+ *     point-in-time field only automationStats showed the Verse API —
+ *     a trigger that kept failing while producing no firings never
+ *     became work;
  *   - the MCP gateway activity journal's recurring policy blocks: the
  *     per-call {ts, session, caller, tool, verdict, args} rows the
  *     gateway's audit() in src/core/mcp-gateway.ts appends to
@@ -1112,6 +1155,22 @@
  *     withhold rather than guess, and items emit only for the fleet's
  *     own repository since the store describes this install's lesson
  *     machinery;
+ *   - the learn-store retention-loss evidence: the learn.pruned.v1
+ *     journal (readLearnPruned over ~/.ashlr/learn/pruned.jsonl)
+ *     recordLearnPrune appends from pruneRetros (retros past
+ *     MAX_RETROS) and updateKnowledge's pruneNotes (notes past
+ *     MAX_NOTES) — until now both bounds shed recorded learn evidence
+ *     silently, so review or sweep inflow outpacing retention looked
+ *     identical to a quiet store (learnPruneBacklogItems below). A
+ *     pending-notes cell emits at its in-window dropped bar — pending
+ *     drops are unreviewed suggestions destroyed, rejected drops ride
+ *     as designed-housekeeping context only — and a retros cell at its
+ *     own; notes rows' exact pending/rejected tallies are the fold's
+ *     counts (the item sample is capped), only 'read' journal states
+ *     fold, truncated tails are named lower bounds, invalid rows are
+ *     counted and skipped, and items emit only for the fleet's own
+ *     repository since the store describes this install's lesson
+ *     machinery;
  *   - the learn eval-gate decision journal's recurring adverse cells:
  *     the {at, candidateId, kind, status, reason, pairs} rows
  *     promoteWithEval (src/core/learn/eval-gate.ts) appends to
@@ -1205,6 +1264,22 @@
  *     are stated as lower bounds, and items emit only for the fleet's
  *     own repository since the market view describes this install's
  *     lanes;
+ *   - the work market's per-lane view calibration: the same
+ *     route_decision ranking_inputs, scored against realized outcomes
+ *     — every RouterOutcome's market_view carries the newest decision's
+ *     yield_rate/empty_rate for the lane that ran the job, and
+ *     foldMarketViewCalibration pairs each recorded estimate with that
+ *     job's held-merge/empty verdict into per-lane Brier and signed
+ *     mean-gap tallies (marketViewCalibrationBacklogItems below). The
+ *     pooled dose-response fold bands all lanes together and cannot
+ *     see a lane whose estimate is systematically biased, so a lane
+ *     the market keeps ranking on a wrong signal never became work.
+ *     A signal emits only at the scored-pair floor and the absolute
+ *     gap bar — bias wide enough to reorder choose()'s eligible-lane
+ *     sort, not sampling noise — degraded market/revert/authority
+ *     joins are named as coverage, truncated outcome tails are stated
+ *     as lower bounds, and items emit only for the fleet's own
+ *     repository since the market view describes this install's lanes;
  *   - the live fleet-config audit journal's recurring per-key churn and
  *     off-contract rows: the {v, at, op, key, from, to, by, reason}
  *     fleet.config.audit.v1 rows `phm fleet config set|unset` appends to
@@ -1546,10 +1621,34 @@
  *     evidence nobody read (harnessOutcomeBacklogItems below). Items
  *     emit per version the registry still records as 'adopted' or
  *     'canary' at the canary's own run floor, its baseline-minus-one-SE
- *     merge bar and the adoption gate's +20% cost bound; versions the
+ *     merge bar and the adoption gate's +20% bound on median dispatch
+ *     cost and, at the fleet's three-merge evidence floor, median
+ *     dispatch→merge wall time; versions the
  *     state file no longer records as live, an absent or degraded
  *     projection and another repository all stay quiet, and items emit
  *     only for the fleet's own repository;
+ *   - the harness state file's settled-experiment calibration record:
+ *     the same ~/.ashlr/learn/harness/state.json folded prediction-to-
+ *     measurement — every 'done' experiment with a measured lift.mean
+ *     joined through experimentMeta to its hypothesis's proposal-time
+ *     predictedDelta (a heuristic the producers write once and never
+ *     revise). Until now no reader joined the two columns — the ledger
+ *     feed folds only terminal lifecycle rows, the queue feed only
+ *     non-terminal starvation, the outcome feed only post-adoption
+ *     production results — so predictedDelta was write-only evidence
+ *     and a miscalibrated proposer kept feeding wrong magnitudes into
+ *     experiment selection with nothing saying so, the gap the RSI
+ *     strategy's "publish prediction error" names for this track
+ *     (harnessPredictionBacklogItems below). One item emits when the
+ *     retained record's settled, pass-rate-metric, meta-joinable
+ *     samples reach the floor and miss by more than the absolute or
+ *     systematic-bias bar; done experiments whose lift never
+ *     materialized count as unmeasured and lifts without a comparable
+ *     prediction count as unjoinable, both reported never guessed, the
+ *     fold runs over the whole retained record and quotes its span,
+ *     per-proposer-kind tallies ride inside the prompt, and items emit
+ *     only for the fleet's own repository since the rows carry no repo
+ *     column;
  *   - the improve.experiment.v1 journal's recurring adverse evidence
  *     and store health: the digest-chained runtime-policy experiment
  *     journal at $ASHLR_HOME/improve/experiments.jsonl — every
@@ -1902,6 +2001,25 @@
  *     failures at the adverse bar, truncated tails are stated as
  *     lower bounds, and only the fleet's own repository inherits
  *     the items since the journal describes this install's routing;
+ *   - the shadow policies' accrued prospective matched evidence:
+ *     the same route.shadow.jsonl records folded per registered
+ *     policy into resolved record↔outcome pairs — the exact set
+ *     buildShadowPolicyReport's off_policy IPS/SNIPS scores and its
+ *     promotion_gate's requires_prospective_matched_evidence demands
+ *     (shadowPolicyEvidenceBacklogItems below). The sibling feeds
+ *     watch the two failure directions — adverse divergence and
+ *     class-failure-avoidance's thin supply — but neither fires when
+ *     the evidence is simply sufficient, and the only producer of
+ *     the off-policy verdict stayed `phm route shadow report
+ *     --policy <name>`, a report someone had to run, so accrued
+ *     evidence never became work. A policy emits one item at the
+ *     pairs/disagreed materiality bars inside the 7-day window,
+ *     quoting its support and resolution tallies and pointing the
+ *     session at the report; the outcome join runs only when a
+ *     policy's both-lane records could reach the bar, truncated
+ *     tails are stated as lower bounds, and only the fleet's own
+ *     repository inherits the items since the journal describes
+ *     this install's routing;
  *   - the community feedback pipeline's recurring adverse submission
  *     classes: the {at, job, source, ref, kind} admission rows
  *     recordFeedbackQueued appends to feedback/feedback-queued.jsonl
@@ -2181,6 +2299,21 @@
  *     rather than counted, and only the fleet's own repository
  *     inherits the items since the ledgers describe this install's
  *     learned memory;
+ *   - the skill-nudge producer's own pass journal: the per-pass
+ *     {v:1, at, state, signals[], detail} rows
+ *     appendSkillNudgePass writes to
+ *     <runs>/metrics/improve-skill-nudge.jsonl on every completed
+ *     daemon skill-nudge off-tick pass (healthy passes included, so
+ *     the journal doubles as the pass's heartbeat) — a dark jobs
+ *     ledger, an unreadable termination journal, an empty fold over
+ *     readable ones or a reported failure recurring across days
+ *     becomes an item (skillNudgeBacklogItems below). Until now the
+ *     pass's whole result was dropped except for the tick ledger's
+ *     ok/error bit and the fold's private tail reads collapsed
+ *     missing, unreadable and not-file into one null, so a starved
+ *     drafting pipeline looked identical to a healthy quiet window.
+ *     Cells emit only at the recurring bars inside the window and
+ *     only for the fleet's own repository;
  *   - the learned-routing policy-assignment receipt store's own
  *     verdicts: the complete bounded read's sourceState
  *     (readPolicyAssignmentReceipts over
@@ -2280,8 +2413,9 @@
  *     under-target included lane ahead of that lane's quota deadline —
  *     each row recording the job id, the preferred_lane hint it left,
  *     the target lane, the quota deadline, the lane's running/target
- *     counts and the resource_plan_under_target plus expiring_* reason
- *     codes (queueRerouteBacklogItems below). Until now the event had
+ *     counts, the resource_plan_under_target plus expiring_* reason
+ *     codes and the max_cost_class_before/after ceiling disclosure
+ *     (queueRerouteBacklogItems below). Until now the event had
  *     no reader at all — the sibling market folds cover route_decision,
  *     unfed_capacity, repo_share and posture, and docs/QUEUE.md records
  *     that these receipts are not claim or route-decision events — so
@@ -2450,6 +2584,47 @@
  *     counted and never guessed, and items emit only for the
  *     fleet's own repository since the machinery axes carry no
  *     target-repo dimension;
+ *   - the scheduled sync pass journal's recurring adverse signals
+ *     and stalled passes: the {v:1, at, sync, state, signals[],
+ *     detail, intact} rows the cloud scheduler's three standalone
+ *     hourly jobs append to metrics/improve-scheduled-syncs.jsonl —
+ *     syncBetScoring scoring launched bets, syncLoopReport
+ *     refreshing the self-awareness loop report, syncCiMetrics
+ *     refreshing ci-metrics.json — until now each pass's {intact,
+ *     reason?} result was computed then only logged once per
+ *     distinct error, so a sync whose gate read broke, whose
+ *     refresh kept throwing or whose writes kept failing looked
+ *     identical to a healthy pass with nothing new to record
+ *     (scheduledSyncBacklogItems below). Rows count only under the
+ *     writer's contract; a (sync, signal) cell emits only at three
+ *     adverse rows across two distinct UTC days inside the window
+ *     with the signal still seen inside 24h and no clean pass
+ *     after it, a per-sync stall emits past the six-hour bound
+ *     gated on no unattended hold (these jobs run with
+ *     self-improvement off — the budget gate does not apply), a
+ *     missing journal reads as empty while an unreadable one emits
+ *     the degraded-source item alone, and items emit only for the
+ *     fleet's own repository;
+ *   - the improve launch pick pass journal's recurring adverse
+ *     signals and stalled pick: the {v:1, at, state, signals[],
+ *     detail, launched, skipped} rows the cloud scheduler's improve
+ *     job appends to metrics/improve-launch-passes.jsonl for
+ *     runSelfImprove's {launched, skipped} result — the scheduled
+ *     producer that turns backlog items into cloud sessions — until
+ *     now the pick's result was returned to the tick wrapper and
+ *     dropped, so a pick that kept refusing every item (seat,
+ *     auth, entitlement, provider limit, checkout, timeout, parse or
+ *     uncoded refusal) looked identical to a healthy idle one
+ *     (improveLaunchBacklogItems below). Rows count only under the
+ *     writer's contract; a signal cell emits only at three adverse
+ *     rows across two distinct UTC days inside the window with the
+ *     signal still seen inside 24h and no clean pick after it, a
+ *     stall emits past the six-hour bound gated on no unattended
+ *     hold (the improve job journals its pick even with
+ *     self-improvement off — budget refusals and satisfied skips are
+ *     designed, never adverse), a missing journal reads as empty
+ *     while an unreadable one emits the degraded-source item alone,
+ *     and items emit only for the fleet's own repository;
  *   - the lane-capacity audit journal's recurring hold and churn
  *     cells: the `<iso>\t<lane>\t<old>-><target>\t<by>` retarget,
  *     `<iso>\t<lane>\thold <minutes>m\t<by>: <reason>` hold and
@@ -2757,6 +2932,23 @@
  *     a clean never-ran state, both files are read once through the
  *     writers' own bounded readers, and items emit only for the
  *     fleet's own repository;
+ *   - the Agent OS observer's attempt receipts: the HMAC-attested
+ *     start/terminal records the per-tick observer keeps under
+ *     ~/.ashlr/agent-os-observer-attempts-v1/ while
+ *     daemon.agentOsObserver is enabled — until now read only by the
+ *     machinery's own gates (the scheduler's already-observed,
+ *     retry-backoff and capacity decisions and the child's recovery
+ *     path), so a degraded attempt store over a present root, an
+ *     exhausted record bound, attempts that started but never
+ *     recorded a terminal outcome past their deadline and a
+ *     recurring adverse terminal outcome never became work
+ *     (agentOsObserverBacklogItems below). The store is read once
+ *     through the writer's own bounded HMAC-verifying reader;
+ *     missing or unverifiable state is a clean never-ran source,
+ *     only a degraded read over a present store emits, outcome
+ *     cells need the recurring-across-days bar or the fresh
+ *     latest-verdict, and items emit only for the fleet's own
+ *     repository;
  *   - the incident pipeline ledger's recurring re-opened incidents,
  *     aged un-receipted criticals and contract-drifted rows: the
  *     { schema: 'incident.v1', entries, admissions } document
@@ -3567,6 +3759,28 @@
  *     keeps and moved drops stay context, and items emit only for
  *     the fleet's own repository since the journals describe this
  *     install's arm gate and carry no repo column;
+ *   - the Grok Bot changelog watch's recurring adverse cells: the
+ *     `<local-ts> GROKBOT_WATCH <msg>` lines
+ *     contrib/mac/grokbot_changelog_watch.py's log() appends through
+ *     the com.ashlr.grokbot-changelog-watch launchd StandardOutPath to
+ *     <runs>/logs/grokbot-changelog-watch.out.log — one deterministic
+ *     daily tick reading the public changelog RSS/HTML and docs
+ *     sources and filing new (url, heading) pairs as staged
+ *     RQ-GROKBOT-IDEA drafts under ~/.ashlr-runs/staged/changelog-ideas/
+ *     (grokbotWatchBacklogItems below). Until now nothing read the
+ *     journal: a watch whose fetches kept failing, whose RSS feed
+ *     broke shape, or whose docs pages kept failing looked identical
+ *     to a healthy quiet day while the idea intake went dark. Cells
+ *     key on the pinned adverse kinds — every-source failure, the
+ *     changelog leg's terminal failure, the docs index failure, RSS
+ *     degradation under the HTML fallback, and skipped docs pages —
+ *     and emit at three adverse rows across two distinct UTC days
+ *     inside the 7-day window; deferred filings stay designed
+ *     backpressure, healthy telemetry and off-contract lines never
+ *     become evidence, truncated tails are stated as lower bounds,
+ *     recorded text is scrubbed and capped, and items emit only for
+ *     the fleet's own repository since the journal describes this
+ *     install's idea intake and carries no repo column;
  *   - the merge-outcome reconciler's run journal: the untimestamped
  *     lines dispatchd's detached metrics-outcomes.sh spawn appends to
  *     metrics/outcomes.log under the fleet runs directory — one
@@ -4005,6 +4219,29 @@
  *     jobs.jsonl yields no dead-dep claims rather than guesses, and
  *     items emit only for the fleet's own repository since the
  *     journals describe this install's dispatch machinery;
+ *   - the merge-rate recovery's own starvation evidence: the
+ *     PARKED-MERGERATE class's persistent state file
+ *     queue/mergerate-observed.json (restock.py's ready.lock rewrite —
+ *     per-job first-observed-parked epochs, per-job capacity
+ *     reservations, the legacy reserved tally and the last fresh
+ *     open-PR count) paired with the runs-root dispatch-events.log's
+ *     'UNPARK <job> reason=MERGERATE observed_wait_seconds=<n>'
+ *     release rows (mergerateParkBacklogItems below). Until now the
+ *     state file had no reader at all and the unpark rows were folded
+ *     only as a context tally by the dep-gate feed — `phm fleet
+ *     parked --json` and the ops queue view are point-in-time
+ *     projections with no wait history — so jobs waiting days for
+ *     merge capacity while the open-PR count sits at the recovery
+ *     ceiling never became work. A stall cell emits on recurring
+ *     multi-hour release waits across distinct UTC days, a parked
+ *     cell on day-scale waits still standing in the first map, and a
+ *     corrupt cell when the file fails to read or parse (the writer's
+ *     failure path resets observed={} every pass — waits and
+ *     reservations lost); waits are stated as first-observed lower
+ *     bounds, the count field's age is stated as unknown, a missing
+ *     file is absence rather than corruption, and items emit only
+ *     for the fleet's own repository since both files describe this
+ *     install's dispatch machinery;
  *   - the dispatcher's ready-queue skip verdicts: the SKIP_RETIRED_CHECK
  *     / SKIP_RETIRED / SKIP_DONE / SKIP_BATCHED rows ev() appends to the
  *     runs-root dispatch-events.log as it rebuilds ready.tsv each adapt
@@ -4163,6 +4400,47 @@
  *     signal identity so refreshes re-derive rather than twin, and
  *     items emit only for the fleet's own repository since the
  *     ledgers describe this install's dispatch machinery;
+ *   - the merge-queue blocker outcome evidence the outcome fold now
+ *     carries: the merge-events ledger's `blocked` rows record the
+ *     queue's own five-value blocker vocabulary per standing PR and
+ *     the fold joins it as router.outcome.v1 `merge_queue`, so
+ *     "which recorded merge-queue blockers precede weak merge
+ *     outcomes" finally has recorded evidence
+ *     (mergeQueueBlockBacklogItems below). A reason cell emits only
+ *     at the feed's bars — >=4 blocked jobs and either the cell's
+ *     held-merge rate trailing the same repository's queue-observed
+ *     unblocked cohort by >=0.25 over >=6 resolved verdicts each
+ *     side, or >=2 standing reverts covering >=a third of >=6
+ *     resolved — cells overlap by design since one PR carries
+ *     several reasons, merged:null unknowns never count, every rate
+ *     stays null on a zero denominator, repo attribution is the
+ *     outcome's recorded target repo under the fleet repo-name rule,
+ *     truncated tails and degraded merge-events/revert/authority
+ *     joins are named as recorded floors, and item ids hash the
+ *     (repo, reason) identity so refreshes re-derive rather than
+ *     twin;
+ *   - the recorded failure-class outcome evidence the outcome fold
+ *     now carries: every finish row's failure_class/failure_reason/
+ *     pool_error precedence and every launch_failed give_up reason
+ *     resolve into router.outcome.v1 `failure_class` — the job's
+ *     standing recorded failure cause, sticky across later
+ *     attempts — and foldFailureClassOutcomes rolls each distinct
+ *     class against realized merge/CI/cost/wall/empty verdicts, so
+ *     "which recorded failure causes are transient and which are
+ *     terminal" finally has recorded evidence
+ *     (failureClassBacklogItems below). A class cell emits only at
+ *     the feed's bars — >=4 cohort jobs and either the cell's
+ *     held-merge rate trailing the same repository's
+ *     no-recorded-failure cohort by >=0.25 over >=6 resolved
+ *     verdicts each side, >=2 standing reverts covering >=a third
+ *     of >=6 resolved, or >=3 recorded empty finishes covering >=a
+ *     half of >=4 known finish verdicts — merged:null unknowns
+ *     never count, every rate stays null on a zero denominator,
+ *     repo attribution is the outcome's recorded target repo under
+ *     the fleet repo-name rule, truncated tails and degraded
+ *     merge-events/reward/revert/authority joins are named as
+ *     recorded floors, and item ids hash the (repo, class)
+ *     identity so refreshes re-derive rather than twin;
  *   - the task-attempt churn evidence the outcome fold now carries:
  *     dispatchd's claim_identity spreads launch_precheck's attempt
  *     identity onto `claim` rows and empty-gate `skipped_empty`
@@ -4274,7 +4552,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { AutomationGh } from '../automations/github.js';
-import { ashlrHome, CLOUD_REPO_PATTERN } from '../cloud/store.js';
+import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
@@ -4284,18 +4562,14 @@ import {
   outcomeLearningView,
   type ImprovementJob,
 } from '../routing/outcome-learning.js';
+import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import {
-  foldCrossReviewRejects,
-  foldEmptyTags,
-  foldMergeEvents,
   readLedgerTail,
   readTerminationOutcomeRows,
-  ROUTER_CROSS_REVIEW_LEDGER_RELATIVE,
-  ROUTER_EMPTY_TAGS_LEDGER_RELATIVE,
-  ROUTER_MERGE_EVENTS_LEDGER_RELATIVE,
   ROUTER_OUTCOME_LEDGER_RELATIVE,
 } from '../router/outcomes.js';
 import { kindOf } from './outcomes.js';
+import { rankWork } from './api.js';
 import type { Proposal } from './loop.js';
 import { nightlyLearningBacklogItems } from './nightly-backlog.js';
 import { fleetPolicyBacklogItems } from './policy-backlog.js';
@@ -4306,10 +4580,12 @@ import { mirrorStateBacklogItems } from './mirror-state-backlog.js';
 import { cosReconcileBacklogItems } from './cos-reconcile-backlog.js';
 import { passkAlertBacklogItems } from './passk-backlog.js';
 import { evalPasskBacklogItems } from './eval-passk-backlog.js';
+import { attentionReportBacklogItems } from './attention-report-backlog.js';
 import { frictionBacklogItems } from './friction-backlog.js';
 import { tickHealthBacklogItems } from './tick-health-backlog.js';
 import { discoveryErrorsBacklogItems } from './discovery-errors-backlog.js';
 import { discoveryCadenceBacklogItems } from './discovery-cadence-backlog.js';
+import { passJournalCadenceBacklogItems } from './pass-journal-cadence-backlog.js';
 import { appendDiscoveryPass } from './discovery-pass-journal.js';
 import { creditReleaseBacklogItems } from './credit-release-backlog.js';
 import { crossReviewBacklogItems } from './xreview-backlog.js';
@@ -4320,15 +4596,18 @@ import { postMergeBacklogItems } from './postmerge-backlog.js';
 import { proofOutcomeBacklogItems } from './proof-outcome-backlog.js';
 import { postMergeWatchBacklogItems } from './post-merge-watch-backlog.js';
 import { ciBoundarySyncBacklogItems } from './ci-boundary-sync-backlog.js';
+import { ciBoundarySyncPassBacklogItems } from './ci-boundary-pass-backlog.js';
 import { cutoffCaptureBacklogItems } from './cutoff-capture-backlog.js';
 import { ideationOutcomeBacklogItems } from './ideation-outcome-backlog.js';
 import { ideationTickBacklogItems } from './ideation-tick-backlog.js';
 import { ciRerunBacklogItems } from './ci-rerun-backlog.js';
+import { ciRerunPassBacklogItems } from './ci-rerun-pass-backlog.js';
 import { pulseSyncBacklogItems } from './pulse-sync-backlog.js';
 import { ciMetricsBacklogItems } from './ci-metrics-backlog.js';
 import { lostLaunchBacklogItems } from './lost-launch-backlog.js';
 import { claudeRecoveryBacklogItems } from './claude-recovery-backlog.js';
 import { memoryBacklogItems } from './memory-backlog.js';
+import { swapoutSyncPassBacklogItems } from './swapout-pass-backlog.js';
 import { diskBacklogItems } from './disk-backlog.js';
 import { controllerBacklogItems } from './controller-backlog.js';
 import { skillOutcomeBacklogItems } from './skill-outcome-backlog.js';
@@ -4338,6 +4617,10 @@ import { trajectoryRouteDiagnosticsBacklogItems } from './trajectory-route-diagn
 import { attemptCoverageBacklogItems } from './attempt-coverage-backlog.js';
 import { skillEvidenceBacklogItems } from './skill-evidence-backlog.js';
 import { skillJobsBacklogItems } from './skill-jobs-backlog.js';
+import { skillNudgeBacklogItems } from './skill-nudge-pass-backlog.js';
+import { weightReplaySyncPassBacklogItems } from './weight-replay-pass-backlog.js';
+import { tuneWeightsSyncPassBacklogItems } from './tune-weights-pass-backlog.js';
+import { promptEvalSyncPassBacklogItems } from './prompt-eval-pass-backlog.js';
 import { learnedRoutingBacklogItems } from './learned-routing-backlog.js';
 import { precheckSkipBacklogItems } from './precheck-skip-backlog.js';
 import { precheckParkBacklogItems } from './precheck-park-backlog.js';
@@ -4360,6 +4643,7 @@ import { flashRefusedBacklogItems } from './flash-refused-backlog.js';
 import { readyLockBacklogItems } from './ready-lock-backlog.js';
 import { dupcheckGateBacklogItems } from './dupcheck-gate-backlog.js';
 import { publishDripBacklogItems } from './publish-drip-backlog.js';
+import { publishJudgeBacklogItems } from './publish-judge-backlog.js';
 import { reapTimeoutBacklogItems } from './reap-timeout-backlog.js';
 import { proposalOutcomeBacklogItems } from './proposal-outcome-backlog.js';
 import { typedRouteBacklogItems } from './typed-route-backlog.js';
@@ -4377,6 +4661,7 @@ import { reapEventsBacklogItems } from './reap-events-backlog.js';
 import { gapProposalBacklogItems } from './gap-proposal-backlog.js';
 import { recutLoopBacklogItems } from './recut-loop-backlog.js';
 import { judgeBacklogItems } from './judge-backlog.js';
+import { judgePlaybookPassBacklogItems } from './judge-playbook-pass-backlog.js';
 import { decisionsBacklogItems } from './decisions-backlog.js';
 import { autolandBacklogItems } from './autoland-backlog.js';
 import { loadBacklogItems } from './load-backlog.js';
@@ -4400,6 +4685,7 @@ import { proposalFunnelBacklogItems } from './proposal-funnel-backlog.js';
 import { catalogRefreshBacklogItems } from './catalog-refresh-backlog.js';
 import { catalogRefreshRunBacklogItems } from './catalog-refresh-run-backlog.js';
 import { automationBacklogItems } from './automation-backlog.js';
+import { automationPollBacklogItems } from './automation-poll-backlog.js';
 import { gatewayActivityBacklogItems } from './gateway-activity-backlog.js';
 import { frictionFlagBacklogItems } from './friction-flag-backlog.js';
 import { changeRequestsBacklogItems } from './change-requests-backlog.js';
@@ -4417,17 +4703,20 @@ import { custodyBacklogItems } from './custody-backlog.js';
 import { launchCostBacklogItems } from './launch-cost-backlog.js';
 import { knowledgeOutcomeBacklogItems } from './knowledge-outcome-backlog.js';
 import { knowledgeServeBacklogItems } from './knowledge-serve-backlog.js';
+import { learnPruneBacklogItems } from './learn-prune-backlog.js';
 import { playbookOutcomeBacklogItems } from './playbook-outcome-backlog.js';
 import { landedCloseBacklogItems } from './landed-close-backlog.js';
 import { supersededCloseBacklogItems } from './superseded-close-backlog.js';
 import { marketPostureBacklogItems } from './market-posture-backlog.js';
 import { marketRankingBacklogItems } from './market-ranking-backlog.js';
+import { marketViewCalibrationBacklogItems } from './market-view-calibration-backlog.js';
 import { liveConfigBacklogItems } from './live-config-backlog.js';
 import { leaderRepliesBacklogItems } from './leader-replies-backlog.js';
 import { imessageAckSendsBacklogItems } from './imessage-ack-sends-backlog.js';
 import { agentDiagnosticsBacklogItems } from './agent-diagnostics-backlog.js';
 import { agentActionsBacklogItems } from './agent-actions-backlog.js';
 import { agentContextBacklogItems } from './agent-context-backlog.js';
+import { agentOsObserverBacklogItems } from './agent-os-observer-backlog.js';
 import { selectionBlockersBacklogItems } from './selection-blockers-backlog.js';
 import { deliveryReceiptsBacklogItems } from './delivery-receipts-backlog.js';
 import { wbActionAuditBacklogItems } from './wb-action-audit-backlog.js';
@@ -4438,6 +4727,7 @@ import { usageLiveAlertsBacklogItems } from './usage-live-alerts-backlog.js';
 import { usageReadingsBacklogItems } from './usage-readings-backlog.js';
 import { harnessBacklogItems } from './harness-backlog.js';
 import { harnessOutcomeBacklogItems } from './harness-outcome-backlog.js';
+import { harnessPredictionBacklogItems } from './harness-prediction-backlog.js';
 import { harnessQueueBacklogItems } from './harness-queue-backlog.js';
 import { experimentBacklogItems } from './experiment-backlog.js';
 import { spawnProposalsBacklogItems } from './spawn-proposals-backlog.js';
@@ -4458,11 +4748,13 @@ import { guardianRepairBacklogItems } from './guardian-repair-backlog.js';
 import { stuckFixesBacklogItems } from './stuck-fixes-backlog.js';
 import { jobLatencyBacklogItems } from './job-latency-backlog.js';
 import { sessionLeaseBacklogItems } from './session-lease-backlog.js';
+import { nodeRunnerBacklogItems } from './node-runner-backlog.js';
 import { jobReissueBacklogItems } from './job-reissue-backlog.js';
 import { shadowRouteBacklogItems } from './shadow-route-backlog.js';
 import { feedbackSubmissionsBacklogItems } from './feedback-submissions-backlog.js';
 import { outsidePrBacklogItems } from './outside-pr-backlog.js';
 import { outsidePrAgentBacklogItems } from './outside-pr-agent-backlog.js';
+import { outsidePrModelBacklogItems } from './outside-pr-model-backlog.js';
 import { outsidePrCiBacklogItems } from './outside-pr-ci-backlog.js';
 import { outsidePrReviewBacklogItems } from './outside-pr-review-backlog.js';
 import { outsidePrHeldBacklogItems } from './outside-pr-held-backlog.js';
@@ -4470,6 +4762,7 @@ import { outsidePrDiffBacklogItems } from './outside-pr-diff-backlog.js';
 import { outsidePrClosedBacklogItems } from './outside-pr-closed-backlog.js';
 import { outsidePrAreaBacklogItems } from './outside-pr-area-backlog.js';
 import { outsidePrScanBacklogItems } from './outside-pr-scan-backlog.js';
+import { outsidePrSyncPassBacklogItems } from './outside-pr-sync-pass-backlog.js';
 import { repoShareBacklogItems } from './repo-share-backlog.js';
 import { reasoningInsightBacklogItems } from './reasoning-insight-backlog.js';
 import { fleetGapBacklogItems } from './fleet-gap-backlog.js';
@@ -4489,6 +4782,13 @@ import { telemetrySpanBacklogItems } from './telemetry-span-backlog.js';
 import { coordinationBacklogItems } from './coordination-backlog.js';
 import { diskSweepBacklogItems } from './disk-sweep-backlog.js';
 import { outcomeLedgerBacklogItems } from './outcome-ledger-backlog.js';
+import { outcomeSyncBacklogItems } from './outcome-sync-backlog.js';
+import { scheduledSyncBacklogItems } from './scheduled-sync-backlog.js';
+import { improveLaunchBacklogItems } from './improve-launch-backlog.js';
+import { revertSyncBacklogItems } from './revert-sync-backlog.js';
+import { learnProposeBacklogItems } from './learn-propose-pass-backlog.js';
+import { cloudRefreshBacklogItems } from './cloud-refresh-backlog.js';
+import { ciBaselinePassBacklogItems } from './ci-baseline-pass-backlog.js';
 import { resetReleaseBacklogItems } from './reset-release-backlog.js';
 import { nodesOffloadBacklogItems } from './nodes-offload-backlog.js';
 import { nodeBridgeBacklogItems } from './node-bridge-backlog.js';
@@ -4502,7 +4802,7 @@ import { cruiseActionsBacklogItems } from './cruise-actions-backlog.js';
 import { growthBacklogItems } from './growth-backlog.js';
 import { northstarBacklogItems } from './northstar-backlog.js';
 import { routeExplainBacklogItems } from './route-explain-backlog.js';
-import { readStandingRevertKeys } from './revert-ledger.js';
+import { standingRevertedPrKeys } from './reverted.js';
 import { reviewBlocksBacklogItems } from './review-blocks-backlog.js';
 import { capacityHistoryBacklogItems } from './capacity-history-backlog.js';
 import { laneTargetChangesBacklogItems } from './lane-target-changes-backlog.js';
@@ -4527,6 +4827,7 @@ import { launchRetryBacklogItems } from './launch-retry-backlog.js';
 import { launchVerdictBacklogItems } from './launch-verdict-backlog.js';
 import { modelRadarBacklogItems } from './model-radar-backlog.js';
 import { racingOutcomeBacklogItems } from './racing-outcome-backlog.js';
+import { modelRacePassBacklogItems } from './model-race-pass-backlog.js';
 import { counterfactualCalibrationBacklogItems } from './counterfactual-calibration-backlog.js';
 import { busHopBacklogItems } from './bus-hop-backlog.js';
 import { busWakeBacklogItems } from './bus-wake-backlog.js';
@@ -4536,8 +4837,12 @@ import { frictionItemBacklogItems } from './friction-item-backlog.js';
 import { routerWeightBacklogItems } from './router-weights-backlog.js';
 import { batchAreaBacklogItems } from './batch-area-backlog.js';
 import { batchCohortBacklogItems } from './batch-cohort-backlog.js';
+import { claimMoveBacklogItems } from './claim-move-backlog.js';
+import { mergeQueueBlockBacklogItems } from './merge-queue-block-backlog.js';
+import { failureClassBacklogItems } from './failure-class-backlog.js';
 import { launchPressureBacklogItems } from './launch-pressure-backlog.js';
 import { taskChurnBacklogItems } from './task-churn-backlog.js';
+import { coverOutcomeBacklogItems } from './cover-outcome-backlog.js';
 import { weightReplayBacklogItems } from './weight-replay-backlog.js';
 import { promptVariantBacklogItems } from './prompt-variant-backlog.js';
 import { stewardBacklogItems } from './steward-backlog.js';
@@ -4553,19 +4858,30 @@ import { sessionHandoffBacklogItems } from './session-handoff-backlog.js';
 import { scorecardTrendBacklogItems } from './scorecard-trend-backlog.js';
 import { scorecardHistoryBacklogItems } from './scorecard-history-backlog.js';
 import { scorecardSourceBacklogItems } from './scorecard-source-backlog.js';
+import { scorecardSnapshotPassBacklogItems } from './scorecard-snapshot-pass-backlog.js';
 import { releaseAnnounceBacklogItems, releaseLiveBacklogItems } from './release-live-backlog.js';
 import { diskMaintBacklogItems } from './disk-maint-backlog.js';
 import { retroSweepBacklogItems } from './retro-sweep-backlog.js';
 import { nightlyRetroBacklogItems } from './nightly-retro-backlog.js';
+import { retroSweepSyncPassBacklogItems } from './retro-sweep-pass-backlog.js';
 import { spendBudgetBacklogItems } from './spend-budget-backlog.js';
 import { telemetryQualityBacklogItems } from './telemetry-quality-backlog.js';
 import { telemetryCaptureBacklogItems } from './telemetry-capture-backlog.js';
+import { metricsProducerPassBacklogItems } from './metrics-producer-pass-backlog.js';
+import { telemetrySyncPassBacklogItems } from './telemetry-sync-pass-backlog.js';
+import { fleetEvidencePassBacklogItems } from './fleet-evidence-pass-backlog.js';
+import { evalPrsExportPassBacklogItems } from './eval-prs-export-pass-backlog.js';
+import { visitSyncPassBacklogItems } from './visit-sync-pass-backlog.js';
+import { inventPassBacklogItems } from './invent-pass-backlog.js';
+import { runsHistorySamplePassBacklogItems } from './runs-history-sample-pass-backlog.js';
 import { telemetryFieldBacklogItems } from './telemetry-field-backlog.js';
 import { toolCalledBacklogItems } from './tool-called-backlog.js';
 import { decisionBacklogItems } from './decision-backlog.js';
 import { sessionOutcomeBacklogItems } from './session-outcome-backlog.js';
 import { mergedPerDayBacklogItems } from './merged-per-day-backlog.js';
-import { mergeBisectBacklogItems, MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from './merge-bisect-backlog.js';
+import { mergeBisectBacklogItems } from './merge-bisect-backlog.js';
+import { checkFlapBacklogItems } from './check-flap-backlog.js';
+import { proposalPrBacklogItems } from './proposal-pr-backlog.js';
 import { emptyReadyBacklogItems } from './empty-ready-backlog.js';
 import { processSnapshotBacklogItems } from './process-snapshot-backlog.js';
 import { nodeCapacityBacklogItems } from './node-capacity-backlog.js';
@@ -4573,10 +4889,12 @@ import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
+import { grokbotWatchBacklogItems } from './grokbot-watch-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
 import { reflectionReportBacklogItems } from './reflection-report-backlog.js';
+import { reflectionPassBacklogItems } from './reflection-pass-backlog.js';
 import { automergeCanaryBacklogItems } from './automerge-canary-backlog.js';
 import { leaderThreadBacklogItems } from './leader-thread-backlog.js';
 import { inboxAcksBacklogItems } from './inbox-acks-backlog.js';
@@ -4599,11 +4917,17 @@ import { tunablesCountBacklogItems } from './tunables-count-backlog.js';
 import { inboxAckBacklogItems } from './inbox-ack-backlog.js';
 import { commsStoreBacklogItems } from './comms-store-backlog.js';
 import { routeShadowStarvationBacklogItems } from './route-shadow-starvation-backlog.js';
+import { shadowPolicyEvidenceBacklogItems } from './shadow-policy-evidence-backlog.js';
+import { routeShadowEvalSyncPassBacklogItems } from './route-shadow-eval-pass-backlog.js';
+import { postMergeStabilityPassBacklogItems } from './post-merge-stability-pass-backlog.js';
+import { outcomeWatcherPassBacklogItems } from './outcome-watcher-pass-backlog.js';
 import { routeJournalBacklogItems } from './route-journal-backlog.js';
 import { laneCapacityBacklogItems } from './lane-capacity-backlog.js';
 import { diskGuardBacklogItems } from './disk-guard-backlog.js';
 import { queueGateBacklogItems } from './queue-gate-backlog.js';
 import { parkedDepBacklogItems } from './parked-dep-backlog.js';
+import { mergerateParkBacklogItems } from './mergerate-park-backlog.js';
+import { repoReapBacklogItems } from './repo-reap-backlog.js';
 import { readySkipBacklogItems } from './ready-skip-backlog.js';
 import { devinStopBacklogItems } from './devin-stop-backlog.js';
 import { codexLocalHealthBacklogItems } from './codex-local-health-backlog.js';
@@ -4613,6 +4937,9 @@ import { queueSteerBacklogItems } from './queue-steer-backlog.js';
 import { restockRunBacklogItems } from './restock-run-backlog.js';
 import { researchIntakeBacklogItems } from './research-intake-backlog.js';
 import { testSupplyBacklogItems } from './test-supply-backlog.js';
+import { testSupplyDeriveBacklogItems } from './test-supply-derive-backlog.js';
+import { testSupplyOutcomeBacklogItems } from './test-supply-outcome-backlog.js';
+import { testSupplyProbePassBacklogItems } from './test-supply-probe-pass-backlog.js';
 import { goalDriftBacklogItems } from './goal-drift-backlog.js';
 
 export interface DiscoverDeps {
@@ -4680,7 +5007,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
     });
   }
 
-  for (const p of deps.proposals ?? []) {
+  // Steward proposals rank by the realized leverage of their kind: kinds
+  // whose registered proposals already improved their metric surface first,
+  // unmeasured kinds keep their gather order, and kinds with a flat or
+  // negative record fall to the back — the outcome ledger feeding back into
+  // which self-improvement work the loop proposes next. rankWork leaves the
+  // order untouched on a missing or broken ledger (unknown stays unmeasured).
+  // The lookup key is the proposal's own kind, not the emitted area: the
+  // ledger groups by proposalKind — kindOf's whole 64-char space — while
+  // item.area keeps the 40-char backlog bound, so ranking by the truncated
+  // label would drop every longer kind into the unmeasured tier however
+  // good its realized record.
+  for (const p of rankWork(deps.proposals ?? [], (p) => p.kind ?? 'proposal')) {
     items.push({
       id: `proposal-${p.id}`, priority: 2, area: area(p.kind ?? 'proposal'), repo, title: p.title,
       prompt: [`Implement this evidence-backed improvement in ${repo}.`, '', `Why: ${p.rationale}`, '', 'Evidence:', ...p.evidence.map((e) => `- ${e.summary} (${e.ref})`),
@@ -4747,6 +5085,15 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // gate as the sibling passk-alert source.
   await feed('evalPasskBacklogItems', () => evalPasskBacklogItems({ repo }));
 
+  // Saved attention-eval reports: the metadata-only roll-ups
+  // `phm eval attention --save` persists under the eval root — the
+  // writer's own repoAttention verdict and dataQuality warnings —
+  // become backlog items too. Until now the store was write-only:
+  // loadAttentionReports had no non-test caller, so a deliberately
+  // saved evaluation never became work; same fleet-repo gate as the
+  // sibling passk sources.
+  await feed('attentionReportBacklogItems', () => attentionReportBacklogItems({ repo }));
+
   // Fleet friction fold: the dispatch→merge drag categories `phm friction`
   // scores become backlog items too — until now they only surfaced in that
   // report, which someone had to run and read. Same bounded runs-dir reads;
@@ -4780,6 +5127,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only at the recurring bars inside the 7-day window and only for the
   // fleet's own repository.
   await feed('daemonActivityBacklogItems', () => daemonActivityBacklogItems({ repo }));
+
+  // Off-tick self-improvement pass journals: the daemon's self-improvement
+  // block launches two dozen producer passes every twentieth maintenance
+  // tick while foundry.selfImprove === true, and each pass's
+  // *-pass-backlog.ts sibling folds the journal's signal CONTENT — but
+  // none folded the rows' cadence. A watched journal whose newest pass
+  // row has aged past the cadence while a sibling still heartbeats means
+  // that pass stopped being recorded (a wedged single-flight launch, a
+  // dead journal write, a regressed gate) while the machinery looks
+  // healthy; when EVERY established journal is dark the feed reads
+  // daemon.json to tell a shared block outage from a stopped daemon.
+  // passJournalCadenceBacklogItems emits only past the ~day-scale bound,
+  // only when foundry.selfImprove is armed and no kill-switch/daemon-pause
+  // hold is active (the deliberate-silence gates mirror the off-tick
+  // block's own), a missing journal stays a clean empty source, and an
+  // unreadable one stays the sibling feed's degraded item.
+  await feed('passJournalCadenceBacklogItems', () => passJournalCadenceBacklogItems({ repo }));
 
   // Unattended discovery pass journal: the per-source errors autoDiscover's
   // discoverBacklog pass records — feed() isolation catches, GitHub poll
@@ -4935,11 +5299,12 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // later reverted, regressed or needed follow-up fixes — become backlog
   // items too. Until now they only ever reached `phm fleet eval-report`,
   // a report someone had to run and read, and the standing merge pass's
-  // internal pacing read. The same bounded jobs-ledger tail and the same
-  // verified observation read feed the fold; a group emits only at the
-  // recurring adverse bar inside the report window, lane/tier cells only
-  // for the fleet's own repository, and repo cells only when the fold's
-  // recorded repo name matches the target.
+  // internal pacing read. The same bounded jobs-ledger tail, the same
+  // verified observation read and the same standing revert/red-master
+  // joins every sibling outcome consumer folds feed the fold; a group
+  // emits only at the recurring adverse bar inside the report window,
+  // lane/tier cells only for the fleet's own repository, and repo cells
+  // only when the fold's recorded repo name matches the target.
   await feed('postMergeBacklogItems', () => postMergeBacklogItems({ repo }));
 
   // Publisher proof ↔ outcome join: the digest-bound fleet.proof.v1
@@ -4987,6 +5352,39 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // emits only for the fleet's own repository.
   await feed('ciBoundarySyncBacklogItems', () => ciBoundarySyncBacklogItems({ repo }));
 
+  // CI-boundary producer pass journal
+  // (<runs>/metrics/improve-ci-boundary-sync.jsonl): the daemon's
+  // ci-boundary-sync off-tick job — syncCiBoundaries on the
+  // self-improvement cadence, scanning the bounded jobs-ledger tail
+  // for published PRs, polling each candidate's check suite via gh
+  // and appending the real ci_start/ci_complete boundaries — ended
+  // in a {state, ledgerState, stateFile, ghReads, ghFailures,
+  // stampedStart, stampedComplete, pending, malformed} result the
+  // tick wrapper reduced to the ok/degraded/skipped verdict, and a
+  // reported 'error' carried no failure text at all: an unreadable
+  // jobs ledger, a degraded dedup state file, an all-failing gh
+  // budget, a saturated read cap or malformed ledger lines looked
+  // identical to a healthy pass stamping nothing new.
+  // appendCiBoundaryPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark ledger's 'src-ledger-<state>' or
+  // 'ledger-blocked', a degraded dedup file's 'src-statefile-<state>',
+  // 'gh-all-failed', 'gh-cap-saturated', 'ledger-malformed',
+  // 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean pass
+  // after it — a recovered condition never queues a session. There
+  // is deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('ciBoundarySyncPassBacklogItems', () => ciBoundarySyncPassBacklogItems({ repo }));
+
   // Cutoff-observation capture health: the daemon's daily enrollment-cutoff
   // forensics capture keeps two durable files under the ASHLR_HOME fleet
   // directory — the scheduler state the reserve path reads and the
@@ -5016,6 +5414,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the recurring bar inside the journal's own 7-day window and only for
   // the repository the rows name.
   await feed('ciRerunBacklogItems', () => ciRerunBacklogItems({ repo }));
+
+  // CI rerun pass journal: the daemon's ci-rerun off-tick job journals
+  // one bounded {v:1, at, state, signals[], detail} row per completed
+  // runCiRerunMaintenance pass to metrics/improve-ci-rerun.jsonl —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting. Until now the returned status was reduced to one
+  // passError check and the rest discarded: a pass whose analyzer
+  // kept reporting degraded evidence reads (report.errors), whose
+  // per-repo maintenance kept throwing into passError while sibling
+  // repos stayed healthy, or whose whole run threw before reporting
+  // looked identical to a healthy quiet interval, and ci-reruns/
+  // status.json keeps only the LAST pass. Recurring adverse signals
+  // across UTC days — inside the 24-hour recency bound with no clean
+  // pass after — become work; deliberately no stall item, since the
+  // job launches only while off-tick maintenance is enabled with
+  // ciRerun.repos configured and the interval elapsed, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. Same bounded journal tail read; only the fleet's own
+  // repository inherits this install's machinery evidence.
+  await feed('ciRerunPassBacklogItems', () => ciRerunPassBacklogItems({ repo }));
 
   // Pulse-sync pass journal: the resident daemon's runPulseSync result was
   // computed and discarded every owned tick — a dead endpoint, a refused
@@ -5083,6 +5502,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the writer's own row validation; an item emits only at the recurring
   // bar inside the window and only for the fleet's own repository.
   await feed('memoryBacklogItems', () => memoryBacklogItems({ repo }));
+
+  // Swapout producer pass journal
+  // (<runs>/metrics/improve-swapout-sync.jsonl): the daemon's
+  // swapout-sync off-tick job — syncSwapoutSamples on every resident
+  // tick, folding the bridge's latest memstat.json sample into the
+  // swapout-rate ledger — ended in a {state, memstatState,
+  // ledgerState, sampledAt, appended, duplicate} result the tick
+  // wrapper reduced to the ok/degraded/skipped verdict, and a
+  // reported 'error' carried no failure text at all: a missing or
+  // degraded memstat producer file, a hollow sample document, an
+  // unreadable dedup ledger refusing every append, or a stalled
+  // sample timestamp recording 'ok' on duplicates forever looked
+  // identical to a healthy pass folding the bridge's cadence.
+  // appendSwapoutPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark producer's 'src-memstat-<state>'
+  // or 'memstat-no-measurement', a blocked ledger's 'src-ledger-<state>'
+  // or 'ledger-blocked', 'sample-stale', 'pass-error') emits only
+  // at the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches on every
+  // resident tick while off-tick maintenance is enabled, so silence
+  // is a designed absence this fold cannot distinguish from a
+  // stopped daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon.
+  await feed('swapoutSyncPassBacklogItems', () => swapoutSyncPassBacklogItems({ repo }));
 
   // Host disk samples: the self-tick's per-5-minute free-disk readings
   // and the contrib sampler's history, folded through the same
@@ -5197,6 +5647,38 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // read-only jobs fold; pending and unseen coverage is quoted, never
   // counted, and only the fleet's own repository inherits the items.
   await feed('skillJobsBacklogItems', () => skillJobsBacklogItems({ repo }));
+
+  // Skill-nudge producer pass journal
+  // (<runs>/metrics/improve-skill-nudge.jsonl): the daemon's
+  // skill-nudge off-tick job — syncSkillNudgesFromJobsLedger on the
+  // self-improvement cadence, folding the tail of metrics/jobs.jsonl
+  // plus the synthesized job_terminated rows the runs-root
+  // dispatch-events.log, queue/job-stops.jsonl and
+  // queue/stuck-jobs.jsonl carry into candidate shadow skill cards,
+  // the only scheduled producer feeding the card ledger while the
+  // verified pipeline stays dormant — ended in a {state, folded,
+  // candidates} result the tick wrapper computed then dropped except
+  // for the ok/error bit, and the fold underneath collapsed the three
+  // termination journals' missing, unreadable and not-file reads into
+  // the same null a healthy empty one gave: a dark evidence pipeline
+  // or a starved drafting fold looked identical to a healthy quiet
+  // window. appendSkillNudgePass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-<name>-<state>', 'empty-fold', 'pass-error') emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after it
+  // — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the machinery is this install's
+  // daemon.
+  await feed('skillNudgeBacklogItems', () => skillNudgeBacklogItems({ repo }));
 
   // Learned-routing assignment receipts: the causal admission channel's
   // own store verdict — degraded bounded reads, the armed-but-missing
@@ -5521,6 +6003,23 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // lanes.
   await feed('marketRankingBacklogItems', () => marketRankingBacklogItems({ repo }));
 
+  // Per-lane market-view calibration: the same route_decision
+  // ranking_inputs the ranking feed reads level-wise, scored against
+  // realized outcomes — every RouterOutcome's market_view carries the
+  // newest decision's yield_rate/empty_rate for the lane that ran the
+  // job, and foldMarketViewCalibration pairs each recorded estimate
+  // with that job's held-merge/empty verdict (Brier + signed mean
+  // gap). The pooled dose-response fold bands all lanes together and
+  // cannot see a lane whose estimate is systematically biased; a lane
+  // emits here only at the scored-pair floor and the absolute gap bar
+  // — estimate bias wide enough to reorder choose()'s eligible-lane
+  // sort, not sampling noise. Same bounded outcome-window read as the
+  // sibling jobs-ledger feeds; degraded market/revert/authority joins
+  // are named as coverage, and only the fleet's own repository
+  // inherits the items since the market view describes this install's
+  // lanes.
+  await feed('marketViewCalibrationBacklogItems', () => marketViewCalibrationBacklogItems({ repo }));
+
   // Pre-launch dupcheck gate precision: the queue.dupcheck-event.v1
   // ledger's recurring missed duplicates — let-through jobs that still
   // finish EMPTY already_done — and recurring false skips — skipped jobs
@@ -5558,6 +6057,31 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the items since the drip only ever holds this install's phantom
   // jobs (publishDripBacklogItems below).
   await feed('publishDripBacklogItems', () => publishDripBacklogItems({ repo }));
+
+  // Fresh-context publish judge verdicts: with PUBLISH_JUDGE_CMD set and
+  // no sensitive or G1-pinned path, publish.sh runs contrib/mac/
+  // judge_gate.py — a judge shown only the diff (200 KB cap), the job's
+  // done-contract and a tail of test evidence — which prints
+  // `JUDGE <pass|fail|leader-review> conf=<c> <reasons>` into the same
+  // <job>.publish receipt. Every non-pass outcome flips JUDGE_OK and
+  // prints `NOTE AUTO_MERGE skipped judge (leader review)`, leaving the
+  // PR unarmed for human review; judge_gate.py dying before printing
+  // leaves the NOTE with no verdict line. Until now the verdict line
+  // had no reader at all — job-state.ts and publish-drip parse only
+  // RESULT, land.ts reads RESULT/AUTO_MERGE notes, arm-gate owns the
+  // deferred-arm journals — so a gate deciding what may auto-merge was
+  // invisible to the loop that should notice when it keeps rejecting
+  // work or keeps breaking. Cells key per recorded repo (the RESULT PR
+  // url's owner/name) × verdict class — infra (conf 0 with the gate's
+  // own failure vocabulary), crash (skipped NOTE, no verdict), rejected
+  // (confident fails) and borderline (non-infra leader-reviews) — and
+  // emit at the sibling recurring bars of three adverse records across
+  // two distinct UTC days inside the 7-day window; pass verdicts and
+  // judge-less receipts are coverage only, truncated scans are stated
+  // as lower bounds, and only the fleet's own repository inherits the
+  // items since the receipts describe this install's publish machinery
+  // (publishJudgeBacklogItems below).
+  await feed('publishJudgeBacklogItems', () => publishJudgeBacklogItems({ repo }));
 
   // Per-job max-runtime watchdog events: the same journal's REAP TIMEOUT
   // family — job_watchdog()'s per-job kill decisions
@@ -5884,6 +6408,37 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // fleet's own repository inherits the items since every
   // judgeProposal call site is this install's merge path.
   await feed('judgeBacklogItems', () => judgeBacklogItems({ repo }));
+
+  // Judge-playbook producer pass journal
+  // (<runs>/metrics/improve-judge-playbook-sync.jsonl): the daemon's
+  // judge-playbook-sync off-tick job — syncJudgePlaybookLessons on the
+  // self-improvement cadence, launched only while foundry.acePlaybook
+  // is enabled, folding the judge-trace ledger's qualified
+  // verdict↔outcome record into 'judge' playbook lessons, the only
+  // scheduled producer feeding the channel manager.ts renders into
+  // every judgeProposal prompt under the same flag — ended in a
+  // {state, traces, engines, resolved, lessons, written, curated}
+  // result the tick wrapper reduced to the ok/skipped/degraded
+  // verdict, and a reported 'error' carried no failure text at all:
+  // an untrustworthy bounded trace read — which writes no lessons AND
+  // leaves judge-backlog reading the same degraded source as empty —
+  // looked identical to a healthy pass over a quiet judge window.
+  // appendJudgePlaybookPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell ('src-traces-degraded',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed and acePlaybook is
+  // enabled on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the machinery is this install's daemon.
+  await feed('judgePlaybookPassBacklogItems', () => judgePlaybookPassBacklogItems({ repo }));
 
   // Fleet decisions ledger: the merge machinery's own lifecycle record —
   // per (failure kind, engine), the 'judged' rows whose
@@ -6281,6 +6836,29 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // journal string is scrubbed before it reaches a prompt.
   await feed('automationBacklogItems', () => automationBacklogItems({ repo }));
 
+  // Automations trigger poll-failure streaks: the engine's per-automation
+  // cursor inside <ashlr home>/automations/state.json records lastError
+  // plus the pollErrorStreak/pollErrorSince notePollOutcome folds from
+  // every completed trigger check — the github-issues/ci-red polls, the
+  // hourly watch probe, the schedule occurrence and the tick's thrown-
+  // check fallback — beside the definitions in automations.json that say
+  // which automations are enabled, which trigger kind they run and which
+  // repos they cover. Until now lastError was a point-in-time field
+  // automationStats showed the Verse API as one sentence and nothing
+  // folded the recurrence, so an automation whose polls, probe or
+  // schedule kept failing produced no firings — the firing journal above
+  // stayed silent and the broken trigger never became work. Both
+  // documents are read through the store's own readAutomations/
+  // readAutomationState — the exact validation the engine runs — a cell
+  // emits only for an enabled polling-kind automation at
+  // AUTOMATION_POLL_MIN_STREAK consecutive failed checks covering the
+  // target repo ('*' scope stated verbatim), the two fleet-wide
+  // empty-grant sentences never join a cell, recovered automations
+  // reset and stop re-adding, every recorded string is scrubbed before
+  // it reaches a prompt, and definitions that fail validation are
+  // counted and stated rather than guessed.
+  await feed('automationPollBacklogItems', () => automationPollBacklogItems({ repo }));
+
   // MCP gateway activity journal: the per-call audit rows the gateway's
   // audit() appends to <account home>/gateway/activity.jsonl on every
   // CallToolRequest — recurring 'deny' and 'approval_required' verdicts
@@ -6605,6 +7183,21 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // inherits the items since the store describes this install's lesson
   // machinery.
   await feed('knowledgeServeBacklogItems', () => knowledgeServeBacklogItems({ repo }));
+
+  // Learn-store retention prunes: the learn.pruned.v1 journal
+  // (readLearnPruned over ~/.ashlr/learn/pruned.jsonl) records every
+  // pruneRetros/pruneNotes pass that actually dropped records — pending
+  // knowledge notes destroyed before any owner decision, and retros
+  // destroyed past MAX_RETROS. Until now both bounds shed evidence
+  // silently, so a review queue or sweep inflow outpacing retention looked
+  // identical to a quiet store. A pending-notes cell emits at the
+  // in-window dropped bar (rejected drops ride as designed-housekeeping
+  // context only) and a retros cell at its own, only 'read' journal
+  // states fold, truncated tails are named lower bounds, invalid rows
+  // are counted and skipped, and only the fleet's own repository
+  // inherits the items since the store describes this install's lesson
+  // machinery.
+  await feed('learnPruneBacklogItems', () => learnPruneBacklogItems({ repo }));
 
   // Playbook-version trajectory outcome tallies: the per-version
   // {merged, refused, reverted, failed, total} buckets
@@ -7011,6 +7604,27 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // dead baseline row leaves only the absolute zero-merge cell honest.
   await feed('harnessOutcomeBacklogItems', () => harnessOutcomeBacklogItems({ repo }));
 
+  // Harness proposer calibration: the same state file's settled-experiment
+  // record joined prediction-to-measurement — every 'done' experiment
+  // with a measured lift carries BOTH the hypothesis's proposal-time
+  // predictedDelta (a heuristic: learn/propose.ts's failures-per-cluster
+  // curve, learn/tuning.ts's flat +10 pp, Leader/memo author claims) and
+  // lift.mean (the paired pass-rate lift the eval actually measured).
+  // Until now no reader ever joined the two columns, so predictedDelta
+  // was write-only evidence and a systematically miscalibrated proposer
+  // kept feeding wrong magnitudes into experiment selection with nothing
+  // saying so — the RSI strategy's "publish prediction error" for this
+  // track. One item emits when the retained record's settled,
+  // pass-rate-metric, meta-joinable samples reach the floor and miss by
+  // more than the absolute or systematic-bias bar; done experiments
+  // whose lift never materialized count as unmeasured and lifts without
+  // a comparable prediction count as unjoinable — both reported, never
+  // guessed. The fold runs over the whole retained record (the registry
+  // already bounds and prunes it) and quotes the sample span; only the
+  // fleet's own repository inherits the item since the rows carry no
+  // repo column.
+  await feed('harnessPredictionBacklogItems', () => harnessPredictionBacklogItems({ repo }));
+
   // improve.experiment.v1 journal: the digest-chained runtime-policy
   // experiment record at $ASHLR_HOME/improve/experiments.jsonl — the
   // guarded pipeline for routing/prompt/skill/loop policy candidates
@@ -7336,6 +7950,28 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // install's node-pool session machinery and carry no repo column.
   await feed('sessionLeaseBacklogItems', () => sessionLeaseBacklogItems({ repo }));
 
+  // Node-runner adverse finishes: the phm-node-runner.v1 finish rows
+  // runNodeRunner (src/core/drive/nodes/runner.ts) appends to
+  // metrics/jobs.jsonl — one per claimed pack execution carrying the
+  // logical jobId, the node that ran it, the pack and the recorded
+  // outcome ('succeeded'/'fenced'/'failed'). The router outcome fold
+  // joins the newest row onto each job's node_outcome/node_id/
+  // node_pack and `phm router outcomes` prints the per-node tallies,
+  // but every dispatchd-dialect jobs.jsonl feed skips node-pool rows
+  // and no fold turned recurring fenced or failed executions into
+  // work — the sibling session-pool machinery got session-lease for
+  // exactly this signal and the node runner was the uncovered
+  // sibling. The fleet cell emits only at the recurring bars of
+  // adverse finishes across distinct UTC days holding a material
+  // share of recorded finishes; a node or pack cell emits when one
+  // recorded id carries its own recurrence and share bars; a job
+  // cell emits when one logical job (`ready:<job>:<attempt>`
+  // normalized) went adverse at its own recurrence bars; truncated
+  // tails are stated as lower bounds; and only the fleet's own
+  // repository inherits the items since the rows describe this
+  // install's node-pool execution machinery and carry no repo column.
+  await feed('nodeRunnerBacklogItems', () => nodeRunnerBacklogItems({ repo }));
+
   // Job-reissue audit ledger: the {at, from, to, lane, tier, file} rows
   // reissueJob appends to queue/job-reissues.jsonl under the fleet runs
   // directory for POST /api/verse/outcomes/fleet-reissue and the Fleet
@@ -7417,6 +8053,26 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // question — intake guidance and attribution conventions — lives in
   // this repository's machinery.
   await feed('outsidePrAgentBacklogItems', () => outsidePrAgentBacklogItems({ repo }));
+
+  // Outside-PR declared-model journal: the same
+  // metrics/outside-pr-outcomes.jsonl rows folded per journaled `model`
+  // — the parenthesized label the body's declared "Agent used:" line
+  // records, resolved only when exactly one product and one label
+  // parse, and null on every other row. The agent sibling folds the
+  // product axis and the community-seat report quotes the label as
+  // seat metadata, but until now no fold keyed outcomes on the model
+  // axis at all, so a declared model label whose outside merges keep
+  // being reverted across repos — too spread out for any per-repo or
+  // per-agent cell to reach its bar — never became work. A model cell
+  // emits only at the same recurring bar of reverted merges inside the
+  // window ('unknown' verdicts and undeclared rows never count), the
+  // per-agent and per-repo spreads are quoted so single-attribution or
+  // single-repo concentration reads differently from a label-wide
+  // pattern, degraded scan coverage is quoted, truncated tails are
+  // stated as lower bounds, and items emit only for the fleet's own
+  // repository since the declared-model question — intake guidance and
+  // attribution conventions — lives in this repository's machinery.
+  await feed('outsidePrModelBacklogItems', () => outsidePrModelBacklogItems({ repo }));
 
   // Outside-PR CI-verdict journal: the same
   // metrics/outside-pr-outcomes.jsonl rows folded per repository on
@@ -7549,6 +8205,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // machinery — the sync, the gh reads, the revert ledger, the fetch
   // caps — lives in this repository.
   await feed('outsidePrScanBacklogItems', () => outsidePrScanBacklogItems({ repo }));
+
+  // Outside-PR sync pass journal
+  // (<runs>/metrics/improve-outside-pr-syncs.jsonl): the same sync's
+  // own per-pass verdicts — journal-gate skips, an absent gh, a
+  // truncated dedup tail, a failed append, a thrown pass — which the
+  // scan receipts above cannot see (a pass that skips before its gh
+  // read writes no receipt at all, so receipt folds go quiet rather
+  // than wrong). Until now the scheduler kept only a happy-path log
+  // line and a thrown pass left no trace. Every completed pass now
+  // journals one bounded row — healthy passes included, so the
+  // journal doubles as the sync's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a signal cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a stall
+  // emits when the newest row outlives the six-hour bound (gated on
+  // no unattended hold only: the improve job runs and journals the
+  // sync even with self-improvement off — the sync is fleet
+  // evidence machinery, not budgeted self-improvement work), a
+  // missing journal reads as empty while an unreadable one emits
+  // the degraded-source item alone, and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // scheduler. Per-repo read health and degraded source coverage
+  // stay with outside-pr-scan-backlog — this feed owns the
+  // pass-level axis only.
+  await feed('outsidePrSyncPassBacklogItems', () => outsidePrSyncPassBacklogItems({ repo }));
 
   // Work-market share journal: the same journal's change-triggered
   // `repo_share` rows folded per (repo, code) cell for the three adverse
@@ -7961,7 +8644,14 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // view rather than a trend, so a bridge that kept holding passes,
   // refusing the same rows for the same capability/capacity reason
   // across days, or sitting on scope-mismatched leases never became
-  // work. Same bounded tail read; a signal cell emits only at the
+  // work. The same feed also folds the journal's cadence: while
+  // ~/.ashlr/node-bridge.json exists the daemon launches the pass on
+  // every resident maintenance tick and every completed pass records a
+  // row, so a configured bridge whose newest on-contract row ages past
+  // the silence bound while daemon.json proves a live, ticking daemon
+  // emits a leading silence item — the pass either stopped launching or
+  // stopped being recorded, evidence no content cell can show. Same
+  // bounded tail read; a signal cell emits only at the
   // recurring bars of three carrying passes across two distinct UTC
   // days inside the 7-day window, deliberate operator states, lifecycle
   // aborts, queue-hygiene refusals, correct-by-design gates and
@@ -8077,6 +8767,177 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // target-repo dimension.
   await feed('outcomeLedgerBacklogItems', () => outcomeLedgerBacklogItems({ repo }));
 
+  // Revert-scan pass journal
+  // (<runs>/metrics/improve-revert-syncs.jsonl): the improve job's
+  // first step — syncRevertOutcomes scanning each present fleet
+  // mirror's fresh base-branch history against gh's windowed
+  // merged-PR export plus the revert ledger's recorded PRs and
+  // appending detections to improve/revert-outcomes.jsonl — is a
+  // total function whose whole degraded verdict the scheduler kept
+  // only as a happy-path log line: a broken ledger read, a thrown
+  // mirror enumeration, a dead gh probe, per-repo scan failures or
+  // skips, an overflowing mirror tail or a failed detection append
+  // all looked identical to a healthy pass that found no reverts,
+  // and a thrown pass was swallowed with no trace. Every completed
+  // pass now journals one bounded row — healthy passes included, so
+  // the journal doubles as the scan's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a signal cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a stall
+  // emits when the newest row outlives the six-hour bound (gated on
+  // no unattended hold only: the improve job runs and journals the
+  // scan even with self-improvement off — the scan is fleet mirror
+  // machinery, not budgeted self-improvement work), a missing
+  // journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the machinery is this install's scheduler.
+  await feed('revertSyncBacklogItems', () => revertSyncBacklogItems({ repo }));
+
+  // Scheduled outcome-ledger sync pass journal
+  // (<runs>/metrics/improve-outcome-syncs.jsonl): the three syncs that
+  // keep improve/outcomes.jsonl fed on the cloud scheduler's hourly
+  // cadence — backlog-PR registration and post-merge observation inside
+  // the improve job, metric measurement inside the measure job — are
+  // total functions whose degraded states the scheduler computed then
+  // discarded (only happy-path counts were logged). A sync whose
+  // ledger read broke, whose stores went unreadable or whose appends
+  // kept failing looked identical to a healthy pass with nothing new
+  // to record, and a sync whose job stopped ticking left no trace at
+  // all — the outcome ledger starved while every consumer read
+  // 'missing' or a stale prefix. appendOutcomeSyncPass journals every
+  // completed pass (healthy rows included, so the journal doubles as
+  // each sync's heartbeat) plus 'pass-error' rows for thrown passes;
+  // a (sync, signal) cell emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered
+  // condition never queues a session — a per-sync stall emits when
+  // the newest row outlives the
+  // six-hour bound (gated on self-improvement enabled and no
+  // unattended hold — deliberate silence is expected, not a stall), a
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the machinery is this install's scheduler.
+  await feed('outcomeSyncBacklogItems', () => outcomeSyncBacklogItems({ repo }));
+
+  // Scheduled sync pass journal
+  // (<runs>/metrics/improve-scheduled-syncs.jsonl): the cloud
+  // scheduler's three standalone hourly jobs — syncBetScoring scoring
+  // launched bets on the kill-fast cycle, syncLoopReport refreshing
+  // the self-awareness loop report, syncCiMetrics refreshing
+  // ci-metrics.json — are total functions whose degraded states the
+  // scheduler logged once per distinct error then discarded. A sync
+  // whose gate read broke, whose refresh kept throwing or whose
+  // writes kept failing looked identical to a healthy pass with
+  // nothing new to record, and the consumers' own staleness bounds
+  // are slow (72h for the loop report, ~20h for ci-metrics, nothing
+  // at all for unscored launched bets). Every completed pass now
+  // journals one bounded row — healthy passes included, so the
+  // journal doubles as each sync's heartbeat — plus 'pass-error'
+  // rows for thrown passes; a (sync, signal) cell emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session — a per-sync
+  // stall emits when the newest row outlives the six-hour bound
+  // (gated on no unattended hold only: these jobs are the fleet's
+  // metrics producers and run with self-improvement off, unlike the
+  // improve job's syncs), a missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's scheduler.
+  await feed('scheduledSyncBacklogItems', () => scheduledSyncBacklogItems({ repo }));
+
+  // Improve launch pick pass journal
+  // (<runs>/metrics/improve-launch-passes.jsonl): the cloud
+  // scheduler's improve job ends in runSelfImprove — the scheduled
+  // producer that turns backlog items into cloud sessions on the
+  // hourly tick — whose {launched, skipped} result the tick wrapper
+  // computed then dropped. A pick that kept refusing every item (a
+  // missing or signed-out seat, sessions disabled on the account, a
+  // provider limit, a checkout that never prepares, launches that
+  // time out or parse nothing, or an uncoded refusal) looked
+  // identical to a healthy idle one, and a permanently-refused or
+  // starved lane left no durable record. appendImproveLaunchPass
+  // journals every completed pick (healthy rows included, so the
+  // journal doubles as the pick's heartbeat) plus 'pass-error' rows
+  // for thrown picks; a signal cell emits only at the recurring bars
+  // of three adverse rows across two distinct UTC days inside the
+  // window AND only while the signal's last sighting sits inside the
+  // 24-hour recency bound with no clean pick after it — a recovered
+  // condition never queues a session — a stall emits when the newest
+  // row outlives the six-hour bound (gated on no unattended hold
+  // only: the improve job runs and journals its pick even with
+  // self-improvement off — budget refusals are designed, not
+  // adverse), a missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only
+  // for the fleet's own repository since the machinery is this
+  // install's scheduler.
+  await feed('improveLaunchBacklogItems', () => improveLaunchBacklogItems({ repo }));
+
+  // Cloud refresh pass journal
+  // (<runs>/metrics/improve-cloud-refresh.jsonl): the cloud
+  // scheduler's refresh job — refreshCloudTasks on the ten-minute
+  // tick, the sweep that asks GitHub whether each watched cloud
+  // task's branch produced its PR — ended in a {checked, updated}
+  // result the tick wrapper computed then dropped, and the tracker
+  // is a total function that never throws. A pass whose gh lookups
+  // kept failing, whose deliveries kept coming back ambiguous or
+  // vanished, whose pins kept being replaced, or whose commits kept
+  // failing looked identical to a healthy pass with nothing new to
+  // record, and the task store froze while the tracker looked alive.
+  // appendCloudRefreshPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for thrown passes; a signal
+  // cell emits only at the recurring bars of three adverse rows
+  // across two distinct UTC days inside the window AND only while
+  // the signal's last sighting sits inside the 24-hour recency bound
+  // with no clean pass after it — a recovered condition never queues
+  // a session — a stall emits when the newest row outlives the
+  // two-hour bound with NO deliberate-silence gate: unlike the
+  // improve job's syncs the refresh tick carries no unattended hold
+  // (it is bookkeeping — gh reads and task-file writes — and runs
+  // under Stop/Pause by design), so a live stall is always real
+  // evidence while the designed silences (scheduler refusal, a down
+  // server) are named in the item text, a missing journal reads as
+  // empty while an unreadable one emits the degraded-source item
+  // alone, and items emit only for the fleet's own repository since
+  // the machinery is this install's scheduler.
+  await feed('cloudRefreshBacklogItems', () => cloudRefreshBacklogItems({ repo }));
+
+  // Learn-propose pass journal
+  // (<runs>/metrics/improve-learn-propose.jsonl): the daemon's
+  // learn-propose off-tick job — syncHarnessProposals on the
+  // self-improvement cadence, the `phm learn propose` dry-run fold
+  // over eight fleet ledgers that records surviving harness patch
+  // hypotheses as OPEN, the hypothesis pool's only scheduled
+  // producer — ended in a {state, jobs, failed, merged, clusters,
+  // proposed, recorded, refused} result the tick wrapper computed
+  // then dropped except for the ok/error bit, and the fold
+  // underneath collapsed missing, unreadable, non-file and empty
+  // ledgers into one null: a dark evidence pipeline reported
+  // state:'ok' with all-zero tallies, indistinguishable from a
+  // healthy empty window, and the OPEN pool starved silently.
+  // appendLearnProposePass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-<name>-<state>', 'empty-fold', 'pass-error') emits only at
+  // the recurring bars of three adverse rows across two distinct
+  // UTC days inside the window AND only while the signal's last
+  // sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches only
+  // while self-improvement is armed on the off-tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from
+  // a dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the machinery is
+  // this install's daemon.
+  await feed('learnProposeBacklogItems', () => learnProposeBacklogItems({ repo }));
+
   // Lane-capacity audit journal (<runs>/queue/lane-target-changes.log):
   // the guarded slots.json writers' append-only audit trail —
   // setLaneTarget's `<iso>\t<lane>\t<old>-><target>\t<by>` retarget
@@ -8117,7 +8978,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the fleet's own repository inherits the items since the journal
   // describes this install's machinery and carries no owner/name
   // column.
-  items.push(...await selfHealCycleBacklogItems({ repo }));
+  await feed('selfHealCycleBacklogItems', () => selfHealCycleBacklogItems({ repo }));
 
   // Queued-job reassignment audit journal (<runs>/queue/reassign.log):
   // the guarded append-only audit trail reassignQueuedJobs writes —
@@ -8430,6 +9291,24 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only for the fleet's own repository.
   await feed('resolutionObserverBacklogItems', () => resolutionObserverBacklogItems({ repo }));
 
+  // Agent OS observer attempt receipts (~/.ashlr/
+  // agent-os-observer-attempts-v1/): the per-tick machinery that turns
+  // source-bundle changes into attested observation snapshots records
+  // every attempt's start and terminal receipt — until now read only
+  // by the machinery's own gates (the scheduler's already-observed,
+  // retry-backoff and capacity decisions and the child's recovery
+  // path), a point-in-time view nobody folds into work, so a degraded
+  // attempt store, an exhausted record bound, attempts dying before
+  // they could record a terminal outcome and a recurring adverse
+  // terminal outcome never became backlog items
+  // (agentOsObserverBacklogItems below). The store is read once
+  // through the writer's own HMAC-verifying bounded reader; missing
+  // or unverifiable state is a clean never-ran source, only a
+  // degraded read over a present store emits, outcome cells need the
+  // recurring-across-days bar or the fresh latest-verdict, and items
+  // emit only for the fleet's own repository.
+  await feed('agentOsObserverBacklogItems', () => agentOsObserverBacklogItems({ repo }));
+
   // Incident pipeline ledger (<runs>/incidents/incidents.v1.json): the
   // incident.v1 state document ingestSignal and sendReceipts rewrite
   // under incidents.v1.lock on every `phm incident report` and
@@ -8697,6 +9576,32 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // skipped and incomplete reads never claim 'never accumulated'; diffs
   // are never quoted; items emit only for the fleet's own repository.
   await feed('racingOutcomeBacklogItems', () => racingOutcomeBacklogItems({ repo }));
+  // Model-race sampler pass outcomes (modelRacePassBacklogItems below):
+  // syncModelRaceSample's whole ModelRaceSyncResult — {raced, reason,
+  // taskId?, winner?, scores} — was reduced to the tick ledger's three
+  // settle buckets and the reason discarded, so a sampler starving on
+  // an unresolvable judge ('no-judge'), a missing engine
+  // ('engine-unavailable:<id>'), a wedged racing journal
+  // ('journal-incomplete'), a throwing stage ('race-error') or an
+  // empty/unloadable candidate corpus ('no-candidates') looked
+  // identical to a healthy quiet window — every starving reason a
+  // designed skip.
+  // appendModelRacePass now journals every completed pass —
+  // healthy and designed-absence rows included, so the journal
+  // doubles as the pass's heartbeat — plus 'pass-error' rows for
+  // passes that threw before reporting; a signal cell emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // foundry.modelRacing.enabled is set on the off-tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from a
+  // dead daemon. A missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone, and items
+  // emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('modelRacePassBacklogItems', () => modelRacePassBacklogItems({ repo }));
   // Counterfactual judge-calibration report (~/.ashlr/fleet/
   // calibration.json): runCounterfactualReplay re-judges outcome-linked
   // proposals with the current frontier judge and persists per-engine
@@ -8810,6 +9715,98 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // the journal describes this install's routing machinery.
   await feed('weightReplayBacklogItems', () => weightReplayBacklogItems({ repo }));
 
+  // Weight-replay producer pass journal
+  // (<runs>/metrics/improve-weight-replay-sync.jsonl): the daemon's
+  // weight-replay-sync off-tick job — syncWeightReplay on the
+  // self-improvement cadence, folding the bounded outcome projection
+  // into a router-eval.v1 dataset, replaying the learned weight table
+  // and the logged baseline through evaluateRouterPolicy and
+  // appending router.weight-replay.v1 rows — ended in a {state,
+  // ledgerState, journalState, datasetJobs, appended, duplicate}
+  // result the tick wrapper reduced to the ok/degraded/skipped
+  // verdict, and a reported 'error' carried no failure text at all:
+  // a dark outcome fold, an unverifiable replay journal or a starved
+  // dataset fold looked identical to a healthy pass over an unchanged
+  // evidence window. appendWeightReplayPass now journals every
+  // completed pass — healthy passes included, so the journal doubles
+  // as the pass's heartbeat — plus 'pass-error' rows for passes that
+  // reported or threw a failure; a signal cell (a dark fold's
+  // 'src-ledger-<state>', an unverifiable journal's 'src-journal-<state>',
+  // 'empty-dataset', 'pass-error') emits only at the recurring bars of
+  // three adverse rows across two distinct UTC days inside the window
+  // AND only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. There is deliberately no stall item: the
+  // pass launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('weightReplaySyncPassBacklogItems', () => weightReplaySyncPassBacklogItems({ repo }));
+
+  // Tune-weights producer pass journal
+  // (<runs>/metrics/improve-tune-weights-sync.jsonl): the daemon's
+  // tune-weights-sync off-tick job — syncTuneWeights on the
+  // self-improvement cadence, running the same tuneRouterWeights fold
+  // `phm router tune --apply` performs by hand over the bounded
+  // outcome, work-market and route-shadow reads and appending the
+  // deduplicated router.weights.v1 proposals the route-shadow
+  // tune-weights policy replays on live traffic — ended in a {state,
+  // ledgerState, journalState, cohorts, weightsProposed, appended,
+  // deduplicated} result the tick wrapper reduced to the
+  // ok/degraded/skipped verdict, and a reported 'error' carried no
+  // failure text at all: a dark outcome fold, an unverifiable weights
+  // journal blocking every append or a starved cohort fold looked
+  // identical to a healthy pass over an unchanged evidence window.
+  // appendTuneWeightsPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell (a dark fold's 'src-ledger-<state>', an
+  // unverifiable journal's 'src-journal-<state>', 'empty-cohorts',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('tuneWeightsSyncPassBacklogItems', () => tuneWeightsSyncPassBacklogItems({ repo }));
+
+  // Prompt-eval producer pass journal
+  // (<runs>/metrics/improve-prompt-eval-sync.jsonl): the daemon's
+  // prompt-eval-sync off-tick job — syncPromptArmEval on the
+  // self-improvement cadence, folding the bounded trajectory read into
+  // a prompt-arm router-eval.v1 dataset, replaying the shipped spec
+  // and merging measured verdicts into the prompt-variant promotions
+  // registry dispatchPromptVariant routes on — ended in a {state,
+  // considered, emitted, skipped, datasetJobs, measuredClasses,
+  // write} result the tick wrapper reduced to the ok/skipped/degraded
+  // verdict, and a reported 'error' carried no failure text at all:
+  // a dead trajectory read, a fold declining stamped records as
+  // corrupt or a starved measured cohort looked identical to a
+  // healthy pass over an unchanged evidence window.
+  // appendPromptEvalPass now journals every completed pass — healthy
+  // and designed-absence rows included, so the journal doubles as the
+  // pass's heartbeat — plus 'pass-error' rows for passes that
+  // reported or threw a failure; a signal cell ('pass-error',
+  // 'invalid-stamps') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. There is deliberately no stall item: the
+  // pass launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the
+  // machinery is this install's daemon.
+  await feed('promptEvalSyncPassBacklogItems', () => promptEvalSyncPassBacklogItems({ repo }));
+
   // Batch source-area outcome evidence (batchAreaBacklogItems below):
   // dispatchd's batch_claim rows stamp the shared batch's area_of
   // label on every member's claim receipt and the outcome fold now
@@ -8854,6 +9851,75 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // install's dispatch machinery.
   await feed('batchCohortBacklogItems', () => batchCohortBacklogItems({ repo }));
 
+  // Claim lane-move outcome evidence (claimMoveBacklogItems below):
+  // dispatchd's claim/batch_claim rows record the launch's own lane
+  // decision — lane_hint the lane the claim left, lane_override the
+  // recorded move reason, lane the lane the job actually ran — and
+  // the outcome fold keeps the newest claim's verdict as
+  // router.outcome.v1 lane_hint/lane_override/lane, but until now
+  // foldClaimMoveOutcomes' per-(lane_hint → lane) cells only ever
+  // reached `phm router outcomes`' printed claim_moves block — a
+  // report someone had to run and read — so "which recorded lane
+  // move keeps producing work that finishes empty or comes back
+  // reverted" stayed unanswerable as recurring evidence. A cell
+  // emits only at the feed's bars (>=3 no-diff finishes making up
+  // at least half of >=4 known finish verdicts, or >=2 standing
+  // reverts covering at least a third of >=6 resolved merge
+  // verdicts); on-hint claims record no override and join no cell —
+  // a recorded floor, never a guessed grouping — merged:null
+  // unknowns never count, every rate stays null on a zero
+  // denominator, truncated tails and degraded side ledgers are named
+  // as recorded floors, item ids hash the (pair, signal) identity so
+  // refreshes re-derive rather than twin, and items emit only for
+  // the fleet's own repository since the ledgers describe this
+  // install's dispatch machinery.
+  await feed('claimMoveBacklogItems', () => claimMoveBacklogItems({ repo }));
+
+  // Merge-queue blocker outcome evidence (mergeQueueBlockBacklogItems
+  // below): the merge-events ledger's `blocked` rows record the queue's
+  // own five-value blocker vocabulary per standing PR, the outcome fold
+  // joins it as router.outcome.v1 `merge_queue`, and
+  // foldMergeQueueReasonOutcomes rolls each distinct recorded reason
+  // against realized merge/CI/empty verdicts — but until now the rollup
+  // only ever reached `phm router outcomes`' printed cells, so "which
+  // recorded merge-queue blockers precede weak merge outcomes" stayed a
+  // report someone had to run and read. A reason cell emits only at the
+  // feed's bars (>=4 blocked jobs, and either the cell's held-merge rate
+  // trailing the same repository's queue-observed unblocked cohort by
+  // >=0.25 over >=6 resolved verdicts each side, or >=2 standing reverts
+  // covering >=a third of >=6 resolved); cells overlap by design since
+  // one PR carries several reasons, merged:null unknowns never count,
+  // every rate stays null on a zero denominator, repo attribution is
+  // the outcome's recorded target repo under the fleet repo-name rule,
+  // truncated tails and degraded merge-events/revert/authority joins
+  // are named as recorded floors, item ids hash the (repo, reason)
+  // identity so refreshes re-derive rather than twin.
+  await feed('mergeQueueBlockBacklogItems', () => mergeQueueBlockBacklogItems({ repo }));
+
+  // Recorded failure-class outcome evidence (failureClassBacklogItems
+  // below): the finish row's failure_class/failure_reason/pool_error
+  // precedence and the launch_failed give_up reason resolve into
+  // router.outcome.v1 `failure_class` — the job's standing recorded
+  // failure cause, sticky across later attempts — and
+  // foldFailureClassOutcomes rolls each distinct class against
+  // realized merge/CI/cost/wall/empty verdicts, but until now the
+  // rollup only ever reached `phm router outcomes`' printed
+  // failure_classes cells, so "which recorded failure causes are
+  // transient and which are terminal" stayed a report someone had to
+  // run and read. A class cell emits only at the feed's bars (>=4
+  // cohort jobs, and either the cell's held-merge rate trailing the
+  // same repository's no-recorded-failure cohort by >=0.25 over >=6
+  // resolved verdicts each side, >=2 standing reverts covering >=a
+  // third of >=6 resolved, or >=3 recorded empty finishes covering
+  // >=a half of >=4 known finish verdicts); merged:null unknowns
+  // never count, every rate stays null on a zero denominator, repo
+  // attribution is the outcome's recorded target repo under the
+  // fleet repo-name rule, truncated tails and degraded
+  // merge-events/reward/revert/authority joins are named as
+  // recorded floors, item ids hash the (repo, class) identity so
+  // refreshes re-derive rather than twin.
+  await feed('failureClassBacklogItems', () => failureClassBacklogItems({ repo }));
+
   // Task-attempt churn evidence (taskChurnBacklogItems below):
   // dispatchd's claim_identity spreads launch_precheck's attempt
   // identity onto claim rows and empty-gate skipped_empty declines —
@@ -8877,6 +9943,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // own repository since the ledgers describe this install's
   // dispatch machinery.
   await feed('taskChurnBacklogItems', () => taskChurnBacklogItems({ repo }));
+
+  // Cover-link outcome evidence (coverOutcomeBacklogItems below):
+  // two standing verdicts on a router outcome carry a recorded
+  // covering job — the keep-queued hold's defer_repeat_of
+  // (dispatchd's dispatch_deferred duplicate-request owner and
+  // recut_admission's in-flight prior attempt) and the terminal
+  // no-op's noop_repeat_of (the recut verdict's cited prior
+  // attempt) — and foldCoverOutcomes rolls the retained window into
+  // per-(kind, reason) cells classifying each distinct cited cover
+  // once by its standing merge verdict, but until now the covers
+  // block only ever reached `phm router outcomes`' printed cells —
+  // the defers block and the pending no-op fold count a recorded
+  // cover, never what the cover did — so "of the covering attempts
+  // the fleet's holds and no-op retirements cite, per recorded
+  // reason, how many closed unmerged or came back reverted" stayed
+  // unanswerable as recurring evidence. A cell emits only at the
+  // feed's bars (>=2 dead covers — cover_closed + cover_reverted =
+  // cover_resolved - cover_held — covering at least a third of >=6
+  // resolved cover verdicts); cover_absent and cover_open covers
+  // are unknown or pending, never dead — a recorded floor, never a
+  // guessed verdict — self-links (the active-attempt defer naming
+  // the job itself) join no cover figure, merged:null unknowns
+  // never count, every rate stays null on a zero denominator,
+  // truncated tails and degraded merge-verdict joins are named as
+  // recorded floors, item ids hash the (kind, reason, signal)
+  // identity so refreshes re-derive rather than twin, and items
+  // emit only for the fleet's own repository since the ledgers
+  // describe this install's dispatch machinery.
+  await feed('coverOutcomeBacklogItems', () => coverOutcomeBacklogItems({ repo }));
 
   // Launch-time host-pressure outcome evidence
   // (launchPressureBacklogItems below): dispatchd's mem() reads the
@@ -9154,6 +10249,42 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // (scorecardSourceBacklogItems below).
   await feed('scorecardSourceBacklogItems', () => scorecardSourceBacklogItems({ repo }));
 
+  // Scorecard-snapshot pass journal (same runs dir,
+  // metrics/improve-scorecard-snapshot.jsonl): the daemon's
+  // scorecard-snapshot off-tick job offers snapshotScorecardIfDue on
+  // the self-improvement cadence, appending the daily '7d' and '30d'
+  // fleet scorecard snapshots to ~/.ashlr/scorecard-history/
+  // <YYYY-MM>.jsonl — the journal the trend fold, the Growth charts,
+  // the fleet-history API and the scorecard history/source feeds
+  // above all read. Until scorecard-snapshot-pass-journal.ts the
+  // pass's whole verdict was one {wrote, state, failedWindows?}
+  // reduced to the tick ledger's ok/skipped/degraded record: a due
+  // append refused ('append-failed', with the failed window(s)) or
+  // the defensive catch firing ('error' — a history read, a
+  // computeFleetScorecard or an appendScorecardSnapshot threw inside)
+  // degraded the phase, but the per-pass record itself was dropped,
+  // and a pass that threw before reporting left only the tick
+  // ledger's error bit. appendScorecardSnapshotPass now journals
+  // every completed pass — 'wrote', 'fresh' and 'unsupported' rows
+  // included, so the journal doubles as the pass's heartbeat — plus
+  // 'pass-error' rows for passes that threw before reporting; a
+  // signal cell ('pass-error', 'append-failed') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after
+  // it — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence the pass-journal cadence feed owns; the
+  // scorecard-history feeds keep owning the frozen-journal
+  // consequence fold, which cannot distinguish a refused append from
+  // a pass that never ran — this fold names the producer. A missing
+  // journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the journal describes this install's
+  // machinery.
+  await feed('scorecardSnapshotPassBacklogItems', () => scorecardSnapshotPassBacklogItems({ repo }));
+
   // Release announce observation journal (<leaderRoot>/
   // release-live-observations.jsonl): runDefaultReleaseAnnouncement
   // fires on every leader tick and is the fleet's only scheduled
@@ -9255,6 +10386,109 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // learning machinery (nightlyRetroBacklogItems below).
   await feed('nightlyRetroBacklogItems', () => nightlyRetroBacklogItems({ repo }));
 
+  // Retro-sweep pass journal (<runs>/metrics/improve-retro-sweep-sync.jsonl
+  // — the {v:1, at, state, signals[], detail} rows appendRetroSweepPass
+  // writes per completed runRetroSweepSync pass): the daemon's
+  // retro-sweep-sync off-tick job — the self-improvement cadence's
+  // scheduler for the sweep that produces the retros and knowledge
+  // candidates withApprovedKnowledge injects into every dispatched
+  // prompt — used to reduce its whole {state, lastSweptAt, nightly,
+  // sweep} result to the tick ledger's ok/skipped/degraded verdict,
+  // where 'busy' settled 'skipped' on every pass (a wedged shared
+  // sweepRetros promise starving the pipeline forever), 'error'
+  // carried no failure text (the sync's catch discarded it), and a
+  // pass that threw before reporting left only the tick ledger's
+  // error bit. appendRetroSweepPass now journals every completed
+  // pass — healthy and designed-absence rows included, so the journal
+  // doubles as the pass's heartbeat — plus 'pass-error' rows for
+  // passes that reported or threw a failure; a signal cell ('pass-
+  // error', 'sweep-busy') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND
+  // only while the signal's last sighting sits inside the 24-hour
+  // recency bound with no clean pass after it — a recovered condition
+  // never queues a session. Per-source sweep degradation and nightly
+  // outcomes stay owned by retroSweepBacklogItems and
+  // nightlyRetroBacklogItems, whose journals this feed deliberately
+  // does not re-item; there is deliberately no stall item since the
+  // pass launches only while selfImprove is armed on the off-tick
+  // cadence; a missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone; and items emit only for the
+  // fleet's own repository since the machinery is this install's
+  // daemon (retroSweepSyncPassBacklogItems below).
+  await feed('retroSweepSyncPassBacklogItems', () => retroSweepSyncPassBacklogItems({ repo }));
+
+  // Post-merge stability pass journal (<runs>/metrics/improve-post-merge-
+  // stability.jsonl — the {v:1, at, state, signals[], detail} rows
+  // appendPostMergeStabilityPass writes per completed
+  // observePostMergeStability pass): the stable-window witness producer
+  // the regression-sentinel block of ancillary maintenance runs for the
+  // monitored repo on each pass that ends in a fresh green observation —
+  // the positive evidence post-merge-credit.ts requires as release
+  // witness #4. Its whole PostMergeStabilityObservationResult used to be
+  // dropped except for the monitoring-cursor advance, so a degraded
+  // source base (sourceComplete:false — a green observation failing the
+  // observer's stricter checks, degraded stores, a failed re-read or an
+  // internal fault), a starved inspection backlog
+  // (candidateLimitReached — more inspectable candidates than the
+  // one-inspection-per-pass bound) or a failed witness write
+  // (writeFailed — proven-stable merges leaving no durable witness)
+  // looked identical to a healthy pass over a quiet window while credit
+  // release failed closed. appendPostMergeStabilityPass now journals
+  // every completed pass — healthy passes included, so the journal
+  // doubles as the pass's heartbeat; there is no pass-error row because
+  // the observer catches every internal failure into sourceComplete:false
+  // — and a signal cell ('write-failed', 'candidate-limit',
+  // 'source-incomplete') emits only at the recurring bars of three
+  // adverse rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 72-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. Outcome tallies stay owned by postMergeBacklogItems
+  // and credit-release-backlog, whose journals this feed deliberately
+  // does not re-item; there is deliberately no stall item since the
+  // observer runs only inside a sentinel pass that produced a fresh
+  // green observation; a missing journal reads as empty while an
+  // unreadable one emits the degraded-source item alone; and items emit
+  // only for the fleet's own repository since the machinery is this
+  // install's daemon (postMergeStabilityPassBacklogItems below).
+  await feed('postMergeStabilityPassBacklogItems', () => postMergeStabilityPassBacklogItems({ repo }));
+
+  // Real-world outcome watcher pass journal: the producer-maintenance
+  // ancillary stage (foundry.outcomeWatcher-gated, src/core/daemon/
+  // loop.ts) runs scanRealWorldOutcomes — the detector that inspects
+  // auto-merged proposals' merge windows for post-merge reverts and
+  // follow-up fixes and writes the signed observations judge
+  // calibration and router weights consume. Until
+  // appendOutcomeWatcherPass journaled each pass the stage awaited
+  // the whole OutcomeScan and dropped it, so a degraded source base
+  // (sourceComplete:false — degraded trace/proposal/cursor reads and
+  // every skipped candidate funnel here), a starved inspection
+  // backlog (candidateLimitReached — more inspectable merge windows
+  // than the 25-per-pass bound, re-scanning every tick since a
+  // degraded scan never re-arms the 6h throttle), an interrupted
+  // pass (skippedReason — the shared ancillary budget or a phase
+  // cancel) or a pass that threw before reporting (pass-error)
+  // looked identical to a healthy quiet scan while the observation
+  // stream silently thinned. appendOutcomeWatcherPass now journals
+  // every completed scan — healthy passes included, throttled
+  // deferrals marked throttled=1, so the journal doubles as the
+  // pass's heartbeat — and a signal cell ('pass-error',
+  // 'pass-interrupted', 'candidate-limit', 'source-incomplete')
+  // emits only at the recurring bars of three adverse rows across
+  // two distinct UTC days inside the window AND only while the
+  // signal's last sighting sits inside the 24-hour recency bound
+  // with no clean pass after it — a recovered condition never queues
+  // a session. Outcome tallies stay owned by the post-merge
+  // observation stream and postmerge-backlog, whose journals this
+  // feed deliberately does not re-item; there is deliberately no
+  // stall item since the stage's gates (the outcomeWatcher flag, the
+  // maintenance cadence, the metered and shared ancillary budgets, a
+  // stopped daemon) are designed silences this fold cannot see; a
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone; and items emit only for the fleet's
+  // own repository since the machinery is this install's daemon
+  // (outcomeWatcherPassBacklogItems below).
+  await feed('outcomeWatcherPassBacklogItems', () => outcomeWatcherPassBacklogItems({ repo }));
+
   // Owner spend-budget audit journal: the {at, provider, period, fromUsd,
   // toUsd, by:'owner'} rows setSpendBudget appends to
   // spend-budget-audit.jsonl under the account home (realHome()/.ashlr —
@@ -9320,6 +10554,228 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // as unknown-beyond-the-tail, and only the fleet's own repository
   // inherits the item since the journal describes this install's agents.
   await feed('telemetryCaptureBacklogItems', () => telemetryCaptureBacklogItems({ repo }));
+
+  // Outcome-evidence producer passes (same runs dir, one journal per
+  // job): the daemon's reward-sync, pr-telemetry-sync,
+  // session-telemetry-sync, outside-pr-telemetry-sync and
+  // tool-telemetry-sync off-tick jobs fold jobs.jsonl, api-spend,
+  // work-market, the outside-PR outcomes journal and the Verse session
+  // event logs into reward-signals.jsonl and events.jsonl — and until
+  // appendMetricsProducerPass journaled each pass the tick wrapper kept
+  // only the ok/error bit, so a dark evidence pipeline, a dead
+  // telemetry-journal dedup read, recordEvent refusals at the write
+  // boundary or reward-writer conflicts all looked identical to a
+  // healthy pass over a quiet window (telemetryCaptureBacklogItems
+  // detects a designed kind family at zero rows but cannot tell a
+  // stalled producer from refused candidates). The feed folds each
+  // producer's own improve-<job>.jsonl journal and emits one item per
+  // (producer, signal) at the recurring bars — three adverse rows
+  // across two UTC days, still seen inside the last day, no clean pass
+  // from the same producer since — plus a degraded item per journal
+  // that cannot be read; a missing journal is a clean empty source,
+  // malformed rows are counted never guessed, and only the fleet's own
+  // repository inherits the items since the journals describe this
+  // install's machinery.
+  await feed('metricsProducerPassBacklogItems', () => metricsProducerPassBacklogItems({ repo }));
+
+  // Agent-quality telemetry producer pass journal
+  // (<runs>/metrics/improve-telemetry-sync.jsonl): the daemon's
+  // telemetry-sync off-tick job — syncTelemetryEventsFromLedgers on
+  // the self-improvement cadence, folding the bounded jobs.jsonl tail
+  // plus the reward-signal and revert joins into the
+  // session.started/usage/session.ended/pr.merged/pr.reverted rows of
+  // metrics/events.jsonl that scoring.quality(), `phm metrics
+  // recommend` and the telemetry-* feeds read — ended in a {state,
+  // jobsState, jobsFolded, resolved, emitted, deferred} result the
+  // tick wrapper computed then dropped except for the ok/error bit,
+  // while the write boundary discarded the recordEvent refusal count
+  // entirely: a dark evidence pipeline (a missing or unreadable jobs
+  // ledger, a marker journal over its read cap), a pass capped with
+  // planned events still deferred, or a channel whose every planned
+  // event recordEvent refused all looked identical to a healthy pass
+  // over a quiet window — state:'ok' either way.
+  // appendTelemetrySyncPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell (a dark ledger's
+  // 'src-jobs-<state>', 'refused-events', 'deferred-events',
+  // 'pass-error') emits only at the recurring bars of three adverse
+  // rows across two distinct UTC days inside the window AND only
+  // while the signal's last sighting sits inside the 24-hour recency
+  // bound with no clean pass after it — a recovered condition never
+  // queues a session. There is deliberately no stall item: the pass
+  // launches only while self-improvement is armed on the off-tick
+  // cadence, so silence is a designed absence this fold cannot
+  // distinguish from a dead daemon. A missing journal reads as empty
+  // while an unreadable one emits the degraded-source item alone, and
+  // items emit only for the fleet's own repository since the journal
+  // describes this install's machinery.
+  await feed('telemetrySyncPassBacklogItems', () => telemetrySyncPassBacklogItems({ repo }));
+
+  // Jobs-ledger finish-evidence producer passes (same runs dir, one
+  // journal per sync): the daemon's empty-tag-sync and model-cap-sync
+  // off-tick jobs fold the jobs.jsonl tail's current-attempt finishes
+  // plus worker-log and .base.meta evidence into empty-tags.jsonl +
+  // dupcheck outcome rows and model-caps.json — and until
+  // appendFleetEvidencePass journaled each pass the tick wrapper kept
+  // only the ok/error bit, so a dark jobs ledger, an unreadable
+  // secondary ledger that gates the sync's WHOLE pass while the phase
+  // records ok (first-write-wins dedup and cap read-modify-write both
+  // refuse blind writes), or a write-boundary failure all looked
+  // identical to a healthy pass over a quiet window.
+  // fleetEvidencePassBacklogItems folds each sync's own
+  // improve-<job>.jsonl journal and emits one item per (sync, signal)
+  // at the recurring bars — three adverse rows across two UTC days,
+  // still seen inside the last day, no clean pass from the same sync
+  // since — plus a degraded item per journal that cannot be read; a
+  // missing journal is a clean empty source, malformed rows are
+  // counted never guessed, and only the fleet's own repository
+  // inherits the items since the journals describe this install's
+  // machinery.
+  await feed('fleetEvidencePassBacklogItems', () => fleetEvidencePassBacklogItems({ repo }));
+
+  // Merged-PR export producer pass journal
+  // (<runs>/metrics/improve-eval-prs-export.jsonl): the daemon's
+  // eval-prs-export off-tick job — exportEvalPrs on its wall-clock
+  // interval inside dispatchd's 900 s freshness bound — discovers the
+  // fleet repos, runs one bounded `gh pr list --state merged` read per
+  // repo and atomically refreshes metrics/eval-prs.json, the export
+  // dispatchd's eval-report probe feeds `phm fleet eval-report --prs`
+  // and, through it, the fleet controller's post-merge quality weights
+  // (the channel outside-agent merges reach route quality through).
+  // Its whole EvalPrsExportReport — state, per-repo read states, the
+  // rows/fetchedRows/droppedRows/bytes tallies — was dropped by the
+  // tick wrapper except for the ok/degraded/skipped verdict, so a
+  // pass whose repo discovery went incomplete, whose gh reads
+  // partially failed, whose export landed EMPTY over clean reads, or
+  // whose atomic write failed looked identical to a healthy pass —
+  // and eval-prs.json aging out under dispatchd's freshness bound
+  // starves the post-merge 'stable' resolutions the quality weights
+  // score on, with nothing naming the producer.
+  // appendEvalPrsExportPass now journals every completed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that reported or
+  // threw a failure; a signal cell ('pass-error',
+  // 'export-degraded', 'empty-export') emits only at the recurring
+  // bars of three adverse rows across two distinct UTC days inside
+  // the window AND only while the signal's last sighting sits inside
+  // the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches on its own wall-clock interval
+  // while off-tick maintenance is enabled, so silence is a designed
+  // absence this fold cannot distinguish from a dead daemon. A
+  // missing journal reads as empty while an unreadable one emits the
+  // degraded-source item alone, and items emit only for the fleet's
+  // own repository since the journal describes this install's
+  // machinery.
+  await feed('evalPrsExportPassBacklogItems', () => evalPrsExportPassBacklogItems({ repo }));
+
+  // Queue-visit producer pass journal
+  // (<runs>/metrics/improve-visit-sync.jsonl): the daemon's
+  // visit-sync off-tick job — syncQueueVisits on the self-improvement
+  // cadence, folding the bounded jobs-ledger tail plus the live READY
+  // rows of queue/router-queue.md and the merge-events check
+  // observations into the station-visit snapshots queue/visits.jsonl
+  // carries for `phm queue stats` and /api/queue/stats — ended in a
+  // {state, queueState, journalState, mergeEventsState, rows, ignored,
+  // invalid, derived, appended, unchanged, regression,
+  // journalCompacted, journalDropped} result the tick wrapper computed
+  // then dropped except for the ok/degraded/skipped verdict, while a
+  // reported 'error' carried no failure text at all: an unreadable
+  // jobs ledger, a degraded live-queue file, a visit-journal dedup
+  // read that skipped the whole append while the phase recorded ok, a
+  // degraded merge-events tail or invalid derived visits all looked
+  // identical to a healthy pass appending nothing new.
+  // appendVisitSyncPass now journals every completed pass — healthy
+  // passes included, so the journal doubles as the pass's heartbeat —
+  // plus 'pass-error' rows for passes that reported or threw a
+  // failure; a signal cell ('pass-error', a dark ledger's
+  // 'src-jobs-<state>', a degraded queue file's 'src-queue-<state>',
+  // the dedup gate's 'src-journal-unreadable', a degraded
+  // merge-events tail's 'src-mergeevents-<state>', 'invalid-rows')
+  // emits only at the recurring bars of three adverse rows across two
+  // distinct UTC days inside the window AND only while the signal's
+  // last sighting sits inside the 24-hour recency bound with no clean
+  // pass after it — a recovered condition never queues a session.
+  // There is deliberately no stall item: the pass launches only while
+  // self-improvement is armed on the off-tick cadence, so silence is
+  // a designed absence this fold cannot distinguish from a dead
+  // daemon. A missing journal reads as empty while an unreadable one
+  // emits the degraded-source item alone, and items emit only for the
+  // fleet's own repository since the journal describes this install's
+  // machinery.
+  await feed('visitSyncPassBacklogItems', () => visitSyncPassBacklogItems({ repo }));
+
+  // Generative invent pass journal
+  // (<runs>/metrics/improve-invent.jsonl): the daemon's invent tick
+  // phase — runInventCycle on every resident tick while
+  // foundry.generative is armed and a frontier planning client
+  // resolves, inventing bold compositional work for the enrolled repos
+  // and enqueueing it into the backlog — ended in a result the caller
+  // read for one bit (enqueued > 0 → rescan the backlog) and dropped:
+  // the per-repo catch swallows producer failures by design, the
+  // persist gate's refusals and mid-cycle authority lapses were
+  // uncounted, and a pass that threw after the frontier probe left
+  // only the tick ledger's phase bit, so a cycle where every repo's
+  // invent call threw, whose enqueues kept being refused or whose
+  // pass kept failing looked identical to a healthy quiet cycle.
+  // InventCycleResult now carries the bounded observation verdict
+  // state plus the 'ran'-only degraded counters, and
+  // appendInventPass journals every completed pass — healthy passes
+  // included, so the journal doubles as the pass's heartbeat — plus
+  // 'pass-error' rows for passes that reported or threw a failure; a
+  // signal cell ('pass-error', 'authority-refused', 'no-repos',
+  // 'repo-errors', 'authority-skips', 'persist-refusals') emits only at
+  // the recurring bars of three adverse rows across two distinct UTC
+  // days inside the window AND only while the signal's last sighting
+  // sits inside the 24-hour recency bound with no clean pass after it
+  // — a recovered condition never queues a session. There is
+  // deliberately no stall item: the pass runs only while generative is
+  // armed with a resolvable frontier client on the tick cadence, so
+  // silence is a designed absence this fold cannot distinguish from a
+  // dead daemon. A missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the journal describes this
+  // install's machinery.
+  await feed('inventPassBacklogItems', () => inventPassBacklogItems({ repo }));
+
+  // Fleet runs-history sampler pass journal (same runs dir, the
+  // metrics/improve-runs-history-sample.jsonl sibling of the visit-sync
+  // journal): the daemon's runs-history-sample off-tick job offers
+  // sampleIfDue on the self-improvement cadence, appending one
+  // counts-only RunsSample — per-lane running/target/queued/held plus
+  // worker, leader and paused readings — to
+  // $ASHLR_HOME/fleet/runs-history.jsonl, the journal the runs-history
+  // API window, the stall-window projection, the console capacity
+  // panes and the runs-history improvement-backlog feed read. Until
+  // runs-history-sample-pass-journal.ts the pass's whole verdict was
+  // one boolean reduced to the tick ledger's ok/skipped record, and
+  // the sample collapses degraded sources into nullable fields: a
+  // runs-dir read that throws, a degraded queue/status.json and an
+  // unavailable process-table read all still append and still return
+  // true, so lanes:[] paused:null workers:null filled the journal
+  // while every consumer read an empty fleet and the phase recorded
+  // ok. appendRunsHistorySamplePass now journals every completed pass
+  // — sampled AND designed-absence ('not due') rows included, so the
+  // journal doubles as the pass's heartbeat — plus 'pass-error' rows
+  // for passes that threw before reporting; the daemon captures the
+  // sampler's two source reads through collectRunsSample's own
+  // injection seams (dirState/statusSource from readFleetRunsDirState,
+  // workersState from listLiveWorkers) so a signal cell ('pass-error',
+  // 'src-dir-unreported', 'src-status-missing', 'src-status-degraded',
+  // 'src-status-unreported', 'src-workers-unavailable',
+  // 'src-workers-unreported') emits only at the recurring bars of
+  // three adverse rows across two distinct UTC days inside the window
+  // AND only while the signal's last sighting sits inside the
+  // 24-hour recency bound with no clean pass after it — a recovered
+  // condition never queues a session. There is deliberately no stall
+  // item: the pass launches only while self-improvement is armed on
+  // the off-tick cadence, so silence is a designed absence this fold
+  // cannot distinguish from a dead daemon. A missing journal reads as
+  // empty while an unreadable one emits the degraded-source item
+  // alone, and items emit only for the fleet's own repository since
+  // the journal describes this install's machinery.
+  await feed('runsHistorySamplePassBacklogItems', () => runsHistorySamplePassBacklogItems({ repo }));
 
   // Agent tool-call telemetry (same $ASHLR_HOME/metrics/events.jsonl
   // journal): the tool.called kind records one row per attempted tool
@@ -9456,6 +10912,50 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // are stated as recorded floors, and items emit only for the fleet's
   // own repository since neither journal carries a repo column.
   await feed('mergeBisectBacklogItems', () => mergeBisectBacklogItems({ repo }));
+
+  // Merge-events same-head check recoveries: the merge queue's own
+  // journal records check_observed rows (rollup conclusion + head_sha)
+  // and the once-per-PR checks_passed boundary, so a 'failure'
+  // observation later followed by a 'success' or checks_passed on the
+  // SAME head_sha is a check-rollup recovery with no new push —
+  // flake-shaped evidence at rollup level. Until now nothing folded
+  // it: foldMergeEvents collapses the ledger to per-PR counts,
+  // foldMergeEventsCiFirstPass to a binary verdict, and ci-flakes.ts
+  // reads only the fleet's own rerun journal (test-id granularity) —
+  // a check recovering through a GitHub-side retry, a manual rerun or
+  // rollup-level nondeterminism left no evidence anywhere. The fold
+  // keeps only the two read event types under the writer's contract,
+  // dedupes exact receipts, counts a flap per (PR, head) only inside
+  // the window, emits at three flaps across two PRs and two UTC days,
+  // attributes rows by exact owner/name, and states a truncated tail
+  // as a recorded floor.
+  await feed('checkFlapBacklogItems', () => checkFlapBacklogItems({ repo }));
+
+  // Draft-proposal PR lifecycle outcomes: improve/proposal-prs.jsonl
+  // records every draft PR `phm improve propose --open-pr` opened and
+  // improve/proposal-pr-states.jsonl records each observed GitHub
+  // verdict (open/merged/closed — 'closed' is closed UNMERGED) the
+  // scheduler's hourly syncProposalPrStates pass resolves. Until now
+  // the states journal's only consumer was the `phm improve outcomes`
+  // report — a display someone had to run — while scheduled-sync's
+  // backlog covers only the sync PASS's health, so two recorded
+  // conditions of the draft-proposal loop never became work: a
+  // proposal kind whose drafts keep closing unmerged (the
+  // gatherProposals rule keeps re-proposing a shape review refuses)
+  // and drafts sitting open or unresolved past the staleness bound
+  // (each stalled 'open' draft also suppresses re-proposal of its
+  // proposalId through the propose pass's live state check). The fold
+  // judges each distinct PR url once — latest opened row for
+  // identity, newest state row for the verdict, the same grain the
+  // outcomes report uses — emits a rejection cell at three in-window
+  // closed verdicts across two UTC days outnumbering in-window merges
+  // per (repo, kind), a stalled cell at two awaiting-verdict drafts
+  // past seven days per repo, attributes rows by exact owner/name,
+  // treats an unreadable opened journal or a non-clean states read as
+  // a silent feed (unresolved unknowable, sync health already owned
+  // by the scheduled-sync backlog), counts unplaceable timestamps
+  // rather than guessing days, and states nothing it cannot verify.
+  await feed('proposalPrBacklogItems', () => proposalPrBacklogItems({ repo }));
 
   // Caps-sweep journal EMPTY_READY starvation: the pinned dispatcher's
   // dynamic-caps sweep appends one status 'event' row per transition
@@ -9616,6 +11116,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // install's arm gate.
   await feed('armGateBacklogItems', () => armGateBacklogItems({ repo }));
 
+  // Grok Bot changelog-watch tick journal (logs/grokbot-changelog-watch.out.log
+  // under the runs dir): the com.ashlr.grokbot-changelog-watch launchd unit's
+  // daily deterministic tick — public changelog RSS/HTML + docs fetches that
+  // file new (url, heading) pairs as staged RQ-GROKBOT-IDEA drafts. Until now
+  // nothing read the journal, so a dark or degraded watch looked identical to
+  // a healthy quiet day. grokbotWatchBacklogItems emits a cell at three adverse
+  // rows across two distinct UTC days inside the 7-day window; deferred filings
+  // stay designed backpressure, healthy telemetry never becomes evidence, and
+  // only the fleet's own repository inherits the items since the journal
+  // describes this install's idea intake and carries no repo column.
+  await feed('grokbotWatchBacklogItems', () => grokbotWatchBacklogItems({ repo }));
+
   // Merge-outcome reconciler run journal (metrics/outcomes.log under
   // the runs dir): dispatchd's detached metrics-outcomes.sh spawn —
   // the fleet's only writer of authoritative MERGED/CLOSED outcome
@@ -9689,6 +11201,35 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository since the stream describes this install's swarm
   // history and carries no repo column.
   await feed('reflectionReportBacklogItems', () => reflectionReportBacklogItems({ repo }));
+
+  // Reflection pass journal (<runs>/metrics/improve-reflection.jsonl):
+  // the same 'reflection' off-tick job's per-pass health — the sibling
+  // feed above reads the persisted ReflectionReport snapshots, which a
+  // cycle that failed before saveReport or a report that persisted
+  // while its write-back stages failed never produces. Until
+  // reflection-pass-journal.ts the pass's whole
+  // ReflectionCycleResult was dropped after a coarse failure check:
+  // a silent empty swarm corpus, a refused snapshot or genome write,
+  // a discarded distillation or a thrown tuning stage looked
+  // identical to a healthy cycle over a quiet week, and a pass that
+  // threw before reporting left only the tick ledger's error bit.
+  // appendReflectionPass now journals every completed armed pass —
+  // healthy passes included, so the journal doubles as the pass's
+  // heartbeat — plus 'pass-error' rows for passes that threw before
+  // reporting; a signal cell ('report-not-persisted',
+  // 'playbook-distill-failed', 'playbook-persist-partial',
+  // 'tuning-failed', 'empty-report', 'pass-error') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC days
+  // inside the window AND only while the signal's last sighting sits
+  // inside the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches only while self-improvement is
+  // armed on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the machinery is this install's daemon.
+  await feed('reflectionPassBacklogItems', () => reflectionPassBacklogItems({ repo }));
 
   // Auto-merge canary store (fleet/automerge-canary under the state
   // home): while a manually activated shadow epoch is live, the
@@ -9940,6 +11481,58 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('inboxAckBacklogItems', () => inboxAckBacklogItems({ repo }));
   await feed('commsStoreBacklogItems', () => commsStoreBacklogItems({ repo }));
   await feed('routeShadowStarvationBacklogItems', () => routeShadowStarvationBacklogItems({ repo }));
+
+  // Route shadow-policy prospective matched evidence
+  // (<runs>/metrics/route.shadow.jsonl): the same advisory
+  // route.shadow.v1 records the divergence and starvation feeds read,
+  // folded per registered policy into resolved record↔outcome pairs —
+  // the set buildShadowPolicyReport's off_policy IPS/SNIPS scores and
+  // its promotion_gate's requires_prospective_matched_evidence demands.
+  // The sibling feeds watch adverse divergence and class-failure-
+  // avoidance's thin supply, but neither fires when the evidence is
+  // simply sufficient, and the only producer of the off-policy verdict
+  // stayed `phm route shadow report --policy <name>` — a report
+  // someone had to run — so accrued evidence never became work. A
+  // policy emits one item at the pairs/disagreed materiality bars
+  // inside the 7-day window; the outcome join runs only when a
+  // policy's both-lane records could reach the bar, truncated tails
+  // are stated as lower bounds, and only the fleet's own repository
+  // inherits the items since the journal describes this install's
+  // routing.
+  await feed('shadowPolicyEvidenceBacklogItems', () => shadowPolicyEvidenceBacklogItems({ repo }));
+
+  // Route-shadow-eval producer pass journal
+  // (<runs>/metrics/improve-route-shadow-eval-sync.jsonl): the daemon's
+  // route-shadow-eval-sync off-tick job — syncRouteShadowEvaluations on
+  // the self-improvement cadence, folding the route.shadow-request.v1
+  // rows `phm route decide` appends per sampled dispatch past its
+  // byte-offset watermark through evaluateShadowPolicy on fresh route
+  // sources, router outcomes and controller-quality receipts, and
+  // appending the advisory route.shadow.v1 records the shadow report,
+  // `phm route explain`'s shadow_comparison, the router-tune cohort
+  // shadow block and the shadow backlogs read — ended in a {state,
+  // requests_seen, invalid_rows, evaluated, failed, deferred_rows,
+  // offset} result the tick wrapper reduced to the ok/degraded/skipped
+  // verdict: a 'read' pass whose every evaluate/record call threw still
+  // settled ok while route.shadow.jsonl starved, a 'deferred' pass
+  // named no cause, and a thrown pass left only the tick ledger's error
+  // bit. appendRouteShadowEvalPass now journals every completed pass —
+  // healthy and designed-absence rows included, so the journal doubles
+  // as the pass's heartbeat — plus 'pass-error' rows for passes that
+  // threw before reporting; a signal cell ('src-requests-<state>' for a
+  // broken request journal, 'evidence-deferred', 'invalid-rows',
+  // 'rows-failed', 'deferred-rows', 'pass-error') emits only at the
+  // recurring bars of three adverse rows across two distinct UTC days
+  // inside the window AND only while the signal's last sighting sits
+  // inside the 24-hour recency bound with no clean pass after it — a
+  // recovered condition never queues a session. There is deliberately
+  // no stall item: the pass launches only while self-improvement is
+  // armed on the off-tick cadence, so silence is a designed absence
+  // this fold cannot distinguish from a dead daemon. A missing journal
+  // reads as empty while an unreadable one emits the degraded-source
+  // item alone, and items emit only for the fleet's own repository
+  // since the machinery is this install's daemon.
+  await feed('routeShadowEvalSyncPassBacklogItems', () => routeShadowEvalSyncPassBacklogItems({ repo }));
   await feed('routeJournalBacklogItems', () => routeJournalBacklogItems({ repo }));
   await feed('laneCapacityBacklogItems', () => laneCapacityBacklogItems({ repo }));
 
@@ -10007,6 +11600,54 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // items since the journals describe this install's dispatch
   // machinery.
   await feed('parkedDepBacklogItems', () => parkedDepBacklogItems({ repo }));
+
+  // Merge-rate recovery starvation: the PARKED-MERGERATE class's own
+  // evidence pair — queue/mergerate-observed.json, the atomic state
+  // file restock.py rewrites inside ready.lock on every mutating run
+  // that reaches its recovery block (per-job first-observed-parked
+  // epochs, per-job capacity reservations, the legacy reserved tally
+  // and the last fresh open-PR count), and the runs-root
+  // dispatch-events.log's 'UNPARK <job> reason=MERGERATE
+  // observed_wait_seconds=<n>' release rows the sibling dep-gate feed
+  // counts only as context. Until now the state file had no reader at
+  // all and the unpark rows no dedicated fold — `phm fleet parked
+  // --json` and the ops queue view are point-in-time projections with
+  // no wait history — so jobs waiting days for merge capacity while
+  // the open-PR count sits at the 150 recovery ceiling never became
+  // work. A stall cell emits on recurring multi-hour release waits
+  // across distinct UTC days, a parked cell on day-scale waits still
+  // standing in the state file's first map, and a corrupt cell when
+  // the file fails to read or parse (the writer's json.loads failure
+  // path resets observed={} every pass — waits AND capacity
+  // reservations lost); waits are stated as first-observed lower
+  // bounds, the count field's age is stated as unknown, a missing
+  // file is absence rather than corruption, and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's dispatch machinery.
+  await feed('mergerateParkBacklogItems', () => mergerateParkBacklogItems({ repo }));
+
+  // Standing repo reaper verdicts: queue/repo-reap.json, the atomic
+  // repo-reap.v1 report contrib/mac/repo_reap.py rewrites every run
+  // (cwd_inventory, rejected_roots, diskguard, counts, actions[]), plus
+  // queue/repo-reap.log, the appended per-run human report dispatchd
+  // spawns the reaper (detached, at most every 30 minutes via the
+  // queue/.repo-reap.stamp gate, always dry-run — --apply and
+  // live_enabled stay a separate Security-pinned change) into. Until
+  // now neither surface had a reader in src/ — the disk-maint journals
+  // cover the TypeScript sweeps, a different reaper — so a cwd/proc
+  // inventory that keeps failing every target blind, an unpushed-work
+  // publish path that keeps failing (those commits have no other
+  // preservation path), duplicate clones piling up in permanent
+  // coverage holds, targets streaking the same hold signature run after
+  // run, and configured roots failing validation silently never became
+  // work. Cells emit on the recorded-run recurrence bars and the
+  // snapshot tallies only, waits are stated as stamp-gated cadence
+  // lower bounds (the log carries no timestamps), a missing report is
+  // designed absence (REPO_REAP_OFF/paused reaper is indistinguishable
+  // from silence, so there is no stall cell), and items emit only for
+  // the fleet's own repository since both files describe this
+  // install's reaper and disk.
+  await feed('repoReapBacklogItems', () => repoReapBacklogItems({ repo }));
 
   // Dispatchd ready-queue skip verdicts: the runs-root
   // dispatch-events.log's SKIP_RETIRED_CHECK / SKIP_RETIRED /
@@ -10172,9 +11813,11 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   await feed('researchIntakeBacklogItems', () => researchIntakeBacklogItems({ repo }));
 
   // Regression-test supply starvation: the DRIVER-3 test-supply seam
-  // (restockTestQueue/generateTestSupply) has no production caller and
-  // no candidate producer — candidates are caller-supplied {repo, file,
-  // title} triples no journal records — so the designed supply of
+  // (restockTestQueue/generateTestSupply) has a reviewed production
+  // caller — `phm fleet test-supply` — and one candidate producer,
+  // --emit-candidates for the todo-declaration class, but no journal
+  // records missing-case {file, title} evidence for the other classes
+  // and no scheduled consumer runs the gate, so the designed supply of
   // missing-case regression tests can sit unwired forever. The feed
   // censuses RQ-TESTSUPPLY- ids in the retained router-queue.md
   // window: zero means the seam never queued work. Degraded queues
@@ -10182,6 +11825,47 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // only the fleet's own repository inherits the item since the runs
   // dir describes this install's phantom checkout.
   await feed('testSupplyBacklogItems', () => testSupplyBacklogItems({ repo }));
+
+  // Agent-derived test-supply producer gap: the DRIVER-3 seam's
+  // --emit-candidates producer covers only the checkout's todo-mode
+  // vitest declarations, so every other evidence class (review findings,
+  // flake reports, coverage gaps) must be derived by an agent into
+  // metrics/test-supply-candidates.jsonl — but nothing told an agent
+  // WHERE to point that derivation. This feed folds the jobs ledger's
+  // per-area adverse outcomes (merged-then-reverted, task_outcome=failed,
+  // failure_class on unmerged jobs) and emits a derivation prompt naming
+  // the recurring areas while the candidates journal holds zero valid
+  // agent-derived rows — the bootstrap half that retires on the first
+  // appended row. Degraded ledgers yield no items, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyDeriveBacklogItems', () => testSupplyDeriveBacklogItems({ repo }));
+
+  // Test-supply delivery outcomes: every supply-side feed above reads
+  // healthy once RQ-TESTSUPPLY- ids exist in the queue — but nothing
+  // measured whether the minted batches actually shipped tests. This
+  // feed folds the retained router.outcome.v1 window for RQ-TESTSUPPLY-*
+  // job ids into delivery tallies (held, reverted, broke_master,
+  // task_failed, failure_class, empty, closed_unmerged, skipped,
+  // pending) and emits one item while adverse delivery recurs — the
+  // missing close of the supply loop. Degraded ledgers yield no items,
+  // truncated tails are stated as lower bounds, and only the fleet's
+  // own repository inherits the item.
+  await feed('testSupplyOutcomeBacklogItems', () => testSupplyOutcomeBacklogItems({ repo }));
+
+  // Scheduled test-supply probe pass journal: the daemon's
+  // test-supply-probe off-tick job (selfImprove + every-20th-tick
+  // cadence, child-process checkout scan throttled to one per day)
+  // journals every pass to improve-test-supply-probe.jsonl — 'fresh'
+  // heartbeats included — carrying the measured supply tallies the
+  // starvation feed above could never see, plus the armed apply
+  // half's outcome while foundry.testSupplyApply is set. This fold
+  // turns recurring adverse signals (pass-error, src-queue-<state>,
+  // src-candidates-<state>, apply-busy, apply-failed, scan-truncated)
+  // into backlog items while they are still occurring; a recovered
+  // condition stops re-adding on its own. Missing journal is a clean
+  // empty source (the writer creates it lazily); only the fleet's own
+  // repository inherits items.
+  await feed('testSupplyProbePassBacklogItems', () => testSupplyProbePassBacklogItems({ repo }));
 
   // Conductor-goal drift: the fleet's own declared objectives bound to
   // measured numbers (bindGoalMetrics, the same binding the Verse goals
@@ -10211,6 +11895,33 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // unavailable outnumbers observed inside the window, a code only at
   // the recurring bar, and only for the fleet's own repository.
   await feed('routeExplainBacklogItems', () => routeExplainBacklogItems({ repo }));
+
+  // CI baseline pass journal (<runs>/metrics/improve-ci-baseline.jsonl):
+  // one bounded row per completed `phm ci baseline` analysis — the
+  // on-demand analyzer whose {groups, freshness, master, updates}
+  // report, repairShadow candidates and queued/applied tallies
+  // previously lived only in the process's stdout and were forgotten
+  // at exit. Until now a shared-baseline group blocking PRs had to be
+  // re-derived from scratch by whoever ran the analyzer next, and the
+  // repair shadow's projected repairs could never be evaluated for
+  // persistence because the projection evaporated with the process.
+  // appendCiBaselinePass now journals every completed analysis —
+  // healthy passes included — plus 'pass-error' rows for analyses
+  // that threw. A 'bg-<slug>' cell emits per shared-baseline failure
+  // group (master not 'pass') and a 'shadow-<class>' cell per repair
+  // class only at the recurring bars of three adverse rows across two
+  // distinct UTC days inside the 504-hour window AND only while no
+  // completed analysis for the same repo has omitted the signal
+  // since its last sighting — per-signal recovery, so a cleared group
+  // or a superseded error streak never queues a session — rows fold
+  // only on an exact repo match since an analysis of another
+  // repository describes that repo's CI, there is deliberately no
+  // stall item (the analyzer runs on demand: silence is a designed
+  // absence), a missing journal reads as empty while an unreadable
+  // one emits the degraded-source item alone, and items emit only for
+  // the fleet's own repository since the journal describes this
+  // install's analyzer runs.
+  await feed('ciBaselinePassBacklogItems', () => ciBaselinePassBacklogItems({ repo }));
   return { items, errors };
 }
 
@@ -10222,7 +11933,7 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
 // already computes the self-improvement work those statistics justify:
 // `improvementJobs` — recurring breakage, revert, dirty, fixup,
 // empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-// empty-cause, review-reject and low-merge
+// empty-cause, review-reject, ci-failure, low-merge and slow-merge
 // patterns, each
 // with a concrete task ("add a regression check that fails before merge").
 // Until now those jobs only surfaced in `phm fleet outcomes`, a report
@@ -10341,60 +12052,6 @@ async function readFleetLedgerText(opts: FleetLearningItemsOptions, home: string
   return tail.state === 'read' ? tail.text : null;
 }
 
-/**
- * Bounded tail of the merge-events ledger folded per PR — the same
- * foldMergeEvents output `phm fleet outcomes --merge-events` reads. Null
- * when the file is missing or unreadable; the outcome fold then runs on
- * the jobs ledger's own evidence alone.
- */
-async function readFleetMergeQueue(opts: FleetLearningItemsOptions, home: string): Promise<ReturnType<typeof foldMergeEvents> | null> {
-  const path = opts.mergeEventsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_MERGE_EVENTS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldMergeEvents(tail.text) : null;
-}
-
-/**
- * Standing breakage keys from the red-master incident journal — the same
- * bounded tail `mergeBisectBacklogItems` reads, folded to the
- * `owner/repo#n` culprit set `learnFleetOutcomes`'s breakage join consumes.
- * An empty set when the journal is missing or unreadable; the outcome fold
- * then runs without breakage evidence, exactly like `phm fleet outcomes`.
- */
-async function readFleetBreakageKeys(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlySet<string>> {
-  const path = opts.redMasterPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), RED_MASTER_JOURNAL_RELATIVE);
-  const tail = await readLedgerTail(path, MERGE_BISECT_TAIL_BYTES);
-  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : new Set<string>();
-}
-
-/**
- * Per-job WHY tags folded from the empty-tags ledger — the same
- * foldEmptyTags map `phm fleet outcomes` joins. Null when the file is
- * missing or unreadable; the outcome fold then runs on the jobs ledger's
- * own evidence alone, exactly like the merge-queue join.
- */
-async function readFleetEmptyTags(opts: FleetLearningItemsOptions, home: string): Promise<ReadonlyMap<string, string> | null> {
-  const path = opts.emptyTagsPath
-    ?? join(opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs'), ROUTER_EMPTY_TAGS_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldEmptyTags(tail.text) : null;
-}
-
-/**
- * Per-PR newest cross-review reject stamps folded from the cross-review
- * verdict journal — the same foldCrossReviewRejects map `phm fleet
- * outcomes --cross-review` joins. Null when the file is missing or
- * unreadable; the outcome fold then runs without review evidence,
- * exactly like the merge-queue join. The journal lives under the ASHLR
- * home root, not the runs dir, so the default follows ashlrHome().
- */
-async function readFleetCrossReviewRejects(opts: FleetLearningItemsOptions): Promise<ReadonlyMap<string, number> | null> {
-  const path = opts.crossReviewPath ?? join(ashlrHome(), ROUTER_CROSS_REVIEW_LEDGER_RELATIVE);
-  const tail = await readLedgerTail(path);
-  return tail.state === 'read' ? foldCrossReviewRejects(tail.text) : null;
-}
-
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
@@ -10431,13 +12088,17 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const repo = opts.repo.trim();
     if (repo === '') return [];
     const home = opts.homeDir ?? homedir();
-    const [eventsText, ledgerText, mergeQueue, breakagePrKeys, emptyTags, reviewRejects] = await Promise.all([
+    const [eventsText, ledgerText, evidence] = await Promise.all([
       readFleetEventsText(opts, home),
       readFleetLedgerText(opts, home),
-      readFleetMergeQueue(opts, home),
-      readFleetBreakageKeys(opts, home),
-      readFleetEmptyTags(opts, home),
-      readFleetCrossReviewRejects(opts),
+      readFleetOutcomeEvidence({
+        runsDir: opts.runsDir,
+        homeDir: home,
+        mergeEventsPath: opts.mergeEventsPath,
+        redMasterPath: opts.redMasterPath,
+        emptyTagsPath: opts.emptyTagsPath,
+        crossReviewPath: opts.crossReviewPath,
+      }),
     ]);
     if (eventsText === null && ledgerText === null) return [];
     const now = opts.now ?? new Date();
@@ -10449,7 +12110,7 @@ export async function fleetLearningBacklogItems(opts: FleetLearningItemsOptions)
     const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(home, '.ashlr-runs');
     const terminationRows = await readTerminationOutcomeRows(runsDir, ledgerText, now.getTime());
     const jobsText = terminationRows === null ? ledgerText : ledgerText === null ? terminationRows : `${terminationRows}\n${ledgerText}`;
-    const learning = learnFleetOutcomes(eventsText, jobsText, censor, readStandingRevertKeys(), mergeQueue, breakagePrKeys, emptyTags, reviewRejects);
+    const learning = learnFleetOutcomes(eventsText, jobsText, censor, standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass, evidence.reviewRejectReasons);
     const limit = Math.max(1, Math.min(opts.limit ?? FLEET_LEARNING_MAX_ITEMS, FLEET_LEARNING_ITEM_HARD_MAX));
     const items: CloudBacklogItem[] = [];
     for (const job of outcomeLearningView(learning).improvementJobs) {
@@ -10524,7 +12185,18 @@ export async function autoDiscover(deps: AutoDiscoverDeps = {}): Promise<{ ran: 
     } catch { /* observability only */ }
     return { ran: true, added, errors: res.errors };
   } catch (err) {
-    return { ran: false, added: 0, errors: [err instanceof Error ? err.message : String(err)] };
+    const message = err instanceof Error ? err.message : String(err);
+    // Journal the failed pass too: until now a pass-level throw returned
+    // errors[] to the scheduler and vanished — no row meant the errors
+    // feed saw nothing and only the cadence feed's ~12h stall eventually
+    // fired, with no record of what failed. `added` stays null: how many
+    // items appendUserBacklogItems wrote before the throw is unknowable.
+    // Best-effort like the success-path append; a journal problem never
+    // blocks the error return.
+    try {
+      appendDiscoveryPass([`autoDiscover: ${message}`], null);
+    } catch { /* observability only */ }
+    return { ran: false, added: 0, errors: [message] };
   }
 }
 

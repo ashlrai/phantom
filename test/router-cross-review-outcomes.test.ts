@@ -79,8 +79,8 @@ function read(over: Partial<RouterOutcomeRead> = {}): RouterOutcomeRead {
   } as RouterOutcomeRead;
 }
 
-const review = (outcome: 'approve' | 'reject' | 'failed' | 'skipped', at: string | null = '2026-11-21T00:00:00Z') =>
-  ({ outcome, at });
+const review = (outcome: 'approve' | 'reject' | 'failed' | 'skipped', at: string | null = '2026-11-21T00:00:00Z', reasons: string[] | null = null) =>
+  ({ outcome, at, reasons });
 
 describe('foldCrossReviewOutcomes', () => {
   it('returns no cells for an empty set or outcomes without a recorded review verdict', () => {

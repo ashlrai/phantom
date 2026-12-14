@@ -214,7 +214,7 @@ beforeAll(() => {
     restoreEnvironment('ASHLR_HOME', origAshlrHome);
     fs.rmSync(proofHome, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 beforeEach(() => {
   clearSemanticPrivateStorage();

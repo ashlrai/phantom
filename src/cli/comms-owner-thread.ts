@@ -13,6 +13,8 @@ import { parseSince } from '../core/fleet/agent-messages.js';
 import {
   OWNER_THREAD_CONTAINS_MAX,
   isOwnerThreadKey,
+  ownerCommsStatusLines,
+  ownerThreadViewLines,
   readOwnerCommsStatus,
   readOwnerThread,
   sendOwnerHello,
@@ -21,7 +23,7 @@ import {
   type OwnerThreadReadFilter,
 } from '../core/comms/owner-thread.js';
 
-const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
+const THREAD_USAGE = 'usage: phm comms thread [--limit <1..200>] [--channel <desktop|telegram|email|imessage|slack>] [--direction <inbound|outbound>] [--since <15m|2h|1d|ISO|epoch-ms>] [--before-at <15m|2h|1d|ISO|epoch-ms>] [--contains <text>] [--reply-to <key>] [--awaiting] [--undelivered] [--mirror-pending] [--frame <cli>] [--watch [--new-only] [--interval-ms <1000..60000>] [--max-samples <1..10000>]] [--json]';
 const SEND_USAGE = 'usage: phm comms send-owner --text <message> [--reply-to <key>] [--idempotency-key <key>] [--json]';
 
 const HELLO_USAGE = 'usage: phm comms owner hello [--json]';
@@ -117,10 +119,12 @@ type SignalSource = {
   off: (event: WatchSignal, listener: () => void) => unknown;
 };
 
-/** Test seams for `thread --watch`: the signal source and the interval sleep. */
+/** Test seams for `thread --watch`: the signal source, the interval sleep and the read itself. */
 export interface CommsOwnerThreadDeps {
   signals?: SignalSource;
   wait?: (milliseconds: number, signal: AbortSignal) => Promise<void>;
+  /** The thread read each sample runs; default `readOwnerThread`. */
+  read?: typeof readOwnerThread;
 }
 
 /**
@@ -147,7 +151,7 @@ export interface CommsOwnerThreadDeps {
  * exits 1. Snapshots can repeat messages, are process-local observation,
  * not durable delivery, and SIGINT/SIGTERM stop the stream.
  */
-async function watchOwnerThread(
+export async function watchOwnerThread(
   options: OwnerThreadOptions,
   limit: number,
   filter: OwnerThreadReadFilter | undefined,
@@ -164,7 +168,7 @@ async function watchOwnerThread(
   let lastUnavailable = false;
   try {
     for (let samples = 0; !controller.signal.aborted && (watch.maxSamples === undefined || samples < watch.maxSamples); samples++) {
-      const view = readOwnerThread(options, limit, filter);
+      const view = (deps.read ?? readOwnerThread)(options, limit, filter);
       if (controller.signal.aborted) break;
       lastUnavailable = 'unavailable' in view;
       if (watch.newOnly) {
@@ -185,6 +189,7 @@ async function watchOwnerThread(
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
           awaitingReply: view.awaitingReply === null ? null : view.awaitingReply.filter(id => freshIds.has(id)),
           undeliveredReplies: view.undeliveredReplies === null ? null : view.undeliveredReplies.filter(id => freshIds.has(id)),
+          mirrorPending: view.mirrorPending === null ? null : view.mirrorPending.filter(id => freshIds.has(id)),
           // The fresh subset is what this sample shows, so omitted recounts
           // against it — matched minus the emitted rows — the same rule
           // `phm comms inbox --watch --new-only` applies; an unreadable
@@ -215,28 +220,18 @@ export async function cmdCommsOwnerStatus(json: boolean, options = ownerThreadOp
     console.log(JSON.stringify(status));
     return 0;
   }
-  console.log(`owner thread: ${status.threadId} (messages: ${status.messages ?? 'unknown'})`);
-  console.log(`kill: ${status.kill}  paused: ${status.paused}`);
-  console.log(`awaiting reply: ${status.awaitingReply ?? 'unknown'}`);
-  console.log(`undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`);
-  console.log(`pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`);
-  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
-    console.log('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
-  }
-  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
-    console.log('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
-  }
-  for (const adapter of status.adapters) {
-    console.log(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
-    if (adapter.nextStep !== null) console.log(`    next: ${adapter.nextStep}`);
-  }
+  // The human lines render through the one shared `ownerCommsStatusLines`
+  // core helper `ashlr fleet comms-status` also prints, so the spellings
+  // can never disagree — the same discipline `ownerThreadViewLines` keeps
+  // for the thread read.
+  for (const line of ownerCommsStatusLines(status)) console.log(line);
   return 0;
 }
 
 export async function cmdCommsOwner(args: string[], options = ownerThreadOptions(), deps: CommsOwnerThreadDeps = {}): Promise<number> {
   const verb = args[0];
   if (verb === 'thread') {
-    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
+    const bad = rejectUnknownOptions(args.slice(1), { flags: ['--json', '--awaiting', '--undelivered', '--mirror-pending', '--watch', '--new-only'], values: ['--limit', '--channel', '--direction', '--since', '--before-at', '--contains', '--reply-to', '--frame', '--interval-ms', '--max-samples'] });
     if (bad) { console.error(bad.message); console.error(THREAD_USAGE); return 2; }
     const limitRaw = args[args.indexOf('--limit') + 1];
     const limit = args.includes('--limit') ? Number(limitRaw) : 200;
@@ -297,14 +292,15 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       console.error(THREAD_USAGE);
       return 2;
     }
-    // --awaiting and --undelivered are live-window slices the archive read
-    // never takes, so they stay out of the shared filter parser
-    // `phm fleet owner-history` runs.
-    const filter = args.includes('--awaiting') || args.includes('--undelivered')
+    // --awaiting, --undelivered and --mirror-pending are live-window slices
+    // the archive read never takes, so they stay out of the shared filter
+    // parser `phm fleet owner-history` runs.
+    const filter = args.includes('--awaiting') || args.includes('--undelivered') || args.includes('--mirror-pending')
       ? {
           ...(parsed.filter ?? {}),
           ...(args.includes('--awaiting') ? { awaiting: true as const } : {}),
           ...(args.includes('--undelivered') ? { undelivered: true as const } : {}),
+          ...(args.includes('--mirror-pending') ? { mirrorPending: true as const } : {}),
         }
       : parsed.filter;
     if (watch) {
@@ -312,45 +308,20 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
     }
     const view = readOwnerThread(options, limit, filter);
     const json = args.includes('--json');
-    const awaiting = new Set(view.awaitingReply ?? []);
-    const undelivered = new Set(view.undeliveredReplies ?? []);
-    const lines = view.messages.map(message => {
-      const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
-      if (message.direction === 'inbound') return awaiting.has(message.id) ? `${line} [awaiting reply]` : line;
-      const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
-      const perChannel = view.receipts[message.id];
-      if (!perChannel) return `${line}${marker}`;
-      const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
-        .map(([channel, receipt]) => `${channel}:${receipt.state}`);
-      return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}`;
-    });
-    // `matched`/`omitted` are the filtered total before the --limit cap and
-    // the matched messages that cap left out — the same honest-truncation
-    // footer every other paged bus and comms read prints, so a capped page
-    // never passes a truncated slice off as the whole view. An unreadable
-    // thread reports matched: null/omitted: null in --json and names its
-    // own unavailable state, never an invented count.
-    const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
-    // The receipts join and the undelivered mark fold from the same bounded
-    // delivery-receipts tail — when its coverage is partial a 'delivered'
-    // receipt may sit outside the window, so the human read names the gap
-    // the way `phm channels` names its own partial tail.
-    const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
-      && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
-      ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
-    const shown = 'unavailable' in view ? ['(owner thread unavailable)']
-      : lines.length > 0 ? lines : ['(empty)'];
-    // --frame prints the same rows as one bounded block marked untrusted —
-    // every line is channel-relayed text — with --json carrying it as
-    // `framed` beside the full view. An unreadable thread frames its own
-    // unavailable state, an empty one its '(empty)' line — never a bare
-    // marker pair and never an unreadable store passed off as empty.
+    // The human lines, the matched=/omitted= footer and the partial-tail
+    // note render through the one shared `ownerThreadViewLines` core helper
+    // `ashlr fleet owner-thread` also prints, so the spellings can never
+    // disagree; `--frame` wraps the same lines under the OWNER THREAD
+    // markers. An unreadable thread frames its own unavailable state, an
+    // empty one its '(empty)' line — never a bare marker pair and never an
+    // unreadable store passed off as empty.
+    const lines = ownerThreadViewLines(view);
     if (frame !== undefined) {
-      const framed = frameOwnerThread(frame, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])]);
+      const framed = frameOwnerThread(frame, lines);
       emit(json, { ...view, framed }, framed);
       return 'unavailable' in view ? 1 : 0;
     }
-    emit(json, view, [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])].join('\n'));
+    emit(json, view, lines.join('\n'));
     return 'unavailable' in view ? 1 : 0;
   }
   if (verb === 'send-owner') {

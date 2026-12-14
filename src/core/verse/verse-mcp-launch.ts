@@ -5,7 +5,8 @@
  *
  * THE TOKEN NEVER RIDES IN ARGV. Argv is readable by every user on the Mac
  * (`ps`). It lives in private files under ~/.ashlr/verse/mcp (0700 dir, 0600
- * files, removed at turn end), or in a child's stdin:
+ * files; on Windows the exact protected current-user + SYSTEM DACL; removed at
+ * turn end), or in a child's stdin:
  *
  *   Claude / local — `--mcp-config <private file>` holding one `http` server
  *                    with an `Authorization: Bearer` header, plus
@@ -34,11 +35,12 @@
  * Synchronous fs on purpose: buildLaunch is synchronous, and every path here
  * is Ashlr's own private state (never an operator folder).
  */
-import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+import { ensurePrivateDirectory, replacePrivateFileSealed } from '../web/remote-access.js';
 import { writePrivateFileAtomically } from './session-store.js';
 import { mintVerseMcpTurn, type VerseMcpTurnCredential } from './verse-mcp-grants.js';
 import { verseMcpStdioArgv } from './verse-mcp-stdio-invocation.js';
@@ -72,10 +74,18 @@ export function verseMcpClaudeConfigFile(sessionId: string): string {
   return join(verseMcpRunDir(), `${sessionId}.claude-mcp.json`);
 }
 
+/**
+ * Mode bits prove nothing on Windows: a file made with `mkdir 0700` / `chmod
+ * 0600` there inherits its parent's DACL. So both steps go through the shared
+ * fail-closed primitives (remote-access.ts, private-file-write.ts): the
+ * directory must be owned and exactly private (Windows: secured only when this
+ * call created it, an existing one is inspected, never rewritten), and each
+ * file is sealed as an EMPTY exclusive temporary (identity-pinned) before the
+ * token is written and renamed in. Any refusal throws; callers hand out nothing.
+ */
 function writePrivate(path: string, content: string): void {
-  const dir = verseMcpRunDir();
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  writePrivateFileAtomically(dir, path, content);
+  ensurePrivateDirectory(verseMcpRunDir(), 'Agent tools directory is not private');
+  replacePrivateFileSealed(path, content, 'Agent tools credential file');
 }
 
 function removeTurnFilesSync(sessionId: string): void {

@@ -95,6 +95,7 @@ export const REAL_IO_TEST_FILES = [
   'test/agent-checkpoints.test.ts', // Restarts a real Node process and observes fresh Git state.
   'test/session-handoff.test.ts', // Real Git worktrees, private durable journals and Agent Bus claim locks across turns.
   'test/bus-cli.test.ts', // Real CLI subprocesses and concurrent durable mailbox sends in disposable homes.
+  'test/fleet-bus-mailbox.test.ts', // Real CLI subprocess round-trip through the fleet dispatch into a disposable-home mailbox.
   'test/agent-tools-registry.test.ts', // Spawns a real child to read the tool registry.
   'test/constitution-recutnonphxold60.test.ts', // Spawns the CLI through tsx to prove `constitution` dispatches.
   'test/phantom-discovery.test.ts', // Compiles the generated client with a real tsc child.
@@ -279,6 +280,7 @@ export const REAL_IO_TEST_FILES = [
   'test/cli-help-exit.test.ts', // fresh Node/tsx CLI subprocesses check help and unknown-command exit codes
   'test/node-test-suites.test.ts', // spawns `node --test` on three hermetic script suites (verify-changed slots, metrics outcomes, merge-drain); ~0.5s total
   'test/cli-unknown-option.test.ts', // fresh Node/tsx CLI subprocesses per verb, each with its own temp HOME and failing tool shims on PATH
+  'test/fleet-scorecard-empty-rates.test.ts', // fresh Node/tsx `fleet scorecard` subprocesses against a temp HOME; 30s child bound
   'test/locus-job-env.test.ts', // actual inert Node children and central engine dispatch prove concurrent sealed-job environment isolation
   'test/integration/locus-credential-boundary.test.ts', // spawns the real built CLI under a fake Locus pin per case with a 30s child budget; measured 5.3s slowest test vs the unit lane's 5s timeout
   'test/mcp-gateway-recovery-probe.test.ts', // real MCP SDK subprocess initialization/list/close against a disposable inert local protocol fixture

@@ -423,6 +423,24 @@ function nodeScriptRefs(file: string): NodeScriptRef[] {
   return out;
 }
 
+/** Every hand-written `site/` `.html` page as a repo-relative path. The site
+ * tree is walked rather than listed so a page added later cannot slip past
+ * SITE_PAGES and escape command verification; `site/shipped.html` is the one
+ * generated page (`phm shipped --site` renders it from merged pull request
+ * titles), so it stays out of the hand-maintained list. */
+function siteHtmlPages(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string): void => {
+    for (const name of readdirSync(dir)) {
+      const path = join(dir, name);
+      if (statSync(path).isDirectory()) walk(path);
+      else if (name.endsWith('.html')) out.push(`site/${path.slice(join(ROOT, 'site').length + 1).split('\\').join('/')}`);
+    }
+  };
+  walk(join(ROOT, 'site'));
+  return out.filter((page) => page !== 'site/shipped.html').sort();
+}
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -488,6 +506,17 @@ describe('agent docs name only real CLI commands, verbs and flags', () => {
       .map(entry => entry.path)
       .filter(path => path.startsWith('docs/') && !DOCS.includes(path));
     expect(uncovered, 'contributor today paths missing from DOCS; add them or exempt them here').toEqual([]);
+  });
+
+  it('every hand-written site page is held to the CLI facts', () => {
+    // SITE_PAGES is a hand-maintained list, so a page added under site/ and
+    // left off it escapes command, verb and flag verification the same way
+    // docs/COMMUNITY.md drifted until it joined DOCS — the public site is the
+    // front door the contributor launch sends people to. Walk the tree so the
+    // check cannot go stale; the only page kept out is the generated
+    // site/shipped.html, which siteHtmlPages already drops.
+    const uncovered = siteHtmlPages().filter((page) => !SITE_PAGES.includes(page));
+    expect(uncovered, 'site pages missing from SITE_PAGES; add them so their commands stay verified').toEqual([]);
   });
 
   it('finds node script references to check', () => {

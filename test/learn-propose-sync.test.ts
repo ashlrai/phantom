@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { proposeHarnessChanges, type ProposeOptions } from '../src/core/learn/propose.js';
 import { syncHarnessProposals } from '../src/core/learn/propose-sync.js';
+import type { LaneHealthV1 } from '../src/core/fleet/lane-health.js';
 
 // Same boundary as learn-propose.test.ts: the harness store is read as a
 // file, never through the Tier-1 registry module, so this suite stays out
@@ -54,6 +55,14 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(first.proposed).toBeGreaterThan(0);
     expect(first.recorded).toBe(first.proposed);
     expect(first.refused).toBe(0);
+    // The OPEN pool depth the pass finished with — this pass's own
+    // accepted hypotheses included, read back from the real store.
+    expect(first.openHypotheses).toBe(first.recorded);
+    // The fold's per-source read states ride the result for the pass journal.
+    expect(first.sources?.jobs).toEqual({ state: 'read', truncated: false });
+    expect(first.sources?.dispatchEvents).toEqual({ state: 'missing', truncated: false });
+    // No lane-health snapshot was supplied: clusters scored on engine shares.
+    expect(first.laneHealthKnown).toBe(false);
     // The sync is a dry run: it must never hand a hypothesis to --apply.
     expect(seenApply).toEqual([false]);
 
@@ -73,6 +82,10 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(second.proposed).toBe(first.proposed);
     expect(second.recorded).toBe(0);
     expect(second.refused).toBe(second.proposed);
+    // Every re-derived hypothesis was refused 'already recorded': the
+    // standing pool is unchanged — recorded=0 against a full pool, not
+    // against thin evidence.
+    expect(second.openHypotheses).toBe(first.recorded);
     expect(loadHarnessState().hypotheses).toHaveLength(first.recorded);
   });
 
@@ -82,7 +95,30 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(res.jobs).toBe(0);
     expect(res.proposed).toBe(0);
     expect(res.recorded).toBe(0);
+    // No store exists: the empty registry is the honest empty pool — 0,
+    // never null and never a guessed count.
+    expect(res.openHypotheses).toBe(0);
     expect(existsSync(harnessDir())).toBe(false);
+  });
+
+  it('reports the OPEN pool depth through the openCount seam, null when unobserved', async () => {
+    const measured = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW), openCount: () => 7,
+    });
+    expect(measured.state).toBe('ok');
+    expect(measured.openHypotheses).toBe(7);
+    // A throwing or absent-reading store is unknown, never a guessed count.
+    const dark = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW), openCount: () => null,
+    });
+    expect(dark.state).toBe('ok');
+    expect(dark.openHypotheses).toBeNull();
+    const throwing = await syncHarnessProposals({
+      now: () => NOW, propose: proposeFrom(LEDGER, NOW),
+      openCount: () => { throw new Error('store exploded'); },
+    });
+    expect(throwing.state).toBe('ok');
+    expect(throwing.openHypotheses).toBeNull();
   });
 
   it('counts record refusals without failing the pass', async () => {
@@ -113,6 +149,8 @@ describe('learn propose sync: daemon cadence feed', () => {
     expect(res.error).toContain('ledger exploded');
     expect(res.jobs).toBe(0);
     expect(res.recorded).toBe(0);
+    // A pass that never reached the fold reports no source states — unknown stays unknown.
+    expect(res.sources).toBeUndefined();
   });
 
   it('honors an aborted signal before reading anything', async () => {
@@ -123,5 +161,31 @@ describe('learn propose sync: daemon cadence feed', () => {
     });
     expect(res.state).toBe('ok');
     expect(called).toBe(0);
+  });
+
+  it('reports laneHealthKnown when a lane-health snapshot reaches the fold', async () => {
+    const laneHealth: LaneHealthV1 = {
+      schema: 'lanes.health.v1',
+      readOnly: true,
+      generatedAt: NOW.toISOString(),
+      window: { hours: 12, since: at(1), until: NOW.toISOString() },
+      commit: null,
+      lanes: [{
+        lane: 'claude-cli', calls: 8, errorRate: 0.25,
+        latencyP50Ms: null, latencyP95Ms: null, commit: null, stuck: [],
+      }],
+    };
+    let seen: LaneHealthV1 | null | undefined;
+    const res = await syncHarnessProposals({
+      now: () => NOW,
+      laneHealth,
+      propose: async (o) => {
+        seen = o.laneHealth;
+        return proposeFrom(LEDGER, NOW)(o);
+      },
+    });
+    expect(res.state).toBe('ok');
+    expect(seen).toBe(laneHealth);
+    expect(res.laneHealthKnown).toBe(true);
   });
 });

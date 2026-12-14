@@ -15,13 +15,22 @@ const usage = 'Usage: phm fleet queue-shape [--queue-dir <abs>] [--factor <n>] [
 export async function cmdFleetQueueShape(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   let queueDir: string | undefined, factor: number | undefined, json = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule fleet supply's work mode follows. A usage
+  // refusal is not queue evidence, so it answers with the report envelope
+  // rather than fabricating a degraded queue reading.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.queue-shape.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--queue-dir' && !queueDir && args[i + 1] && isAbsolute(args[i + 1]!)) queueDir = args[++i];
     else if (args[i] === '--factor' && factor === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) {
       factor = Number(args[++i]);
-      if (!Number.isFinite(factor) || factor <= 0) { console.error(usage); return 2; }
-    } else { console.error(usage); return 2; }
+      if (!Number.isFinite(factor) || factor <= 0) return usageFail();
+    } else return usageFail();
   }
   const dir = queueDir ?? join(runsRoot(), 'queue');
   let text: string;
@@ -53,7 +62,7 @@ export async function cmdFleetQueueShape(args: string[]): Promise<number> {
   const report = queueShape(
     parsed.rows,
     targets.lanes.map(row => ({ lane: row.lane, target: row.target, held: row.held })),
-    { ...(factor === undefined ? {} : { overDeepFactor: factor }), now: Date.now() },
+    { ...(factor === undefined ? {} : { overDeepFactor: factor }), ...(parsed.truncated ? { sourceState: 'degraded' as const } : {}), now: Date.now() },
     parsed.unhintedRows,
   );
   if (json) { console.log(JSON.stringify(report)); return 0; }

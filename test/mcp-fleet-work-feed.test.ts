@@ -101,6 +101,10 @@ describe('fleet_work_feed argument parsing', () => {
       .toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ owner: 'agent:planner' })?.filters.ownerMatch).toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ excludeOwner: 'agent:planner' })?.filters.excludeOwnerMatch).toBeTypeOf('function');
+    // holder is the claims-join counterpart of owner/excludeOwner — it
+    // implies the join exactly like open/claimable.
+    expect(parseFleetWorkFeedArgs({ holder: 'agent:planner' })?.claims).toBe(true);
+    expect(parseFleetWorkFeedArgs({ holder: 'agent:planner' })?.filters.holderMatch).toBeTypeOf('function');
     expect(parseFleetWorkFeedArgs({ since: '1800000000000' })?.filters).toMatchObject({ since: 1800000000000 });
     expect(parseFleetWorkFeedArgs({ before: '1800000000000' })?.filters).toMatchObject({ before: 1800000000000 });
     expect(parseFleetWorkFeedArgs({ contains: 'parser' })?.filters).toMatchObject({ contains: 'parser' });
@@ -122,7 +126,8 @@ describe('fleet_work_feed argument parsing', () => {
       { status: 'bogus' }, { status: 5 }, { job: 'has space' }, { job: '' },
       { repo: 'no-slash' }, { repo: 'a/b/c' }, { provider: 'bogus' }, { tier: 'bogus' },
       { priority: 'P4' }, { priority: 'p0' }, { priority: '' }, { priority: 0 }, { priority: null },
-      { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { excludeOwner: 5 }, { since: 'not-a-time' }, { since: '' },
+      { to: 'has space' }, { owner: 5 }, { excludeOwner: 'has space' }, { excludeOwner: 5 },
+      { holder: 'has space' }, { holder: 5 }, { holder: '' }, { since: 'not-a-time' }, { since: '' },
       { with: 'has space' }, { with: 5 }, { with: 'agent:planner' }, { to: 'leaders', with: 'has space' },
       { before: 'not-a-time' }, { before: '' }, { before: 5 },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },

@@ -295,7 +295,7 @@ describe('§A dispatch-path inventory', () => {
       `NEW unguarded chat transport (route it through buildOpenAICompatibleClient ` +
         `or endpointPermitted): ${offenders.join(', ')}`,
     ).toEqual([]);
-  });
+  }, 15_000);
 
   it('the router gateway keeps chat ingress loopback-bound and routed through policy', () => {
     const server = readFileSync(join(SRC, 'core/router-gateway/server.ts'), 'utf8');

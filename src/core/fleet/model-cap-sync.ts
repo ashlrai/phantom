@@ -104,6 +104,8 @@ export interface ModelCapSyncResult {
   clearsApplied: number;
   /** Whether model-caps.json was (re)written this pass. */
   wrote: boolean;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function emptyResult(state: ModelCapSyncResult['state'], jobsPath: string): ModelCapSyncResult {
@@ -288,7 +290,7 @@ export async function syncModelCapsFromJobsLedger(
           && old.reset_at === cap.reset_at)).length;
     }
     return result;
-  } catch {
-    return emptyResult('error', jobsPath);
+  } catch (err) {
+    return { ...emptyResult('error', jobsPath), error: err instanceof Error ? err.message : String(err) };
   }
 }

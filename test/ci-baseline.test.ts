@@ -11,7 +11,7 @@ const master = 'a'.repeat(40), head = 'b'.repeat(40), merged = 'c'.repeat(40), s
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach(d => rmSync(d, { recursive: true, force: true })));
 
-function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; qualification?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; unittest?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean; runAttempt?: number } = {}) {
+function github(options: { count?: number; sameHead?: boolean; touched?: string; pass?: boolean; stale?: boolean; unknown?: boolean; unreadable?: boolean; imports?: string; merged?: boolean; web?: boolean; suite?: boolean; tsc?: boolean; tap?: boolean; docs?: boolean; generated?: boolean; digest?: boolean; version?: boolean; perf?: boolean; audit?: boolean; auditOsv?: boolean; pack?: boolean; trust?: boolean | 'broker' | 'fmt' | 'test'; trustGate?: boolean; script?: boolean; fastSelect?: boolean; fastRun?: boolean; osPaths?: boolean; docsMd?: boolean; opsWorkflows?: boolean; install?: boolean; installSmoke?: boolean; membench?: boolean; lint?: boolean; lintTestFile?: boolean; realio?: boolean; verse?: boolean; flaky?: boolean; gate?: boolean; gateEvidence?: 'fail' | 'pass'; bound?: boolean; boundHead?: string; checkoutRef?: 'self' | 'other' | 'branch' | 'mixed' | 'twice' | 'envonly' | 'unpinned'; filePass?: boolean; firstPaint?: boolean; firstPaintGate?: boolean; runner?: boolean; qualification?: boolean; rust?: boolean | 'broker' | 'fmt' | 'test'; build?: boolean; buildHelper?: boolean; smoke?: boolean; unittest?: boolean; poolBridge?: boolean; recover?: boolean; preflight?: boolean; authorityDelta?: boolean; masterFixture?: string; tree?: { path: string; type?: string; mode?: string }[]; treeError?: boolean; treeTruncated?: boolean; contents?: Record<string, string>; contentsMiss?: 'error'; contentsError?: string[]; masterJobConclusion?: string; prJobConclusion?: string; extraMasterJob?: string; extraPrJob?: string; osGate?: boolean; runConclusion?: string; masterRunConclusion?: string; masterEvent?: string; prEvent?: string; noJobs?: boolean; runAttempt?: number } = {}) {
   const calls: string[][] = [];
   const gh: CloudGh = async args => {
     calls.push(args);
@@ -90,7 +90,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
         ].join('\n'));
       }
       const isMaster = endpoint.includes('/jobs/10/') || endpoint.includes('/jobs/30/');
-      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.qualification ? 'qualification-lane-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.unittest ? 'unittest-shared' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.web ? 'web-shared' : 'shared';
+      const name = options.unknown && !isMaster ? 'unknown' : isMaster && options.masterFixture !== undefined ? options.masterFixture : isMaster && options.pass ? (options.filePass ? 'pass-file' : options.web ? 'web-pass' : 'pass') : options.suite ? 'suite-shared' : options.tsc ? 'tsc-shared' : options.tap ? 'tap-shared' : options.docs ? 'docs-shared' : options.generated ? 'generated-shared' : options.digest ? 'digest-shared' : options.version ? 'version-shared' : options.perf ? 'perf-shared' : options.audit ? 'audit-shared' : options.auditOsv ? 'audit-osv' : options.pack ? 'pack-shared' : options.trust ? 'trust-shared' : options.trustGate ? 'trust-gate-shared' : options.fastSelect ? 'script-fast-select' : options.fastRun ? 'script-fast-run' : options.osPaths ? 'script-os-paths' : options.docsMd ? 'docs-md-shared' : options.opsWorkflows ? 'ops-workflows' : options.install ? 'install-shared' : options.installSmoke ? 'install-smoke-shared' : options.script ? 'script-shared' : options.membench ? 'membench-shared' : options.lint ? 'lint-shared' : options.lintTestFile ? 'lint-test-file' : options.realio ? 'realio-shared' : options.verse ? 'verse-shared' : options.flaky ? 'flaky-shared' : options.firstPaint ? 'firstpaint-shared' : options.firstPaintGate ? 'firstpaint-gate' : options.runner ? 'runner-shared' : options.qualification ? 'qualification-lane-shared' : options.rust === true ? 'rust-shared' : typeof options.rust === 'string' ? `rust-${options.rust}` : options.buildHelper ? 'build-helper-shared' : options.build ? 'build-shared' : options.smoke ? 'companion-smoke' : options.unittest ? 'unittest-shared' : options.poolBridge ? 'pool-bridge-shared' : options.recover ? 'unrelated-recover' : options.preflight ? 'preflight-reds' : options.authorityDelta ? 'authority-delta-shared' : options.web ? 'web-shared' : 'shared';
       const sha = isMaster ? master : prHead;
       let prefix: string;
       if (options.checkoutRef !== undefined) {
@@ -4906,6 +4906,77 @@ describe('CI baseline evidence', () => {
       expect(group.brief).toContain('master run no open pull request reproduced');
       expect(group.brief).toContain(group.testId);
     }
+  });
+  it('parses the authority-surface-delta step failure under the workflow identity', () => {
+    // authority-surface-delta.yml's build step is heterogeneous bash --
+    // npm ci, npx tsc and two script invocations plus a git worktree --
+    // so no every-line step qualification claims it, and its npm ci
+    // failure is not the pure-install step parseInstallFailures owns.
+    // Before this parser the run's only evidence was the bare step
+    // marker and every open PR read freshness-unknown. The step's
+    // delta-script invocation qualifies it; the group lands once under
+    // the workflow file with the npm error lines as its excerpt.
+    const failures = parseBaselineFailures(fixture('authority-delta-shared'), 'owner/repo');
+    expect(failures.map(f => f.testId)).toEqual([
+      '.github/workflows/authority-surface-delta.yml > (authority-delta)',
+    ]);
+    expect(failures[0]).toMatchObject({ file: '.github/workflows/authority-surface-delta.yml', names: '(authority-delta)' });
+    expect(failures[0]?.excerpt).toContain('ERESOLVE');
+    // Timestamped job-log lines parse identically.
+    const stamped = fixture('authority-delta-shared').split('\n').map(l => `2026-01-01T00:00:00.0000000Z ${l}`).join('\n');
+    expect(parseBaselineFailures(stamped, 'owner/repo').map(f => f.testId)).toEqual(failures.map(f => f.testId));
+  });
+  it('keeps authority-surface-delta failures owned by earlier parsers suppressed', () => {
+    // tsc diagnostics and `authority-surface: <error>` lines inside the
+    // step's output already group under (typecheck) and (build); the
+    // step marker must not mint a second identity for them. A step
+    // whose script never invokes the delta script, a passing delta
+    // step, and a bare marker with no delta context stay unparsed.
+    const step = [
+      '##[group]Run set -euo pipefail',
+      'set -euo pipefail',
+      'npm ci --ignore-scripts --no-audit --no-fund',
+      'npx tsc -p tsconfig.json',
+      'node scripts/authority-surface.mjs --out "$RUNNER_TEMP/head-surface.json"',
+      'node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"',
+      'shell: /usr/bin/bash -e {0}',
+      '##[endgroup]',
+    ];
+    const failed = (output: string[]) => [...step, ...output, '##[error]Process completed with exit code 1.'].join('\n');
+    const tsc = parseBaselineFailures(failed(['src/core/example.ts(10,5): error TS2304: Cannot find name \'foo\'.']), 'owner/repo');
+    expect(tsc.map(f => f.names)).toEqual(['(typecheck)']);
+    expect(tsc.some(f => f.names === '(authority-delta)')).toBe(false);
+    const surface = parseBaselineFailures(failed(['authority-surface: cannot resolve package phantom-secrets']), 'owner/repo');
+    expect(surface.map(f => f.testId)).toEqual(['scripts/authority-surface.mjs > (build)']);
+    // The same marker after a step that never names the delta script
+    // does not qualify, and a qualified step that passes emits nothing.
+    const other = step.map(l => l === 'node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"' ? 'node scripts/other.mjs' : l);
+    expect(parseBaselineFailures([...other, 'npm ERR! code ERESOLVE', '##[error]Process completed with exit code 1.'].join('\n'), 'owner/repo')).toEqual([]);
+    expect(parseBaselineFailures([...step, 'files-changed: 3', 'packages-changed: 1', 'digest-changed: no', 'label: none'].join('\n'), 'owner/repo')).toEqual([]);
+  });
+  it('groups authority-surface-delta failures and attributes the step inputs', async () => {
+    // The workflow is pull_request-only and pins checkout to head.sha,
+    // so its failures are PR evidence, never master-observed. With two
+    // unaffected PRs on distinct heads the group is shared-baseline and
+    // queues a master fix; a PR touching a step input is pr-caused; a
+    // singleton unaffected observation stays honestly unknown -- the
+    // same verdict the run read before this parser existed, minus the
+    // missing group.
+    const report = await analyzeCiBaseline('owner/repo', github({ authorityDelta: true, pass: true }).gh);
+    expect(report.freshness.map(p => p.state)).toEqual(['fresh', 'fresh']);
+    expect(report.master.known).toBe(true);
+    const group = report.groups.find(g => g.testId === '.github/workflows/authority-surface-delta.yml > (authority-delta)');
+    expect(group).toMatchObject({ file: '.github/workflows/authority-surface-delta.yml', names: '(authority-delta)', classification: 'shared-baseline', action: 'queue-master-fix', master: 'unknown', prs: [1, 2], unaffectedPrs: [1, 2] });
+    expect(group?.excerpt).toContain('ERESOLVE');
+    expect(report.updates.map(u => u.pr)).toEqual([1, 2]);
+    for (const touched of ['package.json', 'package-lock.json', 'scripts/authority-surface-delta.mjs', '.github/workflows/authority-surface-delta.yml', 'tsconfig.json']) {
+      const caused = await analyzeCiBaseline('owner/repo', github({ authorityDelta: true, pass: true, touched }).gh);
+      const byId = new Map(caused.groups.map(g => [g.testId, g.action]));
+      expect(byId.get('.github/workflows/authority-surface-delta.yml > (authority-delta)'), touched).toBe('pr-caused');
+    }
+    const single = await analyzeCiBaseline('owner/repo', github({ authorityDelta: true, pass: true, count: 1 }).gh);
+    const lone = single.groups.find(g => g.testId === '.github/workflows/authority-surface-delta.yml > (authority-delta)');
+    expect(lone).toMatchObject({ classification: 'unknown', action: 'unknown', prs: [1] });
   });
   it('keeps TAP indentation on timestamped job-log lines', () => {
     const block = [

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { acquireCoordination } from '../src/core/agents/claim-store.js';
 import { appendBusInbox, listBusInboxAfter, scanBusInbox } from '../src/core/fleet/bus-inbox.js';
+import { mutateBusWorkClaim } from '../src/core/fleet/bus-work-claims.js';
 import {
   formatAgentMessagesText, parseAgentMessagesQuery, parseSince, readAgentMessages,
 } from '../src/core/fleet/agent-messages.js';
@@ -211,6 +213,67 @@ describe('phm messages projection', () => {
       jobState: { jobId: 'RQ-HOFEED', feed: 'ok', job: { id: 'RQ-HOFEED', status: 'queued' } } });
     expect(byId.get('h3')).not.toHaveProperty('jobState');
     expect(formatAgentMessagesText(read(root))).toContain('job=RQ-HOFEED:queued');
+  });
+
+  it('annotates claimable work and worker handoffs with the same live held/holder evidence', () => {
+    const root = store();
+    // Real-time stamps: mutateBusWorkClaim reads Date.now() internally, so the
+    // claimable receipts must be dated at the wall clock for the acquire to
+    // see a live receipt.
+    const at = Date.now();
+    post(root, at, { id: 'm-free', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'pick this up' } });
+    post(root, at + 1, { id: 'm-taken', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'already claimed' } });
+    post(root, at + 2, { id: 'm-coord', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'coordination held' } });
+    post(root, at + 3, { id: 'm-ho', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'worker-handoff', taskId: 'RQ-M1', prompt: 'take over' } });
+    // A work.post is feed-cited, not claimable: no held evidence on it.
+    post(root, at + 4, { id: 'm-post', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work.post', jobId: 'RQ-M2', title: 'job', repo: 'a/b',
+        claimKeys: ['repo:a/b'], provider: 'devin' } });
+    post(root, at + 5, { id: 'm-note', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'note', text: 'just chat' } });
+    // Free, message-id-claimed and coordination-held coverage in one page.
+    expect(mutateBusWorkClaim({ action: 'acquire', id: 'm-taken', owner: 'nova',
+      leaseMs: 120_000, root }).status).toBe('acquired');
+    expect(acquireCoordination({ root, origin: 'resource', key: 'queue:m-coord', owner: 'atlas',
+      leaseMs: 180_000, leaseUntil: at + 120_000, sourceId: 'm-coord-src',
+      now: at, started: new Date(at).toISOString() }).status).toBe('acquired');
+
+    const result = read(root, {}, at + 60_000);
+    const byId = new Map(result.messages.map(m => [m.id, m]));
+    expect(byId.get('m-free')).toMatchObject({ held: false, holder: null });
+    expect(byId.get('m-taken')).toMatchObject({ held: true, holder: 'nova' });
+    expect(byId.get('m-coord')).toMatchObject({ held: true, holder: 'atlas' });
+    expect(byId.get('m-ho')).toMatchObject({ held: false, holder: null });
+    expect(byId.get('m-post')).not.toHaveProperty('held');
+    expect(byId.get('m-post')).not.toHaveProperty('holder');
+    expect(byId.get('m-note')).not.toHaveProperty('held');
+    const text = formatAgentMessagesText(result);
+    expect(text).toMatch(/held=yes holder=nova/);
+    expect(text).toMatch(/held=yes holder=atlas/);
+    expect(text).toMatch(/held=no/);
+    // Non-claimable rows carry no held marker at all.
+    expect(text.match(/held=/g)?.length).toBe(4);
+  });
+
+  it('reports held unknown on claimable rows when a hold store cannot be read', () => {
+    const root = store();
+    const at = Date.now();
+    post(root, at, { id: 'u-work', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'work', text: 'fake work' } });
+    post(root, at + 1, { id: 'u-note', from: 'agent:atlas', to: 'agent:nova', priority: 'P2',
+      body: { kind: 'note', text: 'chat' } });
+    const claimsDir = join(root, 'bus-work-claims');
+    mkdirSync(claimsDir, { recursive: true });
+    const claimsFile = join(claimsDir, 'claims.json');
+    writeFileSync(claimsFile, 'not json');
+    chmodSync(claimsFile, 0o600);
+    const byId = new Map(read(root, {}, at + 60_000).messages.map(m => [m.id, m]));
+    expect(byId.get('u-work')).toMatchObject({ held: null, holder: null });
+    expect(byId.get('u-note')).not.toHaveProperty('held');
   });
 
   it('reports a poisoned feed as refused on every citation, never a guessed state', () => {
@@ -986,6 +1049,49 @@ describe('phm messages projection', () => {
     }
   });
 
+  it('filters to the messages whose body provably scopes to --repo', () => {
+    const root = store();
+    // The same busBodyRepoMatch verdict every other bus read's repo filter
+    // applies: a work.post's own repo slug or any declared repo:/path:/pr:
+    // claim key scopes the body; a queue: key and a body naming no repo
+    // never match.
+    post(root, T0, { id: 'rp1', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'work.post', jobId: 'RQ-REPO1', title: 'Parser fix', repo: 'ashlrai/phantom',
+        claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**', 'queue:peer-work-abc'] } });
+    post(root, T0 + 1_000, { id: 'rp2', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/core/**', token: 'tok-1' } });
+    post(root, T0 + 2_000, { id: 'rp3', from: 'agent:worker-1', to: 'agent:planner',
+      body: { kind: 'work.release', claimKey: 'queue:peer-work-abc', token: 'tok-1', outcome: 'released' } });
+    post(root, T0 + 3_000, { id: 'rp4', from: 'agent:planner', to: 'agent:worker-2',
+      body: { kind: 'work.post', jobId: 'RQ-REPO2', title: 'Other repo', repo: 'other/repo',
+        claimKeys: ['repo:other/repo'] } });
+    post(root, T0 + 4_000, { id: 'rp5', from: 'agent:planner', to: 'agent:worker-1',
+      body: { kind: 'note', text: 'chat about ashlrai/phantom' } });
+    // The post's own repo slug and the path:-scoped claim key match; the
+    // queue:-only release, another repo's post and repo-less mail never do.
+    expect(read(root, { repo: 'ashlrai/phantom' }).messages.map(m => m.id)).toEqual(['rp2', 'rp1']);
+    // Repo names compare case-insensitively, the same verdict every other
+    // bus read's repo filter reports.
+    expect(read(root, { repo: 'Ashlrai/Phantom' }).messages.map(m => m.id)).toEqual(['rp2', 'rp1']);
+    expect(read(root, { repo: 'other/repo' }).messages.map(m => m.id)).toEqual(['rp4']);
+    expect(read(root, { repo: 'never/posted' })).toMatchObject({ matched: 0, messages: [] });
+    // --repo composes with the other filters; matched counts only the rows
+    // every filter accepts and limit caps the page, not the count.
+    expect(read(root, { repo: 'ashlrai/phantom', job: 'RQ-REPO1' }).messages.map(m => m.id)).toEqual(['rp1']);
+    expect(read(root, { repo: 'ashlrai/phantom', kind: 'reply' })).toMatchObject({ matched: 0, messages: [] });
+    expect(read(root, { repo: 'ashlrai/phantom', limit: 1 }))
+      .toMatchObject({ matched: 2, messages: [{ id: 'rp2' }] });
+  });
+
+  it('parses --repo against the owner/name slug grammar and refuses anything else', () => {
+    expect(parseAgentMessagesQuery({ repo: 'ashlrai/phantom' })).toEqual({ ok: true, query: { repo: 'ashlrai/phantom' } });
+    expect(parseAgentMessagesQuery({ repo: 'Ashlrai/Phantom', kind: 'reply', limit: '5' }))
+      .toEqual({ ok: true, query: { repo: 'ashlrai/phantom', kind: 'reply', limit: 5 } });
+    for (const bad of ['', 'not-a-repo', 'a/b/c', 'has space', 'a/', '/b', 'x'.repeat(300)]) {
+      expect(parseAgentMessagesQuery({ repo: bad }).ok).toBe(false);
+    }
+  });
+
   it('serves the same read at GET /api/verse/agent-bus/messages', async () => {
     const calls: unknown[] = [];
     const api = createAgentBusApi({ messages: query => { calls.push(query); return { schema: 'agent-messages.v1', source: 'missing', messages: [], matched: 0, omitted: 0, skipped: 0 }; } });
@@ -996,11 +1102,11 @@ describe('phm messages projection', () => {
       const handled = await api(ctx, { url, headers: {} } as never, res, url.split('?')[0]!, 'GET');
       return { handled, status: status || (res as { statusCode: number }).statusCode, body };
     };
-    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&key=repo%3Aashlrai%2Fphantom&limit=5');
+    const ok = await send('/api/verse/agent-bus/messages?since=1704067200000&before=1704153600000&agent=claude&kind=ask&priority=P0&job=RQ-JOB1&thread=t-1&channel=eng&topic=general&contains=parser%20fix&from=atlas&excludeFrom=grok&inReplyTo=m-1&id=m-2&bodyKind=work.post&result=failed&key=repo%3Aashlrai%2Fphantom&repo=ashlrai%2Fphantom&limit=5');
     expect(ok.handled).toBe(true);
     expect(ok.status).toBe(200);
     expect(JSON.parse(ok.body)).toMatchObject({ schema: 'agent-messages.v1' });
-    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed', key: 'repo:ashlrai/phantom' }]);
+    expect(calls).toEqual([{ kind: 'ask', priority: 'P0', job: 'RQ-JOB1', thread: 't-1', channel: 'eng', topic: 'general', contains: 'parser fix', since: 1704067200000, before: 1704153600000, agent: 'claude', limit: 5, from: 'atlas', excludeFrom: 'grok', inReplyTo: 'm-1', id: 'm-2', bodyKind: 'work.post', result: 'failed', key: 'repo:ashlrai/phantom', repo: 'ashlrai/phantom' }]);
     expect((await send('/api/verse/agent-bus/messages?limit=0')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?topic=has%20space')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?kind=chatter')).status).toBe(400);
@@ -1018,6 +1124,8 @@ describe('phm messages projection', () => {
     expect((await send('/api/verse/agent-bus/messages?result=released')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?key=not-a-key')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?key=repo%3Aa%2Fb&key=repo%3Ac%2Fd')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?repo=not-a-repo')).status).toBe(400);
+    expect((await send('/api/verse/agent-bus/messages?repo=a%2Fb&repo=c%2Fd')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?id=a&id=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?from=a&from=b')).status).toBe(400);
     expect((await send('/api/verse/agent-bus/messages?excludeFrom=a&excludeFrom=b')).status).toBe(400);

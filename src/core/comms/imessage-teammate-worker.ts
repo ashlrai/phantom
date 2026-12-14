@@ -18,7 +18,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { classifyTeammateIntent as classifyInboxIntent, markTeammateTextsAnswered, readTeammateTexts } from './imessage-teammate-inbox.js';
 import { isTeammateTaskPeer, runTeammateTasks } from './imessage-teammate-tasks.js';
 import { approvedTeammateHandle, reconcileTeammateMessage, sendApprovedTeammateMessage, type TeamTransportOptions } from './imessage-teammate-transport.js';
-import { isTeammateResponderStore, TEAMMATE_WORK_LANES, TEAMMATE_WORK_REPOS } from './imessage-teammate-receipts.js';
+import { isTeammateResponderStore, TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, TEAMMATE_WORK_LANES, TEAMMATE_WORK_REPOS } from './imessage-teammate-receipts.js';
 import type { TeammateResponderStore, TeammateWorkReceipt } from './imessage-teammate-receipts.js';
 
 type Store = TeammateResponderStore;
@@ -34,7 +34,6 @@ export interface TeammateWorkerOptions extends TeamTransportOptions {
 }
 const MAX_BYTES = 1024 * 1024;
 const CLAIM_MS = 120000;
-const DAY_MS = 86400000;
 
 // Node has no built-in flock. This fixed program shares dispatchd's POSIX lock;
 // all paths, state and message-derived bytes arrive as data, never shell code.
@@ -88,7 +87,7 @@ with os.fdopen(regular(os.path.join(queue, 'ready.lock'), os.O_WRONLY | os.O_APP
 function queueTeammateWork(text: string, runs: string, store: Store, save: () => void, now: number): QueuedWork {
   const request = scrubSecrets(text).replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 2000);
   const hash = createHash('sha256').update(request.normalize('NFKC').toLowerCase()).digest('hex');
-  store.jobs = (store.jobs ?? []).filter(job => job.state !== 'queued' || now - job.at < DAY_MS);
+  store.jobs = (store.jobs ?? []).filter(job => job.state !== 'queued' || now - job.at < TEAMMATE_JOB_QUEUED_TTL_MS);
   let job = store.jobs.find(value => value.hash === hash);
   if (job?.state === 'queued') return job;
   const queue = resolve(runs, 'queue');
@@ -96,7 +95,7 @@ function queueTeammateWork(text: string, runs: string, store: Store, save: () =>
   if (/[\t\r\n]/.test(prompts)) throw new Error('Invalid queue path');
   ensurePrivateDirectory(queue); ensurePrivateDirectory(prompts);
   if (!job) {
-    if (store.jobs.length >= 512) throw new Error('Teammate work receipts full');
+    if (store.jobs.length >= TEAMMATE_RESPONDER_MAX_JOBS) throw new Error('Teammate work receipts full');
     const repo = new RegExp(`\\b(${[...TEAMMATE_WORK_REPOS].sort((a, b) => b.length - a.length).join('|')})\\b`, 'i').exec(request)?.[1]?.toLowerCase() ?? 'phantom';
     const lane = [...request.matchAll(/\b(?:lane(?:\s*[:=]\s*|\s+)|on\s+)([a-z][a-z0-9-]*)\b/gi)]
       .map(match => match[1].toLowerCase()).find(value => (TEAMMATE_WORK_LANES as readonly string[]).includes(value));
@@ -188,7 +187,7 @@ export async function runTeammateResponder(cfg: AshlrConfig, options: TeammateWo
     const store = parsed;
     const save = (): void => {
       const value = JSON.stringify(store);
-      if (Buffer.byteLength(value) > MAX_BYTES || store.replies.length > 256) throw new Error('Teammate receipts full');
+      if (Buffer.byteLength(value) > MAX_BYTES || store.replies.length > TEAMMATE_RESPONDER_MAX_REPLIES) throw new Error('Teammate receipts full');
       writePrivateFileAtomically(join(dir, `.${randomUUID()}.tmp`), path, value, { anchorPath: dir, label: 'Teammate receipts' });
     };
     // Retention by count as well as age: keep the newest settled receipts. An
@@ -210,10 +209,10 @@ export async function runTeammateResponder(cfg: AshlrConfig, options: TeammateWo
         .filter(row => (row.state === 'sent' || row.state === 'suppressed') && !open.has(row.rowid))
         .sort((a, b) => a.at - b.at);
       for (const victim of evictable) {
-        if (store.replies.length < 256) break;
+        if (store.replies.length < TEAMMATE_RESPONDER_MAX_REPLIES) break;
         store.replies.splice(store.replies.indexOf(victim), 1);
       }
-      return store.replies.length < 256;
+      return store.replies.length < TEAMMATE_RESPONDER_MAX_REPLIES;
     };
     // Fair scan rounds: each round sweeps every unanswered text at or below the
     // rowid ceiling frozen when the round opened, oldest rowid first, across as

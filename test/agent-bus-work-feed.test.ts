@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { projectBusWorkFeed } from '../src/core/agents/bus-work-feed.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobDivergedResult, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
+import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, busWorkJobDivergedResult, formatBusWorkFeed, formatBusWorkFeedJob, projectBusWorkFeedView,
   sliceBusWorkFeedView, type BusWorkFeedClaims, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../src/core/agents/bus-work-feed-read.js';
 import { createAgentChannel, registerAgentIdentity } from '../src/core/agents/bus-identity.js';
 import { workFeedSchema, type Participant, WORK_STATUSES } from '../src/core/agents/bus-v2-schema.js';
@@ -61,6 +61,17 @@ describe('retained v2 work projection', () => {
     if (plain.status !== 'ok') throw new Error('fixture refused');
     expect(plain.feed.jobs[0]).not.toHaveProperty('dispatch');
     expect(plain.feed.jobs[0]?.title).toBe('Review');
+    expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
+  });
+  it('keeps each declared claim scope once when a post repeats one', () => {
+    // A work.post claimKeys list names a scope set; a repeated spelling would
+    // only make the claim-next walk retry an identical acquire and repeat the
+    // key across the hold, block and display projections. The job keeps each
+    // declared scope once, in declaration order.
+    const repeated = { ...post, claimKeys: ['repo:a/b', 'path:a/b:src/**', 'repo:a/b', 'queue:job-9', 'path:a/b:src/**'] };
+    const result = projectBusWorkFeed([receipt(repeated)]);
+    if (result.status !== 'ok') throw new Error('fixture refused');
+    expect(result.feed.jobs[0]?.claimKeys).toEqual(['repo:a/b', 'path:a/b:src/**', 'queue:job-9']);
     expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
   });
   it('carries the announcement envelope\'s priority band onto the job and keeps it across status moves', () => {
@@ -166,6 +177,32 @@ describe('retained v2 work projection', () => {
     expect(projected.feed.jobs[0]).toMatchObject({ status: 'running', detail: 'halfway', updatedAt: 200 });
     expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-2',
       result: { id: 'm-3', from: 'agent:worker', outcome: 'complete', receivedAt: 300 } });
+  });
+  it('keeps cursor order for status and result citations when receipt clocks move backwards', () => {
+    // `receivedAt` is receipt-clock evidence, never ordering: the projection
+    // walks rows in cursor order, so a later-cursor envelope stamped with an
+    // earlier clock must still win its citation slot — the same rule the
+    // monotonic-clock cases prove, here with the clocks inverted.
+    const status = (cursor: number, s: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.status', jobId: 'job', status: s }, cursor), receivedAt });
+    const result = (cursor: number, outcome: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.result', jobId: 'job', claimKey: 'repo:a/b',
+        queueId: `peer-work-${'a'.repeat(32)}`, receiptId: `pw-${'b'.repeat(32)}`, outcome },
+        cursor, 'agent:worker'), receivedAt });
+    const projected = projectBusWorkFeed([
+      { ...receipt(post, 1), receivedAt: 900 },
+      status(2, 'running', 800),
+      status(3, 'blocked', 100),   // newest status — smallest clock on the page
+      result(4, 'complete', 50),
+      result(5, 'failed', 10),     // newest result — smallest clock on the page
+    ]);
+    if (projected.status !== 'ok') throw new Error('fixture refused');
+    // m-3 and m-5 are the cursor-last envelopes of their kind even though
+    // their receivedAt values are the oldest on the page: cursor order, not
+    // the receipt clock, decides which envelopes a job cites.
+    expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-3',
+      result: { id: 'm-5', from: 'agent:worker', outcome: 'failed', receivedAt: 10 } });
+    expect(projected.feed.jobs[0]).toMatchObject({ status: 'blocked', updatedAt: 100 });
   });
   it('resolves omitted providers only through explicit participant metadata', () => {
     const { provider: _provider, ...withoutProvider } = post;
@@ -916,6 +953,81 @@ describe('work-feed view filters', () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
+  it('matches --holder over the claims join hold owners under the same identity-label rule', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bus-feed-holder-'));
+    try {
+      expect(registerAgentIdentity({ handle: 'atlas', aliases: ['a-cloud'] }, { root }).status).toBe('created');
+      expect(registerAgentIdentity({ handle: 'nova' }, { root }).status).toBe('created');
+      const jobs = [
+        viewJob({ id: 'held-handle', owner: 'agent:nova', updatedAt: 400 }),
+        viewJob({ id: 'held-alias', owner: 'agent:nova', updatedAt: 300 }),
+        viewJob({ id: 'held-mixed', owner: 'agent:nova', updatedAt: 200 }),
+        viewJob({ id: 'free', owner: 'agent:nova', updatedAt: 100 }),
+      ];
+      const claims: BusWorkFeedClaims = { source: 'available', truncated: false, holds: [
+        { jobId: 'held-handle', claimKey: 'repo:ashlrai/phantom', owner: 'agent:atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:x' },
+        { jobId: 'held-alias', claimKey: 'repo:ashlrai/phantom', owner: 'a-cloud', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:y' },
+        // One matching hold is enough: 'held-mixed' also carries a nova hold.
+        { jobId: 'held-mixed', claimKey: 'repo:ashlrai/phantom', owner: 'atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:z' },
+        { jobId: 'held-mixed', claimKey: 'queue:q', owner: 'agent:nova', leaseUntil: 500,
+          origin: 'queue', sourceId: 'work:w' },
+        // A hold on a job the feed does not list never fabricates a match.
+        { jobId: 'ghost', claimKey: 'repo:ashlrai/phantom', owner: 'agent:atlas', leaseUntil: 500,
+          origin: 'resource', sourceId: 'work:g' },
+      ] };
+      const result = okResult(jobs, claims);
+      const shown = (holder: string, at: string = root): string[] => {
+        const view = projectBusWorkFeedView(result, { holderMatch: busWorkFeedHolderMatcher(holder, { root: at }) });
+        if (view.status !== 'ok') throw new Error('expected an ok view');
+        return view.jobs.map(job => job.id).sort();
+      };
+      // atlas and every spelling of her identity hold all three jobs — the
+      // hold rows' recorded owner labels resolve through the registry.
+      for (const ref of ['atlas', 'a-cloud', 'agent:atlas']) {
+        expect(shown(ref)).toEqual(['held-alias', 'held-handle', 'held-mixed']);
+      }
+      // nova holds only 'held-mixed' — her other holds sit on jobs she does
+      // not hold, and 'free' carries no hold at all.
+      expect(shown('nova')).toEqual(['held-mixed']);
+      expect(shown('ghost')).toEqual([]);
+      // Holds regroup under the shown jobs only.
+      const atlasView = projectBusWorkFeedView(result, { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) });
+      expect(atlasView.status === 'ok' && atlasView.claims?.holds.map(hold => hold.jobId).sort())
+        .toEqual(['held-alias', 'held-handle', 'held-mixed', 'held-mixed']);
+      // The filter composes with the other dimensions like every feed filter.
+      const composed = projectBusWorkFeedView(result, {
+        holderMatch: busWorkFeedHolderMatcher('atlas', { root }), status: 'done' });
+      expect(ids(composed)).toEqual([]);
+      const composedHit = projectBusWorkFeedView(result, {
+        holderMatch: busWorkFeedHolderMatcher('nova', { root }), status: 'queued' });
+      expect(ids(composedHit)).toEqual(['held-mixed']);
+      // A read without the claims join decides over an empty hold set —
+      // honest empty, never a guessed holder.
+      expect(ids(projectBusWorkFeedView(okResult(jobs), { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) }))).toEqual([]);
+      // An unavailable hold table is equally honest: claims.source says so
+      // and no job lists.
+      const unavailable = okResult(jobs, { source: 'unavailable', truncated: false, holds: [] });
+      expect(ids(projectBusWorkFeedView(unavailable, { holderMatch: busWorkFeedHolderMatcher('atlas', { root }) }))).toEqual([]);
+      // An unresolvable ref or unreadable registry keeps exact-label
+      // matching — 'Atlas' names no registered label, so only a hold row
+      // literally owned 'Atlas' would match; none does.
+      expect(shown('Atlas')).toEqual([]);
+      const bad = mkdtempSync(join(tmpdir(), 'bus-feed-holder-bad-'));
+      try {
+        mkdirSync(join(bad, 'agent-identities'), { mode: 0o700 });
+        writeFileSync(join(bad, 'agent-identities', 'registry.json'), '{invalid', { mode: 0o600 });
+        // Exact-label fallback: 'atlas' finds only the hold literally owned
+        // 'atlas' (held-mixed); 'agent:atlas' finds only the hold literally
+        // owned 'agent:atlas' (held-handle) — never the alias rows.
+        expect(shown('atlas', bad)).toEqual(['held-mixed']);
+        expect(shown('agent:atlas', bad)).toEqual(['held-handle']);
+      } finally { rmSync(bad, { recursive: true, force: true }); }
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
   it('passes non-ok reads through untouched', () => {
     const refused: BusWorkFeedReadResult = { status: 'refused', reason: 'duplicate-job', receipts: 2, skipped: 0, asOf: 'now' };
     expect(projectBusWorkFeedView(refused, { repo: 'a/b', provider: 'devin', claimable: true, since: 1, before: 2, contains: 'x' })).toBe(refused);
@@ -995,6 +1107,29 @@ describe('work-feed job line rendering', () => {
       .toContain('receipt=m-9');
     // No retained result: the suffix stays absent entirely, never a placeholder.
     expect(formatBusWorkFeedJob(feedJob())).not.toContain('result=');
+  });
+
+  it('marks a diverged job with a trailing diverged on the job line and feed', () => {
+    // The same busWorkJobDivergedResult verdict --diverged filters on: a
+    // terminal result newer than the last status move while the job still
+    // reads open ends the line with ` diverged`, the marker work mine's job
+    // lines already keep — so a feed row names the owed reconciliation
+    // without a second filtered read.
+    const diverged = feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } });
+    expect(formatBusWorkFeedJob(diverged)).toMatch(/receipt=m-9 diverged$/);
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [diverged], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
+      .toContain('receipt=m-9 diverged');
+    // A result the last status already reflects, an in-flight outcome, a
+    // terminal job and a job with no result never mark — absent, never a
+    // `diverged=no` passed off as a verdict.
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 300,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'admitted', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'done', updatedAt: 50,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob())).not.toContain('diverged');
   });
 
   it('clips and single-lines dispatch text like every other feed field', () => {

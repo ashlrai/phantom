@@ -98,3 +98,23 @@ it('distinguishes missing, malformed and empty inventory without writing', async
   writeFileSync(file, JSON.stringify({ version: 'drive.nodes.v1', sequence: 0, observedAt: 0, nodes: [], leader: null, jobs: [] }));
   expect((await run(['--json'])).code).toBe(0);
 });
+it('answers --json usage refusals with the snapshot envelope on stdout', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  // --json is read off raw argv, so it answers even when a later token — or a
+  // --now value that is not a date — is what fails the parse.
+  for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--now', '--json'], ['--now', 'garbage', '--json']]) {
+    log.mockClear();
+    expect(await cmdFleetNodes(args)).toBe(2);
+    const body = JSON.parse(String(log.mock.calls[0]![0]));
+    expect(body).toMatchObject({ schema: 'phantom.nodes.v1', readOnly: true });
+    expect(body.error).toContain('Invalid arguments');
+    expect(error).toHaveBeenCalled();
+  }
+  // Text mode keeps the refusal on stderr and prints nothing to stdout.
+  log.mockClear();
+  error.mockClear();
+  expect(await cmdFleetNodes(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalled();
+});

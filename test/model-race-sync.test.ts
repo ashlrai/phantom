@@ -17,6 +17,7 @@ import * as path from 'node:path';
 import type { AshlrConfig, WorkItem } from '../src/core/types.js';
 import {
   syncModelRaceSample,
+  isModelRaceDesignedAbsence,
   MODEL_RACE_MAX_PER_DAY,
 } from '../src/core/fleet/model-race-sync.js';
 import { readRacingJournalSummary, type RaceResult } from '../src/core/fleet/model-racing.js';
@@ -224,6 +225,24 @@ describe('model-race-sync gates', () => {
       race: vi.fn(async () => { throw new Error('runner exploded'); }),
     });
     expect(result).toMatchObject({ raced: false, reason: 'race-error' });
+  });
+});
+
+describe('isModelRaceDesignedAbsence', () => {
+  it('classifies every pre-spend gate reason as a designed absence', () => {
+    for (const reason of [
+      'disabled', 'aborted', 'daily-cap', 'min-interval',
+      'no-candidates', 'no-judge', 'engine-unavailable:local-coder',
+      'engine-unavailable:claude',
+    ]) {
+      expect(isModelRaceDesignedAbsence(reason), reason).toBe(true);
+    }
+  });
+
+  it('never classifies work or failure reasons as designed absences', () => {
+    for (const reason of ['raced', 'journal-incomplete', 'race-error', '']) {
+      expect(isModelRaceDesignedAbsence(reason), reason).toBe(false);
+    }
   });
 });
 

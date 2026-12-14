@@ -10,18 +10,18 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export interface LaneModelLaunch { lane: string; tier: string | null; model: string; at: string | null }
-export interface LaneModelTierRow { tier: string; model: string | null; via: string | null }
+interface LaneModelLaunch { lane: string; tier: string | null; model: string; at: string | null }
+interface LaneModelTierRow { tier: string; model: string | null; via: string | null }
 export interface LaneModelLane { lane: string; family: string; tiers: LaneModelTierRow[]; lastLaunch: LaneModelLaunch | null; mismatch: boolean }
 export interface LaneModelSnapshot {
-  schema: 'fleet.lane-models.v1'; generatedAt: string; tiers: string[]; lanes: LaneModelLane[];
+  schema: 'fleet.lane-models.v1'; readOnly: true; generatedAt: string; tiers: string[]; lanes: LaneModelLane[];
   sources: {
     models: { state: 'healthy' | 'missing' | 'degraded'; file: 'models.json'; entries: number };
     launches: { state: 'healthy' | 'missing' | 'degraded'; file: 'metrics/jobs.jsonl'; launches: number; dropped: number };
   };
 }
 /** runsDir: `$ASHLR_RUNS_DIR` else `~/.ashlr-runs`; models.json + metrics/jobs.jsonl beneath it. */
-export interface LaneModelViewOptions { runsDir?: string; modelsPath?: string; now?: () => Date }
+interface LaneModelViewOptions { runsDir?: string; modelsPath?: string; now?: () => Date }
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const LANE_RE = /^[a-z][a-z0-9-]{0,62}$/;
@@ -114,7 +114,7 @@ export async function readLaneModelConfig(runsDir: string): Promise<ReadonlyMap<
 export async function getLaneModelSnapshot(opts: LaneModelViewOptions = {}): Promise<LaneModelSnapshot> {
   const runsDir = opts.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const snapshot: LaneModelSnapshot = {
-    schema: 'fleet.lane-models.v1', generatedAt: (opts.now ?? (() => new Date()))().toISOString(),
+    schema: 'fleet.lane-models.v1', readOnly: true, generatedAt: (opts.now ?? (() => new Date()))().toISOString(),
     sources: {
       models: { state: 'missing', file: 'models.json', entries: 0 },
       launches: { state: 'missing', file: 'metrics/jobs.jsonl', launches: 0, dropped: 0 } },

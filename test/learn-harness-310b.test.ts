@@ -368,8 +368,10 @@ describe('rollbackHarness', () => {
 describe('store', () => {
   it('writes 0600 in a 0700 directory, and a missing or mangled file is the baseline', async () => {
     await passingExperiment();
-    expect(statSync(harnessStatePath()).mode & 0o777).toBe(0o600);
-    expect(statSync(harnessDir()).mode & 0o777).toBe(0o700);
+    if (process.platform !== 'win32') {
+      expect(statSync(harnessStatePath()).mode & 0o777).toBe(0o600);
+      expect(statSync(harnessDir()).mode & 0o777).toBe(0o700);
+    }
     writeFileSync(harnessStatePath(), '{not json', { mode: 0o600 });
     expect(loadHarnessState().versions.map((v) => v.id)).toEqual([BASELINE_VERSION_ID]);
     expect(activeHarness()).toBeNull();

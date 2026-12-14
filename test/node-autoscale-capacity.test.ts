@@ -742,7 +742,7 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity', malformed, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
       expect(await cmdNodeRoute(['--bogus', '--json'])).toBe(2);
     } finally { console.log = log; }
-    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
       schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
     expect(JSON.parse(lines[1]!).error.message).toMatch(/node-capacity\.v1/);
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
@@ -1048,6 +1048,47 @@ describe('phm node capacity / route CLI', () => {
     } finally { console.log = log; }
   });
 
+  it('marks readOnly on the invocations that write nothing and leaves --out unmarked', async () => {
+    const { mkdtempSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-readonly-'));
+    const out = join(dir, 'cap.json');
+    const measure = async () => snap();
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // A bare measurement writes nothing, so its --json reply carries the
+      // same readOnly marker every node read stamps — the would-be
+      // invocation rule lanes applies to --init.
+      expect(await cmdNodeCapacity(['--json'], { measure })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'capacity', readOnly: true,
+        schema: 'phantom.node-capacity.v1' });
+      // --out persists the document, so that spelling stays unmarked even
+      // though the printed document itself is unchanged.
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--out', out, '--json'], { measure })).toBe(0);
+      expect(existsSync(out)).toBe(true);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'capacity', schema: 'phantom.node-capacity.v1' });
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
+      // The = spelling is the same write intent.
+      lines.length = 0;
+      const eq = join(dir, 'eq.json');
+      expect(await cmdNodeCapacity([`--out=${eq}`, '--json'], { measure })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
+      // Usage failures follow the same intent: no --out names a read, an
+      // --out spelling — even one the validator rejects — names the write.
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--bogus', '--json'], { measure })).toBe(2);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'capacity', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--out', out, '--bogus', '--json'], { measure })).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
+    } finally { console.log = log; }
+  });
+
   it('prints text-mode capacity at display precision and keeps unknown unknown', async () => {
     const { nodeCapacityText } = await import('../src/cli/node-capacity.js');
     // A previous sample 90 s back makes swapouts/min a repeating decimal, and
@@ -1089,5 +1130,86 @@ describe('phm node capacity / route CLI', () => {
     const text = nodeCapacityText(doc);
     expect(text).toContain('growth 0.50 GiB/min, growing yes');
     expect(text).toContain('swap-growth');
+  });
+
+  it('refuses an explicit --previous that is missing, invalid or not a capacity document', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-prev-'));
+    const bad = join(dir, 'bad.json');
+    writeFileSync(bad, '{not json');
+    const wrong = join(dir, 'wrong.json');
+    writeFileSync(wrong, JSON.stringify({ hello: 'world' }));
+    const missing = join(dir, 'missing.json');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // An explicit --previous is an operator assertion the file exists and
+      // parses — the same refusal route gives --capacity/--costs/--jobs,
+      // never a silent drop that would report fresh swap growth as if none
+      // was supplied.
+      for (const [path, want] of [
+        [missing, 'cannot read'],
+        [bad, 'not valid JSON'],
+        [wrong, 'is not a phantom.node-capacity.v1 document'],
+      ] as const) {
+        lines.length = 0;
+        expect(await cmdNodeCapacity(['--previous', path, '--json'], { measure: async () => snap() })).toBe(2);
+        const error = JSON.parse(lines.at(-1)!).error;
+        expect(error.message).toContain('--previous');
+        expect(error.message).toContain(want);
+      }
+      // A readable capacity document still supplies the rates: 500 swapouts
+      // and 1 GiB of swap growth over the 60 s gap.
+      const good = join(dir, 'good.json');
+      writeFileSync(good, JSON.stringify(computeNodeCapacity(snap({
+        measuredAtMs: T0 - 60_000,
+        swap: { usedBytes: 6 * GIB, totalBytes: 8 * GIB, swapoutsTotal: 500 },
+      }))));
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--previous', good, '--json'], { measure: async () => snap() })).toBe(0);
+      const doc = JSON.parse(lines.at(-1)!);
+      expect(doc.swap.swapouts_per_min).toBe(500);
+      expect(doc.swap.growth_bytes_per_min).toBe(GIB);
+      expect(doc.basis.notes.some((n: string) => n.includes('could not be used'))).toBe(false);
+    } finally { console.log = log; }
+  });
+
+  it('notes an unusable implicit --out previous instead of dropping it silently', async () => {
+    const { mkdtempSync, writeFileSync, readFileSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-outprev-'));
+    const corrupt = join(dir, 'cap.json');
+    writeFileSync(corrupt, '{truncated');
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // The scheduled-writer path: --out doubles as the previous document.
+      // A corrupt file must not kill the measurement, but the document has
+      // to say why its rates and learned footprints report fresh.
+      expect(await cmdNodeCapacity(['--out', corrupt, '--json'], { measure: async () => snap() })).toBe(0);
+      const doc = JSON.parse(lines.at(-1)!);
+      const note = doc.basis.notes.find((n: string) => n.includes('could not be used'));
+      expect(note).toContain(corrupt);
+      expect(note).toContain('not valid JSON');
+      // The note is part of the written document, so the next run's --out
+      // read sees a valid previous again.
+      const written = JSON.parse(readFileSync(corrupt, 'utf8'));
+      expect(written.basis.notes).toContain(note);
+      // A missing --out (first run) and a valid one stay note-free.
+      lines.length = 0;
+      const fresh = join(dir, 'fresh.json');
+      expect(await cmdNodeCapacity(['--out', fresh, '--json'], { measure: async () => snap() })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).basis.notes.some((n: string) => n.includes('could not be used'))).toBe(false);
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--out', corrupt, '--json'], { measure: async () => snap() })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).basis.notes.some((n: string) => n.includes('could not be used'))).toBe(false);
+    } finally { console.log = log; }
   });
 });

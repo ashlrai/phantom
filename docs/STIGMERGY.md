@@ -149,6 +149,18 @@ mutation refused (`unknown-claim`, `bad-token`, `expired`, `lost-race`,
 `invalid-lease`, `unavailable`), `1` unexpected failure. Every verb accepts
 `--json`.
 
+The three reads — `list`, `show` and `resume` — also take
+`--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`). The flag
+prints the same read as one bounded block bracketed by `BEGIN`/`END
+UNTRUSTED STIGMERGY TRAIL` markers, the same untrusted-data discipline
+every agent-bus read applies when a host feeds output to a CLI's next
+turn: marker notes, owner labels, worktree and checkpoint paths, and the
+saved checkpoint's goal/done/next/evidence text are agent-authored data —
+`resume`'s `next` items are literally the steps a predecessor wrote for
+whoever picks the work up — never execution authority. With `--json` the
+block rides beside the full read as `framed`; the write verbs take no
+frame.
+
 ## Reading the environment
 
 A fresh agent joining a machine runs `phm trail list` and sees the world as
@@ -158,8 +170,21 @@ are served to MCP-connected agents as `ashlr_agent_bus_trail` on the native
 `phm mcp` gateway — `op` `list`, `show` or `resume` mirroring the three CLI
 verbs, `list` taking the same filter set (`status`, `job`, `key`, `repo`,
 `owner`, `excludeOwner`, `contains`, `since`, `before`, `limit`) the CLI
-flags apply, with `resume` returning the parsed checkpoint — so an agent that only
-speaks MCP sees the same marker views, the same missing/available/unavailable
+flags apply, with `resume` returning the parsed checkpoint — and to agents
+living on the fleet CLI as `phm fleet trail`, the identical
+`listTrailClaimsFiltered` read under the same filter grammar (`--status`,
+`--job`, `--key`, `--repo`, `--owner`, `--exclude-owner`, `--contains`,
+`--since`, `--before`, `--limit`) plus `--root <absolute>` retargeting only
+the identity registry the owner filters resolve through while the marker
+store stays host-enrolled, `--frame <cli>` and `--json`; the same
+claim/beat/release lifecycle is spelled on the fleet CLI as
+`phm fleet trail-write <claim|beat|release>` — the identical
+`claimTrail`/`beatTrail`/`releaseTrail` cores and the same
+`agent-bus.trail-write.v1` receipt `ashlr_agent_bus_trail_write` returns,
+with `save`/`sweep` and the `show`/`resume` single-marker reads staying on
+`phm trail` — so an
+agent that only speaks MCP or only lives on `phm fleet` sees the same
+marker views, the same missing/available/unavailable
 store honesty and the same `unreadable`/`truncated` coverage qualifiers
 without shelling out. `resume` on an
 expired key returns the last saved goal, done/next lists and evidence —

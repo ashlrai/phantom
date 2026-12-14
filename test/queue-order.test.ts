@@ -114,9 +114,25 @@ describe('readQueueOrder', () => {
       '  5  RQ-BARE  phantom  claude  mid  age unknown',
     ]);
   });
+  it('marks the launch field truncated when ready.tsv exceeds the parser row bound', async () => {
+    const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\tmid\t/p`).join('\n') + '\n';
+    await writeFile(ready, big);
+    const order = await readQueueOrder(opts());
+    expect(order.truncated).toBe(true);
+    expect(order.count).toBe(50_000);
+  });
 });
 
 describe('steerQueue', () => {
+  it('refuses queue-too-large on a truncated parse rather than drop the tail', async () => {
+    const big = Array.from({ length: 50_001 }, (_, i) => `RQ-T${i}\tphantom\tclaude\tmid\t/p`).join('\n') + '\n';
+    await writeFile(ready, big);
+    const before = await read('ready.tsv');
+    await expect(steerQueue({ action: 'top', id: 'RQ-T0' }, opts())).rejects.toMatchObject({ code: 'queue-too-large', status: 503 });
+    await expect(steerQueue({ action: 'drop', id: 'RQ-T0', dryRun: true }, opts())).rejects.toMatchObject({ code: 'queue-too-large' });
+    expect(await read('ready.tsv')).toBe(before);
+    expect(await readdir(queue)).not.toContain('ready.tsv.bak');
+  });
   it('top moves the row to the front, keeps a backup and logs the change', async () => {
     const report = await steerQueue({ action: 'top', id: 'RQ-TWO' }, opts({ by: 'desktop' }));
     expect(isQueueAction(report)).toBe(true);
@@ -209,7 +225,11 @@ describe('steerQueue', () => {
     expect(await read('ready.tsv')).toBe(START.replace(`${row('RQ-ONE', 'claude')}\n`, ''));
     expect(await read('dropped.tsv')).toBe(`${row('RQ-ONE', 'claude')}\n`);
     expect(await read('ready.tsv.bak')).toBe(START);
-    expect(await read('router-queue.md')).toContain('- DROPPED 09:15 dispatchd RQ-ONE (P1, repo=phantom): one.\n- READY RQ-LATER');
+    // markDropped swaps router-queue.md through replaceQueueText (python3 + fcntl.flock,
+    // src/core/queue/dedupe.ts): POSIX only, best effort, a silent no-op on Windows.
+    if (process.platform !== 'win32') {
+      expect(await read('router-queue.md')).toContain('- DROPPED 09:15 dispatchd RQ-ONE (P1, repo=phantom): one.\n- READY RQ-LATER');
+    }
     expect(await read('dispatch-events.log')).toContain('QUEUE_DROPPED RQ-ONE src=phm-queue by=cli');
   });
   it.each([{ action: 'top', id: 'RQ-TWO' }, { action: 'lane', id: 'RQ-ONE', lane: 'devin' }, { action: 'drop', id: 'RQ-ONE' }] as const)('--dry-run $action leaves every file unchanged', async request => {
@@ -282,7 +302,8 @@ describe('phm queue', () => {
     expect(await run(['drop', 'RQ-ONE'])).toMatchObject({ code: 0, out: 'Dropped RQ-ONE (was 2 of 4). Its row is kept in queue/dropped.tsv.' });
     expect(await ids()).not.toContain('RQ-ONE');
     expect(await run(['top', 'RQ-NOPE'])).toMatchObject({ code: 1, err: 'That job is not in the queue.' });
-    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ error: 'That job is not in the queue.', code: 'job-not-found' });
+    expect(JSON.parse((await run(['top', 'RQ-NOPE', '--json'])).out)).toEqual({ schemaVersion: 1, command: 'top',
+      error: { code: 'job-not-found', message: 'That job is not in the queue.', fix: 'Run: phm queue top --help' } });
     for (const bad of [['top'], ['lane', 'RQ-ONE'], ['drop', 'RQ-ONE', 'extra'], ['top', 'RQ-ONE', '--force']]) expect((await run(bad)).code).toBe(2);
     expect((await run(['top', '--help'])).out).toContain('phm queue drop <id>');
   });

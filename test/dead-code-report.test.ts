@@ -102,6 +102,30 @@ describe('dead-code report', () => {
     expect(report.unreachable).toEqual(['src/raycast/src/unused.ts']);
   });
 
+  it('roots a source file a package.json script runs through tsx or node', () => {
+    const report = deadCodeReport(fixture({
+      'package.json': JSON.stringify({
+        scripts: {
+          dev: 'tsx src/cli/index.ts',
+          'eval:routing': 'tsx src/core/routing-eval/main.ts',
+          'eval:memory': 'tsx scripts/evaluate-memory.ts',
+          build: 'node scripts/build.mjs',
+        },
+      }),
+      // The dispatcher never imports routing-eval — the only live edge into it
+      // is the eval:routing npm script, so without the package-scripts root the
+      // entry and the module it pulls in report unreachable.
+      'src/cli/index.ts': "import './cli-dep.js';",
+      'src/cli/cli-dep.ts': '',
+      'src/core/routing-eval/main.ts': "import './scorer.js';",
+      'src/core/routing-eval/scorer.ts': '',
+      'src/dead.ts': '',
+      'scripts/evaluate-memory.ts': '',
+      'scripts/build.mjs': '',
+    }));
+    expect(report.unreachable).toEqual(['src/dead.ts']);
+  });
+
   it('reports unresolved relative imports and malformed source without executing it', () => {
     const report = deadCodeReport(fixture({
       'test/broken.test.ts': "import '../src/missing.js';",

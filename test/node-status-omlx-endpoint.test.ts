@@ -15,19 +15,22 @@
  * reply and contributor status's `localLaneEndpoint` pay, once per read
  * and only when a live node actually advertises a local-model cap; 'down'
  * (the refused connection — nothing listening) tags the node's line
- * `local lanes cannot serve …` with the `omlx serve` fix, while 'up',
+ * `local lanes cannot serve …` with the endpoint's own fix — `omlx serve`,
+ * upgraded to install-first when the same read proves the `omlx` CLI
+ * itself absent — while 'up',
  * 'unknown' and an unrun probe attach nothing — unknown stays unknown,
  * never a guessed dead lane. Only live sessions annotate (an expired
  * node's recovery re-join refreshes caps anyway), a pool witness store is
  * skipped (member nodes' endpoints live on their own machines), and the
  * --json view stays the pure projection.
  */
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
-import type { LocalLaneProbeDeps, OmlxEndpointDeps } from '../src/core/drive/nodes/local-model-caps.js';
+import type { LocalLaneProbeDeps, OmlxCliDeps, OmlxEndpointDeps } from '../src/core/drive/nodes/local-model-caps.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
 import { cmdNodeFleet } from '../src/cli/node-fleet.js';
 
@@ -78,10 +81,12 @@ function capture() {
 /** The 16 GB enabled plan produces ['omlx','omlx-work']; a bare --caps
  *  build join merges them, so the node's advertised local caps match the
  *  plan ('current' — the plan-drift clause stays quiet) and only the
- *  endpoint leg can mark the line. */
-const laneDeps = (endpoint: OmlxEndpointDeps): LocalLaneProbeDeps => ({
+ *  endpoint leg can mark the line. The cli seam defaults to no executable
+ *  at any candidate path — the proven-down fix then names the
+ *  commissioning install, deterministically, never this host's real omlx. */
+const laneDeps = (endpoint: OmlxEndpointDeps, cli: OmlxCliDeps = { executable: () => false }): LocalLaneProbeDeps => ({
   configPath, totalBytes: () => 16 * GiB, platform: 'darwin', arch: 'arm64',
-  headroom: headroom(), endpoint,
+  headroom: headroom(), endpoint, cli,
 });
 
 describe('status/list oMLX endpoint honesty', () => {
@@ -99,12 +104,35 @@ describe('status/list oMLX endpoint honesty', () => {
       const status = nodeLine(lines.at(-1)!, 'mini');
       expect(status).toContain('local lanes cannot serve');
       expect(status).toContain('no oMLX server answered on this machine');
-      expect(status).toContain('jobs requiring omlx,omlx-work fail until `omlx serve` runs');
+      // laneDeps' cli seam proves no `omlx` binary, so the fix names the
+      // commissioning install before `omlx serve` — serve alone cannot run.
+      expect(status).toContain('jobs requiring omlx,omlx-work fail until the `omlx` CLI is installed and `omlx serve` runs');
       expect(fetchSpy).toHaveBeenCalledTimes(1);
       lines.length = 0;
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(nodeLine(lines.at(-1)!, 'mini')).toContain('local lanes cannot serve');
       expect(fetchSpy).toHaveBeenCalledTimes(2);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('keeps the bare `omlx serve` fix when the CLI probe proves it installed', async () => {
+    const lines = capture();
+    try {
+      writeFileSync(configPath, JSON.stringify(enable));
+      const store = new MemoryStore();
+      // executable hits every candidate and run answers --version 0: the
+      // 'installed' verdict keeps the serve-only remedy — install is not
+      // demanded of a machine that has the CLI.
+      const cli: OmlxCliDeps = { executable: () => true,
+        run: vi.fn(() => ({ status: 0 })) as unknown as typeof spawnSync };
+      const deps = { store, phmVersion: version, localLanes: laneDeps({ fetch: asFetch(refusedFetch()) }, cli) };
+      expect(await cmdNodeFleet('join', ['--node', 'mini', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      const status = nodeLine(lines.at(-1)!, 'mini');
+      expect(status).toContain('local lanes cannot serve');
+      expect(status).toContain('fail until `omlx serve` runs');
+      expect(status).not.toContain('CLI is installed');
     } finally { vi.restoreAllMocks(); }
   });
 

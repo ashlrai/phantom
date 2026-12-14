@@ -42,6 +42,8 @@ export interface QueueOrderV1 {
   /** Lanes a job can move to: known and not held. */
   lanes: string[];
   jobs: QueueOrderJob[];
+  /** True when ready.tsv exceeded the parser's row bound — count, parked and jobs cover only the parsed prefix. */
+  truncated?: boolean;
 }
 export interface QueueActionRequest { action: QueueOrderAction; id: string; lane?: string; dryRun?: boolean }
 export interface QueueActionV1 {
@@ -59,7 +61,7 @@ export interface QueueActionV1 {
   /** One plain sentence saying what changed. */
   message: string;
 }
-export type QueueSteerCode = 'job-not-found' | 'lane-closed' | 'queue-missing' | 'queue-busy';
+export type QueueSteerCode = 'job-not-found' | 'lane-closed' | 'queue-missing' | 'queue-busy' | 'queue-too-large';
 
 export function isQueueOrder(value: unknown): value is QueueOrderV1 {
   return isPlainRecord(value) && value.schema === 'queue.order.v1' && value.version === 1 && Array.isArray(value.jobs) && Array.isArray(value.lanes)

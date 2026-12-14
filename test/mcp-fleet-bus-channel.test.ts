@@ -94,6 +94,7 @@ describe('fleet_bus_channel argument parsing', () => {
       thread: 't-1', priority: 'P1', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', contains: '  Parser   Fix ',
       inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.post', result: 'admitted', key: 'repo:acme/widgets',
+      repo: 'acme/widgets',
     });
     expect(parsed).toMatchObject({
       channel: 'ops', after: 3, limit: 10, matched: true,
@@ -102,6 +103,7 @@ describe('fleet_bus_channel argument parsing', () => {
         thread: 't-1', priority: 'P1', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, contains: 'parser fix',
         inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.post', result: 'admitted', key: 'repo:acme/widgets',
+        repo: 'acme/widgets',
       },
     });
   });
@@ -121,6 +123,8 @@ describe('fleet_bus_channel argument parsing', () => {
       { channel: 'ops', result: 'bogus' }, { channel: 'ops', result: 'released' }, { channel: 'ops', result: '' }, { channel: 'ops', result: 5 },
       { channel: 'ops', key: 'not a claim key' }, { channel: 'ops', key: '' }, { channel: 'ops', key: 'repo:' },
       { channel: 'ops', key: 'path:acme/widgets:../escape' }, { channel: 'ops', key: 5 }, { channel: 'ops', key: null },
+      { channel: 'ops', repo: 'not a repo' }, { channel: 'ops', repo: '' }, { channel: 'ops', repo: 'has space' },
+      { channel: 'ops', repo: 'acme' }, { channel: 'ops', repo: 5 }, { channel: 'ops', repo: null },
       { channel: 'ops', priority: 'P9' }, { channel: 'ops', priority: 1 }, { channel: 'ops', priority: 'p0' },
       { channel: 'ops', since: 'never' }, { channel: 'ops', since: 5 }, { channel: 'ops', since: '' },
       { channel: 'ops', before: 'never' }, { channel: 'ops', before: 5 }, { channel: 'ops', before: '' },
@@ -193,12 +197,13 @@ describe('fleet_bus_channel reader', () => {
       channel: 'ops', topic: 'alerts', since: '1800000000000', before: '1700000000000', contains: 'Parser Fix',
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'note', result: 'reserved', key: 'repo:acme/widgets',
+      repo: 'acme/widgets',
     })!, { read });
     expect(seenPage).toMatchObject({
       topic: 'alerts', since: 1800000000000, before: 1700000000000, contains: 'parser fix',
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', job: 'RQ-1', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'note', result: 'reserved',
-      key: 'repo:acme/widgets',
+      key: 'repo:acme/widgets', repo: 'acme/widgets',
     });
   });
 
@@ -242,6 +247,7 @@ describe('fleet_bus_channel MCP tool', () => {
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
     expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
   });
 
   it.each([
@@ -251,6 +257,7 @@ describe('fleet_bus_channel MCP tool', () => {
     [{ channel: 'ops', after: -1 }], [{ channel: 'ops', matched: 'yes' }],
     [{ channel: 'ops', priority: 'P9' }], [{ channel: 'ops', topic: 'Bad Topic!' }], [{ channel: 'ops', result: 'bogus' }],
     [{ channel: 'ops', key: 'not a claim key' }], [{ channel: 'ops', key: '' }], [{ channel: 'ops', key: 5 }],
+    [{ channel: 'ops', repo: 'not a repo' }], [{ channel: 'ops', repo: '' }], [{ channel: 'ops', repo: 5 }],
     [{ channel: 'ops', since: 'never' }], [{ channel: 'ops', before: 'never' }], [{ channel: 'ops', contains: '' }], [{ channel: 'ops', extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busChannel = vi.fn();

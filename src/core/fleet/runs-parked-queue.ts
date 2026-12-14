@@ -161,6 +161,27 @@ export function localTimestamp(raw: string): { at: string; ms: number } {
   return { at: raw, ms: Number.NaN };
 }
 
+/** Leading `YYYY-MM-DD HH:MM:SS` stamp every dispatchd ev() line carries. */
+export const JOURNAL_STAMP_PREFIX = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/;
+
+/**
+ * ISO instant of the first timestamped line in an append-only journal's
+ * retained text — the evidence floor a bounded tail read actually reaches.
+ * Append-only journals are written in time order, so the leading stamped
+ * line is the oldest retained record; null when no stamped line exists.
+ * Callers compare it against their window start to state partial coverage
+ * honestly rather than reporting a window the tail cannot reach.
+ */
+export function journalStartIso(text: string): string | null {
+  for (const line of text.split('\n')) {
+    const match = JOURNAL_STAMP_PREFIX.exec(line);
+    if (match === null) continue;
+    const ms = localTimestamp(match[1]!).ms;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  return null;
+}
+
 function parseSkips(text: string, nowMs: number, limit?: number): { skips: PrecheckSkip[]; last24h: number; dropped: number; repeatedSkips: QueueHealthReport['repeatedSkips'] } {
   const rows: Array<{ value: PrecheckSkip; ms: number; order: number }> = [];
   let dropped = 0;
@@ -208,8 +229,10 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > max)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - max) : 0;
-    const buffer = Buffer.alloc(Math.min(info.size, max));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - max - 1) : 0;
+    const buffer = Buffer.alloc(info.size - start);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, start + length);
@@ -316,8 +339,19 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   let routerQueueText: string | null | undefined;
   /** Private prompt paths captured from raw cells — never emitted publicly. */
   const rawDepPromptByJob = new Map<string, string>();
-  for (const raw of readySource.text.split('\n')) {
-    if (parsedRows.length >= 50_000) break; // Match the shared parser's row bound.
+  const readyLines = readySource.text.split('\n');
+  let queueRowsTruncated = false;
+  for (let li = 0; li < readyLines.length; li++) {
+    const raw = readyLines[li]!;
+    if (parsedRows.length >= 50_000) { // Match the shared parser's row bound.
+      // Rows past the bound are unseen, so the lane/ready/parked counts
+      // below cover only a prefix — flag the source degraded, never exact.
+      queueRowsTruncated = readyLines.slice(li).some(rest => {
+        const restLine = rest.replace(/\r$/, '');
+        return restLine.trim() !== '' && !restLine.trimStart().startsWith('#');
+      });
+      break;
+    }
     const line = raw.replace(/\r$/, '');
     if (!line.trim() || line.trimStart().startsWith('#')) continue;
     const cells = line.split('\t').map((cell) => cell.trim());
@@ -357,14 +391,14 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
       const resolved = spec === 'invalid' || (cells[1] ?? '').includes('/')
         ? null : resolveReadyMarketRow(cells, spec ?? {});
       if (resolved === null) {
-        result = { rows: [], dropped: 1, invalid: 1, unhinted: 0, unhintedRows: [] };
+        result = { rows: [], dropped: 1, invalid: 1, unhinted: 0, unhintedRows: [], truncated: false };
       } else if (resolved.hint === null) {
         result = { rows: [], dropped: 0, invalid: 0, unhinted: 1,
-          unhintedRows: [{ id: first, repo: cells[1] ?? '', tier: cells[3] ?? '' }] };
+          unhintedRows: [{ id: first, repo: cells[1] ?? '', tier: cells[3] ?? '' }], truncated: false };
       } else {
         result = { rows: [{ id: first, status: 'READY', pool: resolved.hint,
           tier: cells[3], repo: cells[1] || undefined, title: cells[4] }],
-          dropped: 0, invalid: 0, unhinted: 0, unhintedRows: [] };
+          dropped: 0, invalid: 0, unhinted: 0, unhintedRows: [], truncated: false };
       }
     } else {
       const input = positional && PARKED.test(first) ? `status=${first}\t${cells.slice(1).join('\t')}` : line;
@@ -484,7 +518,7 @@ export async function readFleetQueue(opts: { runsDir?: string; now?: () => numbe
   for (const job of depPromptByJob.keys()) {
     if (seenReady.has(job)) depPromptByJob.delete(job);
   }
-  if (malformed) readySource.state = 'degraded';
+  if (malformed || queueRowsTruncated) readySource.state = 'degraded';
   const readyTotal = ready + unhinted;
   const skips = parseSkips(skipsSource.text, now, opts.limit);
   if (skips.dropped) skipsSource.state = 'degraded';

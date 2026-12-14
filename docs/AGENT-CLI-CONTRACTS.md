@@ -150,7 +150,12 @@ each lifecycle state (`pending`, `sent`, `answered`, `expired`), newest
 unified inbox lists only pending/sent questions and approvals still owed an
 answer; this is the only read that reaches answered, expired and report
 rows. Output is JSON on stdout only with `--json`; without it the same rows
-print as scannable text blocks.
+print as scannable text blocks. `ashlr fleet comms-requests` is the fleet
+spelling of the same read — both dispatch through the one
+`runCommsRequestsCli` parse-and-render over `readCommsRequestsView`, so
+the flags, filters, JSON snapshots, watch stream, frame block and exit
+codes are identical and the request text/options/answers stay marked
+untrusted agent- or channel-authored data on both surfaces.
 
 | Result | Exit | JSON |
 | --- | --- | --- |
@@ -205,6 +210,7 @@ phm comms requests --status sent --json
 phm comms requests --type approval --status answered --since 7d --contains merge-gate --json
 phm comms requests --status sent --watch --interval-ms 5000
 phm comms requests --status sent --frame claude
+ashlr fleet comms-requests --status answered --json
 ```
 
 ## Graph

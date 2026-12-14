@@ -36,10 +36,12 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { isAbsolute, join } from 'node:path';
+import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile, providerSessionEnv } from '../drive/nodes/provider-binary.js';
+import { capSpellSuggestions } from '../drive/nodes/cap-suggest.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
-import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
+import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
+import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -94,7 +96,7 @@ export interface DoctorNode {
   ready: boolean;
 }
 export interface NodesDoctor {
-  schema: typeof NODES_DOCTOR_SCHEMA; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[];
+  schema: typeof NODES_DOCTOR_SCHEMA; readOnly: true; schemaVersion: 1; asOf: string; nodes: DoctorNode[]; reasons: string[];
   /** The command a computer runs to join this registry: the pool enrollment
    * command when this computer belongs to a node pool (`pool: true` — every
    * computer can enroll with it), or this standalone store's own join
@@ -115,6 +117,16 @@ export interface NodesDoctorDeps {
    *  on their own machine — and 'up'/'unknown'/an unrun probe mark
    *  nothing: unknown stays unknown, never a guessed verdict. */
   omlxEndpoint?: OmlxEndpointDeps;
+  /** This computer's node-pool role — the same answer `readPoolConfig`
+   *  gives the fleet verbs' delegation check — consulted only when the
+   *  registry read failed, to tell a broken store the verbs themselves
+   *  need (the standalone nodes/nodes.json, the backup witness store, an
+   *  invalid pool config) from a pool primary's display mirror, whose
+   *  corruption degrades `phm nodes` but leaves join/beat/pull working
+   *  over the SSH witness. Injectable so tests never touch a real home;
+   *  the default reads the live config, and a config that cannot be read
+   *  counts as blocking — the verbs refuse on it too. */
+  poolRole?: () => 'primary' | 'backup' | 'worker' | null;
 }
 
 /** unknowns and gaps are reasons and fixes, not a log: several checks can share
@@ -123,7 +135,17 @@ export interface NodesDoctorDeps {
 const note = (list: string[], msg: string): void => { if (!list.includes(msg)) list.push(msg); };
 
 const LOGIN: Partial<Record<string, string>> = { claude: 'claude auth login', codex: 'codex login' };
-const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['codex'], devin: ['devin'], gemini: ['gemini'], 'local-model': ['ollama', 'omlx', 'llama-server'] };
+/** What "install it" names when the lane name does not say what to install:
+ * local-model is the report name for the oMLX cap family, whose only install
+ * is the commissioning doc's dedicated venv — a bare "Install it" would not
+ * say what the lane needs or where the steps live. */
+const INSTALL: Partial<Record<string, string>> = { 'local-model': 'oMLX (docs/OMLX-SMALL-MACS.md)' };
+/** The binary whose presence proves a lane's CLI installed. `local-model` is
+ * the doctor/`--can-take` report name for the oMLX cap family
+ * (capServesLane → isLocalModelCap): only `omlx` — the CLI `omlx serve` runs
+ * from — backs those caps, so an ollama or llama-server install must not
+ * read as this lane installed. */
+const BINARY: Record<DoctorLane, string[]> = { claude: ['claude'], codex: ['codex'], devin: ['devin'], gemini: ['gemini'], 'local-model': ['omlx'] };
 const STATUS_ARGS: Partial<Record<DoctorLane, string[]>> = { claude: ['auth', 'status', '--json'], codex: ['login', 'status'] };
 /** Lanes with a Phantom-runnable sign-in check. Everything else — devin,
  * gemini, the community agent-CLI caps — can only ever report sign-in
@@ -140,8 +162,18 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   executable: (path: string) => boolean = executableFile): NodeProbeReply {
   // 'ok' the CLI answered 0; 'failed' it ran to a nonzero exit — a real verdict;
   // 'unknown' it could not be spawned, was killed or timed out — never a verdict.
+  // The --version and sign-in checks run under the same scrubbed session env
+  // the join's provider probes pay (providerSessionEnv): a bare {PATH, HOME}
+  // stripped USER/LOGNAME and the CLI-home vars a login lives under
+  // (CLAUDE_CONFIG_DIR, CODEX_HOME, the XDG dirs), so this probe could read a
+  // signed-in machine as signed-out while `phm node contributor status`, the
+  // join reply and `phm node status`/`list` — all on probeProviderStates —
+  // reported ok: two surfaces disagreeing on the same machine's sign-in. HOME
+  // pins to the probed home so a test's scratch home stays isolated; every
+  // other var is the allowlisted session set, secrets dropped.
+  const sessionEnv = { ...providerSessionEnv(), HOME: home };
   const probe = (binary: string, args: string[]): 'ok' | 'failed' | 'unknown' => {
-    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: { PATH: process.env['PATH'], HOME: home } });
+    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: sessionEnv });
     return r.error || r.status === null ? 'unknown' : r.status === 0 ? 'ok' : 'failed';
   };
   const lanes: NodeProbeReply['lanes'] = {};
@@ -152,7 +184,17 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
     // `--version` is installed yet unverifiable — an honest
     // unknown, never "not installed" (that fix would reinstall working software)
     // and never "signed out" (the sign-in check never ran).
-    const present = BINARY[lane].flatMap(name => binaryCandidates(name, { home })).filter(executable);
+    // Install dirs binaryCandidates' shared allowlist does not carry: the
+    // oMLX commissioning doc installs `omlx` into a dedicated user venv at
+    // ~/.local/share/ashlr/omlx-venv (docs/OMLX-SMALL-MACS.md), outside every
+    // generic CLI dir — without it a correctly commissioned node reads
+    // "not installed".
+    const extraDirs = lane === 'local-model' && isAbsolute(home)
+      ? [join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin')] : [];
+    const present = BINARY[lane].flatMap(name => [
+      ...binaryCandidates(name, { home }),
+      ...extraDirs.map(dir => join(dir, name)),
+    ]).filter(executable);
     const binary = present.find(path => probe(path, ['--version']) === 'ok');
     const status = STATUS_ARGS[lane];
     let signedIn: boolean | Unknown = false;
@@ -261,6 +303,21 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const view = readNodesView(deps.view);
   let registry: ReturnType<typeof readNodesRegistry> | null = null;
   try { registry = deps.view.readRegistry(); } catch { /* disk stays unknown */ }
+  // A failed registry read is this computer's own defect only when the file
+  // that failed is one `phm node` verbs actually read. readNodesRegistry
+  // throws 'Node list unreadable' for the standalone nodes/nodes.json, the
+  // backup witness store, an invalid pool config and a pool primary's
+  // primary-mirror.json alike — but the mirror is display evidence ("no
+  // path loads this as authority", pool-host.ts), so on a primary its
+  // corruption degrades `phm nodes` while join/beat/pull still reach the
+  // witness over SSH, and this computer stays ready. Every other role —
+  // or a config that cannot be read at all, which the verbs refuse on —
+  // means the broken store is one the verbs need, so self cannot take
+  // jobs and the row gets a gap instead of a silent "ready for jobs".
+  const storeBlocksVerbs = registry === null && (() => {
+    try { return (deps.poolRole ?? (() => readPoolConfig()?.role ?? null))() !== 'primary'; }
+    catch { return true; }
+  })();
   const nowMs = Date.parse(view.asOf);
   const safeProbe = async (row: NodeRow) => { try { return await deps.probe(row.name, row.isSelf); } catch { return null; } };
   const rows = view.nodes.filter(n => only === undefined || n.name === only);
@@ -311,6 +368,25 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // For an unjoined computer that state line is the same enrollment command
     // the membership line above prints, so the generic form would only repeat it.
     if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
+    // A live session whose heartbeat aged past the router's freshness window
+    // keeps its claims but is offered no new work — the same heartbeatStale
+    // verdict `phm node status` prints as `live (heartbeat stale)`. "ready
+    // for jobs" would certify the one thing it cannot do, so it is a gap:
+    // the remedy is restoring the beat on that computer (its beat watch, or
+    // the pool worker that holds it), which `phm node status` there names.
+    // An offline computer is already covered by its reachability gap.
+    if (row.heartbeatStale === true && row.reachable !== false) {
+      note(gaps, `${row.name}: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — \`phm node status\` there names the session.`);
+    }
+    // This computer's own registry read failed on a store the verbs need:
+    // join, beat, pull and the claim verbs all refuse on it, so lane, disk
+    // and repo readiness cannot make the row "ready for jobs" — the same
+    // broken-store verdict `phm node contributor status` reports as
+    // localNodesStore, here as the gap that keeps `ready` honest. Peers are
+    // untouched: their stores live on their own machines.
+    if (row.isSelf && storeBlocksVerbs) {
+      note(gaps, `${row.name}: this computer's node registry could not be read — the store file failed its integrity checks, so the \`phm node\` verbs that read it refuse until it is repaired; inspect the file the \`phm node\` error names and, if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.`);
+    }
     const lanes = doctorLanesFor(row, probe).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
     // This computer with no node records has the same unseen advertisement a
     // memberless peer does — a first join, or a rejoin after leave removed
@@ -329,7 +405,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
       // status still shows in the lane list, but only an advertised lane can
       // produce a fix line or a readiness unknown.
       if (c.status === 'not-installed') {
-        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not installed. Install it on that computer${login ? `, then run \`${login}\`` : ''}.`);
+        if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not installed. Install ${INSTALL[c.lane] ?? 'it'} on that computer${login ? `, then run \`${login}\`` : ''}.`);
       } else if (c.status === 'signed-out') {
         if (c.advertised) note(gaps, `${row.name}: ${c.lane} is not signed in. ${login ? `Run \`${login}\`` : `Sign in to ${c.lane}`} on that computer.`);
         else note(caveats, `${row.name}: ${c.lane} is installed but signed out and not advertised — sign in, then advertise it at join to serve ${c.lane} jobs`);
@@ -360,15 +436,35 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
         note(caveats, `${row.name}: ${c.lane} is ready but not advertised — ${fix}`);
       }
     }
+    // An advertised cap that near-misses a known lane spelling claims a lane
+    // no job requires — the join's capSuggestions warning is a one-shot reply
+    // and nothing re-flags it, so without this caveat the computer reads
+    // ready while the intended lane silently takes nothing. The check is the
+    // same pure vocabulary match (no machine probe), exact for peer rows
+    // too: the advertised names are all it reads. It stays a caveat, never a
+    // gap — capability names are open, so the advertisement may be deliberate
+    // and `ready` does not wait on a spelling guess.
+    if (row.lanes !== UNKNOWN) {
+      const pairs = Object.entries(capSpellSuggestions(row.lanes))
+        .map(([typed, fix]) => `'${typed}' looks like '${fix}'`).join(', ');
+      if (pairs !== '') {
+        note(caveats, `${row.name}: advertised caps that look like misspellings of known lanes — ${pairs}; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed).`);
+      }
+    }
     // The oMLX endpoint is machine state the lane checks cannot see: a
     // 'local-model ok' row still cannot serve its advertised caps while
     // nothing listens on the loopback endpoint, so the proven-down read
     // earns its own fix line — `omlx serve` is the whole remedy, the same
-    // one `phm node lanes` and the join reply name. Only this computer is
-    // ever probed (omlxEndpoint above), and only the proven 'down' verdict
-    // marks: 'up' serves, 'unknown' is a check that could not complete.
+    // one `phm node lanes` and the join reply name, unless the lane probe
+    // already proved the `omlx` CLI itself absent: then the serve step
+    // cannot run at all and the fix is the commissioning install first —
+    // the same omlxEndpointFix wording every other surface prints. Only
+    // this computer is ever probed (omlxEndpoint above), and only the
+    // proven 'down' verdict marks: 'up' serves, 'unknown' is a check that
+    // could not complete.
     if (row.isSelf && omlxEndpoint === 'down') {
-      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until \`omlx serve\` runs (docs/OMLX-SMALL-MACS.md).`);
+      const localModel = lanes.find(c => c.lane === 'local-model');
+      note(gaps, `${row.name}: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs ${omlxEndpointFix(localModel?.status === 'not-installed' ? 'missing' : undefined)} (docs/OMLX-SMALL-MACS.md).`);
     }
     // gh is a capability, not a lane CLI: its verdict lives on the node record
     // (`auth`), stamped by the join that advertised gh and refreshed by
@@ -404,7 +500,7 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const join = registry === null ? null
     : registry.pool !== null ? { command: poolJoinCommand(registry.pool)!, pool: true }
     : { command: 'phm node join --owner <scope> --watch', pool: false };
-  return { schema: NODES_DOCTOR_SCHEMA, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons, join };
+  return { schema: NODES_DOCTOR_SCHEMA, readOnly: true, schemaVersion: 1, asOf: view.asOf, nodes, reasons: view.reasons, join };
 }
 
 export function doctorText(report: NodesDoctor): string {

@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { BOT_ID_PATTERN } from '../agents/bot-templates.js';
-import { claimKeysOverlap, parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
+import { claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, participantSchema, providerSchema, type Participant } from '../agents/bus-v2-schema.js';
 import { readAgentRegistry, resolveAgent, type AgentIdentityKeyFor } from '../agents/bus-identity.js';
 import { coordinationRoot, coordinationRowBlocks, listCoordination, releaseCoordinationBySource, type CoordinationView } from '../agents/claim-store.js';
 import { busWorkFeedJobIdsBlockedByKey, readBusWorkFeed, type BusWorkFeedJob } from '../agents/bus-work-feed-read.js';
@@ -89,7 +89,7 @@ function ownerOptions(o: SeatOptions): OwnerThreadOptions {
   const runsDir = o.runs ?? (o.home ? runs(o) : fixedOwnerRunsDir());
   return { runsDir, settings, transports: liveOwnerTransports(settings, runsDir), busRoot: fleet(o) };
 }
-const SEAT_FILE_MAX_BYTES = 4 * 1024 * 1024;
+export const SEAT_FILE_MAX_BYTES = 4 * 1024 * 1024;
 async function safe(o: SeatOptions, file: string) {
   for (const path of [join(o.home ?? homedir(), '.phantom'), root(o)]) {
     try { if (!(await lstat(path)).isDirectory()) throw new Error('Unsafe bot directory.'); }
@@ -291,6 +291,37 @@ export function filterBotSeatsRosterByClaimKey(view: BotSeatsRoster, key: string
   return { ...view, seats: view.seats.filter(row => row.claims.some(claim => claimKeysOverlap(key, claim.key))) };
 }
 /**
+ * The `--state` read filter `phm bots seats` applies to the roster view:
+ * keep only rows whose projected lifecycle state exactly equals the value —
+ * the same `SeatState['state']` vocabulary `phm bots handoffs --state` and
+ * `readSeatHandoffsPlan`'s `state` filter apply, so a roster narrowed to
+ * draining seats names the same rows the handoff plan selects. A kept row
+ * still reports its honest `acceptsNewWork`, quota evidence, claims,
+ * in-flight jobs and handoffs — the filter selects seats, never narrows a
+ * seat's own fields. Like `--seat`/`--key` it narrows, never fabricates: a
+ * state no seat reports returns the view with an empty `seats` list and
+ * the same `handoffsSkipped` the unfiltered read reports.
+ */
+export function filterBotSeatsRosterByState(view: BotSeatsRoster, state: SeatState['state']): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.state === state) };
+}
+/**
+ * The `--accepts-new-work`/`--not-accepting-new-work` read filters `phm bots
+ * seats` applies to the roster view: keep only rows whose `acceptsNewWork`
+ * verdict equals `accepts` — the same admission `seatMayClaim` applies
+ * (active lifecycle state plus measured quota evidence), so "which seats can
+ * take work right now" and "which cannot" are each one roster read instead
+ * of a client-side pass over the whole view. `false` keeps the seats that
+ * cannot admit work — draining, idle or unmeasured-quota rows alike, each
+ * still reporting its honest state and quota evidence so the reason stays
+ * visible rather than collapsing into a bare boolean. Like the other
+ * filters it narrows, never fabricates: a verdict no seat reports returns
+ * the view with an empty `seats` list and the same `handoffsSkipped`.
+ */
+export function filterBotSeatsRosterByAcceptsNewWork(view: BotSeatsRoster, accepts: boolean): BotSeatsRoster {
+  return { ...view, seats: view.seats.filter(row => row.acceptsNewWork === accepts) };
+}
+/**
  * The same seat views `listSeats` computes — quota evidence, projected
  * lifecycle state, `acceptsNewWork`, live claims, in-flight jobs and recent
  * handoffs — minus the persist-on-read lifecycle write `phm bots seats`
@@ -456,6 +487,93 @@ export function inspectSeatStore(home?: string): SeatStoreInspection {
 
   return { source: degraded ? 'unavailable' : 'available', seats, states, handoffs, notices };
 }
+
+/** One seat-store file's byte verdict for the capacity read —
+ * `inspectSeatFile`'s sibling that keeps `stat.size` even past
+ * `SEAT_FILE_MAX_BYTES`: 'missing' a verified-absent path, 'available' the
+ * on-disk byte size of a regular non-link file (over-bound included — the
+ * point is measuring the wall `safe()` trips, not tripping it),
+ * 'unavailable' a path `safe()` would refuse that is not simply absent (a
+ * non-regular file, a symlink, an unreadable stat). */
+export type SeatStoreFileSize =
+  | { source: 'missing' }
+  | { source: 'available'; bytes: number }
+  | { source: 'unavailable' };
+
+/** The seat store's per-file byte probe — `inspectSeatStore`'s sibling for
+ * the unified inbox's store-capacity leg: the same directory and file rules,
+ * byte sizes instead of row counts, and never a write. `source` is the
+ * directory verdict ('missing' an absent bots directory, 'unavailable' a
+ * directory level `safe()` would refuse, 'available' a probed one); each
+ * file field carries that file's `SeatStoreFileSize`. It reads no seat
+ * contents — a corrupt-but-small file is the count probe's verdict, not a
+ * capacity one. */
+export interface SeatStoreSizes {
+  source: 'missing' | 'available' | 'unavailable';
+  seats: SeatStoreFileSize;
+  states: SeatStoreFileSize;
+  handoffs: SeatStoreFileSize;
+  notices: SeatStoreFileSize;
+}
+
+function seatFileSize(dir: string, name: string): SeatStoreFileSize {
+  try {
+    const stat = lstatSync(join(dir, name));
+    // lstat never follows a link, so a symlink's isFile() is already false —
+    // the same refusal `safe()` and `inspectSeatFile` apply. The size is
+    // kept even past SEAT_FILE_MAX_BYTES: this probe exists to measure the
+    // wall, where the readers only trip it.
+    if (!stat.isFile()) return { source: 'unavailable' };
+    return { source: 'available', bytes: stat.size };
+  } catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+}
+
+/**
+ * Read-only byte probe of the seat store's four files — the same
+ * `<home>/.phantom/bots` directory rule and per-file `lstat` checks
+ * `inspectSeatStore` runs, reporting `stat.size` per file instead of parsed
+ * row counts. Never throws and never writes: an absent bots directory is a
+ * verified-missing store; a directory level failing the `safe()` checks
+ * reports every file 'unavailable'. A file `safe()` would refuse —
+ * non-regular, a symlink, an unstat-able path — reports 'unavailable' for
+ * that file alone while the others still report what they really hold. A
+ * regular file over `SEAT_FILE_MAX_BYTES` still reports 'available' with
+ * its true size: that oversize IS the capacity verdict the unified inbox's
+ * store-capacity leg itemizes.
+ */
+export function inspectSeatStoreSizes(home?: string): SeatStoreSizes {
+  const unavailable = (): SeatStoreFileSize => ({ source: 'unavailable' });
+  const missing = (): SeatStoreFileSize => ({ source: 'missing' });
+  const unavailableAll = (): SeatStoreSizes => ({ source: 'unavailable',
+    seats: unavailable(), states: unavailable(), handoffs: unavailable(), notices: unavailable() });
+  const phantomDir = join(home ?? homedir(), '.phantom');
+  const dir = join(phantomDir, 'bots');
+  // The same directory rule safe() enforces on every read: each existing
+  // level must be a real directory — a file or symlink where a directory
+  // belongs makes every file under it unsafe.
+  let dirPresent = false;
+  for (const path of [phantomDir, dir]) {
+    let stat;
+    try { stat = lstatSync(path); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      return unavailableAll();
+    }
+    if (!stat.isDirectory()) return unavailableAll();
+    if (path === dir) dirPresent = true;
+  }
+  if (!dirPresent) {
+    return { source: 'missing', seats: missing(), states: missing(),
+      handoffs: missing(), notices: missing() };
+  }
+  return { source: 'available',
+    seats: seatFileSize(dir, 'seats.json'),
+    states: seatFileSize(dir, 'seat-state.json'),
+    handoffs: seatFileSize(dir, 'handoffs.jsonl'),
+    notices: seatFileSize(dir, 'handoff-notices.json') };
+}
 /** The journal's own row-label rule: printable ASCII, at most 128 chars. A
  * claim whose id or owner cannot name a journal row — a hand-built
  * `origin:'message'` lease, say — falls back to the coordination release
@@ -485,10 +603,13 @@ function handoff(seatId: string, kind: SeatHandoff['work']['kind'], ref: string,
     work: { kind, ref }, done: 'unknown', left: 'unknown', branch: claim?.branch ?? null, pr: claim?.key.startsWith('pr:') ? claim.key.slice(3) : null, createdAt: now };
 }
 type SeatOpenWork = Awaited<ReturnType<typeof openWork>>;
-/** The eligibility rule plan and apply share: draining seats always qualify;
- * idle seats qualify while they still hold work or carry handoff history —
- * apply retries their unfinished notice receipts even with nothing left to
- * release. Active seats and idle seats with neither are refused. */
+/** The eligibility rule plan and apply share for live work: draining seats
+ * always qualify; idle seats qualify while they still hold work or carry
+ * handoff history — apply retries their unfinished notice receipts even
+ * with nothing left to release. Active seats and idle seats with neither
+ * are refused work handoffs — but an apply can still retry the notice debt
+ * their journaled records owe, since a seat owes its notices whether or not
+ * it is currently a handoff candidate. */
 function seatHandoffEligible(state: SeatState['state'], work: SeatOpenWork, history: readonly SeatHandoff[], seatId: string): boolean {
   return state === 'draining' ||
     (state === 'idle' && (work.claims.length > 0 || work.jobs.length > 0 || history.some(h => h.seatId === seatId)));
@@ -523,13 +644,17 @@ async function planSnapshot(o: SeatOptions) {
 async function plan(id: string, o: SeatOptions) {
   const data = await planSnapshot(o), row = data.seats.find(s => s.seat.id === id);
   if (!row) throw new Error('Unknown seat.');
-  if (!seatHandoffEligible(row.state.state, row.work, data.history, id)) throw new Error('Seat must be draining or idle with open work.');
-  const records = seatHandoffRecords(id, row.work, data.now);
+  const workEligible = seatHandoffEligible(row.state.state, row.work, data.history, id);
+  // Live work becomes handoff records only for a work-eligible seat: an
+  // ineligible seat's claims and jobs are never release candidates, so its
+  // pending set can only ever be the notice debt its journaled records owe.
+  const records = workEligible ? seatHandoffRecords(id, row.work, data.now) : [];
   assertMetadata(JSON.stringify(records.map(({ handoffId: _id, ...h }) => h)));
-  return { data, row, records };
+  return { data, row, records, workEligible };
 }
 export async function planSeatHandoff(id: string, o: SeatOptions = {}) {
-  const { data, row, records } = await plan(id, o);
+  const { data, row, records, workEligible } = await plan(id, o);
+  if (!workEligible) throw new Error('Seat must be draining or idle with open work.');
   return { schema: 'phantom-bot-handoff-plan.v1', seatId: id, state: row.state.state, apply: false, handoffs: records.filter(h => !data.history.some(old => old.handoffId === h.handoffId)) };
 }
 
@@ -540,7 +665,10 @@ export interface SeatHandoffPlanEntry {
   participantId: string;
   /** Projected lifecycle state at the read instant — the same state listSeats reports. */
   state: SeatState['state'];
-  /** Same eligibility rule planSeatHandoff/applySeatHandoff enforce; false means apply would refuse this seat. */
+  /** Work-handoff eligibility — the rule planSeatHandoff enforces and the
+   * pending-record half of apply: false means the seat's live claims and
+   * jobs are not handoff candidates, never that apply skips it — a seat
+   * still owed journaled notices gets them retried regardless. */
   eligible: boolean;
   /** Pending work records — live claims and fenced node jobs not yet journaled — for eligible seats only; empty for ineligible ones, whose work is not handoff candidates. */
   handoffs: SeatHandoff[];
@@ -554,6 +682,17 @@ export interface SeatHandoffsPlan {
    * every `filterSeatHandoffsPlan` result that named at least one, so a
    * consumer can always tell a slice from the roster. */
   filter?: SeatHandoffsPlanFilter;
+  /** The journaled notice-debt ledger — every `handoffs.jsonl` record whose
+   * bus or owner notice never confirmed, exactly the set the next apply
+   * retries. Present only on `readSeatHandoffsPlan` results, which
+   * join `readSeatHandoffNotices`; `planSeatHandoffs` and
+   * `filterSeatHandoffsPlan` alone never populate it, so its absence means
+   * "this read did not consult the ledger", never "no debt". The `seat`,
+   * `job`, `key` and `contains` filters narrow `owed` by the same held-work
+   * match the pending records obey; `state`, `pending` and `eligible` select
+   * pending-work candidacy and leave the debt ledger whole — a seat owes its
+   * notices regardless of whether it still has work to hand off. */
+  notices?: SeatHandoffNoticesRead;
 }
 
 /**
@@ -608,7 +747,7 @@ export interface SeatHandoffsPlanFilter {
   state?: SeatState['state'];
   /** Keep only seats still carrying pending handoff records; `false` keeps only seats carrying none. */
   pending?: boolean;
-  /** Keep only seats with this eligibility verdict — `true` the seats apply would accept, `false` the seats it would refuse; absent keeps both. */
+  /** Keep only seats with this work-handoff eligibility verdict — `true` the seats a work handoff would accept, `false` the seats it would refuse (notice-debt retries aside); absent keeps both. */
   eligible?: boolean;
   /**
    * Keep only records whose held work is this job: a `node-job` ref equal to
@@ -617,8 +756,46 @@ export interface SeatHandoffsPlanFilter {
    * claim key citing nothing provable stays out of the match.
    */
   job?: string;
+  /**
+   * Keep only records whose held work provably overlaps this v2 claim key —
+   * the same `claimKeysOverlap` verdict `seats --key`, `claim list --key`
+   * and the work feed's `--key` apply. A `bus-claim` ref is itself a claim
+   * key and matches on key overlap directly (a `team:`/`board:`-shaped ref
+   * parses to no bus claim key and never matches); a `node-job` ref matches
+   * when the announced feed job's declared claim keys overlap — the caller's
+   * `keyBlockedJobIds` citation, absent which a node-job cites nothing and
+   * stays out. A key no record's work touches returns an empty plan.
+   */
+  key?: string;
+  /**
+   * Keep only records whose held work provably scopes to this repo — the
+   * normalized lowercase `owner/name` key `busWorkFeedRepoKey` returns, the
+   * same repo filter every bus read's `--repo` applies. A `bus-claim` ref
+   * is itself a claim key and matches when `claimKeyRepoMatch` places its
+   * scope inside the repo — `repo:`/`path:`/`pr:` keys naming it, while a
+   * `queue:` key, a `team:`/`board:`-shaped ref that parses to no bus claim
+   * key and a malformed value name no provable repo and never match. A
+   * `node-job` ref is a job id: it carries no repo scope the record itself
+   * can prove, the same "unknown stays out" rule `work mine --repo`'s seats
+   * section applies, so it never matches. A repo no record's work touches
+   * returns an empty plan.
+   */
+  repo?: string;
   /** Keep only records whose held-work text carries this substring (raw text; normalized here). */
   contains?: string;
+  /**
+   * Epoch-ms window on the notice-debt ledger's journaled `createdAt` — the
+   * same `[since, before)` rule every bus read's `--since`/`--before`
+   * applies (`since` inclusive, `before` exclusive). The window narrows
+   * `notices.owed` only: a pending plan record carries no journal creation
+   * time — its `createdAt` is the plan clock, not a record stamp — so it is
+   * never dropped by the window, while an owed record whose journal stamp
+   * is absent or unparseable (`createdAt` null) stays out of the match,
+   * unknown never counted as in-window.
+   */
+  since?: number;
+  /** The exclusive upper bound composing with `since` into one `[since, before)` window — see `since`. */
+  before?: number;
 }
 
 /** The read-filter shape under the name the seat-handoff filter surface first shipped it as. */
@@ -627,20 +804,41 @@ export type SeatHandoffsFilter = SeatHandoffsPlanFilter;
 /**
  * One seat-handoff record's verdict under the record-level filters — a
  * pending plan record or a journaled notice-debt record, both carrying the
- * `work` a `--job`/`--contains` filter decides on. `job`
+ * `work` a `--job`/`--contains`/`--key`/`--repo` filter decides on. `job`
  * matches a `node-job` ref by equality or a `bus-claim` ref through the
  * caller's claim-key citation — absent `blockedJobIds` a bus-claim cites
  * nothing and never matches, the same "unproven stays out" rule every
- * other `--job` read follows. `needle` is the pre-normalized contains
+ * other `--job` read follows. `key` matches a `bus-claim` ref on the
+ * shared `claimKeysOverlap` verdict — the ref is itself a claim key — and
+ * a `node-job` ref through the caller's `keyBlockedJobIds` citation of
+ * the feed jobs the key provably blocks, absent which a node-job cites
+ * nothing and never matches; the thunk runs lazily, only when a
+ * `node-job` record is evaluated, so a bus-claim-only plan pays no feed
+ * read. `repo` matches a `bus-claim` ref on the shared `claimKeyRepoMatch`
+ * verdict — the ref is itself a claim key whose declared scope names the
+ * repo — and never matches a `node-job` ref, a job id carrying no repo
+ * scope the record can prove. `needle` is the pre-normalized contains
  * needle; undefined or empty matches every record. Exported so
  * `work mine`'s seats section narrows its own plan slice through the same
  * verdict `filterSeatHandoffsPlan` applies — the two surfaces can never
- * disagree on which pending record a `--job`/`--contains` filter keeps.
+ * disagree on which pending record a `--job`/`--contains`/`--key`/`--repo`
+ * filter keeps.
  */
 export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: string | undefined,
-  needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[]): boolean {
+  needle: string | undefined, blockedJobIds?: (claimKey: string) => readonly string[],
+  key?: string, keyBlockedJobIds?: () => readonly string[], repo?: string): boolean {
   if (job !== undefined && !(handoff.work.kind === 'node-job' && handoff.work.ref === job) &&
       !(handoff.work.kind === 'bus-claim' && blockedJobIds?.(handoff.work.ref).includes(job) === true)) {
+    return false;
+  }
+  if (key !== undefined) {
+    const overlaps = handoff.work.kind === 'bus-claim'
+      ? claimKeysOverlap(key, handoff.work.ref)
+      : keyBlockedJobIds?.().includes(handoff.work.ref) === true;
+    if (!overlaps) return false;
+  }
+  if (repo !== undefined &&
+      !(handoff.work.kind === 'bus-claim' && claimKeyRepoMatch(handoff.work.ref, repo))) {
     return false;
   }
   return needle === undefined || needle === '' || seatHandoffContainsMatch(handoff, needle);
@@ -650,24 +848,33 @@ export function seatHandoffRecordMatch(handoff: SeatHandoffMatchable, job: strin
  * Narrow a `planSeatHandoffs` result without re-reading the stores: `seat`,
  * `state` and `pending` select whole roster entries — a selected entry keeps
  * its honest `eligible`/`handoffs` fields, so `--state active` still shows
- * the active seats apply would refuse. `job` and `contains` narrow each
+ * the active seats a work handoff would refuse. `job`, `key`, `repo` and `contains`
+ * narrow each
  * entry's pending records and drop entries left with none, the same totals
  * rule `work mine`'s seats section applies — filters narrow shown rows,
  * never fabricate them, and the plan's `apply:false`/`schema` pass through
  * untouched. `blockedJobIds` is the caller's claim-key to announced-feed-job
- * citation, consulted lazily per bus-claim ref exactly like the digest's.
+ * citation, consulted lazily per bus-claim ref exactly like the digest's;
+ * `keyBlockedJobIds` is the same lazy join inverted for the `key` filter —
+ * the feed job ids the filter's claim key provably blocks, consulted only
+ * when a `node-job` record is evaluated. `repo` needs no citation: a
+ * `bus-claim` ref decides on its own claim-key text and a `node-job` ref
+ * never matches.
  */
 export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHandoffsPlanFilter = {},
-  blockedJobIds?: (claimKey: string) => readonly string[]): SeatHandoffsPlan {
+  blockedJobIds?: (claimKey: string) => readonly string[],
+  keyBlockedJobIds?: () => readonly string[]): SeatHandoffsPlan {
   const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
-  const recordFilter = filter.job !== undefined || (needle !== undefined && needle !== '');
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || filter.repo !== undefined ||
+    (needle !== undefined && needle !== '');
   const seats = plan.seats.flatMap(entry => {
     if (filter.seat !== undefined && entry.seatId !== filter.seat && entry.participantId !== filter.seat) return [];
     if (filter.state !== undefined && entry.state !== filter.state) return [];
     if (filter.eligible !== undefined && entry.eligible !== filter.eligible) return [];
     if (filter.pending !== undefined && (entry.handoffs.length > 0) !== filter.pending) return [];
     if (!recordFilter) return [entry];
-    const handoffs = entry.handoffs.filter(h => seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds));
+    const handoffs = entry.handoffs.filter(h =>
+      seatHandoffRecordMatch(h, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds, filter.repo));
     return handoffs.length === 0 ? [] : [{ ...entry, handoffs }];
   });
   // Echo only the predicates actually applied: a needle that normalizes to
@@ -678,6 +885,8 @@ export function filterSeatHandoffsPlan(plan: SeatHandoffsPlan, filter: SeatHando
   if (filter.eligible !== undefined) applied.eligible = filter.eligible;
   if (filter.pending !== undefined) applied.pending = filter.pending;
   if (filter.job !== undefined) applied.job = filter.job;
+  if (filter.key !== undefined) applied.key = filter.key;
+  if (filter.repo !== undefined) applied.repo = filter.repo;
   if (needle !== undefined && needle !== '') applied.contains = needle;
   return { ...plan, seats, ...(Object.keys(applied).length === 0 ? {} : { filter: applied }) };
 }
@@ -742,21 +951,100 @@ export function seatHandoffFeedCitation(options: {
 }
 
 /**
+ * The notice-debt join `readSeatHandoffsPlan` adds beside the pending-work
+ * plan: the same `readSeatHandoffNotices` ledger `work mine`'s seats section
+ * and the unified inbox's seats source read, so "which journaled handoffs
+ * still owe their bus or owner notice" — the exact set the next eligible
+ * apply retries — answers on the same surface the plan dry-run reports,
+ * instead of needing a second read in `work mine` or the inbox. Until now a
+ * `failed`/`halted`/`refused`/`unavailable`/`unknown` or absent receipt
+ * suppressed both the resend and any listing on this surface: the plan
+ * showed only work still to hand off, never work already handed off whose
+ * notice never landed.
+ *
+ * The ledger narrows by the plan's seat selector and record filters so the
+ * slice stays coherent: `seat` matches the owed record's seat id or its
+ * roster participant label — resolved through the unfiltered roster, so a
+ * seat the pending filters dropped still matches its own debt — while `job`,
+ * `key`, `repo` and `contains` run the shared `seatHandoffRecordMatch`
+ * verdict with the same lazy feed citations the pending records use (a
+ * notice record satisfies `SeatHandoffMatchable`; its haystack is the work
+ * ref alone). `repo` narrows on the same claim-key scope verdict — a
+ * `node-job` notice ref never matches, a job id proving no repo.
+ * `state`, `pending` and `eligible` are pending-work posture predicates and
+ * never narrow the debt ledger — a seat owes its notices whether or not it
+ * still has work to hand off. `since`/`before` are the one filter that
+ * reaches the ledger alone: they select owed records by the journaled
+ * `createdAt` stamp — the `[since, before)` window every bus read applies —
+ * while pending plan records, whose `createdAt` is the plan clock rather
+ * than a journal time, are never narrowed by it. An absent or damaged
+ * ledger reports its own
+ * `missing`/`unavailable` status — never an empty owed list passed off as
+ * fact — and `skipped` keeps the verified damaged-row count the tolerant
+ * journal parse dropped.
+ */
+async function seatHandoffPlanNoticesRead(o: SeatOptions, nowMs: number, roster: SeatHandoffsPlan,
+  filter: SeatHandoffsPlanFilter,
+  blockedJobIds?: (claimKey: string) => readonly string[],
+  keyBlockedJobIds?: () => readonly string[]): Promise<SeatHandoffNoticesRead> {
+  const read = await readSeatHandoffNotices({ ...o, now: () => nowMs });
+  if (read.status !== 'ok') return read;
+  const needle = filter.contains?.toLowerCase().replace(/\s+/g, ' ').trim();
+  const recordFilter = filter.job !== undefined || filter.key !== undefined || filter.repo !== undefined ||
+    (needle !== undefined && needle !== '');
+  const windowed = filter.since !== undefined || filter.before !== undefined;
+  if (filter.seat === undefined && !recordFilter && !windowed) return read;
+  const participantOf = new Map(roster.seats.map(entry => [entry.seatId, entry.participantId]));
+  const owed = read.owed.filter(notice => {
+    if (filter.seat !== undefined) {
+      const participantId = participantOf.get(notice.seatId);
+      if (notice.seatId !== filter.seat && participantId !== filter.seat) return false;
+    }
+    // The journaled `createdAt` is the only real timestamp an owed record
+    // carries; a null or unparseable stamp never satisfies a bounded window.
+    if (windowed) {
+      const at = notice.createdAt === null ? NaN : Date.parse(notice.createdAt);
+      if (!Number.isFinite(at) ||
+          (filter.since !== undefined && at < filter.since) ||
+          (filter.before !== undefined && at >= filter.before)) return false;
+    }
+    return !recordFilter || seatHandoffRecordMatch(notice, filter.job, needle, blockedJobIds, filter.key, keyBlockedJobIds, filter.repo);
+  });
+  return { status: 'ok', owed, skipped: read.skipped };
+}
+
+/**
  * The `phm bots handoffs` read: `planSeatHandoffs` under one frozen clock —
- * the same instant the plan snapshot and the lazy work-feed join share —
- * then `filterSeatHandoffsPlan`. Under `job` the feed read runs once, on
- * the first bus-claim ref the filter meets, against the same fleet root the
- * seat notices post to; a feed that cannot complete leaves those citations
- * absent — unproven stays out — exactly as `work mine`'s seats section
- * rules. Read-only like the plan: no locks, no writes, `apply:false` stays.
+ * the same instant the plan snapshot, the lazy work-feed join and the
+ * notice-debt ledger share — then `filterSeatHandoffsPlan`, then the
+ * `readSeatHandoffNotices` join `seatHandoffPlanNoticesRead` narrows. Under
+ * `job` or `key` the feed read runs once, on the first record the filter
+ * cannot decide on key text alone — a bus-claim ref for `job`, a node-job
+ * ref for `key` — against the same fleet root the seat notices post to; a
+ * feed that cannot complete leaves those citations absent — unproven stays
+ * out — exactly as `work mine`'s seats section rules, and one citation
+ * serves both filters so the two can never disagree on what a claim key
+ * cites. Read-only like the plan: no locks, no writes, `apply:false` stays.
  */
 export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
   o: SeatOptions = {}): Promise<SeatHandoffsPlan> {
   const nowMs = (o.now ?? Date.now)();
   const plan = await planSeatHandoffs({ ...o, now: () => nowMs });
-  const blockedJobIds = filter.job === undefined ? undefined
+  const citation = filter.job === undefined && filter.key === undefined ? undefined
     : seatHandoffFeedCitation({ root: fleet(o), now: () => nowMs });
-  return filterSeatHandoffsPlan(plan, filter, blockedJobIds);
+  const blockedJobIds = filter.job === undefined || citation === undefined ? undefined : citation;
+  let keyJobIds: readonly string[] | undefined;
+  const keyBlockedJobIds = filter.key === undefined || citation === undefined ? undefined
+    : (): readonly string[] => (keyJobIds ??= citation(filter.key!));
+  const narrowed = filterSeatHandoffsPlan(plan, filter, blockedJobIds, keyBlockedJobIds);
+  const notices = await seatHandoffPlanNoticesRead(o, nowMs, plan, filter, blockedJobIds, keyBlockedJobIds);
+  // `since`/`before` narrow the notice ledger rather than the seat plan —
+  // echo them on the read's applied filter so the time window it ran under
+  // is visible even when no seat-level predicate was supplied.
+  const echoed = filter.since === undefined && filter.before === undefined ? narrowed.filter
+    : { ...(narrowed.filter ?? {}), ...(filter.since === undefined ? {} : { since: filter.since }),
+        ...(filter.before === undefined ? {} : { before: filter.before }) };
+  return { ...narrowed, ...(echoed === undefined ? {} : { filter: echoed }), notices };
 }
 /** The receipt statuses that prove a handoff notice reached its store: the
  * bus note's `posted` (or `duplicate` — the handoff id is the envelope id,
@@ -764,15 +1052,14 @@ export async function readSeatHandoffsPlan(filter: SeatHandoffsPlanFilter = {},
  * `busPost` override can report, plus the owner notice's `accepted`,
  * `duplicate` and `sent`. Everything else — `failed`, `halted`, `refused`,
  * `unavailable`, `unknown`, a non-string receipt value or no receipt at
- * all — is unconfirmed debt the next eligible apply retries; both sends
+ * all — is unconfirmed debt the next apply retries; both sends
  * are idempotent, so a retry can never double-post. */
 const SEAT_NOTICE_DELIVERED: ReadonlySet<string> = new Set(['posted', 'accepted', 'sent', 'duplicate']);
 function seatHandoffNoticeDelivered(status: unknown): boolean {
   return typeof status === 'string' && SEAT_NOTICE_DELIVERED.has(status);
 }
 /** One journaled handoff record whose bus or owner notice never reached a
- * confirmed receipt status — the debt the next eligible `applySeatHandoff`
- * retries. */
+ * confirmed receipt status — the debt the next `applySeatHandoff` retries. */
 export interface SeatHandoffNoticeOwed {
   handoffId: string;
   seatId: string;
@@ -828,7 +1115,7 @@ function seatHandoffNoticeRecord(record: unknown): Pick<SeatHandoffNoticeOwed, '
 /**
  * The notice-debt read: every journaled `handoffs.jsonl` record whose bus
  * or owner notice never reached a confirmed receipt status — exactly the
- * set `applySeatHandoff` retries on the next eligible apply, since both
+ * set `applySeatHandoff` retries on the next apply, since both
  * sends are idempotent (the handoff id is the bus envelope id and the owner
  * notice's idempotency key is `seat-handoff:<handoffId>`). Until now that
  * debt had no surface: a `failed`, `halted`, `refused`, `unavailable`,
@@ -934,13 +1221,26 @@ async function saveReceipts(receipts: Record<string, NoticeReceipt>, o: SeatOpti
   await rename(temp, path);
   fsyncDirectory(root(o));
 }
+/**
+ * Apply one seat's pending handoffs: journal-before-release for live work,
+ * then bus and owner notices with per-channel receipts. Work-ineligible
+ * seats (active, or idle with neither work nor history) are refused live
+ * work exactly as the plan is — but a seat whose journaled records still
+ * owe an unconfirmed notice gets that retry regardless of state, since the
+ * debt ledger owes every seat its notices whether or not it is currently a
+ * handoff candidate. For such a seat the pending set holds only already-
+ * journaled records, so the apply can resend notices but can never journal
+ * a new record or release a claim — an active seat's live work stays
+ * untouched. A seat with neither pending work nor owed notices refuses
+ * with the same phrase the plan raises.
+ */
 export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
   await safe(o, 'handoffs.jsonl');
   await mkdir(root(o), { recursive: true, mode: 0o700 });
   const lock = acquireLocalStoreLock(join(root(o), 'handoff.lock'), 2000);
   if (!lock) throw new Error('Seat handoff store unavailable or contended.');
   try {
-    const { data, row, records } = await plan(id, o);
+    const { data, row, records, workEligible } = await plan(id, o);
     const owners = claimOwnerResolver(o);
     // The receipts map is the apply's notice-dedup evidence, held to the same
     // plain-object rule inspectSeatStore reports — a damaged file refuses
@@ -962,6 +1262,12 @@ export async function applySeatHandoff(id: string, o: SeatOptions = {}) {
       if (!pending.some(h => h.handoffId === old.handoffId) &&
           (!seatHandoffNoticeDelivered(receipts[old.handoffId]?.bus) || !seatHandoffNoticeDelivered(receipts[old.handoffId]?.owner))) pending.push(old);
     }
+    // A work-ineligible seat applies only the notice debt computed above —
+    // its live claims and jobs were never handoff candidates, so an empty
+    // pending set refuses exactly as the plan does. Every pending record
+    // here is already journaled (`existing`), so the loop below can only
+    // resend unconfirmed notices; no release path is reachable.
+    if (!workEligible && pending.length === 0) throw new Error('Seat must be draining or idle with open work.');
     const applied: Array<SeatHandoff & { notifications: NoticeReceipt }> = [];
     data.states[id] = row.state;
     await persist(data.states, o);
@@ -1054,16 +1360,23 @@ export interface SeatHandoffsApplySeat {
   seatId: string;
   /** The bus routing label the seat's claims and messages answer to. */
   participantId: string;
-  /** Plan-time eligibility under the same rule plan/apply enforce; false means
-   * no apply was attempted for this seat. */
+  /** Plan-time work-handoff eligibility — the same verdict the plan entry
+   * reports. False does not mean no apply ran: a work-ineligible seat whose
+   * journaled records still owe notices is attempted for that notice retry
+   * alone, so `eligible: false` can pair with `outcome: 'applied'` — the
+   * `handoffs` list then shows exactly which journaled records got their
+   * receipts, never a work release. */
   eligible: boolean;
   /** 'applied' the seat's pending records journaled, held work released and
    * notices receipted — already-complete records count, the apply is
-   * idempotent; 'skipped' the seat was ineligible at plan time or stopped
-   * qualifying before its turn; 'contended' the shared handoff-store lock
-   * could not be taken; 'failed' the apply threw — `reason` then names the
-   * fixed failure class, 'unavailable' when the thrown error is not one of
-   * the module's value-free phrases (a filesystem error can carry a path). */
+   * idempotent; for a work-ineligible seat 'applied' means only the owed
+   * journaled notices retried, since its live work is never a candidate;
+   * 'skipped' the seat was ineligible at plan time with no notice debt, or
+   * stopped qualifying before its turn; 'contended' the shared
+   * handoff-store lock could not be taken; 'failed' the apply threw —
+   * `reason` then names the fixed failure class, 'unavailable' when the
+   * thrown error is not one of the module's value-free phrases (a
+   * filesystem error can carry a path). */
   outcome: 'applied' | 'skipped' | 'contended' | 'failed';
   /** The seat's lifecycle state after its turn: the apply's reported state on
    * 'applied', the plan's projection otherwise. A 'failed' apply can still
@@ -1103,27 +1416,45 @@ function applySeatFailure(error: unknown): { outcome: 'skipped' | 'contended' | 
 /**
  * Fleet-wide apply of every eligible seat handoff — the write half of the
  * `planSeatHandoffs` dry-run `phm bots handoffs` and `fleet_seat_handoffs`
- * serve. One plan snapshot picks the candidates, then each eligible seat
- * runs the same `applySeatHandoff` a per-seat `--apply` runs, serialized by
- * the shared handoff-store lock it already takes: journal-before-release,
- * idempotent notices and stale-safe claim fencing are unchanged, so seats
- * are independent and a partial fleet apply is safely re-run — applied seats
- * simply find nothing pending on the next pass.
+ * serve. One plan snapshot picks the work candidates, the notice-debt
+ * ledger adds every seat still owed a journaled notice receipt, then each
+ * candidate runs the same `applySeatHandoff` a per-seat `--apply` runs,
+ * serialized by the shared handoff-store lock it already takes:
+ * journal-before-release, idempotent notices and stale-safe claim fencing
+ * are unchanged, so seats are independent and a partial fleet apply is
+ * safely re-run — applied seats simply find nothing pending on the next
+ * pass. A work-ineligible seat that owes notices is a candidate for that
+ * retry alone: its apply journals and releases nothing, so an active seat's
+ * live work is never at risk, and a seat whose debt already landed between
+ * the ledger read and its turn simply reports 'skipped' — the same refusal
+ * an ineligible seat with nothing owed gets.
  *
  * Per-seat outcomes are honest and independent: 'applied' seats report the
- * apply's own state and journaled records; 'skipped' seats were ineligible at
- * plan time or stopped qualifying before their turn; 'contended' seats never
- * got the store lock; 'failed' seats threw — `reason` is one of the module's
- * fixed phrases or 'unavailable', never a raw error that could carry a path.
- * A throwing plan read propagates exactly as `planSeatHandoffs` does: with no
- * roster snapshot there is nothing per-seat to report. This grants no
- * authority beyond the per-seat apply — claims still coordinate scope only.
+ * apply's own state and journaled records — for a work-ineligible seat
+ * those are the retried notice receipts only; 'skipped' seats were
+ * ineligible at plan time with no notice debt, or stopped qualifying
+ * before their turn; 'contended' seats never got the store lock; 'failed'
+ * seats threw — `reason` is one of the module's fixed phrases or
+ * 'unavailable', never a raw error that could carry a path. A throwing
+ * plan read propagates exactly as `planSeatHandoffs` does: with no roster
+ * snapshot there is nothing per-seat to report. This grants no authority
+ * beyond the per-seat apply — claims still coordinate scope only.
  */
 export async function applySeatHandoffs(o: SeatOptions = {}): Promise<SeatHandoffsApply> {
   const plan = await planSeatHandoffs(o);
+  // Work-ineligible seats can still owe notice retries — the same debt the
+  // plan's `notices` ledger reports — so candidacy is eligibility OR a
+  // journaled owed record, not eligibility alone. The ledger read is cheap
+  // next to a per-seat apply snapshot (quota evidence included), and an
+  // unreadable or absent ledger proves no debt: ineligible seats stay
+  // skipped rather than guessed eligible. Each attempted apply re-verifies
+  // its own debt under the handoff lock, so a stale candidacy read can only
+  // produce an empty notice retry or the usual refusal, never a wrong send.
+  const notices = await readSeatHandoffNotices(o);
+  const noticeOwed = new Set(notices.status === 'ok' ? notices.owed.map(record => record.seatId) : []);
   const seats: SeatHandoffsApplySeat[] = [];
   for (const entry of plan.seats) {
-    if (!entry.eligible) {
+    if (!entry.eligible && !noticeOwed.has(entry.seatId)) {
       seats.push({ seatId: entry.seatId, participantId: entry.participantId,
         eligible: false, outcome: 'skipped', state: entry.state, handoffs: [] });
       continue;
@@ -1131,11 +1462,11 @@ export async function applySeatHandoffs(o: SeatOptions = {}): Promise<SeatHandof
     try {
       const applied = await applySeatHandoff(entry.seatId, o);
       seats.push({ seatId: entry.seatId, participantId: entry.participantId,
-        eligible: true, outcome: 'applied', state: applied.state, handoffs: applied.handoffs });
+        eligible: entry.eligible, outcome: 'applied', state: applied.state, handoffs: applied.handoffs });
     } catch (error) {
       const failure = applySeatFailure(error);
       seats.push({ seatId: entry.seatId, participantId: entry.participantId,
-        eligible: true, outcome: failure.outcome, state: entry.state, handoffs: [],
+        eligible: entry.eligible, outcome: failure.outcome, state: entry.state, handoffs: [],
         ...(failure.reason === undefined ? {} : { reason: failure.reason }) });
     }
   }

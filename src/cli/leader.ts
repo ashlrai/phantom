@@ -1,8 +1,8 @@
 /**
  * `ashlr leader` — V3.10 Track B (unit U8). Registered by B-U1 in src/cli/index.ts.
  *
- *   ashlr leader show [--json]               the latest memo, actions, hit-rate
- *   ashlr leader brief [--since 2h] [--stale-after 3h] [--json]  one read of what the last bets did and what to queue next
+ *   ashlr leader show [--json] [--frame <cli>]  the latest memo, actions, hit-rate
+ *   ashlr leader brief [--since 2h] [--stale-after 3h] [--json] [--frame <cli>]  one read of what the last bets did and what to queue next
  *   ashlr leader run [--force]               run the Leader now (waits for the memo)
  *   ashlr leader tick [--wait]               apply due class-B actions, grade moves,
  *                                            and start a run if one is due
@@ -46,8 +46,8 @@ const USAGE = `Phantom Leader — memo, actions and veto
 Compatible alias: ashlr leader <command>
 
 Usage:
-  phm leader show [--json]
-  phm leader brief [--json] [--write <path>]  compact fleet snapshot; --since 2h or --stale-after 3h selects the detailed bets view
+  phm leader show [--json] [--frame <cli>]      the latest memo, actions, hit-rate; --frame marks the model-authored text untrusted
+  phm leader brief [--json] [--write <path>] [--frame <cli>]  compact fleet snapshot; --since 2h or --stale-after 3h selects the detailed bets view; --frame marks agent-authored text untrusted
   phm leader status [--json]
   phm leader ask "<text>" [--json]
   phm leader org [--json]
@@ -97,55 +97,64 @@ function line(action: LeaderAction): string {
   return `  [${action.class}] ${action.status.padEnd(9)} ${action.id}  ${action.summary}${when}${reason}`;
 }
 
-function printMemo(memo: LeaderMemo | null): void {
-  if (!memo) {
-    console.log('No memo yet.');
-    return;
-  }
-  console.log(`Memo ${memo.id} — ${memo.at} — ${memo.status}${memo.dryRun ? ' (dry run)' : ''}`);
-  if (memo.seatId) console.log(`  seat: ${memo.seatId} (${memo.model ?? 'unknown model'})`);
-  if (memo.statusReason) console.log(`  note: ${memo.statusReason}`);
-  if (memo.bottleneck) console.log(`\nTHE BOTTLENECK: ${memo.bottleneck.statement}`);
+/** The `leader show` human read as lines — the same text the framed read wraps. */
+function memoLines(memo: LeaderMemo | null): string[] {
+  if (!memo) return ['No memo yet.'];
+  const lines = [`Memo ${memo.id} — ${memo.at} — ${memo.status}${memo.dryRun ? ' (dry run)' : ''}`];
+  if (memo.seatId) lines.push(`  seat: ${memo.seatId} (${memo.model ?? 'unknown model'})`);
+  if (memo.statusReason) lines.push(`  note: ${memo.statusReason}`);
+  if (memo.bottleneck) lines.push('', `THE BOTTLENECK: ${memo.bottleneck.statement}`);
   if (memo.move) {
     const d = memo.move.expectedDelta;
-    console.log(`THE MOVE: ${memo.move.statement}${d ? `  (${d.metric} ${d.delta >= 0 ? '+' : ''}${d.delta} by ${d.byDate.slice(0, 10)})` : ''}`);
+    lines.push(`THE MOVE: ${memo.move.statement}${d ? `  (${d.metric} ${d.delta >= 0 ? '+' : ''}${d.delta} by ${d.byDate.slice(0, 10)})` : ''}`);
   }
   if (memo.killList.length > 0) {
-    console.log('\nKill list:');
-    for (const k of memo.killList) console.log(`  - ${k.target.kind} ${k.target.id}: ${k.why}`);
+    lines.push('', 'Kill list:');
+    for (const k of memo.killList) lines.push(`  - ${k.target.kind} ${k.target.id}: ${k.why}`);
   }
   if (memo.questionsForMason.length > 0) {
-    console.log('\nQuestions for you:');
-    for (const q of memo.questionsForMason) console.log(`  - ${q}`);
+    lines.push('', 'Questions for you:');
+    for (const q of memo.questionsForMason) lines.push(`  - ${q}`);
   }
   if (memo.actions.length > 0) {
-    console.log('\nActions:');
-    for (const a of memo.actions) console.log(line(a));
+    lines.push('', 'Actions:');
+    for (const a of memo.actions) lines.push(line(a));
   }
+  return lines;
 }
 
-function printState(state: LeaderStateV1): void {
-  printMemo(state.latest);
+function printMemo(memo: LeaderMemo | null): void {
+  for (const l of memoLines(memo)) console.log(l);
+}
+
+/** The whole `leader show` read as lines: memo, hit-rate, run counts, health, veto window. */
+function stateLines(state: LeaderStateV1): string[] {
+  const lines = memoLines(state.latest);
   const hr = state.hitRate;
-  console.log(`\nHit-rate (${hr.windowDays} d): ${hr.rate === null ? 'not graded yet' : `${Math.round(hr.rate * 100)}% of ${hr.graded}`}`);
+  lines.push('', `Hit-rate (${hr.windowDays} d): ${hr.rate === null ? 'not graded yet' : `${Math.round(hr.rate * 100)}% of ${hr.graded}`}`);
   const runsToday = state.dailyRunCounts
     ? state.dailyRunCounts.total === null ? 'unknown (incomplete history)' : state.dailyRunCounts.total
     : state.runsToday;
-  console.log(`Runs today: ${runsToday}; next scheduled run: ${state.nextRunAt ?? 'unknown'}`);
-  if (state.lastRun) console.log(`Last run: ${state.lastRun.at} — ${state.lastRun.outcome}${state.lastRun.reason ? ` (${state.lastRun.reason})` : ''}`);
+  lines.push(`Runs today: ${runsToday}; next scheduled run: ${state.nextRunAt ?? 'unknown'}`);
+  if (state.lastRun) lines.push(`Last run: ${state.lastRun.at} — ${state.lastRun.outcome}${state.lastRun.reason ? ` (${state.lastRun.reason})` : ''}`);
   const health = state.health;
   if (health) {
-    console.log(`Leader: ${health.status} — ${health.summary}`);
-    if (health.nextDueAt) console.log(`Next due: ${health.nextDueAt} (${health.nextDueReason ?? ''})`);
+    lines.push(`Leader: ${health.status} — ${health.summary}`);
+    if (health.nextDueAt) lines.push(`Next due: ${health.nextDueAt} (${health.nextDueReason ?? ''})`);
     for (const a of health.seats) {
-      console.log(`  seat ${a.seatId} [${a.outcome}]${a.ms !== null ? ` ${Math.round(a.ms / 1000)} s` : ''}${a.reason ? ` — ${a.reason}` : ''}`);
+      lines.push(`  seat ${a.seatId} [${a.outcome}]${a.ms !== null ? ` ${Math.round(a.ms / 1000)} s` : ''}${a.reason ? ` — ${a.reason}` : ''}`);
     }
   }
   const live = state.actions.filter((a) => a.status === 'scheduled');
   if (live.length > 0) {
-    console.log('\nWaiting on their veto window:');
-    for (const a of live) console.log(line(a));
+    lines.push('', 'Waiting on their veto window:');
+    for (const a of live) lines.push(line(a));
   }
+  return lines;
+}
+
+function printState(state: LeaderStateV1): void {
+  for (const l of stateLines(state)) console.log(l);
 }
 
 // ---------------------------------------------------------------------------
@@ -752,13 +761,24 @@ async function runBrief(args: string[]): Promise<number> {
   if (!args.includes('--since') && !args.includes('--stale-after')) return (await import('./leader-brief.js')).cmdLeaderBrief(args);
   const json = flag(args, '--json');
   const since = option(args, '--since');
+  const frameOpt = option(args, '--frame');
   const m = since === null ? null : /^(\d+(?:\.\d+)?)([hd])$/.exec(since ?? '');
   const stale = option(args, '--stale-after');
   const staleHours = stale === null ? undefined : stale === undefined ? NaN : parseStaleAfter(stale) ?? NaN;
+  // The same --frame rule `phm leader show` applies: job titles, gap
+  // sentences and the bottleneck bullet are agent-authored text.
+  const frame = frameOpt !== null && frameOpt !== undefined && (BUS_CLIS as readonly string[]).includes(frameOpt) ? frameOpt as BusCli : undefined;
   const core = await import('../core/fleet/leader-job-brief.js');
   const hours = since === null ? core.BRIEF_DEFAULT_HOURS : m ? Number(m[1]) * (m[2] === 'd' ? 24 : 1) : NaN;
-  if (args.length || since === undefined || Number.isNaN(staleHours) || !(hours > 0 && hours <= core.BRIEF_MAX_HOURS)) { console.error(USAGE); return 2; }
+  if (args.length || since === undefined || frameOpt === undefined || (frameOpt !== null && frame === undefined) ||
+      Number.isNaN(staleHours) || !(hours > 0 && hours <= core.BRIEF_MAX_HOURS)) { console.error(USAGE); return 2; }
   const brief = await core.readJobBrief({ hours, staleAfterHours: staleHours });
+  if (frame !== undefined) {
+    const { frameLeaderBrief } = await import('../core/agents/bus-cli-adapters.js');
+    const framed = frameLeaderBrief(frame, core.jobBriefLines(brief));
+    console.log(json ? JSON.stringify({ ...brief, framed }) : framed);
+    return 0;
+  }
   console.log(json ? JSON.stringify(brief) : core.jobBriefLines(brief).join('\n'));
   return 0;
 }
@@ -852,11 +872,23 @@ export async function runLeaderCli(argv: string[]): Promise<number> {
 
   if (sub === 'show') {
     const json = flag(args, '--json');
-    if (args.length > 0) {
+    const frameOpt = option(args, '--frame');
+    // The same --frame rule `phm comms thread` applies: one of the session
+    // CLIs; a missing or unknown value is a usage error. The memo's
+    // bottleneck, move, kill list, questions and action text is
+    // model-authored, so the read frames it like every other bus read.
+    const frame = frameOpt !== null && frameOpt !== undefined && (BUS_CLIS as readonly string[]).includes(frameOpt) ? frameOpt as BusCli : undefined;
+    if (args.length > 0 || frameOpt === undefined || (frameOpt !== null && frame === undefined)) {
       console.error(USAGE);
       return 2;
     }
     const state = leader.buildLeaderState(Date.now());
+    if (frame !== undefined) {
+      const { frameLeaderState } = await import('../core/agents/bus-cli-adapters.js');
+      const framed = frameLeaderState(frame, stateLines(state));
+      console.log(json ? JSON.stringify({ ...state, framed }, null, 2) : framed);
+      return 0;
+    }
     if (json) console.log(JSON.stringify(state, null, 2));
     else printState(state);
     return 0;

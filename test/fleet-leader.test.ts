@@ -1,3 +1,5 @@
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLeader, readFleetLeader } from '../src/cli/fleet-leader.js';
@@ -47,6 +49,22 @@ describe('ashlr fleet leader', () => {
     ]);
     expect(report.runs[0]).toMatchObject({ status: 'failed', reason: 'failure reason' });
   });
+  it('reads a real journal through the bounded tail reader when no reader is injected', async () => {
+    // The default events reader is a bounded tail of the append-only planner
+    // journal; a small file reads whole, so the fold is unchanged.
+    const root = await mkdtemp(join(tmpdir(), 'leader-tail-'));
+    try {
+      await mkdir(join(root, 'queue'), { recursive: true });
+      await writeFile(join(root, 'queue', 'dispatch-events.log'), `${event('01', 0)}\n${event('02', 0)}\n`);
+      vi.stubEnv('ASHLR_RUNS_DIR', root);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      expect(await cmdFleetLeader(['--json'], { now })).toBe(0);
+      const report = JSON.parse(String(log.mock.calls.at(-1)![0]));
+      expect(report.runs).toHaveLength(2);
+      expect(report.runs.every((run: { status: string }) => run.status === 'ok')).toBe(true);
+      expect(report.failedInRow).toBe(0);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
   it('prints plain and JSON output, handles invalid input and dispatch errors', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -56,6 +74,21 @@ describe('ashlr fleet leader', () => {
     expect(await cmdFleetLeader(['--json'], options)).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'fleet.leader.v1', readOnly: true });
     expect(await cmdFleetLeader(['--bad'], options)).toBe(2);
+    expect(error).toHaveBeenCalled();
+    // --json usage refusals answer with the report envelope on stdout —
+    // --json can sit after the flag that fails, so it is read off raw argv.
+    for (const args of [['--bad', '--json'], ['--json', '--json'], ['--json', 'extra']]) {
+      log.mockClear(); error.mockClear();
+      expect(await cmdFleetLeader(args, options)).toBe(2);
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        schema: 'fleet.leader.v1', readOnly: true, error: 'Usage: ashlr fleet leader [--json]',
+      });
+      expect(String(error.mock.calls[0]![0])).toContain('Usage: ashlr fleet leader');
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear(); error.mockClear();
+    expect(await cmdFleetLeader(['--bad'], options)).toBe(2);
+    expect(log).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalled();
     expect(await cmdFleetLeader(['--json'], { readEvents: async () => { throw new Error('private'); } })).toBe(2);
     expect(log.mock.calls.at(-1)![0]).not.toContain('private');

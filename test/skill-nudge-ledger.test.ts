@@ -1,5 +1,5 @@
 /** Inert fixtures only. No provider calls, real home or credentials. */
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -390,6 +390,62 @@ describe('skillNudgeJobsFromLedger', () => {
     const [job] = skillNudgeJobsFromLedger(text, new Set(['ashlrai/phantom#783']));
     expect(job).toMatchObject({ outcome: 'failed' });
     expect(job).not.toHaveProperty('reverted');
+  });
+
+  it('marks a merged job brokeMaster when its unambiguous PR claim stands in the breakage set', () => {
+    const merge = (job: string, pr: number) => outcome(job, 'MERGED',
+      { pr_url: `https://github.com/ashlrai/phantom/pull/${pr}` });
+    const text = [
+      launch('RQ-BRK1'), merge('RQ-BRK1', 784),
+      launch('RQ-BRK2'), merge('RQ-BRK2', 785),
+    ].join('\n');
+    // The breakage set is the fourth argument; the revert set stays empty.
+    const keys = new Set(['ashlrai/phantom#784']);
+    const byId = new Map(skillNudgeJobsFromLedger(text, new Set(), Date.now(), keys)
+      .map(job => [job.id, job]));
+    expect(byId.get('RQ-BRK1')).toMatchObject({ outcome: 'merged', brokeMaster: true });
+    expect(byId.get('RQ-BRK1')).not.toHaveProperty('reverted');
+    expect(byId.get('RQ-BRK2')).toMatchObject({ outcome: 'merged' });
+    expect(byId.get('RQ-BRK2')).not.toHaveProperty('brokeMaster');
+    // Absent, empty and unmatched breakage keys all leave the fold untouched.
+    expect(skillNudgeJobsFromLedger(text)[0]).not.toHaveProperty('brokeMaster');
+    expect(skillNudgeJobsFromLedger(text, new Set(), Date.now(), new Set())[0])
+      .not.toHaveProperty('brokeMaster');
+    expect(skillNudgeJobsFromLedger(text, new Set(), Date.now(), new Set(['ashlrai/phantom#999']))[0])
+      .not.toHaveProperty('brokeMaster');
+  });
+
+  it('keeps reverted and brokeMaster as distinct marks when a PR stands in both sets', () => {
+    const text = [
+      launch('RQ-BOTH'),
+      outcome('RQ-BOTH', 'MERGED', { pr_url: 'https://github.com/ashlrai/phantom/pull/786' }),
+    ].join('\n');
+    const keys = new Set(['ashlrai/phantom#786']);
+    const [job] = skillNudgeJobsFromLedger(text, keys, Date.now(), keys);
+    expect(job).toMatchObject({ outcome: 'merged', reverted: true, brokeMaster: true });
+  });
+
+  it('does not mark non-merged outcomes brokeMaster through the standing set', () => {
+    const text = [
+      launch('RQ-NMB'),
+      outcome('RQ-NMB', 'CLOSED', { pr_url: 'https://github.com/ashlrai/phantom/pull/787' }),
+    ].join('\n');
+    const [job] = skillNudgeJobsFromLedger(text, new Set(), Date.now(), new Set(['ashlrai/phantom#787']));
+    expect(job).toMatchObject({ outcome: 'failed' });
+    expect(job).not.toHaveProperty('brokeMaster');
+  });
+
+  it('never marks a contested PR claim brokeMaster through the breakage set', () => {
+    const url = 'https://github.com/ashlrai/phantom/pull/788';
+    const text = [
+      launch('RQ-BC1'), launch('RQ-BC2'),
+      outcome('RQ-BC1', 'MERGED', { pr_url: url }),
+      line({ event: 'publish', job: 'RQ-BC2', pr_url: url, ts: '2026-10-28T15:30:00.000Z' }),
+    ].join('\n');
+    const byId = new Map(skillNudgeJobsFromLedger(text, new Set(), Date.now(),
+      new Set(['ashlrai/phantom#788'])).map(job => [job.id, job]));
+    expect(byId.get('RQ-BC1')).toMatchObject({ outcome: 'merged' });
+    expect(byId.get('RQ-BC1')).not.toHaveProperty('brokeMaster');
   });
 
   it('uses the last execution-side lane and ignores queue hints', () => {
@@ -928,10 +984,115 @@ describe('syncSkillNudgesFromJobsLedger', () => {
     expect(cards).toHaveLength(1);
   });
 
+  it('withholds candidates whose merged recovery PR stands in the red-master breakage set', async () => {
+    const failed = (id: string) => [
+      launch(id, 'codex', `2026-10-28T10:0${id.slice(-1)}:00-0400`),
+      finish(id, { failure_class: 'quota' }),
+      outcome(id, 'CLOSED'),
+    ];
+    const mergedJob = [
+      launch('RQ-REC', 'codex'), finish('RQ-REC', { failure_class: 'quota' }),
+      launch('RQ-REC', 'codex', '2026-10-28T13:00:00-0400'),
+      outcome('RQ-REC', 'MERGED', { pr_url: 'https://github.com/ashlrai/phantom/pull/791' }),
+    ];
+    const text = [...failed('RQ-H1'), ...failed('RQ-H2'), ...failed('RQ-H3'), ...mergedJob].join('\n');
+    const broke = await syncSkillNudgesFromJobsLedger({
+      jobsText: text, now: NOW, breakagePrKeys: new Set(['ashlrai/phantom#791']),
+    });
+    expect(broke).toMatchObject({ state: 'read', folded: 4, candidates: 0 });
+    expect(cards).toHaveLength(0);
+    // The same ledger without the breakage key still seeds the draft.
+    const held = await syncSkillNudgesFromJobsLedger({ jobsText: text, now: NOW });
+    expect(held.candidates).toBe(1);
+    expect(cards).toHaveLength(1);
+  });
+
+  it('reads the red-master journal under the runs dir for the breakage join', async () => {
+    const failed = (id: string) => [
+      launch(id, 'codex', `2026-10-28T10:0${id.slice(-1)}:00-0400`),
+      finish(id, { failure_class: 'quota' }),
+      outcome(id, 'CLOSED'),
+    ];
+    const mergedJob = [
+      launch('RQ-REC', 'codex'), finish('RQ-REC', { failure_class: 'quota' }),
+      launch('RQ-REC', 'codex', '2026-10-28T13:00:00-0400'),
+      outcome('RQ-REC', 'MERGED', { pr_url: 'https://github.com/ashlrai/phantom/pull/792' }),
+    ];
+    const runsDir = join(directory, 'runs-breakage');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    writeFileSync(join(runsDir, 'metrics', 'red-master.jsonl'),
+      line({ detected_et: '2026-10-28 11:00:00 EDT', culprit_sha: 'b'.repeat(40),
+        culprit_pr: 792, fix_pr: null, fixed_et: null, minutes_to_fix: null }) + '\n');
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: [...failed('RQ-J1'), ...failed('RQ-J2'), ...failed('RQ-J3'), ...mergedJob].join('\n'),
+      runsDir, now: NOW,
+    });
+    expect(result).toMatchObject({ state: 'read', folded: 4, candidates: 0 });
+    expect(cards).toHaveLength(0);
+  });
+
   it('reports ledger read problems as state, never as an empty success', async () => {
     const runsDir = join(directory, 'runs-empty');
     const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
     expect(result).toMatchObject({ state: 'missing', folded: 0, candidates: 0 });
     expect(result.jobsPath).toBe(join(runsDir, 'metrics', 'jobs.jsonl'));
+  });
+
+  it('reports every evidence ledger\'s read state — the per-source map the pass journal folds', async () => {
+    const runsDir = join(directory, 'runs-sources');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'),
+      [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'));
+    writeFileSync(join(runsDir, 'queue', 'job-stops.jsonl'),
+      line({ at: '2026-10-28T14:10:00Z', id: 'RQ-K1', pids: [11], outcome: 'stopped', by: 'stuck-jobs' }));
+    // A directory at the dispatch log path reports 'not-file', never 'missing'.
+    mkdirSync(join(runsDir, 'dispatch-events.log'), { recursive: true });
+    // queue/stuck-jobs.jsonl stays absent — a designed-absence 'missing'.
+    const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
+    expect(result.state).toBe('read');
+    expect(result.sources).toEqual({
+      jobs: { state: 'read', truncated: false },
+      dispatchEvents: { state: 'not-file', truncated: false },
+      jobStops: { state: 'read', truncated: false },
+      stuckJobs: { state: 'missing', truncated: false },
+    });
+  });
+
+  it('reports supplied text overrides as reads and explicit null overrides as missing', async () => {
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'),
+      eventsText: '2026-10-28T14:50:00Z REAP TIMEOUT RQ-T1 lane=codex age=3700s limit=3600s',
+      stopsText: null,
+      ghostsText: null,
+      now: NOW,
+    });
+    expect(result.state).toBe('read');
+    expect(result.sources).toEqual({
+      jobs: { state: 'read', truncated: false },
+      dispatchEvents: { state: 'read', truncated: false },
+      jobStops: { state: 'missing', truncated: false },
+      stuckJobs: { state: 'missing', truncated: false },
+    });
+  });
+
+  it('reports only the jobs source when the jobs ledger itself is dark', async () => {
+    const runsDir = join(directory, 'runs-dark');
+    const result = await syncSkillNudgesFromJobsLedger({ runsDir, now: NOW });
+    expect(result.state).toBe('missing');
+    // The fold never reached the termination reads — they stay
+    // unreported rather than guessed.
+    expect(result.sources).toEqual({ jobs: { state: 'missing', truncated: false } });
+  });
+
+  it('reports only the jobs source on an aborted pass — the fold never ran', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await syncSkillNudgesFromJobsLedger({
+      jobsText: [launch('RQ-A'), outcome('RQ-A', 'MERGED')].join('\n'),
+      signal: controller.signal, now: NOW,
+    });
+    expect(result).toMatchObject({ state: 'read', folded: 0, candidates: 0 });
+    expect(result.sources).toEqual({ jobs: { state: 'read', truncated: false } });
   });
 });

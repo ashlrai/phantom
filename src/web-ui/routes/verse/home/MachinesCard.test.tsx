@@ -12,7 +12,7 @@ vi.mock('../../../data/hooks.js', () => ({ useQuery: () => state.read, useRefetc
 const GIB = 1024 ** 3, AT = '2026-11-17T12:00:00.000Z';
 const row = (name: string, extra: Partial<NodeRow> = {}): NodeRow => ({ name, isSelf: false, reachable: true, lastSeen: AT, heartbeatAgeSeconds: 2, phantom: 'running',
   freeMemoryBytes: 12 * GIB, freeMemoryPercent: 37, diskFreeBytes: 'unknown', load: 1.5, cpuHeadroomPercent: 80, lanes: ['claude'], auth: 'unknown', jobsRunning: [], openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 2, stateCode: 'ready', state: 'ready for work', joined: true, joinCommand: null, ...extra });
-const view = (nodes: NodeRow[]): NodesView => ({ schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: AT, self: 'alpha', registry: 'local', nodes, reasons: [] });
+const view = (nodes: NodeRow[]): NodesView => ({ schema: 'phantom.nodes-view.v1', readOnly: true, schemaVersion: 1, asOf: AT, self: 'alpha', registry: 'local', nodes, reasons: [] });
 const pool = (nodes: NodeRow[]) => buildNodesPool(view(nodes), { selfOffload: true, disk: new Map([['alpha', 100 * GIB]]) });
 const POOL = pool([
   row('alpha', { isSelf: true, jobsRunning: ['RQ-ONE'], freeSlots: 3 }),
@@ -102,6 +102,19 @@ describe('machines card model', () => {
   it('counts jobs only on Macs that report them, and says so when none does', () => {
     expect(machinesSummary(pool([row('alpha', { jobsRunning: ['RQ-ONE', 'RQ-TWO'] }), row('beta')]))).toBe('2 of 2 Macs online · 2 jobs running');
     expect(machinesSummary(pool([row('alpha', { jobsRunning: 'unknown', reachable: 'unknown' })]))).toBe('0 of 1 Mac online · 1 not known · running jobs unknown');
+  });
+
+  it('counts only online Macs as not reporting — an offline Mac with an unmeasured count is named offline, not silent', () => {
+    // The report's total.jobsUnknown counts online Macs whose running count is
+    // unmeasured; an offline Mac holds no live claims, so its count is
+    // known-empty. Counting it as "not reporting" too would double-count a Mac
+    // the summary already names offline.
+    const p = pool([
+      row('alpha', { isSelf: true, jobsRunning: ['RQ-ONE'] }),
+      row('beta', { jobsRunning: 'unknown' }),
+      row('gamma', { reachable: false, stateCode: 'offline', state: 'offline since 10:00', freeSlots: 0, jobsRunning: 'unknown' }),
+    ]);
+    expect(machinesSummary(p)).toBe('2 of 3 Macs online · 1 offline · 1 job running (1 Mac not reporting)');
   });
 
   it('gives no bar when the report holds free memory but not its share, and refuses a share above 100', () => {

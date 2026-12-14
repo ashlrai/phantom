@@ -104,6 +104,8 @@ describe('fleet_comms_thread argument parsing', () => {
     expect(parseFleetCommsThreadArgs({ awaiting: false })).toEqual({ limit: 50 });
     expect(parseFleetCommsThreadArgs({ undelivered: true })).toEqual({ limit: 50, filter: { undelivered: true } });
     expect(parseFleetCommsThreadArgs({ undelivered: false })).toEqual({ limit: 50 });
+    expect(parseFleetCommsThreadArgs({ mirrorPending: true })).toEqual({ limit: 50, filter: { mirrorPending: true } });
+    expect(parseFleetCommsThreadArgs({ mirrorPending: false })).toEqual({ limit: 50 });
     const withSince = parseFleetCommsThreadArgs({ since: '2h' });
     expect(withSince?.limit).toBe(50);
     expect(typeof withSince?.filter?.since).toBe('number');
@@ -133,6 +135,7 @@ describe('fleet_comms_thread argument parsing', () => {
       { replyTo: 'has space' }, { replyTo: 'short' }, { replyTo: 'x'.repeat(81) }, { replyTo: 42 }, { replyTo: null },
       { awaiting: 'true' }, { awaiting: 1 }, { awaiting: null },
       { undelivered: 'true' }, { undelivered: 1 }, { undelivered: null },
+      { mirrorPending: 'true' }, { mirrorPending: 1 }, { mirrorPending: null },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp/x' }, { configDir: '/tmp/x' },
       { extra: 1 }, { json: true },
     ]) expect(parseFleetCommsThreadArgs(bad)).toBeNull();
@@ -145,7 +148,7 @@ describe('fleet_comms_thread reader', () => {
     const view = {
       schema: 'comms.owner-thread.v1' as const, threadId: 'owner' as const,
       messages: [inbound(1, 'inbound-key-1', 'status check')],
-      receipts: {}, awaitingReply: ['m1'], undeliveredReplies: [], matched: 1, omitted: 0,
+      receipts: {}, awaitingReply: ['m1'], undeliveredReplies: [], mirrorPending: [], matched: 1, omitted: 0,
       receiptsCoverage: { truncated: false, skipped: 0 },
     };
     const thread: typeof readOwnerThread = (...args: Parameters<typeof readOwnerThread>) => {

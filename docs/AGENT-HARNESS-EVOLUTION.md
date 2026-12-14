@@ -383,8 +383,12 @@ authority surface (`src/core/learn/propose.ts`).
    `improve/reverted.ts`'s `revertedPrKeys()` union of the outcome
    ledger's reverted outcomes, cloud tasks' `outcome.revertedBy`, the
    `improve/revert-outcomes.jsonl` scan detections (`phm fleet reverts
-   --record`, reverts only git history proves) and the daemon's
-   post-merge observation ledger's git-revert detections — contribute
+   --record`, reverts only git history proves), the daemon's
+   post-merge observation ledger's git-revert detections and the
+   authority ledger's chain-verified `merge:landed`/`revert:landed`
+   evidence index (the merge pipeline's own landing records, which name
+   a landed revert at landing time — before any git-history scan can
+   see it) — contribute
    the reverted merges the jobs ledger never spells: a reverted merge
    often leaves no `jobs.jsonl` row for the original job (a hand-landed
    revert commit, or a revert PR that never wrote one), so without the
@@ -536,9 +540,23 @@ a dry run only: no experiment is started, nothing is adopted, and cluster
 scoring runs without lane health — each engine's score then weights by its
 share of failed outcomes inside the same proposal window
 (`engineFailureShare`), real ledger evidence rather than raw counts
-(`laneHealthKnown: false` stays honest: no fleet snapshot was read).
+(`laneHealthKnown: false` stays honest: no fleet snapshot was read). The
+sync result carries that flag through and every pass journal's detail
+records which evidence mode scored the fold (`lane=health` vs
+`lane=share-fallback`), so the day a snapshot read is wired in the
+journal shows it instead of looking identical to the share-scored
+passes before it.
 Hypothesis ids are
 content-stable (`loop-<digest>` over the cluster key and patch), so a
 cadence re-deriving the same evidence is refused 'already recorded'
 instead of accumulating daily duplicates; a hypothesis the Leader or
-`--apply` already tested is never re-offered.
+`--apply` already tested is never re-offered. Every pass — healthy ones
+included — journals one bounded row to
+`metrics/improve-learn-propose.jsonl` under the runs dir
+(`src/core/improve/learn-propose-pass-journal.ts`), and the report's
+`sources` field records each of the eight evidence ledgers' read state
+(`read`/`missing`/`unreadable`/`not-file` plus a truncation marker), so a
+dark evidence pipeline no longer reports `state:'ok'` with all-zero
+tallies indistinguishable from a healthy empty window;
+`learn-propose-pass-backlog.ts` folds recurring adverse signals into
+`improve discover`.

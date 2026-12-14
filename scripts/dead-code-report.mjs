@@ -9,6 +9,9 @@ const CODE = /\.(?:[cm]?[jt]sx?)$/;
 const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 const OMIT = new Set(['node_modules', '.git', 'dist', 'target', 'coverage', '.ashlr-gate', '.ashlrcode']);
+// A `tsx src/…` or `node src/…` command string — how a doc, a package.json
+// script or a shell one-liner reaches a source file no import edge names.
+const SOURCE_COMMAND_REF = /\b(?:tsx|node)\s+(src\/[\w./-]+\.[cm]?[jt]sx?)/g;
 const sorted = (values) => [...new Set(values)].sort();
 const slash = (path) => path.replaceAll('\\', '/');
 
@@ -170,6 +173,17 @@ export function deadCodeReport(root = resolve(dirname(fileURLToPath(import.meta.
     for (const command of manifest.commands ?? []) {
       for (const target of resolvePath(path, `./src/${command.name}`)) protect(target, 'raycast-command');
     }
+    // An npm script that runs a source file through tsx/node is a live entry
+    // point `npm run <name>` reaches by name — the same reach a documented
+    // `tsx src/…` command has, so it roots the file and its dependencies the
+    // same way. Without this a script-only module (eval:routing's
+    // src/core/routing-eval/main.ts) reports unreachable and invites deletion
+    // of code a package script still runs.
+    for (const script of strings(manifest.scripts)) {
+      for (const match of script.matchAll(SOURCE_COMMAND_REF)) {
+        for (const target of resolvePath('', match[1])) protect(target, 'package-script');
+      }
+    }
   }
   for (const path of files.filter((path) => path.endsWith('.html'))) {
     const html = readFileSync(join(root, path), 'utf8');
@@ -180,7 +194,7 @@ export function deadCodeReport(root = resolve(dirname(fileURLToPath(import.meta.
   // Operator guides can expose standalone source commands outside the CLI
   // dispatcher. Preserve those entries as well as their dependencies.
   for (const path of files.filter((path) => path.endsWith('.md'))) {
-    for (const match of readFileSync(join(root, path), 'utf8').matchAll(/\b(?:tsx|node)\s+(src\/[\w./-]+\.[cm]?[jt]sx?)/g)) {
+    for (const match of readFileSync(join(root, path), 'utf8').matchAll(SOURCE_COMMAND_REF)) {
       for (const target of resolvePath('', match[1])) protect(target, 'documented-command');
     }
   }

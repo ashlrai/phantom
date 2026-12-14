@@ -29,6 +29,7 @@ import { isTty, makeColors, pad } from './ui.js';
 import type {
   AutonomousEnrollmentResult,
   AutonomousReleaseResult,
+  MirrorState,
   MirrorStatus,
   MirrorSyncResult,
 } from '../core/fleet/mirrors.js';
@@ -100,12 +101,41 @@ function shortSha(sha: string | null | undefined): string {
   return sha ? sha.slice(0, 12) : '—';
 }
 
+/** Compact age of an ISO timestamp ('45m', '3h', '12d'); '' when unparseable or future. */
+function depsAge(iso: string): string {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms) || ms < 0) return '';
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+/** The dependency/prep cell for `mirror list`: what the last prep left in
+ * node_modules — the package manager and how long ago it installed
+ * ('npm·3d'), 'none' when the repo needs no install, 'failed' when the
+ * recorded install failed, and '—' when the state record carries no deps
+ * verdict (a mirror synced before deps tracking, or none at all). The age
+ * is the recorded install time, not the last sync: a mirror synced a minute
+ * ago can still hold a toolchain installed weeks ago, and that gap is the
+ * freshness this column exists to show. */
+function depsCell(state: MirrorState | null): string {
+  const deps = state?.deps;
+  if (deps == null) return '—';
+  if (deps.status === 'installed') {
+    const age = depsAge(deps.at);
+    return `${deps.manager ?? 'installed'}${age ? `·${age}` : ''}`;
+  }
+  return deps.status;
+}
+
 function renderList(rows: readonly MirrorStatus[]): void {
   if (rows.length === 0) {
     print(dim('No fleet mirrors yet. They are created automatically under a standing grant, or with `ashlr mirror add <owner/name>`.'));
     return;
   }
-  print(bold(`${pad('REPO', 32)} ${pad('BASE', 14)} ${pad('HEAD', 13)} ${pad('LAST SYNC', 25)} STATUS`));
+  print(bold(`${pad('REPO', 32)} ${pad('BASE', 14)} ${pad('HEAD', 13)} ${pad('LAST SYNC', 25)} ${pad('DEPS', 10)} STATUS`));
   for (const row of rows) {
     const state = row.state;
     const status = !row.present
@@ -113,7 +143,7 @@ function renderList(rows: readonly MirrorStatus[]): void {
       : state?.lastSyncOk === false
         ? red(`sync failed: ${state.lastError ?? 'unknown'}`)
         : green('ok');
-    print(`${pad(row.nameWithOwner, 32)} ${pad(state?.base ?? '—', 14)} ${pad(shortSha(state?.headSha), 13)} ${pad(state?.lastSyncAt ?? 'never', 25)} ${status}`);
+    print(`${pad(row.nameWithOwner, 32)} ${pad(state?.base ?? '—', 14)} ${pad(shortSha(state?.headSha), 13)} ${pad(state?.lastSyncAt ?? 'never', 25)} ${pad(depsCell(state), 10)} ${status}`);
   }
 }
 

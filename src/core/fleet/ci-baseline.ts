@@ -3973,6 +3973,115 @@ function parseUnittestFailures(log: string): Failure[] {
   return out.length === expected ? out : [];
 }
 
+// The authority-surface-delta workflow
+// (.github/workflows/authority-surface-delta.yml) runs on every
+// pull_request with checkout pinned to the head SHA, so its job log is
+// head-verifiable evidence. Its one build step is a heterogeneous bash
+// script -- `set -euo pipefail`, a build_one() function running
+// `npm ci`, `npx tsc` and `node scripts/authority-surface.mjs` twice
+// (head, then a `git worktree add` base), and the closing `node
+// scripts/authority-surface-delta.mjs` comparison -- so no
+// every-line-is-X step qualification can claim it, and a failure that
+// is not a tsc diagnostic or an `authority-surface: <error>` line (the
+// npm ci resolves, the worktree add, the delta script's own usage or
+// parse errors, a shell error) left the run's only evidence as the bare
+// step marker: every open PR read freshness-unknown with no master fix
+// queued. The step qualifies when its echoed script invokes the delta
+// script -- a repository-unique signature no other workflow prints --
+// and emits once under `.github/workflows/authority-surface-delta.yml >
+// (authority-delta)` unless a shape an earlier parser owns appears in
+// the step's own output: tsc diagnostics keep their (typecheck) groups,
+// `authority-surface: <error>` lines keep their (build) group under
+// scripts/authority-surface.mjs, and vitest/TAP failure shapes suppress
+// like the helper gates. The excerpt prefers the step's `npm error`
+// lines (the most likely residual cause), then its last few non-empty
+// lines, then the marker itself. The closed input list names the
+// workflow step, both scripts it drives and the manifest/toolchain
+// inputs npm ci and tsc read: a PR touching any of them can be the
+// cause. Like the other non-test identities these groups can never
+// resolve through a vitest pass line: shared-baseline, pr-caused or
+// unknown -- never probable-flake. Checkout/setup-node `uses:` blocks,
+// passing steps, mixed steps naming no delta invocation, cancelled
+// steps and unrelated output stay unparsed.
+const AUTHORITY_DELTA_FILE = '.github/workflows/authority-surface-delta.yml';
+const AUTHORITY_DELTA_NAMES = '(authority-delta)';
+const AUTHORITY_DELTA_MAX = 4;
+const AUTHORITY_DELTA_STEP = /\bnode\s+scripts\/authority-surface-delta\.mjs\b/;
+const AUTHORITY_DELTA_INPUTS: Record<string, readonly string[]> = {
+  [AUTHORITY_DELTA_FILE]: [
+    AUTHORITY_DELTA_FILE,
+    'scripts/authority-surface-delta.mjs',
+    'scripts/authority-surface.mjs',
+    'package.json',
+    'package-lock.json',
+    'npm-shrinkwrap.json',
+    '.npmrc',
+    'tsconfig.json',
+  ],
+};
+
+function parseAuthorityDeltaFailures(log: string): Failure[] {
+  const out: Failure[] = [];
+  // idle: no step context. script: collecting a Run block's script lines.
+  // meta: past the shell:/env: marker inside the block. output: scanning a
+  // step's output for the delta invocation's failure marker and the
+  // failure shapes an earlier parser already owns.
+  let phase: 'idle' | 'script' | 'meta' | 'output' = 'idle';
+  let delta = false;
+  let suppressed = false;
+  const npmErrors: string[] = [];
+  const recent: string[] = [];
+  const reset = () => {
+    phase = 'idle'; delta = false; suppressed = false;
+    npmErrors.length = 0; recent.length = 0;
+  };
+  for (const line of lines(log)) {
+    if (out.length >= AUTHORITY_DELTA_MAX) break;
+    if (line.startsWith('##[group]')) {
+      // Any group boundary ends the current step: a new Run block starts
+      // script collection, anything else leaves the step unattributed.
+      reset();
+      const run = CI_STEP_GROUP.exec(line);
+      if (run !== null) {
+        phase = 'script';
+        const first = run[1];
+        if (first !== undefined && AUTHORITY_DELTA_STEP.test(first)) delta = true;
+      }
+      continue;
+    }
+    if (phase === 'script') {
+      if (CI_STEP_END.test(line)) { phase = 'output'; continue; }
+      if (CI_STEP_META.test(line)) { phase = 'meta'; continue; }
+      if (AUTHORITY_DELTA_STEP.test(line)) delta = true;
+      continue;
+    }
+    if (phase === 'meta') {
+      if (CI_STEP_END.test(line)) phase = 'output';
+      continue;
+    }
+    if (phase === 'output') {
+      if (CI_STEP_FAILED.test(line)) {
+        if (delta && !suppressed) {
+          const excerpt = npmErrors.length > 0 ? npmErrors.join('\n')
+            : recent.length > 0 ? recent.join('\n') : line;
+          out.push({ file: AUTHORITY_DELTA_FILE, names: AUTHORITY_DELTA_NAMES, testId: `${AUTHORITY_DELTA_FILE} > ${AUTHORITY_DELTA_NAMES}`, excerpt: clean(excerpt) });
+        }
+        reset();
+        continue;
+      }
+      if (TSC_ERROR_LINE.test(line) || FAIL_LINE.test(line) || SUITE_FAIL_LINE.test(line) ||
+          /^not ok\b/.test(line) ||
+          (line.startsWith('authority-surface: ') &&
+            !BUILD_AUTHORITY_SURFACE_OK.test(line) && !BUILD_AUTHORITY_SURFACE_NOTE.test(line))) {
+        suppressed = true;
+      }
+      if (INSTALL_NPM_ERROR.test(line) && npmErrors.length < 8) npmErrors.push(line);
+      if (line !== '') { recent.push(line); if (recent.length > 4) recent.shift(); }
+    }
+  }
+  return out;
+}
+
 
 
 export function parseBaselineFailures(log: string, repo?: string, auditExceptions: readonly DependencyAuditException[] | null = []): Failure[] {
@@ -4137,6 +4246,10 @@ export function parseBaselineFailures(log: string, repo?: string, auditException
     result.push(failure);
   }
   for (const failure of parseUnittestFailures(log)) {
+    if (result.length >= 100) break;
+    result.push(failure);
+  }
+  for (const failure of parseAuthorityDeltaFailures(log)) {
     if (result.length >= 100) break;
     result.push(failure);
   }
@@ -4829,7 +4942,7 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
       // dependency set is each gate's closed input list rather than the
       // import closure walk.
       const rustNamed = failure.names === RUST_NAMES || failure.names === RUST_TEST_NAMES || failure.names === RUSTFMT_NAMES || failure.names.startsWith('(rust-test) ');
-      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names] ?? NATIVE_SCRIPT_INPUTS[failure.names] ?? SITE_JS_INPUTS[failure.file] ?? POOL_BRIDGE_INPUTS[failure.file];
+      const flatInputs = rustNamed ? undefined : LINT_GUARD_INPUTS[failure.names] ?? FIRST_PAINT_INPUTS[failure.names] ?? TEST_RUNNER_INPUTS[failure.names] ?? SECRET_GATE_INPUTS[failure.names] ?? INSTALL_STEP_INPUTS[failure.names] ?? INSTALL_SMOKE_INPUTS[failure.names] ?? CUSTODY_INPUTS[failure.names] ?? NATIVE_BROKER_INPUTS[failure.names] ?? BUILD_STEP_INPUTS[failure.file] ?? COMPANION_SMOKE_INPUTS[failure.file] ?? UNRELATED_RECOVER_INPUTS[failure.file] ?? DOCS_MD_SELECTOR_INPUTS[failure.names] ?? NATIVE_SCRIPT_INPUTS[failure.names] ?? SITE_JS_INPUTS[failure.file] ?? POOL_BRIDGE_INPUTS[failure.file] ?? AUTHORITY_DELTA_INPUTS[failure.file];
       const deps = rustNamed ? await rustNamedDeps(failure.names, failure.file) : flatInputs !== undefined ? new Set<string>(flatInputs) : await dependencies(failure.file);
       // Generated artifacts are produced by the clean-tree job, not the test
       // runner: the vitest harness ambient set cannot stale them, so only

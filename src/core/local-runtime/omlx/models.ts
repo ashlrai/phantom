@@ -268,17 +268,27 @@ export function planOmlxLocalLanes(input: OmlxLaneInput): OmlxLanePlan {
   const pinned = input.config.model;
   const rejected: OmlxLaneRejection[] = [];
   let best: { c: OmlxModelCandidate; tiers: ModelTier[]; rank: number } | null = null;
+  // The pinned catalog model's envelope need, captured while the loop rejects
+  // every other candidate — the no-fit backoff below names it, because a pin
+  // that misses the envelope is the pin's failure, not the machine's: the
+  // generic "no candidate fits" would send an operator to buy RAM when
+  // unpinning (or a smaller pin) is the actual fix.
+  let pinnedNeed: number | null = null;
   for (const c of catalog.candidates) {
     if (pinned !== undefined && c.id !== pinned) { rejected.push({ id: c.id, reason: 'not the configured model' }); continue; }
     const need = c.weightsBytes + c.kvSlotBytes + LANE_PROCESS_OVERHEAD_BYTES;
+    if (c.id === pinned) pinnedNeed = need;
     if (need > budget) { rejected.push({ id: c.id, reason: `needs ${(need / GIB).toFixed(1)} GiB > ${(budget / GIB).toFixed(1)} GiB envelope` }); continue; }
     const tiers = evidenceTiers(c);
     const r = rank(c, tiers);
     if (!best || r > best.rank) best = { c, tiers, rank: r };
   }
   if (!best) {
-    const wanted = pinned !== undefined && !catalog.candidates.some(c => c.id === pinned)
-      ? `configured model '${pinned}' is not in the catalog` : 'no candidate fits the memory envelope';
+    const wanted = pinned === undefined
+      ? 'no candidate fits the memory envelope'
+      : pinnedNeed !== null
+        ? `configured model '${pinned}' needs ${(pinnedNeed / GIB).toFixed(1)} GiB > ${(budget / GIB).toFixed(1)} GiB envelope`
+        : `configured model '${pinned}' is not in the catalog`;
     return base({ budgetBytes: budget, backoff: 'no-fitting-model', backoffReason: wanted, rejected });
   }
   const maxSlots = Math.min(input.config.maxSlots ?? LANE_DEFAULT_SLOTS, LANE_MAX_SLOTS);

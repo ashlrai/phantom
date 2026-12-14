@@ -69,7 +69,8 @@ const row = (
 ): OutsidePrOutcomeJournalRow => ({
   v: 1, kind: OUTSIDE_PR_OUTCOME_SCHEMA, at: AT,
   repo, number, title: `fix ${number}`, author: 'ext-dev', agent: 'devin', model: null,
-  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null, reverted: verdict, ...over,
+  mergedAt, createdAt: null, reviews: null, ci: null, diff: null, areas: null,
+  baseRefName: null, baseIsDefault: null, reverted: verdict, ...over,
 });
 
 describe('foldOutsidePrAgentCells', () => {
@@ -137,6 +138,26 @@ describe('foldOutsidePrAgentCells', () => {
       row('acme/e', 5, 'unknown', daysAgo(6)),
     ], opts);
     expect(cells).toEqual([]);
+  });
+
+  it('tallies a non-default-base merge\'s journaled \'no\' as unknown, never kept', () => {
+    const cells = foldOutsidePrAgentCells([
+      row('acme/a', 1, 'yes', daysAgo(2)),
+      row('acme/b', 2, 'yes', daysAgo(3)),
+      row('acme/c', 3, 'yes', daysAgo(4)),
+      // #4 merged into a feature branch: recorded baseIsDefault false,
+      // so the default-branch revert ledger cannot verify its 'no' —
+      // the standing tallies unknown, never kept.
+      row('acme/d', 4, 'no', daysAgo(5), { baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #5's default-branch read failed (baseIsDefault null): absent
+      // evidence never reclassifies the journaled verdict — 'no' stays kept.
+      row('acme/e', 5, 'no', daysAgo(6), { baseRefName: 'master', baseIsDefault: null }),
+      // #6 is the same non-default merge carrying a standing revert —
+      // the positive default-branch match still counts reverted.
+      row('acme/f', 6, 'yes', daysAgo(7), { baseRefName: 'feature/parent', baseIsDefault: false }),
+    ], opts);
+    expect(cells).toHaveLength(1);
+    expect(cells[0]).toMatchObject({ merged: 6, reverted: 4, unknown: 1, kept: 1 });
   });
 
   it('forms no cell for unattributed rows', () => {

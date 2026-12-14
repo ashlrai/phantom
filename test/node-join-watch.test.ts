@@ -156,12 +156,47 @@ describe('phm node join --watch', () => {
     }
   });
 
-  it('keeps --every a join-parser refusal when --watch is absent', async () => {
+  it('names the missing --watch when a stray --every reaches join without it', async () => {
     const store = new MemoryStore();
     const lines = capture();
-    expect(await cmdNodeFleet('join', [...joinArgs('build', ['--every', '5', '--json'])], { store })).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ command: 'join', error: { code: 'unknown-flag' } });
+    for (const every of [['--every', '5'], ['--every=5']]) {
+      expect(await cmdNodeFleet('join', [...joinArgs('build', [...every, '--json'])], { store })).toBe(2);
+      expect(lastJson(lines)).toMatchObject({ command: 'join',
+        error: { code: 'usage', message: expect.stringContaining('--watch') } });
+    }
     expect(store.state.nodes).toEqual([]);
+  });
+
+  it('refuses --watch=<value> as a valued switch, never an unknown flag', async () => {
+    for (const spelling of ['--watch=false', '--watch=0', '--watch=']) {
+      const store = new MemoryStore();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      const lines = capture();
+      expect(await cmdNodeFleet('join', [...joinArgs('build', [spelling, '--json'])],
+        { store, watch: watchDeps(ac, { run }) })).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(store.state.nodes).toEqual([]);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'join',
+        error: { code: 'usage', message: expect.stringContaining('takes no value'),
+          fix: 'Run: phm node join --help' } });
+    }
+  });
+
+  it('refuses a repeated --watch like every other doubled flag', async () => {
+    for (const extra of [['--watch'], ['--watch', '--watch', '--watch']]) {
+      const store = new MemoryStore();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      const lines = capture();
+      expect(await cmdNodeFleet('join', [...joinArgs('build', ['--watch', ...extra, '--json'])],
+        { store, watch: watchDeps(ac, { run }) })).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(store.state.nodes).toEqual([]);
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'join',
+        error: { code: 'usage', message: '--watch was given more than once.',
+          fix: 'Run: phm node join --help' } });
+    }
   });
 
   it('a failed join never starts the watch', async () => {
@@ -221,6 +256,29 @@ describe('phm node join --watch', () => {
     expect(lines[0]).toContain('already beating every 2 s to keep the session live');
     expect(lines[0]).toContain('phm node beat --node laptop --session ');
     expect(lines[0]).not.toContain('Keep it live:');
+  });
+
+  it('the --json join answer names the running watch so next is not a second step', async () => {
+    const ac = new AbortController();
+    const { run } = recorder(1, ac);
+    const lines = capture();
+    await cmdNodeFleet('join', [...joinArgs('build', ['--watch', '--every', '2', '--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null, watch: watchDeps(ac, { run }) });
+    const joined = JSON.parse(lines[0]!);
+    // `next` stays the standalone/restart form; the watch field — not a
+    // removed next — is what tells a scripted run the keep-alive already
+    // runs, in the same watch.everySeconds vocabulary beat's stop line uses.
+    expect(joined['watch']).toEqual({ everySeconds: 2 });
+    expect(String(joined['next'])).toContain('phm node beat --node laptop --session ');
+  });
+
+  it('a bare --json join carries no watch field', async () => {
+    const lines = capture();
+    expect(await cmdNodeFleet('join', [...joinArgs('build', ['--json'])],
+      { store: new MemoryStore(), now: () => 1_000, phmVersion: () => null })).toBe(0);
+    const joined = JSON.parse(lines[0]!);
+    expect(joined).toMatchObject({ command: 'join' });
+    expect('watch' in joined).toBe(false);
   });
 
   it('a bare join keeps the "Keep it live" next-step wording', async () => {

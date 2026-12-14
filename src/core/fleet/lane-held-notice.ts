@@ -11,7 +11,7 @@ const STATE_MAX_BYTES = 16 * 1024;
 const LANE_KEY = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$/;
 
 /** Last notice time (ms) per lane. */
-export type HeldNoticeState = Record<string, number>;
+type HeldNoticeState = Record<string, number>;
 
 function heldNoticeText(lane: string, held: LaneHeld): string {
   return `The ${lane} lane has held ${held.launches_held_1h} launches in the last hour: ${held.reason}. Next step: ${held.next_step}.`;
@@ -44,7 +44,7 @@ function parseHeldNoticeState(text: string | null): HeldNoticeState {
   return out;
 }
 
-export interface HeldNoticeDeps {
+interface HeldNoticeDeps {
   stateDir: string;
   /** Synchronous so the locked read-plan-post-write section never yields. Throws when the post fails. */
   post(text: string): void;

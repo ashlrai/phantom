@@ -37,7 +37,7 @@
  * page fields `ashlr_agent_bus_inbox` fills — `thread`, `from`,
  * `excludeFrom`, `with`, `priority`, `kind`, `job`, the `[since, before)`
  * receivedAt window, `channel`, `topic`, `contains`, `inReplyTo`, `id`,
- * `bodyKind`, `result` and `key` — the shared `AgentBusInboxFilters` vocabulary,
+ * `bodyKind`, `result`, `key` and `repo` — the shared `AgentBusInboxFilters` vocabulary,
  * so an MCP client can never disagree with the CLI or the page read
  * about what a value means. `untilReply` is the one non-filter key — the
  * bounded wait-for-reply `phm agents bus follow --until-reply` and the raw
@@ -64,6 +64,7 @@ import {
 import { BUS_FOLLOW_MAX_INTERVAL_MS, BUS_FOLLOW_MIN_INTERVAL_MS } from '../fleet/bus-follow-stream.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { INBOX_KINDS, busReadContains, type InboxKind } from './bus-unified.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -79,7 +80,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const FOLLOW_KEYS = new Set([
   'agent', 'after', 'durationMs', 'intervalMs', 'untilReply',
-  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key',
+  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key', 'repo',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
@@ -151,6 +152,13 @@ export function parseAgentBusFollowArgs(args: Record<string, unknown>): AgentBus
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     filters.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
   }
   const channel = args.channel;
   if (channel !== undefined) {

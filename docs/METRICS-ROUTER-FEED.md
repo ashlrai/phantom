@@ -180,19 +180,53 @@ does the same per-class-per-hour count. Both read the ledger's newest bounded
 tail — the same 16 MiB window the other fleet readers use — so an oversized
 append-only ledger still reports recent merges and sets
 `sources.jobsTruncated: true` in the JSON (and a `(jobs ledger truncated)`
-note in text output) instead of implying full coverage. Add `--prs prs.json` to enrich
-those merges with paths from a GitHub export, for example
-`gh pr list --state merged --limit 1000 --json url,mergedAt,files > prs.json`.
+note in text output) instead of implying full coverage. `leverage-mix` (and
+the dashboard's merge mix chart) enriches merges from the fleet's own
+`<runs>/metrics/eval-prs.json` export by default — dispatchd refreshes it on
+a short interval and its rows carry PR titles — while `phm metrics leverage` still
+needs an explicit export. Add `--prs prs.json` to either command to override
+the default with a GitHub export of your own, for example
+`gh pr list --state merged --limit 1000 --json url,mergedAt,files,title > prs.json`.
 Export each relevant repository and combine the arrays for a fleet-wide view.
-The same `--prs` option on `phm metrics dashboard` adds file evidence to its
-merge mix chart. Unmatched exports do not count as fleet merges.
+Unmatched exports do not count as fleet merges.
 
-The deterministic precedence is test-only, docs (including tests), fleet
-paths or job IDs, fix job IDs, feature job IDs, then unknown. The product or
-fleet share sums feature, fleet and fix over all observed merges, including
-unknowns in the denominator; it is a known minimum when classifications are
-missing. Missing ledgers and empty windows return null shares. The report
-reflects available ledger and export evidence, not proof of complete coverage.
+The deterministic precedence is test-only paths, docs paths (including
+tests), a conventional `docs:` subject when no paths exist, fleet evidence
+(paths, or job id and PR title words including `rsi`/`bus`), fix words,
+feature words (including `feat`), docs words when no paths exist, then
+unknown. Job ids and PR titles are intent evidence of the same weight;
+changed paths remain the stronger signal for the test-only and docs classes.
+The product or fleet share sums feature, fleet and fix over all observed
+merges, including unknowns in the denominator; it is a known minimum when
+classifications are missing. Missing ledgers and empty windows return null
+shares. The report reflects available ledger and export evidence, not proof
+of complete coverage.
+
+Both reports join the standing revert set (`owner/repo#n` keys resolved by
+`src/core/improve/reverted.ts` — the same union `phm fleet outcomes`, the
+reward feed and the eval report consume): a merge the set records as
+reverted landed but did not hold, so it leaves every class, total and
+share count and reports under `reverted` instead — the same verdict
+outcome-learning resolves as `reverted`, never a held merge. Merges keyed
+by `job:<id>` name no pull request and cannot join; they still count.
+`reverted` is a measured count when the join ran, `null` when no revert
+evidence was supplied or the ledger read was unavailable — unreported,
+never a guessed zero. Text output notes the excluded count when it is
+nonzero.
+
+Both reports also join the standing red-master culprit set
+(`owner/repo#n` keys resolved by `redMasterBreakageKeys` over
+`<runs>/metrics/red-master.jsonl` — the same union the outcome fold's
+`breakagePrKeys` and the router tune report's per-cohort `red_master`
+block read): a merge the set records as a culprit landed and stayed
+merged — a held merge that observably broke the default branch — so,
+exactly like the tune fold keeps it inside merge rate, it stays inside
+every class, total and share count and reports under `brokeMaster` as the
+count of counted merges carrying that recorded breakage. `brokeMaster`
+is advisory context beside the leverage share, never a discount, and is
+`null` when no breakage evidence was supplied or the journal read was
+unavailable — unreported, never a guessed zero. Text output notes the
+counted-cause total when it is nonzero.
 
 ## Self-awareness loop and bets lane
 

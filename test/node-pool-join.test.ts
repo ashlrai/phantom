@@ -84,6 +84,31 @@ describe('repeatable Mac enrollment', () => {
     expect(out.error.message).toContain('--node');
     expect(deps.call).not.toHaveBeenCalled();
   });
+  it('names a valued join flag spelled with no value before dialing the pool', async () => {
+    // `--caps` last on the line or followed by another flag reads through the
+    // pre-check's take() exactly like an absent flag, so it used to cross SSH
+    // and come back masked as a pool failure — the pool parser's
+    // missing-value refusal is a usage error this side names at exit 2.
+    const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;
+    for (const [flag, args] of [
+      ['--caps', ['--node', 'air', '--caps', '--json']],
+      ['--caps', ['--node', 'air', '--caps']],
+      // --owner only reaches this pre-check beside --caps/--slots: without
+      // them join takes the enrollment path, whose own flag parser already
+      // refuses a valueless --owner.
+      ['--owner', ['--node', 'air', '--caps', 'codex', '--owner', '--json']],
+      ['--slots', ['--node', 'air', '--slots', '--json']],
+    ] as const) {
+      expect(await cmdNodePool('join', [...args])).toBe(2);
+      expect(lastError().code).toBe('usage');
+      expect(lastError().message).toContain(flag);
+    }
+    expect(deps.call).not.toHaveBeenCalled();
+    // `--flag=` and an empty-string value still carry a value: an empty caps
+    // list is a legitimate lane-less join pool-side, not a missing value.
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps=', '--json'])).toBe(0);
+    expect(await cmdNodePool('join', ['--node', 'air', '--caps', '', '--json'])).toBe(0);
+  });
   it('refuses join that mixes enrollment and explicit flags before dialing', async () => {
     // --primary/--backup enroll (probed lanes/capacity); --caps/--slots are the
     // explicit router-client form. Mixing them used to flip to the explicit
@@ -139,6 +164,18 @@ describe('repeatable Mac enrollment', () => {
     deps.read.mockReturnValue(null);
     expect(await cmdNodePool('pool', ['--role=backup', '--node=air', '--owner=mason', '--primary=primary-mac', '--backup=backup-mac', '--json'])).toBe(0);
     expect(deps.configure).toHaveBeenCalledWith(expect.objectContaining({ role: 'backup', node: 'air' }));
+  });
+  it('names the witness watch as the next step after pool configure', async () => {
+    // `pool --role` only writes this Mac's pool identity — primary and backup
+    // still owe the SSH approvals and the foreground `phm node watch`
+    // heartbeat (docs/AGENT-NETWORK.md). The reply must carry the same
+    // `command` envelope every sibling emit has and name that next command,
+    // or a first-run operator is left holding a configured pool with no
+    // witness and no pointer to the step that starts one.
+    expect(await cmdNodePool('pool', ['--role', 'primary', '--node', 'air', '--owner', 'mason', '--primary', 'primary-mac', '--backup', 'backup-mac', '--json'])).toBe(0);
+    const out = JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as Record<string, unknown>;
+    expect(out).toMatchObject({ command: 'pool', configured: true, role: 'primary', next: 'phm node watch --json' });
+    expect(out['approvalSteps']).toHaveLength(2);
   });
   it('still refuses a repeated flag across spellings and a valued --json', async () => {
     const lastError = () => (JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0]) as { error: { code: string; message: string } }).error;

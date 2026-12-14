@@ -20,6 +20,16 @@ export interface PromptPromotionMetric {
   n: number;
 }
 
+/**
+ * The evidence shape a verdict was measured on: 'counterfactual' — the
+ * replay resolved frozen per-arm outcomes from the dataset's `arms`
+ * tables; 'cohort' — the recorded-arm (between-subjects) comparison over
+ * 'ab'-stamped live traffic, the only measurement trajectory-folded
+ * datasets support. Absent on records written before the field existed —
+ * unknown stays unknown, never back-filled.
+ */
+export type PromptPromotionEvidence = 'counterfactual' | 'cohort';
+
 /** What the dashboard shows: before = control, after = promoted variant. */
 export interface PromptPromotionRecord {
   classId: string;
@@ -34,6 +44,8 @@ export interface PromptPromotionRecord {
   costPerMergedPrAfter: number | null;
   decidedAt: string;
   datasetSha256: string;
+  /** Which evidence shape produced this verdict; absent on pre-field records. */
+  evidence?: PromptPromotionEvidence;
 }
 
 export interface PromptPromotionsRegistry {

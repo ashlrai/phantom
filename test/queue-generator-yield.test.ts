@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { cmdQueueYield } from '../src/cli/queue-yield.js';
 import { generatorYield, readGeneratorYield } from '../src/core/queue/generator-yield.js';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -291,6 +291,70 @@ describe('generator yield', () => {
         generators: [{ generator: 'ideas', drafted: generationKnown ? 1 : 0, launched: jobsKnown ? 1 : 0 }],
       });
     } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it('reads only the newest tail bytes of each journal and flags the cut', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'generator-yield-bounded-'));
+    try {
+      const metrics = join(dir, 'metrics');
+      await mkdir(metrics);
+      const oldJob = row({ job: 'RQ-CUT-1', src: 'cutgen', event: 'launch' });
+      const padJob = row({ job: 'RQ-PAD-1', src: 'padgen', event: 'launch', pad: 'x'.repeat(300) });
+      const newJob = row({ job: 'RQ-NEW-1', src: 'newgen', event: 'launch' });
+      await writeFile(join(metrics, 'jobs.jsonl'), [oldJob, padJob, newJob].join('\n') + '\n');
+      const oldDecision = row({ job: 'RQ-CUT-1', src: 'cutgen', event: 'drafted' });
+      const newDecision = row({ job: 'RQ-NEW-1', src: 'newgen', event: 'drafted' });
+      await writeFile(join(metrics, 'generation.jsonl'), [oldDecision, newDecision].join('\n') + '\n');
+      // Bounds that retain only each journal's last line: the cut prefix is
+      // dropped at the first newline, so only the newest row is folded.
+      const report = await readGeneratorYield(dir, 24, now, {
+        jobs: Buffer.byteLength(newJob) + 8,
+        generation: Buffer.byteLength(newDecision) + 8,
+      });
+      expect(report).toMatchObject({
+        known: true, jobsKnown: true, generationKnown: true,
+        jobsTruncated: true, generationTruncated: true,
+        generators: [{
+          generator: 'newgen', jobs: 1, prs: 0, merged: 0, drafted: 1, rejected: 0,
+          launched: 1, rejections: {}, emptyRate: null, medianDiffLines: null, tokensPerMergedPr: null,
+        }],
+      });
+      // The same files under the default bounds are read whole: no cut, every row counted.
+      const whole = await readGeneratorYield(dir, 24, now);
+      expect(whole).toMatchObject({ jobsTruncated: false, generationTruncated: false });
+      expect(whole.generators.map(g => g.generator)).toEqual(['cutgen', 'newgen', 'padgen']);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+  it('prints a coverage note and JSON flags when a journal tail was cut', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'queue-yield-cli-'));
+    try {
+      const metrics = join(dir, 'metrics');
+      await mkdir(metrics);
+      // A sparse jobs.jsonl past the real 32 MiB bound, with one whole row at
+      // the tail: the retained window drops everything before its first newline.
+      const size = 32 * 1024 * 1024 + 4096;
+      // The CLI folds against the real clock, so the retained row needs a fresh timestamp.
+      const tailLine = JSON.stringify({ ts: new Date().toISOString(), job: 'RQ-NEW-1', src: 'newgen', event: 'launch' });
+      const tail = `cut\n${tailLine}\n`;
+      const handle = await open(join(metrics, 'jobs.jsonl'), 'w');
+      try {
+        await handle.truncate(size);
+        await handle.write(Buffer.from(tail), 0, Buffer.byteLength(tail), size - Buffer.byteLength(tail));
+      } finally { await handle.close(); }
+      await writeFile(join(metrics, 'generation.jsonl'), '');
+      vi.stubEnv('ASHLR_RUNS_DIR', dir);
+      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      expect(await cmdQueueYield([])).toBe(0);
+      const out = log.mock.calls.flat().join('\n');
+      expect(out).toContain('covered only the newest 32 MiB of metrics/jobs.jsonl');
+      expect(out).toContain('newgen');
+      log.mockClear();
+      expect(await cmdQueueYield(['--json'])).toBe(0);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+        known: true, jobsKnown: true, generationKnown: true,
+        jobsTruncated: true, generationTruncated: false,
+        generators: [{ generator: 'newgen', jobs: 1, launched: 1 }],
+      });
+    } finally { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); }
   });
   it('reads generation-only ledgers and distinguishes missing evidence', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'generation-'));

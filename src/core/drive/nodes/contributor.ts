@@ -4,8 +4,9 @@ import { isLocalModelCap, type OmlxLanePlan } from '../../local-runtime/omlx/mod
 import { compareReleaseVersions, isVersionCap, versionFromCaps, type DriftStatus } from './phm-version.js';
 import { joinHintCommand } from './commands.js';
 import { localLaneCaps, localLaneNodeState, type OmlxEndpointState } from './local-model-caps.js';
+import { capSpellSuggestions } from './cap-suggest.js';
 import { NODE_PROVIDERS, signedOutProviderCaps, type NodeProvider } from './provider-binary.js';
-import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, openJobsForNode, planRoutes } from './router.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import type { ProviderProbe } from './worker.js';
 
@@ -36,13 +37,13 @@ export const CONTRIBUTOR_REPO_URL = `https://github.com/${CONTRIBUTOR_REPO}`;
 export const CONTRIBUTOR_VERBS = ['join', 'status', 'leave'] as const;
 export type ContributorVerb = (typeof CONTRIBUTOR_VERBS)[number];
 
-export interface ContributorTier {
+interface ContributorTier {
   name: 'guest' | 'verified-community' | 'enrolled-team';
   contribution: string;
   boundary: string;
 }
 
-export interface ContributorPath {
+interface ContributorPath {
   path: string;
   /** The path's fetchable URL on the repository's default branch — a --json
    *  consumer on a machine with no clone resolves it directly instead of
@@ -51,7 +52,7 @@ export interface ContributorPath {
   does: string;
 }
 
-export interface ContributorPlan {
+interface ContributorPlan {
   schemaVersion: 1;
   dryRun: true;
   executable: false;
@@ -76,6 +77,17 @@ export interface ContributorPlan {
    *  --json caller that stops there still gets the runnable "is my machine
    *  ready" pointer the verb answers standardized as `readiness`. */
   readiness: string;
+  /** The command that offers this machine's compute today — the works-today
+   *  local-node join (`CONTRIBUTOR_NODE_JOIN_COMMAND`). On the plan itself —
+   *  not only the verb answers — for the same reason `workDiscovery` and
+   *  `readiness` are: the bare plan is the first surface a contributor
+   *  lands on, and `today` names the doc that walks the join but named no
+   *  field carried the command itself, so a --json caller that stops there
+   *  still gets the runnable "offer compute" pointer the verb answers
+   *  standardized as `nodeJoin`. It names the self-serve standalone join
+   *  only — the team pool and org paths stay invitation-gated and are
+   *  covered by `today`. */
+  nodeJoin: string;
   /** The repo-relative path of the contribution-flow walkthrough doc —
    *  `guide`'s repo-relative spelling, like `path` in `today[]`. */
   guide: string;
@@ -134,6 +146,21 @@ export const CONTRIBUTOR_WORK_COMMAND = 'phm fleet supply --contributor --json';
  *  discover `status` by running it. */
 export const CONTRIBUTOR_READINESS_COMMAND = 'phm node contributor status --json';
 
+/** The command that offers this machine's compute today — the works-today
+ *  enrollment every other pointer circles: `phm node join --owner <scope>
+ *  --watch` joins this machine as a node in a local owner scope it creates
+ *  itself and holds the session live (the standalone registry is
+ *  single-host, credentials never pool — docs/add-a-computer.md). It is the
+ *  only compute path an outside machine can start unaided: the team pool
+ *  (docs/NODES.md) and org joins are invitation- or leader-gated, and the
+ *  public broker the `join`/`status`/`leave` verbs describe is not deployed.
+ *  The plan carries it as `nodeJoin` and every verb answer sources the same
+ *  value — `today` names the doc that walks the join and `localNodes`
+ *  reports the nodes it already produced, but no --json field named the
+ *  command itself, so a scripted first run learned everything except the
+ *  one runnable enrollment step and had to parse doc prose for it. */
+export const CONTRIBUTOR_NODE_JOIN_COMMAND = 'phm node join --owner <scope> --watch';
+
 /** The contribution-flow walkthrough doc every contributor --json surface
  *  names under `guide`/`guideUrl` — the same `guide`/`guideUrl` pairing
  *  `phm node join`'s reply and `phm fleet supply --contributor` already
@@ -154,6 +181,7 @@ export function contributorPlan(): ContributorPlan {
     repoUrl: CONTRIBUTOR_REPO_URL,
     workDiscovery: CONTRIBUTOR_WORK_COMMAND,
     readiness: CONTRIBUTOR_READINESS_COMMAND,
+    nodeJoin: CONTRIBUTOR_NODE_JOIN_COMMAND,
     guide: CONTRIBUTOR_GUIDE,
     guideUrl: `${CONTRIBUTOR_REPO_URL}/blob/master/${CONTRIBUTOR_GUIDE}`,
     broker: {
@@ -246,7 +274,7 @@ export interface ContributorLocalNode {
    *  verified empty, never unmeasured. `openJobs: 0` beside this field names
    *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
    *  without it reads an empty queue. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node
@@ -314,6 +342,23 @@ export interface ContributorLocalNode {
    *  re-join: the advertised cap serves again the moment the CLI signs
    *  back in. */
   signedOutLanes?: string[];
+  /** Advertised caps that look like misspellings of known lane names — the
+   *  same pure vocabulary check the join reply's `capSuggestions` and `phm
+   *  node status`'s `cap-suggest=` clause run (capSpellSuggestions). The
+   *  join warning is a one-shot reply and caps are frozen at join, so
+   *  without this field a `--caps` typo (`gkemini` for `gemini`) keeps
+   *  reading as a ready lane here forever: a job requiring the corrected
+   *  name will not route to the node. Derived by the pure projection from
+   *  the advertised names alone — no machine probe — so it marks every
+   *  record, live or expired, and an injected localNodes seam gets the same
+   *  map the real read does. The map's keys are the advertised names, each
+   *  valued with the known spelling it most likely meant; present only when
+   *  a near-miss exists, so an absent field reads "no suggestion" (exact
+   *  spellings, custom names and ambiguous near-ties never appear), never a
+   *  guessed verdict. Advice, not a gate: capability names are open, the
+   *  node stays as advertised, and the fix is a re-join `--caps` naming the
+   *  corrected spelling. */
+  capSuggestions?: Record<string, string>;
   /** The `phm-<version>` build the node advertised at join — observation
    *  metadata `lanes` filters out, surfaced here because the advertised cap
    *  is frozen at join and beats never re-stamp it: it is the drift read's
@@ -339,6 +384,25 @@ export interface ContributorLocalNode {
    *  refreshes it. Absent on a routing-live node — there is no fix to name —
    *  and never invented: both commands derive from this same record. */
   recovery?: string;
+  /** The command that retires this node's record — `phm node leave --node
+   *  <nodeId> --session <session>` — the retire counterpart to `recovery`'s
+   *  restore command. Every record can be left (leave matches the record
+   *  without a liveness check), so the real projection emits it on every
+   *  row; an injected seam that does not set it simply carries no command —
+   *  the same "seam owns its answer" rule the enrichment fields follow. */
+  leave?: string;
+  /** The command that claims this node's next routed job — `phm node pull
+   *  --node <nodeId> --session <session>` — present only when the router's
+   *  own plan assigns this node work on this read: `pull` takes the first
+   *  `planRoutes` assignment naming the node, so a node the plan routes a
+   *  job to reads the exact command that returns it, while a live node the
+   *  plan passes over (a better-loaded peer took every job in its scopes)
+   *  carries no field rather than a pull that would answer empty. The plan
+   *  only ever assigns live nodes, so presence already implies
+   *  `routingLive`; a later beat, enqueue or expiry can still move the
+   *  assignment before the pull runs — the field names the command the
+   *  plan supports now, never a reservation. */
+  pull?: string;
   /** This node's advertised local-model caps against the machine's current
    *  lane plan — the `localLaneNodeState` verdict `phm node lanes` reports
    *  per node. Caps are join-time state: a node that advertised omlx lanes
@@ -376,12 +440,39 @@ export interface ContributorLocalNode {
   localLaneEndpoint?: 'down';
 }
 
+/** The `phm node leave` command that retires one local-registry record —
+ *  the single spelling the localNodes `leave` field and the leave clause's
+ *  per-node commands share, so --json and text can never name different
+ *  retire commands. */
+export function contributorLeaveCommand(nodeId: string, session: number): string {
+  return `phm node leave --node ${nodeId} --session ${session}`;
+}
+
+/** The `phm node pull` command that claims one routed job for a local-registry
+ *  record — the single spelling the localNodes `pull` field and any text
+ *  clause naming it share, so --json and text can never name different claim
+ *  commands. */
+function contributorPullCommand(nodeId: string, session: number): string {
+  return `phm node pull --node ${nodeId} --session ${session}`;
+}
+
 /** Project a node-store snapshot to the contributor status rows: every record
  *  the machine holds, live or expired, sorted by node id. Pure — the CLI's
  *  store read supplies the state, so a caller that cannot read the registry
  *  reports unknown rather than an empty list. */
 export function contributorLocalNodes(state: NodesState): ContributorLocalNode[] {
   const now = state.observedAt;
+  // The router's own assignment read, computed once for every row: `pull`
+  // takes the first planRoutes assignment naming a node, so the set of
+  // assigned node ids is exactly the set of nodes a `phm node pull` on this
+  // snapshot returns work for — the same plan, clock and owner scope (none)
+  // pull itself runs, so the field can never name a command the router would
+  // not back.
+  const assigned = new Set(
+    planRoutes(state, now)
+      .map(route => route.nodeId)
+      .filter((nodeId): nodeId is string => nodeId !== null),
+  );
   // Live claims per node, folded once under the router's own actionable-claim
   // rule — the same count `phm node status`'s routerSlots.running reports —
   // rather than rescanning the job list inside every row's projection.
@@ -404,20 +495,41 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // not pin `--slots 0` (the rule joinHintCommand's slotsBound caller
     // follows; nodeProfile projects the same field the same way).
     const slots = n.slotsBound;
+    const fenced = fencedJobsForNode(state, n);
+    // The rejoin unions the caps this node's fenced jobs need — the same
+    // capsNeeded set `phm node status`/`list` folds into its expired-node
+    // rejoin — so one join --watch restores the session AND picks the fenced
+    // work up, rather than leaving the operator to rejoin a second time for
+    // the caps alone. capsNeeded already excludes the join-managed caps
+    // (the version marker, the lane-plan omlx set) joinHintCommand strips
+    // again regardless, and unioning can only widen the advertisement — a
+    // rejoin never drops a cap this way.
+    const rejoinCaps = [...new Set([...(n.caps ?? []), ...fenced.capsNeeded])];
+    // A gh-advertising node's restoring beat carries --probe-auth — the same
+    // flag join's `next` keep-alive and status/list's staleBeats add: a bare
+    // `beat --watch` refreshes the heartbeat but never re-checks the login
+    // verdict, so gh jobs would stay fenced on a stale auth even after
+    // routing returns. The expired-session branch needs no flag: join probes
+    // the gh login itself whenever the rejoin's advertised caps include it.
+    const staleProbe = (n.caps ?? []).includes('gh') ? ' --probe-auth' : '';
     const recovery = !sessionLive
-      ? joinHintCommand(n.nodeId, { owners: n.owners, caps: n.caps,
+      ? joinHintCommand(n.nodeId, { owners: n.owners, caps: rejoinCaps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })
-      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
+      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session}${staleProbe} --watch` : undefined;
     // The advertised build marker stays observation metadata — `lanes`
     // filters it out — but the version itself is real data the drift read
     // (contributorNodeDrift) and a --json consumer need, read off the raw
     // caps before that filter drops it.
     const phmVersion = versionFromCaps(n.caps ?? []);
-    const fenced = fencedJobsForNode(state, n);
+    const lanes = (n.caps ?? []).filter(c => !isVersionCap(c));
+    // The same pure spelling check the join reply's capSuggestions runs,
+    // derived from the advertised names alone — no probe — so a --caps typo
+    // keeps flagging on every read, live record or expired.
+    const capSuggestions = capSpellSuggestions(lanes);
     return {
       nodeId: n.nodeId,
       owners: [...(n.owners ?? [])],
-      lanes: (n.caps ?? []).filter(c => !isVersionCap(c)),
+      lanes,
       session: n.session,
       sessionLive,
       routingLive,
@@ -430,11 +542,20 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
       running: runningByNode.get(n.nodeId) ?? 0,
       ...(n.usage === undefined ? {} : { usage: n.usage }),
       ...(phmVersion === null ? {} : { phmVersion }),
+      ...(Object.keys(capSuggestions).length === 0 ? {} : { capSuggestions }),
       ...(n.slots === undefined ? {} : { slots: n.slots }),
       ...(n.slotsBound === undefined ? {} : { slotsBound: n.slotsBound }),
       ...(n.auth === undefined ? {} : { auth: n.auth }),
       ...(n.capacity === undefined ? {} : { held: n.capacity.held }),
       ...(recovery === undefined ? {} : { recovery }),
+      // Every record can be left — leave matches it without a liveness
+      // check — so the retire command rides every row, the counterpart to
+      // recovery's conditional restore command. `pull` is the claim
+      // counterpart, present only on a node the plan routes work to on this
+      // read — the one state where the command returns a job rather than an
+      // empty answer.
+      leave: contributorLeaveCommand(n.nodeId, n.session),
+      ...(assigned.has(n.nodeId) ? { pull: contributorPullCommand(n.nodeId, n.session) } : {}),
     };
   }).sort((a, b) => a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0);
 }
@@ -1067,6 +1188,20 @@ function isUpstreamRemoteUrl(url: string, owner: string, repo: string): boolean 
     && parts.owner.toLowerCase() === owner.toLowerCase();
 }
 
+/** One parsed `git remote -v` line: `<name>\t<url> (<fetch|push>)` plus
+ *  git's optional promisor-filter annotation — a single ` [<filter>]`
+ *  suffix a partial clone (`git clone --filter=…`, the sparse-checkout
+ *  sample path) appends to its fetch lines. Without the group the
+ *  annotated line reads unparseable and every remote verdict degrades
+ *  to 'unknown' on exactly the clone shape the docs recommend. Returns
+ *  null on any other shape — a second bracketed suffix or
+ *  non-bracketed trailing text git never emits — so genuinely malformed
+ *  output still earns 'unknown', never a guessed verdict. */
+function remoteVEntry(line: string): { name: string; url: string; kind: 'fetch' | 'push' } | null {
+  const match = /^(.*?)\t(.*?) \((fetch|push)\)(?: \[[^\]\r\n]*\])?\r?$/.exec(line);
+  return match === null ? null : { name: match[1]!, url: match[2]!, kind: match[3] as 'fetch' | 'push' };
+}
+
 /** Project `git remote -v` output to status's fork-remote verdict.
  *  Pure — the CLI's probe supplies the stdout of a completed
  *  `git -C <root> remote -v`. Only `(push)` lines count: the push url —
@@ -1076,7 +1211,7 @@ function isUpstreamRemoteUrl(url: string, owner: string, repo: string): boolean 
  *  is the positive 'missing' (git ran and listed nothing); a fork-shaped
  *  push url proves 'ok' the moment it parses — later lines cannot
  *  un-prove a remote that was found — but a non-blank line that fails to
- *  parse as `<name>\t<url> (fetch|push)` before one does means the remote
+ *  parse as a `git remote -v` line before one does means the remote
  *  set cannot be fully accounted, honestly 'unknown' rather than a
  *  guessed 'missing'. The canonical owner/repo come from
  *  CONTRIBUTOR_REPO so a repo rename follows the constant. */
@@ -1085,10 +1220,10 @@ export function contributorForkRemote(remoteV: string): ContributorForkRemoteVer
   if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return 'unknown';
-    if (match[3] !== 'push') continue;
-    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+    const entry = remoteVEntry(line);
+    if (entry === null) return 'unknown';
+    if (entry.kind !== 'push') continue;
+    if (isForkRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return 'ok';
   }
   // Every line parsed and none named a fork push target — upstream-only
   // remotes, unrelated remotes, fetch-only output and a remote-less
@@ -1113,10 +1248,10 @@ export function contributorForkPushUrl(remoteV: string): string | null {
   if (upstreamOwner === undefined || upstreamRepo === undefined) return null;
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return null;
-    if (match[3] !== 'push') continue;
-    if (isForkRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return match[2]!;
+    const entry = remoteVEntry(line);
+    if (entry === null) return null;
+    if (entry.kind !== 'push') continue;
+    if (isForkRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return entry.url;
   }
   return null;
 }
@@ -1143,14 +1278,14 @@ export function contributorForkPushUrl(remoteV: string): string | null {
  *  (its canonical remote under another name still leaves `origin/master`
  *  the fork's), an unrelated or absent `origin`, and a remote-less
  *  checkout all land here; 'unknown' means the check itself could not
- *  complete — a non-blank line that fails to parse as
- *  `<name>\t<url> (fetch|push)` before a canonical origin fetch line
- *  proved 'ok', since the remote set cannot be fully accounted — never
- *  a verdict either way. Only `(fetch)` lines count: `remote.origin.url`
- *  is what `git fetch origin` reads, while a `(push)` line may carry a
- *  `pushurl` override pointing elsewhere — the set-url --push layout
- *  (fetch upstream, push fork through `origin`) reads 'ok' here exactly
- *  as it should. Url-shape evidence, not access proof: insteadOf
+ *  complete — a non-blank line that fails to parse as a `git remote -v`
+ *  line before a canonical origin fetch line proved 'ok', since the
+ *  remote set cannot be fully accounted — never a verdict either way.
+ *  Only `(fetch)` lines count: `remote.origin.url` is what `git fetch
+ *  origin` reads, while a `(push)` line may carry a `pushurl` override
+ *  pointing elsewhere — the set-url --push layout (fetch upstream,
+ *  push fork through `origin`) reads 'ok' here exactly as it should.
+ *  Url-shape evidence, not access proof: insteadOf
  *  rewrites and a renamed-on-GitHub canonical repo degrade honestly, and
  *  remote names and urls never leave the probe — only the verdict is
  *  reported. */
@@ -1165,9 +1300,9 @@ export type ContributorUpstreamRemoteVerdict = 'ok' | 'missing' | 'unknown';
  *  other remote name — the sibling repos' `upstream` layout — does not
  *  satisfy the check. A canonical origin fetch url proves 'ok' the
  *  moment it parses — later lines cannot un-prove it — while a
- *  non-blank line that fails to parse as
- *  `<name>\t<url> (fetch|push)` first means the remote set cannot be
- *  fully accounted, honestly 'unknown' rather than a guessed 'missing'.
+ *  non-blank line that fails to parse as a `git remote -v` line first
+ *  means the remote set cannot be fully accounted, honestly 'unknown'
+ *  rather than a guessed 'missing'.
  *  Every line parsed and none naming a canonical origin fetch target —
  *  fork-shaped or unrelated origin urls, canonical urls under other
  *  remote names, fetch-only or push-only output and a remote-less
@@ -1180,10 +1315,10 @@ export function contributorUpstreamRemote(remoteV: string): ContributorUpstreamR
   if (upstreamOwner === undefined || upstreamRepo === undefined) return 'unknown';
   for (const line of remoteV.split('\n')) {
     if (line.trim().length === 0) continue;
-    const match = /^(.*?)\t(.*?) \((fetch|push)\)\r?$/.exec(line);
-    if (match === null) return 'unknown';
-    if (match[1] !== 'origin' || match[3] !== 'fetch') continue;
-    if (isUpstreamRemoteUrl(match[2]!, upstreamOwner, upstreamRepo)) return 'ok';
+    const entry = remoteVEntry(line);
+    if (entry === null) return 'unknown';
+    if (entry.name !== 'origin' || entry.kind !== 'fetch') continue;
+    if (isUpstreamRemoteUrl(entry.url, upstreamOwner, upstreamRepo)) return 'ok';
   }
   // Every line parsed and none proved a canonical origin fetch target —
   // the remote-less checkout's empty output lands here too: git
@@ -1242,7 +1377,7 @@ export function contributorOriginSync(local: string | null, remote: string | nul
  *  github.com url (contributorForkPushUrl matched it), so a scp-like
  *  spelling is ssh by construction; an unparseable url is 'other', never
  *  a guessed transport. */
-export type ContributorPushTransport = 'https' | 'ssh' | 'other';
+type ContributorPushTransport = 'https' | 'ssh' | 'other';
 export function contributorPushTransport(url: string): ContributorPushTransport {
   const trimmed = url.trim();
   if (/^https?:\/\//i.test(trimmed)) return 'https';
@@ -1402,10 +1537,13 @@ export type ContributorDepsVerdict = 'installed' | 'stale' | 'missing' | 'unknow
  *  verdict: when the ancestor walk finds no checkout but the probe located
  *  a phantom clone at a conventional path — a `phantom` directory under
  *  the home folder's usual project parents, or beside the directory status
- *  ran from — this names the first match sorted by path, so the fix is
- *  `cd` into the clone that already exists rather than a second
- *  `git clone`. Absent means the probe found none (or never ran), never a
- *  guessed path. */
+ *  ran from — this names the first match the probe ranks: a git-bearing
+ *  clone is preferred over a bare source tree (a tarball extraction or
+ *  copied directory carries the manifest but no `.git`, so every step the
+ *  `cd` fix exists to shortcut dead-ends there), and matches sort by
+ *  canonical path within each tier, so the fix is `cd` into the clone
+ *  that already exists rather than a second `git clone`. Absent means the
+ *  probe found none (or never ran), never a guessed path. */
 export interface ContributorCheckout {
   present: boolean;
   root: string | null;
@@ -1650,7 +1788,7 @@ export function contributorDisk(freeBytes: number | null): ContributorDisk {
  *  held level verbatim; both are null when the
  *  measurement could not run — unknown stays unknown, never a guessed
  *  verdict and never a fabricated percentage. */
-export type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
+type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
 export interface ContributorMemory {
   freePercent: number | null;
   pressureLevel: 1 | 2 | 4 | null;
@@ -1692,14 +1830,22 @@ export function contributorVerbAnswer(verb: ContributorVerb): Record<string, unk
   // that runs today — is a runnable surface a verb-only caller would otherwise
   // have to discover by running `status`. It sources the plan's own field, so
   // the bare plan and every verb answer can never name different commands.
-  const { repo, repoUrl, today, workDiscovery, readiness, guide, guideUrl } = contributorPlan();
+  // `nodeJoin` rides them for the same reason: `today` names the doc that
+  // walks the join and `localNodes` (status/leave only) reports the nodes it
+  // produced, but the command that offers this machine's compute today — the
+  // one runnable enrollment step — was named only in status's text mode, so a
+  // --json caller that tried `join` or `leave` first, or read `status`'s
+  // empty `localNodes` list, still had to parse doc prose for it. It sources
+  // the plan's own field, so the bare plan and every verb answer can never
+  // name different commands.
+  const { repo, repoUrl, today, workDiscovery, readiness, nodeJoin, guide, guideUrl } = contributorPlan();
   switch (verb) {
     case 'join':
-      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, registered: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
     case 'status':
-      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, enrolled: false, broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
     case 'leave':
-      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, guide, guideUrl, today };
+      return { verb, left: false, reason: 'no-contributor-session', broker: 'not-deployed', repo, repoUrl, plan: CONTRIBUTOR_PLAN_COMMAND, workDiscovery, readiness, nodeJoin, guide, guideUrl, today };
   }
 }
 
@@ -1827,6 +1973,14 @@ export interface ContributorBlocker {
   fix: string;
 }
 
+/** POSIX single-quote one shell word — a checkout path with spaces or
+ *  metacharacters would otherwise split the `cd`, `safe.directory` and
+ *  `git -C` commands the fixes print into pieces the shell cannot run.
+ *  Plainly-safe paths pass through bare so the common case stays readable. */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
 /** Every blocking verdict in the same priority order contributorNextStep
  *  applies — the "fix this first" order the documented fork pull-request
  *  path hits them: a runtime below the floor dead-ends every command, git
@@ -1875,7 +2029,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     const elsewhere = v.checkout.foundElsewhere;
     fixes.push({ verdict: 'checkout', fix: typeof elsewhere === 'string' && elsewhere.length > 0
-      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${elsewhere}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
+      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${shellQuote(elsewhere)}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
       : `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.` });
   }
   // gitRepo verdicts only exist beside a resolved checkout root — the probe
@@ -1883,13 +2037,13 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   // without a root treats it as unreported rather than inventing a fix.
   const gitRepoRoot = v.checkout?.present === true ? v.checkout.root : null;
   if (gitRepoRoot !== null && v.gitRepo === 'unsafe') {
-    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${gitRepoRoot}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${shellQuote(gitRepoRoot)}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'no-repo') {
     fixes.push({ verdict: 'gitRepo', fix: `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
-    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${shellQuote(gitRepoRoot)} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
   // The tree verdict leads the deps verdict it gates — and the registry
   // route fix that sits between them: `npm ci` installs node_modules but
@@ -1936,7 +2090,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (v.githubApi === 'unreachable') {
     fixes.push({ verdict: 'githubApi', fix: 'Restore the route to api.github.com — the supply scan\'s issue and pull-request reads and every `gh api`/`gh pr create` call fail the same way the status read did; check the network, proxy, SSL-inspection settings and DNS, then re-run status.' });
   }
-  if (v.ghAuth === 'absent') fixes.push({ verdict: 'ghAuth', fix: 'Install GitHub CLI (gh), then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.' });
+  if (v.ghAuth === 'absent') fixes.push({ verdict: 'ghAuth', fix: 'Install GitHub CLI (gh) from https://cli.github.com, then run `gh auth login` once — `gh repo fork`, `gh pr create` and the supply scan\'s authenticated reads all need it.' });
   if (v.ghAuth === 'missing') fixes.push({ verdict: 'ghAuth', fix: 'Run `gh auth login` once on this machine — the fork pull-request path\'s `gh repo fork` and `gh pr create` steps need the sign-in.' });
   // The scope half of the same credential: ghAuth 'ok' proves the token
   // validates, not that it may write — a token without `repo`/
@@ -1973,7 +2127,13 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   // verify-time freshness read: identity proves who authors the commit,
   // signing proves git can produce the signature `commit.gpgsign` demands.
   if (v.gitIdentity === 'missing') {
-    fixes.push({ verdict: 'gitIdentity', fix: 'Set the git author identity once — `git config --global user.name` and `git config --global user.email` — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.' });
+    // The env pairs are the same fix gitIdentityLine's text clause and
+    // CONTRIBUTE-WITH-AN-AGENT.md name: an agent contributing on a machine
+    // whose global git config it may not write exports the four vars for
+    // its shell instead, and the verdict counts them per ident role — so
+    // the --json fix names them outright rather than leaving a parsing
+    // consumer with only the global-config spelling.
+    fixes.push({ verdict: 'gitIdentity', fix: 'Set the git author identity once — `git config --global user.name` and `git config --global user.email`, or export GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL for the shell when global config is not yours to write — so the first `git commit` attributes to your account instead of failing or authoring an unattributed ident.' });
   }
   // Signing is the same first commit's second prerequisite: identity
   // proves who authors it, this proves git can produce the signature

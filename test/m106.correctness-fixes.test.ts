@@ -15,6 +15,12 @@
  *    MOCKED — no real agents, subprocesses, or API calls.
  *  - No `gh` invoked; no real repos mutated.
  *  - ASHLR_IN_DAEMON / ASHLR_IN_SWARM cleaned up in afterEach.
+ *  - On Windows the private-storage ACL adapter is answered in-process by the
+ *    semantic harness (as in m113/m115). Each real adapter call starts a fresh
+ *    PowerShell process, and one tick runs a dozen or more of them as daemon
+ *    state, audit and inbox files are rewritten. On hosted Windows runners that
+ *    alone exceeded the 30s budget for the BUG1 watermark test. The ACL contract
+ *    itself is covered by m379.private-storage.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -108,6 +114,14 @@ import {
   releaseDaemonLock,
   saveDaemonState,
 } from '../src/core/daemon/state.js';
+import {
+  PRIVATE_STORAGE_TEST_CONTROL,
+  _setPrivateStorageTestControlForTest,
+} from '../src/core/util/private-storage.js';
+import {
+  createSemanticPrivateStorageHarness,
+  trustedWindowsSystemRootForTest,
+} from './helpers/semantic-private-storage.js';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -161,6 +175,12 @@ beforeEach(() => {
   tmpRepo = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-m106-repo-')));
   process.env.HOME = tmpHome;
   process.env.ASHLR_TEST_ALLOW_ANY_REPO = '1';
+  if (process.platform === 'win32') {
+    const { runner } = createSemanticPrivateStorageHarness({
+      systemRoot: trustedWindowsSystemRootForTest(),
+    });
+    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, { runner });
+  }
 
   initBareGitDir(tmpRepo);
   fs.writeFileSync(path.join(tmpRepo, 'package.json'), JSON.stringify({ name: 'r' }), 'utf8');
@@ -201,6 +221,7 @@ beforeEach(() => {
 afterEach(() => {
   try { unenroll(tmpRepo); } catch { /* ignore */ }
   try { setKill(false); } catch { /* ignore */ }
+  _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
 
   fs.rmSync(tmpHome, { recursive: true, force: true });
   fs.rmSync(tmpRepo, { recursive: true, force: true });

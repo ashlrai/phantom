@@ -56,7 +56,7 @@ export async function readStatusSupply(runsDir: string | undefined, now: () => D
       readPlannerHealth(root, now().getTime()).catch(() => null),
     ]);
     const parsed = parseReadyTsv(source.text, router.state === 'healthy' ? router.text : null);
-    const state = source.state === 'healthy' && parsed.dropped ? 'degraded' : source.state;
+    const state = source.state === 'healthy' && (parsed.dropped || parsed.truncated) ? 'degraded' : source.state;
     return summarizeStatusSupply(parsed.rows, planner ?? { ...unknownPlanner, failingSince: null, resetAt: null }, state);
   } catch {
     return { v: 1, sourceState: 'degraded', lanes: [], planner: { ...unknownPlanner } };

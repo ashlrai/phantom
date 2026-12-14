@@ -47,9 +47,27 @@
  * registry with the same handle/`agent:`/stable-id/alias refs
  * `resolveAgent` accepts; `job`, `since`, `before`, `contains`,
  * `priority`, `channel`, `topic`, `from`, `excludeFrom`, `with`, `id`,
- * `inReplyTo`, `bodyKind`, `result` and `thread` apply the same rules the
+ * `inReplyTo`, `bodyKind`, `result`, `thread`, `key`, `repo`,
+ * `status`, `provider`, `tier` and
+ * `diverged`
+ * apply the same rules the
  * `phm agents bus work mine` flags share and are validated before any
- * store read. `seats` is the one non-filter key: `phm agents bus work
+ * store read. `repo` is the `--repo` flag's argument form — the
+ * owner/name slug every bus read's repo filter validates, normalized
+ * to the lowercase key inside the shared read. `status`/`provider`/`tier`
+ * are the feed-job attribute filters the `jobs`/`announced`/`statuses`
+ * sections share with `work feed`, `work statuses`, `claim list`,
+ * `work claims` and `claim-next` — the closed WORK_STATUSES, PROVIDERS
+ * and WORK_TIERS enums, `tier` matching only the announcement's
+ * `dispatch.tier` so the statuses section, whose registry row keeps no
+ * dispatch spec, stays whole under it. `diverged` is the `--diverged` flag's boolean form — the
+ * same `busWorkJobDivergedResult` verdict `work feed --diverged`,
+ * `claim list --diverged`, `claim-next --diverged` and the unified
+ * inbox's reconciliation items share — narrowing the jobs and announced
+ * sections to feed jobs whose newest terminal `work.result` postdates
+ * the last status move while every other section stays whole, and the
+ * items it flags carry `diverged: true` on every read, filter or not.
+ * `seats` is the one non-filter key: `phm agents bus work
  * mine --no-seats`'s opt-out — `seats: false` maps onto the shared
  * read's `includeSeats: false`, leaving the `seats` section absent and
  * skipping the seat plan's roster scan, coordination join and
@@ -64,7 +82,8 @@
  */
 import { busReadContains } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
-import { WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { parseClaimKey, providerSchema, repoSlugSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import type { BusWorkMineOptions, BusWorkMineResult } from './bus-work-mine.js';
 import { readBusWorkMineWithSeats } from './bus-work-mine-seats.js';
@@ -73,7 +92,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 /** The printable-label rule `agent` and `job` share — the same bound every bus read applies. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'seats']);
+const WORK_KEYS = new Set(['agent', 'job', 'contains', 'since', 'before', 'priority', 'channel', 'topic', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'bodyKind', 'result', 'thread', 'key', 'repo', 'status', 'provider', 'tier', 'diverged', 'seats']);
 
 export interface AgentBusWorkArgs {
   /** Agent ref — handle, `agent:<handle>`, stable `agt_` id or alias — resolved through the server-side registry. */
@@ -108,6 +127,18 @@ export interface AgentBusWorkArgs {
   result?: WorkResultOutcome;
   /** Keep only pending items tied to one v2 conversation thread label — the same `--thread` rule every bus read shares. */
   thread?: string;
+  /** Keep only pending items provably touching this v2 claim key — the same `--key` overlap rule every bus read shares. */
+  key?: string;
+  /** Keep only pending items provably scoped to this `owner/name` repo — the same `--repo` rule every bus read shares. */
+  repo?: string;
+  /** Keep only the feed-job and registry rows whose recorded work status is this `WORK_STATUSES` member — the same `--status` rule `work feed`, `work statuses`, `claim list`, `work claims` and `claim-next` share; the jobs/announced/statuses sections apply it, every other section stays whole. */
+  status?: string;
+  /** Keep only the feed-job and registry rows announced for this `PROVIDERS` member — the same `--provider` rule `work feed`, `work statuses`, `claim list`, `work claims` and `claim-next` share; the jobs/announced/statuses sections apply it, every other section stays whole. */
+  provider?: string;
+  /** Keep only the feed jobs whose `work.post` announcement declared this `WORK_TIERS` dispatch tier — the same `--tier` rule `work feed`, `work statuses`, `claim list`, `work claims` and `claim-next` share; the jobs/announced sections apply it (a job announcing no dispatch spec never matches), the statuses section keeps no dispatch spec and stays whole. */
+  tier?: string;
+  /** Keep only the jobs and announced sections' feed jobs whose newest terminal `work.result` postdates the last status move — the `--diverged` flag's boolean form; absent or false leaves the digest unfiltered. */
+  diverged?: boolean;
   /**
    * Include the bot-seat handoff section — the same seat plan read
    * `phm agents bus work mine` runs unless `--no-seats` is passed. Absent
@@ -138,7 +169,10 @@ export interface AgentBusWorkArgs {
  * `--from`/`--exclude-from`/`--with`/`--id`/`--in-reply-to`/`--body-kind`/`--thread` read
  * validates, and `result` one exact `WORK_RESULT_OUTCOMES` code — the
  * same vocabulary `phm agents bus work mine --result` and every other
- * bus read's `--result` flag shares. Unknown
+ * bus read's `--result` flag shares — `status`/`provider`/`tier` the
+ * closed WORK_STATUSES/PROVIDERS/WORK_TIERS enums every sibling work
+ * read's feed-job filters share, while `diverged` takes a plain
+ * boolean, the `--diverged` flag's form. Unknown
  * keys, wrong
  * types, caller roots and malformed values are all refused before the
  * store is touched.
@@ -203,6 +237,45 @@ export function parseAgentBusWorkArgs(args: Record<string, unknown>): AgentBusWo
       parsed[key] = value;
     }
   }
+  const claimKey = args.key;
+  if (claimKey !== undefined) {
+    // The v2 claim-key grammar `parseClaimKey` owns — wider than the
+    // printable-label bound a `path:` glob needs — the same rule every
+    // bus read's `key` argument validates.
+    if (typeof claimKey !== 'string' || parseClaimKey(claimKey) === undefined) return null;
+    parsed.key = claimKey;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // The owner/name slug grammar `repoSlugSchema` owns — the same rule
+    // every bus read's `repo` argument validates; the core read
+    // normalizes the lowercase key.
+    if (typeof repo !== 'string' || !repoSlugSchema.safeParse(repo).success) return null;
+    parsed.repo = repo;
+  }
+  // `status`/`provider`/`tier` are the closed-enum feed-job attributes —
+  // WORK_STATUSES, PROVIDERS and WORK_TIERS, the same vocabularies every
+  // sibling work read's feed-job filters validate.
+  const status = args.status;
+  if (status !== undefined) {
+    if (typeof status !== 'string' || !(WORK_STATUSES as readonly string[]).includes(status)) return null;
+    parsed.status = status;
+  }
+  const provider = args.provider;
+  if (provider !== undefined) {
+    if (typeof provider !== 'string' || !providerSchema.safeParse(provider).success) return null;
+    parsed.provider = provider;
+  }
+  const tier = args.tier;
+  if (tier !== undefined) {
+    if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
+    parsed.tier = tier;
+  }
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    parsed.diverged = diverged;
+  }
   return parsed;
 }
 
@@ -241,6 +314,12 @@ export async function readAgentBusWork(
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
+    ...(args.status === undefined ? {} : { status: args.status as WorkJob['status'] }),
+    ...(args.provider === undefined ? {} : { provider: args.provider as WorkJob['provider'] }),
+    ...(args.tier === undefined ? {} : { tier: args.tier as WorkDispatch['tier'] }),
+    ...(args.diverged === true ? { diverged: true } : {}),
     ...(args.seats === false ? { includeSeats: false } : {}),
   });
 }

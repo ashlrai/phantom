@@ -1062,6 +1062,16 @@ export interface AshlrConfig {
      * foundry key" warning - flagged separately for that file's owner.
      */
     proposalRepair?: boolean;
+    /**
+     * Test-supply apply arming for the daemon's `test-supply-probe` job.
+     * DEFAULT off (only the exact value true arms it): while armed, the same
+     * scheduled pass that dry-runs the regression-test supply plan persists
+     * its minted RQ-TESTSUPPLY- lines through restockTestQueue under the
+     * shared queue lock. Queue writes spend dispatch capacity, so unattended
+     * apply stays an explicit owner arming — never a silent spend. See
+     * docs/TEST-SUPPLY.md.
+     */
+    testSupplyApply?: boolean;
   };
   /**
    * M24: optional autonomous-operator (daemon) tuning. When unset, the daemon

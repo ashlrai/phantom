@@ -886,6 +886,33 @@ export function readScorecardTrend(window: ScorecardWindow, opts: { limit?: numb
 const SNAPSHOT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
 /**
+ * Why a snapshot pass ended where it did. 'wrote' appended both windows;
+ * 'fresh' found both windows already inside SNAPSHOT_MIN_INTERVAL_MS;
+ * 'unsupported' is the win32 custody boundary (persistence is withheld
+ * there by design); 'append-failed' means the pass was due but at least
+ * one window's appendScorecardSnapshot returned false; 'error' is the
+ * defensive catch-all — the function still never throws. The daemon's
+ * 'scorecard-snapshot' off-tick job settles these onto the tick ledger:
+ * 'wrote' ok, 'fresh'/'unsupported' skipped, the rest degraded — a bare
+ * { wrote: false } used to record ok for a refused append too.
+ */
+export type ScorecardSnapshotState =
+  | 'wrote'
+  | 'fresh'
+  | 'unsupported'
+  | 'append-failed'
+  | 'error';
+
+export interface ScorecardSnapshotIfDueResult {
+  /** True only when a due snapshot was durably appended for both windows. */
+  wrote: boolean;
+  /** Why the pass ended where it did. */
+  state: ScorecardSnapshotState;
+  /** Windows whose append returned false; present only on 'append-failed'. */
+  failedWindows?: ScorecardWindow[];
+}
+
+/**
  * Compute both trailing windows and append a snapshot to scorecard history
  * IF the last persisted snapshot is missing or older than
  * SNAPSHOT_MIN_INTERVAL_MS. No-ops otherwise. Never throws.
@@ -900,11 +927,13 @@ const SNAPSHOT_MIN_INTERVAL_MS = 24 * 60 * 60 * 1000;
  * self-throttling against the persisted history, not against in-process
  * state.
  */
-export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): { wrote: boolean } {
+export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): ScorecardSnapshotIfDueResult {
   try {
     const nowMs = opts.nowMs ?? Date.now();
     const last = readScorecardHistory({ limit: 2 });
-    if (last.stopReasons.includes('unsupported-platform')) return { wrote: false };
+    if (last.stopReasons.includes('unsupported-platform')) {
+      return { wrote: false, state: 'unsupported' };
+    }
     const recentWindows = new Set(
       last.records
         .filter((record) => {
@@ -914,17 +943,22 @@ export function snapshotScorecardIfDue(opts: { nowMs?: number } = {}): { wrote: 
         .map((record) => record.window),
     );
     if (recentWindows.has('7d') && recentWindows.has('30d')) {
-      return { wrote: false };
+      return { wrote: false, state: 'fresh' };
     }
     const ts = new Date(nowMs).toISOString();
     let complete = true;
+    const failedWindows: ScorecardWindow[] = [];
     for (const window of ['7d', '30d'] as const) {
       const scorecard = computeFleetScorecard(window);
-      complete = appendScorecardSnapshot({ ts, window, scorecard }) && complete;
+      if (!appendScorecardSnapshot({ ts, window, scorecard })) {
+        complete = false;
+        failedWindows.push(window);
+      }
     }
-    return { wrote: complete };
+    if (!complete) return { wrote: false, state: 'append-failed', failedWindows };
+    return { wrote: true, state: 'wrote' };
   } catch {
-    return { wrote: false };
+    return { wrote: false, state: 'error' };
   }
 }
 

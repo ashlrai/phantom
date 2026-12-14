@@ -55,7 +55,9 @@ describe('release train stop/resume', () => {
     expect(JSON.parse(readFileSync(recordPath, 'utf8'))).toEqual({
       schema: RELEASE_TRAIN_STOP_SCHEMA, at: now().toISOString(), variableWasOn: true,
     });
-    expect(statSync(recordPath).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(recordPath).mode & 0o777).toBe(0o600);
+    }
 
     resumeReleaseTrainAfterStop({ home, gh: fake.gh, log: () => undefined });
     expect(fake.value()).toBe('on');
