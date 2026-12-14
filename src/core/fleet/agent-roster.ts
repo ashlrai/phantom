@@ -24,8 +24,8 @@ import { readAgentMesh } from '../agents/mesh.js';
 import { qualifiedAgentSchema } from '../agents/bus-identity.js';
 import { localPrincipalSchema, ownerPrincipalSchema, type LocalPrincipal } from './grants.js';
 
-export const AGENT_ROSTER_SCHEMA = 'agent-roster.v1' as const;
-export const ROSTER_PROBE_TIMEOUT_MS = 5_000;
+const AGENT_ROSTER_SCHEMA = 'agent-roster.v1' as const;
+const ROSTER_PROBE_TIMEOUT_MS = 5_000;
 export const ROSTER_SOURCES = [
   'phantom',
   'devin-cloud',
@@ -408,7 +408,7 @@ function parseOmlxModels(raw: unknown): RosterSession[] | null {
 }
 
 
-export const DEVIN_CLI_ROSTER_SCHEMA = 'ashlr.devin-session-roster.v1' as const;
+const DEVIN_CLI_ROSTER_SCHEMA = 'ashlr.devin-session-roster.v1' as const;
 
 /** Parse the Phantom-owned Devin CLI roster. Never calls the Devin API or `devin list`. */
 export function parseDevinCliRoster(raw: string): RosterSession[] | null {
@@ -659,7 +659,7 @@ export async function collectAgentRoster(deps: AgentRosterDeps = {}): Promise<Ag
   };
 }
 
-export interface RosterMember {
+interface RosterMember {
   handle: string;
   principal: LocalPrincipal | null;
   principalReason?: 'unverified';
@@ -668,7 +668,7 @@ export interface RosterMember {
   lastActivity: string | null;
 }
 export interface RosterViewOptions { principal?: LocalPrincipal; allOwners?: boolean }
-export interface RosterViewEntry {
+interface RosterViewEntry {
   qualifiedHandle: { handle: string; owner: string } | null;
   kind: 'local' | 'external';
   status: 'active' | 'idle' | 'offline' | 'unknown';

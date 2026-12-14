@@ -396,7 +396,10 @@ export function readPrivateFileCapped(
  * Same contract as readPrivateFileCapped but reads the LAST `maxBytes` of the
  * file — for append-only JSONL stores, where the newest records (the live
  * ones) are at the tail. `truncated` means older records were skipped; callers
- * parsing lines should discard the first line, which may be torn.
+ * parsing lines should discard the first line, which may be torn. One proof
+ * byte before the window is read too: when it is '\n' the window opens on a
+ * line boundary, the first line is complete, and the caller's discard keeps
+ * it; any other proof byte still drops the partial prefix.
  */
 export function readPrivateFileTailCapped(
   path: string,
@@ -407,7 +410,7 @@ export function readPrivateFileTailCapped(
   try {
     const stat = fstatSync(fd);
     if (!stat.isFile()) return null;
-    const want = Math.min(stat.size, maxBytes);
+    const want = Math.min(stat.size, maxBytes + 1);
     const start = stat.size - want;
     const buffer = Buffer.alloc(want);
     let offset = 0;
@@ -421,7 +424,7 @@ export function readPrivateFileTailCapped(
       text: utf8Prefix(slice),
       bytes: stat.size,
       mtimeMs: stat.mtimeMs,
-      truncated: stat.size > maxBytes,
+      truncated: start > 0,
     };
   } catch {
     return null;

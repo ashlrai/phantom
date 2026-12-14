@@ -4841,7 +4841,14 @@ replays the rows past its `metrics/route.shadow-eval.json` byte-offset
 watermark through `evaluateShadowPolicy` on fresh route sources, router
 outcomes and controller-quality receipts, and appends the same
 `route.shadow.v1` records — capped per run, abortable, and deferred rather
-than guessed when the evidence reads fail. The recorded live lane is passed
+than guessed when the evidence reads fail. The per-run budget is
+request-denominated on the default path: it floors at
+`MAX_SHADOW_REQUESTS_PER_RUN` (10) fully-evaluated request rows at the
+run's policy count, so the drain rate holds as the policy registry
+grows — the flat `MAX_SHADOW_EVALS_PER_RUN` (100) record cap that sized
+the drain at the original ~11-policy registry admitted barely one
+request per cadence at ~56 policies. An explicit `maxEvals` override
+stays record-denominated for callers that bound appends directly. The recorded live lane is passed
 through as `live_lane`, so `live` in each record is what production
 actually chose while candidate ranking and outcome support reflect
 evaluation-time evidence. The probe request also carries the sampled
@@ -8022,3 +8029,242 @@ per-lane review non-verdict
 evidence rides the journal
 whatever pick the record
 names.
+
+A fifty-sixth registered
+policy, `launch-local-failure-rate`,
+ranks the same eligible
+candidates by the recorded
+local-infrastructure
+launch-failure share over
+each lane's launch-evidenced
+cohort outcomes in this
+(repo, work_class) —
+launch_failed receipts whose
+recorded `reason` names a
+death of the lane's own
+launch infrastructure
+(`launch_timeout`,
+`launch_interrupted`,
+`launch_script_error`,
+`local_backend_unavailable`,
+`resource_exhausted`) —
+over `launch_known`, the
+same dispatch-evidence
+coverage `launch-failure-rate`
+divides by. This is the
+lane-attributable slice of
+launch churn the sibling
+policies structurally cannot
+isolate: `launch-failure-rate`
+counts every classified
+launch_failed receipt alike,
+so a lane whose launches
+keep dying on a saturated
+host, a wedged local
+backend or a launcher
+timeout reads the same rate
+as a lane whose launches die
+on `provider_unavailable`
+or `authentication` — and
+the run-time wall policies
+(`provider-wall-rate`,
+`quota-wall-rate`) never see
+either side of this surface,
+because a launch that dies
+before any run exists leaves
+no autobackoff hold receipt
+for them to count. The tally
+runs over every launch-
+evidenced member outcome
+like the sibling evidence
+fields — held merges,
+resolved failures and
+in-flight claims alike —
+because the receipt records
+that a classified launch
+failure happened regardless
+of the job's merge
+resolution; an outcome whose
+retained window carries
+neither a claim nor a
+launch_failed receipt
+contributes nothing: unknown
+launch behavior is never
+scored as clean or locally
+churned. The share is
+correlational cohort
+evidence, never a causal
+claim — a fleet-wide
+launcher regression, a
+host-image fault or a shared
+local-backend outage hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its
+cohort outcomes carry
+recorded dispatch evidence —
+the same bar
+`launch-failure-rate`
+applies to its own
+denominator; lanes below
+that bar stay unranked, and
+the policy reports
+`insufficient_support`
+(`no_launch_local_failure_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose launches keep
+dying on its own
+infrastructure is the
+worse bet even when its
+total launch churn looks
+ordinary — live keeps ties,
+and a disagreement means an
+evidenced lane strictly
+recorded a lower local
+failure share than the live
+lane's. Its evidence is the
+outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`review-unjudged-rate` on
+every request — no separate
+journal — and `phm route
+shadow eval --policy
+launch-local-failure-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry
+`launch_local_failure_rate`
+— divided by the same
+`launch_known` coverage
+`launch_fail_rate` reports —
+for every policy, so the
+per-lane local launch
+failure evidence rides the
+journal whatever pick the
+record names.
+
+A fifty-seventh registered
+policy, `diff-breadth`, ranks
+the same eligible candidates
+by the mean recorded
+`diff_files` over each lane's
+cohort outcomes in this
+(repo, work_class) — the
+finish row's
+`job_diff_metrics` file
+count for the job's final
+tracked tree against its
+launch base (tracked diff
+paths union untracked
+files, `BRIDGE_NOTES.md`
+excluded), kept
+newest-explicit-wins. This
+is the change-dispersion
+signal `diff-size`'s line
+volume structurally cannot
+see: two lanes can post
+identical `diff_lines`
+means while one spreads the
+same change across several
+times the files — the
+conflict surface a wide
+diff collides with on a
+moving master, the review
+spread attention divides
+across more files, and the
+mechanical-vs-semantic mix
+breadth carries surface
+only as downstream
+merge-queue friction and
+review load everywhere
+else — while this measures
+the recorded file counts
+themselves, the same
+`diff_lines`/`diff_files`
+pair the outcome fold joins
+per job, and the tune
+cohort's `diff_lines_mean`/
+`diff_files_mean` publish
+as advisory context. The
+file count stands even
+where the line total stayed
+unmeasurable — untracked
+files leave `diff_lines`
+null while `diff_files`
+still records — so this
+evidence base is at least
+as wide as `diff-size`'s,
+never narrower. The tally
+runs over every member
+outcome like the sibling
+evidence fields — the
+breadth is recorded when
+the job's last finish ran,
+before its merge
+resolution, so a
+finished-then-failed job
+still counts, and a
+recorded `0` — an empty
+finish's measured tree —
+counts as real breadth
+evidence (`empty-finish-rate`
+carries the waste verdict;
+the policies read the same
+rows differently on
+purpose) — and an outcome
+whose retained window
+recorded no usable file
+count contributes nothing,
+never a guessed breadth.
+Breadth is correlational
+cohort evidence, never a
+causal claim — it reflects
+the task's shape as much as
+the lane's discipline (a
+wide mechanical rename is
+not the same failure a
+scattered semantic change
+is), and a work_class
+cohort's task mix is
+uncontrolled. A lane is
+evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry
+a recorded `diff_files`;
+lanes below that bar stay
+unranked, and the policy
+reports `insufficient_support`
+(`no_diff_breadth_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+mean wins, live keeps ties,
+and a disagreement means an
+evidenced lane strictly
+undercut the live lane's
+recorded mean diff breadth.
+Its evidence is the outcome
+fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`launch-local-failure-rate`
+on every request — no
+separate journal — and
+`phm route shadow eval
+--policy diff-breadth` runs
+the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `diff_files_known`/
+`diff_files_mean` for every
+policy, so the per-lane
+change-dispersion evidence
+rides the journal whatever
+pick the record names.

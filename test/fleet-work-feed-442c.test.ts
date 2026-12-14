@@ -841,9 +841,19 @@ describe('bus work feed reader and CLI', { timeout: 60_000 }, () => {
     for (const args of [['--root', 'relative/path'], ['--status', 'unknown'], ['--root'],
       ['--status', 'queued', '--status', 'done'], ['--json', '--json'], ['--claims', '--claims'], ['--open', '--open'], ['--bogus'],
       ['--to'], ['--to', 'two words'], ['--to', 'a\nb'], ['--to', 'x', '--to', 'y']]) {
+      const before = log.mock.calls.length;
       expect(await cmdFleetWorkFeed(args)).toBe(2);
+      // A --json usage refusal answers the typed command envelope on
+      // stdout; every other refusal stays stderr-only.
+      if (args.includes('--json')) {
+        expect(log.mock.calls.length).toBe(before + 1);
+        expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+          schemaVersion: 1, command: 'work-feed', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet work-feed --help' } });
+      } else {
+        expect(log.mock.calls.length).toBe(before);
+      }
     }
-    expect(log).not.toHaveBeenCalled();
     expect(error).toHaveBeenCalledTimes(12);
     expect(error.mock.calls[0]?.[0]).toContain('Usage: ashlr fleet work-feed');
     expect(await cmdFleetWorkFeed(['--help'])).toBe(0);

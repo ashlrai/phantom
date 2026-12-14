@@ -66,6 +66,8 @@ export const HINT_EXECUTION_RATE_SHADOW_POLICY = 'hint-execution-rate' as const;
 export const MERGE_RETRY_RATE_SHADOW_POLICY = 'merge-retry-rate' as const;
 export const MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY = 'merge-review-block-rate' as const;
 export const REVIEW_UNJUDGED_RATE_SHADOW_POLICY = 'review-unjudged-rate' as const;
+export const LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY = 'launch-local-failure-rate' as const;
+export const DIFF_BREADTH_SHADOW_POLICY = 'diff-breadth' as const;
 const DEFAULT_MIN_SUPPORT = 3;
 const FAILURE_RATE_DEADBAND = 0.1;
 /** The pool-rate prior a lane with no recorded router.weights.v1 proposal scores under tune-weights. */
@@ -102,7 +104,8 @@ export const SHADOW_POLICY_NAMES = [
   ACUS_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY,
   MERGE_RECUT_RATE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY,
   MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY,
-  REVIEW_UNJUDGED_RATE_SHADOW_POLICY,
+  REVIEW_UNJUDGED_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY,
+  DIFF_BREADTH_SHADOW_POLICY,
 ] as const;
 export type ShadowPolicyName = typeof SHADOW_POLICY_NAMES[number];
 export type ShadowSupportStatus = 'supported' | 'insufficient_support' | 'no_candidates';
@@ -142,6 +145,33 @@ const BATCH_RETRY_WORDS: ReadonlySet<string> = new Set(['failed', 'deferred', 'u
 const REVIEW_DEFECT_REASONS: ReadonlySet<string> = new Set([
   'incorrect-logic', 'weakens-tests', 'weakens-security',
   'unsafe-side-effects', 'suspicious-instructions',
+]);
+/**
+ * The launch_failed receipt's recorded `reason` labels that name a
+ * death of the lane's own launch infrastructure rather than the
+ * provider or credentials — launch_precheck.classify_launch_failure's
+ * closed vocabulary split by whose side failed. `launch_timeout` is
+ * the launcher's own deadline, `launch_interrupted` a launcher that
+ * died before it started, `launch_script_error` the launcher's
+ * unmatched-output fallback, `local_backend_unavailable` the lane's
+ * local model backend refusing connections, and `resource_exhausted`
+ * the host's fork/memory/disk ceiling — each a failure the lane's
+ * machine or launcher produced. The complement — `authentication`
+ * (401/403/invalid key) and `provider_unavailable` (429/5xx/quota/
+ * timeout on the provider call) — names provider- or credential-side
+ * deaths the run-time wall policies (provider-wall-rate,
+ * quota-wall-rate and the auth-wall channel) already measure on the
+ * runs that did start; a launch that dies before any run exists
+ * leaves no wall receipt for them to count, which is exactly the
+ * surface this split isolates. The fold already validates
+ * launch_fail_reason to the bounded label shape, so membership in
+ * this set is the only judgment this file makes — a producer
+ * vocabulary addition outside it counts in launch_known but never
+ * as a local hit, never a guessed cause.
+ */
+const LOCAL_LAUNCH_FAILURE_REASONS: ReadonlySet<string> = new Set([
+  'launch_timeout', 'launch_interrupted', 'launch_script_error',
+  'local_backend_unavailable', 'resource_exhausted',
 ]);
 
 export interface ShadowLaneStats {
@@ -812,6 +842,48 @@ export interface ShadowLaneStats {
    * field existed.
    */
   diff_lines_mean?: number | null;
+  /**
+   * Cohort outcomes carrying a recorded diff_files — the finish
+   * row's job_diff_metrics file count for the job's final tracked
+   * tree against its launch base (tracked diff paths union
+   * untracked files, BRIDGE_NOTES.md excluded), kept
+   * newest-explicit-wins — the diff-breadth policy's evidence
+   * count, tallied over every member outcome like the sibling
+   * evidence fields (held merges, resolved failures and in-flight
+   * claims alike): the breadth is measured when the job's last
+   * recorded finish ran, before its merge resolution, so a
+   * finished-then-failed job still counts, and a job that never
+   * reached a finish contributes nothing, never a guessed breadth.
+   * The count stands even where the line total stayed unmeasurable
+   * — untracked files leave diff_lines null while diff_files still
+   * records — so this evidence base is at least as wide as
+   * diff-size's, never narrower. Absent on records written before
+   * the field existed.
+   */
+  diff_files_known?: number;
+  /**
+   * Mean recorded diff_files over diff_files_known — the recorded
+   * change dispersion per finished job in this lane's cohort,
+   * re-scoped per (repo, work_class, lane): the breadth dimension
+   * diff-size's line volume structurally cannot see — two lanes
+   * can post identical diff_lines means while one spreads the
+   * same change across several times the files, and the conflict
+   * surface (a wide diff collides with more of a moving master),
+   * review spread (attention divided across more files) and
+   * mechanical-vs-semantic mix that breadth carries surface only
+   * as downstream queue friction and review load everywhere else.
+   * Recorded zeros count: an empty finish's measured 0-file tree
+   * is real breadth evidence (empty-finish-rate carries the waste
+   * verdict separately — the two policies read the same rows
+   * differently on purpose). Correlational cohort evidence, never
+   * a causal claim — breadth reflects the task's shape as much as
+   * the lane's discipline (a wide mechanical rename is not the
+   * same failure a scattered semantic change is), and a
+   * work_class cohort's task mix is uncontrolled. Null when
+   * diff_files_known is 0 — unknown, never zero. Absent on
+   * records written before the field existed.
+   */
+  diff_files_mean?: number | null;
   /**
    * Cohort outcomes whose retained window proves at least one
    * session-handoff advisory channel was live for the job — a
@@ -1888,6 +1960,31 @@ export interface ShadowLaneStats {
    * existed.
    */
   review_unjudged_rate?: number | null;
+  /**
+   * Local-infrastructure launch failures over launch_known — the
+   * share of a lane's launch-evidenced cohort outcomes whose standing
+   * launch_failed receipt recorded a local-cause `reason`
+   * (LOCAL_LAUNCH_FAILURE_REASONS: launch_timeout,
+   * launch_interrupted, launch_script_error,
+   * local_backend_unavailable, resource_exhausted). This is the
+   * lane-attributable slice of launch churn launch-failure-rate
+   * cannot isolate: that policy counts every classified launch_failed
+   * receipt alike, so a lane whose launches keep dying on a saturated
+   * host, a wedged local backend or a launcher timeout reads the same
+   * rate as a lane whose launches die on provider_unavailable or
+   * authentication — provider- and credential-side deaths the
+   * run-time wall policies measure on the runs that did start and
+   * this pre-run surface never reaches. The tally runs under the
+   * same dispatch gate launch_known applies (a surviving claim or
+   * batch_claim receipt, or a launch_failed receipt) over every
+   * member outcome like the sibling evidence fields — held merges,
+   * resolved failures and in-flight claims alike — because the
+   * receipt records that a classified launch failure happened
+   * regardless of the job's merge resolution. Null when
+   * launch_known is 0 — unknown, never zero. Absent on records
+   * written before the field existed.
+   */
+  launch_local_failure_rate?: number | null;
 }
 
 export interface ShadowPolicyRecord {
@@ -2083,7 +2180,7 @@ export function evaluateShadowPolicy(
   if (eligible.length === 0 || liveDecision.lane === null) {
     return { ...base, shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'], lane_stats: [] };
   }
-  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, mergeReviewBlockHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0, reviewUnjudgedKnown: 0, reviewUnjudgedHits: 0 }]));
+  const counts = new Map(eligibleLanes.map(lane => [lane, { good: 0, failures: 0, unknown: 0, tokenSum: 0, tokenKnown: 0, ciKnown: 0, ciPass: 0, wallSum: 0, wallKnown: 0, reviewKnown: 0, reviewApprove: 0, ttmSum: 0, ttmKnown: 0, emptyKnown: 0, emptyTrue: 0, mergeQueueKnown: 0, mergeQueueFriction: 0, mergeConflictHits: 0, mergeCheckFailureHits: 0, mergeRecutHits: 0, mergeRetryHits: 0, mergeReviewBlockHits: 0, reviewLoadKnown: 0, reviewLoadSum: 0, launchKnown: 0, launchFailures: 0, providerWallKnown: 0, providerWallHolds: 0, emptyErrorKnown: 0, emptyErrorCount: 0, poolThrottleKnown: 0, poolThrottleHits: 0, quotaWallHits: 0, queueWaitKnown: 0, queueWaitSum: 0, exitKnown: 0, exitNonzero: 0, revertKnown: 0, revertHits: 0, publishKnown: 0, publishPr: 0, emptyStarvationKnown: 0, emptyStarvationHits: 0, poolPctKnown: 0, poolPctSum: 0, publishWaitKnown: 0, publishWaitSum: 0, diffLinesKnown: 0, diffLinesSum: 0, diffFilesKnown: 0, diffFilesSum: 0, handoffKnown: 0, handoffHits: 0, launchGiveupKnown: 0, launchGiveupCount: 0, breakMasterKnown: 0, breakMasterHits: 0, ciWallKnown: 0, ciWallSum: 0, batchRetryKnown: 0, batchRetryHits: 0, noopKnown: 0, noopHits: 0, costKnown: 0, costSum: 0, modeledCostKnown: 0, modeledCostSum: 0, acusKnown: 0, acusSum: 0, cacheWriteKnown: 0, cacheWriteSum: 0, respawnKnown: 0, respawnHits: 0, launchProcKnown: 0, launchProcSum: 0, launchCpuKnown: 0, launchCpuSum: 0, launchMemFreeKnown: 0, launchMemFreeSum: 0, passkKnown: 0, passkSum: 0, nodeKnown: 0, nodeFailed: 0, sessionPoolKnown: 0, sessionPoolLease: 0, reviewDefectKnown: 0, reviewDefectHits: 0, skipDeclineKnown: 0, skipDeclineHits: 0, deferKnown: 0, deferHits: 0, usageKnown: 0, usageCaptured: 0, dupcheckKnown: 0, dupcheckAlreadyDone: 0, repeatKnown: 0, repeatDelivered: 0, failureClassKnown: 0, failureClassCovered: 0, reviewUnjudgedKnown: 0, reviewUnjudgedHits: 0, launchLocalHits: 0 }]));
   for (const o of outcomes) {
     if (o.repo !== request.repo || o.work_class !== workClass || o.lane === null) continue;
     const cell = counts.get(o.lane);
@@ -2337,6 +2434,20 @@ export function evaluateShadowPolicy(
     if (o.claimed === true || o.launch_fail_reason != null) {
       cell.launchKnown += 1;
       if (o.launch_fail_reason != null) cell.launchFailures += 1;
+      // The launch-local-failure-rate evidence resolves the same
+      // dispatch gate's standing receipt to its recorded cause
+      // family: a launch_fail_reason inside LOCAL_LAUNCH_FAILURE_REASONS
+      // marks a death of the lane's own launch infrastructure —
+      // launcher timeout, interruption, script error, local backend
+      // or host resource ceiling — while provider_unavailable and
+      // authentication stay out as provider- and credential-side
+      // deaths the run-time wall policies measure on the runs that
+      // did start. A claimed outcome whose standing receipt recorded
+      // no launch failure, or one whose reason sits outside the
+      // local set, is the recorded non-local share; a reason the
+      // producer vocabulary has not classified yet counts in
+      // launch_known but never as a guessed local hit.
+      if (o.launch_fail_reason != null && LOCAL_LAUNCH_FAILURE_REASONS.has(o.launch_fail_reason)) cell.launchLocalHits += 1;
       // The launch give-up evidence resolves the same dispatch
       // gate's standing receipt to its recorded severity verdict:
       // give_up marks the launch deaths the fleet's bounded retry
@@ -2657,6 +2768,28 @@ export function evaluateShadowPolicy(
     if (o.diff_lines !== null && o.diff_lines >= 0) {
       cell.diffLinesKnown += 1;
       cell.diffLinesSum += o.diff_lines;
+    }
+    // The diff-breadth evidence accumulates under the same
+    // coverage rule diff-size applies: every member outcome
+    // carrying a recorded diff_files counts — held merges,
+    // resolved failures and in-flight claims alike, because the
+    // breadth is measured when the job's last recorded finish
+    // ran (job_diff_metrics on the finish row, newest-explicit-
+    // wins), before its merge resolution — a retried-then-merged
+    // job still burned the recorded breadth the merge verdict
+    // cannot see, and a job that never reached a finish
+    // contributes nothing. The recorded 0 an empty finish's
+    // measured tree carries counts as real breadth evidence —
+    // empty-finish-rate holds the waste verdict, this tally
+    // holds the breadth. The file count stands even where the
+    // line total stayed unmeasurable — untracked files leave
+    // diff_lines null while diff_files still records — so this
+    // evidence base is at least as wide as diff-size's; an
+    // outcome whose retained window recorded no usable file
+    // count contributes nothing, never a guessed breadth.
+    if (o.diff_files !== null && o.diff_files >= 0) {
+      cell.diffFilesKnown += 1;
+      cell.diffFilesSum += o.diff_files;
     }
     // The session-handoff evidence accumulates over every member
     // outcome whose retained window proves at least one advisory
@@ -3111,6 +3244,7 @@ export function evaluateShadowPolicy(
       pool_pct_known: c.poolPctKnown, pool_pct_per_merged: c.poolPctKnown > 0 ? round4(c.poolPctSum / c.poolPctKnown) : null,
       publish_wait_known: c.publishWaitKnown, publish_wait_s_mean: c.publishWaitKnown > 0 ? round4(c.publishWaitSum / c.publishWaitKnown) : null,
       diff_lines_known: c.diffLinesKnown, diff_lines_mean: c.diffLinesKnown > 0 ? round4(c.diffLinesSum / c.diffLinesKnown) : null,
+      diff_files_known: c.diffFilesKnown, diff_files_mean: c.diffFilesKnown > 0 ? round4(c.diffFilesSum / c.diffFilesKnown) : null,
       handoff_known: c.handoffKnown, handoff_rate: c.handoffKnown > 0 ? round4(c.handoffHits / c.handoffKnown) : null,
       launch_giveup_known: c.launchGiveupKnown, launch_giveup_rate: c.launchGiveupKnown > 0 ? round4(c.launchGiveupCount / c.launchGiveupKnown) : null,
       break_master_known: c.breakMasterKnown, break_master_rate: c.breakMasterKnown > 0 ? round4(c.breakMasterHits / c.breakMasterKnown) : null,
@@ -3137,6 +3271,7 @@ export function evaluateShadowPolicy(
       repeat_known: c.repeatKnown, repeat_rate: c.repeatKnown > 0 ? round4(c.repeatDelivered / c.repeatKnown) : null,
       failure_class_known: c.failureClassKnown, failure_class_coverage: c.failureClassKnown > 0 ? round4(c.failureClassCovered / c.failureClassKnown) : null,
       review_unjudged_known: c.reviewUnjudgedKnown, review_unjudged_rate: c.reviewUnjudgedKnown > 0 ? round4(c.reviewUnjudgedHits / c.reviewUnjudgedKnown) : null,
+      launch_local_failure_rate: c.launchKnown > 0 ? round4(c.launchLocalHits / c.launchKnown) : null,
       preferred_known: pt?.hinted ?? 0,
       preferred_keep_rate: pt !== undefined && pt.hinted > 0 ? round4(pt.kept / pt.hinted) : null,
       hint_exec_known: ht?.executed ?? 0,
@@ -6045,6 +6180,135 @@ export function evaluateShadowPolicy(
       ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
       reason_codes: disagreed ? ['review_unjudged_preference', 'no_escalation']
         : winners.length > 1 ? ['top_review_unjudged_tie'] : ['live_review_unjudged_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY) {
+    // launch-local-failure-rate ranks the same eligible candidates by
+    // the recorded local-infrastructure launch-failure share over
+    // each lane's launch-evidenced cohort outcomes in this (repo,
+    // work_class) — launch_failed receipts whose recorded `reason`
+    // names a death of the lane's own launch infrastructure
+    // (LOCAL_LAUNCH_FAILURE_REASONS: launch_timeout,
+    // launch_interrupted, launch_script_error,
+    // local_backend_unavailable, resource_exhausted) over
+    // launch_known, the same dispatch-evidence coverage
+    // launch-failure-rate divides by. This is the lane-attributable
+    // slice of launch churn the sibling policies structurally
+    // cannot isolate: launch-failure-rate counts every classified
+    // launch_failed receipt alike, so a lane whose launches keep
+    // dying on a saturated host, a wedged local backend or a
+    // launcher timeout reads the same rate as a lane whose launches
+    // die on provider_unavailable or authentication — and the
+    // run-time wall policies (provider-wall-rate, quota-wall-rate)
+    // never see either, because a launch that dies before any run
+    // exists leaves no autobackoff hold receipt for them to count.
+    // The tally runs over every member outcome under the same
+    // dispatch gate — held merges, resolved failures and in-flight
+    // claims alike — because the receipt records that a classified
+    // launch failure happened regardless of the job's merge
+    // resolution; an outcome whose retained window carries neither
+    // a claim nor a launch_failed receipt contributes nothing,
+    // never a guessed clean or locally-churned launch. The share
+    // is correlational cohort evidence, never a causal claim — a
+    // fleet-wide launcher regression, a host-image fault or a
+    // shared local-backend outage hits every lane alike, and a
+    // lane's recorded rate reflects its model, prompt and
+    // task-mix differences as much as its launch infrastructure.
+    // A lane is evidenced only when at least minSupport of its
+    // cohort outcomes carry recorded dispatch evidence — the same
+    // bar launch-failure-rate applies to its own denominator;
+    // lanes below that bar stay unranked. The lowest recorded
+    // share wins — a lane whose launches keep dying on its own
+    // infrastructure is the worse bet even when its total launch
+    // churn looks ordinary — live keeps ties, and a disagreement
+    // means an evidenced lane strictly recorded a lower local
+    // failure share than the live lane's. 'supported' requires at
+    // least one eligible lane reaching the evidence bar — anything
+    // less is the same honest absence the sibling policies return,
+    // never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.launch_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_launch_local_failure_evidence'], lane_stats: laneStats };
+    }
+    let bestRate = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.launch_local_failure_rate!;
+      if (v < bestRate) { bestRate = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestRate) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['launch_local_failure_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_launch_local_failure_tie'] : ['live_launch_local_failure_best'],
+      lane_stats: laneStats,
+    };
+  }
+  if (policy === DIFF_BREADTH_SHADOW_POLICY) {
+    // diff-breadth ranks the same eligible candidates by the mean
+    // recorded diff_files over each lane's cohort outcomes in
+    // this (repo, work_class) — the finish row's job_diff_metrics
+    // file count for the job's final tracked tree against its
+    // launch base (tracked diff paths union untracked files,
+    // BRIDGE_NOTES.md excluded), kept newest-explicit-wins. This
+    // is the change-dispersion signal diff-size's line volume
+    // structurally cannot see: two lanes can post identical
+    // diff_lines means while one spreads the same change across
+    // several times the files — the conflict surface (a wide
+    // diff collides with more of a moving master), the review
+    // spread (attention divided across more files) and the
+    // mechanical-vs-semantic mix breadth carries surface only as
+    // downstream merge-queue friction and review load everywhere
+    // else, and the fleet's own tier-scaled scope budgets
+    // (docs/QUEUE.md) bound what a job may touch without ever
+    // ranking lanes on how widely they touched it. The tally
+    // runs over every member outcome like the sibling evidence
+    // fields: the breadth is recorded when the job's last finish
+    // ran, before its merge resolution, so a finished-then-failed
+    // job still counts and a recorded 0 — an empty finish's
+    // measured tree — counts as real breadth evidence
+    // (empty-finish-rate carries the waste verdict; the two
+    // policies read the same rows differently on purpose). The
+    // file count stands even where the line total stayed
+    // unmeasurable — untracked files leave diff_lines null
+    // while diff_files still records — so this evidence base is
+    // at least as wide as diff-size's, never narrower. Breadth
+    // is correlational cohort evidence, never a causal claim —
+    // it reflects the task's shape as much as the lane's
+    // discipline (a wide mechanical rename is not the same
+    // failure a scattered semantic change is), and a work_class
+    // cohort's task mix is uncontrolled, so the mean reads
+    // "what this lane's recorded work averaged", not "what this
+    // lane would do to this job". A lane is evidenced only when
+    // at least minSupport of its cohort outcomes carry a
+    // recorded diff_files; lanes below that bar stay unranked —
+    // unknown breadth is never scored as narrow or wide. The
+    // lowest mean wins, live keeps ties, and a disagreement
+    // means an evidenced lane strictly undercut the live lane's
+    // recorded mean diff breadth. 'supported' requires at least
+    // one eligible lane reaching the evidence bar — anything
+    // less is the same honest absence the sibling policies
+    // return, never a guessed pick.
+    const evidenced = eligible.filter(c => (laneStats.find(s => s.lane === c.lane)?.diff_files_known ?? 0) >= minSupport);
+    if (evidenced.length === 0) {
+      return { ...base, shadow_lane: liveDecision.lane, disagreed: false, support_status: 'insufficient_support', reason_codes: ['no_diff_breadth_evidence'], lane_stats: laneStats };
+    }
+    let bestBreadth = Number.POSITIVE_INFINITY;
+    const winners: string[] = [];
+    for (const c of evidenced) {
+      const v = laneStats.find(s => s.lane === c.lane)!.diff_files_mean!;
+      if (v < bestBreadth) { bestBreadth = v; winners.length = 0; winners.push(c.lane); }
+      else if (v === bestBreadth) winners.push(c.lane);
+    }
+    const liveWins = eligible.some(c => c.lane === liveDecision.lane) && winners.includes(liveDecision.lane);
+    const disagreed = !liveWins;
+    return {
+      ...base, shadow_lane: disagreed ? winners[0]! : liveDecision.lane, disagreed, support_status: 'supported',
+      reason_codes: disagreed ? ['diff_breadth_preference', 'no_escalation']
+        : winners.length > 1 ? ['top_diff_breadth_tie'] : ['live_diff_breadth_best'],
       lane_stats: laneStats,
     };
   }

@@ -1015,7 +1015,7 @@ export function agentDocsText(): string {
   lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
-  lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
+  lines.push('inbox watch (`phm agents bus follow`/`phm fleet agent-follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
   lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
   lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
@@ -1099,6 +1099,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
+  lines.push('Agent bus message graph: ashlr_agent_bus_message_graph — the `phm fleet message-graph`/');
+  lines.push('`fleet_message_graph` organization-level message-traffic projection over MCP;');
+  lines.push('read-only, missing-vs-unavailable stays honest.');
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
   lines.push('`phm fleet bus-status`/`fleet_bus_status` unified health probe over MCP;');
   lines.push('read-only, no arguments, per-section unavailable stays honest.');

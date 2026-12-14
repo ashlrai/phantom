@@ -549,19 +549,32 @@ describe('cmdOrg', () => {
       // paths — the same CONTRIBUTOR_* command spellings every contributor
       // surface carries, pinned here so a drifted pointer fails loudly.
       const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+      // The same pointer set rides as fields — the spellings
+      // `phm fleet supply`'s unreadable-metrics report and the contributor
+      // surfaces emit — so a --json consumer acts on them without parsing
+      // `message` prose. Pinned literally like the prose above.
+      const selfServeFields = {
+        repo: 'ashlrai/phantom',
+        repoUrl: 'https://github.com/ashlrai/phantom',
+        workDiscovery: 'phm fleet supply --contributor --json',
+        readiness: 'phm node contributor status --json',
+        nodeJoin: 'phm node join --owner <scope> --watch',
+        guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md',
+      };
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
         schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: orgToml, message: guidance + selfServe,
+        file: orgToml, message: guidance + selfServe, ...selfServeFields,
       });
       expect(await cmdOrg(['plan'])).toBe(0);
       expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. ${guidance}${selfServe}`);
       // --file names the probed path, not the default: the skip reports the
-      // override the caller actually passed.
+      // override the caller actually passed, with the same pointer fields.
       const override = join(home, 'elsewhere', 'org.toml');
       expect(await cmdOrg(['plan', '--file', override, '--json'])).toBe(0);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ state: 'not-configured', file: override,
-        message: expect.stringContaining(`No org file at ${override}`) });
+        message: expect.stringContaining(`No org file at ${override}`), ...selfServeFields });
       expect(await cmdOrg(['plan', '--queue', '--json'])).toBe(1);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1', error: { code: 'rejected' } });
     } finally { vi.unstubAllEnvs(); }
@@ -579,6 +592,21 @@ describe('cmdOrg', () => {
       // join/show append it to error.message so every not-configured surface
       // names the works-today contributor paths.
       const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+      // The same structured pointer fields plan's not-configured answer
+      // carries ride the error envelope top level — the placement
+      // node-fleet's refused-join pointers use — so a --json consumer that
+      // lands on join/show first (the entry-point verbs a first run tries
+      // before plan) acts on the works-today paths without parsing
+      // error.message prose. Pinned literally like plan's.
+      const selfServeFields = {
+        repo: 'ashlrai/phantom',
+        repoUrl: 'https://github.com/ashlrai/phantom',
+        workDiscovery: 'phm fleet supply --contributor --json',
+        readiness: 'phm node contributor status --json',
+        nodeJoin: 'phm node join --owner <scope> --watch',
+        guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md',
+      };
       // A first run's entry points fail the same way plan skips: nothing was
       // refused — there is no org.toml to validate the request against — so
       // the code names the missing setup and `file` the probed path, the
@@ -591,12 +619,14 @@ describe('cmdOrg', () => {
         // mutates, so the same not-configured envelope omits the marker.
         expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
           command: args[0], ...(args[0] === 'show' ? { readOnly: true } : {}),
+          ...selfServeFields,
           error: { code: 'not-configured', message: guidance + selfServe, file: orgToml } });
       }
       // --file names the override actually probed, the same path plan reports.
       const override = join(home, 'elsewhere', 'org.toml');
       expect(await cmdOrg(['join', '--file', override, '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
-      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured',
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ ...selfServeFields,
+        error: { code: 'not-configured',
         file: override, message: expect.stringContaining(`No org file at ${override}`) } });
       // Text mode keeps the same remediation on stderr; only the JSON code
       // distinguishes missing setup from a refusal.

@@ -146,8 +146,8 @@ export interface ChannelHealthDeps {
   runsDir?: string;
 }
 
-export const INBOUND_WINDOW_MS = 60 * 60_000;
-export const REPLY_GRACE_MS = 10 * 60_000;
+const INBOUND_WINDOW_MS = 60 * 60_000;
+const REPLY_GRACE_MS = 10 * 60_000;
 
 function pgrep(pattern: string): Promise<boolean | 'unknown'> {
   return new Promise((resolve) => {

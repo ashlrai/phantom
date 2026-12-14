@@ -476,6 +476,40 @@ describe('claim origin scoping', () => {
       outcome: 'completed', now: NOW }).status).toBe('completed');
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
   });
+
+  it('answers mismatched-token for a wrong token on a lapsed claim, one row or several', () => {
+    const key = teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' });
+    const teamTarget = { repo: 'ashlrai/phantom', path: 'src' };
+    const seed = (root: string, sourceIds: string[]) => {
+      for (const sourceId of sourceIds) {
+        expect(acquireCoordination({ root, origin: 'team', key, owner: 'agent:seat',
+          leaseMs: 1_000, leaseUntil: NOW + 1_000, sourceId, teamTarget, now: NOW }).status).toBe('acquired');
+      }
+    };
+    const wrong = 'f'.repeat(64);
+    const lapsed = NOW + 2_000;
+    // One lapsed row: the token must select before liveness answers, exactly
+    // like the multi-row path — a wrong token never learns the lease expired.
+    const single = tempDir('v2claim-lapsed-');
+    seed(single, ['team-ev-one']);
+    expect(settleCoordination({ root: single, origin: 'team', key, token: wrong,
+      outcome: 'released', now: lapsed }).status).toBe('mismatched-token');
+    // Several lapsed rows on the same key answer identically.
+    const multi = tempDir('v2claim-lapsed-');
+    seed(multi, ['team-ev-two', 'team-ev-three']);
+    expect(settleCoordination({ root: multi, origin: 'team', key, token: wrong,
+      outcome: 'released', now: lapsed }).status).toBe('mismatched-token');
+    // A token that does name a row still reads its lapse honestly — here on
+    // the renew path, whose leaseUntil bound check runs after the address.
+    const held = tempDir('v2claim-lapsed-');
+    const lease = acquireCoordination({ root: held, origin: 'team', key,
+      owner: 'agent:seat', leaseMs: 1_000, leaseUntil: NOW + 1_000,
+      sourceId: 'team-ev-four', teamTarget, now: NOW });
+    expect(lease.status).toBe('acquired');
+    const realToken = lease.status === 'acquired' ? lease.token! : '';
+    expect(renewCoordination({ root: held, origin: 'team', key, token: realToken,
+      leaseUntil: lapsed + 1_000, now: lapsed }).status).toBe('expired');
+  });
 });
 
 describe('listBusClaims', () => {

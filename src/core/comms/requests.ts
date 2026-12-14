@@ -3,8 +3,11 @@
  *
  * Requests are persisted as newline-delimited JSON (JSONL) at
  * ~/.ashlr/comms/requests.jsonl. Appends are atomic (single writeSync of one
- * line). Mutations (markSent, resolveRequest) rewrite the file after loading
- * all records.
+ * line). Reads see only the newest STORE_READ_BYTES tail of a larger file
+ * (reported windowed); mutations load the whole store and rewrite it
+ * compacted — every non-terminal row kept wherever it sits, resolved
+ * history bounded to the read window — so a rewrite never drops live queue
+ * state.
  *
  * Protocol invariant: only ONE question/approval may be 'sent' (awaiting
  * reply) at a time. Reports are informational: dispatch delivers them
@@ -27,7 +30,7 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readPrivateFileTailCapped } from '../verse/preferences.js';
+import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
 import type { AshlrConfig } from '../types.js';
 
 // ---------------------------------------------------------------------------
@@ -94,6 +97,15 @@ function ensureDir(): void {
 /** Only the newest records are live queue state; oldest rows are resolved history. */
 const STORE_READ_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Ceiling for the whole-store read a mutation needs before it may rewrite.
+ * A healthy store self-limits to ~STORE_READ_BYTES plus its live rows on
+ * every rewrite, so exceeding this means the file is far past anything the
+ * queue contract produces; the mutation then fails closed (no write) rather
+ * than rewriting a prefix whose unseen tail could hold live rows.
+ */
+const STORE_FULL_READ_BYTES = 256 * 1024 * 1024;
+
 function readStore(): { text: string; truncated: boolean } | null {
   try {
     return readPrivateFileTailCapped(storePath(), STORE_READ_BYTES);
@@ -140,6 +152,28 @@ function loadAll(): CommsRequest[] {
     const read = readStore();
     if (read === null) return [];
     return parseRequests(read.text, read.truncated).requests;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The whole store for a mutation path. Reads are windowed (loadAll), but a
+ * rewrite must account for every row it could drop: live queue state is
+ * preserved wherever it sits, so the mutation reads the full file up to
+ * STORE_FULL_READ_BYTES and parses from the first byte — no torn-line drop,
+ * the head is intact. An oversized or unreadable store returns [] so the
+ * mutation finds nothing and writes nothing: the file is preserved whole,
+ * never truncated to a window the rewrite could not account for.
+ */
+function loadAllForWrite(): CommsRequest[] {
+  try {
+    // Cheap size gate first: an oversized store fails closed without
+    // allocating the ceiling-sized read buffer on every cycle.
+    if (lstatSync(storePath()).size > STORE_FULL_READ_BYTES) return [];
+    const read = readPrivateFileCapped(storePath(), STORE_FULL_READ_BYTES);
+    if (read === null || read.truncated) return [];
+    return parseRequests(read.text, false).requests;
   } catch {
     return [];
   }
@@ -192,10 +226,33 @@ export function readCommsRequests(): CommsRequestsRead {
   }
 }
 
+/**
+ * Statuses that mark resolved history — the only rows compaction may drop.
+ * Every other status (pending, sent, and anything a newer writer invented)
+ * is live queue state a rewrite keeps unconditionally: a row this build
+ * does not recognize is preserved, never silently destroyed.
+ */
+const TERMINAL_REQUEST_STATUSES: ReadonlySet<string> = new Set(['answered', 'expired']);
+
 function saveAll(requests: CommsRequest[]): void {
   try {
     ensureDir();
-    const content = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const lines = requests.map((r) => JSON.stringify(r));
+    // Compaction, walked newest→oldest: keep every non-terminal row — live
+    // queue state is never expendable history — plus the newest terminal
+    // rows that fit the read window, so the journal stays bounded without a
+    // rewrite ever dropping work still owed an answer. Kept rows write back
+    // in their original order: a row's position remains its creation order.
+    let budget = STORE_READ_BYTES;
+    const keep = new Array<boolean>(lines.length).fill(false);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const cost = Buffer.byteLength(lines[i], 'utf8') + 1;
+      if (!TERMINAL_REQUEST_STATUSES.has(requests[i].status) || cost <= budget) {
+        keep[i] = true;
+        budget -= cost;
+      }
+    }
+    const content = lines.filter((_, i) => keep[i]).join('\n') + '\n';
     writeFileSync(storePath(), content, 'utf8');
   } catch {
     // best-effort
@@ -496,7 +553,7 @@ export function commsRequestsViewPayload(view: CommsRequestsView): Record<string
 /** Mark a request as sent (in-flight, awaiting reply). */
 export function markSent(id: string): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id) return r;
@@ -515,7 +572,7 @@ export function markSent(id: string): void {
  */
 export function resolveRequest(id: string, answerIndex: number, answerText?: string): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id) return r;
@@ -650,7 +707,7 @@ export function expireStaleRequests(nowMs: number, ttlMs: number): ExpireResult 
   const result: ExpireResult = { expiredSent: 0, expiredPending: 0 };
   if (!Number.isFinite(ttlMs) || ttlMs <= 0 || !Number.isFinite(nowMs)) return result;
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const expiredAt = new Date(nowMs).toISOString();
     const updated = all.map((r) => {
       const awaitingReply = r.status === 'sent' && (r.type === 'question' || r.type === 'approval');
@@ -681,7 +738,7 @@ export function expireRequestsWhere(
 ): CommsRequest[] {
   const expired: CommsRequest[] = [];
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const expiredAt = new Date(nowMs).toISOString();
     const updated = all.map((r) => {
       if (r.status !== 'pending' && r.status !== 'sent') return r;
@@ -706,7 +763,7 @@ export function expireRequestsWhere(
 export function noteSendFailure(id: string, nowMs: number, maxFailures: number): boolean {
   let expired = false;
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id || r.status !== 'pending') return r;
@@ -738,7 +795,7 @@ export function noteSendFailure(id: string, nowMs: number, maxFailures: number):
  */
 export function markReportDelivered(id: string, nowMs = Date.now()): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const iso = new Date(nowMs).toISOString();
     let found = false;
     const updated = all.map((r) => {

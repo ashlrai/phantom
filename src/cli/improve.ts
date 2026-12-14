@@ -788,6 +788,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   const e = r.experiment;
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
   if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
+  else if (!e.hasPolicyConsumer) console.log(`  note: kind '${e.kind}' is stamped and measured but no consumer applies its arm policy — both arms run identical behavior, so the arm deltas below are task-mix noise, not a policy effect`);
   console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} column=${e.metric_column ?? 'unresolved'} floor=${e.allocation.minCompletedPerArm}/arm`);
   const pd = r.policy_documents;
   const policyCell = (a: { state: string; kind?: string; surface?: string }): string =>

@@ -15,7 +15,7 @@ import { GH_CONTEXT_PACK_FILE, GH_CONTEXT_PACK_MARKER } from './gh-context-pack.
 
 export const LANE_CAPABILITIES = ['gh', 'network', 'browser', 'local_fs_outside_worktree'] as const;
 export type LaneCapability = typeof LANE_CAPABILITIES[number];
-export type LaneCapabilitySet = Readonly<Record<LaneCapability, boolean | null>>;
+type LaneCapabilitySet = Readonly<Record<LaneCapability, boolean | null>>;
 export type LaneCapabilityOverrides = Readonly<Record<string, Partial<LaneCapabilitySet>>>;
 export type RouteSkipCode = `route_skip: lane lacks ${LaneCapability}`;
 
@@ -84,7 +84,7 @@ export function laneCanRun(lane: string, needs: readonly CapabilityNeed[], pack 
   return { ok: missing.length === 0, missing };
 }
 
-export interface RouteFitInput {
+interface RouteFitInput {
   job?: string;
   lane: string;
   prompt: string;
