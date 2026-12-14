@@ -95,7 +95,6 @@ beforeEach(() => {
   vi.spyOn(hostFamilies, 'readHostFamilies').mockResolvedValue(hostFamilies.groupHostFamilies(null));
 });
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
   for (const d of [home, runs, wt]) rmSync(d, { recursive: true, force: true });
@@ -111,8 +110,6 @@ function capture() {
 
 describe('phm leader show --frame', () => {
   it('prints the memo and state lines as one bounded block marked untrusted', async () => {
-    // Freeze Date so the two renders below carry the same 'Next due' instant.
-    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
     writeLeaderMemo(memo());
     const io = capture();
     expect(await runLeaderCli(['show', '--frame', 'claude'])).toBe(0);

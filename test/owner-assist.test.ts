@@ -216,7 +216,7 @@ describe('Owner Assist runtime boundaries', () => {
     expect(await service.handoffs()).toEqual([]);
     killed = false;
     const receipt = await service.handoff(task);
-    await mkdir(join(temp, 'runs/metrics'), { recursive: true });
+    await mkdir(join(temp, 'runs/metrics'));
     const log = join(temp, 'runs/metrics/jobs.jsonl');
     await writeFile(log, JSON.stringify({ job: receipt.fleetJobId, event: 'outcome', state: 'FAILED', url: 'https://evil.invalid/pull/1' }));
     expect((await service.handoffs())[0]).toMatchObject({ status: 'FINISHED' });

@@ -29,7 +29,7 @@ it('keeps a manual hold across ledger fallback and unreadable decision evidence'
     await writeFile(slots, held);
     await writeFile(status, JSON.stringify({ last_tick: '2026-11-21T11:59:00Z',
       lanes: { claude: { held: true } }, budget: { claude: { weekly_used_pct: 3,
-        reset_at: '2026-11-25T11:00:00Z', observed_at: '2026-11-21T11:30:00Z' } } }));
+        reset_at: '2026-11-21T11:00:00Z', observed_at: '2026-11-21T11:30:00Z' } } }));
     const healthy = await tick();
     expect(healthy.code).toBe(0);
     expect(healthy.release).toMatchObject({ state: 'ok', report: { sourceState: 'healthy',

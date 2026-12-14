@@ -214,7 +214,7 @@ describe('routes', () => {
     expect(meter.totals.listUsd).toBe(4.5);
     expect(meter.totals.savedUsd).toBe(1.65);
     const claude = meter.seats.find((s) => s.seatId === 'claude');
-    expect(claude).toMatchObject({ window: '5-hour 40% used', fleetShare: 'The fleet may use 100%; 0% is kept for your chats.' });
+    expect(claude).toMatchObject({ window: '5-hour 40% used', fleetShare: 'The fleet may use 60%; 40% is kept for your chats.' });
     expect(meter.budgetMode).toBe('balanced');
     expect((await get('/api/verse/multimodel/meter?sessionId=nope')).status).toBe(404);
     expect((await get('/api/verse/multimodel/meter')).status).toBe(400);
