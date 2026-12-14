@@ -336,6 +336,8 @@ function settleHarness(views, { runsByPoll = [], enqueueFails = false } = {}) {
       if (enqueueFails) throw new Error('Resource not accessible by integration');
       return '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"id":"E1","state":"QUEUED","position":1}}}}';
     }
+    if (text.includes('refPrefix')) return JSON.stringify({ data: { repository: { refs: { nodes: [] } } } });
+    if (args[0] === 'pr' && args[1] === 'close') return '';
     if (args[0] === 'api' && args[1] === 'graphql') {
       poll += 1;
       const view = views[Math.min(poll, views.length - 1)];
@@ -354,11 +356,11 @@ const pending = (...ids) => ids.map((id) => ({ ...ownRun, id, head_sha: headSha,
 
 test('settle approves pending runs, waits for green, then enqueues and logs the response', async () => {
   const h = settleHarness(
-    [{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }],
+    [{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }, { state: 'MERGED', merged: true }],
     { runsByPoll: [pending(11, 12), pending(), pending()] },
   );
-  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1, 1] });
-  assert.deepEqual(result, { result: 'in-merge-queue', enqueues: 1, dispatches: 0 });
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1, 1], queuePoll: { fast: 0, slow: 0, watch: 0, passes: 10 } });
+  assert.deepEqual(result, { result: 'merged', enqueues: 1, dispatches: 0 });
   const approved = h.calls.filter((args) => args.join(' ').includes('/approve')).map((args) => args.at(-1));
   assert.deepEqual(approved, [
     'repos/ashlrai/phantom/actions/runs/11/approve',
@@ -370,9 +372,9 @@ test('settle approves pending runs, waits for green, then enqueues and logs the 
 });
 
 test('settle does not enqueue a pull request that auto-merge already queued', async () => {
-  const h = settleHarness([{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }]);
-  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1] });
-  assert.equal(result.result, 'in-merge-queue');
+  const h = settleHarness([{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }, { state: 'MERGED', merged: true }]);
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1], queuePoll: { fast: 0, slow: 0, watch: 0, passes: 10 } });
+  assert.equal(result.result, 'merged');
   assert.equal(result.enqueues, 0);
   assert.equal(h.calls.some((args) => args.join(' ').includes('enqueuePullRequest')), false);
 });
@@ -386,7 +388,7 @@ test('settle reports a refused enqueue and a timeout as failed', async () => {
   assert.equal(h.logs.filter((line) => line.startsWith('enqueuePullRequest failed: ')).length, 3);
   const blocked = settleHarness([{ mergeStateStatus: 'BLOCKED' }]);
   const never = await settlePull({ repo, number: 9, run: blocked.run, sleep: blocked.sleep, log: blocked.log, delays: [0, 1] });
-  assert.deepEqual(never, { result: 'timeout', enqueues: 0, failed: true });
+  assert.deepEqual(never, { result: 'timeout', enqueues: 0, dispatches: 0, failed: true });
   assert.equal(blocked.calls.some((args) => args.join(' ').includes('enqueuePullRequest')), false);
   const closed = settleHarness([{ state: 'CLOSED' }]);
   assert.equal((await settlePull({ repo, number: 9, run: closed.run, sleep: closed.sleep, log: closed.log, delays: [0] })).failed, true);
@@ -429,23 +431,32 @@ test('executePlan enables auto-merge, then settles; a refused --auto falls throu
 
 const queueSha = sha('e');
 const queueRef = 'gh-readonly-queue/master/pr-9-' + sha('f');
-const refsPayload = (name = queueRef, oid = queueSha) => ({ data: { repository: { refs: { nodes: [{ name, target: { oid } }] } } } });
+// The real GraphQL shape: refs(refPrefix: 'refs/heads/gh-readonly-queue/master/') strips the prefix.
+const queueName = 'pr-9-' + sha('f');
+const refsPayload = (name = queueName, oid = queueSha) => ({ data: { repository: { refs: { nodes: [{ name, target: { oid } }] } } } });
 const dispatchRun = (head, status, conclusion = null) => ({ head_sha: head, event: 'workflow_dispatch', path: '.github/workflows/ci.yml', status, conclusion });
 
-test('queue ref lookup matches only this pull request merge queue ref', () => {
-  assert.equal(queueRefsArgs(repo, 9).some((arg) => arg === 'prefix=refs/heads/gh-readonly-queue/master/pr-9-'), true);
-  assert.deepEqual(queueRefFor(refsPayload(), 9), { ref: queueRef, sha: queueSha });
-  assert.deepEqual(queueRefFor(refsPayload('refs/heads/' + queueRef), 9), { ref: queueRef, sha: queueSha });
-  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/master/pr-90-' + sha('f')), 9), null);
-  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/master/pr-8-' + sha('f')), 9), null);
-  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/main/pr-9-' + sha('f')), 9), null);
-  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/x'), 9), null);
-  assert.equal(queueRefFor(refsPayload('gh-readonly-queue/master/pr-9-zzz'), 9), null);
-  assert.equal(queueRefFor(refsPayload(queueRef, 'short'), 9), null);
+test('the queue ref query prefix ends with a slash and names come back stripped', () => {
+  const args = queueRefsArgs(repo, 9);
+  assert.equal(args.includes('prefix=refs/heads/gh-readonly-queue/master/'), true);
+  assert.equal(args.find((arg) => arg.startsWith('prefix=')).endsWith('/'), true);
+  assert.match(args.find((arg) => arg.startsWith('query=')), /refs\(refPrefix:\$prefix,first:100\)/);
+});
+
+test('queue ref lookup matches only this pull request merge queue ref, in every name shape', () => {
+  for (const name of [queueName, 'master/' + queueName, queueRef, 'refs/heads/' + queueRef]) {
+    assert.deepEqual(queueRefFor(refsPayload(name), 9), { ref: queueRef, sha: queueSha }, name);
+  }
+  for (const name of ['pr-90-' + sha('f'), 'pr-8-' + sha('f'), 'master/pr-90-' + sha('f'), 'main/pr-9-' + sha('f'),
+    'gh-readonly-queue/master/pr-90-' + sha('f'), 'gh-readonly-queue/master/pr-8-' + sha('f'), 'gh-readonly-queue/main/pr-9-' + sha('f'),
+    'gh-readonly-queue/x', 'x', sha('f'), 'pr-9-zzz', 'master/pr-9-zzz', 'gh-readonly-queue/master/pr-9-zzz']) {
+    assert.equal(queueRefFor(refsPayload(name), 9), null, name);
+  }
+  assert.equal(queueRefFor(refsPayload(queueName, 'short'), 9), null);
   assert.equal(queueRefFor({}, 9), null);
   assert.deepEqual(dispatchQueueArgs(repo, queueRef), ['workflow', 'run', 'ci.yml', '--repo', repo, '--ref', queueRef]);
   for (const bad of ['master', 'revert/selftest-9', 'gh-readonly-queue/x', 'gh-readonly-queue/master/pr-9-zzz', 'gh-readonly-queue/master/pr-0-' + sha('f'),
-    'gh-readonly-queue/main/pr-9-' + sha('f'), 'refs/heads/gh-readonly-queue/master/pr-9-' + sha('f'), queueRef + ';x']) {
+    'gh-readonly-queue/main/pr-9-' + sha('f'), 'refs/heads/gh-readonly-queue/master/pr-9-' + sha('f'), queueName, 'master/' + queueName, queueRef + ';x']) {
     assert.throws(() => dispatchQueueArgs(repo, bad), undefined, bad);
   }
 });
@@ -467,26 +478,32 @@ test('only a merge_group run or a dispatched run that is queued, running or succ
   assert.equal(queueChecksStarted({}, queueSha), false);
 });
 
-// A gh stub for a pull request that is already in the merge queue. Each dispatch
-// adds a ci.yml run on the current queue sha whose state comes from outcomes.
-function queueHarness({ refs = [refsPayload()], runs = {}, outcomes = [{ status: 'in_progress' }] } = {}) {
+// A gh stub for a pull request that is already in the merge queue for queuedPolls
+// polls, then merged. Each dispatch adds a ci.yml run on the current queue sha
+// whose state comes from outcomes.
+function queueHarness({ refs = [refsPayload()], runs = {}, outcomes = [{ status: 'in_progress' }], queuedPolls = 20, refError = null } = {}) {
   const calls = [];
   const logs = [];
   const dispatched = [];
+  const closed = [];
   let refPoll = -1;
+  let pullPoll = -1;
   let currentSha = queueSha;
   const run = async (tool, args) => {
     calls.push(args);
     const text = args.join(' ');
     if (text.includes('enqueuePullRequest')) return '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"state":"QUEUED"}}}}';
     if (text.includes('refPrefix')) {
+      if (refError) throw new Error(refError);
       refPoll += 1;
       const payload = refs[Math.min(refPoll, refs.length - 1)];
       currentSha = payload.data.repository.refs.nodes[0].target.oid;
       return JSON.stringify(payload);
     }
     if (args[0] === 'api' && args[1] === 'graphql') {
-      return JSON.stringify({ data: { repository: { pullRequest: { ...ownPull, id: pullNode, headRefOid: headSha, state: 'OPEN', merged: false, isInMergeQueue: true, mergeStateStatus: 'CLEAN' } } } });
+      pullPoll += 1;
+      const merged = pullPoll >= queuedPolls;
+      return JSON.stringify({ data: { repository: { pullRequest: { ...ownPull, id: pullNode, headRefOid: headSha, state: merged ? 'MERGED' : 'OPEN', merged, isInMergeQueue: !merged, mergeStateStatus: 'CLEAN' } } } });
     }
     if (text.includes('/actions/runs?head_sha=')) {
       const requested = text.split('/actions/runs?head_sha=')[1].split('&')[0];
@@ -498,69 +515,122 @@ function queueHarness({ refs = [refsPayload()], runs = {}, outcomes = [{ status:
       dispatched.push({ sha: currentSha, ref: args.at(-1), index: dispatched.length });
       return '';
     }
+    if (args[0] === 'pr' && args[1] === 'close') {
+      closed.push(args);
+      return '';
+    }
     throw new Error('unexpected command ' + text);
   };
-  return { run, calls, logs, dispatched, log: (line) => logs.push(line), sleep: async () => {} };
+  return { run, calls, logs, dispatched, closed, log: (line) => logs.push(line), sleep: async () => {} };
 }
 const dispatchesOf = (h) => h.dispatched.map((entry) => entry.ref);
-const settleQueued = (h, passes) => settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: Array(passes).fill(0) });
+const poll = (passes) => ({ fast: 0, slow: 0, watch: 0, passes });
+const settleQueued = (h, passes = 12) => settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 0], queuePoll: poll(passes) });
 
-test('a queued revert with no merge_group run gets ci.yml dispatched once on its queue ref', async () => {
-  const h = queueHarness();
-  const result = await settleQueued(h, 5);
-  assert.equal(result.result, 'in-merge-queue');
+test('a queued revert with no merge_group run gets ci.yml dispatched on the first poll, using the real ref shape', async () => {
+  const h = queueHarness({ queuedPolls: 5 });
+  const result = await settleQueued(h);
+  assert.equal(result.result, 'merged');
   assert.equal(result.dispatches, 1);
   assert.deepEqual(dispatchesOf(h), [queueRef]);
+  assert.equal(h.logs.some((line) => line.startsWith('queue ref read failed')), false);
+  assert.equal(h.logs.some((line) => line.includes('dispatched ci.yml on ' + queueRef + ' at ' + queueSha + ' (attempt 1)')), true);
+  assert.equal(h.closed.length, 0);
+  // One pull read, one refs read, then the dispatch.
+  const kinds = h.calls.map((args) => (args.join(' ').includes('refPrefix') ? 'refs' : args[0] === 'workflow' ? 'dispatch' : args[1] === 'graphql' ? 'pull' : 'other'));
+  assert.deepEqual(kinds.filter((kind) => kind !== 'other').slice(0, 3), ['pull', 'refs', 'dispatch']);
 });
 
 test('a queued revert whose queue sha already has a merge_group run is not dispatched', async () => {
-  const h = queueHarness({ runs: { [queueSha]: [{ head_sha: queueSha, event: 'merge_group', path: '.github/workflows/ci.yml' }] } });
-  const result = await settleQueued(h, 3);
+  const h = queueHarness({ queuedPolls: 3, runs: { [queueSha]: [{ head_sha: queueSha, event: 'merge_group', path: '.github/workflows/ci.yml' }] } });
+  const result = await settleQueued(h);
   assert.equal(result.dispatches, 0);
+  assert.equal(result.result, 'merged');
   assert.deepEqual(dispatchesOf(h), []);
 });
 
 test('a failed dispatched run is retried and a running one is left alone', async () => {
-  const h = queueHarness({ outcomes: [{ status: 'completed', conclusion: 'failure' }, { status: 'in_progress' }] });
-  const result = await settleQueued(h, 8);
+  const h = queueHarness({ queuedPolls: 12, outcomes: [{ status: 'completed', conclusion: 'failure' }, { status: 'in_progress' }] });
+  const result = await settleQueued(h);
   assert.equal(result.dispatches, 2);
+  assert.equal(result.result, 'merged');
   assert.deepEqual(dispatchesOf(h), [queueRef, queueRef]);
 });
 
 test('a cancelled dispatched run is retried, and a successful one is not', async () => {
-  const cancelled = queueHarness({ outcomes: [{ status: 'completed', conclusion: 'cancelled' }, { status: 'completed', conclusion: 'success' }] });
-  assert.equal((await settleQueued(cancelled, 8)).dispatches, 2);
-  const passed = queueHarness({ outcomes: [{ status: 'completed', conclusion: 'success' }] });
-  assert.equal((await settleQueued(passed, 8)).dispatches, 1);
+  const cancelled = queueHarness({ queuedPolls: 12, outcomes: [{ status: 'completed', conclusion: 'cancelled' }, { status: 'completed', conclusion: 'success' }] });
+  assert.equal((await settleQueued(cancelled)).dispatches, 2);
+  const passed = queueHarness({ queuedPolls: 12, outcomes: [{ status: 'completed', conclusion: 'success' }] });
+  assert.equal((await settleQueued(passed)).dispatches, 1);
 });
 
-test('retries are bounded per queue sha', async () => {
+test('retries are bounded at 3 per queue sha, then the bot closes its revert pull request and fails loudly', async () => {
   const h = queueHarness({ outcomes: [{ status: 'completed', conclusion: 'failure' }] });
-  const result = await settleQueued(h, 14);
+  const result = await settleQueued(h, 40);
   assert.equal(result.dispatches, 3);
+  assert.equal(result.failed, true);
+  assert.equal(result.result, 'queue-checks-not-started');
+  assert.equal(h.logs.some((line) => line.includes('(attempt 4)')), false);
+  assert.equal(h.closed.length, 1);
+  assert.deepEqual(h.closed[0].slice(0, 5), ['pr', 'close', '9', '--repo', repo]);
+  assert.equal(h.closed[0].includes('--delete-branch'), false);
+  assert.match(h.closed[0].at(-1), /^Auto-revert gave up and is closing this pull request: no ci\.yml run started/);
+  assert.equal(h.closed[0].at(-1).includes('\u2014'), false);
+});
+
+test('a ref lookup that keeps failing is logged each time, then the bot gives up and closes the pull request', async () => {
+  const h = queueHarness({ refError: 'gh api graphql failed: refPrefix must end with a /' });
+  const result = await settleQueued(h, 40);
+  assert.equal(result.result, 'queue-checks-not-started');
+  assert.equal(result.failed, true);
+  assert.equal(h.logs.some((line) => line.startsWith('queue ref read failed (1 in a row)')), true);
+  assert.equal(h.logs.some((line) => line === 'queue ref read failed 6 times in a row, giving up'), true);
+  assert.equal(h.dispatched.length, 0);
+  assert.equal(h.closed.length, 1);
+});
+
+test('a pull request that drops out of the queue is re-enqueued twice at most, then closed', async () => {
+  const clean = { mergeStateStatus: 'CLEAN' };
+  const queuedView = { mergeStateStatus: 'CLEAN', isInMergeQueue: true };
+  const h = settleHarness([clean, queuedView, clean, queuedView, clean, queuedView, clean]);
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: Array(10).fill(0), queuePoll: poll(30) });
+  assert.equal(result.result, 'enqueue-cap');
+  assert.equal(result.failed, true);
+  assert.equal(h.calls.filter((args) => args.join(' ').includes('enqueuePullRequest')).length, 3);
+  assert.equal(h.logs.some((line) => line.includes('left the merge queue without merging')), true);
+  assert.equal(h.logs.some((line) => line.includes('(re-enqueue 2 of 2)')), true);
+  assert.equal(h.logs.some((line) => line.startsWith('enqueue cap reached')), true);
+  assert.equal(h.calls.filter((args) => args[0] === 'pr' && args[1] === 'close').length, 1);
+});
+
+test('a pull request stuck in the queue past the watch limit is closed', async () => {
+  const h = queueHarness({ runs: { [queueSha]: [{ head_sha: queueSha, event: 'merge_group', path: '.github/workflows/ci.yml' }] } });
+  const result = await settleQueued(h, 4);
+  assert.equal(result.result, 'queue-watch-timeout');
+  assert.equal(result.failed, true);
+  assert.equal(h.closed.length, 1);
+  const timed = queueHarness({ runs: { [queueSha]: [{ head_sha: queueSha, event: 'merge_group', path: '.github/workflows/ci.yml' }] } });
+  const bySeconds = await settlePull({ repo, number: 9, run: timed.run, sleep: timed.sleep, log: timed.log, delays: [0], queuePoll: { fast: 5, slow: 20, watch: 60, passes: 400 } });
+  assert.equal(bySeconds.result, 'queue-watch-timeout');
 });
 
 test('a rebuilt merge group with a new queue sha is checked and dispatched again', async () => {
   const nextSha = sha('b');
-  const nextRef = 'gh-readonly-queue/master/pr-9-' + sha('c');
-  const h = queueHarness({ refs: [refsPayload(), refsPayload(nextRef, nextSha)] });
-  const result = await settleQueued(h, 6);
+  const nextName = 'pr-9-' + sha('c');
+  const nextRef = 'gh-readonly-queue/master/' + nextName;
+  const h = queueHarness({ queuedPolls: 8, refs: [refsPayload(), refsPayload(nextName, nextSha)] });
+  const result = await settleQueued(h);
   assert.equal(result.dispatches, 2);
   assert.deepEqual(dispatchesOf(h), [queueRef, nextRef]);
 });
 
-test('a queue ref of another pull request is never dispatched', async () => {
-  const h = queueHarness({ refs: [refsPayload('gh-readonly-queue/master/pr-10-' + sha('f'))] });
-  const result = await settleQueued(h, 3);
-  assert.equal(result.dispatches, 0);
-  assert.deepEqual(dispatchesOf(h), []);
-});
-
-test('a malformed queue ref such as gh-readonly-queue/x is never dispatched', async () => {
-  const h = queueHarness({ refs: [refsPayload('gh-readonly-queue/x')] });
-  const result = await settleQueued(h, 3);
-  assert.equal(result.dispatches, 0);
-  assert.deepEqual(dispatchesOf(h), []);
+test('a queue ref of another pull request or a malformed one is never dispatched', async () => {
+  for (const name of ['pr-10-' + sha('f'), 'master/pr-10-' + sha('f'), 'gh-readonly-queue/master/pr-10-' + sha('f'), 'gh-readonly-queue/x', 'x']) {
+    const h = queueHarness({ queuedPolls: 3, refs: [refsPayload(name)] });
+    const result = await settleQueued(h);
+    assert.equal(result.dispatches, 0, name);
+    assert.deepEqual(dispatchesOf(h), [], name);
+  }
 });
 
 test('ci.yml dispatches revert branches through the same check names and keeps the token job narrow', () => {

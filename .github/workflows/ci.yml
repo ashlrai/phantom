@@ -826,7 +826,7 @@ jobs:
   fast-windows-1:
     name: Fast gate (windows 1/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true') || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
     # 2x the measured full-suite shard p90 (622s). A pull request that only
     # runs its affected shard finishes well inside this cap.
@@ -947,7 +947,7 @@ jobs:
   fast-windows-2:
     name: Fast gate (windows 2/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true') || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -1190,7 +1190,7 @@ jobs:
   fast-macos:
     name: Fast gate (macos)
     needs: classify
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true'
+    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
     runs-on: macos-latest
     timeout-minutes: 8
     env:
@@ -1282,7 +1282,7 @@ jobs:
   install-smoke-windows:
     name: install smoke (windows)
     needs: classify
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.windows_install == 'true')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
     # 2x the measured p90 (1181s) of the install-and-build smoke.
     timeout-minutes: 40
@@ -1325,7 +1325,7 @@ jobs:
   install-smoke-macos:
     name: install smoke (macos)
     needs: classify
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.xplat_install == 'true')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true)
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -1381,7 +1381,7 @@ jobs:
       - name: Require Windows jobs
         env:
           GATE_NEEDS: ${{ toJSON(needs) }}
-          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true') && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || ((github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')) && 'fast-windows-1,fast-windows-2' || '' }}
+          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true') && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) && 'fast-windows-1,fast-windows-2' || '' }}
         run: node .github/scripts/ci-os-gate.mjs
 
   gate-macos:

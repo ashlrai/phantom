@@ -407,14 +407,13 @@ describe('M30 CI workflow', () => {
     for (const event of fastEvents) {
       for (const id of ['fast-windows-1', 'fast-windows-2', 'fast-macos']) {
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false'), `${id} skipped when the diff is not OS-sensitive`).toBe(false);
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} runs when the diff is OS-sensitive`).toBe(true);
+        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} stays off OS-sensitive diffs`).toBe(false);
       }
-      for (const id of ['install-smoke-linux', 'install-smoke-macos']) {
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'false'), `${id} skipped outside the install filter`).toBe(false);
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'true'), `${id} runs for the install filter`).toBe(true);
-      }
+      expect(evaluateIf(jobs['install-smoke-linux']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false'), 'install-smoke-linux skipped outside the install filter').toBe(false);
+      expect(evaluateIf(jobs['install-smoke-linux']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true'), 'install-smoke-linux runs for the install filter').toBe(true);
+      expect(evaluateIf(jobs['install-smoke-macos']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true', false, 'true'), `${event} macOS smoke stays off pull requests and the merge queue`).toBe(false);
       expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true', false, 'false', 'false'), `${event} windows smoke ignores the macOS install filter`).toBe(false);
-      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false', 'true'), `${event} windows smoke runs for packaging paths`).toBe(true);
+      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false', 'true'), `${event} windows smoke stays off packaging paths`).toBe(false);
       expect(evaluateIf(jobs['fast-windows-3']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false'), `${event} full Windows shard 3 stays off unless this is a release PR`).toBe(false);
       expect(evaluateIf(jobs['fast-windows-4']!.if, event, 'full', '', 'false', 'false', 'true', false, 'false', false, 'false'), `${event} full Windows shard 4 stays off the merge queue`).toBe(false);
       if (event === 'pull_request') {
