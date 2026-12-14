@@ -1136,11 +1136,15 @@ Every way a task ends now produces a short **retro**: a merge, a gate refusal,
 an owner-lane PR, a failed verify, a revert — including a red merge whose
 revert failed or was refused and so stays on the default branch under owner
 hold — a closed PR, a cloud task that
-merged, blocked, failed or expired, the same for Devin tasks, and a Leader
-action you vetoed or that was refused. A Devin chat that ends without a PR is
+merged, blocked, failed or expired, the same for Devin tasks, a Leader
+action you vetoed or that was refused, and an outside contributor's pull
+request that merged, was reverted after merging, or closed without landing
+(the same evidence the community-seat tallies read). A Devin chat that ends
+without a PR is
 not a failed task end. Retros come from a sweep over the last 30 days of what
 is already recorded (the authority ledger, the inbox, cloud and Devin task
-files and the Leader's action log), so nothing is hooked into the merge path,
+files, the Leader's action log and the outside-PR outcome journal), so
+nothing is hooked into the merge path,
 and re-sweeping writes nothing new. A sweep writes at most 40 new retros.
 Each completed sweep also appends one outcome row — when it ran, how many
 retros and knowledge candidates it produced, and which sources were
@@ -1175,7 +1179,8 @@ is exactly what it was before. **Propose for AGENTS.md** files an ordinary fleet
 goes through every gate; it never writes to a repository directly. The Leader's
 veto lessons are read back into its evidence and into tasks the Leader started.
 
-Lessons shows recurring failure causes (stacked by fleet, cloud and Leader),
+Lessons shows recurring failure causes (stacked by fleet, cloud, Leader and
+outside PRs),
 the suggested-knowledge queue, recent retros (each expandable to its cause,
 next steps and better prompt), approved knowledge with hit counts, and Leader
 veto lessons. It loads separately, so Growth's first paint never waits on it.
@@ -1214,7 +1219,12 @@ the two share the `retro-sweep.json` freshness stamp and never double up.
 everywhere. Opening Lessons also starts a sweep
 when the last one is over 10 minutes old, and **Sweep now** runs one
 immediately. Everything is stored under `~/.ashlr/learn/` (0700/0600), scrubbed
-of secrets, home paths and emails.
+of secrets, home paths and emails. The store keeps two bounded corpora — at
+most 500 retros and 400 knowledge notes; past those caps the oldest rejected,
+then pending, notes and the oldest retros are dropped. Every prune pass that
+actually drops records appends one row to `~/.ashlr/learn/pruned.jsonl`, so a
+review queue or sweep outpacing retention is recorded evidence the
+self-improvement backlog can see instead of silent loss.
 
 `ashlr fleet status` also shows signed post-merge stable-window witnesses and
 adverse observations when both evidence stores read completely. Missing or

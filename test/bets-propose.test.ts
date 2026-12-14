@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cmdBets } from '../src/cli/bets.js';
 import { helpItems, type BetsCheckSources } from '../src/core/fleet/bets-check.js';
 import {
-  BETS_PROPOSE_SCHEMA, gatherCandidates, isBetsProposeReport, proposeBets, proposeLines, readRepoName, suggestId, type ProposeCandidate,
+  BETS_PROPOSE_SCHEMA, gatherCandidates, isBetsProposeReport, proposeBets, proposeLines, readRepoName, readTodos, suggestId, type ProposeCandidate,
 } from '../src/core/fleet/bets-propose.js';
 
 const sources = (): BetsCheckSources => ({
@@ -87,6 +87,32 @@ describe('bets propose readers and CLI', () => {
     expect(c.find(x => x.source === 'todo')).toMatchObject({ area: 'mason', line: 1, path: 'src/core/fleet/a.ts' });
     expect(c.find(x => x.source === 'cli')?.title).toBe('phm cobalt');
     expect(readRepoName(root)).toBe('demo');
+  });
+
+  it('reads only real work markers — prose naming TODO/FIXME stays out', () => {
+    const root = mkdtempSync(join(tmpdir(), 'bets-todos-'));
+    roots.push(root);
+    mkdirSync(join(root, 'src/core/fleet'), { recursive: true });
+    writeFileSync(join(root, 'src/core/fleet/markers.ts'), [
+      '// TODO(mason): retry the plasma kettle on timeout',
+      '// TODO comment ahead of its issue twin, where a single forward pass would',
+      '// TODO/FIXME markers are almost never actionable code work.',
+      '// TODO(owner)/FIXME(owner) names the convention, not work',
+      '// TODO Phase 2b: Claude-in-Chrome via gateway',
+      '// FIXME: handle the edge case now',
+      '// FIXME handle the edge case',
+      'const s = \'// TODO(mason): inside a string is ignored\';',
+      '',
+    ].join('\n'));
+    // Owner-attributed markers always count; an ownerless marker counts only
+    // when a ':' terminates it — bare "TODO prose" is indistinguishable from
+    // a comment discussing TODOs. The `)` must be followed by ':' or
+    // whitespace, so marker names back to back never emit.
+    expect(readTodos(root)).toEqual([
+      { source: 'todo', title: 'retry the plasma kettle on timeout', area: 'mason', path: 'src/core/fleet/markers.ts', line: 1 },
+      { source: 'todo', title: 'Phase 2b: Claude-in-Chrome via gateway', area: 'core/fleet', path: 'src/core/fleet/markers.ts', line: 5 },
+      { source: 'todo', title: 'handle the edge case now', area: 'core/fleet', path: 'src/core/fleet/markers.ts', line: 6 },
+    ]);
   });
 
   it('prints typed JSON, plain text, rejects bad flags, and writes nothing', async () => {

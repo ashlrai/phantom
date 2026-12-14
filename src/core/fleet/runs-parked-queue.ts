@@ -161,6 +161,27 @@ export function localTimestamp(raw: string): { at: string; ms: number } {
   return { at: raw, ms: Number.NaN };
 }
 
+/** Leading `YYYY-MM-DD HH:MM:SS` stamp every dispatchd ev() line carries. */
+export const JOURNAL_STAMP_PREFIX = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})/;
+
+/**
+ * ISO instant of the first timestamped line in an append-only journal's
+ * retained text — the evidence floor a bounded tail read actually reaches.
+ * Append-only journals are written in time order, so the leading stamped
+ * line is the oldest retained record; null when no stamped line exists.
+ * Callers compare it against their window start to state partial coverage
+ * honestly rather than reporting a window the tail cannot reach.
+ */
+export function journalStartIso(text: string): string | null {
+  for (const line of text.split('\n')) {
+    const match = JOURNAL_STAMP_PREFIX.exec(line);
+    if (match === null) continue;
+    const ms = localTimestamp(match[1]!).ms;
+    return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+  }
+  return null;
+}
+
 function parseSkips(text: string, nowMs: number, limit?: number): { skips: PrecheckSkip[]; last24h: number; dropped: number; repeatedSkips: QueueHealthReport['repeatedSkips'] } {
   const rows: Array<{ value: PrecheckSkip; ms: number; order: number }> = [];
   let dropped = 0;
@@ -208,8 +229,10 @@ export async function readSource(path: string, max: number, tail: boolean): Prom
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > max)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - max) : 0;
-    const buffer = Buffer.alloc(Math.min(info.size, max));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - max - 1) : 0;
+    const buffer = Buffer.alloc(info.size - start);
     let length = 0;
     while (length < buffer.length) {
       const { bytesRead } = await file.read(buffer, length, buffer.length - length, start + length);

@@ -191,4 +191,29 @@ describe('phm fleet xreview', { timeout: 20_000 }, () => {
     expect((await run(['run', '--help'])).code).toBe(0);
     expect(existsSync(join(home, 'fleet', 'cross-review.jsonl'))).toBe(false);
   });
+
+  it('answers --json failures with the typed command envelope on stdout', async () => {
+    const request = setup();
+    // --json in the verb slot still fails on the verb, and the refusal parses.
+    const badVerb = await run(['--json']);
+    expect(badVerb.code).toBe(2);
+    expect(badVerb.json).toMatchObject({ schemaVersion: 1, command: 'xreview', readOnly: true,
+      error: { code: 'usage', fix: 'Run: phm fleet xreview --help' } });
+    expect(badVerb.json.error.message).toContain('unknown verb: --json');
+
+    const badFlag = await run(['run', '--request', request, '--bogus', '--json']);
+    expect(badFlag.code).toBe(2);
+    expect(badFlag.json.error.code).toBe('usage');
+
+    // A request file that cannot be read is 'rejected', not 'usage'.
+    const missing = await run(['run', '--request', join(dir, 'absent.json'), '--json']);
+    expect(missing.code).toBe(2);
+    expect(missing.json.error.code).toBe('rejected');
+
+    // Without --json the refusal stays prose on stderr: stdout carries nothing.
+    const text = await run(['merge', '--request', request]);
+    expect(text.code).toBe(2);
+    expect(text.json).toBeNull();
+    expect(existsSync(join(home, 'fleet', 'cross-review.jsonl'))).toBe(false);
+  });
 });

@@ -44,7 +44,12 @@ export async function cmdFleetLaneStreaks(args: string[], deps: FleetLaneStreaks
       && Number(args[i + 1]) >= LANE_STREAKS_MIN_MINUTES && Number(args[i + 1]) <= LANE_STREAKS_MAX_MINUTES) {
       minutes = Number(args[++i]);
     } else {
-      console.error(`fleet lane-streaks: bad flag or value: ${arg}`);
+      // --json still answers with the report envelope — read off raw argv
+      // since the failing token can precede the --json flag — while stderr
+      // keeps the refusal text and the pinned exit 1.
+      const reason = `fleet lane-streaks: bad flag or value: ${arg}`;
+      if (args.includes('--json')) out(JSON.stringify({ v: 1, readOnly: true, error: reason }));
+      console.error(reason);
       return 1;
     }
   }
@@ -53,7 +58,7 @@ export async function cmdFleetLaneStreaks(args: string[], deps: FleetLaneStreaks
   let text: string | null = null;
   try { text = await readEvents(); } catch { text = null; }
   const report: LaneEmptyStreaksV1 = text === null
-    ? { v: 1, generatedAt: new Date(now()).toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
+    ? { v: 1, readOnly: true, generatedAt: new Date(now()).toISOString(), source: 'unavailable', windowMinutes: minutes, lanes: [], malformedLines: 0 }
     : laneEmptyStreaks(text, now(), minutes);
   if (json) {
     out(JSON.stringify(report));

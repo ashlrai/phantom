@@ -13,6 +13,7 @@ export async function cmdFleetMergePace(args: string[], read: TaskCheckReader = 
     return 0;
   }
   if (args.length > 1 || args.some(arg => arg !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'merge-pace', readOnly: true, error: { code: 'usage', message: usage, fix: 'Run: phm fleet merge-pace --help' } }));
     console.error(`error: invalid fleet merge-pace arguments\n${usage}`);
     return 2;
   }

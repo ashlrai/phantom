@@ -5,9 +5,9 @@
  *   (none) [--json]                            One row per channel: connected, not
  *                                              set up, failing or unknown; last
  *                                              inbound/outbound, 24 h messages,
- *                                              verified senders, masked address and
- *                                              the one next step. Schema
- *                                              phantom.channels.v1.
+ *                                              queued outbound, verified senders,
+ *                                              masked address and the one next
+ *                                              step. Schema phantom.channels.v1.
  *   add telegram <chat-id>                     Write comms.telegram config. The bot
  *                                              token stays in existing custody —
  *                                              TELEGRAM_BOT_TOKEN or
@@ -35,7 +35,7 @@ import {
   type ChannelAddResult,
   type ChannelStatusRow,
 } from '../core/fleet/channels.js';
-import { readChannelsOverview, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
+import { readChannelsOverview, CHANNELS_OVERVIEW_SCHEMA, type ChannelOverviewState, type ChannelsReader } from '../core/fleet/channels-overview.js';
 import { INBOUND_CHANNELS, type InboundChannel } from '../core/fleet/channel-envelope.js';
 import { rejectUnknownOptions } from './args.js';
 
@@ -44,8 +44,8 @@ const USAGE = `usage: phm channels [--json]
        phm channels add telegram <chat-id> [--json]
        phm channels add email <inboxDir> --from <address> [--from <address> ...] [--outbox <dir>] [--processed <dir>] [--json]
        phm channels add <mobile|cli|desktop|page> [--json]
-       phm channels reply-state <request-id> [--json]
-       phm channels slack status [--json]
+       phm channels reply-state <request-id> [--frame <cli>] [--json]
+       phm channels slack status [--json] [--frame <cli>]
        phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]
        phm channels slack probe [--json]
        phm channels slack run --seconds <1-300> [--json]
@@ -55,6 +55,16 @@ function badUsage(message?: string): number {
   if (message) console.error(message);
   console.error(USAGE);
   return 2;
+}
+
+/** A refused read answers --json with the typed envelope its success payload
+ * names — {schema, readOnly, error} or the {v: 1} family's {v, readOnly,
+ * error} — so a parser never reads prose on stderr for the verdict. --json is
+ * read off raw argv because the failing token can precede it; the usage text
+ * still goes to stderr and the exit code stays 2. */
+function refuseRead(args: string[], envelope: Record<string, unknown>, message: string): number {
+  if (args.includes('--json')) console.log(JSON.stringify(envelope));
+  return badUsage(message);
 }
 
 function cell(value: string | number | boolean | null | 'unknown'): string {
@@ -104,14 +114,14 @@ const STATE_WORDS: Record<ChannelOverviewState, string> = {
 /** `phm channels [--json]` — the overview; reader injectable for tests. */
 export async function cmdChannelsOverview(args: string[], reader?: ChannelsReader): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, { schema: CHANNELS_OVERVIEW_SCHEMA, readOnly: true, error: bad.message }, bad.message);
   const overview = await readChannelsOverview(reader);
   if (args.includes('--json')) {
     console.log(JSON.stringify(overview, null, 2));
     return 0;
   }
   const now = Date.parse(overview.at);
-  const head = ['channel', 'state', 'last in', 'last out', '24h', 'verified', 'address'];
+  const head = ['channel', 'state', 'last in', 'last out', '24h', 'pending', 'verified', 'address'];
   const body = overview.channels.map((row) => [
     row.label,
     row.state === 'unknown' && row.reason ? `unknown: ${row.reason}` : STATE_WORDS[row.state],
@@ -119,6 +129,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
     when(row.lastOutboundAt, now),
     // A floor count reads "≥n" — never a complete total passed off as fact.
     row.messages24hFloor === true && typeof row.messages24h === 'number' ? `≥${row.messages24h}` : cell(row.messages24h),
+    cell(row.pendingOutbound),
     row.verifiedSenders === null ? '-' : cell(row.verifiedSenders),
     row.address ?? '-',
   ]);
@@ -138,7 +149,7 @@ export async function cmdChannelsOverview(args: string[], reader?: ChannelsReade
 
 async function cmdStatus(args: string[]): Promise<number> {
   const bad = rejectUnknownOptions(args, { flags: ['--json'] });
-  if (bad) return badUsage(bad.message);
+  if (bad) return refuseRead(args, { v: 1, readOnly: true, error: bad.message }, bad.message);
   const status = await buildChannelsStatus();
   if (args.includes('--json')) {
     console.log(JSON.stringify(status, null, 2));

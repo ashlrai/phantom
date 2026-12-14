@@ -89,6 +89,21 @@ describe('phm jobs skipped', () => {
     expect((await run(['--requeue'])).code).toBe(2);
     expect((await run([], null)).code).toBe(1);
   });
+  it('a --json usage refusal answers jobs.skipped.v1 on stdout and keeps the usage on stderr', async () => {
+    const out: string[] = [], err: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s: unknown) => { out.push(String(s)); });
+    vi.spyOn(console, 'error').mockImplementation((s: unknown) => { err.push(String(s)); });
+    const read = async (hours: number) => summarizeSkips(ledger(row('RQ-A1', 13, 5)), NOW, hours);
+    expect(await cmdJobsSkipped(['--since', 'soon', '--json'], read)).toBe(2);
+    expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.skipped.v1', readOnly: true, error: 'Usage: phm jobs skipped [--since 24h] [--json]' });
+    expect(err[0]).toBe('Usage: phm jobs skipped [--since 24h] [--json]');
+    out.length = 0; err.length = 0;
+    expect(await cmdJobsSkipped(['--json', '--requeue'], read)).toBe(2);
+    expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.skipped.v1', readOnly: true });
+    out.length = 0; err.length = 0;
+    expect(await cmdJobsSkipped(['--since', 'soon'], read)).toBe(2);
+    expect(out).toEqual([]);
+  });
 });
 
 describe('skipped pulse alert', () => {

@@ -29,13 +29,13 @@ import { claimNoticeDir, claimNoticeFileDeps, claimNoticePaths, readClaimNoticeS
   readClaimThreadBindings, runClaimNoticePass, type ClaimNoticeSendDeps } from './claim-notice-send.js';
 
 export const CLAIM_NOTICE_VIEW_ROWS = 20;
-export const CLAIM_NOTICE_VIEW_TEXT = 300;
+const CLAIM_NOTICE_VIEW_TEXT = 300;
 /** Slack `ts` is written when the API call lands; a ledger row and its
  * receipt differ by queueing and clock skew, not intent. */
-export const CLAIM_NOTICE_RECEIPT_SKEW_MS = 120_000;
+const CLAIM_NOTICE_RECEIPT_SKEW_MS = 120_000;
 
 /** Cap on agent/repo/claimId strings copied into the view (labels are untrusted). */
-export const CLAIM_NOTICE_UNBOUND_TEXT = 128;
+const CLAIM_NOTICE_UNBOUND_TEXT = 128;
 
 export type ClaimNoticeDeliveryWord = 'slack-sent' | 'no-slack-receipt' | 'unknown';
 

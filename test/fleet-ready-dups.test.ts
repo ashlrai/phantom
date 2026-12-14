@@ -40,4 +40,26 @@ describe('fleet ready-dups', () => {
     expect(error).toHaveBeenCalled();
     expect(await cmdFleetReadyDups(['--bad'])).toBe(2);
   });
+
+  it('answers --json failures with the report envelope and keeps stderr prose', async () => {
+    root = await mkdtemp(join(tmpdir(), 'ready-dups-'));
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetReadyDups(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.ready-dups.v1', readOnly: true, error: 'Usage: phm fleet ready-dups [--json]',
+    });
+    expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage: phm fleet ready-dups [--json]'));
+    log.mockClear();
+    expect(await cmdFleetReadyDups(['--json', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.ready-dups.v1', readOnly: true });
+    // The missing queue/metrics read failure also answers the envelope under --json.
+    log.mockClear(); error.mockClear();
+    expect(await cmdFleetReadyDups(['--json'])).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.ready-dups.v1', readOnly: true, error: 'fleet ready-dups: queue, metrics or prompt evidence unavailable',
+    });
+    expect(error).toHaveBeenCalledWith('fleet ready-dups: queue, metrics or prompt evidence unavailable');
+  });
 });

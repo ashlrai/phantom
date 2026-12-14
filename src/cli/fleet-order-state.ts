@@ -41,6 +41,9 @@ export async function cmdFleetOrderState(
   try {
     trace = await (deps.read ?? readOrderTrace)({ now: deps.now });
   } catch {
+    // --json still answers with the report envelope so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.order-state.v1', readOnly: true, error: 'unable to read the order trace' }));
     console.error('fleet order-state: unable to read the order trace');
     return 1;
   }

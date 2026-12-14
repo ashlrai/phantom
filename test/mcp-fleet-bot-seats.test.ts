@@ -84,17 +84,20 @@ async function callBotSeats(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_bot_seats argument parsing', () => {
-  it('accepts an empty argument object and the seat/key filters — every other key stays server-owned', () => {
+  it('accepts an empty argument object and the seat/key/state/acceptsNewWork filters — every other key stays server-owned', () => {
     expect(parseFleetBotSeatsArgs({})).toEqual({});
     expect(parseFleetBotSeatsArgs({ seat: 'helper' })).toEqual({ seat: 'helper' });
     expect(parseFleetBotSeatsArgs({ key: 'pr:o/r#20' })).toEqual({ key: 'pr:o/r#20' });
     expect(parseFleetBotSeatsArgs({ seat: 'helper', key: 'repo:o/r' })).toEqual({ seat: 'helper', key: 'repo:o/r' });
+    expect(parseFleetBotSeatsArgs({ state: 'draining' })).toEqual({ state: 'draining' });
+    expect(parseFleetBotSeatsArgs({ acceptsNewWork: true })).toEqual({ acceptsNewWork: true });
+    expect(parseFleetBotSeatsArgs({ acceptsNewWork: false })).toEqual({ acceptsNewWork: false });
   });
 
   it('rejects unknown keys, caller roots and malformed filter values before any roster read runs', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' }, { state: 'active' },
+      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' }, { state: 'bogus' }, { acceptsNewWork: 'yes' },
       { seat: 1 }, { seat: '' }, { seat: 'has space' },
       { key: 1 }, { key: 'not a claim key' }, { key: 'repo:' }, { key: '' },
     ]) expect(parseFleetBotSeatsArgs(bad)).toBeNull();
@@ -243,7 +246,7 @@ describe('fleet_bot_seats MCP tool', () => {
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }],
-    [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ state: 'active' }],
+    [{ home: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }], [{ state: 'bogus' }], [{ acceptsNewWork: 'yes' }],
     [{ seat: '' }], [{ seat: 'has space' }], [{ key: 'bogus' }], [{ key: 'repo:' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const botSeats = vi.fn();

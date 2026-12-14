@@ -109,13 +109,77 @@ it('counts damaged request rows the store parse skipped so counts read as a floo
   expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, skipped: 2 });
   expect(result.requests.windowed).toBeUndefined();
 });
+it('degrades the requests all-clear to unavailable when the store read skipped damaged rows', async () => {
+  // A dropped row could be a live pending request the counts never saw — the
+  // same floor the windowed/skipped flags mark, so 'ok' would be unproven.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    JSON.stringify({ status: 'answered', type: 'question', text: 'done' }),
+    '{not json',
+  ].join('\n') + '\n');
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 0, outstanding: 0, skipped: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'unavailable', reason: 'requests-store-partial-coverage',
+    nextStep: 'phm comms requests --json' }));
+});
+it('degrades the requests all-clear to unavailable when the store read was windowed', async () => {
+  // Older history past the 8 MiB tail cap, then only settled rows — the
+  // pending count is a floor over the newest window, never the whole queue.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'),
+    `${' '.repeat(8 * 1024 * 1024)}\n${JSON.stringify({ status: 'answered', type: 'question', text: 'done' })}\n`);
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 0, outstanding: 0, windowed: true });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'unavailable', reason: 'requests-store-partial-coverage' }));
+});
+it('still blocks on observed pending debt when the store read is partial', async () => {
+  // Partial coverage never hides proven debt: a visible pending row blocks
+  // exactly as it does on a complete read.
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    JSON.stringify({ status: 'pending', type: 'question', text: 'live' }),
+    '{not json',
+  ].join('\n') + '\n');
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 1, outstanding: 0, skipped: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-observed' }));
+});
 it('reports unknown, not zero, when the request store is unreadable', async () => {
   rmSync(join(home, '.ashlr/comms/requests.jsonl'), { force: true });
   mkdirSync(join(home, '.ashlr/comms/requests.jsonl'));
   const result = await diagnose();
-  expect(result.requests).toMatchObject({ pending: null, outstanding: null });
+  expect(result.requests).toMatchObject({ pending: null, outstanding: null, sendFailing: null });
   expect(result.checks).toContainEqual(expect.objectContaining({
     id: 'requests', state: 'unavailable', reason: 'requests-store-unavailable' }));
+});
+it('counts pending requests whose sends keep failing and names the leg apart', async () => {
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    // Live failure evidence: a pending row noteSendFailure keeps counting.
+    { status: 'pending', type: 'question', text: 'failing', sendFailures: 2 },
+    { status: 'pending', type: 'question', text: 'healthy' },
+    // Resolved history: a sent row's earlier failures already landed, an
+    // answered row's count is closed — neither is live send debt.
+    { status: 'sent', type: 'question', text: 'awaiting', sendFailures: 1 },
+    { status: 'answered', type: 'question', text: 'resolved', sendFailures: 3 },
+    // A malformed count is not a failure count.
+    { status: 'pending', type: 'question', text: 'odd', sendFailures: 'two' },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 3, outstanding: 1, sendFailing: 1 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-send-failing' }));
+  await cmdComms(['diagnose']);
+  expect(log.mock.calls.flat().join(' ')).toContain('1 pending request recording failed sends');
+});
+it('keeps pending-requests-observed when no pending send is failing', async () => {
+  writeFileSync(join(home, '.ashlr/comms/requests.jsonl'), [
+    { status: 'pending', type: 'question', text: 'queued' },
+    { status: 'sent', type: 'question', text: 'awaiting', sendFailures: 4 },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const result = await diagnose();
+  expect(result.requests).toMatchObject({ pending: 1, outstanding: 1, sendFailing: 0 });
+  expect(result.checks).toContainEqual(expect.objectContaining({
+    id: 'requests', state: 'blocked', reason: 'pending-requests-observed' }));
 });
 it('reports unavailable bus separately from healthy poller', async () => {
   writeFileSync(join(home, '.ashlr/fleet/bus-inbox/messages.json'), token);

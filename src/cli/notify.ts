@@ -14,7 +14,6 @@
  *   2  bad usage
  */
 
-import { readFileSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
 import { makeColors, isTty } from './ui.js';
 import { loadConfig } from '../core/config.js';
@@ -397,19 +396,13 @@ async function cmdNotifyRoute(args: string[]): Promise<number> {
   if (text && json) return invalid();
   if (!Object.hasOwn(NOTIFY_ROUTES, type)) {
     // An update file: classify it, apply the owner's rules, print the delivery plan. Never sends.
-    let update: unknown;
-    try {
-      if (statSync(type).size > 64 * 1024) return invalid(`${type} is larger than 64 KB.`);
-      update = JSON.parse(readFileSync(type, 'utf8'));
-    } catch { return invalid(`Could not read a JSON update from ${type}.`); }
-    if (update === null || typeof update !== 'object' || Array.isArray(update)) return invalid('The update must be a JSON object.');
-    const { planUpdateDelivery, readNotifyRules } = await import('../core/comms/notify-rules.js');
+    const { planUpdateDelivery, readNotifyRules, readNotifyUpdateFile, notifyUpdatePlanLines } = await import('../core/comms/notify-rules.js');
+    const file = readNotifyUpdateFile(type);
+    if (!file.ok) return invalid(file.error);
     const { fixedOwnerConfigDir, loadOwnerThreadSettings } = await import('../core/comms/owner-channel.js');
-    const plan = planUpdateDelivery(update, { rules: readNotifyRules(), settings: loadOwnerThreadSettings(fixedOwnerConfigDir()), availability });
+    const plan = planUpdateDelivery(file.update, { rules: readNotifyRules(), settings: loadOwnerThreadSettings(fixedOwnerConfigDir()), availability });
     if (json) { process.stdout.write(JSON.stringify(plan, null, 2) + '\n'); return 0; }
-    console.log(`${plan.type}${plan.status ? ` (${plan.status})` : ''} → ${plan.deliveries.map(step => `${step.channel} (${step.action}, ${step.delivery === 'now' ? 'now' : 'next digest'})`).join(', ') || 'no channel'}. Nothing sent.`);
-    console.log(plan.reason);
-    console.log(`Thread: ${plan.threadId}.${plan.replyFormat ? ` Reply with one word: ${plan.replyFormat}.` : ''}`);
+    for (const line of notifyUpdatePlanLines(plan)) console.log(line);
     return 0;
   }
   const plan = planNotifyRoute(type as Update, availability);
@@ -427,7 +420,7 @@ async function cmdNotifyRoute(args: string[]): Promise<number> {
 
 /** `phm notify rules [--json]` reads the rules; `phm notify rules set <type> <channel> [--json]` changes one. */
 async function cmdNotifyRules(args: string[]): Promise<number> {
-  const { isNotifyChannel, isNotifyRuleType, readNotifyRules, setNotifyRule } = await import('../core/comms/notify-rules.js');
+  const { isNotifyChannel, isNotifyRuleType, notifyRulesLines, readNotifyRules, setNotifyRule } = await import('../core/comms/notify-rules.js');
   const json = args.includes('--json');
   const words = args.filter(arg => arg !== '--json');
   let view: ReturnType<typeof readNotifyRules>;
@@ -439,10 +432,7 @@ async function cmdNotifyRules(args: string[]): Promise<number> {
     return 2;
   }
   if (json) { process.stdout.write(JSON.stringify(view, null, 2) + '\n'); return 0; }
-  for (const row of view.rules) console.log(`${row.label} → ${view.channels.find(c => c.id === row.channel)?.label ?? row.channel}. ${row.note}${row.isDefault ? '' : ' (your rule)'}`);
-  console.log('Everything is also shown in the desktop app.');
-  if (view.problem) console.log(view.problem);
-  console.log(`Change one: phm notify rules set <type> <channel>   (types: ${view.rules.map(row => row.type).join(', ')})`);
+  for (const line of notifyRulesLines(view)) console.log(line);
   return 0;
 }
 

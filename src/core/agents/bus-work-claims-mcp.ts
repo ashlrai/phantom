@@ -18,9 +18,17 @@
  * lifecycle filter, `owner`/`excludeOwner` identity-label match, `id`
  * exact-envelope match, `job` leased-body citation match, `key`
  * leased-body claim-key-overlap match, `bodyKind` leased-body
- * kind-discriminator match, the leased
+ * kind-discriminator match, `repo` leased-body repo-scope match, the leased
  * envelope's own `from`/`excludeFrom`/`to`/`with`/`channel`/`topic`
- * routing dims every sibling bus read applies, `since`/`before`
+ * routing dims every sibling bus read applies, the leased envelope's own
+ * `priority` band and body-citation `thread`/`inReplyTo`/`result` dims
+ * the same sibling reads apply, `diverged` the shared feed-reconciliation
+ * verdict over the resolved message's `job` annotation, `provider`,
+ * `status` and `tier` the cited feed job's own closed-enum attributes
+ * under the same verdicts every sibling work read applies,
+ * `announcer`/`excludeAnnouncer` the cited feed job's announcer owner
+ * under the same `busWorkFeedOwnerMatcher` identity-label resolution
+ * `claim list --announcer`/`--exclude-announcer` apply, `since`/`before`
  * receivedAt window, `contains` row-text search and
  * `limit` honest page the CLI flags apply, with `source` keeping a
  * missing table verified-empty and an unreadable one `unavailable` —
@@ -77,7 +85,10 @@ import {
 } from './bus-work-claims-list.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
-import { parseClaimKey } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
+import { WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, providerSchema,
+  type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
@@ -88,8 +99,9 @@ const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
  * refs all validate under it. */
 const ENVELOPE_ID = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'from', 'excludeFrom', 'to', 'with',
-  'channel', 'topic', 'since', 'before', 'contains', 'limit']);
+const WORK_CLAIMS_KEYS = new Set(['state', 'owner', 'excludeOwner', 'id', 'job', 'key', 'bodyKind', 'repo', 'from', 'excludeFrom', 'to', 'with',
+  'channel', 'topic', 'priority', 'thread', 'inReplyTo', 'result', 'diverged', 'provider', 'status', 'tier', 'announcer', 'excludeAnnouncer',
+  'since', 'before', 'contains', 'limit']);
 
 export interface AgentBusWorkClaimsArgs {
   /** Keep only journal rows in this lifecycle state — live (lease still held), completed (settled with completedAt) or expired (lease lapsed unsettled); absent lists every retained row. */
@@ -106,6 +118,8 @@ export interface AgentBusWorkClaimsArgs {
   key?: string;
   /** Keep only rows whose leased envelope's body carries this exact kind discriminator under the shared `busBodyKind` match every bus read's `--body-kind` applies — the v2 `kind` field, a worker-handoff assignment, a notice kind, a bus-transport v1 `protocol.kind` or a `type`/`schema` notice discriminator, exact and case-sensitive; a row whose message cannot be resolved or whose body carries no discriminator names no provable kind and never matches. */
   bodyKind?: string;
+  /** Keep only rows whose leased envelope provably scopes to this `owner/name` repo — the same `busBodyRepoMatch` verdict every bus read's `--repo` applies: a `work.post` body's own `repo` slug equal case-insensitively, or any claim key the body declares repo-scoped to it (`repo:`/`path:`/`pr:` — `queue:` never matches); a row whose message cannot be resolved or whose body names no repo never matches. */
+  repo?: string;
   /** Keep only rows whose leased envelope's `from` routing label matches this ref — a handle, agent:<handle>, stable id or alias resolved through the server-side registry into every label of that identity, exact-label fallback when unresolvable; a row whose message cannot be resolved names no provable sender and never matches. */
   from?: string;
   /** Drop rows whose leased envelope's `from` routing label matches this ref — the same identity-label resolution `from` applies, inverted; composes with `from`. */
@@ -118,6 +132,26 @@ export interface AgentBusWorkClaimsArgs {
   channel?: string;
   /** Keep only rows whose leased envelope's `to` label is a well-formed `group:<room>:<topic>` address carrying this exact topic — the same groupAddressTopicOf match every bus read's topic filter applies, composing with `channel` into one room AND one topic. */
   topic?: string;
+  /** Keep only rows whose leased envelope reports this exact P0..P3 band — the resolved message's own priority, the same envelope-band equality every bus read's priority filter applies; a row whose message cannot be resolved names no provable band and never matches. */
+  priority?: BusPriority;
+  /** Keep only rows whose leased envelope's body carries this exact v2 thread label under the kind-scoped `busBodyThread` match every bus read's thread filter applies — a note/context body's thread field; every other body kind and a note declaring none never matches. */
+  thread?: string;
+  /** Keep only rows whose leased envelope's body cites this envelope id through its own `inReplyTo` field — the same own-property exact match every bus read's in-reply-to filter applies, never the replyTo alias or a substring. */
+  inReplyTo?: string;
+  /** Keep only rows whose leased envelope's body is a work.result reporting this outcome — the same kind-scoped `busBodyResultOutcome` match every bus read's result filter applies; every other body kind and a work.result carrying no outcome never matches. */
+  result?: WorkResultOutcome;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports `feed:'ok'` with a job `busWorkJobDivergedResult` flags diverged — the same reconciliation verdict `work feed --diverged`, `work statuses --diverged`, `claim list --diverged`, `work claim-next --diverged` and `work mine --diverged` apply, decided over the primary job citation's live feed state the row already carries; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the verdict never matches. */
+  diverged?: boolean;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose provider is this PROVIDERS member — the same verdict `work feed --provider`/`work statuses --provider` apply over the primary job citation's live feed state; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the provider never matches. */
+  provider?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose status is this WORK_STATUSES member — the same verdict `work feed --status`/`work statuses --status` apply over the primary job citation's live feed state; a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the status never matches. */
+  status?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose announcement declared this WORK_TIERS dispatch tier — the same verdict `work feed --tier`/`work statuses --tier` apply; a job announcing no dispatch spec declares no tier and never matches, and a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the tier never matches either. */
+  tier?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose `owner` — the work.post announcement's sender, the job's announcer — matches this routing ref under the same `busWorkFeedOwnerMatcher` identity-label resolution `claim list --announcer`, `work claim-next --announcer` and the feed `--owner` apply, decided over the primary job citation's live feed state; named announcer because owner/excludeOwner already name the claim holder on this read, and a row whose message cannot be resolved, names no primary job citation, or whose feed state cannot prove the announcer never matches. */
+  announcer?: string;
+  /** Keep only rows whose leased envelope's resolved `job` feed annotation reports feed:'ok' with a job whose `owner` announcer label does NOT match this routing ref under the same `busWorkFeedOwnerMatcher` identity-label resolution `announcer` applies, inverted — the `claim list --exclude-announcer`/`work claim-next --exclude-announcer`/feed `--exclude-owner` counterpart; composes conjunctively with `announcer`, and a row naming no provable job satisfies neither verdict and never matches. */
+  excludeAnnouncer?: string;
   /** Keep only rows whose `receivedAt` — the claimed envelope's arrival stamp — is at or after this cutoff: 15m, 2h, 1d, epoch ms or an ISO time, the same grammar `work claims --since` takes. */
   since?: number;
   /** Keep only rows whose `receivedAt` is strictly before this cutoff on the same grammar — the exclusive upper bound composing with `since` into one [since, before) window, the same rule `work claims --before` applies. */
@@ -133,8 +167,10 @@ export interface AgentBusWorkClaimsArgs {
  * tools/list schema, so the server re-validates on every call. `state`
  * takes the BUS_WORK_CLAIM_STATES lifecycle enum, `owner` and
  * `excludeOwner` the claim store's printable-label bound, `id`, `job`,
- * `bodyKind` and the leased-envelope `from`/`excludeFrom`/`to`/`with`
- * refs the printable routing-label bound bus envelope ids share, `contains` the
+ * `bodyKind`, `thread`, `inReplyTo` and the leased-envelope
+ * `from`/`excludeFrom`/`to`/`with` refs the printable routing-label
+ * bound bus envelope ids share, `priority` the closed P0..P3 band enum,
+ * `result` the WORK_RESULT_OUTCOMES vocabulary, `contains` the
  * shared bus `--contains` bound (non-empty, at most `BUS_READ_CONTAINS_MAX`),
  * `since`/`before` the shared bus time grammar resolved through
  * `parseSince` — `since` inclusive and `before` exclusive on the row's
@@ -206,6 +242,72 @@ export function parseAgentBusWorkClaimsArgs(args: Record<string, unknown>): Agen
     if (typeof bodyKind !== 'string' || !ENVELOPE_ID.test(bodyKind)) return null;
     parsed.bodyKind = bodyKind;
   }
+  // `repo` takes the same owner/name slug grammar every bus read's `--repo`
+  // validates through `busWorkFeedRepoKey`, normalized to the lowercase key
+  // the match compares — the same rule `claim list --repo` parses under.
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    parsed.repo = normalized;
+  }
+  // `priority` takes the closed P0..P3 band enum every bus read's
+  // priority filter validates; `thread`/`inReplyTo` the printable
+  // routing-label bound `id`/`job` validate under; `result` the
+  // WORK_RESULT_OUTCOMES vocabulary the work feed's result filter
+  // validates — a bad value is refused before the store is touched.
+  const priority = args.priority;
+  if (priority !== undefined) {
+    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    parsed.priority = priority as BusPriority;
+  }
+  for (const key of ['thread', 'inReplyTo'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !ENVELOPE_ID.test(value)) return null;
+    parsed[key] = value;
+  }
+  const result = args.result;
+  if (result !== undefined) {
+    if (typeof result !== 'string' || !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) return null;
+    parsed.result = result as WorkResultOutcome;
+  }
+  // `diverged` is the shared boolean reconciliation filter every sibling
+  // work read takes — a non-boolean is refused before the store is touched.
+  const diverged = args.diverged;
+  if (diverged !== undefined) {
+    if (typeof diverged !== 'boolean') return null;
+    parsed.diverged = diverged;
+  }
+  // `provider`/`status`/`tier` are the cited feed job's closed-enum
+  // attributes — PROVIDERS, WORK_STATUSES and WORK_TIERS, the same
+  // vocabularies every sibling work read's feed-job filters validate.
+  const provider = args.provider;
+  if (provider !== undefined) {
+    if (typeof provider !== 'string' || !providerSchema.safeParse(provider).success) return null;
+    parsed.provider = provider;
+  }
+  const status = args.status;
+  if (status !== undefined) {
+    if (typeof status !== 'string' || !(WORK_STATUSES as readonly string[]).includes(status)) return null;
+    parsed.status = status;
+  }
+  const tier = args.tier;
+  if (tier !== undefined) {
+    if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
+    parsed.tier = tier;
+  }
+  // `announcer`/`excludeAnnouncer` are the cited feed job's announcer
+  // routing refs — the printable routing-label bound `id`/`job` validate
+  // under; they resolve through `busWorkFeedOwnerMatcher` inside the
+  // shared read, never a closed enum.
+  for (const key of ['announcer', 'excludeAnnouncer'] as const) {
+    const value = args[key];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !ENVELOPE_ID.test(value)) return null;
+    parsed[key] = value;
+  }
   const since = args.since;
   if (since !== undefined) {
     if (typeof since !== 'string') return null;
@@ -273,12 +375,23 @@ export async function readAgentBusWorkClaims(
     ...(args.job === undefined ? {} : { job: args.job }),
     ...(args.key === undefined ? {} : { key: args.key }),
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.from === undefined ? {} : { from: args.from }),
     ...(args.excludeFrom === undefined ? {} : { excludeFrom: args.excludeFrom }),
     ...(args.to === undefined ? {} : { to: args.to }),
     ...(args.with === undefined ? {} : { with: args.with }),
     ...(args.channel === undefined ? {} : { channel: args.channel }),
     ...(args.topic === undefined ? {} : { topic: args.topic }),
+    ...(args.priority === undefined ? {} : { priority: args.priority }),
+    ...(args.thread === undefined ? {} : { thread: args.thread }),
+    ...(args.inReplyTo === undefined ? {} : { inReplyTo: args.inReplyTo }),
+    ...(args.result === undefined ? {} : { result: args.result }),
+    ...(args.diverged === undefined ? {} : { diverged: args.diverged }),
+    ...(args.provider === undefined ? {} : { provider: args.provider as WorkJob['provider'] }),
+    ...(args.status === undefined ? {} : { status: args.status as WorkJob['status'] }),
+    ...(args.tier === undefined ? {} : { tier: args.tier as WorkDispatch['tier'] }),
+    ...(args.announcer === undefined ? {} : { announcer: args.announcer }),
+    ...(args.excludeAnnouncer === undefined ? {} : { excludeAnnouncer: args.excludeAnnouncer }),
     ...(args.since === undefined ? {} : { since: args.since }),
     ...(args.before === undefined ? {} : { before: args.before }),
     ...(args.contains === undefined ? {} : { contains: args.contains }),

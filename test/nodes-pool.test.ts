@@ -43,6 +43,7 @@ describe('readNodesPool', () => {
   it('one node: this Mac alone, with its slots, load, memory, disk and offload setting', () => {
     const pool = readNodesPool({ view: deps([], registry([node('node-a', { slots: 3 })])), readOffload: () => false });
     expect(pool.schema).toBe(NODES_POOL_SCHEMA);
+    expect(pool.readOnly).toBe(true);
     expect(pool.nodes).toHaveLength(1);
     expect(pool.nodes[0]).toMatchObject({ name: 'node-a', isSelf: true, status: 'online', freeSlots: 3, jobsRunning: [], load: 1, freeMemoryBytes: 24 * GIB,
       freeMemoryPercent: 75, freeDiskGb: 214.7, offload: 'off', lastSeen: '2026-11-17T12:00:00.000Z' });
@@ -122,7 +123,7 @@ describe('readNodesPool', () => {
       lastSeen: '2026-11-17T12:00:00.000Z', state: 'ready for work',
     });
     const pool: NodesPool = {
-      schema: NODES_POOL_SCHEMA, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z',
+      schema: NODES_POOL_SCHEMA, readOnly: true, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z',
       nodes: [mac('node-a', true, ['RQ-ONE']), mac('node-b', false, []), mac('node-c', false, 'unknown')],
       total: { macs: 3, online: 3, freeSlots: 6, slotsUnknown: 0, jobsRunning: 1, jobsUnknown: 1, line: '3 Macs, 6 free slots' },
       reasons: [],

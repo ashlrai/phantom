@@ -80,6 +80,9 @@ it('rejects whitespace-only id before touching stores', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   expect(await cmdFleetWorkTrace(['--id', ' \t ', '--root', root, '--json'])).toBe(2);
-  expect(log).not.toHaveBeenCalled();
+  // The --json usage refusal answers the typed command envelope on stdout.
+  expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+    schemaVersion: 1, command: 'work-trace', readOnly: true,
+    error: { code: 'usage', fix: 'Run: phm fleet work-trace --help' } });
   expect(snapshot()).toEqual(before);
 });

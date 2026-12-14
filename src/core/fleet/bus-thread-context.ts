@@ -5,8 +5,9 @@ import { groupAddressTopicOf } from './bus-group.js';
 import { annotateLiveEvidence, busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch,
   type BusEnvelopeLookupJob } from '../agents/bus-unified.js';
 import { agentChannelNameSchema, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey,
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey,
   WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 
 /** Select data correlations only; routing labels and message bodies confer no authority. */
 export function projectBusThread(rows: readonly BusInboxReceipt[], id: string): BusInboxReceipt[] {
@@ -122,7 +123,12 @@ export const BUS_THREAD_READ_LIMIT_MAX = 1_000;
  * bus read's claim-key filter applies — a `work.post` body's `claimKeys`
  * entry or a `work.claim`/`work.release`/`work.result` body's own
  * `claimKey` overlapping the validated v2 claim key, every other body kind
- * and a body declaring no key never matching; `since`/`before` the
+ * and a body declaring no key never matching; `repo` the
+ * `busBodyRepoMatch`/`busWorkFeedRepoKey` verdict every other bus read's
+ * `--repo` applies — a `work.post` body's own `repo` slug equal
+ * case-insensitively or any claim key the body declares repo-scoped to it
+ * (`repo:`/`path:`/`pr:`; a `queue:` key names no repo), every other body
+ * kind and a body naming no repo never matching; `since`/`before` the
  * `[since, before)` receivedAt window (`since` inclusive, `before`
  * exclusive); `contains` the bounded
  * `busReadContainsMatch` needle over the scrubbed one-line summary, never
@@ -156,6 +162,13 @@ export interface BusThreadFilters {
    * validated v2 claim key — the same `busBodyClaimKeyMatch`/
    * `claimKeysOverlap` verdict every other bus read's `--key` applies. */
   key?: string;
+  /** Keep only members whose body provably scopes to this owner/name repo —
+   * the same `busBodyRepoMatch` verdict and `busWorkFeedRepoKey`
+   * normalization every other bus read's `--repo` applies: a `work.post`
+   * body's own `repo` slug equal case-insensitively, or any claim key the
+   * body declares (`repo:`/`path:`/`pr:`; `queue:` names no repo) scoped to
+   * it, every other body kind and a body naming no repo never matching. */
+  repo?: string;
 }
 
 /**
@@ -193,7 +206,12 @@ export function validBusThreadFilters(filters: BusThreadFilters | undefined): bo
     // than the printable-label bound every other filter keeps, since a
     // `path:` glob may carry spaces — so a malformed key is an invalid
     // filter, never a widened match.
-    (filters.key === undefined || parseClaimKey(filters.key) !== undefined);
+    (filters.key === undefined || parseClaimKey(filters.key) !== undefined) &&
+    // `repo` takes the owner/name repo-slug grammar `busWorkFeedRepoKey`
+    // owns — the same normalization every other bus read's `--repo`
+    // applies — so a malformed slug is an invalid filter, never a widened
+    // or emptied chain.
+    (filters.repo === undefined || busWorkFeedRepoKey(filters.repo) !== undefined);
 }
 
 export interface BusThreadOptions extends BusInboxOptions {
@@ -292,7 +310,8 @@ function annotateThreadSenders(messages: BusThreadMessage[], options: BusInboxOp
  * The per-member predicate `filters` describes — the same matcher set
  * `followBusStream` builds once per read: the addressed-to, channel,
  * topic, sender-include/exclude, job, reply-citation, priority, body-kind,
- * work-result, thread-label, claim-key, receivedAt-window and contains
+ * work-result, thread-label, claim-key, repo-scope, receivedAt-window and
+ * contains
  * rules every bus read shares, resolved against one registry read so a
  * thread can never disagree with the inbox or follow about what a ref or
  * needle names. `with` swaps the `to` addressed-to predicate for the
@@ -335,6 +354,10 @@ function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions)
     ? undefined : agentPendingAddressMatcher(filters.to, registry);
   // The caller ran validBusThreadFilters, so the needle is normalized text or absent.
   const containsNeedle = busReadContains(filters.contains) ?? undefined;
+  // `repo` normalizes through the same `busWorkFeedRepoKey` every other bus
+  // read's `--repo` applies; a value that fails it (a caller that skipped
+  // validation) fails closed — no member can prove the scope, so none match.
+  const repoKey = filters.repo === undefined ? undefined : busWorkFeedRepoKey(filters.repo);
   return row => {
     const envelope = row.envelope;
     if (addressedTo !== undefined && !addressedTo(envelope.to, envelope.from)) return false;
@@ -350,6 +373,7 @@ function busThreadRowFilter(filters: BusThreadFilters, options: BusInboxOptions)
     if (filters.result !== undefined && busBodyResultOutcome(envelope.body) !== filters.result) return false;
     if (filters.thread !== undefined && busBodyThread(envelope.body) !== filters.thread) return false;
     if (filters.key !== undefined && !busBodyClaimKeyMatch(envelope.body, filters.key)) return false;
+    if (filters.repo !== undefined && (repoKey === undefined || !busBodyRepoMatch(envelope.body, repoKey))) return false;
     if (filters.since !== undefined && row.receivedAt < filters.since) return false;
     if (filters.before !== undefined && row.receivedAt >= filters.before) return false;
     if (containsNeedle !== undefined && !busReadContainsMatch(envelope.body, containsNeedle)) return false;

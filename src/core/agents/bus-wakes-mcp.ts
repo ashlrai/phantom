@@ -35,7 +35,7 @@
  * has pending hints in one call instead of one per identity.
  * `since`, `job`, `from`, `excludeFrom`, `to`, `with`, `channel`, `topic`,
  * `priority`, `contains`, `thread`, `inReplyTo`, `bodyKind`, `result`,
- * `key`, `referent` and `id` apply the same rules the `phm agents bus wakes`
+ * `key`, `repo`, `referent` and `id` apply the same rules the `phm agents bus wakes`
  * flags share and are validated before any store read; the page always
  * reports `matched` (every hint the bounded queue tail accepted before
  * its row cap), `truncated` (the queue tail or cap cut matches beyond
@@ -56,13 +56,14 @@ import {
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The printable-label rule `agent`, `job`, `from`, `excludeFrom` and `id` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'priority', 'contains', 'id', 'thread', 'inReplyTo', 'bodyKind', 'result', 'key', 'referent']);
+const WAKE_KEYS = new Set(['agent', 'since', 'before', 'job', 'from', 'excludeFrom', 'to', 'with', 'channel', 'topic', 'priority', 'contains', 'id', 'thread', 'inReplyTo', 'bodyKind', 'result', 'key', 'repo', 'referent']);
 const LABEL_KEYS = ['job', 'from', 'excludeFrom', 'to', 'with', 'id', 'thread', 'inReplyTo', 'bodyKind'] as const;
 
 export interface AgentBusWakesArgs {
@@ -102,6 +103,8 @@ export interface AgentBusWakesArgs {
   result?: WorkResultOutcome;
   /** Keep only hints whose resolved referent provably declares a claim key overlapping this v2 claim key — an ordinary bus.send hint through its live message's body, a resolved claim-holder hint through the job its citing status names in the durable statuses registry — the same `busBodyClaimKeyMatch`/`claimKeysOverlap` verdict `phm agents bus wakes --key` applies; unresolved/unknown referents never match. */
   key?: string;
+  /** Keep only hints whose resolved referent provably scopes to this `owner/name` repo — the normalized lowercase key `busWorkFeedRepoKey` returns; an ordinary bus.send hint through its live message's body, a resolved claim-holder hint through the job its citing status names in the durable statuses registry — the same `busBodyRepoMatch` verdict `phm agents bus wakes --repo` applies; unresolved/unknown referents never match. */
+  repo?: string;
   /** Keep only hints whose own resolution verdict equals this state — `resolved` when the referent is live evidence, `unresolved` when the store holds none — the same match `phm agents bus wakes --referent` applies; `unknown` is not a value because an unreadable store makes the read unavailable first. */
   referent?: WakeReferentState;
 }
@@ -117,7 +120,8 @@ export interface AgentBusWakesArgs {
  * `topic` the strict channel-name grammar, the P0–P3 priority enum, the
  * `WORK_RESULT_OUTCOMES` result-outcome enum, `key` the v2 claim-key
  * grammar `parseClaimKey` owns (wider than the printable-label bound — a
- * `path:` glob may carry spaces), `since`/`before` the shared
+ * `path:` glob may carry spaces), `repo` the `owner/name` repo slug
+ * `busWorkFeedRepoKey` normalizes, `since`/`before` the shared
  * `15m`/`2h`/`1d`/epoch-ms/ISO grammar resolved to a safe non-negative
  * epoch-ms integer, and `contains` the bounded free-text needle
  * `busReadContains` normalizes. Unknown keys, wrong types, caller roots
@@ -163,6 +167,15 @@ export function parseAgentBusWakesArgs(args: Record<string, unknown>): AgentBusW
     // `ashlr_agent_bus_inbox`'s key filter applies.
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     parsed.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // The `owner/name` slug grammar `busWorkFeedRepoKey` owns — the same
+    // normalization `ashlr_agent_bus_inbox`'s repo filter applies.
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    parsed.repo = normalized;
   }
   const referent = args.referent;
   if (referent !== undefined) {
@@ -239,6 +252,7 @@ export async function readAgentBusWakes(
     ...(args.bodyKind === undefined ? {} : { bodyKind: args.bodyKind }),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.referent === undefined ? {} : { referent: args.referent }),
   };
   const page: WakePage | AllWakesPage = args.agent === undefined

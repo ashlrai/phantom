@@ -28,7 +28,7 @@ export function isValidMaxDurationMs(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= MAX_DURATION_MS_LIMIT;
 }
 
-export async function listStaging(root: string): Promise<Listing> {
+async function listStaging(root: string): Promise<Listing> {
   const result: Listing = { state: 'ok', children: [], skippedSymlinks: 0, truncated: false };
   try {
     const stat = await lstat(root);
@@ -71,7 +71,7 @@ function parseDuBytes(text: string): number {
 }
 
 /** Asynchronous du using execFile, preserving master's async responsiveness. */
-export function measureStagingAsync(path: string, timeoutMs: number = DU_TIMEOUT_MS): Promise<number> {
+function measureStagingAsync(path: string, timeoutMs: number = DU_TIMEOUT_MS): Promise<number> {
   return new Promise((resolve, reject) => {
     const child = execFile('du', ['-sk', path], {
       encoding: 'utf8', timeout: timeoutMs, maxBuffer: DU_MAX_BUFFER,

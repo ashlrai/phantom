@@ -53,7 +53,7 @@ export function contributorsOf(report: HostLoadReport): LoadContributor[] {
 }
 
 /** The limit the dispatcher gave in its own words ("over_host load1=75 host_max=36 owned=0.0"). */
-export function parseBlock(why: string | null, load1: number | null): { blocked: boolean; hostMax: number | null; load1: number | null } {
+function parseBlock(why: string | null, load1: number | null): { blocked: boolean; hostMax: number | null; load1: number | null } {
   const max = /\bhost_max=(\d+(?:\.\d+)?)/.exec(why ?? '');
   const seen = /\bload1=(\d+(?:\.\d+)?)/.exec(why ?? '');
   const hostMax = max ? Number(max[1]) : null;

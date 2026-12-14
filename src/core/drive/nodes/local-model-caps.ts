@@ -28,7 +28,7 @@ export function localLaneConfigPath(home = ashlrHome()): string {
  * hand-edited file always wins because init never overwrites. */
 const LOCAL_LANE_INIT_JSON = `${JSON.stringify({ schemaVersion: 1, enabled: true })}\n`;
 
-export interface LocalLaneInitResult {
+interface LocalLaneInitResult {
   path: string;
   /** 'written' this call created the file; 'exists' it was already there (never
    * clobbered, valid or not); 'error' the write itself failed. */
@@ -56,7 +56,7 @@ export function initLocalLaneConfig(deps: { configPath?: string } = {}): LocalLa
 const CONFIG_KEYS = new Set(['schemaVersion', 'enabled', 'model', 'maxSlots']);
 const CONFIG_USAGE = '{"schemaVersion":1,"enabled":true,"model":"<catalog id>","maxSlots":1-4}';
 
-export interface LocalLaneConfigResult { config: OmlxLaneConfig | null; error: string | null }
+interface LocalLaneConfigResult { config: OmlxLaneConfig | null; error: string | null }
 
 /** Strict parse; an unreadable or malformed file means "not configured", never guessed defaults. */
 export function readLocalLaneConfig(path = localLaneConfigPath()): LocalLaneConfigResult {
@@ -199,7 +199,7 @@ export function localLaneJoinReport(probe: LocalLaneProbe | null): LocalLaneJoin
  * config diagnostic, with the endpoint verdict attached to 'advertised'.
  * One shape for both surfaces so the readiness read and the mutating join
  * can never describe the same lane state in two vocabularies. */
-export type LocalLaneReplyReport =
+type LocalLaneReplyReport =
   | { state: 'invalid'; error: string; fix: string }
   | { state: 'advertised'; model: string | null; slots: number; caps: string[]; endpoint: OmlxEndpointState; cli?: OmlxCliState }
   | { state: 'held'; reason: string };
@@ -276,7 +276,7 @@ export function localLaneCaps(caps: readonly string[] | undefined): string[] {
  * passing condition (memory pressure, unreadable telemetry) so the record
  * keeping its caps is the designed behavior, not staleness; 'none' neither
  * side carries local caps. */
-export type LocalLaneNodeState = 'current' | 'differs' | 'stale' | 'transient' | 'none';
+type LocalLaneNodeState = 'current' | 'differs' | 'stale' | 'transient' | 'none';
 export function localLaneNodeState(advertised: readonly string[], plan: { caps: readonly string[]; backoff: OmlxLanePlan['backoff'] }): LocalLaneNodeState {
   const have = [...advertised].sort();
   const planned = [...plan.caps].sort();

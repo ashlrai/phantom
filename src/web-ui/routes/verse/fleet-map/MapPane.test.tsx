@@ -33,7 +33,7 @@ function fleet(): FleetLiveMap {
     { job: 'RQ-A', lane: 'claude', repo: 'phantom', model: 'fixture-model', status: 'running', elapsedSeconds: 60, startedAt: '2026-11-17T11:59:00Z', live: 'yes' },
   ] } as unknown as FleetSessionsV1 });
   return buildFleetLiveMap({ now: NOW, org: { ...map, tree: fleetOrgTree(map) },
-    computers: { schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: AT, self: 'node-a', registry: 'local', reasons: [], nodes: [computer('node-a', [], true), computer('node-b', [])] } });
+    computers: { schema: 'phantom.nodes-view.v1', readOnly: true, schemaVersion: 1, asOf: AT, self: 'node-a', registry: 'local', reasons: [], nodes: [computer('node-a', [], true), computer('node-b', [])] } });
 }
 
 let viewport: ViewportMock | null = null;

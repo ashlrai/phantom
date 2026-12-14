@@ -139,14 +139,23 @@ export async function routeSeats(args: string[], out: (text: string) => void = c
 const ROUTE_USAGE = 'Usage: phm route explain [--json] | phm route seats [--root <directory>] --json | phm route decide --input <file|-> [--root <directory>] --json | phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json | phm route fit --input <file|-> [--worktree <directory>] --json | phm route shadow eval --input <file|-> [--policy <name>] [--root <directory>] [--record] --json | phm route shadow report [--policy <name>] [--root <directory>] --json';
 
 export async function cmdRoute(args: string[]): Promise<number> {
-  if (args.includes('--help') || args.includes('-h')) { console.log(ROUTE_USAGE); return 2; }
+  if (args.includes('--help') || args.includes('-h')) { console.log(ROUTE_USAGE); return 0; }
   if (args[0] === 'seats') return routeSeats(args.slice(1));
   if (args[0] === 'failover') return routeFailover(args.slice(1));
   if (args[0] === 'decide') return routeDecide(args.slice(1));
   if (args[0] === 'fit') return routeFit(args.slice(1));
   if (args[0] === 'shadow') return routeShadow(args.slice(1));
   if (args[0] !== 'explain' || args.slice(1).some(a => a !== '--json') || args.length > 2) {
-    console.error(ROUTE_USAGE);
+    // A --json consumer never parses the prose usage dump for the verdict, so
+    // an unresolved verb answers the same typed envelope the fleet/node verbs
+    // print on a usage failure. No readOnly marker: which subcommand was meant
+    // is unprovable, the same rule fleet's unknown-subcommand error follows.
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route',
+        error: { code: 'usage', message: ROUTE_USAGE, fix: 'Run: phm route --help' } }));
+    } else {
+      console.error(ROUTE_USAGE);
+    }
     return 2;
   }
   const report = await explainRoutes();
@@ -179,7 +188,21 @@ async function routeShadow(args: string[]): Promise<number> {
     if (rawPolicy !== undefined && !isShadowPolicyName(rawPolicy)) { console.error(JSON.stringify({ error: 'Unknown shadow policy' })); return 2; }
     const policy = rawPolicy && isShadowPolicyName(rawPolicy) ? rawPolicy : undefined;
     if (mode === 'report') {
-      console.log(JSON.stringify(await buildShadowPolicyReport({ runsDir: root, ...(policy ? { policy } : {}) })));
+      const report = await buildShadowPolicyReport({ runsDir: root, ...(policy ? { policy } : {}) });
+      // An unfiltered report blends every policy's records into one tally
+      // set — the off-policy estimate mixes heterogeneous behavior
+      // policies, so the blend is descriptive only. Pair it with the same
+      // per-policy overview `phm route explain` surfaces as
+      // shadow_policies, under the same field name and null convention;
+      // a --policy report already IS the per-policy view and stays
+      // unchanged.
+      if (policy !== undefined) {
+        console.log(JSON.stringify(report));
+        return 0;
+      }
+      const { buildShadowPolicyOverview } = await import('../core/router/shadow-policy-overview.js');
+      const overview = await buildShadowPolicyOverview({ runsDir: root });
+      console.log(JSON.stringify({ ...report, shadow_policies: overview.state === 'read' ? overview : null }));
       return 0;
     }
     const { routeRequestSchema } = await import('../core/routing/decision-schema.js');
@@ -216,33 +239,60 @@ async function routeShadow(args: string[]): Promise<number> {
   }
 }
 
+const FAILOVER_USAGE = 'Usage: phm route failover --input <file|-> --failed-lane <lane> --failure <quota|5xx|timeout|near_reset> [--attempted a,b] [--root <directory>] [--record] --json';
+
 async function routeFailover(args: string[]): Promise<number> {
   const values = new Map<string, string>();
   const seen = new Set<string>();
+  // Every sibling sub-verb answers a usage failure with a JSON {error} on
+  // stderr; failover is --json-only, so its parse refusals must too — a bare
+  // exit 2 leaves a --json consumer with nothing to read.
+  const usageFail = (): number => { console.error(JSON.stringify({ error: FAILOVER_USAGE })); return 2; };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (seen.has(arg) || !['--input', '--failed-lane', '--failure', '--attempted', '--root', '--record', '--json'].includes(arg)) return 2;
+    if (seen.has(arg) || !['--input', '--failed-lane', '--failure', '--attempted', '--root', '--record', '--json'].includes(arg)) return usageFail();
     seen.add(arg);
     if (arg === '--record' || arg === '--json') continue;
     const value = args[++i];
-    if (!value || value.startsWith('--')) return 2;
+    if (!value || value.startsWith('--')) return usageFail();
     values.set(arg, value);
   }
-  if (!seen.has('--json') || !values.has('--input') || !values.has('--failed-lane') || !values.has('--failure')) return 2;
+  if (!seen.has('--json') || !values.has('--input') || !values.has('--failed-lane') || !values.has('--failure')) return usageFail();
+  let schemas: typeof import('../core/routing/decision-schema.js');
+  try { schemas = await import('../core/routing/decision-schema.js'); }
+  catch { console.error(JSON.stringify({ error: 'Route failover unavailable' })); return 2; }
+  const { routeRequestSchema, routeFailureKindSchema, routeIdSchema } = schemas;
+  // Each refusal names its own stage — the input file, the request schema,
+  // the flag values, then the ledger read — instead of one catch-all that
+  // blamed "input or ledger" for a bad --failed-lane or a malformed file.
+  // routeDecide already separates its schema refusal from its runtime one;
+  // failover is --json-only, so its parse refusals must too.
+  let raw: unknown;
+  try { raw = await routeInput(values.get('--input')!); }
+  catch { console.error(JSON.stringify({ error: 'Cannot read the route input — check the path exists, names a regular file within the size bound, and holds valid JSON.' })); return 2; }
+  const request = routeRequestSchema.safeParse(raw);
+  if (!request.success) { console.error(JSON.stringify({ error: 'Invalid route request — the input is not a route request object.' })); return 2; }
+  const failedLane = routeIdSchema.safeParse(values.get('--failed-lane'));
+  if (!failedLane.success) { console.error(JSON.stringify({ error: `Invalid --failed-lane ${JSON.stringify(values.get('--failed-lane'))} — a lane id starts alphanumeric and uses only letters, digits, '.', '_' and '-', at most 128 characters.` })); return 2; }
+  const failure = routeFailureKindSchema.safeParse(values.get('--failure'));
+  if (!failure.success) { console.error(JSON.stringify({ error: `Invalid --failure ${JSON.stringify(values.get('--failure'))} — expected one of: quota, 5xx, timeout, near_reset.` })); return 2; }
+  const attempted: string[] = [];
+  const attemptedList = values.get('--attempted');
+  if (attemptedList !== undefined) {
+    for (const lane of attemptedList.split(',')) {
+      if (!routeIdSchema.safeParse(lane).success) { console.error(JSON.stringify({ error: `Invalid --attempted entry ${JSON.stringify(lane)} — each comma-separated lane id starts alphanumeric and uses only letters, digits, '.', '_' and '-', at most 128 characters.` })); return 2; }
+      attempted.push(lane);
+    }
+  }
   try {
-    const { routeRequestSchema, routeFailureKindSchema, routeIdSchema } = await import('../core/routing/decision-schema.js');
     const { loadRouteSources } = await import('../core/routing/decision-candidates.js');
     const { runFailover } = await import('../core/router/fallback.js');
-    const request = routeRequestSchema.parse(await routeInput(values.get('--input')!));
-    const failed_lane = routeIdSchema.parse(values.get('--failed-lane'));
-    const failure = routeFailureKindSchema.parse(values.get('--failure'));
-    const attempted = values.get('--attempted')?.split(',').map(lane => routeIdSchema.parse(lane)) ?? [];
     const root = defaultRunsDir(values.get('--root'));
-    const result = await runFailover(request, await loadRouteSources(root), { failed_lane, failure, attempted },
+    const result = await runFailover(request.data, await loadRouteSources(root), { failed_lane: failedLane.data, failure: failure.data, attempted },
       { root, record: seen.has('--record'), nowMs: Date.now() });
     console.log(JSON.stringify(result));
     return result.lane === null ? 2 : 0;
   } catch {
-    console.error(JSON.stringify({ error: 'Route failover input or ledger unavailable' })); return 2;
+    console.error(JSON.stringify({ error: 'Route failover ledger unavailable' })); return 2;
   }
 }
