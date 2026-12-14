@@ -205,7 +205,7 @@ export function queueDepthByTier(rows: readonly { status: string; tier?: string 
  * depth — left in, a PARKED cell lands in the positional id or pool slot and
  * would inflate the READY count.
  */
-export function readyRowsForDepthReport(text: string, routerQueue?: string): { rows: { status: string; tier?: string }[]; truncated: boolean } {
+function readyRowsForDepthReport(text: string, routerQueue?: string): { rows: { status: string; tier?: string }[]; truncated: boolean } {
   const kept = text.split('\n').filter((line) => {
     if (!line.trim() || line.trimStart().startsWith('#')) return true;
     const cells = line.split('\t');
