@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, readFileSync, writeFileSync, symlinkSync, mkdirSync, renameSync, linkSync, chmodSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { parseDocument, stringify } from 'yaml';
+import { parse, parseDocument, stringify } from 'yaml';
 import * as privateStorage from '../src/core/util/private-storage.js';
 import * as preferences from '../src/core/verse/preferences.js';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +11,7 @@ import { HUB_REPOSITORY_IDENTITY } from '../src/core/authority/repository-bindin
 import { enqueueTask, readTaskQueue, recordTaskDispatch, taskQueuePath } from '../src/core/fleet/task-source.js';
 import { configureReleaseArticles, importProposedRelease, publicArticleDraft, readReleaseArticles, releaseArticlePaths,
   RELEASE_ARTICLE_REPO, RELEASE_TEASER_REPO, defaultReleaseArticlesDeps, syncReleaseArticles, type ReleaseArticlesDeps } from '../src/core/release-articles.js';
-import { parseProposedRelease, RELEASE_CI_JOBS, WITHHOLD_REASONS, withholdReason, releaseRequiredSteps, releaseRequiredLabels, verifyPublishedRelease, verifyLatestWorkbenchRelease, publicWorkbenchRelease, defaultReleasePublicReader, type ReleasePublicReader } from '../src/core/release-public-facts.js';
+import { CI_JOB_INVENTORY_BY_WORKFLOW_SHA256, parseProposedRelease, RELEASE_CI_JOBS, WITHHOLD_REASONS, withholdReason, releaseRequiredSteps, releaseRequiredLabels, verifyPublishedRelease, verifyLatestWorkbenchRelease, publicWorkbenchRelease, defaultReleasePublicReader, type ReleasePublicReader } from '../src/core/release-public-facts.js';
 import { releaseGapReport, runReleaseArticlesCli } from '../src/cli/release-articles.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -572,12 +572,58 @@ describe('fresh public facts are data, not saved release authority', () => {
     const reader = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
   });
+  const V4_SHA = 'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258';
+  const v4Fixture = (): Buffer => readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
+  // The full v4.0.0 run inventory: the 24-job complete inventory plus every other ci.yml job, skipped.
+  function withV4Jobs(endpoint: string, raw: unknown, drop: readonly string[] = []): unknown {
+    const value = withMergeGateJobs(endpoint, raw, false, true) as Record<string, unknown>;
+    if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) {
+      const jobs = value['jobs'] as Record<string, unknown>[];
+      let id = 1000;
+      for (const name of CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(V4_SHA)!) {
+        if (jobs.some(job => job['name'] === name)) continue;
+        jobs.push({ id: id++, name, run_id: 20, head_sha: SOURCE, status: 'completed', conclusion: 'skipped', labels: ['ubuntu-latest'], steps: [] });
+      }
+      value['jobs'] = jobs.filter(job => !drop.includes(String(job['name'])));
+      value['total_count'] = (value['jobs'] as unknown[]).length;
+    }
+    return value;
+  }
+  it('derives the exact v4.0.0 job inventory from the pinned ci.yml fixture', () => {
+    const workflow = parse(v4Fixture().toString('utf8')) as { jobs: Record<string, { name: string; strategy?: { matrix?: Record<string, unknown> } }> };
+    const derived: string[] = [];
+    for (const job of Object.values(workflow.jobs)) {
+      const matrix = job.strategy?.matrix;
+      if (matrix === undefined) { derived.push(job.name); continue; }
+      // A full dispatch (mac_shard all) expands every static lane; the shard exclude list is empty.
+      const rows: Record<string, unknown>[] = Array.isArray(matrix['include']) ? matrix['include'] as Record<string, unknown>[]
+        : (matrix['shard'] as number[]).map(shard => ({ shard }));
+      for (const row of rows) derived.push(job.name.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_match, key: string) => String(row[key])));
+    }
+    const pinned = CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(V4_SHA)!;
+    expect(Object.keys(workflow.jobs)).toHaveLength(35);
+    expect(derived).toEqual([...pinned]);
+    expect(pinned).toHaveLength(44);
+    expect(new Set(pinned).size).toBe(pinned.length);
+    for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS]) expect(pinned).toContain(name);
+    expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
+    // Older pins are not in the map and keep their exact derived 24-name inventory.
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA]);
+  });
+  it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
+    const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
+    expect(withholdReason(await verifyPublishedRelease(proposed, old, NOW).catch((caught: unknown) => caught))).toBe('job_inventory_mismatch');
+    for (const name of ['Merge Gate', 'Secret scan (diff)', 'Secret-shape scan', 'Auto-revert selftest']) {
+      const missing = fixtureReader((endpoint, raw) => withV4Jobs(endpoint, raw, [name]), { workflowBytes: v4Fixture() });
+      expect(withholdReason(await verifyPublishedRelease(proposed, missing, NOW).catch((caught: unknown) => caught))).toBe('job_inventory_mismatch');
+    }
+  });
   it('the reviewed v4.0.0 ci.yml (sha e3a91a3b) is accepted as an exact-bytes addition', async () => {
     const bytes = readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
     expect(createHash('sha256').update(bytes).digest('hex')).toBe('e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258');
-    const accepted = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: bytes });
+    const accepted = fixtureReader(withV4Jobs, { workflowBytes: bytes });
     expect(await verifyPublishedRelease(proposed, accepted, NOW)).toMatchObject({ ci: { id: 20, attempt: 1 } });
-    const edited = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: Buffer.concat([bytes, Buffer.from('# edited\n')]) });
+    const edited = fixtureReader(withV4Jobs, { workflowBytes: Buffer.concat([bytes, Buffer.from('# edited\n')]) });
     expect(withholdReason(await verifyPublishedRelease(proposed, edited, NOW).catch((caught: unknown) => caught))).toBe('ci_workflow_unpinned');
   });
   it('retains the immutable C22 separate-producer workflow and its complete 24-job inventory', async () => {
