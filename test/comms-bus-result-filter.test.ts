@@ -1,5 +1,4 @@
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { cmdCommsBus } from '../src/cli/comms-bus.js';
@@ -13,7 +12,7 @@ afterEach(() => {
 });
 
 function setup(now = 100) {
-  const dir = mkdtempSync(join(tmpdir(), 'bus-result-filter-')); roots.push(dir);
+  const dir = mkdtempSync(join(process.env['HOME']!, 'bus-result-filter-')); roots.push(dir);
   return { dir, options: { root: join(dir, 'store'), now: () => now } satisfies BusInboxOptions };
 }
 
