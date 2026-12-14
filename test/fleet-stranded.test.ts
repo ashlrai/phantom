@@ -256,7 +256,7 @@ describe('finished work without a pull request', () => {
     expect(text.at(-1)).toBe('No stranded runs.');
   }, 30_000);
 
-  it.each([['--days'], ['--days', '0'], ['--days', '91'], ['--days', '1.5'], ['--verify', '--verify']])('rejects %j', async (...args) => {
+  it.each([['--days'], ['--days', '0'], ['--days', '91'], ['--days', '1.5'], ['--verify', '--verify']])('rejects %j (row %#)', async (...args) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetStranded(args)).toBe(2);
   });

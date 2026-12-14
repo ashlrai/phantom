@@ -333,13 +333,13 @@ describe('bridge CLI recut + stats handoff', () => {
   });
 
   it.each([['conflicted', 'not JSON SECRET_VALUE'], ['conflicted', 'x'.repeat(4097)], ['conflicted', '{}']])(
-    'refuses invalid conflicted stdin without echoing it', async (verb, input) => {
+    'refuses invalid conflicted stdin without echoing it (row %#)', async (verb, input) => {
       const result = await run([verb], input);
       expect(result).toEqual({ code: 1, output: [{ error: 'queue-unavailable-or-invalid' }] });
     });
 
   it.each([['conflicted', '--shell'], ['stats', 'extra'], ['stats', '--json', '--json']])(
-    'rejects unexpected CLI args %j before reading work', async (...args) => {
+    'rejects unexpected CLI args %j before reading work (row %#)', async (...args) => {
       expect((await run(args)).code).toBe(2);
     });
 

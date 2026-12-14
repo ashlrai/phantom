@@ -23,7 +23,7 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 it.each([
   [{ verified: { pr: 42, head: 'fake-head' } }, 'VERIFIED'],
   [{ blocked: { dependency: 'fake-dependency' } }, 'BLOCKED'],
-])('does not attach an old %s reply to a replacement request', (body, oldState) => {
+])('does not attach an old %s reply to a replacement request (row %#)', (body, oldState) => {
   post(ID, 100, { kind: 'work' });
   post('fake-old-reply', 60_000, { inReplyTo: ID, ...body });
   expect(read().state).toBe(oldState);

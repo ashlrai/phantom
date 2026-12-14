@@ -66,7 +66,7 @@ describe('work log', () => {
     expect(read).toHaveBeenCalledWith(1);
     expect(JSON.parse(output.mock.calls[0][0]).entries.map((e: { kind: string }) => e.kind)).toEqual(['failed', 'launch']);
   });
-  it.each([['--lane'], ['--repo', '--json'], ['--lane', ' '], ['--since'], ['--since', '0h'], ['--since', 'bad'], ['--unknown']])('rejects invalid CLI arguments %j', async (...args) => {
+  it.each([['--lane'], ['--repo', '--json'], ['--lane', ' '], ['--since'], ['--since', '0h'], ['--since', 'bad'], ['--unknown']])('rejects invalid CLI arguments %j (row %#)', async (...args) => {
     const read = vi.fn(); vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdWorklog(args, read)).toBe(2); expect(read).not.toHaveBeenCalled();
   });

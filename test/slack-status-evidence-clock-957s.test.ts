@@ -30,7 +30,7 @@ describe('Slack status evidence clock', () => {
   it.each([
     [{ blocked: { dependency: 'fake-dependency' } }, 'BLOCKED'],
     [{ verified: { tests: 'fake-tests' } }, 'VERIFIED'],
-  ])('retains the selected reply time for %s', (body, state) => {
+  ])('retains the selected reply time for %s (row %#)', (body, state) => {
     post();
     const evidenceTime = NOW + 1_000;
     expect(postBusReply(request.id, 'fake-result', body, { root, now: () => evidenceTime }).outcome).toBe('posted');

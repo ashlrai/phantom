@@ -21,7 +21,7 @@ describe('coordination return CLI', () => {
   it.each([
     ['--tests', 'passed', '--artifact', 'report'], ['--pr', '375'], ['--pr', '375', '--head', 'not-hex'],
     ['--head', 'abcdef1'], ['--pr', '-1', '--head', 'abcdef1'], [], ['--tests', 'passed', '--ttl-seconds', '604801'],
-  ])('rejects invalid result arguments %j with exit 2', async (...args: string[]) => {
+  ])('rejects invalid result arguments %j with exit 2 (row %#)', async (...args: string[]) => {
     expect(await cmdFleetCoordination(['return', 'claim-1', '--agent', 'test-agent', '--lease', 'fake-lease', ...args])).toBe(2);
   });
   it('requires the lease', async () => {

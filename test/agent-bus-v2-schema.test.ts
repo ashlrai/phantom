@@ -465,7 +465,7 @@ describe('ashlr agents bus contract', () => {
     ['mesh', 'status', '--help'],
     ['mesh', 'status', '-h'],
     ['chat', 'list', '--help'],
-  ])('answers %j with usage and exit 0', async (...args) => {
+  ])('answers %j with usage and exit 0 (row %#)', async (...args) => {
     const result = await run(args);
     expect(result.code).toBe(0);
     // The contract/help texts name the agents surface (`ashlr agents …`,

@@ -42,7 +42,7 @@ describe('fleet coordination returns CLI', () => {
     expect(await cmdFleetCoordination(['returns', '--json'])).toBe(1);
     expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ state: 'unknown', returns: [], reason: expect.any(String) });
   });
-  it.each([['returns', 'extra'], ['returns', '--pr', '1'], ['returns', '--json', '--json']])('rejects unsupported arguments %j', async (...args) => {
+  it.each([['returns', 'extra'], ['returns', '--pr', '1'], ['returns', '--json', '--json']])('rejects unsupported arguments %j (row %#)', async (...args) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetCoordination(args)).toBe(2);

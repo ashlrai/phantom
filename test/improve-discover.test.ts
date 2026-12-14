@@ -1363,7 +1363,7 @@ describe('cross-review findings', () => {
     expect(await crossReviewBacklogItems({ repo: 'ashlrai/phantom', now: NOW })).toHaveLength(1);
   });
 
-  it.each([rejectFindings, failureFindings])('counts exact replays once and waits for future receipts', async (findings) => {
+  it.each([rejectFindings, failureFindings])('counts exact replays once and waits for future receipts (row %#)', async (findings) => {
     const [first, , second] = findings();
     const future = JSON.stringify({ ...JSON.parse(second!), at: iso(-1) });
     writeJournal([first!, second!, `  ${first!}  `, future]);

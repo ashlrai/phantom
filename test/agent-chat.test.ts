@@ -80,7 +80,7 @@ describe('agent chat', () => {
     expect(readAgentChat({ channel: 'engineering', thread: 'run:one' }, options)).toMatchObject({ messages: [] });
   });
   it.each([{ channel: '../bad' }, { channel: 'engineering', thread: 'other' },
-    { channel: 'engineering', limit: 101 }, { channel: 'engineering', after: -1 }])('rejects malformed query', query => {
+    { channel: 'engineering', limit: 101 }, { channel: 'engineering', after: -1 }])('rejects malformed query (row %#)', query => {
     expect(readAgentChat(query, setup()).status).toBe('invalid');
   });
   it('refuses future cursors rather than skipping subsequently arriving messages', () => {
