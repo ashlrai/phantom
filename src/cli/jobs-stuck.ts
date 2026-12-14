@@ -1,6 +1,6 @@
 /** `phm jobs stuck`: thin handler. The logic lives in core/fleet/running-stuck.ts. */
 import { parseArgs } from 'node:util';
-import { readStuckJobs, stuckLine, type StuckJobsReport } from '../core/fleet/running-stuck.js';
+import { readStuckJobs, STUCK_JOBS_SCHEMA, stuckLine, type StuckJobsReport } from '../core/fleet/running-stuck.js';
 
 const usage = 'Usage: phm jobs stuck [--lane L] [--json]';
 const help = `${usage}
@@ -10,10 +10,19 @@ Exit 0 nothing stuck, 1 something stuck or the run markers are unreadable, 2 bad
 
 export async function cmdJobsStuck(args: string[], read: (lane?: string) => Promise<StuckJobsReport> = lane => readStuckJobs({ lane })): Promise<number> {
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(help); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // is the verb's own report schema with readOnly and an error reason, so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: STUCK_JOBS_SCHEMA, readOnly: true, error: usage }));
+    console.error(usage);
+    return 2;
+  };
   let values;
   try { ({ values } = parseArgs({ args, options: { lane: { type: 'string' }, json: { type: 'boolean' } }, allowPositionals: false })); }
-  catch { console.error(usage); return 2; }
-  if (values.lane !== undefined && !/^[A-Za-z0-9._-]{1,80}$/.test(values.lane)) { console.error(usage); return 2; }
+  catch { return usageFail(); }
+  if (values.lane !== undefined && !/^[A-Za-z0-9._-]{1,80}$/.test(values.lane)) return usageFail();
   const report = await read(values.lane);
   if (values.json) console.log(JSON.stringify(report));
   else if (!report.known) console.error('Cannot read the run markers (queue/run), so stuck jobs are unknown.');

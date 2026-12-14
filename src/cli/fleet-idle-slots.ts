@@ -66,12 +66,14 @@ async function readLogTail(path: string, maxBytes: number): Promise<{ text: stri
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile()) return null;
-    const length = Math.min(info.size, maxBytes);
-    const bytes = Buffer.alloc(length);
-    const { bytesRead } = await file.read(bytes, 0, length, info.size - length);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - maxBytes - 1);
+    const bytes = Buffer.alloc(info.size - start);
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, start);
     let text = bytes.subarray(0, bytesRead).toString('utf8');
-    if (info.size > maxBytes) text = text.slice(text.indexOf('\n') + 1);
-    return { text, truncated: info.size > maxBytes };
+    if (start > 0) text = text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1);
+    return { text, truncated: start > 0 };
   } catch { return null; } finally { await file?.close(); }
 }
 
@@ -195,6 +197,15 @@ function idleSlotsFailureMessage(path: string, failure: 'missing' | 'unreadable'
 
 export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // A refused invocation answers --json with the same typed envelope the
+  // dispatchd.log read failure below emits, so a parser never sees bare
+  // usage text — the raw argv check catches --json even when it follows the
+  // flag that broke parsing.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.idle-slots.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  };
   let hours = 2, json = false, seenHours = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -209,7 +220,7 @@ export async function cmdFleetIdleSlots(args: string[], opts: FleetIdleSlotsOpti
       if (inline === undefined) i++; // skip the separate value token
       continue;
     }
-    console.error(usage); return 2;
+    return usageFail();
   }
   const report = await readFleetIdleSlots({ ...opts, hours });
   if (!report) {

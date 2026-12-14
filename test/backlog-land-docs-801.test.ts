@@ -20,7 +20,7 @@ describe('PR #9699 contributor setup preservation', () => {
     const guide = read(paths[1]);
     expect(guide).toContain('a person runs it once');
     expect(guide).toContain('git@github.com:<you>/phantom.git');
-    expect(guide).toContain('GitHub CLI (`gh`)');
+    expect(guide).toContain('GitHub CLI (`gh`');
     // Retain the newer master explanation while carrying the original setup text.
     expect(read(paths[0])).toContain('JSONC-tolerant');
     expect(read('llms.txt').startsWith('# Phantom')).toBe(true);
@@ -53,7 +53,7 @@ describe('PR #9699 contributor setup preservation', () => {
           if (verb === 'contributor') {
             expect(read(sourcePath)).toContain("if (args[0] === 'contributor')");
             expect(read(sourcePath)).toContain("import('./node-contributor.js')");
-          } else if (verb === 'lanes' || verb === 'capacity') {
+          } else if (verb === 'lanes' || verb === 'capacity' || verb === 'measure') {
             expect(read(sourcePath)).toContain(`args[0] === '${verb}'`);
             expect(read(sourcePath)).toContain(`phm node ${verb} `);
           } else {

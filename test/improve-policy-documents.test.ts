@@ -22,9 +22,12 @@ import {
   POLICY_DOCUMENT_SCHEMA,
   policyDocumentDigest,
   policyDocumentStorePath,
+  policyPairAssessment,
   putPolicyDocument,
+  readExperimentStatusWithPolicyDocuments,
   readPolicyDocument,
   readPolicyDocumentStore,
+  type PolicyArmResolution,
 } from '../src/core/improve/policy-documents.js';
 
 const H = (c: string) => c.repeat(40).slice(0, 40);
@@ -224,6 +227,38 @@ describe('experimentPolicyResolution', () => {
     expect(r.candidate.revision).toBe('rev-9');
     expect(r.store.state).toBe('read');
     expect(r.store.corrupt).toBe(0);
+    // Both documents are kind 'routing' like the record; the surfaces
+    // differ (base.weights vs cand.weights) — reported, never gated, so
+    // the pair still underwrites a policy-effect reading.
+    expect(r.assessment).toEqual({
+      kind: 'routing',
+      kind_mismatch: [],
+      surface_match: false,
+      policy_effect_basis: true,
+    });
+  });
+
+  it('flags a stored document of another kind and denies the policy-effect basis', () => {
+    // The record is kind 'routing' but the candidate digest resolves to a
+    // 'prompt' document — resolution says stored, assessment says the
+    // resolved "policy" belongs to another surface family.
+    const baseDoc = canonicalPolicyDocument(doc({ surface: 'base.weights' }))!;
+    const candDoc = canonicalPolicyDocument(doc({ kind: 'prompt', surface: 'system.fragment', revision: 'rev-p' }))!;
+    const basePut = putPolicyDocument(baseDoc, { dir });
+    const candPut = putPolicyDocument(candDoc, { dir });
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+
+    registerExperiment(experimentJournalPath(dir), recordWithDigests(basePut.digest, candPut.digest));
+    const res = experimentPolicyResolution(ID, { dir });
+    expect(res.ok).toBe(true);
+    if (!res.ok) return;
+    const r = res.resolution;
+    expect(r.candidate.state).toBe('stored');
+    expect(r.candidate.kind).toBe('prompt');
+    expect(r.assessment.kind_mismatch).toEqual(['candidate']);
+    expect(r.assessment.surface_match).toBe(false);
+    expect(r.assessment.policy_effect_basis).toBe(false);
   });
 
   it('reports missing arm policies and refuses unknown experiments', () => {
@@ -231,10 +266,14 @@ describe('experimentPolicyResolution', () => {
     const res = experimentPolicyResolution(ID, { dir });
     expect(res.ok).toBe(true);
     if (!res.ok) return;
-    // The store itself is missing — arms are unknown, not guessed missing.
+    // The store itself is missing — arms are unknown, not guessed missing,
+    // and the pair assessment stays null rather than guessing a verdict.
     expect(res.resolution.base.state).toBe('unknown');
     expect(res.resolution.candidate.state).toBe('unknown');
     expect(res.resolution.store.state).toBe('missing');
+    expect(res.resolution.assessment.kind_mismatch).toEqual([]);
+    expect(res.resolution.assessment.surface_match).toBeNull();
+    expect(res.resolution.assessment.policy_effect_basis).toBeNull();
 
     putPolicyDocument(doc({ surface: 'only.candidate' }), { dir });
     const store = readPolicyDocumentStore({ dir });
@@ -251,11 +290,135 @@ describe('experimentPolicyResolution', () => {
     if (!res2.ok) return;
     expect(res2.resolution.candidate.state).toBe('stored');
     expect(res2.resolution.base.state).toBe('missing');
+    // One arm stored, one missing — answerable, and the pair fails: the
+    // base cohort ran the dispatch default, so no policy effect.
+    expect(res2.resolution.assessment.policy_effect_basis).toBe(false);
 
     expect(experimentPolicyResolution('no-such-id', { dir }).ok).toBe(false);
     const missing = experimentPolicyResolution('exp-policy-1', { dir: join(root, 'empty') });
     expect(missing.ok).toBe(false);
     if (!missing.ok) expect(missing.reason).toBe('journal-missing');
+  });
+});
+
+describe('policyPairAssessment', () => {
+  const arm = (state: PolicyArmResolution['state'], kind?: string, surface?: string): PolicyArmResolution => ({
+    policyDigest: D('f'),
+    state,
+    ...(state === 'stored' ? { kind: kind as PolicyArmResolution['kind'], surface } : {}),
+  });
+
+  it('passes a same-kind stored pair and reports surface agreement', () => {
+    const a = policyPairAssessment('routing', arm('stored', 'routing', 'w.v1'), arm('stored', 'routing', 'w.v1'));
+    expect(a).toEqual({ kind: 'routing', kind_mismatch: [], surface_match: true, policy_effect_basis: true });
+  });
+
+  it('reports differing surfaces without denying the basis', () => {
+    const a = policyPairAssessment('routing', arm('stored', 'routing', 'w.v1'), arm('stored', 'routing', 'w.v2'));
+    expect(a.surface_match).toBe(false);
+    expect(a.policy_effect_basis).toBe(true);
+  });
+
+  it('flags kind mismatches on either arm and denies the basis', () => {
+    const a = policyPairAssessment('prompt', arm('stored', 'routing', 'w.v1'), arm('stored', 'prompt', 'p.v1'));
+    expect(a.kind_mismatch).toEqual(['base']);
+    expect(a.policy_effect_basis).toBe(false);
+    const b = policyPairAssessment('prompt', arm('stored', 'prompt', 'p.v1'), arm('stored', 'loop', 'l.v1'));
+    expect(b.kind_mismatch).toEqual(['candidate']);
+    expect(b.policy_effect_basis).toBe(false);
+  });
+
+  it('denies the basis when an arm is missing but stays null when the store did not read', () => {
+    const missing = policyPairAssessment('routing', arm('missing'), arm('stored', 'routing', 'w.v1'));
+    expect(missing.kind_mismatch).toEqual([]);
+    expect(missing.surface_match).toBeNull();
+    expect(missing.policy_effect_basis).toBe(false);
+    const unknown = policyPairAssessment('routing', arm('unknown'), arm('unknown'));
+    expect(unknown.policy_effect_basis).toBeNull();
+    expect(unknown.surface_match).toBeNull();
+  });
+});
+
+describe('readExperimentStatusWithPolicyDocuments', () => {
+  function statusRecord(id: string, baseDigest: string, candDigest: string): Record<string, unknown> {
+    return {
+      schema: 'improve.experiment.v1',
+      id,
+      ownerScope: 'phantom-fleet',
+      dataClass: 'public',
+      kind: 'routing',
+      state: 'proposed',
+      base: { headSha: H('a'), policyDigest: baseDigest },
+      candidate: { headSha: H('b'), policyDigest: candDigest, author: 'candidate-writer' },
+      eval: { datasetDigest: null, verifierDigest: null, reportId: null },
+      metric: { name: 'merge-rate', direction: 'increase', predictedDelta: 0.05 },
+      allocation: { candidatePermille: 0, holdoutPermille: 100, minCompletedPerArm: 40, canaryPermille: 50, expandedPermille: 900 },
+      outcome: { observedDelta: null, reason: null },
+    };
+  }
+
+  it('resolves every experiment\'s pinned arm digests against the store', () => {
+    const baseDoc = canonicalPolicyDocument(doc({ surface: 'base.weights' }))!;
+    const candDoc = canonicalPolicyDocument(doc({ surface: 'cand.weights', revision: 'rev-9' }))!;
+    const basePut = putPolicyDocument(baseDoc, { dir });
+    const candPut = putPolicyDocument(candDoc, { dir });
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+
+    const journalPath = experimentJournalPath(dir);
+    const pointerPath = join(dir, 'active-policy.json');
+    registerExperiment(journalPath, statusRecord('exp-status-a', basePut.digest, candPut.digest));
+    // A second experiment pinning digests the store cannot name.
+    registerExperiment(journalPath, statusRecord('exp-status-b', D('1'), D('2')));
+
+    const report = readExperimentStatusWithPolicyDocuments({ journalPath, pointerPath });
+    expect(report.schema).toBe('improve.experiment-status.v1');
+    expect(report.journal.state).toBe('read');
+    expect(report.policy_document_store.state).toBe('read');
+    expect(report.policy_document_store.documents).toBe(2);
+    expect(report.policy_document_store.corrupt).toBe(0);
+    expect(report.experiments).toHaveLength(2);
+
+    const stored = report.experiments.find((e) => e.id === 'exp-status-a')!;
+    expect(stored.policyDigests).toEqual({ base: basePut.digest, candidate: candPut.digest });
+    expect(stored.policy_documents.base.state).toBe('stored');
+    expect(stored.policy_documents.base.surface).toBe('base.weights');
+    expect(stored.policy_documents.candidate.state).toBe('stored');
+    expect(stored.policy_documents.candidate.revision).toBe('rev-9');
+    // Same-kind stored pair on different surfaces — a valid basis.
+    expect(stored.policy_documents.assessment).toEqual({
+      kind: 'routing', kind_mismatch: [], surface_match: false, policy_effect_basis: true,
+    });
+
+    const unbacked = report.experiments.find((e) => e.id === 'exp-status-b')!;
+    expect(unbacked.policy_documents.base.state).toBe('missing');
+    expect(unbacked.policy_documents.candidate.state).toBe('missing');
+    // Neither digest resolves — answerable, and the pair has no basis.
+    expect(unbacked.policy_documents.assessment.policy_effect_basis).toBe(false);
+  });
+
+  it('leaves every arm unknown when the store did not read, and reports an empty journal honestly', () => {
+    const journalPath = experimentJournalPath(dir);
+    const pointerPath = join(dir, 'active-policy.json');
+    registerExperiment(journalPath, statusRecord('exp-status-a', D('1'), D('2')));
+
+    const report = readExperimentStatusWithPolicyDocuments({ journalPath, pointerPath });
+    expect(report.journal.state).toBe('read');
+    expect(report.policy_document_store.state).toBe('missing');
+    expect(report.policy_document_store.documents).toBe(0);
+    expect(report.experiments).toHaveLength(1);
+    expect(report.experiments[0]!.policy_documents.base.state).toBe('unknown');
+    expect(report.experiments[0]!.policy_documents.candidate.state).toBe('unknown');
+    expect(report.experiments[0]!.policy_documents.assessment.policy_effect_basis).toBeNull();
+
+    const emptyDir = join(root, 'empty');
+    const empty = readExperimentStatusWithPolicyDocuments({
+      journalPath: experimentJournalPath(emptyDir),
+      pointerPath: join(emptyDir, 'active-policy.json'),
+    });
+    expect(empty.journal.state).toBe('missing');
+    expect(empty.experiments).toEqual([]);
+    expect(empty.policy_document_store.state).toBe('missing');
   });
 });
 
@@ -306,6 +469,33 @@ describe('phm improve experiment policy', () => {
     expect(res.candidate.state).toBe('stored');
     expect(res.candidate.surface).toBe('router.weights.v1');
     expect(res.base.state).toBe('missing');
+    // The record is kind 'prompt' but the stored document is kind
+    // 'routing' — resolution says stored, assessment flags the mismatch
+    // and denies the policy-effect basis.
+    expect(res.assessment.kind).toBe('prompt');
+    expect(res.assessment.kind_mismatch).toEqual(['candidate']);
+    expect(res.assessment.policy_effect_basis).toBe(false);
+
+    // The status overview resolves the same pinned digests for every experiment.
+    expect(await cmdImprove(['experiment', 'status', '--json'])).toBe(0);
+    const status = lastJson();
+    expect(status.schema).toBe('improve.experiment-status.v1');
+    expect(status.policy_document_store.state).toBe('read');
+    expect(status.policy_document_store.documents).toBe(1);
+    const entry = status.experiments.find((e: any) => e.id === 'exp-cli-policy');
+    expect(entry.policyDigests.candidate).toBe(put.digest);
+    expect(entry.policy_documents.candidate.state).toBe('stored');
+    expect(entry.policy_documents.candidate.surface).toBe('router.weights.v1');
+    expect(entry.policy_documents.base.state).toBe('missing');
+    expect(entry.policy_documents.assessment.kind_mismatch).toEqual(['candidate']);
+
+    // Text output surfaces the same assessment.
+    logs.length = 0;
+    expect(await cmdImprove(['experiment', 'policy', 'resolve', 'exp-cli-policy'])).toBe(0);
+    expect(logs.join('\n')).toContain('assessment kind=prompt mismatch=[candidate]');
+    logs.length = 0;
+    expect(await cmdImprove(['experiment', 'status'])).toBe(0);
+    expect(logs.join('\n')).toContain('basis=no');
   });
 
   it('refuses bad usage and unknown policy verbs', async () => {

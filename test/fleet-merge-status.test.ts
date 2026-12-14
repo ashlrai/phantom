@@ -82,7 +82,7 @@ it('provides read-only JSON through the registered CLI and handles malformed sna
   const dir = await mkdtemp(join(tmpdir(), 'merge-status-json-'));
   const path = join(dir, 'snapshot.json');
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(Date, 'now').mockReturnValue(now);
   
   try {
@@ -104,6 +104,36 @@ it('provides read-only JSON through the registered CLI and handles malformed sna
     await writeFile(path, '{"prs":[],"queue":[{"number":1,"requiredChecks":[{"name":"Gate","status":"skipped"}]}]}');
     expect(await cmdFleetMergeStatus(['--input', path])).toBe(1);
     
+    // --json failure answers with the same typed envelope the unfed/
+    // skip-reasons family emits, not prose alone on stderr.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetMergeStatus(['--input', path, '--json'])).toBe(1);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.merge-queue-age.v1', readOnly: true, error: 'unable to read valid merge queue snapshot',
+    });
+    expect(String(err.mock.calls.at(-1)![0])).toBe('error: unable to read valid merge queue snapshot; use --help for its shape');
+    // Text mode still prints no stdout on failure — only the stderr sentence.
+    log.mockClear();
+    expect(await cmdFleetMergeStatus(['--input', path])).toBe(1);
+    expect(log).not.toHaveBeenCalled();
+    expect(String(err.mock.calls.at(-1)![0])).toBe('error: unable to read valid merge queue snapshot; use --help for its shape');
+
+    // --json usage refusals answer with the report envelope on stdout —
+    // --json can sit after the flag that fails, so it is read off raw argv.
+    for (const args of [['--json'], ['--admin', '--json'], ['--input', path, '--json', '--json']]) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdFleetMergeStatus(args)).toBe(2);
+      expect(JSON.parse(log.mock.calls[0]![0] as string)).toEqual({
+        schema: 'fleet.merge-queue-age.v1', readOnly: true, error: 'Usage: phm fleet merge-status --input <snapshot.json> [--json]',
+      });
+      expect(String(err.mock.calls[0]![0])).toContain('Usage: phm fleet merge-status');
+    }
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetMergeStatus(['--admin'])).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
+
     await writeFile(path, text);
     expect(await cmdFleetMergeStatus(['--help'])).toBe(0);
     

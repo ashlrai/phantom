@@ -1,14 +1,14 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetLoad, readFleetLoad } from '../src/cli/fleet-load.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 
 const base = { load1: 10, ncpu: 8, load_max: 24, procs: 300, worktrees: 40,
   running: 3, cap: 8, daemon_tick_age_s: 1800, warnings: [] };
 const dirs: string[] = [];
-afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
+afterEach(async () => { vi.restoreAllMocks(); await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))); });
 async function fixture(patch: Record<string, unknown> = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'fleet-load-'));
   dirs.push(dir);
@@ -60,5 +60,20 @@ describe('fleet load', () => {
     const read = async () => { throw new Error('must not read'); };
     expect(await cmdFleetLoad(['--help'], { read, write: () => {} })).toBe(0);
     expect(await cmdFleetLoad(['--other'], { read })).toBe(2);
+  });
+  it('answers --json usage refusals with the command envelope on stdout', async () => {
+    const read = async () => { throw new Error('must not read'); };
+    const errs: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((line: unknown) => { errs.push(String(line)); });
+    for (const args of [['--json', '--other'], ['--other', '--json'], ['--json', '--json']]) {
+      let output = '';
+      expect(await cmdFleetLoad(args, { read, write: text => { output += text; } })).toBe(2);
+      expect(JSON.parse(output)).toMatchObject({ schemaVersion: 1, command: 'load', readOnly: true,
+        error: { code: 'usage', message: expect.any(String), fix: expect.any(String) } });
+    }
+    let output = '';
+    expect(await cmdFleetLoad(['--other'], { read, write: text => { output += text; } })).toBe(2);
+    expect(output).toBe('');
+    expect(errs.join('\n')).toContain('Usage: ashlr fleet load');
   });
 });

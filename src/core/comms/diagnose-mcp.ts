@@ -13,12 +13,13 @@
  * `phm comms diagnose` for the one comms question no native read
  * covered.
  *
- * Served twice off this one implementation: `fleet_comms_diagnose` on
- * the isolated phantom-fleet server (through the
- * `src/mcp/fleet-comms-diagnose.ts` shim) and
+ * Served off this one implementation on the MCP surfaces —
+ * `fleet_comms_diagnose` on the isolated phantom-fleet server (through
+ * the `src/mcp/fleet-comms-diagnose.ts` shim) and
  * `ashlr_comms_diagnose` on the native `phm mcp` gateway
- * (`handleCommsDiagnoseTool`), so the two surfaces can never disagree
- * on the argument rule or a leg's verdict.
+ * (`handleCommsDiagnoseTool`) — while `ashlr fleet comms-diagnose` and
+ * `phm comms diagnose` dispatch straight to `diagnoseComms`, so every
+ * surface can never disagree on a leg's verdict.
  *
  * No arguments: every store root stays server-owned — the config
  * resolves under the process home exactly as `phm comms diagnose`

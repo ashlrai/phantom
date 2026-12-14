@@ -60,3 +60,17 @@ it('registers the command and validates arguments before reading', async () => {
   expect(reader).not.toHaveBeenCalled();
   expect((await FLEET_SUBCOMMAND_LOADERS['slow-prs']!()).cmdFleetSlowPrs).toBe(cmdFleetSlowPrs);
 });
+it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+  const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const reader = vi.fn(async () => '');
+  expect(await cmdFleetSlowPrs(['--bogus', '--json'], reader)).toBe(2);
+  expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+    schema: 'fleet.slow-prs.v1', readOnly: true, error: 'Usage: ashlr fleet slow-prs [--json]',
+  });
+  expect(err).toHaveBeenCalledOnce();
+  out.mockClear();
+  expect(await cmdFleetSlowPrs(['--json', '--json'], reader)).toBe(2);
+  expect(JSON.parse(String(out.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.slow-prs.v1', readOnly: true });
+  expect(reader).not.toHaveBeenCalled();
+});

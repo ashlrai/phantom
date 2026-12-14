@@ -20,17 +20,41 @@ export async function cmdFleetClaudeQuota(args: string[], probe: Probe = probeCl
   let root = join(homedir(), '.ashlr-runs');
   let json = false; let write = false;
   const seen = new Set<string>();
+  // --json answers every failure with the standard command envelope on
+  // stdout — {schemaVersion, command, readOnly, error:{code,message,fix}} —
+  // the same shape the node, org, fleet-usage, supply, lanes and unfed verbs
+  // print, so a --json consumer never parses prose on stderr for the verdict.
+  // --json is read off raw argv because the failing token can precede it. A
+  // usage refusal returns before the probe or the --write publish, so the
+  // envelope's readOnly marker is always true there; the write failure below
+  // attempted the publish, so its envelope carries none.
+  const usageFail = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'claude-quota', readOnly: true,
+      error: { code: 'usage', message: `fleet claude-quota: ${message}\n${usage}`, fix: 'Run: phm fleet claude-quota --help' } }));
+    else console.error(`error: fleet claude-quota: ${message}\n${usage}`);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
-    if (seen.has(arg) || !['--json', '--write', '--root'].includes(arg)) { console.error(`error: invalid fleet claude-quota arguments\n${usage}`); return 2; }
-    seen.add(arg);
-    if (arg === '--json') json = true;
-    else if (arg === '--write') write = true;
-    else {
-      const value = args[++i];
-      if (!value || value.startsWith('-')) { console.error(`error: --root needs a directory\n${usage}`); return 2; }
+    if (seen.has(arg)) return usageFail(`'${arg}' was given more than once`);
+    // --flag=value spells the same flag as --flag value — the form the node,
+    // org, fleet and pool parsers already take — so --root=<dir> reaches the
+    // same checks as --root <dir>. A bare flag with '=' (--json=x) stays
+    // unknown: its name before the '=' is --json but the token is not the
+    // bare switch.
+    const eq = arg.indexOf('=');
+    const name = eq === -1 ? arg : arg.slice(0, eq);
+    if (name === '--root') {
+      if (seen.has('--root')) return usageFail(`'--root' was given more than once`);
+      seen.add('--root');
+      const value = eq === -1 ? args[++i] : arg.slice(eq + 1);
+      if (!value || value.startsWith('-')) return usageFail('--root needs a directory');
       root = value;
+      continue;
     }
+    if (arg === '--json') { seen.add('--json'); json = true; continue; }
+    if (arg === '--write') { seen.add('--write'); write = true; continue; }
+    return usageFail(`unknown option ${arg}`);
   }
   const observedAt = now().toISOString();
   let reading: ClaudeQuotaReadingV1;
@@ -42,7 +66,14 @@ export async function cmdFleetClaudeQuota(args: string[], probe: Probe = probeCl
   }
   if (write) {
     try { await writeClaudeQuotaReading(root, reading); }
-    catch { console.error('fleet claude-quota: could not write reading'); return 1; }
+    catch {
+      // The --write publish failed: the same command envelope minus readOnly,
+      // since this call did attempt the write — exit 1 as before.
+      if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'claude-quota',
+        error: { code: 'error', message: 'could not write the quota reading', fix: `Check that ${root}/metrics is writable, then retry.` } }));
+      else console.error('fleet claude-quota: could not write reading');
+      return 1;
+    }
   }
   console.log(json ? JSON.stringify(reading) : formatClaudeQuota(reading));
   return 0;

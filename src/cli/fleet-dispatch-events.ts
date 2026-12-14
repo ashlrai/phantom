@@ -44,6 +44,9 @@ export async function cmdFleetDispatchEvents(args: string[]): Promise<number> {
   } catch (error) {
     // Never echo file contents; the --since message is ours and safe to print.
     const detail = error instanceof Error && error.message.startsWith('--since') ? error.message : 'unable to read the log';
+    // --json still answers with the report envelope so a script never parses
+    // prose on stderr for the failure verdict.
+    if (seen.has('--json')) console.log(JSON.stringify({ schema: 'fleet.dispatch-events.v1', readOnly: true, error: detail }));
     console.error(`fleet dispatch-events: ${detail}`);
     return 1;
   }

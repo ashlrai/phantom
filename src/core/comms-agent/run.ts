@@ -1112,6 +1112,16 @@ export interface CommsRunsFilter {
    * time — unknown stays out, never counted as recent or old. */
   since?: number;
   before?: number;
+  /** Keep only passes whose free-text fields carry the needle as a
+   * case-insensitive substring — the same whitespace-collapsed `--contains`
+   * rule every other comms-agent read applies, matched over the pass's
+   * `laneReason` and each triage summary's scrubbed `summary` line: the
+   * only descriptive text a run record keeps. Structured fields are not
+   * search text — `at` windows on `since`/`before`, `lane` is a routing
+   * label and the triage/send counts are numbers — and a record written
+   * before `summaries` existed carries none, so it can match on its
+   * `laneReason` alone, never on decisions it never recorded. */
+  contains?: string;
   /** Cap the returned page, newest first; `matched` still reports the true
    * filtered total. */
   limit?: number;
@@ -1133,18 +1143,37 @@ export interface CommsRunsResult {
   runs: CommsRunSummary[];
 }
 
-const COMMS_AGENT_RUNS_ARG_KEYS: ReadonlySet<string> = new Set(['since', 'before', 'limit']);
+const COMMS_AGENT_RUNS_ARG_KEYS: ReadonlySet<string> = new Set(['since', 'before', 'contains', 'limit']);
+
+/** The `--contains` verdict for one run record: the pass's `laneReason`
+ * and each triage summary's scrubbed `summary` line — the only free-text
+ * fields a run record keeps — joined, secret-scrubbed, lowercased and
+ * whitespace-collapsed like every shared `--contains` haystack, so a
+ * secret-shaped value stays unfindable even though feeder-supplied text
+ * sits inside agent-written summaries. `lane` is a routing label and the
+ * triage/send counts are numbers, never search text; a record written
+ * before `summaries` existed matches on its `laneReason` alone. */
+function commsRunsContainsMatch(record: CommsRunRecord, needle: string): boolean {
+  const haystack = [record.laneReason,
+    ...(record.summaries ?? []).map(entry => entry.summary)].join('\n');
+  return scrubSecrets(haystack).toLowerCase().replace(/\s+/g, ' ').includes(needle);
+}
 
 /** Parse `ashlr_comms_agent_runs` / `fleet_comms_agent_runs` arguments into the `commsRuns` filter — the same shared rule the drafts and inbox reads keep. */
 export function parseCommsAgentRunsArgs(args: Record<string, unknown>): CommsAgentArgsParse<CommsRunsFilter> {
   if (Object.keys(args).some(key => !COMMS_AGENT_RUNS_ARG_KEYS.has(key))) {
     return { ok: false, error: 'unknown argument.' };
   }
+  const contains = args.contains;
+  if (contains !== undefined && (typeof contains !== 'string' || contains.trim() === '' || contains.length > COMMS_DRAFTS_CONTAINS_MAX)) {
+    return { ok: false, error: 'contains must be a non-empty string.' };
+  }
   const limit = args.limit;
   if (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > COMMS_RUNS_LIMIT_MAX)) {
     return { ok: false, error: `limit must be an integer between 1 and ${COMMS_RUNS_LIMIT_MAX}.` };
   }
   const filter: CommsRunsFilter = {};
+  if (contains !== undefined) filter.contains = contains;
   if (limit !== undefined) filter.limit = limit;
   const windowError = commsAgentWindow(args, filter);
   if (windowError !== null) return { ok: false, error: windowError };
@@ -1169,12 +1198,15 @@ export function parseCommsAgentRunsArgs(args: Record<string, unknown>): CommsAge
 export async function commsRuns(runsDir: string, filter: CommsRunsFilter = {}): Promise<CommsRunsResult> {
   const store = await readRunHistory(runsDir);
   const hasWindow = filter.since !== undefined || filter.before !== undefined;
+  const needle = commsContainsNeedle(filter.contains);
   const matched = [...store.records].reverse().filter(record => {
-    if (!hasWindow) return true;
-    const at = Date.parse(record.at);
-    if (!Number.isFinite(at)
-        || (filter.since !== undefined && at < filter.since)
-        || (filter.before !== undefined && at >= filter.before)) return false;
+    if (hasWindow) {
+      const at = Date.parse(record.at);
+      if (!Number.isFinite(at)
+          || (filter.since !== undefined && at < filter.since)
+          || (filter.before !== undefined && at >= filter.before)) return false;
+    }
+    if (needle !== undefined && !commsRunsContainsMatch(record, needle)) return false;
     return true;
   });
   const limit = filter.limit;

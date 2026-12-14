@@ -36,7 +36,7 @@ const MAX_FILE_BYTES = 4 * 1024;
 /** Run ids are generated identifiers; anything else is refused before hashing. */
 const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@-]{0,199}$/u;
 
-export function runCancelDir(home: string = homedir()): string {
+function runCancelDir(home: string = homedir()): string {
   return join(home, '.ashlr', 'fleet', 'run-cancel');
 }
 

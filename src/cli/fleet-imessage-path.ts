@@ -7,6 +7,11 @@ export async function cmdFleetImessagePath(args: string[], deps: IMessagePathDep
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // A refused read answers --json with the same typed envelope the success
+    // payload names — {schema: fleet.imessage-path.v1, readOnly, error} — so
+    // a parser never reads prose on stderr for the verdict. --json is read
+    // off raw argv because the failing token can precede it.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.imessage-path.v1', readOnly: true, error: usage }));
     console.error(usage);
     return 2;
   }

@@ -44,6 +44,7 @@ function pass(over: Partial<HarnessProposeSyncResult> = {}): HarnessProposeSyncR
     proposed: 1,
     recorded: 1,
     refused: 0,
+    openHypotheses: 1,
     laneHealthKnown: false,
     sources: allRead(),
     ...over,
@@ -66,6 +67,7 @@ describe('appendLearnProposePass', () => {
     expect(row!['detail']).toContain('jobs=13');
     expect(row!['detail']).toContain('merged=9');
     expect(row!['detail']).toContain('recorded=1');
+    expect(row!['detail']).toContain('open=1');
     expect(row!['detail']).toContain('jobs:read');
     expect(row!['detail']).toContain('emptyTags:read');
     // No lane-health snapshot reached the fold: clusters scored on shares.

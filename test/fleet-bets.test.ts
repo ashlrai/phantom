@@ -78,8 +78,31 @@ it('prints the total first in plain words, and JSON with --json', async () => {
 });
 
 it('rejects extra arguments and survives unreadable files', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdFleetBets(['--wat'], readers)).toBe(2);
-  expect(await cmdFleetBets([], { vision: async () => { throw new Error('boom'); }, jobs: async () => null })).toBe(1);
-  expect(err).toHaveBeenCalledTimes(2);
+  const failing = { vision: async () => { throw new Error('boom'); }, jobs: async () => null };
+  expect(await cmdFleetBets([], failing)).toBe(1);
+  expect(await cmdFleetBets(['--json'], failing)).toBe(1);
+  // --json failure answers with the same typed envelope the unfed/
+  // lane-starve/dead-heads family emits — text mode still prints nothing
+  // to stdout, so the only console.log call is the envelope.
+  expect(log).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    schema: 'fleet.bets.v1', readOnly: true, error: 'unable to read the leader vision or jobs ledger',
+  });
+  expect(err).toHaveBeenCalledTimes(3);
+});
+
+it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await cmdFleetBets(['--wat', '--json'], readers)).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    schema: 'fleet.bets.v1', readOnly: true, error: 'Usage: ashlr fleet bets [--json]',
+  });
+  expect(err).toHaveBeenCalledOnce();
+  log.mockClear();
+  expect(await cmdFleetBets(['--json', '--json'], readers)).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.bets.v1', readOnly: true });
 });

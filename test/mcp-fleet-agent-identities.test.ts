@@ -72,17 +72,29 @@ async function callIdentities(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_agent_identities argument parsing', () => {
-  it('accepts an empty object or one PROVIDERS-member provider', () => {
+  it('accepts an empty object, one PROVIDERS-member provider, one BUS_CLIS-member cli and one bounded contains needle', () => {
     expect(parseFleetAgentIdentitiesArgs({})).toEqual({});
     expect(parseFleetAgentIdentitiesArgs({ provider: 'devin' })).toEqual({ provider: 'devin' });
     expect(parseFleetAgentIdentitiesArgs({ provider: 'local' })).toEqual({ provider: 'local' });
+    expect(parseFleetAgentIdentitiesArgs({ cli: 'devin' })).toEqual({ cli: 'devin' });
+    expect(parseFleetAgentIdentitiesArgs({ cli: 'grok' })).toEqual({ cli: 'grok' });
+    expect(parseFleetAgentIdentitiesArgs({ provider: 'devin', cli: 'devin' }))
+      .toEqual({ provider: 'devin', cli: 'devin' });
+    expect(parseFleetAgentIdentitiesArgs({ contains: 'dev' })).toEqual({ contains: 'dev' });
+    // The needle arrives normalized — lowercase, whitespace collapsed, trimmed.
+    expect(parseFleetAgentIdentitiesArgs({ contains: ' Devin\nSeat ' })).toEqual({ contains: 'devin seat' });
+    expect(parseFleetAgentIdentitiesArgs({ provider: 'devin', cli: 'devin', contains: 'ops' }))
+      .toEqual({ provider: 'devin', cli: 'devin', contains: 'ops' });
   });
 
-  it('rejects every other key and every non-member provider before any read', () => {
+  it('rejects every other key and every non-member provider, cli or contains before any read', () => {
     for (const bad of [
       { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 7 }, { provider: null },
-      { provider: 'devin', agent: 'devin' },
+      { cli: 'bogus' }, { cli: 'Devin' }, { cli: 7 }, { cli: null },
+      { provider: 'devin', agent: 'devin' }, { cli: 'devin', agent: 'devin' },
+      { contains: 7 }, { contains: null }, { contains: '   ' }, { contains: 'x'.repeat(600) },
+      { provider: 'devin', contains: 7 }, { cli: 'devin', contains: '   ' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
     ]) expect(parseFleetAgentIdentitiesArgs(bad)).toBeNull();
   });
@@ -112,6 +124,91 @@ describe('fleet_agent_identities reader', () => {
     });
     expect(result).toMatchObject({ status: 'ok', source: 'available', provider: 'devin' });
     expect(result.identities).toEqual(registry.identities);
+    expect(result.participants).toEqual([participant]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('narrows identities to the cli while participants and channels stay whole', async () => {
+    const claudeIdentity: AgentRegistry['identities'][number] = {
+      ...registry.identities[0]!,
+      id: 'agt_abcdef0123456789abcd', handle: 'claude', displayName: 'Claude',
+      aliases: [], runtimes: [{ cli: 'claude', provider: 'claude', model: null, lastSeenAt: 1 }],
+      createdAt: 1,
+    };
+    const wide: AgentRegistry = { ...registry, identities: [...registry.identities, claudeIdentity] };
+    const result = await readFleetAgentIdentities({ cli: 'devin' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry: wide }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', cli: 'devin' });
+    expect(result.identities).toEqual(registry.identities);
+    // Seat participants carry no cli and channels carry none — both stay
+    // whole context exactly like the unfiltered read.
+    expect(result.participants).toEqual([participant]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('composes provider and cli conjunctively on identities', async () => {
+    const result = await readFleetAgentIdentities({ provider: 'devin', cli: 'claude' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', provider: 'devin', cli: 'claude' });
+    expect(result.identities).toEqual([]);
+    expect(result.channels).toEqual(registry.channels);
+  });
+
+  it('narrows every roster section by name needle — the id list --contains parity', async () => {
+    const deps = {
+      registry: () => ({ status: 'ok' as const, source: 'available' as const, registry }),
+      participants: async () => [participant],
+    };
+    // 'dev' hits the devin identity's handle, display name and alias — the
+    // ops channel and the seat-comms participant carry no such name.
+    const dev = await readFleetAgentIdentities({ contains: ' DEV ' }, deps);
+    expect(dev).toMatchObject({ status: 'ok', source: 'available', contains: 'dev' });
+    expect(dev.identities).toEqual(registry.identities);
+    expect(dev.channels).toEqual([]);
+    expect(dev.participants).toEqual([]);
+    // 'comms' hits the participant's participantId and displayName — the
+    // devin identity and ops channel carry no such name.
+    const comms = await readFleetAgentIdentities({ contains: 'comms' }, deps);
+    expect(comms).toMatchObject({ status: 'ok', contains: 'comms' });
+    expect(comms.identities).toEqual([]);
+    expect(comms.channels).toEqual([]);
+    expect(comms.participants).toEqual([participant]);
+    // 'ops' hits only the channel name.
+    const ops = await readFleetAgentIdentities({ contains: 'ops' }, deps);
+    expect(ops.identities).toEqual([]);
+    expect(ops.channels).toEqual(registry.channels);
+    expect(ops.participants).toEqual([]);
+    // The needle composes conjunctively with the enum filters.
+    const both = await readFleetAgentIdentities({ provider: 'devin', contains: 'comms' }, deps);
+    expect(both).toMatchObject({ status: 'ok', provider: 'devin', contains: 'comms' });
+    expect(both.identities).toEqual([]);
+    expect(both.participants).toEqual([participant]);
+    expect(both.channels).toEqual([]);
+    // A needle nothing carries is an honest empty roster, never an error.
+    const none = await readFleetAgentIdentities({ contains: 'zzz' }, deps);
+    expect(none).toMatchObject({ status: 'ok', contains: 'zzz' });
+    expect(none.identities).toEqual([]);
+    expect(none.channels).toEqual([]);
+    expect(none.participants).toEqual([]);
+    // A direct caller's rejected needle answers invalid before any store read.
+    const invalid = await readFleetAgentIdentities({ contains: '   ' }, {
+      registry: () => { throw new Error('must not be read'); },
+      participants: async () => { throw new Error('must not be read'); },
+    });
+    expect(invalid).toMatchObject({ status: 'invalid', reason: 'Invalid contains filter.' });
+  });
+
+  it('reports an honest empty cli slice — never an invented roster', async () => {
+    const result = await readFleetAgentIdentities({ cli: 'grok' }, {
+      registry: () => ({ status: 'ok', source: 'available', registry }),
+      participants: async () => [participant],
+    });
+    expect(result).toMatchObject({ status: 'ok', source: 'available', cli: 'grok' });
+    expect(result.identities).toEqual([]);
     expect(result.participants).toEqual([participant]);
     expect(result.channels).toEqual(registry.channels);
   });
@@ -180,7 +277,7 @@ describe('fleet_agent_identities reader', () => {
 });
 
 describe('fleet_agent_identities MCP tool', () => {
-  it('is advertised read-only beside the bus reads with the provider filter', async () => {
+  it('is advertised read-only beside the bus reads with the provider, cli and contains filters', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -190,6 +287,8 @@ describe('fleet_agent_identities MCP tool', () => {
     });
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
     expect(tool?.description).toContain('agents bus id list --provider');
+    expect(tool?.description).toContain('agents bus id list --cli');
+    expect(tool?.description).toContain('agents bus id list --contains');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool?.inputSchema.required).toBeUndefined();
     expect(tool?.inputSchema.properties).toEqual({
@@ -198,12 +297,26 @@ describe('fleet_agent_identities MCP tool', () => {
         enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'],
         description: expect.any(String),
       },
+      cli: {
+        type: 'string',
+        enum: ['claude', 'codex', 'devin', 'cursor', 'grok'],
+        description: expect.any(String),
+      },
+      contains: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 512,
+        description: expect.any(String),
+      },
     });
   });
 
   it.each([
     [{ agent: 'devin' }], [{ channel: 'ops' }], [{ limit: 10 }], [{ extra: 1 }],
     [{ provider: 'bogus' }], [{ provider: 7 }], [{ provider: 'devin', agent: 'devin' }],
+    [{ cli: 'bogus' }], [{ cli: 7 }], [{ cli: 'devin', agent: 'devin' }],
+    [{ contains: 7 }], [{ contains: null }], [{ contains: '   ' }], [{ contains: 'x'.repeat(600) }],
+    [{ provider: 'devin', contains: 7 }], [{ cli: 'devin', contains: '   ' }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ runsDir: '/tmp' }], [{ home: '/tmp' }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentIdentities = vi.fn();

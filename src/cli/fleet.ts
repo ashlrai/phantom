@@ -1743,6 +1743,22 @@ async function loadCfg(): Promise<AshlrConfig | null> {
   }
 }
 
+/**
+ * Every read-only fleet verb's --json failure answers this typed command
+ * envelope on stdout — {schemaVersion, command, readOnly,
+ * error:{code,message,fix}} — the same shape node, org, fleet-usage,
+ * supply and the spec-gated fleet usage refusals print, so a --json
+ * consumer never parses the stderr prose for the verdict. Verbs whose
+ * success payload carries its own report `schema` (status, usage-audit)
+ * emit that schema with a string `error` on runtime failures instead, the
+ * fleet.lanes/unfed/dead-heads shape; usage failures still take this
+ * command envelope, matching what the spec gate already prints for their
+ * bad flags. stderr keeps the prose line and exit codes stay pinned.
+ */
+function fleetJsonError(command: string, code: 'usage' | 'error', message: string, fix: string): void {
+  console.log(JSON.stringify({ schemaVersion: 1, command, readOnly: true, error: { code, message, fix } }));
+}
+
 // ---------------------------------------------------------------------------
 // Subcommand: status (READ-ONLY)
 // ---------------------------------------------------------------------------
@@ -1750,6 +1766,9 @@ async function loadCfg(): Promise<AshlrConfig | null> {
 async function cmdFleetStatus(jsonMode: boolean): Promise<number> {
   const cfg = await loadCfg();
   if (!cfg) {
+    // --json answers the fleet.v1 report envelope with a string error, the
+    // same shape fleet lanes/unfed/dead-heads print on a failed read.
+    if (jsonMode) console.log(JSON.stringify({ schema: 'fleet.v1', readOnly: true, error: 'failed to load config' }));
     process.stderr.write(red('error: ') + 'failed to load config.\n');
     return 1;
   }
@@ -1761,6 +1780,7 @@ async function cmdFleetStatus(jsonMode: boolean): Promise<number> {
     const { readFleetDiskAttribution } = await import('../core/fleet/disk-attribution.js');
     status.disk = await readFleetDiskAttribution();
   } catch (err) {
+    if (jsonMode) console.log(JSON.stringify({ schema: 'fleet.v1', readOnly: true, error: 'failed to build fleet status' }));
     process.stderr.write(
       red('error: ') + 'failed to build fleet status: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
@@ -1789,6 +1809,7 @@ async function cmdFleetDirection(args: string[]): Promise<number> {
   const jsonMode = args.includes('--json');
   const cfg = await loadCfg();
   if (!cfg) {
+    if (jsonMode) fleetJsonError('direction', 'error', 'failed to load config', 'Check the Phantom config is readable, then retry.');
     process.stderr.write(red('error: ') + 'failed to load config.\n');
     return 1;
   }
@@ -1809,6 +1830,7 @@ async function cmdFleetDirection(args: string[]): Promise<number> {
     console.log('');
     return 0;
   } catch (err) {
+    if (jsonMode) fleetJsonError('direction', 'error', 'failed to build autonomous direction report', 'Check the fleet sources are readable, then retry.');
     process.stderr.write(
       red('error: ') + 'failed to build autonomous direction report: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
@@ -1960,6 +1982,7 @@ async function cmdFleetLanes(rest: string[]): Promise<number> {
   if (at >= 0) {
     queueDir = rest[at + 1];
     if (!queueDir || !isAbsolute(queueDir)) {
+      if (jsonMode) fleetJsonError('lanes', 'usage', 'fleet lanes: --queue-dir requires an absolute path', 'Run: phm fleet lanes --help');
       process.stderr.write(red('error: ') + 'fleet lanes: --queue-dir requires an absolute path\n');
       return 2;
     }
@@ -1971,6 +1994,10 @@ async function cmdFleetLanes(rest: string[]): Promise<number> {
     else console.log(formatFleetLanes(snapshot));
     return 0;
   } catch {
+    // --json still answers with the report envelope: no lanes key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (jsonMode) console.log(JSON.stringify({ schema: 'fleet.lanes.v1', readOnly: true, error: 'lane snapshot unavailable' }));
     process.stderr.write(red('error: ') + 'fleet lanes failed; check the queue directory\n');
     return 1;
   }
@@ -2030,6 +2057,7 @@ async function cmdFleetUsageAudit(rest: string[]): Promise<number> {
   if (at >= 0) {
     queueDir = rest[at + 1];
     if (!queueDir || !isAbsolute(queueDir)) {
+      if (jsonMode) fleetJsonError('usage-audit', 'usage', 'fleet usage-audit: --queue-dir requires an absolute path', 'Run: phm fleet usage-audit --help');
       process.stderr.write(red('error: ') + 'fleet usage-audit: --queue-dir requires an absolute path\n');
       return 2;
     }
@@ -2044,6 +2072,7 @@ async function cmdFleetUsageAudit(rest: string[]): Promise<number> {
       audit.lanes.some((l: UsageMotionLaneView) => l.classification === 'insufficient-evidence');
     return unresolved ? 2 : 0;
   } catch {
+    if (jsonMode) console.log(JSON.stringify({ schema: 'fleet.usage-motion.v1', readOnly: true, error: 'usage audit unavailable' }));
     process.stderr.write(red('error: ') + 'fleet usage-audit failed; check the queue directory\n');
     return 2;
   }
@@ -2416,6 +2445,7 @@ async function cmdFleetScorecard(args: string[]): Promise<number> {
     if (wVal === '7d' || wVal === '30d' || wVal === 'all') {
       window = wVal;
     } else {
+      if (jsonMode) fleetJsonError('scorecard', 'usage', '--window must be 7d, 30d, or all', 'Run: phm fleet scorecard --help');
       process.stderr.write(
         red('error: ') + `--window must be 7d, 30d, or all (got ${wVal})\n`,
       );
@@ -2428,6 +2458,7 @@ async function cmdFleetScorecard(args: string[]): Promise<number> {
     const { computeQualityMetrics } = await import('../core/fleet/quality-metrics.js');
     metrics = computeQualityMetrics(window);
   } catch (err) {
+    if (jsonMode) fleetJsonError('scorecard', 'error', 'failed to compute quality metrics', 'Check the metrics sources are readable, then retry.');
     process.stderr.write(
       red('error: ') + 'failed to compute quality metrics: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
@@ -2680,6 +2711,21 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
   if (spec) {
     const bad = rejectUnknownOptions(rest, spec.allowed);
     if (bad) {
+      // A --json verb answers the usage refusal with the standard command
+      // envelope on stdout — {schemaVersion, command, readOnly,
+      // error:{code,message,fix}} — the same shape node, org, fleet-usage,
+      // supply and capacity print, so a --json consumer never parses prose
+      // on stderr for the verdict. --json is read off raw argv because the
+      // failing token can precede it, and only verbs whose spec accepts
+      // --json take this path: every one is a read-only report, so the
+      // envelope carries readOnly; init keeps the text refusal (it has no
+      // --json mode, so --json is itself the rejected option there).
+      if (rest.includes('--json') && spec.allowed.flags?.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: sub, readOnly: true,
+          error: { code: 'usage', message: `fleet ${sub}: ${bad.message}\nusage: ${spec.usage}`,
+            fix: `Run: phm fleet ${sub} --help` } }));
+        return 2;
+      }
       process.stderr.write(red('error: ') + `fleet ${sub}: ${bad.message}\n`);
       process.stderr.write(`usage: ${spec.usage}\n`);
       return 2;
@@ -2736,7 +2782,11 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
     case 'graph': {
       const at = rest.indexOf('--queue-dir');
       const queueDir = at >= 0 ? rest[at + 1] : undefined;
-      if (at >= 0 && (!queueDir || !isAbsolute(queueDir))) return 2;
+      if (at >= 0 && (!queueDir || !isAbsolute(queueDir))) {
+        if (rest.includes('--json')) fleetJsonError('graph', 'usage', 'fleet graph: --queue-dir requires an absolute path', 'Run: phm fleet graph --help');
+        process.stderr.write(red('error: ') + 'fleet graph: --queue-dir requires an absolute path\n');
+        return 2;
+      }
       const { buildFleetGraph } = await import('../core/fleet/graph.js');
       const graph = await buildFleetGraph({ queueDir });
       console.log(rest.includes('--json') ? JSON.stringify(graph) : graph.nodes.map(n => `${n.id} (${n.status ?? 'unknown'})`).join('\n'));
@@ -2785,7 +2835,24 @@ export async function cmdFleet(args: string[], loaders: Readonly<Record<string, 
       return cmdFleetBacklog(rest);
     }
     default: {
-      process.stderr.write(red('error: ') + `unknown fleet subcommand: ${sub}\n`);
+      // --json answers the refusal with the same typed usage envelope the
+      // spec-gated verbs, node, org and nodes print —
+      // {schemaVersion, command, error:{code,message,fix}} on stdout — so a
+      // --json consumer never parses the help dump for the verdict. --json is
+      // read off raw argv because the unknown token can precede it; a
+      // dash-leading token is a flag in verb position, not a subcommand name
+      // (`phm fleet --json` used to answer "unknown fleet subcommand:
+      // --json"). No readOnly marker: an unknown verb's contract is
+      // unprovable, the same rule org's parent-level usage error follows.
+      const message = sub.startsWith('-')
+        ? `fleet needs a subcommand; '${sub}' is a flag, not a verb`
+        : `unknown fleet subcommand: ${sub}`;
+      if (args.includes('--json')) {
+        console.log(JSON.stringify({ schemaVersion: 1, command: 'fleet',
+          error: { code: 'usage', message, fix: 'Run: phm fleet --help' } }));
+        return 2;
+      }
+      process.stderr.write(red('error: ') + `${message}\n`);
       printFleetHelp();
       return 2;
     }
@@ -2866,17 +2933,20 @@ async function cmdFleetEvidence(args: string[]): Promise<number> {
   const [sub, source, ...flags] = args;
   const jsonMode = flags.includes('--json') || args.includes('--json');
   if (sub !== 'doctor' || !source) {
+    if (jsonMode) fleetJsonError('evidence', 'usage', 'usage: ashlr fleet evidence doctor <source> [--deep] [--json]', 'Run: phm fleet evidence doctor --help');
     process.stderr.write(red('error: ') + 'usage: ashlr fleet evidence doctor <source> [--deep] [--json]\n');
     return 2;
   }
   const invalidFlags = flags.filter((flag) => flag !== '--json' && flag !== '--deep');
   if (invalidFlags.length > 0) {
+    if (jsonMode) fleetJsonError('evidence', 'usage', `unknown evidence doctor option: ${invalidFlags[0]}`, 'Run: phm fleet evidence doctor --help');
     process.stderr.write(red('error: ') + `unknown evidence doctor option: ${invalidFlags[0]}\n`);
     return 2;
   }
   const { diagnoseFleetEvidence, isFleetEvidenceSource, FLEET_EVIDENCE_SOURCES } =
     await import('../core/fleet/evidence-doctor.js');
   if (!isFleetEvidenceSource(source)) {
+    if (jsonMode) fleetJsonError('evidence', 'usage', `unknown evidence source: ${source}; expected ${FLEET_EVIDENCE_SOURCES.join(', ')}`, 'Run: phm fleet evidence doctor --help');
     process.stderr.write(red('error: ') + `unknown evidence source: ${source}; expected ${FLEET_EVIDENCE_SOURCES.join(', ')}\n`);
     return 2;
   }
@@ -2924,6 +2994,7 @@ async function cmdFleetOversight(args: string[]): Promise<number> {
       void exportOversight(cfg ?? {}).catch(() => { /* swallow */ });
     }
   } catch (err) {
+    if (jsonMode) fleetJsonError('oversight', 'error', 'failed to build oversight snapshot', 'Check the fleet sources are readable, then retry.');
     process.stderr.write(
       red('error: ') + 'failed to build oversight snapshot: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
@@ -3024,6 +3095,7 @@ async function cmdFleetJudgeTraces(args: string[]): Promise<number> {
     traces = readJudgeTraces({ limit, proposalId, outcomeOnly });
     stats = outcomeStats();
   } catch (err) {
+    if (jsonMode) fleetJsonError('judge-traces', 'error', 'failed to read judge traces', 'Check the judge-trace store is readable, then retry.');
     process.stderr.write(
       red('error: ') + 'failed to read judge traces: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
@@ -3141,6 +3213,7 @@ async function cmdFleetJudgeHealth(args: string[]): Promise<number> {
       runDegradation,
     });
   } catch (err) {
+    if (jsonMode) fleetJsonError('judge-health', 'error', 'failed to compute judge health', 'Check the judge-trace store is readable, then retry.');
     process.stderr.write(
       red('error: ') + 'failed to compute judge health: ' +
         (err instanceof Error ? err.message : String(err)) + '\n',
