@@ -755,7 +755,6 @@ describe('install() — mocked spawnSync', () => {
   it.each([
     ['fictional boolean', 'disabled services = {\n\t"ai.ashlr.daemon" => true\n}'],
     ['unknown token', 'disabled services = {\n\t"ai.ashlr.daemon" => maybe\n}'],
-    ['missing label', 'disabled services = {\n\t"another.service" => enabled\n}'],
     ['duplicate label', 'disabled services = {\n\t"ai.ashlr.daemon" => enabled\n\t"ai.ashlr.daemon" => disabled\n}'],
   ])('darwin: print-disabled fails closed for %s output', async (_case, stdout) => {
     const normal = successfulServiceCommands();
@@ -768,6 +767,40 @@ describe('install() — mocked spawnSync', () => {
       'did not contain exactly one native state',
     );
     expect(spawnSyncMock.mock.calls.some((call) => mockArgs(call).includes('bootout'))).toBe(false);
+  });
+
+  it.each([
+    ['0 entries (label absent)', 'disabled services = {\n\t"another.service" => enabled\n}'],
+    ['0 entries (empty list)', 'disabled services = {\n\t}\n'],
+    ['1 enabled', 'disabled services = {\n\t"ai.ashlr.daemon" => enabled\n}'],
+    ['1 disabled', 'disabled services = {\n\t"ai.ashlr.daemon" => disabled\n}'],
+  ])('darwin: print-disabled accepts %s', async (_case, stdout) => {
+    const normal = successfulServiceCommands();
+    let state = stdout;
+    spawnSyncMock.mockImplementation((cmd: string, args: string[]) => {
+      if (cmd === 'launchctl' && args[0] === 'print-disabled') {
+        return { status: 0, stdout: state, stderr: '', error: undefined };
+      }
+      if (cmd === 'launchctl' && (args[0] === 'enable' || args[0] === 'disable')) {
+        state = 'disabled services = {\n\t"ai.ashlr.daemon" => ' + (args[0] === 'disable' ? 'disabled' : 'enabled') + '\n}';
+        return { status: 0, stdout: '', stderr: '', error: undefined };
+      }
+      return normal(cmd, args);
+    });
+
+    await expect(install(baseOpts('darwin'))).resolves.toBeUndefined();
+  });
+
+  it('darwin: print-disabled fails closed for 2 conflicting entries', async () => {
+    const normal = successfulServiceCommands();
+    spawnSyncMock.mockImplementation((cmd: string, args: string[]) =>
+      cmd === 'launchctl' && args[0] === 'print-disabled'
+        ? { status: 0, stdout: 'disabled services = {\n\t"ai.ashlr.daemon" => enabled\n\t"ai.ashlr.daemon" => disabled\n}', stderr: '', error: undefined }
+        : normal(cmd, args));
+
+    await expect(install(baseOpts('darwin'))).rejects.toThrow(
+      'did not contain exactly one native state',
+    );
   });
 
   it('darwin: launchctl bootstrap receives the domain and plist path', async () => {
