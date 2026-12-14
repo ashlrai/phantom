@@ -206,7 +206,7 @@ export async function cmdForum(args: string[]): Promise<number> {
  * result is a refusal, a write or a shape the frame does not cover — the
  * same "a read that cannot complete frames nothing" rule every --frame
  * read applies. `done` marks the commitments write, which never frames. */
-function forumFrame(cli: BusCli | undefined, verb: string, result: unknown, done: boolean): string | undefined {
+export function forumFrame(cli: BusCli | undefined, verb: string, result: unknown, done: boolean): string | undefined {
   if (cli === undefined) return undefined;
   const record = result as { ok?: unknown; view?: ForumView; commitments?: ForumView['commitments'] };
   if (record.ok !== true) return undefined;

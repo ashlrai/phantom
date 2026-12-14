@@ -45,6 +45,7 @@
  * cannot be proven recent (no LEADER rows, an unparseable stamp) is never
  * "too soon". Non-finite or negative numbers count as 0 everywhere.
  */
+import { countOf } from './dispatch-router.js';
 import { readPlannerCandidates } from './planner-candidates.js';
 import { isProviderLimited, readPlannerHealth, type PlannerHealth } from './planner-failover.js';
 import { executorToken } from './planner-run.js';
@@ -231,7 +232,7 @@ export function decidePlannerAutorun(input: PlannerAutorunInput): PlannerAutorun
   }
   return done(true, 'low-supply', unreadable
     ? 'The ready queue was unreadable, so a pass runs rather than starving the lanes.'
-    : `Only ${phxReady} Phantom jobs are queued against ${freeSlots} free lane slot(s), so a pass is due.`);
+    : `Only ${phxReady} Phantom jobs are queued against ${countOf(freeSlots, 'free lane slot')}, so a pass is due.`);
 }
 
 /**

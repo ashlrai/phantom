@@ -157,10 +157,33 @@ describe('manual usage CLI', () => {
     ['record', '--remaining-points', '1', '--remaining-points', '1', '--total-points', '2'],
     ['status', '--file'], ['record', '--remaining-points', '0x10', '--total-points', '1000'],
     ['record', '--remaining-points', '-1', '--total-points', '1000'],
-  ])('refuses invalid arguments before persistence: %j (%#)', async (args) => {
+  ])('refuses invalid arguments before persistence: %j (%#)', async (...args: string[]) => {
+    vi.spyOn(process.stdout, 'write').mockReturnValue(true);
     vi.spyOn(process.stderr, 'write').mockReturnValue(true);
     expect(await cmdFleetGrokUsage(args)).not.toBe(0);
     expect(existsSync(file)).toBe(false);
+  });
+
+  it('answers --json usage failures with the typed command envelope on stdout', async () => {
+    const output = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const errors = vi.spyOn(process.stderr, 'write').mockReturnValue(true);
+    for (const args of [
+      ['--json'], ['bogus', '--json'], ['record', '--json'],
+      ['record', '--remaining-points', '0x10', '--total-points', '1000', '--json'],
+    ]) {
+      expect(await cmdFleetGrokUsage(args)).toBe(2);
+      const envelope = JSON.parse(String(output.mock.calls.at(-1)![0]));
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: 'grok-usage', readOnly: true,
+        error: { code: 'usage', fix: 'Run: phm fleet grok-usage --help' } });
+      expect(envelope.error.message).toMatch(/^fleet grok-usage: /);
+    }
+    expect(errors).not.toHaveBeenCalled();
+    expect(existsSync(file)).toBe(false);
+    // The same refusal without --json stays prose on stderr and writes nothing to stdout.
+    const writes = output.mock.calls.length;
+    expect(await cmdFleetGrokUsage(['bogus'])).toBe(2);
+    expect(output.mock.calls.length).toBe(writes);
+    expect(errors).toHaveBeenCalled();
   });
 
   it('help does not create storage or emit telemetry', async () => {

@@ -177,7 +177,7 @@ export interface NodeView {
    * breakdown an empty `pull` reports. Standalone registries only, the
    * same rule `openJobs` follows — absent on a pool witness and whenever
    * `openJobs` is. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] };
 }
 
 export interface Pulled {
@@ -423,8 +423,9 @@ export class DriveNodes implements QueueV1 {
     });
   }
 
-  /** Deterministic routing preview over live nodes; pass `owner` to scope it. */
-  plan(owner?: string): RouteAssignment[] {
+  /** Deterministic routing preview over live nodes; pass `owner` — one scope
+   * or the same comma-separated scope list join/status/list take — to scope it. */
+  plan(owner?: string | readonly string[]): RouteAssignment[] {
     return this.transaction((state, now) => planRoutes(state, now, owner));
   }
 

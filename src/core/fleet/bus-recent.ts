@@ -12,8 +12,8 @@ import type { BusInboxOptions } from './bus-inbox.js';
 import type { AgentMessageKind } from './agent-messages.js';
 
 export const BUS_RECENT_SCHEMA = 'bus.recent.v1';
-export const BUS_RECENT_DEFAULT_SINCE = '5m';
-export const BUS_RECENT_SUMMARY_MAX = 100;
+const BUS_RECENT_DEFAULT_SINCE = '5m';
+const BUS_RECENT_SUMMARY_MAX = 100;
 
 /** Key order is the JSON contract. */
 export interface BusRecentMessage { at: string; from: string; to: string; kind: AgentMessageKind; summary: string }

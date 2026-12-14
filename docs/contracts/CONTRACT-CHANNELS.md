@@ -67,6 +67,16 @@ one of `INBOUND_CHANNELS` and shares none of the `add` paths.
   credential, or posts anything. Exit codes: 0 report, 1 input error, 2 usage.
 - `slack probe [--json]` authenticates the exact configured workspace/user/bot using host-injected credential references. Reports observation time without tokens.
 - `slack run --seconds <1-300> [--json]` opens a bounded Socket Mode session, appends receive events to the existing durable bus, and acknowledges only after persistence or deliberate policy refusal. Outbound delivery verifies current audience and human approval, persists intent before one post, and reconciles uncertain sends without automatic replay. Private iMessage/email bodies stay local.
+- `ashlr fleet slack status|map|replies` is the fleet-CLI spelling of the
+  same offline reads — `status`/`map` run the identical
+  `buildSlackBridgeStatus`/`buildSlackMapReport` projections, flags, JSON
+  documents and human lines (the renderers and the `--snapshot` file read
+  live in `src/core/agents/slack-status.ts` so both spellings print
+  byte-identical output), and `replies` serves the reply-binding evidence
+  document `readCommsSlackReplies` produces — the same document the
+  `fleet_slack_replies`/`ashlr_comms_slack_replies` tools return. `probe`
+  and `run` stay on the channels spelling: they authenticate and drive the
+  live transport, which is not a read.
 - Offline `ready` is configuration readiness, not a live transport claim. Dot's signed HTTP peer-ingress adapter remains opt-in; it opens no listener.
 
 ## Verify

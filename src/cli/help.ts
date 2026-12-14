@@ -970,19 +970,20 @@ export function agentDocsText(): string {
   lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus claims: ashlr_agent_bus_claims — the live coordination');
-  lines.push('claims read (`phm agents bus claim list`/`fleet_bus_claims`) over MCP;');
-  lines.push('read-only, the claim table\'s own fleet-wide listing.');
+  lines.push('claims read (`phm agents bus claim list`/`phm fleet bus-claims`/');
+  lines.push('`fleet_bus_claims`) over MCP; read-only, the claim table\'s own');
+  lines.push('fleet-wide listing.');
   lines.push('Agent bus work claims: ashlr_agent_bus_work_claims — the durable');
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
-  lines.push('`fleet_work_claims`) over MCP; read-only, the settled claim history');
-  lines.push('the live coordination table drops.');
+  lines.push('`phm fleet work-claims`/`fleet_work_claims`) over MCP; read-only,');
+  lines.push('the settled claim history the live coordination table drops.');
   lines.push('Agent bus work statuses: ashlr_agent_bus_work_statuses — the durable');
   lines.push('per-job work-status registry (`phm agents bus work statuses`/');
-  lines.push('`fleet_work_statuses`) over MCP; read-only, the status a job last');
-  lines.push('reported after the feed\'s retained receipts roll off.');
-  lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
-  lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
-  lines.push('the seat plan like --no-seats.');
+  lines.push('`phm fleet work-statuses`/`fleet_work_statuses`) over MCP; read-only,');
+  lines.push('the status a job last reported after the feed\'s retained receipts roll off.');
+  lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`/');
+  lines.push('`phm fleet work-mine` per-agent pending-work read over MCP; read-only, seats:false');
+  lines.push('opts out of the seat plan like --no-seats.');
   lines.push('Agent bus work write: ashlr_agent_bus_work_write — the `phm agents bus work');
   lines.push('post`/`work status` verbs over MCP (op post announces a work.post, op status');
   lines.push('moves a feed-shown job); append-class and KILL-gated like every bus write.');
@@ -1001,8 +1002,9 @@ export function agentDocsText(): string {
   lines.push('work feed`/`phm fleet work-feed` read over MCP; read-only, the same');
   lines.push('parseBusWorkFeedQuery filters and honest matched/omitted page counts.');
   lines.push('Agent bus conversations: ashlr_agent_bus_conversations — the `phm agents');
-  lines.push('conversations`/`fleet_agent_conversations` grouped thread read over MCP;');
-  lines.push('read-only, the same filters and honest matched/omitted/waiting counts.');
+  lines.push('conversations`/`phm fleet agent-conversations`/`fleet_agent_conversations`');
+  lines.push('grouped thread read over MCP; read-only, the same filters and honest');
+  lines.push('matched/omitted/waiting counts.');
   lines.push('Agent bus messages: ashlr_agent_bus_messages — the `phm messages`/');
   lines.push('`fleet_agent_messages` fleet-wide classified timeline over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted/skipped counts.');
@@ -1010,10 +1012,10 @@ export function agentDocsText(): string {
   lines.push('fleet-wide pending digest (`phm bus board pending`/`fleet_bus_board`)');
   lines.push('over MCP; read-only, the same filters and honest source/counts.');
   lines.push('Agent bus inbox: ashlr_agent_bus_inbox — one agent\'s addressed bus');
-  lines.push('inbox (`phm agents bus inbox`/`fleet_agent_inbox`) over MCP; read-only,');
+  lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
-  lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
+  lines.push('inbox watch (`phm agents bus follow`/`phm fleet agent-follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
   lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
   lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
@@ -1022,10 +1024,10 @@ export function agentDocsText(): string {
   lines.push('bus (`phm comms bus read`/`fleet_bus_inbox`) over MCP; read-only,');
   lines.push('the same filters, cursor resume and honest sourceState/counts.');
   lines.push('Agent bus show: ashlr_agent_bus_show — one retained envelope by wire id');
-  lines.push('(`phm agents bus show <id>`/`fleet_bus_show`) over MCP; read-only, the');
+  lines.push('(`phm agents bus show <id>`/`phm fleet bus-show <id>`/`fleet_bus_show`) over MCP; read-only, the');
   lines.push('citation resolver every other bus read points at.');
   lines.push('Agent bus wakes: ashlr_agent_bus_wakes — the wake-hint read');
-  lines.push('(`phm agents bus wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
+  lines.push('(`phm agents bus wakes`/`phm fleet wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
   lines.push('same filters and honest counts.');
   lines.push('Agent bus group: ashlr_agent_bus_group — the ad-hoc');
   lines.push('`group:<room>:<topic>` room transcript (`phm comms bus group read`/');
@@ -1037,7 +1039,7 @@ export function agentDocsText(): string {
   lines.push('topic/member, an unobserved room answers an honest empty snapshot.');
   lines.push('Agent bus dead letters: ashlr_agent_bus_dead_letters — the transport');
   lines.push('dead-letter sink\'s retained delivery-failure reports');
-  lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');
+  lines.push('(`phm agents bus dead-letters`/`phm fleet bus-dead-letters`/`fleet_bus_dead_letters`) over MCP;');
   lines.push('read-only, the same filters and honest matched/omitted/skipped counts.');
   lines.push('Agent bus identity: ashlr_agent_bus_identity — the `phm agents bus id');
   lines.push('show <ref>`/`fleet_agent_identity` one-ref identity card over MCP;');
@@ -1078,9 +1080,10 @@ export function agentDocsText(): string {
   lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
-  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
-  lines.push('read-only, required agent ref, the full peers read filter set,');
-  lines.push('matched stays null when unproven, peer labels never identities.');
+  lines.push('(`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
+  lines.push('peer-mail page over MCP and the fleet CLI; read-only, required');
+  lines.push('agent ref, the full peers read filter set, matched stays null');
+  lines.push('when unproven, peer labels never identities.');
   lines.push('Agent bus peer ledger: ashlr_agent_bus_peer_ledger — the peer');
   lines.push('bus send-budget ledger (`phm fleet peer-ledger`/`fleet_peer_ledger`)');
   lines.push('over MCP; read-only, no arguments, the ledger the peer-inbox');
@@ -1096,9 +1099,12 @@ export function agentDocsText(): string {
   lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
+  lines.push('Agent bus message graph: ashlr_agent_bus_message_graph — the `phm fleet message-graph`/');
+  lines.push('`fleet_message_graph` organization-level message-traffic projection over MCP;');
+  lines.push('read-only, missing-vs-unavailable stays honest.');
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
-  lines.push('`fleet_bus_status` unified health probe over MCP; read-only, no');
-  lines.push('arguments, per-section unavailable stays honest.');
+  lines.push('`phm fleet bus-status`/`fleet_bus_status` unified health probe over MCP;');
+  lines.push('read-only, no arguments, per-section unavailable stays honest.');
   lines.push('Agent bus mesh: ashlr_agent_bus_mesh — the `phm agents mesh status`/');
   lines.push('`fleet_agent_mesh` flat agent-mesh observation read over MCP;');
   lines.push('read-only, no arguments, missing-vs-unavailable stays honest.');
@@ -1875,7 +1881,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'improve propose [--open-pr --repo <dir>]', desc: 'Self-improvement loop: evidence-backed proposals ranked by realized leverage; --open-pr opens DRAFT PRs from an isolated worktree.', topic: 'integrations' },
   { cmd: 'improve register|measure|outcomes|promote|sync-backlog|discover|observe|lessons', desc: 'Record a proposal\'s deterministic metric, measure it at the PR\'s exact merge base and head, record merges and the reverts that cancel their credit, compare proposers against the deterministic baseline, register cloud backlog PRs that declare a metric, add backlog items from member issues, a red default branch and proposals, compare cloud runs served lessons against the holdout run without them, and queue auto-merge only when checks are green and the metric improved.', topic: 'integrations' },
   { cmd: 'improve nightly [--json] [--limit <1-200>]', desc: 'Read-only report of the nightly ONE-TEAM self-improvement state: completed night, retained observation counts, advisory priors, pending lessons and proposed improvement jobs. Never writes, attests or dispatches.', topic: 'integrations' },
-  { cmd: 'improve experiment status|plan|register|advance|activate|assign|observe|stamp|policy', desc: 'Runtime-policy experiment track (improve.experiment.v1): status reads the digest-chained journal and verified active-policy pointer, plan validates a proposed record without writing, register journals it, advance previews a guarded transition from an event JSON (writes only with --apply; Stop/Pause freezes exposure), activate publishes the pointer for an expanded experiment, assign reports the deterministic arm and ab=/arm= dispatch labels a task id draws under live exposure, observe folds the jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall tallies for one experiment — the completedPerArm evidence expand needs, stamp resolves arms for queued tasks and stamps the labels onto router-queue.md lines (dry run unless --apply), policy put|list|get|resolve manages the improve.policy-document.v1 content-addressed store the records\' policyDigest fields name.', topic: 'integrations' },
+  { cmd: 'improve experiment status|plan|register|advance|activate|assign|observe|stamp|apply|policy', desc: 'Runtime-policy experiment track (improve.experiment.v1): status reads the digest-chained journal and verified active-policy pointer, plan validates a proposed record without writing, register journals it, advance previews a guarded transition from an event JSON (writes only with --apply; Stop/Pause freezes exposure), activate publishes the pointer for an expanded experiment, assign reports the deterministic arm and ab=/arm= dispatch labels a task id draws under live exposure, observe folds the jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall tallies for one experiment — the completedPerArm evidence expand needs, stamp resolves arms for queued tasks and stamps the labels onto router-queue.md lines (dry run unless --apply), apply resolves each stamped \'prompt\'-kind job\'s arm policyDigest through the improve.policy-document.v1 store and appends the document\'s fragment to the job\'s dispatch prompt file before launch (dry run unless --apply), policy put|list|get|resolve manages the improve.policy-document.v1 content-addressed store the records\' policyDigest fields name.', topic: 'integrations' },
   { cmd: 'steward disk [--apply] [--json]', desc: 'Measure Codex/Claude/Phantom log roots against retention + quota; dry run unless --apply (deletes oldest eligible files only).', topic: 'integrations' },
   { cmd: 'lanes fit --lane <lane> [--json]', desc: 'Show job kinds to send or avoid from measured PR rates.', topic: 'observability' },
   { cmd: 'lanes caps [--check <prompt-file>] [--json]', desc: 'Show which lanes can use gh, network or a browser, or which can run a job.', topic: 'observability' },

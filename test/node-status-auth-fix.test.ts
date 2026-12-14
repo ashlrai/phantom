@@ -125,7 +125,10 @@ describe('status/list gh-auth fix naming', () => {
     try {
       const store = new MemoryStore();
       let now = 1_000_000;
-      const deps = { store, now: () => now, phmVersion: version };
+      // installedClis pins the machine probe this test does not exercise —
+      // status's installed-clis clause would otherwise widen the rejoin
+      // hint this test asserts on any host with community CLIs installed.
+      const deps = { store, now: () => now, phmVersion: version, installedClis: () => [] as string[] };
       const nodes = () => new DriveNodes(store, { now: () => now });
       joinWithAuth(nodes, 'dead', 'build,gh,phm-3.30.89', 'missing');
       now += 60_000; // past the 30 s node TTL: the record is expired

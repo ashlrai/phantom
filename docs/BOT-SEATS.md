@@ -136,16 +136,17 @@ contradictory together, and a verdict no seat reports returns the view
 with an empty `seats` list and the same `handoffsSkipped`.
 
 `phm bots handoffs` is the fleet-wide dry-run: one read reports every roster
-seat's projected state, whether `planSeatHandoff`/`applySeatHandoff` would
-accept it (`eligible`), and the pending handoff records it would journal —
+seat's projected state, whether a work handoff would accept it (`eligible` —
+notice-debt retries aside, see the apply paragraph below), and the pending
+handoff records it would journal —
 the same deterministic ids a later per-seat apply dedupes on. Ineligible seats
 (active seats, and idle seats with no open work or handoff history) report
 `eligible: false` with no records instead of erroring, so the whole roster's
 handoff posture reads in one call. It writes nothing: no state transitions,
 releases, journals or notices. The dry-run read takes optional filters —
-`--seat <id>` keeps one roster entry (the config seat id or the bus participant label, exact match), `--eligible`/`--ineligible` keep only seats `apply` would accept or refuse (contradictory together), `--state <active|draining|idle>` keeps
+`--seat <id>` keeps one roster entry (the config seat id or the bus participant label, exact match), `--eligible`/`--ineligible` keep only seats a work handoff would accept or refuse (contradictory together), `--state <active|draining|idle>` keeps
 seats in one projected lifecycle state (a selected entry still reports its
-honest `eligible`/`handoffs`, so an active seat apply would refuse still
+honest `eligible`/`handoffs`, so an active seat a work handoff would refuse still
 shows), `--pending` keeps only seats still carrying pending handoff
 records, `--job <id>` keeps only records whose held work is that job — a
 `node-job` ref equal to the id, or a `bus-claim` key the work feed proves
@@ -172,7 +173,7 @@ notice-debt ledger's journaled `createdAt` narrows under. `job`, `key`,
 filters never fabricate rows and `apply:false` stays; a filtered read echoes the applied predicates as `filter` (absent on an unfiltered read, and a needle that normalizes to nothing is no predicate). The read also carries `notices`, the journaled
 notice-debt ledger — every `handoffs.jsonl` record whose bus or owner
 notice never reached a confirmed receipt status, exactly the set the next
-eligible apply retries — so "which handoffs still owe their notice"
+apply retries — so "which handoffs still owe their notice"
 answers on the same surface the plan dry-run reports instead of needing a
 second lookup in `work mine` or the unified inbox. `notices` is the
 `readSeatHandoffNotices` result (`ok` with `owed`/`skipped`, `missing` when
@@ -198,12 +199,16 @@ lookup. `phm agents bus work mine`'s `seats` section reads the same plan
 narrowed to the seats the queried agent denotes, so an agent sees its own
 pending seat handoffs inside the one per-agent digest. `phm bots handoffs
 --apply` is the fleet-wide apply: it runs the same per-seat
-`applySeatHandoff` for every eligible seat in roster order —
+`applySeatHandoff` for every seat a work handoff would accept plus every
+seat the notice-debt ledger proves is owed a notice, in roster order —
 journal-before-release, idempotent notices and stale-safe claim fencing
 unchanged — and reports each seat's outcome (`applied`, `skipped`,
 `contended` or `failed` with a fixed reason) instead of stopping at the
 first failure, so one command drains the whole roster and a re-run resumes
-where a partial apply stopped. The isolated fleet
+where a partial apply stopped. `eligible` in the apply result stays the
+seat's work-handoff verdict, so an `eligible:false` seat can still report
+`applied` when only its owed notices resent — no work moved and no new
+handoff journaled. The isolated fleet
 MCP server serves the same plan as `fleet_seat_handoffs` — the
 `phm bots handoffs` dry-run filters (`seat`, `state`, `pending`,
 `eligible`, `job`, `key`, `repo`, `contains`, `since`, `before`) as its only optional arguments,
@@ -226,7 +231,18 @@ server — so a native-MCP agent reads the same fleet-wide plan, applies
 the same filters and sees the same honest eligibility and pending-record
 rows without reaching for the isolated fleet server; it likewise takes
 no caller root or path, persists no lifecycle transition and never
-releases, applies or sends. The roster itself —
+releases, applies or sends. The fleet CLI spells the same dry-run plan
+`phm fleet seat-handoffs` — the identical `readSeatHandoffsPlan` read
+with the same filter grammar (`--seat`, `--state`, `--eligible`/
+`--ineligible`, `--pending`, `--job`, `--key`, `--repo`, `--contains`,
+`--since`/`--before`), `--root <absolute>` retargeting the fleet root
+the coordination table, identity registry and work feed read while the
+seat store stays `~/.phantom/bots`, `--frame <cli>` printing the same
+bounded untrusted block and `apply:false` on every result — so an
+agent living on `phm fleet` reads the fleet-wide handoff posture
+without shelling out to `phm bots` or reaching for an MCP server; the
+apply path stays on `phm bots handoffs --apply` /
+`phm bots handoff --seat <id> --apply`. The roster itself —
 per-seat quota evidence, projected lifecycle state, `acceptsNewWork` and
 open claims/jobs — reads as `fleet_bot_seats` on the isolated fleet
 server and as `ashlr_agent_bus_bot_seats` on the native `phm mcp`
@@ -235,8 +251,17 @@ gateway — both run the one shared adapter in
 `src/mcp/fleet-bot-seats.ts` shim re-exports for the fleet surface —
 the same seat views `phm bots seats --json` computes minus the
 persist-on-read lifecycle write (`persisted: false`), with
-secret-handle names and adapter internals kept out of the result. Both
-tools take the `seat`/`key`/`state`/`acceptsNewWork` read filters
+secret-handle names and adapter internals kept out of the result. The
+fleet CLI spells the same stripped roster `phm fleet bot-seats` — the
+identical `readAgentBusBotSeats` read with the same
+`seat`/`key`/`state`/`acceptsNewWork` filter grammar (`--seat`, `--key`,
+`--state`, `--accepts-new-work`/`--not-accepting-new-work`), every root
+server-owned (no `--root`, `--home` or clock flag a caller could
+retarget), `--frame <cli>` printing the same bounded untrusted block
+under the BOT SEATS markers and `--json` carrying it as `framed` — so
+an agent living on `phm fleet` reads which seats can accept new work
+without shelling out to `phm bots` or reaching for an MCP server. Both
+MCP tools take the `seat`/`key`/`state`/`acceptsNewWork` read filters
 `phm bots seats --seat|--key|--state|--accepts-new-work|--not-accepting-new-work`
 shares as their only optional arguments — `seat` the config seat id or
 bus participant label exact match, `key` the `claimKeysOverlap` verdict
@@ -274,7 +299,17 @@ configuration text, never authenticated identity, presence or
 authority — and the reads grant no claim, dispatch, merge or execution
 authority. Every key outside each tool's own argument set is refused
 before any store read, and the bot store, runs dir and route-sources
-root stay server-owned at the real account home.
+root stay server-owned at the real account home. The fleet CLI spells
+the same definition reads `ashlr fleet bots list|show <id>|explain <id>`
+— the identical `readAgentBusBots`/`readAgentBusBot` projections and
+`BOT_ID_PATTERN`/`parseAgentBusBotArgs` id rule, `--frame <cli>`
+printing the records as one bounded untrusted block under the BOT
+RECORDS markers with `--json` carrying it as `framed`, and the same
+`unavailable` verdict on a throwing or absent store — so an agent
+living on `ashlr fleet` answers "which bots are configured and what is
+each configured to do" without shelling out to `phm bots` or reaching
+for an MCP server; the seat roster, handoff plan, creation plan and
+seat messaging stay on their own verbs.
 
 Every bots read that echoes stored agent-authored text — `seats`,
 `handoffs` and `handoff` (plan and `--apply` receipt), `list`, `show` and
@@ -291,6 +326,11 @@ a CLI's next turn gets the same marking the bus reads produce.
 
 Handoff defaults to a dry-run plan. It refuses active seats; only draining seats
 or idle seats with work may hand off (completed handoffs allow harmless replay).
+Apply keeps that refusal for work — but a work-ineligible seat whose journaled
+handoff still owes a bus or owner notice is not refused outright: the apply
+retries only the unconfirmed receipts (idempotent sends, so a retry can never
+double-post) and releases or journals nothing. Without owed notice debt the
+same refusal the dry-run plan reports still throws.
 Open work consists of live coordination claims owned by `participantId` — or by
 any other routing label of the same registered bus identity (handle, `agent:`
 address, stable id or alias), the same owner matching `claim list --owner`
@@ -359,7 +399,7 @@ post. Notification failures do not undo release or expose exception text: apply 
 status — `posted`/`duplicate` on the bus note, `accepted`/`duplicate`/`sent`
 on the owner thread — suppresses a resend; every other recorded status
 (`failed`, `halted`, `refused`, `unavailable`, `unknown`) or a missing
-receipt is retried by the next eligible apply, since both sends dedupe on
+receipt is retried by the next apply, since both sends dedupe on
 the same keys and a retry can never double-post. The unified inbox `seats`
 source lists the still-owed set as `seat-notice` items until a confirmed
 status lands, `readSeatHandoffNotices` projects the same ledger for
@@ -448,6 +488,26 @@ every refusal carrying an `error`. Seat labels stay routing names, never
 authenticated identities, and a seat-to-seat send still needs both
 participantIds registered as bus identities — the same
 unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send` reports.
+
+`ashlr fleet seat-message --from <seat> --to <seat|owner> --text <text>
+[--kind note|context] [--thread <t>] [--ref <r>]... [--reply-to <id>]
+[--root <abs>] [--json]` is the fleet-CLI spelling of the same send —
+the verb an agent confined to `ashlr fleet` uses to speak AS a configured
+seat without shelling out to `phm` or reaching for an MCP server. It
+delegates to the same `runAgentBusSeatMessage` runner the MCP tool
+dispatches to, so the roster pre-check, seat/participantId resolution,
+owner-notice leg, secret-shape scrub and every honest verdict can never
+disagree across surfaces, and it prints the same
+`agent-bus.seat-message.v1` receipt as one JSON line either way. The
+flag grammar is the CLI's exact set — `--kind` outside note|context, a
+stray operand, a duplicate value flag or a `--ref` list over the v2
+bound is a usage error before dispatch — and `--root <absolute>`
+retargets only the fleet root the send resolves while the seat store
+(`~/.phantom/bots`), runs dir and owner-thread settings stay
+server-owned, the same split `phm bots message` keeps. Exit 0 on
+`posted`/`duplicate`/`accepted`/`sent`, 2 on `invalid` or a usage error
+(the fleet write-verb convention `fleet bus-send` keeps), 1 on any other
+refused or failed status.
 
 The console's `/bots` Seats section reads `GET /api/bots/seats`: display name,
 kind/provider, state, admission, quota evidence, current claims/jobs and recent

@@ -1858,7 +1858,8 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
   handoff save` — rate-limit, quota-exhausted and budget signals
   beside plain checkpoints and completions (otherwise only visible
-  through `phm checkpoint handoff list|show`, the
+  through `phm checkpoint handoff list|show`,
+  `ashlr fleet session-handoffs list|show`, the
   fleet_session_handoffs MCP tool, unified-inbox, bus-status and
   bus-work-mine — point-in-time surfaces answering what one
   checkpoint says now, never what keeps happening). A (lane, signal)

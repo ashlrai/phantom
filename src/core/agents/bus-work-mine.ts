@@ -1902,7 +1902,8 @@ export type BusWorkMineSeats =
 
 /** One journaled seat handoff whose bus or owner notice never reached a
  * confirmed receipt — the debt `applySeatHandoff` retries on its next
- * eligible apply. `handoffId` is both the journal dedupe id and the bus
+ * apply, whatever the seat's work-handoff eligibility. `handoffId` is both
+ * the journal dedupe id and the bus
  * notice's envelope id when it posted, so `--id` can match it exactly. */
 export interface BusWorkMineSeatNotice {
   /** Journal dedupe id and the bus notice envelope id when posted. */

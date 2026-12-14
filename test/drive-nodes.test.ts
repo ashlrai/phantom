@@ -66,6 +66,55 @@ describe('owner-scoped routing preview', () => {
     expect(f.a.pull(worker)?.job.id).toBe('acme-next');
   });
 
+  it('scopes the plan preview to a comma-separated owner list like status and list', () => {
+    const f = fixture();
+    f.a.join('shared', { owners: ['acme', 'beta', 'ops'], slots: 2 })!;
+    f.a.enqueue('acme-job', { owner: 'acme' });
+    f.a.enqueue('beta-job', { owner: 'beta' });
+    f.a.enqueue('ops-job', { owner: 'ops' });
+
+    const { routes } = executeNodeFleet('plan', ['--owner', 'acme,beta'], f.a);
+    expect(routes).toEqual([
+      expect.objectContaining({ jobId: 'acme-job', owner: 'acme', nodeId: 'shared' }),
+      expect.objectContaining({ jobId: 'beta-job', owner: 'beta', nodeId: 'shared' }),
+    ]);
+    expect(routes).toEqual(f.a.view(['acme', 'beta']).routes);
+    expect(f.a.plan(['acme', 'beta'])).toEqual(f.a.view(['acme', 'beta']).routes);
+    // A repeated scope collapses to the same preview, matching view's dedupe.
+    expect(executeNodeFleet('plan', ['--owner', 'acme,acme'], f.a).routes)
+      .toEqual(executeNodeFleet('plan', ['--owner', 'acme'], f.a).routes);
+  });
+
+  it('keeps shared-slot competition inside a multi-owner plan preview', () => {
+    const f = fixture();
+    const worker = f.a.join('shared', { owners: ['acme', 'beta'], slots: 1 })!;
+    f.a.enqueue('acme-first', { owner: 'acme' });
+    f.a.enqueue('beta-next', { owner: 'beta' });
+
+    const { routes } = executeNodeFleet('plan', ['--owner', 'acme,beta'], f.a);
+    expect(routes).toEqual([
+      expect.objectContaining({ jobId: 'acme-first', owner: 'acme', nodeId: worker.nodeId }),
+      expect.objectContaining({ jobId: 'beta-next', owner: 'beta', nodeId: null, fix: expect.stringContaining('no free job slots') }),
+    ]);
+    expect(routes).toEqual(f.a.view(['acme', 'beta']).routes);
+  });
+
+  it('refuses a malformed plan --owner list as usage, never a widened preview', () => {
+    const f = fixture();
+    f.a.enqueue('acme-job', { owner: 'acme' });
+    for (const args of [
+      ['--owner', ''],
+      ['--owner', 'acme,'],
+      ['--owner', ',acme'],
+      ['--owner', 'acme,,beta'],
+      ['--owner', 'bad scope'],
+      ['--owner', 'acme,bad scope'],
+    ]) {
+      expect(() => executeNodeFleet('plan', args, f.a)).toThrowError(
+        expect.objectContaining({ code: 'bad-owner', exit: 2 }));
+    }
+  });
+
   it('inlines each job\'s route verdict on the status JobView', () => {
     const f = fixture();
     const worker = f.a.join('box', { owners: ['acme'], caps: ['build'], slots: 2 })!;
@@ -867,10 +916,12 @@ describe('pull open-work count', () => {
     f.a.enqueue('needs-build', { owner: 'o', requires: ['phm-99.0.0'] });
     // The job is fenced on the missing build marker, but capsNeeded stays
     // empty: no --caps choice serves a version cap — self-update does — so
-    // the field is omitted rather than teach an unadvertisable cap.
+    // capsNeeded is omitted rather than teach an unadvertisable cap.
+    // capsVersion names the build the fence actually waits on, so an empty
+    // capsNeeded never reads as an unexplained fence.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 1,
-        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0, capsVersion: ['phm-99.0.0'] } });
   });
   it('never lists a required local-model cap as an addable --caps either', () => {
     const f = fixture();
@@ -2371,7 +2422,10 @@ describe('text output names outcomes in plain words', () => {
     let now = 1_000_000;
     const deps = { store, now: () => now,
       // A bare beat self-measures capacity and host stats on this machine; the
-      // stub keeps those samples deterministic and off the real probes.
+      // stub keeps those samples deterministic and off the real probes. The
+      // installed-CLI list is the same class: status's installed-clis clause
+      // reads it, and these tests assert the rejoin hints it would widen.
+      installedClis: () => [] as string[],
       beatSample: {
         measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
         hostStats: () => ({ sampledAtMs: now, uptimeSeconds: 1, load: [1, 1, 1],
@@ -2400,7 +2454,7 @@ describe('text output names outcomes in plain words', () => {
       // enqueue names the id and the node the plan routes it to; a duplicate
       // id is a fact, not a failure.
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j1. Routes to box.');
+      expect(last(lines)).toBe(`Enqueued j1. Routes to box — pull: phm node pull --node box --session ${session}.`);
       expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toBe('Job j1 already exists; nothing changed.');
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
@@ -2457,6 +2511,27 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status names a multi-scope --owner as scopes, not one literal "a,b" scope', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // An empty multi-scope read pluralizes the header and the empty lines,
+      // while the rejoin hint keeps the canonical comma-joined --owner value.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,beta'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme,beta'], deps)).toBe(0);
+      expect(last(lines).split('\n')[0]).toBe('Owner scopes: acme, beta');
+      // Scopes the store does not know still pluralize; the known-scope
+      // correction and the rejoin hint are unchanged.
+      expect(await cmdNodeFleet('status', ['--owner', 'x,y'], deps)).toBe(0);
+      expect(last(lines)).toBe([
+        'Owner scopes: x, y',
+        'No nodes joined in these scopes.',
+        'No jobs queued in these scopes.',
+        'This store knows: acme, beta — none of the requested scopes have nodes or jobs here.',
+        'Join this computer: phm node join --owner x,y --watch',
+      ].join('\n'));
     } finally { vi.restoreAllMocks(); }
   });
   it('complete names the pull that asks for the next job', async () => {
@@ -2678,7 +2753,7 @@ describe('text output names outcomes in plain words', () => {
       expect(await cmdNodeFleet('enqueue', ['--job', 'j3', '--owner', 'acme', '--requires', 'gh'], deps)).toBe(0);
       expect(last(lines)).toBe("Enqueued j3. No node owned by 'acme' advertises every required cap (gh). gh jobs also need a working gh login on that machine — run 'gh auth login' there; the join probes it once and a missing login stays fenced until a --probe-auth beat reports ok. On box, leave and rejoin — phm node leave --node box --session 1; then rejoin with: phm node join --node box --owner acme --caps build,gh --watch");
       expect(await cmdNodeFleet('enqueue', ['--job', 'j4', '--owner', 'acme', '--requires', 'build'], deps)).toBe(0);
-      expect(last(lines)).toBe('Enqueued j4. Routes to box.');
+      expect(last(lines)).toBe('Enqueued j4. Routes to box — pull: phm node pull --node box --session 1.');
       expect(await cmdNodeFleet('enqueue', ['--job', 'j5', '--owner', 'acme', '--requires', 'build', '--json'], deps)).toBe(0);
       expect(JSON.parse(last(lines))).toMatchObject({ command: 'enqueue', jobId: 'j5', enqueued: true,
         route: { nodeId: 'box' } });
@@ -3226,16 +3301,18 @@ describe('text output names outcomes in plain words', () => {
       executeNodeFleet('enqueue', ['--job', 'needs-build', '--owner', 'acme', '--requires', 'phm-99.0.0'], nodes);
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number;
-        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } }[] };
+        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsVersion?: string[] } }[] };
       const worker = view.nodes.find(n => n.nodeId === 'worker')!;
       expect(worker.openJobs).toBe(1);
       // jobs counts fenced jobs; caps/auth count fence kinds (needs-gh carries
-      // both); capsNeeded unions the addable caps and drops the version
-      // marker no --caps list can advertise — the pull fenced rule.
-      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] });
-      // Text mode names the count, the fence kinds and the caps a rejoin adds.
+      // both); capsNeeded unions the addable caps, drops the version marker no
+      // --caps list can advertise onto capsVersion — the pull fenced rule.
+      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0,
+        capsNeeded: ['aider', 'gh'], capsVersion: ['phm-99.0.0'] });
+      // Text mode names the count, the fence kinds, the caps a rejoin adds and
+      // the build the version fence waits on.
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh');
+      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh; build caps phm-99.0.0 — `phm node self-update`');
       // --json stays the bare scoped view: the fenced block rides the node.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('fenced=3');
@@ -3719,26 +3796,31 @@ describe('fleet flag value validation', () => {
       expect(err.fix).toContain('phm node --help');
     }
   });
-  it('keeps owner scope a list on join/status but a single scope on plan/enqueue', () => {
+  it('keeps owner scope a list on join/status/plan but a single scope on enqueue/withdraw/result', () => {
     const f = fixture();
-    // join and status accept a comma list of scopes.
+    // join, status and plan accept a comma list of scopes — plan's is the
+    // same read filter view() already takes, so a multi-scope node previews
+    // exactly its scopes with one command.
     expect(executeNodeFleet('join', ['--node', 'multi', '--owner', 'acme,ops', '--caps', 'build,gh'], f.a))
       .toMatchObject({ owners: ['acme', 'ops'] });
     expect(executeNodeFleet('status', ['--owner', 'acme,ops'], f.a)).toHaveProperty('owners');
-    // plan, enqueue, withdraw and result take exactly one scope: a comma list
+    expect(executeNodeFleet('plan', ['--owner', 'acme,ops'], f.a)).toHaveProperty('routes');
+    // enqueue, withdraw and result name one job in one scope: a comma list
     // is a malformed value there, never a silent empty plan or scope.
     for (const [verb, args] of [
-      ['plan', ['--owner', 'acme,ops']],
       ['enqueue', ['--job', 'j1', '--owner', 'acme,ops']],
       ['withdraw', ['--job', 'j1', '--owner', 'acme,ops']],
       ['result', ['--job', 'j1', '--owner', 'acme,ops']],
     ] as const) {
       expect(run(verb, [...args], f), verb).toMatchObject({ code: 'bad-owner', exit: 2 });
     }
-    // An empty or all-invalid list is refused on the list verbs too.
+    // An empty or all-invalid list is refused on every list verb, plan
+    // included — an explicit --owner that names no scope is bad usage,
+    // never a silently widened preview.
     for (const args of [['--owner', ''], ['--owner', ' , '], ['--owner', 'acme,,bad id']]) {
       expect(run('status', args, f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
       expect(run('join', ['--node', 'n2', ...args], f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
+      expect(run('plan', args, f), args.join(' ')).toMatchObject({ code: 'bad-owner', exit: 2 });
     }
   });
   it('refuses malformed caps, packs and secret names on enqueue and join', () => {
@@ -3806,6 +3888,30 @@ describe('fleet flag value validation', () => {
       const err = run(verb, [...args], f);
       expect(err.fix, `${verb} ${args.join(' ')}`).toMatch(/Run: phm node --help$/);
       expect(err.fix!.match(/Run: phm node --help/g), `${verb} ${args.join(' ')}`).toHaveLength(1);
+    }
+  });
+  it('names --secrets when --requires is given a secret NAME', () => {
+    const f = fixture();
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME; a SCREAMING_SNAKE entry or the fleet market's secrets:NAME
+    // spelling is not a capability any node advertises, so the refusal names
+    // the sibling --secrets flag instead of only the cap format. The fix keeps
+    // the single trailing help pointer the composed list fix guarantees.
+    for (const requires of ['AWS_KEY', 'secrets:DEPLOY_KEY', 'build,DB_PASS']) {
+      const err = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', requires], f);
+      expect(err, requires).toMatchObject({ code: 'bad-requires', exit: 2 });
+      expect(err.fix, requires).toContain('go in --secrets, not --requires');
+      expect(err.fix, requires).toMatch(/Run: phm node --help$/);
+    }
+    // A short all-caps entry is a capability typo (GH for gh), not a secret
+    // name — it keeps the plain cap fix, and join's --caps has no --secrets
+    // sibling so it never names one either.
+    for (const [verb, args] of [
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'GH']],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', 'AWS_KEY']],
+    ] as const) {
+      const err = run(verb, [...args], f);
+      expect(err.fix, `${verb} ${args.join(' ')}`).not.toContain('--secrets');
     }
   });
   it('names the embedded-task failure instead of the store fix', () => {

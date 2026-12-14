@@ -163,8 +163,9 @@ Pending and ambiguous routes surface read-only as `leader-network` items in
 deliveries each name their own kind — so the backlog is visible without
 taking the writer lock. The whole ledger, including routes that already
 delivered cleanly and so never reach the inbox items, reads through
-`phm comms leader-network` and the `fleet_leader_network` /
-`ashlr_comms_leader_network` MCP tools on the one shared adapter.
+`phm comms leader-network`, `ashlr fleet leader-network` and the
+`fleet_leader_network` / `ashlr_comms_leader_network` MCP tools on the
+one shared adapter.
 `--frame <cli>` prints the same rows inside one bounded block marked
 untrusted under BEGIN/END UNTRUSTED LEADER NETWORK markers — request rows
 carry the scrubbed channel-relayed text the plain list omits — and

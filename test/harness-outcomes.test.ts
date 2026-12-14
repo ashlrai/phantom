@@ -12,8 +12,15 @@ function dispatch(over: Record<string, unknown>): FleetJournalRecord {
     proposalId: null, spentUsd: 0, seatDecision: null, hold: null, ...over,
   } as FleetJournalRecord;
 }
-const landing = (proposalId: string, h: number, kind: 'merge' | 'revert' = 'merge'): FleetJournalRecord =>
-  ({ v: 1, type: 'landing', at: at(h), landingId: `l-${proposalId}-${kind}`, kind, repo: 'a/b', prNumber: 1, proposalId });
+// Real journal shape: a merge landing carries its proposalId; a revert carries
+// none and names the merge landing it undoes through revertsLandingId (the
+// merge's own landingId, `l-<proposal>-merge` here).
+const landing = (proposalId: string, h: number, kind: 'merge' | 'revert' = 'merge'): FleetJournalRecord => {
+  const landingId = `l-${proposalId}-${kind}`;
+  return kind === 'revert'
+    ? { v: 1, type: 'landing', at: at(h), landingId, kind, repo: 'a/b', prNumber: 2, proposalId: null, revertsLandingId: `l-${proposalId}-merge` }
+    : { v: 1, type: 'landing', at: at(h), landingId, kind, repo: 'a/b', prNumber: 1, proposalId };
+};
 
 describe('projectHarnessOutcomes', () => {
   const rows: FleetJournalRecord[] = [
@@ -72,6 +79,33 @@ describe('projectHarnessOutcomes', () => {
     expect(out.rows).toEqual([
       { versionId: 'h-old', dispatches: 2, merges: 1, mergeRate: 1 / 2, medianCostUsd: null, medianWallMs: 3_600_000 },
       { versionId: 'h-new', dispatches: 2, merges: 1, mergeRate: 1 / 2, medianCostUsd: null, medianWallMs: 3_600_000 },
+    ]);
+  });
+
+  it('clears a merge credit through the revert row’s revertsLandingId link', () => {
+    // The real journal shape: the revert carries proposalId null and names the
+    // merge landing it undoes; the merge's own landingId resolves back to p1.
+    const merge: FleetJournalRecord = { v: 1, type: 'landing', at: at(9), landingId: 'land-merge-1', kind: 'merge', repo: 'a/b', prNumber: 10, proposalId: 'p1' };
+    const revert: FleetJournalRecord = { v: 1, type: 'landing', at: at(4), landingId: 'land-revert-1', kind: 'revert', repo: 'a/b', prNumber: 11, proposalId: null, revertsLandingId: 'land-merge-1' };
+    const out = projectHarnessOutcomes([
+      dispatch({ proposalId: 'p1', harnessVersionId: 'h-1', at: at(10) }),
+      merge, revert,
+    ], NOW);
+    expect(out.rows).toEqual([
+      { versionId: 'h-1', dispatches: 1, merges: 0, mergeRate: 0, medianCostUsd: null, medianWallMs: null },
+    ]);
+  });
+
+  it('leaves the merge credited when the revert names a landing it cannot resolve', () => {
+    // A revert whose revertsLandingId matches no merge landing in the journal
+    // proves nothing about which proposal it undid — the merge stands.
+    const revert: FleetJournalRecord = { v: 1, type: 'landing', at: at(4), landingId: 'land-revert-x', kind: 'revert', repo: 'a/b', prNumber: 11, proposalId: null, revertsLandingId: 'land-merge-missing' };
+    const out = projectHarnessOutcomes([
+      dispatch({ proposalId: 'p1', harnessVersionId: 'h-1', at: at(10) }),
+      landing('p1', 9), revert,
+    ], NOW);
+    expect(out.rows).toEqual([
+      { versionId: 'h-1', dispatches: 1, merges: 1, mergeRate: 1, medianCostUsd: null, medianWallMs: 3_600_000 },
     ]);
   });
 

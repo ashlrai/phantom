@@ -20,14 +20,14 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export type AgentActivityStage = 'queued' | 'running' | 'finished' | 'published' | 'merged' | 'closed' | 'unknown';
+type AgentActivityStage = 'queued' | 'running' | 'finished' | 'published' | 'merged' | 'closed' | 'unknown';
 
-export interface AgentActivityEvent {
+interface AgentActivityEvent {
   at: string;
   event: string;
 }
 
-export interface AgentActivityJob {
+interface AgentActivityJob {
   job: string;
   lane: string | null;
   repo: string | null;
@@ -60,7 +60,7 @@ export interface AgentActivityJob {
   lastEventAt: string;
 }
 
-export interface VerifiedLaneRollup {
+interface VerifiedLaneRollup {
   eligible: number;
   verified: number;
   failed: number;
@@ -405,9 +405,11 @@ async function readLedgerTail(opts: AgentActivityOptions): Promise<{ text: strin
     const fh = await open(path, 'r');
     try {
       const { size } = await fh.stat();
-      const start = Math.max(0, size - TAIL_BYTES);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, size - TAIL_BYTES - 1);
       const truncated = start > 0;
-      const buf = Buffer.alloc(Math.min(size, TAIL_BYTES));
+      const buf = Buffer.alloc(size - start);
       await fh.read(buf, 0, buf.length, start);
       let text = buf.toString('utf8');
       if (truncated) text = text.slice(text.indexOf('\n') + 1); // drop the partial first line

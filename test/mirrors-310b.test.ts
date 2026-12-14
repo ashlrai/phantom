@@ -737,4 +737,31 @@ describe('mirror dependencies (review c0)', () => {
     // The lockfile is untouched (frozen).
     expect(readFileSync(join(dir, 'package-lock.json'), 'utf8')).toBe(EMPTY_NPM_LOCK('p'));
   }, REAL_IO_TIMEOUT);
+
+  it('mirror list shows each repo\'s dependency/prep verdict in a DEPS column', async () => {
+    nodeRepo('acme/node');
+    nodeRepo('acme/broken');
+    origin('acme/plain');
+    const installer = fakeInstaller();
+    await ensureMirror({ nameWithOwner: 'acme/node' }, deps({ installDependencies: installer.install }));
+    await ensureMirror({ nameWithOwner: 'acme/plain' }, deps({ installDependencies: installer.install }));
+    const failing = fakeInstaller({ ok: false, reason: 'npm ci failed: ETARGET' });
+    await ensureMirror({ nameWithOwner: 'acme/broken' }, deps({ installDependencies: failing.install }));
+
+    let out = '';
+    const spy = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk: unknown) => { out += String(chunk); return true; }) as never);
+    try {
+      expect(await runMirrorCli(['list'])).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(out).toContain('DEPS');
+    const line = (name: string) => out.split('\n').find((l) => l.includes(name))!;
+    // 'installed' names the manager and the recorded install age; 'none' is a
+    // repo with nothing to install; 'failed' matches the sync-failed verdict.
+    expect(line('acme/node')).toMatch(/npm·\d+[mhd]/);
+    expect(line('acme/plain')).toContain('none');
+    expect(line('acme/broken')).toContain('failed');
+    expect(line('acme/broken')).toContain('sync failed');
+  }, REAL_IO_TIMEOUT);
 });

@@ -79,7 +79,13 @@ two journals into a `proposalPrs` block — per-PR rows plus per-state and
 per-kind tallies, per recorded PR url so a proposal reopened as a new draft
 keeps each verdict — and every completed pass journals one row to
 `metrics/improve-scheduled-syncs.jsonl` so the shared scheduled-sync feed
-folds recurring adverse signals and stalls into discovery.
+folds recurring adverse signals and stalls into discovery. Because GitHub's
+PR state never changes after a revert, a journaled `merged` is resolved
+through the shared standing revert set (`standingRevertedPrKeys` — the same
+union the outcome ledger, fleet outcome fold, outside-PR verdicts and eval
+report join) and reported as `reverted` when the merge did not hold: it is
+post-merge harm, counted as its own tally and never folded into held
+acceptance or review rejection.
 
 ### Measured outcomes (`src/core/improve/outcomes.ts`, `measure.ts`, `promote.ts`)
 
@@ -255,9 +261,18 @@ clobbered, conflicting same-version rows abort the feed, and a file whose
 merged rows are unchanged is left byte-for-byte intact.
 
 The jobs half folds the tail of the fleet jobs ledger
-(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus terminal
+(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus the
+synthesized `job_terminated` rows the runs directory's termination
+journals carry — the watchdog's REAP kills on `dispatch-events.log`,
+stray-stop kills on `queue/job-stops.jsonl` and ghost closes on
+`queue/stuck-jobs.jsonl`, deaths that never reach a terminal jobs.jsonl
+row — plus terminal
 cloud and Devin task records and the outside-PR outcome journal
 (`<runs>/metrics/outside-pr-outcomes.jsonl`) into `retro-input/jobs.jsonl`.
+A synthesized kill resolves `failed` only for a job the retained tail
+never resolved to a terminal verdict: recorded jobs.jsonl outcomes stay
+authoritative, the same never-override rule the sibling outcome folds
+apply.
 Only explicit
 terminal outcomes become jobs (MERGED counts as `succeeded`;
 FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as

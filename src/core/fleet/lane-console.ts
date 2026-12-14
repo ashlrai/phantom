@@ -146,7 +146,7 @@ export interface FleetLaneView {
     by: 'autobackoff' | 'manual' | null;
     since: string | null;
   } | null;
-  /** One verdict: ok | held | starved | wasteful | drained, with a plain reason (lane-badge.ts). */
+  /** One verdict: ok | held | starved | wasteful | drained | unknown, with a plain reason (lane-badge.ts). 'unknown' means no lane activity was measured — the sources could not support any verdict. */
   health: LaneHealth;
 }
 
@@ -198,7 +198,7 @@ export interface FleetLaneSnapshot {
  * lane-console must not import the empty-jobs report cluster itself because
  * it sits inside the Tier-1 authority import closure.
  */
-export type LaneEmptyNotesProvider = (runsDir: string, nowMs: number) => Promise<ReadonlyMap<string, string>>;
+type LaneEmptyNotesProvider = (runsDir: string, nowMs: number) => Promise<ReadonlyMap<string, string>>;
 
 export interface FleetLaneConsoleOptions {
   /** Router queue directory. Default `~/.ashlr-runs/queue`. Must be absolute when given. */
@@ -1273,6 +1273,7 @@ export async function getFleetLaneSnapshot(options: FleetLaneConsoleOptions = {}
       merged: view.mergesPerHour === null ? null : Math.round(view.mergesPerHour * (mergeWindowMs / 3_600_000)),
       windowMinutes: Math.round(mergeWindowMs / 60_000),
       liveJobs: view.liveJobs,
+      queueDepth: view.queueDepth,
     }, now.getTime());
     const note = emptyNotes.get(view.lane);
     if (note) view.health.emptyNote = note;

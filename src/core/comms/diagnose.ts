@@ -1,7 +1,8 @@
 /**
  * RQ-PHX-EMAILDIAGNOSE04SQU1 — the comms diagnose projection behind
- * `phm comms diagnose --json` and the fleet MCP `fleet_comms_diagnose`
- * tool: one read-only rollup answering "is comms healthy" from local
+ * `phm comms diagnose --json`, `ashlr fleet comms-diagnose` and the
+ * fleet MCP `fleet_comms_diagnose`/`ashlr_comms_diagnose` tools: one
+ * read-only rollup answering "is comms healthy" from local
  * evidence alone.
  *
  * The projection joins the same per-leg reads the CLI always ran —
@@ -529,4 +530,24 @@ export async function diagnoseComms(deps: CommsDiagnoseDeps = {}): Promise<Comms
     },
     email, commsAgent, checks,
   };
+}
+
+/**
+ * The human-readable lines `phm comms diagnose` and `ashlr fleet
+ * comms-diagnose` both print — one renderer in core so the two spellings
+ * can never disagree on a check's verdict, count or coverage note. Every
+ * line is fixed-code evidence: check ids, states, reasons and next steps
+ * plus the request-store and email-outbox counts the result already
+ * carries — never paths, handles, addresses, subjects, bodies, tokens or
+ * exception text.
+ */
+export function commsDiagnoseLines(result: CommsDiagnoseResult): string[] {
+  const lines = ['Channel diagnostics (local evidence only; delivery unverified)'];
+  for (const check of result.checks) lines.push(`${check.id}: ${check.state} (${check.reason}); next: ${check.nextStep}`);
+  if (result.requests.windowed === true) lines.push('requests-store: read covered the newest tail only — older records unobserved');
+  if (result.requests.skipped !== undefined && result.requests.skipped > 0) lines.push(`requests-store: ${result.requests.skipped} damaged request record${result.requests.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  if (result.requests.sendFailing !== null && result.requests.sendFailing > 0) lines.push(`requests-store: ${result.requests.sendFailing} pending request${result.requests.sendFailing === 1 ? '' : 's'} recording failed sends — each rejection counts toward the undelivered-expiry budget`);
+  if (result.email.counts) lines.push(`email-outbox-counts: queued=${result.email.counts.queued} drafted=${result.email.counts.drafted} sent=${result.email.counts.sent} stuck=${result.email.counts.stuck} (local evidence only)`);
+  lines.push('email: config and counts are local evidence only; not Gmail triage coverage or proof of delivery');
+  return lines;
 }

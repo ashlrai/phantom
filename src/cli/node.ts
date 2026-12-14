@@ -159,16 +159,25 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   }
   if (args[0] === 'lanes' && !args.includes('--help') && !args.includes('-h')) {
     const flags = args.slice(1);
+    // `node lanes` reads the lane plan — the config, the loopback endpoint
+    // and cli probes, the node records — and writes nothing; `--init` alone
+    // mutates (it writes local-lanes.json). The read-only invocation carries
+    // the sibling verbs' `readOnly: true` marker on both envelopes so a
+    // --json consumer tells a report from an actionable reply without a verb
+    // table; --init stays unmarked, the same boundary `light restock --apply`
+    // draws — a doubled --init is still a write-intent invocation.
+    const readOnly = !flags.includes('--init');
     const count = (flag: string) => flags.filter(a => a === flag).length;
     if (flags.some(a => a !== '--json' && a !== '--init') || count('--json') > 1 || count('--init') > 1) {
       const lanesUsage = 'Usage: phm node lanes [--init] [--json]';
       if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lanes',
+        ...(readOnly ? { readOnly: true } : {}),
         error: { code: 'usage', message: lanesUsage, fix: 'Run: phm node --help' } }));
       else console.error(lanesUsage);
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitCommand, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
     const { localLaneNodeReports } = await import('./node-fleet.js');
     const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
@@ -198,7 +207,17 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // — the join that would carry them; a pool machine reports nothing.
     const laneReport = await localLaneNodeReports(probe.plan, deps);
     const laneNodes = laneReport.nodes;
-    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+    // `localLaneInit` names the `--init` this verb itself runs when the plan
+    // is held only by an absent local-lanes.json — the same field the join
+    // reply and contributor status carry for the identical state, so a
+    // --json consumer reads the runnable remediation off the report instead
+    // of parsing the backoffReason prose or knowing the verb table. Text mode
+    // already prints it through localLaneInitHint on the caps line; --init
+    // itself leaves the field absent because the written config no longer
+    // reads as absent (and a failed write still names the retry).
+    const laneInit = localLaneInitCommand(probe);
+    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', ...(readOnly ? { readOnly: true } : {}), configPath, ...(init ? { init } : {}),
+      ...(laneInit === null ? {} : { localLaneInit: laneInit }),
       ...(endpoint === null ? {} : { endpoint, ...(cli === undefined ? {} : { cli }) }), ...probe,
       ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };

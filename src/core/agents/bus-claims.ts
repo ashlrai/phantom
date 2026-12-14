@@ -17,10 +17,11 @@ import { CLAIM_MAX_LEASE_MS, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey,
 import { agentChannelNameSchema, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { busReadContains, busReadContainsMatch } from './bus-unified.js';
-import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+import { BUS_FEED_OPEN_STATUSES, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch,
   BUS_WORK_FEED_CONTAINS_MAX, busWorkJobDivergedResult, projectBusWorkFeedView, readBusWorkFeed,
-  type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+  type BusWorkFeedHold, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
+import { scrubSecrets } from '../util/scrub.js';
 
 export interface BusClaimOptions {
   /** Coordination store root; defaults to the shared fleet root. */
@@ -1359,6 +1360,83 @@ export function listBusClaims(options: BusClaimsListOptions = {}): BusClaimsList
     ...(idJobs === undefined ? {} : { idJobs }) };
 }
 
+/** `RQ-1(running) "Fix the feed" detail="why" [tier=.. scope=.. acceptance=..] post=<id> [status=<id>]` — the
+ * blocked job named by its announcement title, newest status detail, declared
+ * dispatch spec when it carries one and the retained receipts behind it,
+ * display-clipped. Shared by the claims list's `--jobs` join and the
+ * `work claim`/`work claim-next` result lines so every surface renders the
+ * same job label. */
+export function busClaimJobLabel(job: BusClaimJobRef & { dispatch?: WorkDispatch }): string {
+  // eslint-disable-next-line no-control-regex
+  const flat = (value: string): string => scrubSecrets(value).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const clip = (value: string, max: number): string => {
+    const text = flat(value);
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  };
+  const title = clip(job.title, 80);
+  const detail = job.detail === undefined ? '' : clip(job.detail, 80);
+  return `${job.id}(${job.status})${title === '' ? '' : ` "${title}"`}` +
+    `${detail === '' ? '' : ` detail="${detail}"`}` +
+    `${busWorkJobDispatch(job.dispatch)}` +
+    ` post=${job.postId}${job.statusId === null ? '' : ` status=${job.statusId}`}`;
+}
+
+/**
+ * Human-readable claims-list lines shared by `phm agents bus claim list` and
+ * `ashlr fleet bus-claims`: one line per live claim — key, owner label, origin
+ * class, lease expiry and source id — with the `--jobs` join appending the
+ * announced feed jobs the claim provably blocks (`jobs=none`, `jobs=unknown`
+ * while the feed read is not ok, or the `busClaimJobLabel` list), then the
+ * `claims=… source=… as-of=…` summary carrying the owner/excludeOwner
+ * resolution reports, the feed/job/diverged/result/provider/status/tier/
+ * announcer/excludeAnnouncer/to/priority/channel/topic/id scope counts and the
+ * matched/omitted page counts, so every surface renders the same table
+ * identically. A non-ok result prints its own state line — `invalid`
+ * callers print their flag-specific usage message instead, the same split the
+ * agents bus dispatcher keeps.
+ */
+export function formatBusClaimsList(result: BusClaimsListResult, options: { jobs?: boolean } = {}): string[] {
+  const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
+  const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
+  if (result.status !== 'ok') {
+    return [`${result.status} claims=unknown${feedNote}${feedSkippedNote} as-of=${result.asOf}`];
+  }
+  const wantsJobs = options.jobs === true;
+  const ownerNote = result.owner === undefined ? '' :
+    ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+  const excludeNote = result.excludeOwner === undefined ? '' :
+    ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+  const jobNote = result.job === undefined ? '' :
+    ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
+  const divergedNote = result.divergedJobs === undefined ? '' : ` divergedJobs=${result.divergedJobs}`;
+  const resultNote = result.resultJobs === undefined ? '' : ` resultJobs=${result.resultJobs}`;
+  const providerNote = result.providerJobs === undefined ? '' : ` providerJobs=${result.providerJobs}`;
+  const statusNote = result.statusJobs === undefined ? '' : ` statusJobs=${result.statusJobs}`;
+  const tierNote = result.tierJobs === undefined ? '' : ` tierJobs=${result.tierJobs}`;
+  const announcerNote = result.announcerJobs === undefined ? '' : ` announcerJobs=${result.announcerJobs}`;
+  const excludeAnnouncerNote = result.excludeAnnouncerJobs === undefined ? '' : ` excludeAnnouncerJobs=${result.excludeAnnouncerJobs}`;
+  const toNote = result.toJobs === undefined ? '' : ` toJobs=${result.toJobs}`;
+  const priorityNote = result.priorityJobs === undefined ? '' : ` priorityJobs=${result.priorityJobs}`;
+  const channelNote = result.channelJobs === undefined ? '' : ` channelJobs=${result.channelJobs}`;
+  const topicNote = result.topicJobs === undefined ? '' : ` topicJobs=${result.topicJobs}`;
+  const idNote = result.idJobs === undefined ? '' : ` idJobs=${result.idJobs}`;
+  // `limit` pages the filtered list: matched is the true filtered total
+  // before the slice and omitted the claims beyond the shown page — the
+  // same honest-truncation pair work feed --limit reports, so a cut
+  // never passes a truncated slice off as the whole table.
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+  return [
+    ...result.claims.map(row => {
+      const base = `${row.key} owner=${row.owner} origin=${row.origin} until=${new Date(row.leaseUntil).toISOString()} source=${row.sourceId}`;
+      if (!wantsJobs) return base;
+      if (result.feed !== 'ok') return `${base} jobs=unknown`;
+      const blocked = row.jobs ?? [];
+      return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(busClaimJobLabel).join(',')}`;
+    }),
+    `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${providerNote}${statusNote}${tierNote}${announcerNote}${excludeAnnouncerNote}${toNote}${priorityNote}${channelNote}${topicNote}${idNote}${pageNote} as-of=${result.asOf}`,
+  ];
+}
+
 // ─── Job-level claims ───────────────────────────────────────────────
 
 /** The announced feed job a claim targets, echoed on every outcome that found it. */
@@ -1705,13 +1783,16 @@ export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
  * candidate could be claimed this pass: `candidates` counts the filtered
  * open jobs with declared claim keys the claims-joined feed showed —
  * `held` counts the candidates whose in-scope declared keys are all held
- * (every declared key, or under `claimKey` only the keys overlapping the
- * query — a job whose overlapping keys are all held while a
- * non-overlapping sibling stays free still counts held, since the walk
- * never leases out-of-scope), either
- * proven by complete hold coverage at scan time or observed when every
- * tried key answered `conflict` — a live claim on that key, possibly the
- * requester's own — and `attempted` the total key attempts, so
+ * against this requester (every declared key, or under `claimKey` only the
+ * keys overlapping the query — a job whose overlapping keys are all held
+ * while a non-overlapping sibling stays free still counts held, since the
+ * walk never leases out-of-scope): either proven by complete hold coverage
+ * at scan time — owner-agnostic, so the shown holds are then re-checked for
+ * the one exemption `acquireCoordination` applies, a same-owner team lease,
+ * before the candidate counts held — or observed when every tried key
+ * answered `conflict` — a live claim on that key that blocks this owner,
+ * possibly the requester's own non-team claim — and `attempted` the total
+ * key attempts, so
  * `candidates - held` names candidates that failed for other reasons: a
  * job that went non-open or vanished mid-claim, or a store-level refusal.
  * All counts are observed over the filtered scan, never estimated. `capped`
@@ -1766,6 +1847,23 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
 }
 
 /**
+ * Whether the claims join's shown holds leave one declared key acquirable
+ * for `owner`: every live row blocking it is a same-owner team lease — the
+ * one pair the coordination table exempts — so the acquire can proceed.
+ * An empty hold list answers true: the attempt itself is the authoritative
+ * verdict, and a key with no shown blocker under complete coverage is
+ * provably free anyway. Shown holds are real but possibly incomplete under
+ * truncated coverage, so a true here only buys one bounded attempt, never
+ * a guessed claim.
+ */
+function claimNextKeyAcquirable(jobId: string, key: string, owner: string,
+    holdsByJob: ReadonlyMap<string, readonly BusWorkFeedHold[]>): boolean {
+  return (holdsByJob.get(jobId) ?? [])
+    .filter(hold => hold.claimKey === key)
+    .every(hold => hold.owner === owner && hold.origin === 'team');
+}
+
+/**
  * Claim the next claimable work-feed job — the job-level companion
  * to `claimNextBusWork`, the same find-then-claim-in-one-step the v1
  * `work next` envelope claim provides. The candidate set is the
@@ -1784,8 +1882,12 @@ function nextJobClaimKeys(job: BusWorkFeedJob): string[] {
  * and coordination read per attempt, so a job that moved between the scan
  * and its turn refuses rather than claiming stale state. A candidate whose
  * `claimable` is provably false counts as held with no attempt spent
- * re-learning what complete hold coverage already proved; otherwise its
- * keys are tried in `queue:<jobId>`-first order over the provably-free set
+ * re-learning what complete hold coverage already proved — except that the
+ * coverage verdict is owner-agnostic, so the shown holds are first re-checked
+ * for the same-owner team-lease exemption `acquireCoordination` applies: a
+ * key whose only blockers are the requester's own team rows is still tried.
+ * Otherwise its keys are tried in `queue:<jobId>`-first order over the
+ * provably-free set
  * when the join computed one, else under truncated coverage keys with no
  * shown hold before provably-held ones, and under unknown coverage every
  * declared key — a conflict on one key still lets a sibling free key take
@@ -1873,12 +1975,13 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
   const claimKey = options.claimKey;
   const candidates = view.jobs.filter(job => BUS_FEED_OPEN_STATUSES.has(job.status) && job.claimKeys.length > 0
     && (claimKey === undefined || job.claimKeys.some(declared => claimKeysOverlap(claimKey, declared))));
+  // The claims join's shown holds grouped per job, for the `claimable ===
+  // false` recheck below: "every declared key held" is owner-agnostic, but a
+  // same-owner team lease never blocks its holder's acquire.
+  const { holdsByJob } = busWorkFeedHoldIndex(view.claims);
   const opId = newBusClaimOpId();
   let attempted = 0, held = 0;
   for (const job of candidates) {
-    // Complete hold coverage already proved every declared key held: the
-    // candidate counts as held with no attempt spent re-learning it.
-    if (job.claimable === false) { held += 1; continue; }
     // `claimKey` narrows the lease as well as the candidate set: only
     // declared keys overlapping the query are tried, in the same
     // queue-first/free-first order `nextJobClaimKeys` computes, so the
@@ -1891,6 +1994,16 @@ export function claimNextBusWorkJob(options: BusWorkJobNextOptions): BusWorkJobN
     const keys = claimKey === undefined ? nextJobClaimKeys(job)
       : nextJobClaimKeys(job).filter(key => claimKeysOverlap(claimKey, key));
     if (keys.length === 0) { held += 1; continue; }
+    // Complete hold coverage proved every declared key held — but "held" is
+    // owner-agnostic: the coordination table exempts a same-owner team
+    // lease, so a key whose only shown blockers are the requester's own
+    // team rows is still acquirable. Re-check the shown holds before
+    // counting the candidate held; under truncated coverage an unseen hold
+    // can still conflict, which the attempt itself reports.
+    if (job.claimable === false &&
+        !keys.some(key => claimNextKeyAcquirable(job.id, key, options.owner, holdsByJob))) {
+      held += 1; continue;
+    }
     let conflicted = false, stale = false;
     for (const key of keys) {
       // The attempt budget bounds the whole walk: each try re-reads the

@@ -37,13 +37,13 @@ export const CONTRIBUTOR_REPO_URL = `https://github.com/${CONTRIBUTOR_REPO}`;
 export const CONTRIBUTOR_VERBS = ['join', 'status', 'leave'] as const;
 export type ContributorVerb = (typeof CONTRIBUTOR_VERBS)[number];
 
-export interface ContributorTier {
+interface ContributorTier {
   name: 'guest' | 'verified-community' | 'enrolled-team';
   contribution: string;
   boundary: string;
 }
 
-export interface ContributorPath {
+interface ContributorPath {
   path: string;
   /** The path's fetchable URL on the repository's default branch — a --json
    *  consumer on a machine with no clone resolves it directly instead of
@@ -52,7 +52,7 @@ export interface ContributorPath {
   does: string;
 }
 
-export interface ContributorPlan {
+interface ContributorPlan {
   schemaVersion: 1;
   dryRun: true;
   executable: false;
@@ -274,7 +274,7 @@ export interface ContributorLocalNode {
    *  verified empty, never unmeasured. `openJobs: 0` beside this field names
    *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
    *  without it reads an empty queue. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node
@@ -452,7 +452,7 @@ export function contributorLeaveCommand(nodeId: string, session: number): string
  *  record — the single spelling the localNodes `pull` field and any text
  *  clause naming it share, so --json and text can never name different claim
  *  commands. */
-export function contributorPullCommand(nodeId: string, session: number): string {
+function contributorPullCommand(nodeId: string, session: number): string {
   return `phm node pull --node ${nodeId} --session ${session}`;
 }
 
@@ -505,10 +505,17 @@ export function contributorLocalNodes(state: NodesState): ContributorLocalNode[]
     // again regardless, and unioning can only widen the advertisement — a
     // rejoin never drops a cap this way.
     const rejoinCaps = [...new Set([...(n.caps ?? []), ...fenced.capsNeeded])];
+    // A gh-advertising node's restoring beat carries --probe-auth — the same
+    // flag join's `next` keep-alive and status/list's staleBeats add: a bare
+    // `beat --watch` refreshes the heartbeat but never re-checks the login
+    // verdict, so gh jobs would stay fenced on a stale auth even after
+    // routing returns. The expired-session branch needs no flag: join probes
+    // the gh login itself whenever the rejoin's advertised caps include it.
+    const staleProbe = (n.caps ?? []).includes('gh') ? ' --probe-auth' : '';
     const recovery = !sessionLive
       ? joinHintCommand(n.nodeId, { owners: n.owners, caps: rejoinCaps,
           ...(slots === undefined ? {} : { slots }) }, { watch: true })
-      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session} --watch` : undefined;
+      : !routingLive ? `phm node beat --node ${n.nodeId} --session ${n.session}${staleProbe} --watch` : undefined;
     // The advertised build marker stays observation metadata — `lanes`
     // filters it out — but the version itself is real data the drift read
     // (contributorNodeDrift) and a --json consumer need, read off the raw
@@ -1370,7 +1377,7 @@ export function contributorOriginSync(local: string | null, remote: string | nul
  *  github.com url (contributorForkPushUrl matched it), so a scp-like
  *  spelling is ssh by construction; an unparseable url is 'other', never
  *  a guessed transport. */
-export type ContributorPushTransport = 'https' | 'ssh' | 'other';
+type ContributorPushTransport = 'https' | 'ssh' | 'other';
 export function contributorPushTransport(url: string): ContributorPushTransport {
   const trimmed = url.trim();
   if (/^https?:\/\//i.test(trimmed)) return 'https';
@@ -1781,7 +1788,7 @@ export function contributorDisk(freeBytes: number | null): ContributorDisk {
  *  held level verbatim; both are null when the
  *  measurement could not run — unknown stays unknown, never a guessed
  *  verdict and never a fabricated percentage. */
-export type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
+type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
 export interface ContributorMemory {
   freePercent: number | null;
   pressureLevel: 1 | 2 | 4 | null;
@@ -1966,6 +1973,14 @@ export interface ContributorBlocker {
   fix: string;
 }
 
+/** POSIX single-quote one shell word — a checkout path with spaces or
+ *  metacharacters would otherwise split the `cd`, `safe.directory` and
+ *  `git -C` commands the fixes print into pieces the shell cannot run.
+ *  Plainly-safe paths pass through bare so the common case stays readable. */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
 /** Every blocking verdict in the same priority order contributorNextStep
  *  applies — the "fix this first" order the documented fork pull-request
  *  path hits them: a runtime below the floor dead-ends every command, git
@@ -2014,7 +2029,7 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   if (v.checkout !== undefined && v.checkout !== null && !v.checkout.present) {
     const elsewhere = v.checkout.foundElsewhere;
     fixes.push({ verdict: 'checkout', fix: typeof elsewhere === 'string' && elsewhere.length > 0
-      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${elsewhere}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
+      ? `Run from inside the phantom checkout at ${elsewhere} — \`cd ${shellQuote(elsewhere)}\` — supply's checkout-local sources and the fork pull-request path resolve only under it.`
       : `Clone ${CONTRIBUTOR_REPO_URL}.git and run from inside it — supply's checkout-local sources and the fork pull-request path need the checkout.` });
   }
   // gitRepo verdicts only exist beside a resolved checkout root — the probe
@@ -2022,13 +2037,13 @@ function contributorOrderedFixes(v: ContributorReadiness): ContributorBlocker[] 
   // without a root treats it as unreported rather than inventing a fix.
   const gitRepoRoot = v.checkout?.present === true ? v.checkout.root : null;
   if (gitRepoRoot !== null && v.gitRepo === 'unsafe') {
-    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${gitRepoRoot}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Mark the checkout safe for git — run \`git config --global --add safe.directory ${shellQuote(gitRepoRoot)}\` once — "detected dubious ownership" refuses every repository command there, so \`git remote add\`, \`git switch\`, commit and push all dead-end while every other probe stays green.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'no-repo') {
     fixes.push({ verdict: 'gitRepo', fix: `Re-clone — the checkout tree at ${gitRepoRoot} has no .git, so branch, commit and push have no repository to work in; a tarball or copied directory is not a checkout.` });
   }
   if (gitRepoRoot !== null && v.gitRepo === 'blocked') {
-    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${gitRepoRoot} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
+    fixes.push({ verdict: 'gitRepo', fix: `Run \`git -C ${shellQuote(gitRepoRoot)} status\` inside the checkout to see why git refuses it — a completed refusal blocks branch, commit and push until it is resolved.` });
   }
   // The tree verdict leads the deps verdict it gates — and the registry
   // route fix that sits between them: `npm ci` installs node_modules but
