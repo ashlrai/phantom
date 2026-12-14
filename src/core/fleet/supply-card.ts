@@ -11,8 +11,8 @@
 // Type-only: the card ships to the browser, and supply-doctor.ts reads files.
 import type { SupplyDoctorReport } from './supply-doctor.js';
 
-export type SupplyTone = 'ok' | 'warn' | 'unknown';
-export interface SupplyCardModel {
+type SupplyTone = 'ok' | 'warn' | 'unknown';
+interface SupplyCardModel {
   tone: SupplyTone;
   /** The report's one-line verdict, first on the card. */
   verdict: string;

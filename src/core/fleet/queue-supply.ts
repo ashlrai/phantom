@@ -34,16 +34,16 @@ import { LOCAL_LANES, parseReadyMarketRows } from './unfed-market.js';
 
 export const QUEUE_SUPPLY_SCHEMA = 'queue.supply.v1';
 /** How far back launches are counted to get a pool's starts per hour. */
-export const SUPPLY_STARTS_WINDOW_H = 6;
+const SUPPLY_STARTS_WINDOW_H = 6;
 /** The digest speaks when a pool at risk of waste has less work than this queued. */
-export const SUPPLY_LOW_HOURS = 1;
+const SUPPLY_LOW_HOURS = 1;
 /** Lane names the unpooled note spells out; the job count stays exact past the cap. */
 const UNPOOLED_LANES_NAMED = 8;
 
 /** empty: usage left and nothing this pool can take (no hinted or lane-open rows). low: under an hour of available work queued. healthy: at least an hour queued. used-up and held: work waits on the pool. unknown: usage, queue depth, or queue duration is unavailable. */
 export type SupplyState = 'empty' | 'low' | 'healthy' | 'used-up' | 'held' | 'unknown';
 
-export interface SupplyRow {
+interface SupplyRow {
   id: string;
   label: string;
   state: SupplyState;
@@ -90,7 +90,7 @@ export interface QueueSupplyV1 {
   gaps: string[];
 }
 
-export interface QueueSupplyInput {
+interface QueueSupplyInput {
   view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>;
   /** Ready jobs per lane the market resolves; null when ready.tsv could not be read. Keys may name lanes with no pool row — they surface under `ready_unpooled`, never inside a pool's `ready`. */
   readyByLane: Readonly<Record<string, number>> | null;
@@ -297,7 +297,7 @@ async function readStarts(path: string, nowMs: number): Promise<Record<string, n
 }
 
 /** Ready supply counts from queue/ready.tsv, resolved the way the work market resolves them. */
-export interface ReadySupplyCounts {
+interface ReadySupplyCounts {
   /** Resolved lane hint → ready jobs the market routes there. Each job is counted once. */
   byLane: Record<string, number>;
   /** Lane-open jobs: shared supply the market may place on any pool that accepts open work. */

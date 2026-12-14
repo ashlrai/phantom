@@ -133,7 +133,7 @@ const SPARSE_SOURCE_FIX: Record<string, string> = {
 // it from checkoutRemotes alone.
 const CHECKOUT_REMOTE_FIX = `no remote tracks ${ISSUES_REPO} — the contribution flow needs origin to be https://github.com/${ISSUES_REPO}.git because \`node scripts/verify-changed.mjs\` diffs against origin/master; clone upstream as origin per ${CONTRIBUTOR_GUIDE}`;
 
-export interface SupplyWorkDeps {
+interface SupplyWorkDeps {
   /** Runs root holding queue/router-queue.md. Default: ASHLR_RUNS_DIR, else ~/.ashlr-runs. */
   runsDir?: string;
   readIssues?: typeof readIssues;
