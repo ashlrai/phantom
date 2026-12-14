@@ -9,7 +9,8 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emptyOwnerSettings, type OwnerChannelTransport, type OwnerDelivery, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { sendLeaderReplyToPhone, OWNER_LIVE_REPLY_INTERVAL_MS } from '../src/core/comms/owner-live-reply.js';
-import { ownerLiveReplyStatus, readOwnerLiveStatus } from '../src/core/comms/owner-live-status.js';
+import { ownerLivePhoneReplyStatus, ownerLiveReplyStatus, readOwnerLiveStatus, PHONE_CHANNELS, type OwnerLivePhoneReplyStatus } from '../src/core/comms/owner-live-status.js';
+import { ownerLiveReplyDestinationHash, readOwnerLiveReplyLedger } from '../src/core/comms/owner-live-reply-ledger.js';
 import type { OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
 import { cmdOwnerLiveStatus } from '../src/cli/fleet-owner-live.js';
 
@@ -149,5 +150,110 @@ describe('owner-live reply send', () => {
     const result = await sendLeaderReplyToPhone(options, { apply: false, replies: reply('Plan.'), ...none });
     expect(result.reason).toBe('planned');
     expect(sent).toHaveLength(0);
+  });
+});
+
+describe('owner-live phone reply ledger', () => {
+  const ledgerDir = () => { const d = mkdtempSync(join(tmpdir(), 'owner-live-ledger-')); roots.push(d); return d; };
+  const writePhoneLedger = (dir: string, state: unknown) => {
+    mkdirSync(join(dir, 'leader'), { recursive: true });
+    writeFileSync(join(dir, 'leader', 'owner-live-reply.json'), typeof state === 'string' ? state : JSON.stringify(state));
+  };
+
+  it('reads missing, ok and unavailable under the send path\'s own shape rule', () => {
+    const dir = ledgerDir();
+    expect(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS)).toEqual({ status: 'missing' });
+    writePhoneLedger(dir, { lastSentAt: 1_000, hashes: ['aaa'], delivered: { aaa: ['imessage'] }, recoveryAt: 900 });
+    const ok = readOwnerLiveReplyLedger(dir, PHONE_CHANNELS);
+    expect(ok.status).toBe('ok');
+    if (ok.status === 'ok') {
+      expect(ok.state.lastSentAt).toBe(1_000);
+      expect(ok.state.hashes).toEqual(['aaa']);
+      expect(ok.state.delivered).toEqual({ aaa: ['imessage'] });
+      expect(ok.state.recoveryAt).toBe(900);
+    }
+    writePhoneLedger(dir, 'not json');
+    expect(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS)).toEqual({ status: 'unavailable' });
+    // A receipt naming neither a phone channel nor a destination fingerprint
+    // is not this ledger's shape — the same verdict the sender's readState gives.
+    writePhoneLedger(dir, { lastSentAt: 1, hashes: ['aaa'], delivered: { aaa: ['carrier-pigeon'] } });
+    expect(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS)).toEqual({ status: 'unavailable' });
+  });
+
+  it('shapes missing as proven-empty and unavailable as unknown, never invented', () => {
+    expect(ownerLivePhoneReplyStatus({ status: 'missing' }, onSettings, ['imessage']))
+      .toEqual({ state: 'missing', lastSentAt: null, tracked: 0, recoveryAt: null, delivered: [], pending: [] });
+    expect(ownerLivePhoneReplyStatus({ status: 'unavailable' }, onSettings, ['imessage']))
+      .toEqual({ state: 'unavailable', lastSentAt: null, tracked: null, recoveryAt: null, delivered: null, pending: null });
+  });
+
+  it('covers a channel by name or destination fingerprint on the newest tracked hash only', () => {
+    const dir = ledgerDir();
+    const dest = ownerLiveReplyDestinationHash('imessage', 'owner-phone');
+    writePhoneLedger(dir, {
+      lastSentAt: 5_000, recoveryAt: 4_000,
+      hashes: ['old', 'new'],
+      delivered: { old: ['slack'], new: [dest] },
+    });
+    const status = ownerLivePhoneReplyStatus(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS), onSettings, ['imessage']);
+    expect(status).toEqual({ state: 'ok', lastSentAt: 5_000, tracked: 2, recoveryAt: 4_000, delivered: ['imessage'], pending: [] });
+  });
+
+  it('lists on-channels still owed a confirmed receipt as pending', () => {
+    const dir = ledgerDir();
+    writePhoneLedger(dir, { lastSentAt: 5_000, hashes: ['new'], delivered: { new: [] } });
+    const status = ownerLivePhoneReplyStatus(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS), onSettings, ['imessage']);
+    expect(status.delivered).toEqual([]);
+    expect(status.pending).toEqual(['imessage']);
+    // A ledger tracking no reply yet owes nothing.
+    writePhoneLedger(dir, { lastSentAt: 0, hashes: [], delivered: {} });
+    const empty = ownerLivePhoneReplyStatus(readOwnerLiveReplyLedger(dir, PHONE_CHANNELS), onSettings, ['imessage']);
+    expect(empty.delivered).toEqual([]);
+    expect(empty.pending).toEqual([]);
+  });
+
+  it('embeds the phoneReply leg on the status read only when the caller consulted the ledger', () => {
+    expect(readOwnerLiveStatus(onSettings, none).phoneReply).toBeUndefined();
+    const dir = ledgerDir();
+    writePhoneLedger(dir, { lastSentAt: 5_000, hashes: ['new'], delivered: { new: ['imessage'] } });
+    const report = readOwnerLiveStatus(onSettings, none, undefined, undefined, readOwnerLiveReplyLedger(dir, PHONE_CHANNELS));
+    expect(report.phoneReply?.state).toBe('ok');
+    expect(report.phoneReply?.delivered).toEqual(['imessage']);
+    expect(report.phoneReply?.pending).toEqual([]);
+  });
+
+  it('cmdOwnerLiveStatus reports the phone-push ledger the sender wrote, without ids or fingerprints', async () => {
+    const clock = { t: 1_700_000_000_000 };
+    const { options } = fixture(onSettings, clock);
+    expect((await run(options, 'All quiet.')).reason).toBe('sent');
+    const out: string[] = [];
+    const code = await cmdOwnerLiveStatus(['--json'], { options, output: t => out.push(t), error: () => {} });
+    expect(code).toBe(0);
+    const report = JSON.parse(out.join('\n')) as { phoneReply?: OwnerLivePhoneReplyStatus };
+    expect(report.phoneReply?.state).toBe('ok');
+    expect(report.phoneReply?.tracked).toBe(1);
+    expect(report.phoneReply?.delivered).toEqual(['imessage']);
+    expect(report.phoneReply?.pending).toEqual([]);
+    expect(out.join('\n')).not.toContain('owner-phone');
+    expect(out.join('\n')).not.toContain('sha256:');
+  });
+
+  it('cmdOwnerLiveStatus names phone channels still owed a confirmed reply', async () => {
+    const dir = ledgerDir();
+    writePhoneLedger(dir, { lastSentAt: 5_000, hashes: ['new'], delivered: { new: [] } });
+    const options: OwnerThreadOptions = { runsDir: dir, settings: onSettings, now: () => 1_700_000_000_000 };
+    const out: string[] = [];
+    const code = await cmdOwnerLiveStatus([], { options, output: t => out.push(t), error: () => {} });
+    expect(code).toBe(0);
+    expect(out.join('\n')).toContain('leader replies to phone: newest reply unconfirmed on imessage');
+  });
+
+  it('cmdOwnerLiveStatus names an unreadable phone ledger instead of an empty one', async () => {
+    const dir = ledgerDir();
+    writePhoneLedger(dir, '{bad');
+    const options: OwnerThreadOptions = { runsDir: dir, settings: onSettings, now: () => 1_700_000_000_000 };
+    const out: string[] = [];
+    await cmdOwnerLiveStatus([], { options, output: t => out.push(t), error: () => {} });
+    expect(out.join('\n')).toContain('leader replies to phone: delivery ledger unreadable');
   });
 });
