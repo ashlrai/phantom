@@ -54,7 +54,7 @@ it('loads through the registry and displays help', async () => {
   expect(log).toHaveBeenCalledWith(expect.stringContaining('default 90'));
 });
 
-it.each(['null', '{}', '{"lanes":[]}', 'bad'])('reports invalid status as an error: %s', async status => {
+it.each(['null', '{}', '{"lanes":[]}', 'bad'])('reports invalid status as an error: %s [fleet-stranded]', async status => {
   const root = await mkdtemp(join(tmpdir(), 'stranded-invalid-'));
   try {
     await mkdir(join(root, 'queue', 'run'), { recursive: true });
@@ -65,7 +65,7 @@ it.each(['null', '{}', '{"lanes":[]}', 'bad'])('reports invalid status as an err
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('classifies a missing status like the sibling lane reports, naming the probed path and the no-fleet fix', async () => {
+it('classifies a missing status like the sibling lane reports, naming the probed path and the no-fleet fix [fleet-stranded]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'stranded-missing-'));
   try {
     await mkdir(join(root, 'queue', 'run'), { recursive: true });

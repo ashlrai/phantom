@@ -49,7 +49,7 @@ const run = async (args: string[], probe: ReturnType<typeof vi.fn>, findCommand:
 beforeEach(async () => { runsDir = await mkdtemp(join(tmpdir(), 'reset-claude-probe-')); });
 afterEach(async () => { await rm(runsDir, { recursive: true, force: true }); });
 
-it('dry-run never probes and reports skipped-dry-run', async () => {
+it('dry-run never probes and reports skipped-dry-run [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(true, AUTOBACKOFF) });
   const probe = vi.fn();
   const { code, json, out } = await run(['--json', '--runs-dir', runsDir], probe);
@@ -62,7 +62,7 @@ it('dry-run never probes and reports skipped-dry-run', async () => {
   expect(out).toHaveLength(1);
 });
 
-it('--apply with claude not held (or only claude-api held) probes nothing', async () => {
+it('--apply with claude not held (or only claude-api held) probes nothing [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(false, null), 'claude-api': slot(true, AUTOBACKOFF) });
   const probe = vi.fn();
   const { json } = await run(['--json', '--apply', '--runs-dir', runsDir], probe);
@@ -70,7 +70,7 @@ it('--apply with claude not held (or only claude-api held) probes nothing', asyn
   expect(json.claudeProbe).toBe('not-held');
 });
 
-it('--apply with claude held and no reading probes once, writes it and plans from it', async () => {
+it('--apply with claude held and no reading probes once, writes it and plans from it [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(true, AUTOBACKOFF) });
   const probe = vi.fn(async () => usage(2));
   const { code, json } = await run(['--json', '--apply', '--runs-dir', runsDir], probe);
@@ -85,7 +85,7 @@ it('--apply with claude held and no reading probes once, writes it and plans fro
   expect(code).toBe(0);
 });
 
-it('a reading younger than 30 minutes is fresh and not probed again', async () => {
+it('a reading younger than 30 minutes is fresh and not probed again [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(true, AUTOBACKOFF) });
   await writeClaudeQuotaReading(runsDir, { v: 1, observedAt: new Date(NOW_MS - 10 * 60_000).toISOString(), reason: 'observed', fresh: true,
     windows: [{ id: 'seven_day', usedPct: 90, resetAt: null }] });
@@ -95,7 +95,7 @@ it('a reading younger than 30 minutes is fresh and not probed again', async () =
   expect(json.claudeProbe).toBe('fresh');
 });
 
-it('a future-dated or old reading is probed again', async () => {
+it('a future-dated or old reading is probed again [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(true, AUTOBACKOFF) });
   const probe = vi.fn(async () => usage(1));
   for (const at of [NOW_MS + 60_000, NOW_MS - 31 * 60_000]) {
@@ -106,7 +106,7 @@ it('a future-dated or old reading is probed again', async () => {
   }
 });
 
-it('a throwing probe or a missing binary is unavailable, writes nothing and keeps exit rules', async () => {
+it('a throwing probe or a missing binary is unavailable, writes nothing and keeps exit rules [fleet-reset-release-claude-probe-recutoldc60]', async () => {
   await seed({ claude: slot(true, AUTOBACKOFF) });
   const boom = vi.fn(async () => { throw new Error('boom'); });
   const thrown = await run(['--json', '--apply', '--runs-dir', runsDir], boom);

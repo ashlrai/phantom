@@ -52,7 +52,7 @@ const SAMPLE = [
   inbound(4, 'key-in-0003', 'third ping', 'desktop', '2026-11-18T10:15:00.000Z'),
 ];
 
-it('resolves through the fleet dispatcher and answers --help', async () => {
+it('resolves through the fleet dispatcher and answers --help [fleet-owner-thread]', async () => {
   const log = console.log; const lines: string[] = [];
   console.log = (s?: unknown) => lines.push(String(s));
   try {

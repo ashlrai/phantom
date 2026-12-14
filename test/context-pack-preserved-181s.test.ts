@@ -49,7 +49,7 @@ const blockerRows = async (): Promise<unknown[]> => {
   return pack.sections.find(section => section.name === 'blockers')!.rows;
 };
 
-describe('context pack preserved from PR #2910', () => {
+describe('context pack preserved from PR #2910 [context-pack-preserved-181s]', () => {
   it('emits byte-identical JSON across clock changes and logs usage to the outcome store', async () => {
     post('thread', { job: 'JOB-1', text: 'ordinary job thread text' });
     const first = await buildContextPack(options());

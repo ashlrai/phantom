@@ -128,7 +128,7 @@ describe('ashlr_agent_bus_status registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [agent-bus-status-mcp]', () => {
   it('accepts only an empty argument object — every probe root stays server-owned', () => {
     expect(parseAgentBusStatusArgs({})).toEqual({});
   });

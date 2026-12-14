@@ -97,7 +97,7 @@ describe('ashlr_fleet_surface_owner registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [fleet-surface-owner-mcp]', () => {
   it('accepts exactly one named surface and rejects every extra key before any read', () => {
     for (const surface of Object.keys(SURFACES)) {
       expect(parseFleetSurfaceOwnerArgs({ surface })).toEqual({ surface });
@@ -156,7 +156,7 @@ describe('shared adapter reader', () => {
   });
 });
 
-describe('fleet-server shim parity', () => {
+describe('fleet-server shim parity [fleet-surface-owner-mcp]', () => {
   it('re-exports the identical adapter the native gateway serves', () => {
     expect(shim.readFleetSurfaceOwner).toBe(readFleetSurfaceOwner);
     expect(shim.parseFleetSurfaceOwnerArgs).toBe(parseFleetSurfaceOwnerArgs);

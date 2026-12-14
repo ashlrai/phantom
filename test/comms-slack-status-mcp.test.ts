@@ -152,7 +152,7 @@ describe('ashlr_comms_slack_status registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [comms-slack-status-mcp]', () => {
   it('accepts the empty argument set and refuses every key', () => {
     expect(parseCommsSlackStatusArgs({})).toEqual({});
     for (const bad of [
@@ -165,7 +165,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-status-mcp]', () => {
   it('keeps the five-second bound the fleet server has always applied', () => {
     expect(COMMS_SLACK_STATUS_TIMEOUT_MS).toBe(5_000);
     expect(FLEET_SLACK_STATUS_TIMEOUT_MS).toBe(COMMS_SLACK_STATUS_TIMEOUT_MS);
@@ -190,7 +190,7 @@ describe('adapter readers', () => {
   });
 });
 
-describe('path projection', () => {
+describe('path projection [comms-slack-status-mcp]', () => {
   const status: SlackBridgeStatus = {
     v: 1,
     at: '2026-01-01T00:00:00.000Z',
@@ -307,7 +307,7 @@ describe('handleCommsSlackStatusTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-status-mcp]', () => {
   it('serves the identical report through the fleet-facing reader shapes', async () => {
     writeConfiguredHome();
     const report = { v: 1, marker: 'parity' };
