@@ -16,8 +16,11 @@
  * `--principal <id>` keeps the detailed local view or, for an owner
  * principal, the four-field reduced view (qualified handle, kind, coarse
  * status, floored last-seen), `--all-owners` projects every session and
- * member row the same way, and `--frame <cli>` is exclusive of both
- * selectors — it prints the same formatted roster as one bounded
+ * member row the same way, `--provider <source>` narrows the probed
+ * session lists to one roster source while every source health report
+ * and the provider-agnostic members and claims rollup stay whole, and
+ * `--frame <cli>` is exclusive of the principal selectors — it prints
+ * the same formatted roster as one bounded
  * untrusted block under the shared AGENT ROSTER markers with `--json`
  * carrying it as `framed` beside the full read. `--root <absolute>`
  * retargets the two store reads the projection joins — the
@@ -42,13 +45,14 @@ import {
   formatAgentRoster,
   parseRosterViewOptions,
   readRosterClaims,
+  scopeAgentRosterProvider,
   selectAgentRoster,
   validateAgentRoster,
   type AgentRoster,
   type AgentRosterDeps,
 } from '../core/fleet/agent-roster.js';
 
-const usage = `Usage: ashlr fleet agent-roster [--principal <id> | --all-owners] [--root <abs>] [--frame <cli>] [--json] [--help]
+const usage = `Usage: ashlr fleet agent-roster [--principal <id> | --all-owners] [--provider <source>] [--root <abs>] [--frame <cli>] [--json] [--help]
 The fleet spelling of \`phm agents roster\` and the \`fleet_agent_roster\` /
 \`phm_agent_roster\` MCP tools — the same agent-roster.v1 projection, so
 the surfaces can never disagree: one bounded probe per source (phantom,
@@ -59,8 +63,12 @@ unknown — never an invented session. --principal <id> keeps the
 detailed local view, or with an owner principal the four-field reduced
 view (qualified handle, kind, coarse status, floored last-seen);
 --all-owners projects every row the same way; the two selectors are
-mutually exclusive and --frame <cli> (${BUS_CLIS.join(', ')}) is
-exclusive of both — it prints the same formatted roster as one bounded
+mutually exclusive. --provider <source> narrows the probed session
+lists to one source (phantom, devin-cloud, devin-desktop, codex,
+claude, cursor, grok, ollama or omlx); an unknown name is a usage
+error, and source health, mesh members and the claims rollup stay
+whole. --frame <cli> (${BUS_CLIS.join(', ')}) is
+exclusive of the principal selectors — it prints the same formatted roster as one bounded
 block marked untrusted under BEGIN/END UNTRUSTED AGENT ROSTER markers
 with --json carrying it as framed beside the full read. --root
 <absolute> retargets only the store reads — the coordination-claim
@@ -69,7 +77,7 @@ observe the live host. Exit 0 read, 1 unavailable or invalid-roster,
 2 usage.`;
 
 /** The value flags the read accepts — every other token is a usage error. */
-const VALUE_FLAGS = new Set(['--root', '--principal', '--frame']);
+const VALUE_FLAGS = new Set(['--root', '--principal', '--frame', '--provider']);
 
 export interface FleetAgentRosterDeps extends AgentRosterDeps {
   /** Bus-store root retarget for the claims and mesh reads `--root` carries — the same scratch seam the other fleet reads keep; `--root` wins when both are set. Live provider probes never take it. */
@@ -124,13 +132,16 @@ export async function cmdFleetAgentRoster(args: string[], deps: FleetAgentRoster
   const frame = raw.get('--frame');
   if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) return invalid();
   const principal = raw.get('--principal');
-  // --frame is exclusive of the view selectors — the same grammar
-  // `phm agents roster` keeps, so the framed block is always the whole
-  // roster and a selector never frames a different shape; the two
-  // selectors are mutually exclusive the same way.
+  const provider = raw.get('--provider');
+  // --frame is exclusive of the principal selectors — the same grammar
+  // `phm agents roster` keeps. --provider composes with the frame and
+  // with the principal selectors; it only narrows probed sessions.
   if (frame !== undefined && (allOwners || principal !== undefined)) return invalid();
   if (allOwners && principal !== undefined) return invalid();
-  const input = allOwners ? { allOwners: true } : principal !== undefined ? { principal } : {};
+  const input = {
+    ...(allOwners ? { allOwners: true } : principal !== undefined ? { principal } : {}),
+    ...(provider !== undefined ? { provider } : {}),
+  };
   const options = parseRosterViewOptions(input);
   if (!options) return invalid();
   const now = deps.now ?? Date.now;
@@ -162,8 +173,10 @@ export async function cmdFleetAgentRoster(args: string[], deps: FleetAgentRoster
   if (frame !== undefined) {
     // The framed block renders the same roster without terminal color so
     // the untrusted-data block stays byte-identical for every CLI.
-    const framed = frameAgentRoster(frame as BusCli, formatAgentRoster(roster).split('\n'));
-    if (json) console.log(JSON.stringify({ ...roster, framed }));
+    // --provider narrows probed sessions the same way the plain read does.
+    const shown = scopeAgentRosterProvider(roster, options.provider);
+    const framed = frameAgentRoster(frame as BusCli, formatAgentRoster(shown).split('\n'));
+    if (json) console.log(JSON.stringify({ ...shown, framed }));
     else console.log(framed);
     return 0;
   }

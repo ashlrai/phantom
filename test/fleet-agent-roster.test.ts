@@ -229,6 +229,22 @@ describe('fleet agent-roster', () => {
     log.mockRestore();
   });
 
+  it('narrows probed sessions with --provider and keeps source health, members and claims', async () => {
+    const log = output(), err = errors();
+    expect(await cmdFleetAgentRoster(['--provider', 'claude', '--json'], harness())).toBe(0);
+    const roster = lastJson(log);
+    expect(roster.sessions.every((row: { provider: string }) => row.provider === 'claude')).toBe(true);
+    expect(roster.sessions.map((row: { sessionId: string }) => row.sessionId)).toContain('claude-sess-1');
+    expect(roster.sources).toHaveLength(9);
+    expect(roster.sources.find((row: { source: string }) => row.source === 'phantom')).toMatchObject({ ok: true, availability: 'known', sessions: [] });
+    expect(roster.claims.source).toBe('bus-work-fallback');
+    expect(roster.members).toEqual([expect.objectContaining({ handle: 'claude' })]);
+    expect(await cmdFleetAgentRoster(['--provider', 'not-a-source'], harness())).toBe(2);
+    expect(err).toHaveBeenCalled();
+    log.mockRestore();
+    err.mockRestore();
+  });
+
   it('frames the read as bounded untrusted data under the AGENT ROSTER markers', async () => {
     const log = output();
     expect(await cmdFleetAgentRoster(['--frame', 'codex'], harness())).toBe(0);

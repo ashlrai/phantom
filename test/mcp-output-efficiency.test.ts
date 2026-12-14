@@ -270,7 +270,9 @@ describe('native MCP tool inventory', () => {
     expect(doctorBytes).toBeLessThanOrEqual(191);
     const roster = addedTools.find(tool => tool.name === 'phm_agent_roster')!;
     const rosterBytes = Buffer.byteLength(JSON.stringify(roster)) + 1;
-    expect(rosterBytes).toBeLessThanOrEqual(412);
+    // The closed roster-source provider enum measured 539 bytes with its comma.
+    // The fixed allowance has no unmeasured growth headroom.
+    expect(rosterBytes).toBeLessThanOrEqual(539);
     const visibility = addedTools.filter(tool => tool.name === 'phm_context_brief' || tool.name === 'phm_claim_acquire' || tool.name === 'phm_claim_release');
     const visibilityBytes = visibility.reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify(tool)) + 1, 0);
     expect(visibilityBytes).toBeLessThanOrEqual(1088);

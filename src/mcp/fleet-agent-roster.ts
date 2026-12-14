@@ -25,18 +25,29 @@
  * never leave the claim store.
  *
  * Optional principal/allOwners selectors use the four-field reduced view.
- * Every probe target, store root and clock stays server-owned. No caller path
- * is accepted; selectors grant no read, send, claim or execution authority.
+ * `provider` narrows the probed session lists to one roster source; every
+ * source health report and the provider-agnostic members and claims rollup
+ * stay whole. Every probe target, store root and clock stays server-owned.
+ * No caller path is accepted; selectors grant no read, send, claim or
+ * execution authority.
  */
-import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, validateAgentRoster,
-  type AgentRoster, type RosterViewOptions } from '../core/fleet/agent-roster.js';
+import { collectAgentRoster, parseRosterViewOptions, scopeAgentRosterProvider, selectAgentRoster, validateAgentRoster,
+  ROSTER_SOURCES, type AgentRoster, type RosterViewOptions } from '../core/fleet/agent-roster.js';
+
+export { ROSTER_SOURCES };
 
 /** Selectors only; every probe target and store root stays server-owned. */
 export const parseFleetAgentRosterArgs = parseRosterViewOptions;
 
 /** Projection happens after the server-owned reader, including injected readers. */
 export function selectFleetAgentRoster(value: unknown, options: RosterViewOptions): unknown {
-  if (!options.allOwners && !options.principal) return value;
+  if (!options.allOwners && !options.principal) {
+    // The fleet default is the full roster. A provider selector narrows the
+    // probed session lists without imposing the local-principal view. A
+    // malformed read is returned unchanged, never a fabricated filtered view.
+    if (options.provider === undefined || validateAgentRoster(value)) return value;
+    return scopeAgentRosterProvider(value as AgentRoster, options.provider);
+  }
   if (validateAgentRoster(value)) throw new Error('Agent roster unavailable');
   return selectAgentRoster(value as AgentRoster, options);
 }
