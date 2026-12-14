@@ -47,9 +47,10 @@ describe('contributing verify-changed row', () => {
     for (const name of fastOsJobs) {
       expect(jobs[name].if).toContain("needs.classify.outputs.os_sensitive == 'true'");
     }
-    for (const os of ['macos', 'windows']) {
-      expect(jobs[`install-smoke-${os}`].if).toContain("needs.classify.outputs.xplat_install == 'true'");
-    }
+    expect(jobs['install-smoke-macos'].if).toContain("needs.classify.outputs.xplat_install == 'true'");
+    expect(jobs['install-smoke-linux'].if).toContain("needs.classify.outputs.xplat_install == 'true'");
+    expect(jobs['install-smoke-windows'].if).toContain("needs.classify.outputs.windows_install == 'true'");
+    expect(jobs['install-smoke-windows'].if).not.toContain("needs.classify.outputs.xplat_install == 'true'");
     expect(content).toContain('for OS-sensitive changes and install smoke tests for cross-platform install');
     expect(content).not.toMatch(/Merge Gate`? (still |stays |remains )?(runs )?the full (CI )?check/);
     expect(content).not.toMatch(/full CI check remains the merge gate/);
