@@ -28,12 +28,12 @@ export interface EmptyFamilyRow {
 export interface EmptyFamiliesReport { schema: typeof EMPTY_FAMILIES_SCHEMA; hours: number; total_empty: number; families: EmptyFamilyRow[] }
 
 /** Stop a family once this share of at least STOP_MIN_LAUNCHES runs the work could fail came back empty for work reasons. */
-export const STOP_RATE = 0.8;
-export const STOP_MIN_LAUNCHES = 5;
+const STOP_RATE = 0.8;
+const STOP_MIN_LAUNCHES = 5;
 /** Below this empty rate a family is healthy enough to keep. */
-export const RECUT_RATE = 0.5;
+const RECUT_RATE = 0.5;
 /** Empties the fleet caused, not the work: they never count toward a family's empty rate. */
-export const INFRA_REASONS: ReadonlySet<string> = new Set(['pool_cap', 'usage_limit', 'auth_failed', 'no_gh', 'tool_missing', 'fetch_race', 'provider quota or rate limit']);
+const INFRA_REASONS: ReadonlySet<string> = new Set(['pool_cap', 'usage_limit', 'auth_failed', 'no_gh', 'tool_missing', 'fetch_race', 'provider quota or rate limit']);
 
 // Checked in this order on the log tail: the first match names the lane gap.
 const GAP_RULES: ReadonlyArray<readonly [string, RegExp]> = [
@@ -55,7 +55,7 @@ export function emptyFamilyReason(log: string | null, publish: string | null): s
 type ActionInput = Pick<EmptyFamilyRow, 'launches' | 'empty' | 'workEmpties'>;
 
 /** Pure: the decision and why. Infra empties are set aside; only work empties, over the runs the work could fail, count. */
-export function decideEmptyFamily(row: ActionInput): { action: EmptyFamilyAction; why: string } {
+function decideEmptyFamily(row: ActionInput): { action: EmptyFamilyAction; why: string } {
   const infra = row.empty - row.workEmpties;
   const runs = row.launches - infra;
   const note = infra ? ` ${infra} ${infra === 1 ? 'empty was' : 'empties were'} caused by the fleet, not the work, and ${infra === 1 ? 'is' : 'are'} not counted.` : '';

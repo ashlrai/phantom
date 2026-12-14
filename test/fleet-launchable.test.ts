@@ -446,6 +446,33 @@ describe('fleet launchable', () => {
       });
     }
   });
+  it('flags marketMeasured and names the unmeasured fallback in text', async () => {
+    const prompt = join(root, 'prompt.md');
+    writeFileSync(prompt, 'task');
+    status({ claude: { target: 1, running: 0 } });
+    writeFileSync(join(queue, 'ready.tsv'), row('RQ-ONE', 'claude', prompt));
+    // slots.json absent: the market cannot run, so launchable is the
+    // prompt-filtered approximation — the report flags it and text names it.
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ marketMeasured: false, lanes: [
+      { lane: 'claude', launchable: 1, blocked: null },
+    ] });
+    expect(await cmdFleetLaunchable([])).toBe(0);
+    let out = log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(out).toContain('Work market unmeasured');
+    expect(out).toContain('not market-verified supply');
+    // slots.json parses: the same row is market-verified — the flag flips
+    // and the fallback note disappears.
+    writeFileSync(join(queue, 'slots.json'), '{}');
+    expect(await cmdFleetLaunchable(['--json'])).toBe(0);
+    expect(report()).toMatchObject({ marketMeasured: true, lanes: [
+      { lane: 'claude', launchable: 1, blocked: {} },
+    ] });
+    log.mockClear();
+    expect(await cmdFleetLaunchable([])).toBe(0);
+    out = log.mock.calls.map((call: unknown[]) => String(call[0])).join('\n');
+    expect(out).not.toContain('Work market unmeasured');
+  });
   it('flags a lane only when even all lane-open supply cannot fill its free slots', async () => {
     const prompt = join(root, 'prompt.md');
     writeFileSync(prompt, 'task');
@@ -635,6 +662,8 @@ describe('fleet launchable', () => {
     expect(report().error).toContain('not a valid dispatchd status document');
     expect(await cmdFleetLaunchable(['--bad'])).toBe(2);
     expect(await cmdFleetLaunchable(['--help'])).toBe(0);
+    expect(await cmdFleetLaunchable(['--json', '--help'])).toBe(0);
+    expect(await cmdFleetLaunchable(['--help', '--json'])).toBe(0);
     expect(FLEET_SUBCOMMAND_LOADERS.launchable).toBeTypeOf('function');
   });
   it('answers --json usage refusals with the report envelope on stdout', async () => {

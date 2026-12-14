@@ -8,6 +8,10 @@
  * source into contract rows:
  *
  *   - jobs.jsonl merges the fleet jobs ledger tail (`<runs>/metrics/jobs.jsonl`)
+ *     — plus the synthesized `job_terminated` rows the runs directory's
+ *     termination journals carry for jobs killed outside the dispatch
+ *     pipeline (watchdog REAP kills, stray-stop kills, ghost closes),
+ *     kept only for jobs the tail never resolved to a terminal verdict —
  *     with terminal cloud and Devin task records and the outside-PR outcome
  *     journal (`<runs>/metrics/outside-pr-outcomes.jsonl` — community
  *     contributions' own merge/close/revert verdicts), so priors and lessons
@@ -54,7 +58,11 @@
  *     time so the correction wins the latest-observation merge over the
  *     stale `succeeded` row a same-timestamp rewrite would lose. A PR
  *     claim contested by another job, or one the set does not name,
- *     changes nothing — unknown stays unknown. Non-terminal rows
+ *     changes nothing — unknown stays unknown. A synthesized
+ *     `job_terminated` row resolves `failed` on its TIMEOUT/FAILED state
+ *     the same way, and only reaches the fold for a job the retained tail
+ *     never resolved — recorded jobs.jsonl verdicts stay authoritative.
+ *     Non-terminal rows
  *     (launch, publish,
  *     running) contribute identity fields but never a status. A
  *     `task_outcome` row's `outcome` is the batch member's session word
@@ -99,7 +107,7 @@ import {
 import { hasRevertEvidence } from '../../fleet/slot-yield.js';
 import { revertedPrKeys as resolveRevertedPrKeys } from '../../improve/reverted.js';
 import { parseLedgerTs } from '../../metrics/loop.js';
-import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
+import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
@@ -750,6 +758,63 @@ async function collectOutsidePrEvidence(
   }
 }
 
+/**
+ * Job ids the retained jobs-ledger tail already resolves to a terminal
+ * verdict — the same row gate foldFleetJobs applies (contract id shape,
+ * parseable stamp at or before `nowMs`) over the same terminalStatus
+ * dialect. The termination-row join uses it to keep recorded jobs.jsonl
+ * outcomes authoritative: a synthesized `job_terminated` row may close a
+ * job the tail left unresolved, never supersede one it resolved.
+ */
+function recordedVerdictJobIds(text: string, nowMs: number): Set<string> {
+  const ids = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let row: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) continue;
+      row = parsed;
+    } catch { continue; }
+    const id = firstString(row, JOB_ID_KEYS);
+    if (id === null || !RETRO_ID_PATTERN.test(id)) continue;
+    const at = ledgerTs(row);
+    if (at === null || at > nowMs) continue;
+    if (terminalStatus(row) !== null) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The jobs-ledger text the nightly fold reads: the retained tail plus the
+ * synthesized `job_terminated` rows the runs directory's termination
+ * journals carry — the watchdog's REAP kills, the stray-stop reaper's
+ * kills and ghost closes, deaths that never reach a terminal jobs.jsonl
+ * row. Every sibling outcome consumer joins the same evidence; this
+ * fold's newest-stamp rule has no merge-final protection, so synthesized
+ * rows are kept only for jobs the tail never resolved to a terminal
+ * verdict — a recorded jobs.jsonl outcome stays authoritative, the same
+ * never-override rule learnFleetOutcomes' post-pass applies. The tail
+ * passes through unchanged when no journal produced a row.
+ */
+async function withTerminationRows(runsDir: string, jobsText: string, nowMs: number): Promise<string> {
+  const synthesized = await readTerminationOutcomeRows(runsDir, jobsText, nowMs);
+  if (synthesized === null) return jobsText;
+  const resolved = recordedVerdictJobIds(jobsText, nowMs);
+  const kept = synthesized.split('\n').filter((line) => {
+    if (!line.trim()) return false;
+    try {
+      const row: unknown = JSON.parse(line);
+      if (!isRecord(row)) return false;
+      const id = firstString(row, JOB_ID_KEYS);
+      return id !== null && !resolved.has(id);
+    } catch {
+      return false;
+    }
+  });
+  return kept.length === 0 ? jobsText : `${kept.join('\n')}\n${jobsText}`;
+}
+
 /** Refresh retro-input/jobs.jsonl. Runs inside the nightly state lock, once per due night. */
 async function feedJobsInput(
   dir: string, runsDir: string, taskJobs: readonly NightlyJob[], nowMs: number,
@@ -757,7 +822,8 @@ async function feedJobsInput(
 ): Promise<void> {
   const tail = await readLedgerTail(join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE), NIGHTLY_MAX_BYTES);
   if (tail.state !== 'read') return;
-  const incoming = [...foldFleetJobs(tail.text, nowMs, revertedKeys), ...taskJobs];
+  const jobsText = await withTerminationRows(runsDir, tail.text, nowMs);
+  const incoming = [...foldFleetJobs(jobsText, nowMs, revertedKeys), ...taskJobs];
   await writeMergedNightlyInput(join(dir, 'jobs.jsonl'), incoming, extractNightlyJob, 'nightly job feed');
 }
 

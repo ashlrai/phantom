@@ -2,8 +2,20 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { localTimestamp } from '../core/fleet/runs-parked-queue.js';
+import { journalStartIso, localTimestamp, readSource } from '../core/fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../core/util/scrub.js';
+
+/**
+ * The runs-root dispatch journal is append-only and never rotated, so the
+ * correlation reads a bounded tail of it rather than the whole file. The
+ * fold only counts reinjections inside `--hours`, and this tail covers the
+ * window in practice; `journalStart` states the retained floor honestly
+ * when a wider window reaches past it. The drops ledger is read whole on
+ * purpose: a reinjection correlates against the latest drop at or before
+ * it with no lower bound, so bounding it would silently drop old drops the
+ * correlation still needs.
+ */
+const STICKY_EVENTS_TAIL_BYTES = 16 * 1024 * 1024;
 
 const usage = `Usage: ashlr fleet sticky-loop [--hours N] [--json]
 List sticky reinjections after recorded drop rows (default: 2 hours).
@@ -55,10 +67,22 @@ export async function cmdFleetStickyLoop(args: string[]): Promise<number> {
   if (!Number.isFinite(hours) || hours <= 0 || hours > 87600) { console.error(usage); return 2; }
   const root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   try {
-    const [events, drops, sticky] = await Promise.all([readFile(join(root, 'dispatch-events.log'), 'utf8'), readFile(join(root, 'queue/skipped-empty.tsv'), 'utf8'), readFile(join(root, 'queue/STICKY_FRONT'), 'utf8')]);
-    const entries = correlateStickyLoop(events, drops, sticky, Date.now(), hours);
-    console.log(json ? JSON.stringify({ schema: 'fleet.sticky-loop.v1', hours, entries }) : [
+    const [eventsTail, drops, sticky] = await Promise.all([
+      readSource(join(root, 'dispatch-events.log'), STICKY_EVENTS_TAIL_BYTES, true),
+      readFile(join(root, 'queue/skipped-empty.tsv'), 'utf8'),
+      readFile(join(root, 'queue/STICKY_FRONT'), 'utf8'),
+    ]);
+    if (eventsTail.state !== 'healthy') throw new Error('events unavailable');
+    const events = eventsTail.text;
+    const now = Date.now();
+    const entries = correlateStickyLoop(events, drops, sticky, now, hours);
+    // The events journal read is tail-bounded; journalStart is the oldest
+    // retained stamp — the evidence floor, not a claim that earlier window
+    // time held events the tail cut.
+    const journalStart = journalStartIso(events);
+    console.log(json ? JSON.stringify({ schema: 'fleet.sticky-loop.v1', hours, journalStart, entries }) : [
       `Sticky reinjections after recorded drops in the last ${hours} hours: ${entries.length}`,
+      ...(journalStart !== null ? [`Journal evidence from ${journalStart}`] : []),
       'Drop rows may be dry runs; same-second events are included.',
       ...entries.map(e => `${e.id}: ${e.reinjectCount} reinjections; last drop ${e.lastDropTime} (${e.lastDropReason}); sticky front: ${e.inStickyFront ? 'yes' : 'no'}`),
     ].join('\n'));

@@ -38,7 +38,7 @@ import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
   noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkFeedRepoKey, busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkFeedRepoKey, busWorkJobDivergedResult, formatBusWorkFeedJob, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
@@ -1792,6 +1792,76 @@ export function formatBusWakes(page: { wakes: readonly AgentWakeRow[]; matched: 
   ];
 }
 
+/**
+ * The human lines every addressed-inbox page renders — one line per
+ * message (`<cursor> <priority> <kind|#channel> <id> from <sender>` plus
+ * the same held/holder and job feed-state suffixes the reads annotate),
+ * the matched/shown/omitted honest-truncation count, the damaged-row
+ * notice and the `nextCursor` resume line — shared by `phm agents bus
+ * inbox` and `phm fleet agent-inbox` so the two spellings can never
+ * disagree on a row's text. `nextCursor` is the caller's honest resume
+ * point (`busPageResumeCursor`), never the raw store-end cursor a
+ * `matched` scan leaves on the page. Only ok pages carry rows; a refused
+ * page never reaches this renderer.
+ */
+export function formatBusInboxPage(page: { messages: readonly InboxMessage[];
+  matched?: number; omitted?: number; skipped?: number }, nextCursor: number): string[] {
+  return [
+    ...page.messages.map(m => `${m.cursor} ${m.priority} ${m.kind === 'channel' ? `#${m.channel}` : m.kind} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from}` +
+      (m.held === undefined ? '' : ` held=${m.held === null ? 'unknown' : m.held ? 'yes' : 'no'}` +
+        (m.holder ? ` holder=${m.holder}` : '')) +
+      (m.job === undefined ? '' : ` ${busInboxJobMarker(m.job)}`)),
+    ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${page.messages.length} omitted ${page.omitted ?? 0}`]),
+    ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged bus record${page.skipped === 1 ? '' : 's'}.`] : []),
+    `nextCursor ${nextCursor}`,
+  ];
+}
+
+/** One human line for the live feed state a lookup's job-citing body resolved — the `showJobLine` `agents bus show` and `ashlr fleet bus-show` print for the same `BusEnvelopeLookupJob`. */
+export function formatBusEnvelopeLookupJob(job: BusEnvelopeLookupJob): string {
+  if (job.feed === 'ok') {
+    return job.job === null ? `  job ${job.jobId} feed=ok job=absent` : `  job ${formatBusWorkFeedJob(job.job)}`;
+  }
+  if (job.feed === 'refused') {
+    return `  job ${job.jobId} feed=refused:${job.reason}` +
+      `${job.receipt === undefined ? '' : ` receipt=${job.receipt.id}`}`;
+  }
+  return `  job ${job.jobId} feed=${job.feed}`;
+}
+
+/**
+ * The human lines `agents bus show <id>` and `ashlr fleet bus-show <id>`
+ * both print for one `readBusEnvelopeById` result — shared so the two
+ * spellings can never disagree on a row's text. An `ok` lookup renders the
+ * resolved receipt row, its scrubbed summary and the held/holder,
+ * wake-hint, job and claim-key evidence the read annotated; `not-found`
+ * prints its own verdict with the damaged-row coverage the proving scan
+ * verified, and `invalid`/`unavailable`/`retryable` print
+ * `<status>: <reason>` — the same verdict line every bus read's failure
+ * prints. Only an `ok` lookup ever reaches the `--frame` wrappers, which
+ * the callers apply to these same lines.
+ */
+export function formatBusEnvelopeLookup(lookup: BusEnvelopeLookup): string[] {
+  if (lookup.status === 'not-found') {
+    const skipped = (lookup.skipped ?? 0) > 0
+      ? ` — skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}` : '';
+    return [`not-found: ${lookup.id}${skipped}`];
+  }
+  if (lookup.status !== 'ok') return [`${lookup.status}: ${lookup.reason}`];
+  const m = lookup.message;
+  return [
+    `${m.cursor} ${m.envelope.priority} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from} -> ${m.envelope.to}`,
+    `  ${busBodySummary(m.envelope.body) ?? busBodyFallbackSummary(m.envelope.body)}`,
+    ...(lookup.held === undefined ? [] : [`  held=${lookup.held === null ? 'unknown' : lookup.held ? 'yes' : 'no'}` +
+      (lookup.holder ? ` holder=${lookup.holder}` : '')]),
+    ...(lookup.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${lookup.id}` +
+      ` to=${lookup.wakeHint.to} job=${lookup.wakeHint.jobId} status=${lookup.wakeHint.status}`]),
+    ...(lookup.job === undefined ? [] : [formatBusEnvelopeLookupJob(lookup.job)]),
+    ...(lookup.claimKeys === undefined ? [] : [`  keys=${lookup.claimKeys.join(',')}`]),
+    ...((lookup.skipped ?? 0) > 0 ? [`  Skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}.`] : []),
+  ];
+}
+
 /** A ref that resolves to no identity may still name a routing label: wake
  *  `to` values are the literal labels hints were queued under — the
  *  claim-holder fan-out writes the raw coordination owner label, which need
@@ -2537,6 +2607,24 @@ export function listBusChannels(agent: string | undefined, options: UnifiedBusOp
     ...(containsNeedle === undefined ? {} : { contains: containsNeedle }) };
 }
 
+/**
+ * The shared human rendering of an `ok` `listBusChannels` page — one
+ * `#<name>  members=…  createdBy=…  createdAt=…` row per channel in the
+ * read's name order, then the `channels=… source=… agent=… contains=…`
+ * footer that keeps a verified-missing registry (`source: 'missing'`),
+ * the resolved-handle narrow and the applied needle honest inside the
+ * same text — an empty roster still prints its footer, never a blank
+ * page. `agents bus channel list`, `phm fleet channel-list` and both
+ * `--frame <cli>` wrappers print this same list, so the spellings can
+ * never disagree.
+ */
+export function formatBusChannelList(result: Extract<ChannelList, { status: 'ok' }>): string[] {
+  return [
+    ...result.channels.map(c => `#${c.name}  members=${c.members.join(',') || '-'}  createdBy=${c.createdBy}  createdAt=${new Date(c.createdAt).toISOString()}`),
+    `channels=${result.channels.length} source=${result.source}${result.agent === null ? '' : ` agent=${result.agent}`}${result.contains === undefined ? '' : ` contains=${result.contains}`}`,
+  ];
+}
+
 export interface ChannelReadMessage {
   cursor: number;
   receivedAt: number;
@@ -3227,6 +3315,24 @@ export function readAgentChannelPresence(name: string, page: { topic?: string; m
       members: topic.members.map(member => ({ ...member,
         memberAgent: resolveAgent(read.registry, member.member)?.handle ?? null })),
     })) };
+}
+
+/**
+ * The human lines every channel-presence surface prints — one
+ * `#<channel>:<topic>  online=<member>(<handle>),…` row per topic (the `-`
+ * fallback is unreachable today: the fold only reports topics that kept an
+ * online member, but the shape stays so a future empty-member topic still
+ * renders honestly), the `topics=` total and the damaged-row notice when
+ * the tolerant scan skipped any. `agents bus channel presence`, `phm fleet
+ * channel-presence` and the `--frame <cli>` wrappers all render this same
+ * list, so the spellings can never disagree.
+ */
+export function formatBusChannelPresence(result: Extract<ChannelPresencePage, { status: 'ok' }>): string[] {
+  return [
+    ...result.topics.map(topic => `#${result.channel}:${topic.topic}  online=${topic.members.map(member => `${member.member}${member.memberAgent === null ? '' : `(${member.memberAgent})`}`).join(',') || '-'}`),
+    `topics=${result.topics.length}`,
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
+  ];
 }
 
 export interface BusEnvelopeLookupMessage {

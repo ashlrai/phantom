@@ -120,7 +120,8 @@ export function cmdMetrics(argv: string[], io?: CliIo): number | Promise<number>
       else if (!report.known) io.out('Merge leverage: unknown (job metrics file unreadable)');
       else {
         const revertedNote = typeof report.reverted === 'number' && report.reverted > 0 ? ` (${report.reverted} recorded revert${report.reverted === 1 ? '' : 's'} excluded)` : '';
-        io.out(`Fleet and product share: ${report.leverageShare === null ? 'no merges' : `${(report.leverageShare * 100).toFixed(1)}%`} of ${report.total} merges in the last ${hours} hours${report.sources.jobsTruncated ? ' (jobs ledger truncated: newest window only)' : ''}${revertedNote}.`);
+        const brokeNote = typeof report.brokeMaster === 'number' && report.brokeMaster > 0 ? ` (${report.brokeMaster} counted merge${report.brokeMaster === 1 ? '' : 's'} recorded as a default-branch breakage)` : '';
+        io.out(`Fleet and product share: ${report.leverageShare === null ? 'no merges' : `${(report.leverageShare * 100).toFixed(1)}%`} of ${report.total} merges in the last ${hours} hours${report.sources.jobsTruncated ? ' (jobs ledger truncated: newest window only)' : ''}${revertedNote}${brokeNote}.`);
         io.out(MERGE_CLASSES.map(name => `${name} ${report.totals![name]}`).join(' · '));
       }
       return 0;
@@ -131,7 +132,8 @@ export function cmdMetrics(argv: string[], io?: CliIo): number | Promise<number>
     if (!options) { io.err(USAGE); return 2; }
     return readLeverageMix({ prsPath: options.get('--prs') }).then(report => {
       const revertedNote = typeof report.reverted === 'number' && report.reverted > 0 ? ` (${report.reverted} recorded revert${report.reverted === 1 ? '' : 's'} excluded)` : '';
-      io.out(json ? JSON.stringify(report, null, 2) : `Product or fleet improvements: ${report.improvedShare === null ? 'unknown' : `${(report.improvedShare * 100).toFixed(1)}%`} of merges in the last 24 hours (known classifications; unknowns included in total)${report.sources.jobsTruncated ? '; jobs ledger truncated: newest window only' : ''}${revertedNote}.`);
+      const brokeNote = typeof report.brokeMaster === 'number' && report.brokeMaster > 0 ? ` (${report.brokeMaster} counted merge${report.brokeMaster === 1 ? '' : 's'} recorded as a default-branch breakage)` : '';
+      io.out(json ? JSON.stringify(report, null, 2) : `Product or fleet improvements: ${report.improvedShare === null ? 'unknown' : `${(report.improvedShare * 100).toFixed(1)}%`} of merges in the last 24 hours (known classifications; unknowns included in total)${report.sources.jobsTruncated ? '; jobs ledger truncated: newest window only' : ''}${revertedNote}${brokeNote}.`);
       return 0;
     });
   }

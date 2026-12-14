@@ -83,6 +83,7 @@ const repo = (report: FleetEvalReport, name: string) => report.byRepo.find((g) =
 const author = (report: FleetEvalReport, name: string) => report.byAuthor.find((g) => g.name === name);
 const model = (report: FleetEvalReport, name: string) => report.byModel.find((g) => g.name === name);
 const workClass = (report: FleetEvalReport, name: string) => report.byWorkClass.find((g) => g.name === name);
+const area = (report: FleetEvalReport, name: string) => report.byArea.find((g) => g.name === name);
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -159,6 +160,46 @@ describe('foldJobsLedger', () => {
     expect(fold.activity.filter((a) => a.kind === 'publish')).toHaveLength(1);
     expect(fold.activity.filter((a) => a.kind === 'merged')).toHaveLength(1);
     expect(fold.outcomes.get('https://github.com/ashlrai/phantom/pull/200')).toMatchObject({ state: 'MERGED' });
+  });
+
+  it('folds batch_claim area labels onto members and propagates them to the session fold', () => {
+    const since = NOW - 7 * 86_400_000;
+    const text = [
+      { event: 'batch_claim', job: 'RQ-M1', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:00Z' },
+      { event: 'batch_claim', job: 'RQ-M2', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:01Z' },
+      // A malformed label is not area evidence: the member records null.
+      { event: 'batch_claim', job: 'RQ-M3', batch: 'RQ-BATCH-B', repo: 'phantom', lane: 'devin', tier: 'work', area: 'not a label!', ts: '2026-11-05T01:00:00Z' },
+      { event: 'claim', job: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T00:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-A', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T00:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-A', lane: 'devin', exit_code: 0, ts: '2026-11-05T03:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', ts: '2026-11-05T03:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', ts: '2026-11-04T10:00:00Z' },
+      // A later solo claim supersedes the member's batch claim: no area.
+      { event: 'batch_claim', job: 'RQ-M4', batch: 'RQ-BATCH-C', repo: 'phantom', lane: 'devin', tier: 'work', area: 'docs', ts: '2026-11-05T02:00:00Z' },
+      { event: 'claim', job: 'RQ-M4', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:30:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+
+    const fold = foldJobsLedger(text, since, NOW);
+    expect(fold.counts.events).toBe(10);
+    expect(fold.jobs.get('RQ-M1')?.area).toBe('src/core');
+    expect(fold.jobs.get('RQ-M2')?.area).toBe('src/core');
+    // The session id carries no area of its own; its members' label lands on it.
+    expect(fold.jobs.get('RQ-BATCH-A')?.area).toBe('src/core');
+    // A malformed label and an empty batch id record nothing to propagate.
+    expect(fold.jobs.get('RQ-M3')?.area).toBeNull();
+    expect(fold.jobs.get('RQ-BATCH-B')?.area).toBeUndefined();
+    // Solo work keeps no label: the standing claim cleared the batch one.
+    expect(fold.jobs.get('RQ-M4')?.area).toBeNull();
+    // Activity events resolve the producing job's standing label — the
+    // session-keyed launch/finish/publish all read the propagated area.
+    expect(fold.activity.filter((a) => a.kind !== 'merged')).toMatchObject([
+      { kind: 'launch', jobId: 'RQ-BATCH-A', area: 'src/core' },
+      { kind: 'finish', jobId: 'RQ-BATCH-A', area: 'src/core' },
+      { kind: 'publish', jobId: 'RQ-BATCH-A', area: 'src/core' },
+    ]);
+    expect(fold.activity.find((a) => a.kind === 'merged')).toMatchObject({ jobId: 'RQ-BATCH-A', area: 'src/core' });
+    // The url→job join lands member merges on the session fold's label.
+    expect(fold.jobByUrl.get('https://github.com/ashlrai/phantom/pull/600')).toBe('RQ-BATCH-A');
   });
 });
 
@@ -545,6 +586,73 @@ describe('buildFleetEvalReport', () => {
     const tail = await build({ marketText: { text: await marketFixture(), truncated: true } });
     expect(tail.sources.market).toEqual({ state: 'healthy', truncated: true, classifiedJobs: 6 });
     expect(formatFleetEvalReport(tail)).toContain('market healthy (truncated)');
+  });
+
+  it('rolls post-merge durability up by the recorded batch source-area label', async () => {
+    const jobsText = [
+      // Batch A: two members claimed under area 'src/core'; the shared
+      // session's publish/outcome rows key on RQ-BATCH-A and inherit it.
+      { event: 'batch_claim', job: 'RQ-M1', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:00Z' },
+      { event: 'batch_claim', job: 'RQ-M2', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:01Z' },
+      { event: 'claim', job: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T00:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-A', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T00:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-A', lane: 'devin', exit_code: 0, ts: '2026-11-05T03:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', ts: '2026-11-05T03:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', ts: '2026-11-04T10:00:00Z' },
+      // Batch B: one member under area 'docs', session merges pull/601.
+      { event: 'batch_claim', job: 'RQ-M3', batch: 'RQ-BATCH-B', repo: 'phantom', lane: 'codex', tier: 'fast', area: 'docs', model: 'gpt-x', ts: '2026-11-05T01:00:00Z' },
+      { event: 'claim', job: 'RQ-BATCH-B', repo: 'phantom', lane: 'codex', tier: 'fast', ts: '2026-11-05T01:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-B', lane: 'codex', tier: 'fast', model: 'gpt-x', ts: '2026-11-05T01:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-B', lane: 'codex', exit_code: 0, ts: '2026-11-05T04:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-B', url: 'https://github.com/ashlrai/phantom/pull/601', ts: '2026-11-05T04:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-B', url: 'https://github.com/ashlrai/phantom/pull/601', state: 'MERGED', mergedAt: '2026-11-04T11:00:00Z', ts: '2026-11-04T11:00:00Z' },
+      // A solo job carries no batch area: its merge lands 'unattributed'.
+      { event: 'enqueue', job: 'RQ-SOLO', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:00:00Z' },
+      { event: 'claim', job: 'RQ-SOLO', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:01:00Z' },
+      { event: 'launch', job: 'RQ-SOLO', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T02:02:00Z' },
+      { event: 'finish', job: 'RQ-SOLO', lane: 'devin', exit_code: 0, ts: '2026-11-05T05:00:00Z' },
+      { event: 'publish', job: 'RQ-SOLO', url: 'https://github.com/ashlrai/phantom/pull/602', ts: '2026-11-05T05:10:00Z' },
+      { event: 'outcome', job: 'RQ-SOLO', url: 'https://github.com/ashlrai/phantom/pull/602', state: 'MERGED', mergedAt: '2026-11-04T12:00:00Z', ts: '2026-11-04T12:00:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+    const prsTexts = [JSON.stringify([
+      { url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', title: 'core batch work', files: ['src/core/x.ts'] },
+      { url: 'https://github.com/ashlrai/phantom/pull/601', state: 'MERGED', mergedAt: '2026-11-04T11:00:00Z', title: 'docs batch work', files: ['docs/x.md'] },
+      { url: 'https://github.com/ashlrai/phantom/pull/602', state: 'MERGED', mergedAt: '2026-11-04T12:00:00Z', title: 'solo work', files: ['src/cli/y.ts'] },
+      // A gh-only community merge: no producing job, so it never enters
+      // the fleet-machinery dimensions including area.
+      { url: 'https://github.com/ashlrai/phantom/pull/700', state: 'MERGED', mergedAt: '2026-11-04T09:00:00Z', title: 'outside work', files: ['src/core/z.ts'], author: { login: 'community-dev' } },
+    ])];
+    const report = await build({
+      jobsText,
+      prsTexts,
+      observations: null,
+      revertJoin: { keys: new Set(['ashlrai/phantom#600']), ledgerState: 'read' },
+    });
+    expect(report.merges).toMatchObject({ total: 4, attributed: 3, unattributed: 1 });
+    // Per-PR rows expose the standing label; the gh-only merge stays null.
+    expect(pr(report, '/pull/600')).toMatchObject({ jobId: 'RQ-BATCH-A', area: 'src/core', durability: 'reverted' });
+    expect(pr(report, '/pull/601')).toMatchObject({ jobId: 'RQ-BATCH-B', area: 'docs', durability: 'stable' });
+    expect(pr(report, '/pull/602')).toMatchObject({ jobId: 'RQ-SOLO', area: null, durability: 'stable' });
+    expect(pr(report, '/pull/700')).toMatchObject({ jobId: null, area: null, durability: 'stable' });
+    expect(report.byArea.map((g) => g.name)).toEqual(['docs', 'src/core', 'unattributed']);
+    expect(area(report, 'src/core')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, reverted: 1, stable: 0,
+    });
+    expect(area(report, 'src/core')!.durability).toMatchObject({ resolved: 1, rate: 0 });
+    expect(area(report, 'docs')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, stable: 1,
+    });
+    expect(area(report, 'docs')!.durability).toMatchObject({ resolved: 1, rate: 1 });
+    // Solo work and the community merge's absence: unattributed holds only
+    // the solo job's flow and merge — the gh-only row never enters.
+    expect(area(report, 'unattributed')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, stable: 1,
+    });
+    expect(report.ranked.filter((r) => r.kind === 'area').map((r) => r.name).sort()).toEqual(['docs', 'src/core', 'unattributed']);
+    const text = formatFleetEvalReport(report);
+    expect(text).toContain('By area:');
+    expect(text).toContain('src/core: 1 merged');
+    expect(text).toContain('docs: 1 merged');
   });
 
   it('joins the standing revert set and red-master breakage journal into durability', async () => {

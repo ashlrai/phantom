@@ -247,7 +247,7 @@ export function readRoadmapItems(root: string): ProposeCandidate[] {
 }
 
 /** Skipped or todo tests (`it.skip`, `describe.todo`, ...) under test/; conditional `skipIf` is a platform guard, not a gap. */
-export function readSkippedTests(root: string): ProposeCandidate[] {
+function readSkippedTests(root: string): ProposeCandidate[] {
   const out: ProposeCandidate[] = [];
   const re = /\b(?:it|test|describe)\.(?:skip|todo)\(\s*(['"`])(.+?)\1/;
   walkFiles(join(root, 'test'), n => /\.test\.(ts|tsx|mjs)$/.test(n), 3, file => {
@@ -262,7 +262,7 @@ export function readSkippedTests(root: string): ProposeCandidate[] {
 }
 
 /** Help-table commands that no docs/*.md page names (the generated CLI reference and docs/cli.md do not count: they list everything). */
-export function readUndocumentedCommands(root: string, entries: readonly { cmd: string }[]): ProposeCandidate[] {
+function readUndocumentedCommands(root: string, entries: readonly { cmd: string }[]): ProposeCandidate[] {
   const corpus = listDir(join(root, 'docs')).filter(f => f.endsWith('.md') && f !== 'CLI-REFERENCE.md' && f !== 'cli.md')
     .map(f => readText(join(root, 'docs', f))).join('\n').toLowerCase();
   const out: ProposeCandidate[] = [], seen = new Set<string>();

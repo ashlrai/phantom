@@ -33,7 +33,7 @@ const USAGE = `Usage:
   phm improve promote <id> --repo <dir> [--queue-merge] [--json]
   phm improve lessons [--json]
   phm improve nightly [--json] [--limit <1-200>]
-  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|policy> [args] [--json]`;
+  phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy> [args] [--json]`;
 
 export async function cmdImprove(argv: string[]): Promise<number> {
   const args = [...argv];
@@ -476,8 +476,9 @@ function nightlyLines(report: NightlyReport): string[] {
 // ---------------------------------------------------------------------------
 // phm improve experiment — the improve.experiment.v1 operator surface.
 // Thin dispatch over src/core/improve/experiments.ts,
-// src/core/improve/activation.ts and src/core/improve/experiment-stamp.ts:
-// status/plan/assign and stamp's dry run are read-only; register journals a proposed
+// src/core/improve/activation.ts, src/core/improve/experiment-stamp.ts and
+// src/core/improve/experiment-policy-apply.ts:
+// status/plan/assign and the dry runs are read-only; register journals a proposed
 // record; advance previews a guarded transition by default and writes only
 // with --apply (Stop/Pause freezes exposure-increasing transitions);
 // activate publishes the active-policy pointer for an expanded experiment;
@@ -486,7 +487,10 @@ function nightlyLines(report: NightlyReport): string[] {
 // outcome window into per-arm completion and standing tallies for one
 // experiment — the completedPerArm evidence expand needs; stamp resolves
 // arms for queued tasks and stamps the labels onto router-queue.md
-// lines — dry-run by default, --apply rewrites the queue under ready.lock.
+// lines — dry-run by default, --apply rewrites the queue under ready.lock;
+// apply resolves each stamped job's arm policyDigest through the
+// policy-document store and appends the arm's prompt fragment to the
+// job's dispatch prompt file — dry-run by default, --apply writes.
 // ---------------------------------------------------------------------------
 
 const EXPERIMENT_USAGE = `Usage:
@@ -498,6 +502,7 @@ const EXPERIMENT_USAGE = `Usage:
   phm improve experiment assign <id> (--task <taskId> | --tasks <task-ids.json>) [--json]
   phm improve experiment observe <id> [--runs-dir <dir>] [--json]
   phm improve experiment stamp [--apply] [--runs-dir <dir>] [--json]
+  phm improve experiment apply [--apply] [--runs-dir <dir>] [--json]
   phm improve experiment policy put <doc.json> [--json]
   phm improve experiment policy list [--json]
   phm improve experiment policy get <digest> [--json]
@@ -562,6 +567,7 @@ async function experiment(args: string[]): Promise<number> {
     case 'assign': return experimentAssignCmd(rest);
     case 'observe': return experimentObserveCmd(rest);
     case 'stamp': return experimentStampCmd(rest);
+    case 'apply': return experimentApplyCmd(rest);
     case 'policy': return experimentPolicyCmd(rest);
     default: return experimentUsageError(verb ? `unknown experiment verb: ${verb}` : undefined);
   }
@@ -782,6 +788,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   const e = r.experiment;
   console.log(`${e.id} ${e.state} ${e.kind} permille=${e.candidatePermille} digest=${e.digest.slice(0, 12)} rows=${e.journalRows}`);
   if (!e.jobSurface) console.log(`  note: kind '${e.kind}' has no per-job dispatch surface — ab=/arm= labels are never stamped, so arm tallies stay empty by construction`);
+  else if (!e.hasPolicyConsumer) console.log(`  note: kind '${e.kind}' is stamped and measured but no consumer applies its arm policy — both arms run identical behavior, so the arm deltas below are task-mix noise, not a policy effect`);
   console.log(`  metric=${e.metric.name} ${e.metric.direction} predictedDelta=${e.metric.predictedDelta} column=${e.metric_column ?? 'unresolved'} floor=${e.allocation.minCompletedPerArm}/arm`);
   const pd = r.policy_documents;
   const policyCell = (a: { state: string; kind?: string; surface?: string }): string =>
@@ -880,6 +887,61 @@ async function experimentStampCmd(args: string[]): Promise<number> {
     }
     if (res.plan.edits.length > 20) console.log(`  … ${res.plan.edits.length - 20} more`);
     console.log(apply ? `applied=${res.applied} attempts=${res.attempts}` : 'dry run — pass --apply to stamp router-queue.md');
+  }
+  if (res.error !== undefined) console.error(`! ${res.error}`);
+  return res.error !== undefined || degraded ? 1 : 0;
+}
+
+/**
+ * Per-job policy application (src/core/improve/experiment-policy-apply.ts):
+ * the consumer the stamp labels were missing — resolves each stamped
+ * job's arm policyDigest through the policy-document store and appends
+ * the arm's prompt fragment to the job's dispatch prompt file for
+ * live 'prompt'-kind experiments. Read-only plan by default; --apply
+ * writes the prompt overlays (tmp+rename, idempotent).
+ */
+async function experimentApplyCmd(args: string[]): Promise<number> {
+  const json = args.includes('--json');
+  const apply = args.includes('--apply');
+  const bad = rejectUnknownOptions(args, { flags: ['--apply', '--json'], values: ['--runs-dir'] });
+  if (bad) return experimentUsageError(bad.message);
+  const positional = experimentPositionals(args, ['--runs-dir']);
+  const runsDir = experimentFlagValue(args, '--runs-dir');
+  if (positional.length !== 0 || (runsDir !== undefined && runsDir.trim() === '')) {
+    return experimentUsageError('Usage: phm improve experiment apply [--apply] [--runs-dir <dir>] [--json]');
+  }
+  const { syncExperimentPolicyApply } = await import('../core/improve/experiment-policy-apply.js');
+  const res = await syncExperimentPolicyApply({ apply, ...(runsDir !== undefined ? { runsDir } : {}) });
+  const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'].includes(res.journalState) ||
+    ['unreadable', 'not-file', 'too-large', 'error'].includes(res.queueState) ||
+    ['unreadable', 'not-file', 'error'].includes(res.jobsState) ||
+    ['unreadable', 'not-file', 'too-large'].includes(res.storeState);
+  if (json) {
+    console.log(JSON.stringify(res, null, 2));
+    return res.error !== undefined || degraded ? 1 : 0;
+  }
+  console.log(`journal=${res.journalState} live=${res.liveExperiments} prompt=${res.livePromptExperiments} store=${res.storeState}${res.storeCorrupt ? ` corrupt=${res.storeCorrupt}` : ''} queue=${res.queueState} jobs=${res.jobsState}${res.jobsTruncated ? ' (truncated)' : ''}`);
+  if (res.plan === null) {
+    if (res.journalState === 'missing') console.log('no experiment journal — nothing to apply');
+    else if (res.journalState !== 'read') console.log(`journal ${res.journalState} — unverifiable exposure applies nothing`);
+    else if (res.livePromptExperiments === 0) console.log('no live prompt-kind exposure — nothing to apply');
+    else console.log(`queue=${res.queueState} — nothing to apply`);
+  } else {
+    const c = res.plan.counts;
+    console.log(`  labeled=${c.labeled} planned=${c.planned} foreign=${c.foreignExperiment} badArm=${c.badArm} executed=${c.executed} default=${c.policyDefault} unknown=${c.policyUnknown} mismatch=${c.policyMismatch} invalid=${c.policyInvalid}${res.plan.overlaysTruncated ? ' (overlay cap reached; rerun to continue)' : ''}`);
+    for (const e of res.plan.experiments) {
+      console.log(`  live ${e.id} ${e.state} permille=${e.candidatePermille} base=${e.base.resolution} candidate=${e.candidate.resolution}`);
+    }
+    for (const o of res.plan.overlays.slice(0, 20)) {
+      console.log(`  ${o.status} ${o.jobId} -> ${o.experimentId} arm=${o.arm} surface=${o.surface}`);
+    }
+    if (res.plan.overlays.length > 20) console.log(`  … ${res.plan.overlays.length - 20} more`);
+    if (res.files !== null) {
+      const f = res.files;
+      console.log(`  files applied=${f.applied} already=${f.alreadyApplied} missing=${f.promptMissing} unsafe=${f.promptUnsafe} tooLarge=${f.promptTooLarge} failed=${f.writeFailed}`);
+    } else {
+      console.log('dry run — pass --apply to write prompt overlays');
+    }
   }
   if (res.error !== undefined) console.error(`! ${res.error}`);
   return res.error !== undefined || degraded ? 1 : 0;

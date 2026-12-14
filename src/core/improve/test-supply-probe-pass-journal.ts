@@ -105,7 +105,7 @@ const MAX_SIGNAL_CHARS = 96;
 /** Detail bound after scrubbing — a compact tally line, never a payload. */
 export const TEST_SUPPLY_PROBE_PASS_MAX_DETAIL_CHARS = 400;
 /** Tally parts kept per detail line — sized so every supplyDetail part survives. */
-const MAX_DETAIL_PARTS = 20;
+const MAX_DETAIL_PARTS = 24;
 /** Error text kept inside an error row's detail before the shared scrub/bound. */
 const MAX_ERROR_DETAIL_CHARS = 200;
 /** Bounded tail read for the throttle's latest-scan lookup and every backlog fold. */
@@ -161,7 +161,9 @@ const SUPPLY_COUNT_FIELDS = [
   'filesScanned', 'filesSkipped', 'cases', 'todos', 'todoFiles',
   'batches', 'withheldBelowMinimum', 'withheldAlreadyQueued',
   'droppedAlreadyKnown', 'droppedFileBusy', 'droppedInvalidInput', 'queueIds',
-  'journalCandidates', 'journalIgnored', 'applied',
+  'journalCandidates', 'journalIgnored',
+  'journalDroppedAlreadyKnown', 'journalDroppedInvalidInput', 'journalDroppedFileBusy',
+  'applied',
 ] as const;
 
 function countField(record: Record<string, unknown>, key: string): number | undefined {
@@ -298,6 +300,9 @@ function supplyDetail(supply: TestSupplyProbeSupply): string {
     ['jState', supply.journalState],
     ['jCand', supply.journalCandidates],
     ['jIgn', supply.journalIgnored],
+    ['jDKnown', supply.journalDroppedAlreadyKnown],
+    ['jDInv', supply.journalDroppedInvalidInput],
+    ['jDBusy', supply.journalDroppedFileBusy],
     ['aState', supply.applyState],
     ['applied', supply.applied],
     ['tFiles', supply.truncatedFiles ? 1 : 0],

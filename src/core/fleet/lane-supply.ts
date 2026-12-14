@@ -185,7 +185,18 @@ export function formatLaneSupply(report: LaneSupplyReport): string {
     const use = l.usedPct === null ? 'usage unknown' : `${l.usedPct}% used${l.hoursToReset === null ? '' : `, resets in ${l.hoursToReset} h`}`;
     return `${l.lane}: ${slots}, ${l.queued ?? 'unknown'} queued, ${use}; ${VERDICT_WORDS[l.verdict]}${l.detail ? ` ${l.detail}` : ''}`;
   });
-  out.push(report.alarm === null ? 'No lane is idle with usage left.' : `ALARM: ${report.alarm}`);
+  // The idle summary is a fleet-wide negative, honest only when at least one
+  // lane produced a reading. When every lane came back 'unknown' — no
+  // dispatcher publishing a snapshot, no launch-headroom read — "No lane is
+  // idle" would print a measured all-clear nobody took, so name the
+  // unmeasured state the way the sibling fleet reads do (launchable's "Work
+  // market unmeasured", starved's "last published state") instead. The typed
+  // report stays as it was: alarm:null and per-lane 'unknown' verdicts were
+  // already the honest fields; only the human summary overclaimed.
+  const unmeasured = report.lanes.length > 0 && report.lanes.every(l => l.verdict === 'unknown');
+  out.push(report.alarm === null
+    ? unmeasured ? 'Lane supply unmeasured: every lane read unknown.' : 'No lane is idle with usage left.'
+    : `ALARM: ${report.alarm}`);
   out.push(report.planner.state === 'known' ? `Planner last pass: ${ageWords(report.planner.ageSeconds ?? 0)}.` : 'Planner last pass: unknown (no self-tick record).');
   out.push(report.autofill.state === 'unknown' ? 'Last autofill: unknown.' : `Last autofill: ${report.autofill.state}${report.autofill.items === null ? '' : `, ${plural(report.autofill.items, 'job')}`}${report.autofill.note ? ` (${report.autofill.note})` : ''}.`);
   return out.join('\n');

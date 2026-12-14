@@ -64,6 +64,8 @@ describe('phm fleet lane-supply', () => {
     expect(await cmdFleetLaneSupply(['--bogus'], read)).toBe(2);
     read.mockClear();
     expect(await cmdFleetLaneSupply(['--help'], read)).toBe(0);
+    expect(await cmdFleetLaneSupply(['--json', '--help'], read)).toBe(0);
+    expect(await cmdFleetLaneSupply(['--help', '--json'], read)).toBe(0);
     expect(read).not.toHaveBeenCalled();
   });
 

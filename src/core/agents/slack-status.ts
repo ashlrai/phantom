@@ -406,3 +406,98 @@ export function buildSlackMapReport(options: SlackBridgeStatusOptions & {
   }
   return report;
 }
+
+// ---------------------------------------------------------------------------
+// Human views and the --snapshot file read shared by every CLI spelling
+// (`phm channels slack status|map` and `ashlr fleet slack status|map`) so the
+// surfaces can never disagree on a line.
+// ---------------------------------------------------------------------------
+
+function slackStatusCell(value: string | number | boolean | null): string {
+  if (value === null) return '-';
+  if (value === true) return 'yes';
+  if (value === false) return 'no';
+  return String(value);
+}
+
+/** The `slack status` human read: one line per report section, work items indented. */
+export function slackBridgeStatusLines(status: SlackBridgeStatus): string[] {
+  const lines: string[] = [];
+  lines.push(`config: ${status.config.state} (${status.config.path})`);
+  lines.push(`slack section: ${status.slackSection}`);
+  if (status.bridge !== null) {
+    lines.push(`bridge: ${status.bridge.id}  team: ${status.bridge.teamId}`);
+    lines.push(`self ids: user=${slackStatusCell(status.bridge.ownUserId)} bot=${slackStatusCell(status.bridge.ownBotId)}`);
+  }
+  lines.push(`credentials: phantom-secrets refs bot=${slackStatusCell(status.credentials.botTokenRef)} app=${slackStatusCell(status.credentials.appTokenRef)}`);
+  lines.push(`mappings: ${status.mappings.length === 0 ? '(none)' : ''}`);
+  for (const entry of status.mappings) lines.push(`  ${entry.topic} -> ${entry.channel}`);
+  lines.push(`team identities: slack=${status.teamIdentities.slack} total=${status.teamIdentities.total}`);
+  lines.push(`comms confirmedByMason: ${slackStatusCell(status.comms.confirmedByMason)}`);
+  lines.push(`journal: ${status.journal.state} ingested=${status.journal.ingested} ignored=${status.journal.ignored} last=${slackStatusCell(status.journal.lastAt)}` +
+    `${status.journal.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
+    `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
+  const ignoredReasons = status.journal.ignoredReasons ?? [];
+  lines.push(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
+  const r = status.replies;
+  lines.push(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${slackStatusCell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
+    `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);
+  lines.push(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
+  for (const item of status.work.items) lines.push(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
+  lines.push(`ready: ${slackStatusCell(status.ready)}`);
+  // Configuration readiness is not transport evidence: only an authenticated
+  // probe/run observes health, so status reports the honest unknown triple.
+  lines.push(`transport: health=${status.transport.health} observedAt=${status.transport.observedAt ?? 'unknown'} probe=${status.transport.probeCommand}`);
+  if (status.next) lines.push(`next: ${status.next}`);
+  return lines;
+}
+
+/** The `slack map` human read: config/bridge head, the mapping table, then the evaluated verdicts. */
+export function slackMapReportLines(report: SlackMapReport): string[] {
+  const lines: string[] = [];
+  lines.push(`config: ${report.config.state} (${report.config.path})`);
+  if (report.bridge !== null) lines.push(`bridge: ${report.bridge.id}  team: ${report.bridge.teamId}`);
+  lines.push('mappings:');
+  for (const entry of report.mappings) lines.push(`  ${entry.topic} <-> ${entry.channel}   thread: ${entry.threadRefExample}`);
+  if (report.mappings.length === 0) lines.push('  (none)');
+  if (report.route !== undefined) {
+    lines.push(report.route.ok
+      ? `route: ${report.route.topic} -> ${report.route.channel}`
+      : `route: ${report.route.topic} -> refused (${report.route.reason ?? 'unmapped-topic'})`);
+  }
+  if (report.audience !== undefined) {
+    const audience = report.audience;
+    lines.push(`audience: ${audience.status}${audience.reason ? ` (${audience.reason})` : ''} members=${audience.memberCount}`);
+    if (audience.refusedMembers !== undefined) lines.push(`  refused members: ${audience.refusedMembers.join(', ')}`);
+  }
+  if (report.sendPolicy !== undefined) lines.push(`send policy: ${report.sendPolicy.status} (${report.sendPolicy.reason})`);
+  lines.push(`comms confirmedByMason: ${slackStatusCell(report.comms.confirmedByMason)}`);
+  lines.push(report.note);
+  return lines;
+}
+
+/** Same bound the `--snapshot` file read has always applied. */
+export const SLACK_AUDIENCE_SNAPSHOT_MAX_BYTES = 1024 * 1024;
+
+/**
+ * The `slack map --snapshot <file>` read: a private `{conversation, members}`
+ * JSON object — `conversation` a non-array object, `members` an array of
+ * non-array objects — capped at {@link SLACK_AUDIENCE_SNAPSHOT_MAX_BYTES}.
+ * Anything else (missing, unreadable, truncated, malformed JSON, wrong
+ * shape) answers `null`; the caller prints its own refusal naming the path.
+ */
+export function readSlackAudienceSnapshotFile(path: string): SlackAudienceSnapshot | null {
+  const read = readPrivateFileCapped(path, SLACK_AUDIENCE_SNAPSHOT_MAX_BYTES);
+  if (read === null || read.truncated) return null;
+  try {
+    const parsed: unknown = JSON.parse(read.text);
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
+    const conversation = (parsed as Record<string, unknown>)['conversation'];
+    const members = (parsed as Record<string, unknown>)['members'];
+    if (typeof conversation !== 'object' || conversation === null || Array.isArray(conversation)) return null;
+    if (!Array.isArray(members) || members.some((member) => typeof member !== 'object' || member === null || Array.isArray(member))) return null;
+    return { conversation: conversation as SlackAudienceSnapshot['conversation'], members: members as SlackAudienceSnapshot['members'] };
+  } catch {
+    return null;
+  }
+}

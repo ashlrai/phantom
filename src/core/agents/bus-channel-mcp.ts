@@ -39,7 +39,9 @@
  * `fleet_bus_inbox`'s `matched` keep. `group.presence` heartbeats are
  * excluded by the projection itself — they are expiring observations
  * with their own read (`ashlr_agent_bus_presence`), not transcript
- * rows.
+ * rows. `deps.options` retargets the bus store and identity-registry
+ * roots the fleet CLI's `--root <absolute>` spelling passes — the two
+ * MCP callers pass nothing and keep their server-owned roots.
  *
  * Read-only: no caller root, path or cwd is accepted — the store,
  * registry, hold table and feed roots stay server-owned — and the tool
@@ -52,7 +54,7 @@
  */
 import {
   busPageResumeCursor, busReadContains, readAgentChannel,
-  type ChannelReadMessage, type ChannelReadPage,
+  type ChannelReadMessage, type ChannelReadPage, type UnifiedBusOptions,
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, repoSlugSchema, type WorkResultOutcome } from './bus-v2-schema.js';
@@ -196,6 +198,10 @@ export function parseAgentBusChannelArgs(args: Record<string, unknown>): AgentBu
 
 export interface AgentBusChannelDeps {
   read?: typeof readAgentChannel;
+  /** Bus store and registry root retarget — the fleet CLI's `--root`
+   * spelling; absent keeps the server-owned default root every MCP
+   * surface uses, so the two MCP callers can never widen scope. */
+  options?: UnifiedBusOptions;
 }
 
 export interface AgentBusChannelResult {
@@ -230,7 +236,10 @@ export interface AgentBusChannelResult {
  * resume point `phm agents bus channel read` reports — under `matched`
  * the core page's cursor is the store's end, so the adapter reports the
  * newest shown row's cursor instead, or a client resuming there would
- * skip every unshown match.
+ * skip every unshown match. `deps.options` retargets the bus store and
+ * identity-registry roots the fleet CLI's `--root <absolute>` spelling
+ * passes through; the two MCP callers pass nothing and keep their
+ * server-owned roots.
  */
 export async function readAgentBusChannel(
   args: AgentBusChannelArgs,
@@ -239,7 +248,7 @@ export async function readAgentBusChannel(
   const read = deps.read ?? readAgentChannel;
   const page: ChannelReadPage = read(args.channel, {
     after: args.after, limit: args.limit, matched: args.matched, ...args.filters,
-  });
+  }, deps.options);
   const base = {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,
     generatedAt: new Date().toISOString(),

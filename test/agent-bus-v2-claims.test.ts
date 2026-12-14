@@ -476,6 +476,40 @@ describe('claim origin scoping', () => {
       outcome: 'completed', now: NOW }).status).toBe('completed');
     expect(listCoordination(root, NOW).claims).toHaveLength(0);
   });
+
+  it('answers mismatched-token for a wrong token on a lapsed claim, one row or several', () => {
+    const key = teamClaimKey({ repo: 'ashlrai/phantom', path: 'src' });
+    const teamTarget = { repo: 'ashlrai/phantom', path: 'src' };
+    const seed = (root: string, sourceIds: string[]) => {
+      for (const sourceId of sourceIds) {
+        expect(acquireCoordination({ root, origin: 'team', key, owner: 'agent:seat',
+          leaseMs: 1_000, leaseUntil: NOW + 1_000, sourceId, teamTarget, now: NOW }).status).toBe('acquired');
+      }
+    };
+    const wrong = 'f'.repeat(64);
+    const lapsed = NOW + 2_000;
+    // One lapsed row: the token must select before liveness answers, exactly
+    // like the multi-row path — a wrong token never learns the lease expired.
+    const single = tempDir('v2claim-lapsed-');
+    seed(single, ['team-ev-one']);
+    expect(settleCoordination({ root: single, origin: 'team', key, token: wrong,
+      outcome: 'released', now: lapsed }).status).toBe('mismatched-token');
+    // Several lapsed rows on the same key answer identically.
+    const multi = tempDir('v2claim-lapsed-');
+    seed(multi, ['team-ev-two', 'team-ev-three']);
+    expect(settleCoordination({ root: multi, origin: 'team', key, token: wrong,
+      outcome: 'released', now: lapsed }).status).toBe('mismatched-token');
+    // A token that does name a row still reads its lapse honestly — here on
+    // the renew path, whose leaseUntil bound check runs after the address.
+    const held = tempDir('v2claim-lapsed-');
+    const lease = acquireCoordination({ root: held, origin: 'team', key,
+      owner: 'agent:seat', leaseMs: 1_000, leaseUntil: NOW + 1_000,
+      sourceId: 'team-ev-four', teamTarget, now: NOW });
+    expect(lease.status).toBe('acquired');
+    const realToken = lease.status === 'acquired' ? lease.token! : '';
+    expect(renewCoordination({ root: held, origin: 'team', key, token: realToken,
+      leaseUntil: lapsed + 1_000, now: lapsed }).status).toBe('expired');
+  });
 });
 
 describe('listBusClaims', () => {
@@ -1923,6 +1957,66 @@ describe('claimNextBusWorkJob', () => {
     expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
     const dry = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000, jobId: 'RQ-EMPTY' });
     expect(dry).toEqual({ status: 'empty', candidates: 0, held: 0, attempted: 0, skipped: 0 });
+  });
+
+  it('claims a job held only by the requester\'s own team lease', () => {
+    const root = tempDir('v2jobnext-');
+    // Complete hold coverage proves repo:a/b held — but the only blocker is
+    // worker-1's own team lease, the one pair acquireCoordination exempts,
+    // so the candidate is not held for this requester: the walk spends one
+    // attempt and lands the resource claim.
+    postWork(root, 'RQ-TEAM', ['repo:a/b'], 'a/b');
+    const team = acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'a/b', path: 'src' }), owner: 'worker-1',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-own',
+      teamTarget: { repo: 'a/b', path: 'src' }, now: NOW });
+    expect(team.status).toBe('acquired');
+    const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000 });
+    expect(result).toMatchObject({ status: 'acquired', attempted: 1,
+      job: { id: 'RQ-TEAM' }, claim: { claimKey: 'repo:a/b', owner: 'worker-1' } });
+  });
+
+  it('still counts a job held by another owner\'s team lease as held', () => {
+    const root = tempDir('v2jobnext-');
+    // The exemption is same-owner only: worker-9's team lease blocks
+    // worker-1's acquire exactly like any other live hold, so the
+    // owner-agnostic coverage verdict stands and no attempt is spent.
+    postWork(root, 'RQ-TEAM-OTHER', ['repo:a/b'], 'a/b');
+    const team = acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'a/b', path: 'src' }), owner: 'worker-9',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-other',
+      teamTarget: { repo: 'a/b', path: 'src' }, now: NOW });
+    expect(team.status).toBe('acquired');
+    const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000 });
+    expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
+  });
+
+  it('still counts a job held by the requester\'s own non-team claim as held', () => {
+    const root = tempDir('v2jobnext-');
+    // Same owner is not enough — only a team-origin row is exempt. A live
+    // resource claim the requester already holds on the key conflicts with
+    // its own re-acquire, so the candidate stays held with no attempt.
+    postWork(root, 'RQ-SELF', ['repo:a/b'], 'a/b');
+    acquire('repo:a/b', 'worker-1', 600_000, 'op-self', root);
+    const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000 });
+    expect(result).toEqual({ status: 'empty', candidates: 1, held: 1, attempted: 0, skipped: 0 });
+  });
+
+  it('claims the exempt-held key when a sibling key is held for real', () => {
+    const root = tempDir('v2jobnext-');
+    // repo:a/b is held only by worker-1's team lease (exempt); repo:c/d is
+    // held by worker-9's resource claim (blocking). Coverage proves both
+    // held, the recheck finds repo:a/b acquirable, and the walk lands it.
+    postWork(root, 'RQ-MIXED', ['repo:a/b', 'repo:c/d'], 'a/b');
+    const team = acquireCoordination({ root, origin: 'team',
+      key: teamClaimKey({ repo: 'a/b', path: 'src' }), owner: 'worker-1',
+      leaseMs: 600_000, leaseUntil: NOW + 600_000, sourceId: 'team-ev-mix',
+      teamTarget: { repo: 'a/b', path: 'src' }, now: NOW });
+    expect(team.status).toBe('acquired');
+    acquire('repo:c/d', 'worker-9', 600_000, 'op-mix', root);
+    const result = claimNextBusWorkJob({ root, now: NOW, owner: 'worker-1', leaseMs: 600_000 });
+    expect(result).toMatchObject({ status: 'acquired', attempted: 1,
+      job: { id: 'RQ-MIXED' }, claim: { claimKey: 'repo:a/b', owner: 'worker-1' } });
   });
 
   it('tries unheld-looking keys before provably-held ones under truncated hold coverage', () => {

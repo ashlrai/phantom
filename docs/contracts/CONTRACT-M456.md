@@ -17,7 +17,10 @@ The production retrieval path remains dormant:
 - `skill-retrieval.ts` has no active or injection mode;
 - generic skill-card attestations cannot establish post-merge credit;
 - no external candidate is converted into an eligible `SkillCard`; and
-- the shadow observer rejects non-empty selections.
+- the shadow observer records only selections whose every member is
+  backed by a current `verifiedSkillReleaseProofs` entry — unreachable
+  while post-merge credit release stays disabled, so every real
+  selection still fails closed into the dormant result.
 
 Accordingly, M456 may claim `scoringKernelEquivalent:true` but must retain
 `runtimeRouterEquivalent:false`.

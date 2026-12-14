@@ -496,7 +496,9 @@
  *               serves, so the inbox and that surface can never disagree —
  *               plus the seat handoff notices that never confirmed delivery,
  *               the same `readSeatHandoffNotices` ledger
- *               `applySeatHandoff` retries unconfirmed receipts from. Only
+ *               `applySeatHandoff` retries unconfirmed receipts from — on
+ *               any seat, since notice debt is owed whether or not the seat
+ *               is a work-handoff candidate. Only
  *               eligible seats (draining, or idle while still holding
  *               work or handoff history) with pending — not yet journaled —
  *               handoff records list under `seat-handoff`: a draining seat
@@ -505,8 +507,8 @@
  *               notice stayed unconfirmed lists one warn `seat-notice` item
  *               per seat — `failed`, `halted`, `refused`, `unavailable`,
  *               `unknown` or never attempted — naming the owed channels and
- *               their last recorded statuses, because the next eligible
- *               apply is what retries them and nothing else surfaces the
+ *               their last recorded statuses, because the next apply is what
+ *               retries them and nothing else surfaces the
  *               debt. Seat handoffs are agent work, never Mason-blocking, so
  *               items are warn and non-blocking; `since` stays null on plan
  *               items because the plan's record timestamps are the read
@@ -5783,7 +5785,9 @@ const SEAT_DETAIL_REFS = 4;
  * `planSeatHandoffs` read `phm bots handoffs` serves, so this source and that
  * surface can never disagree — plus the seat handoff notices that never
  * confirmed delivery, the same `readSeatHandoffNotices` ledger
- * `applySeatHandoff` retries unconfirmed receipts from. Only eligible seats
+ * `applySeatHandoff` retries unconfirmed receipts from — on any seat, since
+ * notice debt is owed whether or not the seat is a work-handoff candidate.
+ * Only eligible seats
  * with pending (not yet journaled) handoff records list under
  * `seat-handoff`: a draining seat with nothing left to release is already on
  * its way to idle, not pending work, and an ineligible seat's held work is
@@ -5791,7 +5795,7 @@ const SEAT_DETAIL_REFS = 4;
  * stayed unconfirmed — `failed`, `halted`, `refused`, `unavailable`,
  * `unknown` or never attempted — lists one warn `seat-notice` item per seat
  * naming the owed channels and their last recorded statuses, because the
- * next eligible apply is what retries them and nothing else surfaces the
+ * next apply is what retries them and nothing else surfaces the
  * debt. Seat handoffs are agent work, never Mason-blocking, so items are
  * warn and non-blocking; plan items keep `since` null because the plan
  * stamps records at the read instant, not a real age, while a notice item
@@ -9749,13 +9753,13 @@ function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofix
 }
 
 
-/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+/** Display label and deep links per channel-health leg; telegram's diagnostic is the comms-health read — `phm fleet comms-health` on the fleet surface, `phm comms health` on the comms spelling — not `phm fleet channel-health`, which proves the Slack/iMessage bridge receipts. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
     ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
     : channel === 'imessage'
       ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
-      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+      : { label: 'Telegram', acts: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'] };
 
 /**
  * Owner-channel transport health — the slack and iMessage bridges through
@@ -12159,6 +12163,48 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     ...(filter === undefined ? {} : { filter }),
     items: matched.slice(0, UNIFIED_INBOX_MAX_ITEMS).map(({ item }) => item),
   };
+}
+
+/** Human one-line description of an applied view filter, e.g. `source=bus severity=warn blocking job=RQ-1 since=2026-11-07T11:45:00.000Z`. */
+function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
+  return [
+    ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
+    ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
+    ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
+    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
+    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
+    ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
+    ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
+    ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
+    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
+    ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
+    ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
+    ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
+    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
+    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
+  ].join(' ');
+}
+
+/** The human view's lines: priority-ordered items, their deep links, degraded-source notes and the counts summary — the one rendering `phm comms inbox` and `ashlr fleet comms-inbox` share so the surfaces can never disagree. */
+export function unifiedViewLines(report: UnifiedInbox): string[] {
+  const lines: string[] = [];
+  const degraded = Object.entries(report.sources).filter(([, s]) => s.state === 'degraded' || s.state === 'unavailable');
+  for (const item of report.items) {
+    lines.push(`[${item.priority}] ${item.source}  ${item.title}`);
+    if (item.detail) lines.push(`         ${item.detail}`);
+    for (const act of item.act) lines.push(`         → ${act}`);
+  }
+  for (const [name, s] of degraded) lines.push(`note: ${name} source ${s.state}`);
+  const counts = Object.entries(report.sources).map(([name, s]) => `${name} ${s.pending === null ? 'unknown' : s.pending}`).join(' · ');
+  const filter = report.filter;
+  const match = filter === undefined ? '' : ` matching ${describeUnifiedFilter(filter)}`;
+  // Per-source counts are the unfiltered store reports; under a filter they
+  // are labelled so a narrowed total is never read against them directly.
+  const scope = filter === undefined ? '' : 'unfiltered: ';
+  lines.push(report.total === 0
+    ? filter === undefined ? 'Nothing pending.' : `Nothing pending${match}.`
+    : `${report.total} pending${match} (${scope}${counts})${report.omitted > 0 ? ` · ${report.omitted} omitted` : ''}`);
+  return lines;
 }
 
 // ---------------------------------------------------------------------------

@@ -1732,6 +1732,16 @@ describe('phm fleet unfed', () => {
     const help = await run(['--help']);
     expect(help.code).toBe(0);
     expect(help.lines[0]).toContain('Usage: phm fleet unfed');
+    // --help/-h answer wherever they sit in argv — the same contract the
+    // contributor-facing fleet verbs keep — so `--json --help` or
+    // `--window 24 --help` prints usage instead of a usage-error refusal.
+    for (const args of [['--help', '--json'], ['--json', '--help'], ['--window', '24', '--help'], ['-h', '--json']]) {
+      const flagged = await run(args);
+      expect(flagged.code).toBe(0);
+      expect(flagged.lines[0]).toContain('Usage: phm fleet unfed');
+      expect(flagged.errors).toBe(0);
+      vi.restoreAllMocks();
+    }
     for (const args of [['--nope'], ['--window'], ['--window', '0'], ['--window', '169'], ['--window', 'abc'],
       ['--window='], ['--window=0'], ['--window=169'], ['--window=abc'], ['--window=1', '--window=2'], ['--json=x'], ['--json', '--json']]) {
       const bad = await run(args);

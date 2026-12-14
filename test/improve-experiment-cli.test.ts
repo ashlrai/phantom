@@ -130,7 +130,7 @@ describe('phm improve experiment usage', () => {
     const verbs = alternation!.split('|');
     expect(verbs).toEqual([
       'status', 'plan', 'register', 'advance', 'activate',
-      'assign', 'observe', 'stamp', 'policy',
+      'assign', 'observe', 'stamp', 'apply', 'policy',
     ]);
     // Every advertised verb is a real dispatch case — none falls to unknown.
     for (const verb of verbs) {

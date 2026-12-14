@@ -468,6 +468,25 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('move it aside and rejoin');
   });
 
+  it('names the real $ASHLR_HOME store path in the broken-store repair, not ~/.ashlr', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // docs/add-a-computer.md's scratch-home exercise sets ASHLR_HOME, so the
+    // repair must name that store — the default ~/.ashlr spelling would send
+    // the contributor to inspect a different (or absent) registry. The fleet
+    // verbs' store failures already print the home-contracted path; this
+    // clause now spells it the same way.
+    expect(body).toContain(`inspect ${join(home, 'nodes', 'nodes.json')}`);
+    expect(body).not.toContain('~/.ashlr/nodes');
+  });
+
   it('answers localNodes:null on a pool-configured Mac even with a joined node', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
@@ -1808,6 +1827,66 @@ describe('phm node contributor status reads the local registry', () => {
       providerSignIn: () => ({ codex: 'unknown', claude: 'absent' }),
     });
     expect(out['providerSignIn']).toEqual({ codex: 'unknown', claude: 'absent' });
+  });
+
+  it('reports providerLogin — the per-provider sign-in command — beside providerSignIn on status --json', async () => {
+    // providerLogin is providerSignIn's action half: each 'signed-out' or
+    // 'unknown' provider maps to the login command its own CLI documents, so
+    // a scripted contributor fixes the verdict without re-deriving the
+    // command (claude's is `claude auth login`, not `claude login`). 'ok'
+    // needs no login and 'absent' needs the install first, so neither gets
+    // an entry — and a provider the probe never reported gets none either.
+    const { out } = await statusJson({
+      providerSignIn: () => ({ codex: 'signed-out', claude: 'ok' }),
+    });
+    expect(out['providerSignIn']).toEqual({ codex: 'signed-out', claude: 'ok' });
+    expect(out['providerLogin']).toEqual({ codex: 'codex login' });
+
+    const absent = await statusJson({
+      providerSignIn: () => ({ codex: 'absent', claude: 'unknown' }),
+    });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try — while 'absent' waits on the install.
+    expect(absent.out['providerLogin']).toEqual({ claude: 'claude auth login' });
+  });
+
+  it('omits providerLogin when no reported provider needs a login', async () => {
+    // An empty verdict map — or one whose every provider reads 'ok' or
+    // 'absent' — leaves nothing a login command answers, so the field stays
+    // absent rather than emitting an empty object a consumer must special-case.
+    const { out } = await statusJson({ providerSignIn: () => ({}) });
+    expect(out).not.toHaveProperty('providerLogin');
+    const allServed = await statusJson({ providerSignIn: () => ({ codex: 'ok', claude: 'absent' }) });
+    expect(allServed.out).not.toHaveProperty('providerLogin');
+  });
+
+  it('reports ghLogin — the gh sign-in command — beside ghAuth on status --json', async () => {
+    // ghLogin is ghAuth's action half, the same field the join reply carries:
+    // a 'missing' or 'unknown' verdict maps to `gh auth login`, so a scripted
+    // contributor fixes the sign-in without re-deriving the command or
+    // scanning blockers for it — the same convenience providerLogin gives
+    // each provider lane, for the credential the fork pull-request path
+    // needs most.
+    const { out } = await statusJson({ ghAuth: () => 'missing' });
+    expect(out['ghAuth']).toBe('missing');
+    expect(out['ghLogin']).toBe('gh auth login');
+
+    const unknown = await statusJson({ ghAuth: () => 'unknown' });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try.
+    expect(unknown.out['ghLogin']).toBe('gh auth login');
+  });
+
+  it('omits ghLogin when gh needs no login or cannot take one', async () => {
+    // 'ok' is already signed in and 'absent' waits on the gh install, so
+    // neither carries a login command — the same verdicts providerLogin
+    // withholds. The field also stays absent rather than emitting an empty
+    // value a consumer must special-case.
+    const signedIn = await statusJson({ ghAuth: () => 'ok' });
+    expect(signedIn.out).not.toHaveProperty('ghLogin');
+    const notInstalled = await statusJson({ ghAuth: () => 'absent' });
+    expect(notInstalled.out['ghAuth']).toBe('absent');
+    expect(notInstalled.out).not.toHaveProperty('ghLogin');
   });
 
   it('prints the provider clause per verdict in text mode', async () => {
@@ -5963,6 +6042,10 @@ describe('phm node contributor status --json verdict coverage in the contributor
       // file-presence probe finds whatever the host happens to have, so the
       // fixture stubs one CLI to keep the emitted field set deterministic.
       installedClis: () => ['cursor'],
+      // providerLogin emits only beside a providerSignIn verdict a login
+      // answers — the default empty map leaves it absent, so the fixture
+      // stubs one signed-out provider to carry the field like the rest.
+      providerSignIn: () => ({ codex: 'signed-out' }),
     });
     expect(code).toBe(0);
     // schemaVersion/command wrap the answer; the rest of the non-verdict
@@ -5975,7 +6058,7 @@ describe('phm node contributor status --json verdict coverage in the contributor
       'blockers', 'capacity', 'capsHint', 'checkout', 'disk', 'forkRemote', 'ghAuth', 'ghFork', 'ghScopes',
       'git', 'gitIdentity', 'gitRepo', 'gitSigning', 'gitVersion', 'githubApi', 'githubGit',
       'installedClis', 'localNodes', 'memory', 'nextStep', 'npm', 'npmRegistry',
-      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
+      'originSync', 'phm', 'pnpm', 'pnpmVersion', 'providerLogin', 'providerSignIn', 'pushAuth', 'runtime', 'tree', 'upstreamRemote',
     ]);
     for (const doc of ['add-a-computer.md', 'CONTRIBUTE-WITH-AN-AGENT.md']) {
       const text = readFileSync(new URL(`../docs/${doc}`, import.meta.url), 'utf8');

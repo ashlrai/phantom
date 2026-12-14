@@ -30,6 +30,15 @@ const usage = `Usage: ashlr fleet stray-slots [--json] [--check] [--lane NAME ..
 No matching jobs means no observed stray slots, not proof a provider is available.
 Observation only: never sends signals, mutates slot counts, launches work or releases holds.`;
 
+/** --json failures answer the standard command envelope on stdout — the same
+ *  {schemaVersion,command,readOnly,error:{code,message,fix}} shape the node,
+ *  org, supply and spec-gated fleet verbs print — so a --json consumer never
+ *  parses the stderr prose for the verdict. stderr keeps the prose line and
+ *  exit codes stay pinned (2 usage, 1 unavailable evidence). */
+function straySlotsJsonError(code: 'usage' | 'error', message: string, fix: string): void {
+  console.log(JSON.stringify({ schemaVersion: 1, command: 'stray-slots', readOnly: true, error: { code, message, fix } }));
+}
+
 export async function cmdFleetStraySlots(args: string[], readers: StrayReaders = defaultStrayReaders): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0])) { console.log(usage); return 0; }
   let json = false;
@@ -40,7 +49,9 @@ export async function cmdFleetStraySlots(args: string[], readers: StrayReaders =
     if (arg === '--json' && !json) json = true;
     else if (arg === '--check' && !check) check = true;
     else if (arg === '--lane' && i + 1 < args.length && !args[i + 1].startsWith('--') && STRAY_ID_PATTERN.test(args[i + 1])) selectedLanes.add(args[++i]);
-    else { process.stderr.write(`${usage}\n`); return 2; }
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the sibling fleet read verbs follow.
+    else { if (args.includes('--json')) straySlotsJsonError('usage', usage.split('\n')[0], 'Run: phm fleet stray-slots --help'); process.stderr.write(`${usage}\n`); return 2; }
   }
   try {
     const report = await readStraySlots(readers, selectedLanes.size ? selectedLanes : undefined);
@@ -53,6 +64,11 @@ export async function cmdFleetStraySlots(args: string[], readers: StrayReaders =
       : details);
     return check && slotsLost > 0 ? 1 : 0;
   } catch {
+    // The evidence read fails closed without echoing the source error — the
+    // same content-free stderr line as before — while --json gets the typed
+    // envelope so the consumer learns the verdict without parsing prose.
+    if (json) straySlotsJsonError('error', 'fleet stray-slots unavailable',
+      'Run on the fleet host — the report reads this machine\'s processes and the jobs ledger under ~/.ashlr-runs; check the evidence is readable, then retry.');
     process.stderr.write('error: fleet stray-slots unavailable\n'); return 1;
   }
 }

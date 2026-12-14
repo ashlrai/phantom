@@ -101,7 +101,7 @@ function classify(job: string, publish: string | null): { cause: StrandedCause; 
 }
 
 /** Pure: the one-sentence next step for an item. */
-export function strandedNextStep(item: Pick<StrandedItem, 'cause' | 'pushed_branch' | 'recovered_by' | 'verify'>, gate: string | null = null): string {
+function strandedNextStep(item: Pick<StrandedItem, 'cause' | 'pushed_branch' | 'recovered_by' | 'verify'>, gate: string | null = null): string {
   if (item.recovered_by) return `Nothing to do: ${item.recovered_by} recovered this work.`;
   if (item.verify === 'already_on_main') return 'Nothing to do: this work is already on the main branch.';
   if (item.cause === 'abort_after_push') return `Recover the pushed branch ${item.pushed_branch}: run phm fleet republish for the ready-made recovery job.`;

@@ -1,7 +1,12 @@
 # Agent roster
 
 `phm agents roster` and `phm agents roster --json` read one live session roster.
-The same payload is the MCP tool `phm_agent_roster` and `GET /api/verse/fleet/agent-roster`, which the Observe pane shows as All agents.
+`phm fleet agent-roster` serves the identical read on the fleet CLI — the same
+selector grammar plus the fleet reads' `--root <absolute>` retarget of exactly
+the two store reads (the coordination-claim table and the mesh registry/bus
+store; the live provider probes always observe the live host). The same
+payload is the `fleet_agent_roster` and `phm_agent_roster` MCP tools and
+`GET /api/verse/fleet/agent-roster`, which the Observe pane shows as All agents.
 
 Each probe runs in parallel and gives up after about 5 seconds. A timeout, a missing command, or an output shape the official docs do not specify becomes `availability: "unknown"` with a reason. Empty `sessions` on an unknown source means the probe does not know, not that nothing is running. Known sources with zero sessions were observed and were idle.
 
@@ -38,6 +43,7 @@ phm agents roster
 phm agents roster --frame claude
 phm agents roster --principal local --json
 phm agents roster --all-owners --json
+phm fleet agent-roster --json
 ```
 
 ## Owner projections (M2 stub)
