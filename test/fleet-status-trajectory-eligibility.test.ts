@@ -62,8 +62,8 @@ describe('projectFleetTrajectoryEligibility', () => {
       candidateSetDigest: expect.stringMatching(/^[a-f0-9]{64}$/),
     });
     expect(result.unavailableReason).toBeUndefined();
-    // Post-merge population and selection propensity have no production
-    // assembly, so their refusals are reported honestly rather than hidden.
+    // This call supplies no post-merge population and no selection-propensity
+    // ids, so those refusals are reported honestly rather than hidden.
     expect(result.refusalCounts).toMatchObject({
       'denominator-incomplete': 1,
       'selection-propensity-unavailable': 1,
@@ -95,6 +95,27 @@ describe('projectFleetTrajectoryEligibility', () => {
     expect(result.evaluated).toBe(2);
     expect(result.sourceComplete).toBe(false);
     expect(result.refusalCounts['trajectory-source-incomplete']).toBe(2);
+  });
+
+  it('clears the selection-propensity refusal for trajectories the receipt store proves', () => {
+    const result = projectFleetTrajectoryEligibility(
+      [trajectory(), trajectory({
+        id: 'record-2',
+        trajectoryId: 'trajectory-secret-2',
+        proposalId: 'proposal-secret-2',
+      })],
+      {
+        trajectorySourceComplete: true,
+        learningEpoch: '2026-07-01',
+        selectionPropensityTrajectoryIds: new Set(['trajectory-secret-1']),
+      },
+      DEPS,
+    );
+    expect(result.evaluated).toBe(2);
+    // Only the receipt-proven trajectory escapes the refusal; the aggregate
+    // stays false because not every member has recorded propensity.
+    expect(result.selectionPropensityAvailable).toBe(false);
+    expect(result.refusalCounts['selection-propensity-unavailable']).toBe(1);
   });
 
   it('reports identity-key-unavailable with null measured fields, never a zeroed census', () => {
