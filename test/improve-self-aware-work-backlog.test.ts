@@ -26,7 +26,9 @@ const J = (o: Record<string, unknown>): string => JSON.stringify(o);
 const NOW_MS = Date.parse('2026-11-28T12:00:00.000Z');
 const CUTOFF = NOW_MS - SELF_AWARE_WORK_WINDOW_HOURS * HOUR;
 const iso = (ms: number): string => new Date(ms).toISOString();
-const ts = (minAgo: number): string => iso(NOW_MS - minAgo * MIN);
+// The discovery test reads the real clock, so it moves this base to Date.now().
+const clock = { now: NOW_MS };
+const ts = (minAgo: number): string => iso(clock.now - minAgo * MIN);
 
 const laneRow = (key: string, event: string, detail: string, minAgo: number): string =>
   J({ ts: ts(minAgo), key, event, detail });
@@ -194,6 +196,7 @@ describe('selfAwareWorkBacklogItems', () => {
     process.env.HOME = home;
   });
   afterEach(async () => {
+    clock.now = NOW_MS;
     for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
     vi.restoreAllMocks();
     await rm(home, { recursive: true, force: true });
@@ -322,6 +325,7 @@ describe('selfAwareWorkBacklogItems', () => {
   });
 
   it('appends self-aware work items through discovery and dedupes on refresh', async () => {
+    clock.now = Date.now();
     const runs = join(home, '.ashlr-runs');
     await mkdir(join(runs, 'ledger'), { recursive: true });
     await writeFile(join(runs, 'ledger', 'incident-lane.jsonl'), [
