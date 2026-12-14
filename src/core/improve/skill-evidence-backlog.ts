@@ -64,25 +64,25 @@
  * The dormancy cell's own exit condition is the fourth verdict: the
  * moment the release gate opens and attested cards start verifying
  * creditReleased, inspection.eligible leaves zero and 'unselectable'
- * stops firing — but observeShadowSkills
- * (src/core/fleet/skill-shadow-observer.ts) still accepts ONLY the
- * dormant empty selection (isDormantSelection requires both selected
- * lists empty) and throws 'skill release verifier unavailable' into
- * its catch-all on any non-dormant selection, recording nothing. A
- * fleet whose release proofs landed without wiring that verifier goes
- * live-but-dark: eligible cards exist, selections still produce zero
- * use events, and every downstream consumer (trajectory outcomes,
- * per-skill tallies, the trajectory join's skill-observation cells)
- * reads the same empty stream the dormancy cell described — with no
- * item left to say why, because 'unselectable' discharged itself on
- * eligibility alone. The 'unobserved' cell covers exactly that
- * recorded verdict: a healthy corpus whose fold reports eligible>0
- * beside a clean (non-degraded) use-event read that returned zero
- * events inside the window. It quotes only the recorded counters and
- * names both honest readings — the observer's dormant-only guard
- * still refusing live selections, or a fleet that simply dispatched
- * nothing for observeShadowSkills to observe — with the usual
- * no-change escape.
+ * stops firing. observeShadowSkills
+ * (src/core/fleet/skill-shadow-observer.ts) no longer refuses every
+ * non-dormant selection outright: it records a selection only when
+ * every selected skill is backed by a current release proof
+ * (verifiedSkillReleaseProofs in src/core/fleet/skill-retrieval.ts —
+ * the same eligibility fold the selector applies, re-derived from the
+ * cards the observer was given). While the release gate stays closed
+ * the proof set is empty and every real selection still fails closed
+ * into the dormant result, so today's verdict is unchanged; once
+ * release opens, verified selections record skill-use events and the
+ * downstream chain (trajectory outcomes, per-skill tallies, the
+ * trajectory join's skill-observation cells) starts measuring them.
+ * The 'unobserved' cell covers the recorded verdict that remains:
+ * a healthy corpus whose fold reports eligible>0 beside a clean
+ * (non-degraded) use-event read that returned zero events inside the
+ * window. It quotes only the recorded counters and names the honest
+ * readings — nothing dispatched for the observer to see, eligible
+ * cards no query matched, or events that failed to persist — with
+ * the usual no-change escape.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The corpus read is the same complete bounded read
@@ -137,9 +137,9 @@
  *    use-event read already owns that verdict). It quotes only
  *    recorded numbers: the eligible count, the inspection counters,
  *    the use-event read's state/sourceState and the window length —
- *    and names both honest readings (the observer's dormant-only
- *    guard still refusing, or a fleet that dispatched nothing)
- *    rather than guessing which.
+ *    and names the honest readings (nothing dispatched for the
+ *    observer to see, eligible cards no query matched, or events
+ *    that failed to persist) rather than guessing which.
  *  - Fleet machinery only. The skill ledgers describe this install's
  *    learned memory, so items emit only for the fleet's own
  *    repository (ashlrai/phantom or its bare phantom shorthand).
@@ -321,11 +321,11 @@ function unobservedCell(
     prompt: [
       `Phantom's learned-skill card corpus read healthy and the retrieval fold now records considered=${inspection.considered}, current=${inspection.current}, eligible=${inspection.eligible}, conflicting=${inspection.conflicting} — ${inspection.eligible} card(s) can be selected — but the bounded skill-use event read over the ${windowHours}-hour window returned ${useEvents.events.length} event(s) (eventState '${useEvents.eventState}', sourceState '${useEvents.sourceState}'${useEvents.sourcePresent ? '' : ', no ledger root present'}): retrieval-eligible cards produced no recorded selection evidence.`,
       '',
-      `The pipeline's last gate is the observer, not retrieval. observeShadowSkills (src/core/fleet/skill-shadow-observer.ts) accepts only the dormant empty selection — isDormantSelection requires selected and selectedSkillIds both empty — and throws 'skill release verifier unavailable' into its catch-all on ANY non-dormant selection, which returns the empty result and records no skill-use events. While POST_MERGE_CREDIT_OPERATIONAL_RELEASE kept every card's creditReleased false this guard could never fire; with eligible>0 the same guard refuses every real selection unless the change that opened release also wired a verifier into this path. The alternative honest reading is a quiet fleet: observeShadowSkills runs on the dispatch path (the daemon's off-tick passes in src/core/daemon/loop.ts and src/core/run/best-of-n.ts), so zero events over ${windowHours} hours also happens when nothing dispatched — check the jobs ledger's own activity before assuming the observer is the break.`,
+      `The observer is no longer the suspect: observeShadowSkills (src/core/fleet/skill-shadow-observer.ts) now records a selection only when every selected skill is backed by a current release proof — verifiedSkillReleaseProofs (src/core/fleet/skill-retrieval.ts) re-derives the same eligibility fold the selector applies, including the signed labelBasis token hasReleasedPostMergeCredit verifies — and the proof set is empty whenever no card is currently eligible — which is every card while POST_MERGE_CREDIT_OPERATIONAL_RELEASE keeps creditReleased false, so today's verdict is unchanged. observeShadowSkills runs on the dispatch path (the daemon's off-tick passes in src/core/daemon/loop.ts and src/core/run/best-of-n.ts), so a fleet that dispatched nothing — or dispatched only queries no eligible card matched — records the same empty stream; a selection that failed release verification or an event write that failed also stays silent by design (fail-closed, never a guessed event). Check the jobs ledger's own activity before assuming the observer is the break.`,
       '',
       `While selections stay unrecorded the whole downstream chain reads the same empty stream the dormancy cell described: ~/.ashlr/skills/uses stays empty, readSkillTrajectoryOutcomes publishes no trajectoryLearning.skillOutcomes, \`phm skills list --outcomes\` shows no tallies and skillOutcomeBacklogItems stays silent — eligible learned skills are never consumed by routing or dispatch, and the trajectory join's skill-observation cells see an empty event stream with no item left naming why, because 'unselectable' discharged itself the moment eligibility appeared.`,
       '',
-      `Find out which side is dark: check whether any dispatch ran observeShadowSkills inside the window (jobs.jsonl activity, the daemon's dispatch phases) and whether ~/.ashlr/skills/uses holds rows at all; if dispatches ran and the ledger is still empty, the observer's dormant-only guard is refusing live selections — wire the release verifier it names or extend isDormantSelection in this repository's src/core/fleet/skill-shadow-observer.ts, and confirm the callers record the events the selection returns. ` + NO_CHANGE,
+      `Find out which side is dark: this cell only fires while eligible>0, which already proves the release gate is open and verifiedSkillReleaseProofs returns a non-empty proof set — so the observer's release verifier is not the suspect either. Check whether any dispatch ran observeShadowSkills inside the window (jobs.jsonl activity, the daemon's dispatch phases) and whether ~/.ashlr/skills/uses holds rows at all; if dispatches ran and the ledger is still empty, the honest causes are queries that matched no eligible card (an empty selection records nothing by design), calls that threw before selecting (the observer fails closed into the dormant result on any error), or event persistence failing silently — recordSkillUseEvent is best-effort by contract. ` + NO_CHANGE,
     ].join('\n'),
   };
 }

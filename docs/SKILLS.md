@@ -384,11 +384,16 @@ invisible to routing and dispatch.
 The dormancy item's own exit is watched too: once eligible cards exist
 but the bounded use-event read still returns zero events on a clean
 window, a priority-3 item reports the selectable-but-unobserved
-verdict — `observeShadowSkills` accepts only the dormant empty
-selection and refuses any non-dormant one until a release verifier is
-wired into `src/core/fleet/skill-shadow-observer.ts`, so a fleet whose
-release proofs opened without that wiring goes live-but-dark with no
-other signal naming why.
+verdict. `observeShadowSkills` records a selection only when every
+selected skill is backed by a current release proof
+(`verifiedSkillReleaseProofs` in `src/core/fleet/skill-retrieval.ts` —
+the same eligibility fold the selector applies, re-derived from the
+cards the observer was given), so while the release gate stays closed
+every real selection still fails closed into the dormant result and a
+fleet whose release proofs opened records verified selections
+automatically; zero events with eligible cards then reads as nothing
+dispatched, queries no card matched, or silent persistence failure —
+never a guessed event.
 
 Skill-evidence ledger and trajectory evidence-gap repair briefs from
 `phm improve discover` also target `ashlrai/phantom` or the bare `phantom`

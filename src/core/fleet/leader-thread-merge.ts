@@ -292,14 +292,17 @@ const TAIL_BYTES = 256 * 1024;
 async function readJournal(path: string): Promise<{ text: string; state: 'healthy' | 'missing' | 'unknown'; truncated: boolean }> {
   try {
     const buffer = await readFile(path);
-    // `truncated` is proven only on a healthy read: the file fit `readFile`
-    // but exceeded the tail window, so older entries were never observed.
-    // A missing or unreadable journal carries no claim — `sources` already
-    // reports that state and the unseen count stays unknown, never a 0.
-    const truncated = buffer.length > TAIL_BYTES;
-    const text = buffer.subarray(Math.max(0, buffer.length - TAIL_BYTES)).toString('utf8');
+    // Read one byte before the tail window: a '\n' proof byte means the
+    // window opens on a line boundary and the first retained line is
+    // complete. `truncated` is proven only on a healthy read: the file fit
+    // `readFile` but exceeded the tail window, so older entries were never
+    // observed. A missing or unreadable journal carries no claim — `sources`
+    // already reports that state and the unseen count stays unknown, never a 0.
+    const start = Math.max(0, buffer.length - TAIL_BYTES - 1);
+    const truncated = start > 0;
+    const text = buffer.subarray(start).toString('utf8');
     // A cut tail must not start mid-line.
-    return { text: truncated ? text.slice(text.indexOf('\n') + 1) : text, state: 'healthy', truncated };
+    return { text: truncated ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text, state: 'healthy', truncated };
   } catch (error) {
     return { text: '', state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unknown', truncated: false };
   }

@@ -21,13 +21,14 @@
  */
 
 import { cmdCommsOwner, cmdCommsOwnerStatus } from './comms-owner-thread.js';
+import { commsHealthLines } from '../core/comms/health-mcp.js';
 import { cmdCommsDiagnose } from './comms-diagnose.js';
 import { cmdCommsBus } from './comms-bus.js';
 import { cmdCommsInbox } from './comms-inbox.js';
 import { cmdCommsLeaderNetwork } from './comms-leader-network.js';
 import { cmdCommsRequests } from './comms-requests.js';
 import { readEnvironmentCredential } from '../core/integrations/secrets.js';
-import { loadConfig } from '../core/config.js';
+import { loadConfig, loadConfigReadOnly } from '../core/config.js';
 import { commsEnabled } from '../core/integrations/imessage.js';
 import { readTelegramHealth, telegramEnabled } from '../core/integrations/telegram.js';
 import { listRequests, postRequest, readCommsQueue } from '../core/comms/requests.js';
@@ -688,8 +689,13 @@ export async function cmdComms(args: string[]): Promise<number> {
     case 'diagnose':
       return cmdCommsDiagnose(args.includes('--json'));
     case 'health': {
-      const health = readTelegramHealth(await loadConfig());
-      console.log(args.includes('--json') ? JSON.stringify(health) : `Telegram poller: ${health.pollerAlive ? 'alive (recent heartbeat)' : 'stale or never polled'}\nLast poll: ${health.lastPoll ?? 'never'}\nLast update id: ${health.lastUpdateId ?? 'none'}\nToken present: ${health.tokenPresent ? 'yes' : 'no'}\nError: ${health.error ?? 'none'}`);
+      // The health leg is a read: loadConfigReadOnly resolves the same
+      // config without bootstrapping or rewriting it the way loadConfig
+      // does on a missing file, and commsHealthLines is the one renderer
+      // `ashlr fleet comms-health` shares — the surfaces print
+      // byte-identical lines and can never disagree.
+      const health = readTelegramHealth(loadConfigReadOnly());
+      console.log(args.includes('--json') ? JSON.stringify(health) : commsHealthLines(health).join('\n'));
       return 0;
     }
     case 'status':

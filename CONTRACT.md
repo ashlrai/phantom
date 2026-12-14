@@ -718,16 +718,26 @@ Exports:
   Only a confirmed receipt status — `posted`/`duplicate` on the bus note,
   `accepted`/`duplicate`/`sent` on the owner thread — suppresses a resend;
   every other recorded status (`failed`, `halted`, `refused`, `unavailable`,
-  `unknown`) or a missing receipt is retried by the next eligible apply,
+  `unknown`) or a missing receipt is retried by the next apply,
   since both sends dedupe on stable keys (`seat-handoff:<handoffId>` for the
   owner notice, the handoff id as the bus envelope id). Crashes before
   receipt persistence retry the same way. Notification exceptions are
-  value-free statuses, not post-release exceptions. `applySeatHandoffs(opts?)`
-  is the fleet-wide apply: one `planSeatHandoffs` snapshot picks eligible seats,
+  value-free statuses, not post-release exceptions. `applySeatHandoff`
+  also runs for a work-ineligible seat — active seats, or idle seats with
+  no open work or handoff history — when the notice-debt ledger proves an
+  owed notice: only the pending-notice resend path is reachable there,
+  so no work is released and no new handoff is journaled; with no owed
+  notice the same refusal the dry-run plan reports still throws.
+  `applySeatHandoffs(opts?)`
+  is the fleet-wide apply: one `planSeatHandoffs` snapshot picks the seats
+  to attempt — work-eligible seats plus any seat the notice-debt ledger
+  reports as owing a notice —
   then each runs the same `applySeatHandoff` serialized by the shared lock,
   returning `{schema:'phantom-bot-handoffs-apply.v1', apply:true, seats}` with
   per-seat `{seatId, participantId, eligible, outcome, state, handoffs, reason?}`
-  — outcome `applied`/`skipped`/`contended`/`failed`, `reason` a fixed
+  — `eligible` the seat's work-handoff verdict even when a notice-debt
+  retry ran it, so `eligible:false` may pair with `outcome:'applied'`;
+  outcome `applied`/`skipped`/`contended`/`failed`, `reason` a fixed
   value-free phrase or 'unavailable' (never a raw error that could carry a
   path), `state` the apply's reported state on applied seats and the plan
   projection otherwise, `handoffs` the journaled `AppliedSeatHandoff` records
@@ -5281,9 +5291,14 @@ exits 0 with `schema: "org.plan.v1"`, `state: "not-configured"`, `file` naming
 the org.toml path probed (the `--file` override when given, else the default),
 `message` carrying the same remediation text mode prints, and `generatedAt`,
 `leader`, `budgets`, `roles`, `assignments`, `unassigned`, `held` and `joinsDir`
-all null. Text mode appends the same guidance `org join` and `org show` print
-for a missing file: where a copy comes from and how to start a new org with
-`phm org init`. Consumers, including the leader, skip team
+all null. The answer also carries the self-serve contributor pointer set as
+fields — `repo`, `repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`, `guide`
+and `guideUrl`, the same spellings `phm node contributor`'s plan and `phm
+fleet supply`'s unreadable-metrics report emit — so a --json consumer acts on
+the works-today paths without parsing `message` prose; they appear only on the
+not-configured answer. Text mode appends the same guidance `org join` and
+`org show` print for a missing file: where a copy comes from and how to start
+a new org with `phm org init`. Consumers, including the leader, skip team
 assignment planning without treating this as an empty plan or changing solo
 fleet capacity. Present but invalid or unreadable files still return
 `org.error.v1` with `code: "rejected"`. Configured plans keep their existing
@@ -5294,7 +5309,12 @@ with no org.toml cannot proceed, so they still exit 1 — but the missing file
 is missing setup, not a refused request, so `org.error.v1` carries
 `error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
 org.toml path probed (the `--file` override when given), the same fields
-`org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
+`org.plan.v1`'s `state: "not-configured"` answer exposes. The envelope also
+carries that answer's self-serve contributor pointer fields at top level —
+`repo`, `repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`, `guide` and
+`guideUrl` — since join and show are the entry-point verbs a first run tries
+before plan, so a --json consumer acts on the works-today paths without
+parsing `error.message` prose. A present but
 invalid or unreadable file keeps `code: "rejected"`. Because a machine with
 no org.toml may be an outside contributor with no org leader to copy one
 from, the not-configured `message` — on `org.error.v1`, `org.plan.v1`'s
@@ -7355,7 +7375,7 @@ the bus notice's envelope id when posted), `seatId`, roster
 `participantId`/`state`, the held `work`, the `owed` channels, each
 channel's last recorded receipt status, the journaled `createdAt` and
 `act` — `'seat-handoff-apply'`, the same drain surface the pending
-records name, since the next eligible apply retries the owed notice —
+records name, since the next apply retries the owed notice —
 newest stamp first with unstamped records last in journal order, the
 first 20 shown with `matched` the filtered total, `truncated` definitive
 and `skipped` the read's verified damaged-record count; an absent
@@ -9272,7 +9292,9 @@ wire. Read-only local observation: routing labels are data, never
 authenticated identity.
 
 `src/core/agents/bus-cli-adapters.ts`: `listBusCliAdapters()`, `getBusCliAdapter(cli)`,
-`detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
+`busCliAdapterLines(adapters)` (the one padded human row per adapter both
+`agents bus adapters` and `fleet bus-adapters` print, so the spellings can
+never disagree), `detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
 `busAgentView(ref?, env, options?)` (the `agents bus id show [<ref>]` read — the
 registered identity one ref resolves to plus its `agent:<handle>` address and
 member-channel names, or the PHM_AGENT_ID self view that also reports the
@@ -9449,7 +9471,9 @@ carries it as `framed` beside the full view the same way.
 `frameNeedsYouList(cli, lines)` renders the `phm needs-you` reads — the
 classified pending list, its one-message batch and the auto-resolve
 audit log (`--frame <cli>` on each; `resolve` is the action verb and
-takes none) — a `needs-you ledger=`/`batch`/`audit` state head naming
+takes none) — and the same reads `ashlr fleet needs-you` serves through
+the shared `needsYou*Lines`/`needsYou*FrameLines` core renderers — a
+`needs-you ledger=`/`batch`/`audit` state head naming
 the store's honesty state, then the same item, message or record rows
 the human read prints, through the same shared line renderer under
 BEGIN/END UNTRUSTED NEEDS-YOU LIST markers; an unavailable ledger
@@ -9540,7 +9564,30 @@ store's own `outcome` status (`released`, `lost`, `expired`, `stale`,
 heal. An UNKNOWN verdict attempts nothing, a throwing heal reports
 `unavailable` for its row only, the whole call never throws, and claims
 still coordinate without granting execution authority — a released lease
-is simply claimable again. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
+is simply claimable again. `frameFleetClaimExecution(cli, lines)` renders
+the `phm fleet claim-execution --frame <cli>` evidence read — the
+read-only join answering which live advisory coordination claims have a
+matching worker process on this computer, the same
+`readClaimExecution`/`readFleetClaimExecution` projection
+`fleet_claim_execution`, `ashlr_fleet_claim_execution` and the Verse
+claim-execution API serve — through the same shared line renderer under
+BEGIN/END UNTRUSTED FLEET CLAIM EXECUTION markers, a pair kept distinct
+from the claim-drift, coordination-board, claims-list and bus-page
+markers so a claim-execution block can never pass for one of those
+reads. The input is the already-formatted `claimExecutionLines` output —
+the `claim execution as of …` head with its `ledger=`/`processes=` source
+states and `authority=none`, the `counts` line, one row per
+temporally-qualified live claim (cap 50, newest first) and the sanitized
+`reasons:` line when any fired — so the framed block and the plain read
+can never disagree: every row's `claim=`/`agent=`/`repo=`/`job=`/`lane=`/
+`tier=` label is whatever the claiming agent or the process table wrote,
+scrubbed to safe tokens and 'UNKNOWN' fallbacks inside the report but
+never authenticated, while the RUNNING/CLAIMED_NO_WORKER/UNKNOWN verdict
+stays observed process evidence — never dispatch, claim or merge
+authority — and a degraded read frames its own unavailable head and
+reasons rather than an invented staffed row; `--json` carries the block
+as `framed` beside the full `fleet.claim-execution.v1` report the same
+way, and the read keeps its exit code. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
 snapshot (`phm comms bus peers --session-id <id> --frame <cli>` and the
 fleet twin `ashlr fleet bus-peers --session-id <id> --frame <cli>`, which
 serves the identical relay read) — the
@@ -9703,7 +9750,7 @@ its file beside the framed stdout, `--json` carries the block as
 the same shared line renderer under BEGIN/END UNTRUSTED SLACK BRIDGE
 STATUS markers, a pair kept distinct from every bus, reply-state,
 work-trace and board marker so a status block can never pass for one of
-those reads. The input is the already-formatted `slackStatusLines`
+those reads. The input is the already-formatted `slackBridgeStatusLines`
 output — the same text the plain read prints — so the framed block and
 the plain read can never disagree: the work section's owner labels,
 `bus-claim:` receipts, running sources, BLOCKED dependencies and VERIFIED

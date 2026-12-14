@@ -306,7 +306,7 @@ describe('skillEvidenceBacklogItems', () => {
     expect(items[0]!.repo).toBe(REPO);
     expect(items[0]!.prompt).toContain('eligible=1');
     expect(items[0]!.prompt).toContain('observeShadowSkills');
-    expect(items[0]!.prompt).toContain('skill release verifier unavailable');
+    expect(items[0]!.prompt).toContain('verifiedSkillReleaseProofs');
     expect(items[0]!.prompt).toContain('POST_MERGE_CREDIT_OPERATIONAL_RELEASE');
     expect(items[0]!.prompt).toContain(String(SKILL_EVIDENCE_WINDOW_HOURS));
     expect(items[0]!.prompt).toContain('owner-only');

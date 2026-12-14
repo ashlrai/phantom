@@ -6,10 +6,13 @@
  * id, bot-token presence (a boolean — the value never leaves the
  * process) and the Leader tick state. Served twice off this one
  * implementation: `fleet_comms_health` on the isolated phantom-fleet
- * server (through the `src/mcp/fleet-comms-health.ts` shim) and
+ * server (through the `src/mcp/fleet-comms-health.ts` shim),
  * `ashlr_comms_health` on the native `phm mcp` gateway
- * (`handleCommsHealthTool`), so the two surfaces can never disagree on
- * the argument rule, the envelope or a degraded read's verdict.
+ * (`handleCommsHealthTool`) and `ashlr fleet comms-health` on the fleet
+ * CLI (`cmdFleetCommsHealth`, which prints this read's document verbatim
+ * under `--json`), so the surfaces can never disagree on the argument
+ * rule, the envelope, a degraded read's verdict or the human lines
+ * `commsHealthLines` renders.
  *
  * `ashlr_comms_channels` reports each owner channel's
  * connected/not-set-up/failing/unknown row (the poller folded into one
@@ -112,4 +115,28 @@ export async function handleCommsHealthTool(args: Record<string, unknown>): Prom
   }
   const { schemaVersion, snapshotKind, authority, generatedAt, ...health } = result;
   return { schemaVersion, snapshotKind, authority, generatedAt, health };
+}
+
+/**
+ * The human lines every comms-health surface prints — `phm comms health`,
+ * `ashlr fleet comms-health` and any future spelling share this one
+ * renderer so the surfaces can never disagree on the wording either. The
+ * argument is the shared read's result or the bare `readTelegramHealth`
+ * projection `phm comms health --json` prints (the envelope's ok member
+ * carries the same fields flat, so both spellings render identically).
+ * The `unavailable` verdict — which only the shared read can produce,
+ * the bare projection having no such member — renders the honest
+ * `unavailable: <reason>` line, never an invented poller state.
+ */
+export function commsHealthLines(
+  result: CommsHealthResult | ReturnType<typeof readTelegramHealth>,
+): string[] {
+  if ('status' in result) return [`unavailable: ${result.reason}`];
+  return [
+    `Telegram poller: ${result.pollerAlive ? 'alive (recent heartbeat)' : 'stale or never polled'}`,
+    `Last poll: ${result.lastPoll ?? 'never'}`,
+    `Last update id: ${result.lastUpdateId ?? 'none'}`,
+    `Token present: ${result.tokenPresent ? 'yes' : 'no'}`,
+    `Error: ${result.error ?? 'none'}`,
+  ];
 }

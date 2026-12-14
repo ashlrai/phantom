@@ -134,8 +134,8 @@ describe('fleet seat-handoffs', () => {
       expect(record.handoffId).toBeTruthy();
       expect(record.createdAt).toBe(iso());
     }
-    // The active seat apply would refuse stays ineligible with no records —
-    // its live claim never becomes a pending handoff.
+    // The active seat a work handoff would refuse stays ineligible with no
+    // records — its live claim never becomes a pending handoff.
     expect(plan.seats[1]).toMatchObject({
       seatId: 'reviewer', participantId: 'rev-bot', state: 'active', eligible: false, handoffs: [],
     });
@@ -143,7 +143,7 @@ describe('fleet seat-handoffs', () => {
     expect(plan.seats[2]).toMatchObject({ seatId: 'idler', state: 'idle', eligible: true, handoffs: [] });
     // The journaled notice-debt ledger: old-handoff's bus and owner notices
     // never confirmed, so both channels stay owed — the set the next
-    // eligible apply retries.
+    // apply retries.
     expect(plan.notices).toMatchObject({ status: 'ok', skipped: 0 });
     const owed = plan.notices?.status === 'ok' ? plan.notices.owed : [];
     expect(owed).toHaveLength(1);

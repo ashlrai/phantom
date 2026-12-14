@@ -11,14 +11,14 @@ import { canonicalJson } from '../authority/canonical-json.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { hasRevertEvidence } from './slot-yield.js';
 
-export const VERDICT_UNKNOWN_BELOW = 10;
-export const VERDICT_LOW_MIN_JOBS = 20;
+const VERDICT_UNKNOWN_BELOW = 10;
+const VERDICT_LOW_MIN_JOBS = 20;
 export const VERDICT_LOW_EMPTY_RATE = 0.8;
 
 export type LaneVerdict = 'productive' | 'low-yield' | 'unknown';
 
 /** One finished job. `at` is epoch ms, or null when the ledger had no usable time. */
-export interface LaneJob { job: string; lane: string; at: number | null; empty: boolean; merged: boolean }
+interface LaneJob { job: string; lane: string; at: number | null; empty: boolean; merged: boolean }
 
 export interface LaneYieldStats {
   jobs: number;
@@ -29,7 +29,7 @@ export interface LaneYieldStats {
   verdict: LaneVerdict;
 }
 
-export interface YieldWindow { since: number; until?: number }
+interface YieldWindow { since: number; until?: number }
 
 const round = (n: number): number => Math.round(n * 1000) / 1000;
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);

@@ -23,11 +23,13 @@ export async function postureEvidence(root: string) {
     try {
       const stat = await fd.stat();
       if (!stat.isFile()) return null;
-      const start = Math.max(0, stat.size - 256 * 1024);
-      const bytes = Buffer.alloc(Math.min(stat.size, 256 * 1024));
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, stat.size - 256 * 1024 - 1);
+      const bytes = Buffer.alloc(stat.size - start);
       const { bytesRead } = await fd.read(bytes, 0, bytes.length, start);
       tail = bytes.subarray(0, bytesRead).toString('utf8');
-      if (start > 0) tail = tail.slice(tail.indexOf('\n') + 1);
+      if (start > 0) tail = tail.slice(tail.indexOf('\n') < 0 ? tail.length : tail.indexOf('\n') + 1);
     } finally { await fd.close(); }
     const rows: Record<string, unknown>[] = [];
     for (const line of tail.split('\n').reverse()) {

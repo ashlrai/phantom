@@ -146,8 +146,15 @@ describe('phm node light error mapping', () => {
     expect(await cmdNodeLight(['bogus'], deps())).toBe(2);
     expect(last().error?.message).toContain('Usage: phm node light');
     expect(last().error?.code).toBe('usage');
+    // --apply is restock-only, so the usage must scope it to that verb: a
+    // grouped `[--apply]` after `<restock|status|run>` would read as accepted
+    // by `run`/`status` and leave a `run --apply` mistake unexplained.
+    expect(last().error?.message).toContain('restock [--apply]');
+    expect(last().error?.message).not.toMatch(/(?:status|run) \[--apply\]/);
     expect(await cmdNodeLight(['status', '--bogus'], deps())).toBe(2);
     expect(await cmdNodeLight(['run', '--apply'], deps())).toBe(2);
+    expect(last().error?.message).toContain('restock [--apply]');
+    expect(last().error?.message).not.toMatch(/(?:status|run) \[--apply\]/);
   });
 
   it('names the missing pool enrollment instead of a generic refusal', async () => {

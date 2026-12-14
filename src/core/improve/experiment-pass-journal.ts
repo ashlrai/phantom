@@ -99,6 +99,23 @@
  *                          without proof the work is undispatched.
  *                          'not-read' means the pass stopped before
  *                          reaching it.
+ *  - 'write-failed'      — experiment-policy-apply only: at least one
+ *                          planned arm overlay's tmp+rename write
+ *                          under queue/prompts/ threw (the pass's
+ *                          files.writeFailed tally — disk pressure,
+ *                          directory permissions, a filesystem
+ *                          refusing rename). The overlay never lands,
+ *                          so both arms of a live 'prompt' experiment
+ *                          keep running identical policy while every
+ *                          source reads clean and the pass reports
+ *                          ok — the one apply outcome no read state
+ *                          can name. The per-file read conditions
+ *                          (promptMissing, promptUnsafe,
+ *                          promptTooLarge, alreadyApplied) stay
+ *                          detail-only tallies: they name bounded
+ *                          per-job file states — an absent pre-pick
+ *                          prompt is the designed state — not the
+ *                          pass's write path failing.
  *
  * Designed absences emit NO signal: 'missing' on the experiment
  * journal, the queue file, and (for policy-apply with no live prompt
@@ -138,8 +155,8 @@ export const EXPERIMENT_PASS_NAMES: readonly ExperimentPassName[] = [
 
 /** Signal keys kept per row; the vocabulary is bounded by the source count plus the pass-level keys. */
 export const EXPERIMENT_PASS_MAX_SIGNALS = 8;
-/** Per-signal character bound; signal keys are module constants plus bounded source names. */
-const MAX_SIGNAL_CHARS = 96;
+/** Per-signal character bound; signal keys are module constants plus bounded source names. Exported so pass-journal readers validate against the writer's own bound. */
+export const EXPERIMENT_PASS_MAX_SIGNAL_CHARS = 96;
 /** Detail bound after scrubbing — a compact tally line, never a payload. */
 export const EXPERIMENT_PASS_MAX_DETAIL_CHARS = 400;
 /** Tally parts kept per detail line. */
@@ -196,6 +213,13 @@ interface ExperimentPassView {
   /** Bounded failure text the pass carried on a reported error; absent otherwise. */
   error?: string;
   sources: readonly SourceCell[];
+  /**
+   * experiment-policy-apply only: prompt-overlay tmp+rename writes
+   * that threw this pass (the result's files.writeFailed tally).
+   * >0 signals 'write-failed' — the one apply outcome no source read
+   * state can name. Absent/0 on every other pass and outcome.
+   */
+  writeFailed?: number;
   /** Detail tally pairs [label, value] in display order. */
   tallies: ReadonlyArray<readonly [string, number | string | boolean | undefined]>;
 }
@@ -211,9 +235,10 @@ function classifyPass(view: ExperimentPassView): string[] {
   const signal = (key: string): void => {
     if (signals.length >= EXPERIMENT_PASS_MAX_SIGNALS || seen.has(key)) return;
     seen.add(key);
-    signals.push(key.slice(0, MAX_SIGNAL_CHARS));
+    signals.push(key.slice(0, EXPERIMENT_PASS_MAX_SIGNAL_CHARS));
   };
   if (view.error !== undefined) signal('pass-error');
+  if ((view.writeFailed ?? 0) > 0) signal('write-failed');
   for (const cell of view.sources) {
     const state = cell.state;
     if (state === undefined || state === 'read' || state === 'not-read') continue;
@@ -338,6 +363,7 @@ export function appendExperimentPolicyApplyPass(result: ExperimentPolicyApplyRes
   const files = result.files;
   appendPass('experiment-policy-apply', {
     error: result.error,
+    writeFailed: files?.writeFailed,
     sources: [
       { name: 'journal', state: result.journalState, missingAdverse: false },
       { name: 'store', state: result.storeState, missingAdverse: result.livePromptExperiments > 0 },
