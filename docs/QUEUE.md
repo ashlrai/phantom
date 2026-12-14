@@ -1304,7 +1304,13 @@ jobs, and rows from exports without a status. It excludes in-flight and
 historical rows (`RUNNING`, `DONE`, `FINISHED`, `LANDED`, `MERGED`, `FAILED`,
 `CANCELLED`, `SPLIT-PARENT`, and the same words under `status=` or `state=`).
 It expands batches into their member PRs, and counts each PR once across job
-IDs. Queuegen's `-retry<N>` rebase retries resolve to their base job's PRs —
+IDs. When the row carries repo evidence — a header repo column, a
+`repo=`/`repository=`/`project=` cell, or the positional repo slot — the
+batch id's embedded repo anchors the member split, so digit-suffixed repo
+names and three-or-more-member batches count every member under the right
+repo. Rows without agreeing repo evidence keep the conservative unanchored
+read, which may under-count a larger batch but never invents PRs. Queuegen's
+`-retry<N>` rebase retries resolve to their base job's PRs —
 a retry is the same conflict, not a new one. References in titles, prompts,
 and requirements do not contribute to the estimate.
 
