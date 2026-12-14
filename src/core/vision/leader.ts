@@ -1012,13 +1012,22 @@ export async function loadDefaultLeaderRunDeps(cfg: AshlrConfig): Promise<Leader
     announcePace: () => import('../usage/plan-pace.js').then(m => m.runDefaultPaceAlerts()),
     announceStarved: () => import('../fleet/lane-starved.js').then(m => m.runDefaultStarvedNotices()),
     board: { record: async nowMs => {
-      const [{ recordLeaderBoard }, { readFleetResourcePlan }, { routeExpiringCapacity }, { defaultResourceLiveRunsDir }] = await Promise.all([
+      const [{ recordLeaderBoard }, { readFleetResourcePlan, publishFleetResourceAdviceIfDue }, { routeExpiringCapacity }, { defaultResourceLiveRunsDir }] = await Promise.all([
         import('../fleet/leader-board.js'), import('../usage/resource-live/fleet-plan.js'),
         import('../fleet/resource-queue-route.js'), import('../usage/resource-live/feed.js'),
       ]);
       const runsDir = defaultResourceLiveRunsDir();
       const plan = readFleetResourcePlan(runsDir, nowMs);
-      await plan.then(value => routeExpiringCapacity(runsDir, value)).catch(() => {
+      await plan.then(async value => {
+        // dispatchd's advisory_targets honors the capacity-advice sidecar only
+        // while generated_at is under five minutes old; until now only the
+        // manual `phm resources plan --write-advice` refreshed it, so the
+        // file was almost always too old to steer anything. Republish from
+        // this same plan (self-throttled, never throws) before the reroute.
+        const advice = await publishFleetResourceAdviceIfDue(runsDir, value);
+        if (advice.reason === 'error') console.error('leader tick: resource-plan advice publish unavailable');
+        await routeExpiringCapacity(runsDir, value);
+      }).catch(() => {
         console.error('leader tick: resource-plan queue routing unavailable');
       });
       return recordLeaderBoard({ runsDir, nowMs, readCapacity: () => plan });
