@@ -101,6 +101,36 @@ Measure how many lanes can complete the baseline, how long it takes to recover
 a failed handoff, and how often the map recommends a lane that cannot do the job.
 Use those results to prioritize fixes over adding redundant integrations.
 
+## Protected merge and release
+
+Every engineering lane should be able to submit a protected merge or release
+request for an enrolled repository. No particular bot should own the only path
+to ship. The request uses a scoped identity and the repository's existing merge
+queue or release workflow; it is not a grant of branch administration, signing
+credentials, or independent authority to publish from an agent session.
+
+- For a merge, bind the request to the repository, PR, and exact head. Changed
+  heads require fresh applicable evidence. The protected queue, not the
+  connector map, decides whether reviews and required checks are satisfied.
+- For a release, bind the request to the protected-branch commit and version.
+  The release service verifies the required executed checks and artifact
+  provenance, uses its existing signing and publication path, and checks the
+  target registry or feed before reporting success. It must not equate a green
+  summary, a skipped job, or a tag with successful publication.
+- Coalesce competing requests for the same release. If a publish attempt has
+  an ambiguous result, reconcile against the canonical version and artifact
+  receipts before retrying. A different teammate may continue from that
+  receipt, not start a second publish.
+- Agents can propose and test workflow improvements through normal protected
+  PRs. No proposed improvement can activate itself, alter its own approvals,
+  or weaken the independent release gate.
+
+Acceptance: two teammates submitting the same eligible release produce one
+publication; a stale merge head, a skipped required check, and a mismatched
+artifact each produce a refusal rather than a success receipt. Prove this on
+a disposable repository with a non-production publication target before
+qualifying a production release route.
+
 ## Acceptance examples
 
 | Scenario | Expected result |
