@@ -23,6 +23,8 @@ export const WINDOWS_FAST_TESTS = Object.freeze([
   'test/m22.backlog.test.ts',
   'test/m250.resource-control.test.ts',
   'test/pool-pace-stops.test.ts',
+  'test/queue-order.test.ts',
+  'test/queue-replace-text.test.ts',
 ]);
 
 // Narrow OS-dependent source and regression suites (symlinks/O_NOFOLLOW,
@@ -30,6 +32,7 @@ export const WINDOWS_FAST_TESTS = Object.freeze([
 // Windows and macOS fast-gate coverage when modified.
 const OS_SENSITIVE_FILES = Object.freeze([
   'src/core/fleet/pace-stops.ts',
+  'src/core/queue/dedupe.ts',
   'src/core/verse/preferences.ts',
   'test/comms-bus-contains-filter.test.ts',
   'test/improve-claim-notice-state-backlog.test.ts',
