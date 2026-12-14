@@ -2,8 +2,9 @@
  *
  * Merges what already exists, writes nothing and sends nothing:
  *   - the owner thread (his messages and the leader's replies, every channel),
- *   - the shared inbox MASON-INBOX.md (what the bridges wrote, with the
- *     channels each entry was also seen on),
+ *   - the shared inbox MASON-INBOX.md (the keyed channel-line entries the
+ *     bridges wrote, plus the `## … ET` heading rows and id-less channel
+ *     lines other writers leave — each with every channel it was seen on),
  *   - the order trace (which jobs each inbox entry was routed to),
  *   - the bus reply state (received, assigned, running, blocked, verified).
  *
@@ -17,14 +18,18 @@ import { MASON_THREAD_SCHEMA, type MasonThread, type MasonThreadItem, type Mason
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 import { inspectBusWorkClaims, type BusWorkClaimView } from '../fleet/bus-work-claims.js';
 import type { BusInboxReceipt } from '../fleet/bus-inbox.js';
+import { handoffAnswerScope } from '../fleet/handoff-body.js';
+import { readAgentRegistry } from '../agents/bus-identity.js';
 import { CROSS_CHANNEL_WINDOW_MS, normalizeForDedupe } from '../fleet/cross-channel-dedupe.js';
 import { readInboxEntries, readRecentChannelEntries } from '../fleet/mason-inbox.js';
-import { readOrderTrace, type OrderTraceJob, type OrderTraceV1 } from '../fleet/order-trace.js';
+import { readOrderTrace, parseOrderAt, type OrderTraceJob, type OrderTraceV1 } from '../fleet/order-trace.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 const TEXT_MAX = 500;
 /** Channel token the thread's `channel` filter accepts: the same lowercase label grammar every inbox `[src:]`/`[also:]` tag and owner channel satisfies, so a channel that can appear in the data can always be asked for. */
 export const MASON_THREAD_CHANNEL = /^[a-z0-9._-]{1,32}$/;
+/** Job-id token the thread's `job` filter accepts: the same bounded printable-token grammar `agents bus … --job` applies — order-trace ids are `RQ-…` filename stems, but the filter matches the item's printed `job_ids` exactly, so a well-formed id that links nothing honestly reads empty rather than erroring. */
+export const MASON_THREAD_JOB = /^[\x21-\x7e]{1,128}$/;
 /** Least to most settled; the thread shows the furthest one any source proves. */
 const RANK: readonly WorkItemState[] = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'];
 
@@ -54,6 +59,15 @@ export interface MasonThreadOptions {
    * read applies. Bounded by `OWNER_THREAD_CONTAINS_MAX`.
    */
   contains?: string;
+  /**
+   * Keep only items whose order-trace job links name this job id — decided
+   * on the merged item's own `job_ids` set, the same citation list the row
+   * prints, so an item carrying no linked jobs never matches and the filter
+   * can never claim a job the thread does not show. Exact case-sensitive
+   * match on the recorded id; validated by callers against
+   * `MASON_THREAD_JOB`.
+   */
+  job?: string;
   now: number;
   /** Seam for tests; default reads the real order trace. */
   trace?: (runsDir: string, now: number) => Promise<OrderTraceV1>;
@@ -72,6 +86,16 @@ interface Draft {
 
 const JOB_STATE: Record<OrderTraceJob['state'], WorkItemState> = { queued: 'ASSIGNED', launched: 'RUNNING', published: 'RUNNING', merged: 'VERIFIED' };
 const clip = (text: string): string => scrubSecrets(text.length > TEXT_MAX ? `${text.slice(0, TEXT_MAX - 1)}…` : text);
+
+/** Channel label a `## … ET` heading's source claims: canonical rows already parse to the bare channel (`(Operator, bus)` yields `bus`); dated-fallback rows keep the whole parenthetical, where the tail after the last comma is the channel claim. Anything outside the channel grammar is 'unknown', never a guessed channel. */
+function headingChannel(source: string): string {
+  const whole = source.trim().toLowerCase();
+  const tail = whole.slice(whole.lastIndexOf(',') + 1).trim();
+  for (const candidate of [whole, tail]) {
+    if (MASON_THREAD_CHANNEL.test(candidate)) return candidate;
+  }
+  return 'unknown';
+}
 
 /** Fold a later sighting into the first when it is the same request. */
 function sameRequest(a: Draft, b: Draft): boolean {
@@ -140,6 +164,38 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
     });
   }
 
+  // The inbox's other record forms never reach `entries`: `## … ET` heading
+  // rows — leader-network's owner→leader writes for requests no channel
+  // receiver saw (bus composes, peer and handoff deliveries) plus rows that
+  // predate the channel-line format — and channel lines without an `id:` tag.
+  // parseInbox already returned them in `inbox.entries`; each becomes an
+  // inbox sighting under the same window unless a keyed channel-line entry
+  // records the same request — same normalized text inside the dedupe window
+  // on an overlapping channel — in which case that entry is the same
+  // sighting and the heading adds nothing.
+  const keyed = new Map<string, { at: number; channels: ReadonlySet<string> }[]>();
+  for (const e of entries) {
+    const key = normalizeForDedupe(e.text);
+    const list = keyed.get(key);
+    const sighting = { at: e.receivedAt, channels: new Set(e.channels) };
+    if (list) list.push(sighting); else keyed.set(key, [sighting]);
+  }
+  for (const entry of inbox.entries) {
+    if (entry.id !== undefined) continue;
+    const at = parseOrderAt(entry.at);
+    if (at === null || at < opts.sinceMs || (opts.beforeMs !== undefined && at >= opts.beforeMs)) continue;
+    const channel = entry.channel ?? headingChannel(entry.source);
+    const channels = entry.channel !== undefined ? [entry.channel, ...(entry.alsoChannels ?? [])] : [channel];
+    const covered = (keyed.get(normalizeForDedupe(entry.text)) ?? [])
+      .some(s => Math.abs(s.at - at) < CROSS_CHANNEL_WINDOW_MS && channels.some(c => s.channels.has(c)));
+    if (covered) continue;
+    const order = trace?.orders.find(o => o.at === entry.at && o.source === entry.source && o.requestId === entry.requestId);
+    drafts.push({
+      at, dir: 'in', store: 'inbox', channel, text: entry.text,
+      channels: new Set(channels), jobs: new Map((order?.jobs ?? []).map(j => [j.id, j])), busId: null,
+    });
+  }
+
   // One bus read for every item's state.
   let receipts: BusInboxReceipt[] = [];
   let claims: BusWorkClaimView[] = [];
@@ -155,6 +211,11 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   let authority: BusClaimAuthority | undefined;
   try { authority = readBusClaimAuthority(opts.busRoot, opts.now); } catch { /* journal claims unverified */ }
   claims = authoritativeBusClaims(claims, authority, opts.now);
+  // Reply evidence resolves participant labels through the same registry
+  // read every other bus read binds; an unreadable or absent registry keeps
+  // literal-label matching.
+  const registryRead = readAgentRegistry({ root: opts.busRoot });
+  const answerScope = handoffAnswerScope(registryRead.status === 'ok' ? registryRead.registry : undefined);
   if (!busOk) gaps.push('Reply states are unknown where no job is linked: the bus inbox could not be read.');
   else if (busSkipped !== undefined && busSkipped > 0) {
     gaps.push(`The bus inbox scan skipped ${busSkipped} damaged row${busSkipped === 1 ? '' : 's'}: reply states may be incomplete.`);
@@ -177,7 +238,7 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
     if (d.dir === 'in') {
       const found: WorkItemState[] = [...d.jobs.values()].map(j => JOB_STATE[j.state]);
       for (const id of busIds.get(d) ?? []) {
-        const derived = deriveBusWorkItemEvidence(id, receipts, claims, opts.now);
+        const derived = deriveBusWorkItemEvidence(id, receipts, claims, opts.now, authority, answerScope);
         if (derived.inbox === 'found') found.push(classifyWorkItem(derived.evidence, nowIso).state);
       }
       state = found.length > 0 ? found.reduce((a, b) => (RANK.indexOf(b) > RANK.indexOf(a) ? b : a))
@@ -195,6 +256,7 @@ export async function readMasonThread(opts: MasonThreadOptions): Promise<MasonTh
   const slice = items.filter(item =>
     (opts.channel === undefined || item.channel === opts.channel || item.also_on.includes(opts.channel)) &&
     (dir === undefined || item.dir === dir) &&
+    (opts.job === undefined || item.job_ids.includes(opts.job)) &&
     (needle === undefined || needle === '' || item.text.toLowerCase().replace(/\s+/g, ' ').includes(needle)));
   return { schema: MASON_THREAD_SCHEMA, as_of: nowIso, since: new Date(opts.sinceMs).toISOString(),
     ...(opts.beforeMs === undefined ? {} : { before: new Date(opts.beforeMs).toISOString() }), items: slice, gaps };

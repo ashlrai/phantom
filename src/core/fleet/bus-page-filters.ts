@@ -15,7 +15,8 @@
  */
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyInReplyToMatch, busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { parseSince } from './agent-messages.js';
 import { groupAddressTopicOf } from './bus-group.js';
 import { BUS_INBOX_MAX_MESSAGES, BUS_INBOX_MAX_READ, scanBusInboxPage, type BusInboxPage, type BusInboxReceipt } from './bus-inbox.js';
@@ -58,6 +59,12 @@ export interface BusPageFilters {
    * overlap it under `claimKeysOverlap` — the same verdict claim acquire,
    * the work feed's `--key` joins and `work statuses --key` apply. */
   key?: string;
+  /** One normalized lowercase `owner/name` repo key — the value
+   * `busWorkFeedRepoKey` returns; keeps bodies whose own repo slug or
+   * declared repo-scoped claim keys prove that scope under
+   * `busBodyRepoMatch`, the same verdict every other bus read's `--repo`
+   * applies. */
+  repo?: string;
   /** Room filter: keeps only envelopes addressed to `group:<channel>:*`. */
   channel?: string;
   /** Exact topic component of a well-formed group address. */
@@ -135,6 +142,7 @@ export function busPageRowMatch(row: BusInboxReceipt, filters: BusPageFilters, m
     (filters.thread === undefined || busBodyThread(envelope.body) === filters.thread) &&
     (filters.job === undefined || busBodyJobMatch(envelope.body, filters.job)) &&
     (filters.key === undefined || busBodyClaimKeyMatch(envelope.body, filters.key)) &&
+    (filters.repo === undefined || busBodyRepoMatch(envelope.body, filters.repo)) &&
     (filters.bodyKind === undefined || busBodyKind(envelope.body) === filters.bodyKind) &&
     (filters.result === undefined || busBodyResultOutcome(envelope.body) === filters.result) &&
     (filters.since === undefined || receivedAt >= filters.since) &&
@@ -207,7 +215,7 @@ export function countBusPageMatches(
 /** The query keys the raw bus page read accepts, in documentation order. */
 export const BUS_PAGE_QUERY_PARAMS = [
   'after', 'limit', 'matched', 'to', 'from', 'excludeFrom', 'with', 'id', 'inReplyTo',
-  'priority', 'kind', 'topic', 'thread', 'job', 'key', 'channel', 'groupTopic', 'bodyKind',
+  'priority', 'kind', 'topic', 'thread', 'job', 'key', 'repo', 'channel', 'groupTopic', 'bodyKind',
   'result', 'since', 'before', 'contains',
 ] as const;
 
@@ -228,6 +236,7 @@ export interface BusPageQueryInput {
   thread?: string;
   job?: string;
   key?: string;
+  repo?: string;
   channel?: string;
   groupTopic?: string;
   bodyKind?: string;
@@ -320,6 +329,16 @@ export function parseBusPageQuery(input: BusPageQueryInput): BusPageQueryResult 
   if (input.key !== undefined) {
     if (typeof input.key !== 'string' || parseClaimKey(input.key) === undefined) return invalid('Invalid key.');
     filters.key = input.key;
+  }
+  // `repo` takes the owner/name slug grammar every other bus read's repo
+  // filter shares — `busWorkFeedRepoKey` owns the normalization (a bad slug
+  // is an argument error, never a silently widened or emptied page), and the
+  // filter stores the lowercase key `busBodyRepoMatch` compares under.
+  if (input.repo !== undefined) {
+    if (typeof input.repo !== 'string') return invalid('Invalid repo.');
+    const repo = busWorkFeedRepoKey(input.repo);
+    if (repo === undefined) return invalid('Invalid repo.');
+    filters.repo = repo;
   }
   if (input.result !== undefined) {
     if (!(WORK_RESULT_OUTCOMES as readonly string[]).includes(input.result)) return invalid('Invalid result.');

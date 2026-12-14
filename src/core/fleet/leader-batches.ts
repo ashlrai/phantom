@@ -163,12 +163,12 @@ export function leaderBets(queue: string | null, ledger: string | null, now: num
 }
 
 /** One plain sentence about the latest batch. */
-export function leaderBetsSummary(batch: LeaderBatch | undefined, known = true): string {
+function leaderBetsSummary(batch: LeaderBatch | undefined, known = true): string {
   if (!batch) return known ? 'No leader bets in this window.' : 'Leader bets: unknown (job metrics file unreadable).';
   return `Latest batch ${batch.batch}: ${batch.bets.length} bets, ${hitRateText(batch)}.`;
 }
 
-export function hitRateText(batch: Pick<LeaderBatch, 'judged' | 'hit_rate' | 'counts'>): string {
+function hitRateText(batch: Pick<LeaderBatch, 'judged' | 'hit_rate' | 'counts'>): string {
   return batch.hit_rate === null ? 'hit rate unknown (nothing judged yet)'
     : `hit rate ${Math.round(batch.hit_rate * 100)}% (${batch.counts.merged} of ${batch.judged} judged merged)`;
 }

@@ -742,7 +742,7 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeRoute(['--capacity', malformed, '--costs', costs, '--jobs', jobs, '--json'])).toBe(2);
       expect(await cmdNodeRoute(['--bogus', '--json'])).toBe(2);
     } finally { console.log = log; }
-    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route',
+    expect(JSON.parse(lines[0]!)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
       schema: 'phantom.node-route.v1', plan: [{ jobId: 'j1', nodeId: 'mbp', provider: 'grok' }] });
     expect(JSON.parse(lines[1]!).error.message).toMatch(/node-capacity\.v1/);
     expect(JSON.parse(lines[2]!).error.message).toMatch(/node-capacity\.v1/);
@@ -1045,6 +1045,47 @@ describe('phm node capacity / route CLI', () => {
       expect(await cmdNodeCapacity(['--out', ok, '--json'], { measure: async () => snap({ node: 'My-MacBook-Pro.local' }) })).toBe(0);
       expect(existsSync(ok)).toBe(true);
       expect(JSON.parse(lines.at(-1)!).node).toBe('My-MacBook-Pro.local');
+    } finally { console.log = log; }
+  });
+
+  it('marks readOnly on the invocations that write nothing and leaves --out unmarked', async () => {
+    const { mkdtempSync, existsSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { cmdNodeCapacity } = await import('../src/cli/node-capacity.js');
+    const dir = mkdtempSync(join(tmpdir(), 'node-cap-readonly-'));
+    const out = join(dir, 'cap.json');
+    const measure = async () => snap();
+    const lines: string[] = [];
+    const log = console.log;
+    console.log = (line: string) => { lines.push(line); };
+    try {
+      // A bare measurement writes nothing, so its --json reply carries the
+      // same readOnly marker every node read stamps — the would-be
+      // invocation rule lanes applies to --init.
+      expect(await cmdNodeCapacity(['--json'], { measure })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ schemaVersion: 1, command: 'capacity', readOnly: true,
+        schema: 'phantom.node-capacity.v1' });
+      // --out persists the document, so that spelling stays unmarked even
+      // though the printed document itself is unchanged.
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--out', out, '--json'], { measure })).toBe(0);
+      expect(existsSync(out)).toBe(true);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'capacity', schema: 'phantom.node-capacity.v1' });
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
+      // The = spelling is the same write intent.
+      lines.length = 0;
+      const eq = join(dir, 'eq.json');
+      expect(await cmdNodeCapacity([`--out=${eq}`, '--json'], { measure })).toBe(0);
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
+      // Usage failures follow the same intent: no --out names a read, an
+      // --out spelling — even one the validator rejects — names the write.
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--bogus', '--json'], { measure })).toBe(2);
+      expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'capacity', readOnly: true });
+      lines.length = 0;
+      expect(await cmdNodeCapacity(['--out', out, '--bogus', '--json'], { measure })).toBe(2);
+      expect(JSON.parse(lines.at(-1)!).readOnly).toBeUndefined();
     } finally { console.log = log; }
   });
 

@@ -143,7 +143,7 @@ describe('phm node capacity and route', () => {
   it('route usage refusals carry the command name and fix', async () => {
     const lines = capture();
     expect(await cmdNodeRoute(['--json'])).toBe(2);
-    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route',
+    expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'route', readOnly: true,
       error: { code: 'usage', fix: 'Run: phm node route --help' } });
   });
 
@@ -376,5 +376,18 @@ describe('node store path honesty under a relocated ASHLR_HOME', () => {
     expect(out.error.message).toBe('Drive nodes state file is corrupt');
     expect(out.error.fix).toContain('nodes.json failed its integrity checks');
     expect(out.error.fix).not.toContain('node-bridge.json');
+  });
+
+  it('bridge store fix names the real $ASHLR_HOME/nodes/nodes.json', async () => {
+    const home = relocatedHome();
+    try {
+      vi.stubEnv('ASHLR_HOME', home);
+      deps.bridge.mockImplementation(() => { throw new Error('Drive nodes state file is corrupt'); });
+      const lines = capture();
+      expect(await cmdNodeBridge(['--json'])).toBe(1);
+      const out = lastJson(lines);
+      expect(out.error.fix).toContain(join(home, 'nodes', 'nodes.json'));
+      expect(out.error.fix).not.toContain('~/.ashlr/nodes');
+    } finally { rmSync(home, { recursive: true, force: true }); }
   });
 });

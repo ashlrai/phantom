@@ -359,8 +359,10 @@ export async function getFleetJobDetail(job: string, options: FleetJobDetailOpti
     log.bytes = pLog.size;
     sources.log = 'degraded';
     try {
-      const start = Math.max(0, pLog.size - maxTailBytes);
-      const out = tailLines(await readSlice(file('log'), pLog.size, start, maxTailBytes), start > 0, maxTailLines);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, pLog.size - maxTailBytes - 1);
+      const out = tailLines(await readSlice(file('log'), pLog.size, start, maxTailBytes + 1), start > 0, maxTailLines);
       log.tail = out.lines;
       log.truncated = out.truncated;
       sources.log = 'healthy';
@@ -472,8 +474,10 @@ export async function scanJobLog(job: string, options: JobLogScanOptions = {}): 
   const [pLog, pLogGz] = await Promise.all([probe(file('log')), probe(file('log.gz'))]);
   if (readable(pLog)) {
     try {
-      const start = Math.max(0, pLog.size - maxBytes);
-      const out = tailLines(await readSlice(file('log'), pLog.size, start, maxBytes), start > 0, maxLines);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, pLog.size - maxBytes - 1);
+      const out = tailLines(await readSlice(file('log'), pLog.size, start, maxBytes + 1), start > 0, maxLines);
       return { source: 'live', lines: out.lines, truncated: out.truncated, bytes: pLog.size };
     } catch {
       return { source: 'degraded', lines: [], truncated: false, bytes: pLog.size };

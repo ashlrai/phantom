@@ -42,7 +42,7 @@ it('reads the default ledger through injection, prints JSON and plain words, and
 });
 
 it('rejects invalid flags before reading and hides read errors', async () => {
-  vi.spyOn(console, 'log').mockImplementation(() => {});
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   const reader = vi.fn(async () => { throw new Error('private detail'); });
   for (const args of [['--hours'], ['--hours', '0'], ['--hours', '-1'], ['--hours', 'Infinity'],
@@ -52,5 +52,13 @@ it('rejects invalid flags before reading and hides read errors', async () => {
   expect(await cmdFleetChecksRed(['--help'], { read: reader, now })).toBe(0);
   expect(reader).not.toHaveBeenCalled();
   expect(await cmdFleetChecksRed([], { read: reader, now })).toBe(1);
+  expect(error.mock.calls.at(-1)).toEqual(['Unable to read jobs ledger.']);
+  // --json failure answers with the same typed envelope the unfed/
+  // lane-starve/dead-heads family emits — and only the envelope tells it
+  // apart from the red verdict, which also exits 1.
+  expect(await cmdFleetChecksRed(['--json'], { read: reader, now })).toBe(1);
+  expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+    schema: 'fleet.checks-red.v1', readOnly: true, error: 'unable to read jobs ledger',
+  });
   expect(error.mock.calls.at(-1)).toEqual(['Unable to read jobs ledger.']);
 });

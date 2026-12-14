@@ -65,6 +65,8 @@ type InboxReadQuery = {
   /** Exclusive lower/upper bounds on the entry's parsed `at` instant, composing into one `(after, before)` window — the same strict bounds `comms inbox read --after/--before` apply; an entry whose `at` parses as neither Eastern wall time nor RFC3339 is excluded while either bound is set. */
   after?: Instant;
   before?: Instant;
+  /** Keeps only the entry whose own `id` strictly equals this value — the same exact-id match every bus read's `--id` applies, so an agent holding a channel entry's stable id (the one `inbox-ack` replies on) re-resolves exactly that entry in one read. Entries carrying no id — the legacy `## ` heading form — never match; a well-formed id no entry owns is an honest empty page. */
+  id?: string;
 };
 export type FleetInboxReadV1 = {
   v: 1; generatedAt: string; sourceState: 'healthy' | 'degraded' | 'missing';
@@ -89,7 +91,7 @@ export type FleetInboxReadV1 = {
 
 export function parseInboxReadQuery(search: string | URLSearchParams): InboxReadQuery | { error: string } {
   const params = new URLSearchParams(search);
-  const keys = ['limit', 'source', 'contains', 'priority', 'after', 'before'];
+  const keys = ['limit', 'source', 'contains', 'priority', 'after', 'before', 'id'];
   for (const key of params.keys()) {
     if (!keys.includes(key) || params.getAll(key).length !== 1) return { error: 'invalid query parameter' };
   }
@@ -102,6 +104,8 @@ export function parseInboxReadQuery(search: string | URLSearchParams): InboxRead
   if (contains !== null && (!contains.trim() || contains.length > INBOX_READ_CONTAINS_MAX)) return { error: 'invalid contains' };
   const priority = params.get('priority');
   if (priority !== null && !/^P[0-3]$/.test(priority)) return { error: 'invalid priority' };
+  const id = params.get('id');
+  if (id !== null && !/^[\x21-\x7e]{1,128}$/.test(id)) return { error: 'invalid id' };
   const rawAfter = params.get('after'), rawBefore = params.get('before');
   const after = rawAfter === null ? undefined : rfc3339Instant(rawAfter);
   const before = rawBefore === null ? undefined : rfc3339Instant(rawBefore);
@@ -110,7 +114,8 @@ export function parseInboxReadQuery(search: string | URLSearchParams): InboxRead
   if (after !== undefined && before !== undefined && !laterThan(before, after)) return { error: 'invalid window' };
   return { limit, source,
     ...(contains === null ? {} : { contains }), ...(priority === null ? {} : { priority }),
-    ...(after === undefined ? {} : { after }), ...(before === undefined ? {} : { before }) };
+    ...(after === undefined ? {} : { after }), ...(before === undefined ? {} : { before }),
+    ...(id === null ? {} : { id }) };
 }
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -139,6 +144,11 @@ export function projectInboxRead(raw: unknown, query: InboxReadQuery): FleetInbo
         && source === `${item.channel} (${item.id})`)) ? item.channel : null;
     if (query.source !== null && source.toLowerCase() !== query.source.toLowerCase() && channel !== query.source.toLowerCase()) continue;
     if (query.priority !== undefined && priority !== query.priority) continue;
+    // `id` is the entry's own stable identifier — the channel-entry id
+    // `inbox-ack` replies on — matched strictly like every bus read's
+    // `--id`; an entry that records none (the legacy `## ` heading form)
+    // can never satisfy it, so the filter narrows, never widens.
+    if (query.id !== undefined && item.id !== query.id) continue;
     if (needle !== undefined && !text.toLowerCase().includes(needle)) continue;
     if (query.after !== undefined || query.before !== undefined) {
       const instant = entryInstant(at);

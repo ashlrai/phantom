@@ -9,6 +9,7 @@
 import { OWNER_SECRET_HANDLES, adapterStatus, busIdentity, type OwnerSecretChannel, type OwnerThreadSettings } from './owner-channel.js';
 import type { OwnerChannel } from './leader-mailbox.js';
 import type { OwnerPairStatusV1 } from './owner-pair.js';
+import type { OwnerReplyLedgerRead } from './owner-reply-ledger.js';
 
 export const PHONE_CHANNELS = ['telegram', 'email', 'imessage', 'slack'] as const satisfies readonly OwnerChannel[];
 export type PhoneChannel = typeof PHONE_CHANNELS[number];
@@ -25,6 +26,34 @@ export interface OwnerLiveChannelStatus {
   nextStep: string | null;
 }
 
+/**
+ * The plan-reply ledger's health as the status read reports it — the
+ * `<runsDir>/leader/owner-reply.json` per-entry send state `phm owner reply`
+ * and the owner-live tick's plan-reply leg write. `state` mirrors the
+ * ledger read's own verdict: 'missing' a verified-absent file (no send was
+ * ever recorded, so a real 0 pending), 'ok' a readable validated ledger,
+ * 'unavailable' a file that exists but cannot be read, parsed or validated —
+ * a pending send it may hide stays unknown, never an empty ledger passed off
+ * as fact. `pending` counts the entries still marked 'pending': sends whose
+ * deliver never confirmed, each of which blocks its own resend until
+ * reconciled — the same unconfirmed set the unified inbox's `owner-reply`
+ * source itemizes. Null unless `state` is 'ok': on 'missing' the count is a
+ * proven 0, on 'unavailable' it is unknown rather than invented.
+ */
+export interface OwnerLiveReplyStatus {
+  state: 'missing' | 'ok' | 'unavailable';
+  pending: number | null;
+}
+
+/** Shape the owner-reply ledger read into the status field — the same
+ * missing/ok/unavailable verdict `readOwnerReplyLedger` returns, with the
+ * pending count carried only when the ledger proved it. */
+export function ownerLiveReplyStatus(read: OwnerReplyLedgerRead): OwnerLiveReplyStatus {
+  if (read.status === 'unavailable') return { state: 'unavailable', pending: null };
+  if (read.status === 'missing') return { state: 'missing', pending: 0 };
+  return { state: 'ok', pending: read.pending.length };
+}
+
 export interface OwnerLiveStatusV1 {
   schema: 'owner-live.status.v1';
   /** True when at least one channel is on. */
@@ -34,6 +63,10 @@ export interface OwnerLiveStatusV1 {
   channels: OwnerLiveChannelStatus[];
   /** The iMessage pairing, when the caller read it: not paired / waiting for YES / paired. */
   pair?: OwnerPairStatusV1;
+  /** The plan-reply ledger leg, when the caller read it: unconfirmed 'pending'
+   *  sends the owner-reply ledger still records. Absent means the caller did
+   *  not consult the ledger — never "no pending". */
+  reply?: OwnerLiveReplyStatus;
 }
 
 const NETWORK = '~/.ashlr/agent-network.toml';
@@ -50,7 +83,7 @@ function bound(channel: PhoneChannel, settings: OwnerThreadSettings): boolean {
   return settings.team.some(t => t.channel === want.channel && t.id === id);
 }
 
-export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halted: boolean; paused: boolean }, pair?: OwnerPairStatusV1): OwnerLiveStatusV1 {
+export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halted: boolean; paused: boolean }, pair?: OwnerPairStatusV1, reply?: OwnerLiveReplyStatus): OwnerLiveStatusV1 {
   const channels = PHONE_CHANNELS.map((channel): OwnerLiveChannelStatus => {
     const gate = adapterStatus(channel, settings, hold.halted, hold.paused);
     const idSet = Boolean(settings.owners[channel]);
@@ -92,5 +125,5 @@ export function readOwnerLiveStatus(settings: OwnerThreadSettings, hold: { halte
     ? `Phone updates: on (${channels.filter(c => c.state === 'on').map(c => NAME[c.channel]).join(', ')})`
     : waiting ? `Phone updates: ${worst.reason}`
     : `Phone updates: off (${worst ? `${NAME[worst.channel]} ${worst.state === 'not-set-up' ? 'not set up' : 'held'}` : 'no channels'})`;
-  return { schema: 'owner-live.status.v1', anyOn, line, channels, ...(pair ? { pair } : {}) };
+  return { schema: 'owner-live.status.v1', anyOn, line, channels, ...(pair ? { pair } : {}), ...(reply ? { reply } : {}) };
 }

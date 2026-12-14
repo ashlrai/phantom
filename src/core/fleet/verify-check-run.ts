@@ -135,7 +135,7 @@ export function normalizeVerifyCommands(commands: readonly { kind?: unknown; cmd
 }
 
 /** Digest of everything the decision depends on besides the (immutable) head commit itself. */
-export function verifyCheckInputsDigest(headSha: string, verified: VerifiedBinding): string {
+function verifyCheckInputsDigest(headSha: string, verified: VerifiedBinding): string {
   return sha256(`ashlr:verify-check:v1\0${JSON.stringify({
     headSha,
     g3: verified.g3 ? { verdict: verified.g3.verdict, code: verified.g3.code } : null,
@@ -372,7 +372,7 @@ export async function postVerifyCheckRun(input: {
 }
 
 /** The verified binding a fleet merge state carries (G3 row, verify digest, verified base / tree, commands). */
-export function verifiedBindingOf(state: FleetMergeStateV1): VerifiedBinding {
+function verifiedBindingOf(state: FleetMergeStateV1): VerifiedBinding {
   const g3 = state.gates['G3'];
   return {
     g3: g3 ? { verdict: g3.verdict, code: g3.code } : null,

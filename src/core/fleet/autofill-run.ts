@@ -28,7 +28,7 @@ export const AUTOFILL_TICK_SCHEMA = 'queue.autofill.tick.v1' as const;
 /** At most this many bets applied per lane, and across all lanes, in any rolling hour. */
 export const AUTOFILL_LANE_CAP = 4;
 export const AUTOFILL_TOTAL_CAP = 12;
-export const AUTOFILL_OFF_KEY = 'autofill.off';
+const AUTOFILL_OFF_KEY = 'autofill.off';
 export const LANE_NAME = /^[a-z][a-z0-9-]{0,30}$/;
 const HOUR_MS = 3_600_000;
 const LAST_RUNS = 10;
@@ -255,7 +255,7 @@ export interface AutofillTickReport {
 }
 
 /** The gap harvest queues at most once in this long; a tick inside the window records how long ago. */
-export const GAP_HARVEST_MIN_GAP_MS = 10 * 60_000;
+const GAP_HARVEST_MIN_GAP_MS = 10 * 60_000;
 
 async function harvestStep(o: AutofillTickOptions, nowMs: number, off: boolean | null, pace: ReadonlyMap<string, PaceVerdict>, view: LaneSnapshotView | null): Promise<Pick<AutofillTickReport, 'gaps' | 'gapsNote'>> {
   const none = (gapsNote: string) => ({ gaps: null, gapsNote });

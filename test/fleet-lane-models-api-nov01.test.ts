@@ -7,7 +7,7 @@ import type { LaneModelSnapshot } from '../src/core/fleet/lane-models.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
 const snapshot: LaneModelSnapshot = {
-  schema: 'fleet.lane-models.v1', generatedAt: '2026-11-01T00:00:00Z', tiers: ['mid'],
+  schema: 'fleet.lane-models.v1', readOnly: true, generatedAt: '2026-11-01T00:00:00Z', tiers: ['mid'],
   lanes: [{ lane: 'codex-personal', family: 'codex', tiers: [{ tier: 'mid', model: 'fake-model', via: 'codex.mid' }], lastLaunch: null, mismatch: false }],
   sources: { models: { state: 'healthy', file: 'models.json', entries: 1 }, launches: { state: 'healthy', file: 'metrics/jobs.jsonl', launches: 3, dropped: 0 } },
 };

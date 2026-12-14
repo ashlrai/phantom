@@ -24,7 +24,8 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
-import { providerSchema, type PROVIDERS } from './bus-v2-schema.js';
+import { providerSchema, type Participant, type PROVIDERS } from './bus-v2-schema.js';
+import type { BusAgentView } from './bus-cli-adapters.js';
 
 export const AGENT_REGISTRY_VERSION = 1;
 export const AGENT_REGISTRY_MAX_BYTES = 256 * 1024;
@@ -169,6 +170,165 @@ export function agentLabels(identity: AgentIdentity): string[] {
  */
 export function agentIdentityRunsOnProvider(identity: AgentIdentity, provider: BusProvider): boolean {
   return identity.runtimes.some(runtime => runtime.provider === provider);
+}
+
+/**
+ * The `agents bus id list --cli` match on one registered identity: true
+ * when any runtime the identity recorded ran on `cli`. An identity that
+ * ran on several CLIs answers under each of them — the filter keeps the
+ * whole identity card, never a narrowed runtime list — and an identity
+ * with no runtimes never matches, so unknown stays out of a cli read the
+ * same way it stays out of every other bus filter. Seat participants
+ * carry no cli and stay unfiltered context, the same registry-context
+ * rule `work mine`'s channels section follows under its own filters.
+ */
+export function agentIdentityRunsOnCli(identity: AgentIdentity, cli: BusCli): boolean {
+  return identity.runtimes.some(runtime => runtime.cli === cli);
+}
+
+/**
+ * The `agents bus id list --contains` match on one registered identity:
+ * true when the needle is a case-insensitive substring of any name the
+ * identity answers to — every label `agentLabels` reports (its
+ * `agent:<handle>` address, handle, stable id and valid aliases) plus its
+ * display name, the roster's one free-text field. `needle` arrives
+ * already normalized by `busReadContains` (lowercase, whitespace
+ * collapsed); each haystack field is normalized the same way so a needle
+ * typed across a line break still finds its row, the same rule
+ * `busReadContainsMatch` applies to message summaries. The needle narrows
+ * the roster — it never resolves a ref, so a partial label stays a
+ * directory hit rather than a claimed identity.
+ */
+export function agentIdentityContainsMatch(identity: AgentIdentity, needle: string): boolean {
+  return [...agentLabels(identity), identity.displayName]
+    .some(name => name.toLowerCase().replace(/\s+/g, ' ').includes(needle));
+}
+
+/**
+ * The `agents bus id list --contains` match on one seat participant: true
+ * when the needle is a case-insensitive substring of the two names the
+ * participant answers under — its `participantId` routing label and its
+ * `displayName`. `needle` arrives already normalized by `busReadContains`
+ * and each field is normalized the same way, the same rule
+ * `agentIdentityContainsMatch` applies. Provider, capabilities, wake and
+ * status stay structured fields — `provider` already narrows through
+ * `--provider` — never search text.
+ */
+export function agentParticipantContainsMatch(participant: Participant, needle: string): boolean {
+  return [participant.participantId, participant.displayName]
+    .some(name => name.toLowerCase().replace(/\s+/g, ' ').includes(needle));
+}
+
+/* ------------------------------------------------------------------------
+ * Identity-roster read projection — the one join `phm agents bus id list`,
+ * `phm fleet identities list` and both identities MCP tools
+ * (`fleet_agent_identities`, `ashlr_agent_bus_identities`) run over the
+ * same `readAgentRegistry` + `seatParticipants` reads, so the surfaces
+ * can never disagree on which identities, channels and seat participants
+ * a `provider`/`cli`/`contains` narrowing keeps or on the text either
+ * CLI spelling prints. Read-only: this section performs no I/O and takes
+ * no lock; a throwing `seatParticipants` read is each surface's own
+ * honesty call — `agents bus id list` lets it reject, the MCP adapter
+ * and the fleet verb report `unavailable`.
+ * ---------------------------------------------------------------------- */
+
+/** The optional narrowings `id list`/`identities list` share; `contains` arrives `busReadContains`-normalized. */
+export interface AgentIdentityRosterQuery {
+  provider?: BusProvider;
+  cli?: BusCli;
+  contains?: string;
+}
+
+/**
+ * The narrowed roster page — the `identities`/`channels`/`participants`
+ * arrays plus the applied-filter echoes, exactly the fields
+ * `agents bus id list --json` and `phm fleet identities list --json`
+ * report beside `status: 'ok'`.
+ */
+export interface AgentIdentityRoster {
+  identities: AgentIdentity[];
+  channels: AgentChannel[];
+  participants: Participant[];
+  provider?: BusProvider;
+  cli?: BusCli;
+  contains?: string;
+}
+
+/**
+ * Narrow one already-read registry and seat-participant roster by the
+ * `provider`/`cli`/`contains` query — the identical filter block
+ * `agents bus id list` and `fleet_agent_identities` each carried
+ * inline. Pure: no store is touched and nothing is cloned — the
+ * returned arrays are fresh `.filter` results over the inputs, so a
+ * caller that needs detached records clones them itself.
+ */
+export function filterAgentIdentityRoster(
+  registry: AgentRegistry,
+  participants: readonly Participant[],
+  query: AgentIdentityRosterQuery,
+): AgentIdentityRoster {
+  const { provider, cli, contains } = query;
+  const identities = registry.identities
+    .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
+      (cli === undefined || agentIdentityRunsOnCli(identity, cli)) &&
+      (contains === undefined || agentIdentityContainsMatch(identity, contains)));
+  const roster = (provider === undefined ? participants
+    : participants.filter(participant => participant.provider === provider))
+    .filter(participant => contains === undefined || agentParticipantContainsMatch(participant, contains));
+  const channels = contains === undefined ? registry.channels
+    : registry.channels.filter(channel => channel.name.includes(contains));
+  return {
+    identities, channels, participants: [...roster],
+    ...(provider === undefined ? {} : { provider }),
+    ...(cli === undefined ? {} : { cli }),
+    ...(contains === undefined ? {} : { contains }),
+  };
+}
+
+/**
+ * The shared human rendering of an `ok` roster page — one
+ * `<handle> <agt_id> runtimes=… aliases=…` row per identity then one
+ * `<participantId> <provider> seat=…` row per seat participant, in
+ * registry/seat order; an empty page still prints its honest line:
+ * `No identities registered.` unfiltered, `No agents on provider … cli
+ * … contains …` naming the applied narrowings otherwise. Both CLI
+ * spellings and both `--frame` wrappers print this same list.
+ */
+export function formatAgentIdentityRoster(roster: AgentIdentityRoster): string[] {
+  const lines = [
+    ...roster.identities.map(i => `${i.handle.padEnd(16)} ${i.id}  runtimes=${i.runtimes.map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-'}${i.aliases.length ? `  aliases=${i.aliases.join(',')}` : ''}`),
+    ...roster.participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
+  ];
+  if (lines.length > 0) return lines;
+  const filters = [roster.provider === undefined ? '' : ` provider ${roster.provider}`,
+    roster.cli === undefined ? '' : ` cli ${roster.cli}`,
+    roster.contains === undefined ? '' : ` contains ${roster.contains}`].join('');
+  return [filters === '' ? 'No identities registered.' : `No agents on${filters}.`];
+}
+
+/**
+ * The shared human rendering of one ok `busAgentView` card — the
+ * `<handle> <agt_id> <agent:address>` headline (plus `cli=` only on the
+ * self view), the `display=`/`created=` detail line, the
+ * `runtimes=`/`aliases=`/`channels=` lines. The stored display name is
+ * flattened of control characters before it reaches a line — it is
+ * registered free text. `agents bus id show` and `phm fleet identities
+ * show` print this same card.
+ */
+export function formatAgentIdentityCard(result: Extract<BusAgentView, { status: 'ok' }>): string[] {
+  const runtimes = result.identity.runtimes
+    .map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-';
+  // displayName is stored text: control characters flatten before it reaches a line.
+  // eslint-disable-next-line no-control-regex
+  const display = result.identity.displayName.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
+  return [
+    `${result.identity.handle} ${result.identity.id} ${result.address}` +
+      (result.self ? ` cli=${result.cli ?? '-'}` : ''),
+    `  display=${display === '' ? '-' : display} created=${new Date(result.identity.createdAt).toISOString()}`,
+    `  runtimes=${runtimes}`,
+    ...(result.identity.aliases.length ? [`  aliases=${result.identity.aliases.join(',')}`] : []),
+    `  channels=${result.channels.join(',') || '-'}`,
+  ];
 }
 
 function emptyRegistry(): AgentRegistry {

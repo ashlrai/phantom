@@ -13,7 +13,7 @@ const now = () => new Date('2026-11-22T00:00:00.000Z');
 const panel = (schema: InstalledPanel['schema']): InstalledPanel => ({ schema, observedAt: '', sources: [], items: [] });
 const fixtures = (): ConnectReaders => ({
   channels: async () => ({ overview: { schema: 'phantom.channels.v1', version: 1, at: '', counts: { connected: 0, 'not-set-up': 1, failing: 0, unknown: 0 }, channels: [
-    { channel: 'email', label: 'Email', state: 'not-set-up', reason: null, lastInboundAt: null, lastOutboundAt: null, messages24h: 0, verifiedSenders: 0, address: null, next: 'Configure email' },
+    { channel: 'email', label: 'Email', state: 'not-set-up', reason: null, lastInboundAt: null, lastOutboundAt: null, messages24h: 0, pendingOutbound: 0, verifiedSenders: 0, address: null, next: 'Configure email' },
   ] }, needSignIn: ['email'] }),
   gateway: async () => ({ revision: 'a'.repeat(40), connectors: [{ name: 'gateway', enabled: true }, { name: 'disabled', enabled: false }] }),
   profile: async () => [{ id: 'mail', availability: 'available', lanes: ['z', 'a'], needsCredential: true }, { id: 'missing', availability: 'unavailable', lanes: [], needsCredential: false }],
@@ -31,7 +31,7 @@ describe('shared connection owner recovery', () => {
     expect(list.rows.find(r => r.name === 'mail')).toMatchObject({ state: 'unknown', needsSignIn: true, lastUsed: 'unknown', users: ['a', 'z'] });
     expect(list.rows[0]).toMatchObject({ lastUsed: null, needsSignIn: true });
     const gateway = readers.gateway;
-    readers.gateway = async () => { const v = await gateway(); return { ...v, connectors: v.connectors.reverse() }; };
+    readers.gateway = async () => { const v = await gateway(); return { ...v, connectors: [...v.connectors].reverse() }; };
     expect(await buildConnectList({ readers, now })).toEqual(list);
   });
   it('keeps successful sources when one fails and never prints the source error', async () => {
@@ -59,7 +59,7 @@ describe('shared connection owner recovery', () => {
     const resolved = resolveFleetSubcommand('connect')!;
     expect(resolved.module).toBe('./fleet-connect.js');
     const module = await import('../src/cli/fleet-connect.js');
-    expect(module[resolved.exportName]).toBe(cmdFleetConnect);
+    expect(module[resolved.exportName as keyof typeof module]).toBe(cmdFleetConnect);
     const readers = fixtures();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetConnect(['list', '--json', '--kind', 'skill'], readers)).toBe(0);

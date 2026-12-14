@@ -8,8 +8,10 @@
  * plan and status annotate it so a secrets job never reads as work the node's
  * automation will pick up. The note appears only while the job awaits a taker:
  * pending, or running on a claim no live session can act on — a claimed or
- * finished secrets job needs none. Text only: the --json routes and jobs stay
- * the pure scope-filtered projection.
+ * finished secrets job needs none. --json carries the same fact structured:
+ * the routed plan route and the status job report the secret NAMES (never the
+ * note prose), so a machine consumer sees the manual-pull requirement without
+ * parsing text.
  */
 import { describe, expect, it, vi } from 'vitest';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
@@ -116,7 +118,7 @@ describe('plan/status secrets-job manual-pull note', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it('leaves the --json plan and status views as the pure scope-filtered projection', async () => {
+  it('carries the secret NAMES on the routed --json plan route and status job, never the note prose', async () => {
     const lines = capture();
     try {
       const store = new MemoryStore();
@@ -124,16 +126,29 @@ describe('plan/status secrets-job manual-pull note', () => {
       expect(await cmdNodeFleet('join', ['--node', 'n', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('enqueue', ['--job', 'secy', '--owner', 'acme', '--secrets', 'DEPLOY_KEY', '--json'], deps)).toBe(0);
+      expect(await cmdNodeFleet('enqueue', ['--job', 'plain', '--owner', 'acme', '--json'], deps)).toBe(0);
+      // A secrets job no live node can take stays unrouted: its blocker, not
+      // its secrets, is what stops it, so the route carries no secrets field.
+      expect(await cmdNodeFleet('enqueue', ['--job', 'lost', '--owner', 'acme', '--requires', 'deploy', '--secrets', 'DEPLOY_KEY', '--json'], deps)).toBe(0);
       lines.length = 0;
       expect(await cmdNodeFleet('plan', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const plan = JSON.parse(lines.at(-1)!);
-      expect(plan.routes).toEqual([expect.objectContaining({ jobId: 'secy', nodeId: 'n' })]);
+      // The routed route names the secret so a plan→pull consumer sees the
+      // manual-pull requirement; the note's prose stays text-only. A plain
+      // routed job and an unrouted secrets job carry no secrets field.
+      const byId = new Map(plan.routes.map((r: { jobId: string }) => [r.jobId, r]));
+      expect(byId.get('secy')).toMatchObject({ nodeId: 'n', secrets: ['DEPLOY_KEY'] });
+      expect(byId.get('plain')).toMatchObject({ nodeId: 'n' });
+      expect(byId.get('plain')).not.toHaveProperty('secrets');
+      expect(byId.get('lost')).toMatchObject({ nodeId: null });
+      expect(byId.get('lost')).not.toHaveProperty('secrets');
       expect(JSON.stringify(plan)).not.toContain('manual pull');
       lines.length = 0;
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const status = JSON.parse(lines.at(-1)!);
       // Secret NAMES already ride JobView.secrets in --json; the note text does not.
-      expect(status.jobs[0].secrets).toEqual(['DEPLOY_KEY']);
+      const secyJob = status.jobs.find((j: { id: string }) => j.id === 'secy');
+      expect(secyJob.secrets).toEqual(['DEPLOY_KEY']);
       expect(JSON.stringify(status)).not.toContain('manual pull');
     } finally { vi.restoreAllMocks(); }
   });

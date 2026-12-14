@@ -107,7 +107,7 @@ export async function readProcessVitals(root: string, apply?: string, io = host(
   const { candidates, ...report } = await snapshot(root, io), plan = `sha256:${hash(candidates)}`;
   const signalled: number[] = [], skipped: number[] = [];
   if (apply !== undefined) {
-    if (apply !== plan) throw new Error('Orphan plan changed; preview fleet vitals again.');
+    if (apply !== plan) throw new Error('Orphan plan changed; preview fleet processes again.');
     for (const candidate of candidates) {
       const fresh = await snapshot(root, io);
       if (!fresh.candidates.some(c => c.identity === candidate.identity)) { skipped.push(candidate.pid); continue; }

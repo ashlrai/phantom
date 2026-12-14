@@ -162,6 +162,68 @@ describe('harnessOutcomeBacklogItems', () => {
     expect(items).toEqual([]);
   });
 
+  it('emits wall-above-gate when median dispatch→merge beats the +20% adoption bound', async () => {
+    // Baseline median 1.0h → gate 1.2h; version median ~1.39h fires.
+    const items = await harnessOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: projection([
+        row(null, 40, 30, 0.5, 3_600_000),
+        row('h-0007', 12, 9, 0.5, 5_000_000),
+      ]),
+      state: state([version('h-0007', 'canary')]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('dispatch→merge');
+    expect(items[0]!.prompt).toContain('median dispatch→merge 1.39h');
+    expect(items[0]!.prompt).toContain('median dispatch→merge 1h');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+  });
+
+  it('stays quiet on wall time inside the gate bound or below the merge floor', async () => {
+    // Inside the bound: 4_000_000ms < 3_600_000 * 1.2.
+    const inside = await harnessOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: projection([
+        row(null, 40, 30, 0.5, 3_600_000),
+        row('h-0007', 12, 9, 0.5, 4_000_000),
+      ]),
+      state: state([version('h-0007', 'adopted')]),
+    });
+    expect(inside).toEqual([]);
+    // Version side under the merge floor: a 2-merge median is one slow
+    // landing, not a rate — matched merge rates keep every other cell quiet.
+    const thinVersion = await harnessOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: projection([
+        row(null, 40, 10, 0.5, 3_600_000),
+        row('h-0007', 8, 2, 0.5, 99_999_999),
+      ]),
+      state: state([version('h-0007', 'adopted')]),
+    });
+    expect(thinVersion).toEqual([]);
+    // Baseline side under the floor: same story, the comparison anchor is too thin.
+    const thinBaseline = await harnessOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: projection([
+        row(null, 40, 2, 0.5, 3_600_000),
+        row('h-0007', 12, 9, 0.5, 99_999_999),
+      ]),
+      state: state([version('h-0007', 'adopted')]),
+    });
+    expect(thinBaseline).toEqual([]);
+    // A side with merges but no wall samples (every merge predated its
+    // dispatch under clock skew) records medianWallMs null — never a rate.
+    const noWall = await harnessOutcomeBacklogItems({
+      repo: REPO,
+      outcomes: projection([
+        row(null, 40, 30, 0.5, null),
+        row('h-0007', 12, 9, 0.5, 99_999_999),
+      ]),
+      state: state([version('h-0007', 'adopted')]),
+    });
+    expect(noWall).toEqual([]);
+  });
+
   it('keeps zero-merge honest when no adequate baseline exists', async () => {
     const items = await harnessOutcomeBacklogItems({
       repo: REPO,

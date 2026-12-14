@@ -40,6 +40,8 @@ Ledger: $ASHLR_RUNS_DIR or ~/.ashlr-runs, file metrics/bets.jsonl (append-only).
 Metric keys: ${LOOP_METRIC_KEYS.join(', ')}.
 score runs one kill-fast cycle: kept when a bet job merged and the metric moved, killed when over budget without
 movement, hold otherwise; each decision is appended with the numbers used, and metrics/bets-share.json is refreshed.
+When metrics/jobs.jsonl cannot be read the cycle does not run — every bet's merge and lane-hour evidence folds from
+it — and the result reports jobs-ledger-unreadable instead of scoring fabricated zeros.
 suggest ranks the next jobs worth queuing from lane status, usage pace, launch yield, main health, releases and
 the autonomy score; explain shows one suggestion's inputs and score. Both only read: nothing is queued.
 Exit 0 ok, 1 read or write failure (or explain id not on the list), 2 bad usage or refused input.`;
@@ -186,7 +188,8 @@ export async function cmdBets(argv: string[], deps: BetsCliDeps = {}): Promise<n
         if (!f) return usage();
         const cycle = await scoreCycle(readers, { dryRun: f.has('--dry-run') });
         if (f.has('--json')) out(JSON.stringify({ schema: 'bets.score.v1', ...cycle }, null, 2));
-        else out(cycle.decisions.length ? cycle.decisions.map(d => `${d.id}  ${d.reason}`).join('\n') : 'No launched bets to score.');
+        else out(cycle.decisions.length ? cycle.decisions.map(d => `${d.id}  ${d.reason}`).join('\n')
+          : cycle.reason ? `No cycle scored: ${cycle.reason}.` : 'No launched bets to score.');
         return 0;
       }
       case 'kill': {

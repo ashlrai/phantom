@@ -105,11 +105,14 @@ async function text(path: string, limit: number): Promise<string> {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new StraySourceError(path, 'not a regular file');
-    const length = Math.min(stat.size, limit);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - limit - 1);
+    const length = stat.size - start;
     const bytes = Buffer.alloc(length);
-    const { bytesRead } = await file.read(bytes, 0, length, stat.size - length);
+    const { bytesRead } = await file.read(bytes, 0, length, start);
     const body = bytes.subarray(0, bytesRead).toString('utf8');
-    return length < stat.size ? body.slice(body.indexOf('\n') + 1) : body;
+    return start > 0 ? body.slice(body.indexOf('\n') + 1) : body;
   } finally { await file.close(); }
 }
 

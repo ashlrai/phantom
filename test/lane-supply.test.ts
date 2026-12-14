@@ -31,6 +31,12 @@ describe('lane supply verdicts', () => {
     if (freeSlots === 0) expect(report.lanes[0]?.text).toBe('claude: no launch slots available');
   });
 
+  it('marks the report readOnly like the sibling fleet read envelopes', () => {
+    const report = buildLaneSupply(snapshot([lane('claude')]), null, NOW);
+    expect(report.readOnly).toBe(true);
+    expect(asLaneSupplyReport(report)?.readOnly).toBe(true);
+  });
+
   it('raises the alarm for a lane with free slots, nothing queued and usage left', () => {
     const report = buildLaneSupply(snapshot([lane('claude', { liveJobs: 2, slotTarget: 8, credit: credit(68) })]), null, NOW);
     expect(report.lanes[0]).toMatchObject({ verdict: 'idle-with-usage-left', freeSlots: 6, usedPct: 32, leftPct: 68, hoursToReset: 48 });
@@ -185,6 +191,34 @@ describe('format and guard', () => {
     const text = formatLaneSupply(buildLaneSupply(snapshot([lane('claude', { liveJobs: 2, slotTarget: 8, credit: credit(68) })], 3), null, NOW));
     expect(text).toContain('claude: 2/8 running, 0 queued, 32% used, resets in 48 h; open supply');
     expect(text).toContain('No lane is idle with usage left.');
+  });
+
+  it('names the unmeasured state when every lane reads unknown, not a measured all-clear', () => {
+    // No dispatcher snapshot and no launch-headroom read leaves every lane
+    // 'unknown': the summary must not assert a fleet-wide "no idle lane"
+    // negative nobody measured — the same honesty launchable's "Work market
+    // unmeasured" and starved's "last published state" lines keep.
+    const report = buildLaneSupply(snapshot([
+      lane('claude', { slotTarget: null }),
+      lane('devin', { liveJobs: null }),
+    ]), null, NOW);
+    expect(report.lanes.map(l => l.verdict)).toEqual(['unknown', 'unknown']);
+    expect(report.alarm).toBeNull();
+    const text = formatLaneSupply(report);
+    expect(text).toContain('Lane supply unmeasured: every lane read unknown.');
+    expect(text).not.toContain('No lane is idle with usage left.');
+  });
+
+  it('keeps the idle summary when at least one lane produced a reading', () => {
+    // A measured 'busy' lane beside an 'unknown' one means the report did
+    // take a reading, so the no-idle negative stays the honest summary.
+    const report = buildLaneSupply(snapshot([
+      lane('claude', { queueDepth: 3 }),
+      lane('devin', { slotTarget: null }),
+    ]), null, NOW);
+    expect(report.lanes.map(l => l.verdict)).toEqual(['busy', 'unknown']);
+    expect(report.alarm).toBeNull();
+    expect(formatLaneSupply(report)).toContain('No lane is idle with usage left.');
   });
 
   it('only accepts its own schema', () => {

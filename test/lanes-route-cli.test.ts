@@ -51,6 +51,7 @@ describe('phm lanes route', () => {
     expect(await cmdLanes(['route', '--json'], { runsDir: dir })).toBe(0);
     const report = JSON.parse(last(out));
     expect(report.schema).toBe('lanes.route.v1');
+    expect(report.readOnly).toBe(true);
     expect(report.lane).toBe('claude');
     expect(report.testOnly).toBe(false);
     expect(report.targetsState).toBe('healthy');
