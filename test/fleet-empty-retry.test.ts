@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   emptyGateSkips, emptyRetryBlocks, latestJobAttempts, readReadyRetryBlocks, taskHash,
@@ -133,7 +134,8 @@ describe('readReadyRetryBlocks', () => {
   const READY = 'RQ-T-1\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-T-1.md\n';
   const LEDGER = [JSON.stringify(claim()), JSON.stringify(finish())].join('\n') + '\n';
   const home = '/dispatchd-home';
-  const repoDir = `${home}/Projects/ashlrai/phantom`;
+  const repoDir = join(home, 'Projects', 'ashlrai', 'phantom');
+  const jobLog = join('/runs', 'RQ-T-1.log');
 
   const io = (over: Partial<EmptyRetryIo> = {}): EmptyRetryIo => ({
     isDirectory: async () => true,
@@ -175,9 +177,9 @@ describe('readReadyRetryBlocks', () => {
       {
         home, now: NOW_MS,
         io: io({
-          statFile: async path => (path === '/runs/RQ-T-1.log'
+          statFile: async path => (path === jobLog
             ? { mtimeMs: Date.parse(ts), size: 100 } : null),
-          readTail: async path => (path === '/runs/RQ-T-1.log'
+          readTail: async path => (path === jobLog
             ? 'gh: failed to read configuration: /Users/x/.config/gh/hosts.yml: operation not permitted\n' : null),
         }),
       });
@@ -195,7 +197,7 @@ describe('readReadyRetryBlocks', () => {
       {
         home, now: NOW_MS,
         io: io({
-          statFile: async path => (path === '/runs/RQ-T-1.log'
+          statFile: async path => (path === jobLog
             ? { mtimeMs: Date.parse(ts) + 120_001, size: 100 } : null),
           readTail: async () => 'gh: operation not permitted\n',
         }),

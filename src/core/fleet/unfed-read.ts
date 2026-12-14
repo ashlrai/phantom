@@ -85,6 +85,12 @@ interface UnfedReadOptions {
   /** Evaluation clock; defaults to Date.now. */
   now?: () => number;
   readCapacity?: typeof readFleetResourcePlan;
+  /**
+   * Home whose `~/.ashlr/DESKTOP_UPDATE_STOP` the report probes. Default is
+   * the process home dispatchd reads. Callers that pass a private directory
+   * keep that probe off the shared home.
+   */
+  interlockHome?: string;
 }
 
 /**
@@ -314,7 +320,7 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
       // an admission_stopped verdict that arrived with no recorded reason,
       // so a held-then-released interlock cannot relabel a stop the tick
       // already explained.
-      desktopInterlock: desktopUpdateInterlockPresent(),
+      desktopInterlock: desktopUpdateInterlockPresent(options.interlockHome),
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {

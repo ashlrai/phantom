@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { cmdFleetUnfed } from '../src/cli/fleet-unfed.js';
-import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed } from '../src/core/fleet/unfed-capacity.js';
+import { currentUnfed, foldClaimOverrides, foldDecisionOutcomes, foldMarketOverrides, foldReroutes, foldRouteRejections, foldUnfedHistory, readyHints, renderUnfed, unfedExitCode } from '../src/core/fleet/unfed-capacity.js';
+import { readUnfedReport } from '../src/core/fleet/unfed-read.js';
 import { parseReadyMarketRows, promptSizeHint, readyAdmissionKey, readyMarketLine } from '../src/core/fleet/unfed-market.js';
 
 let dir: string;
@@ -3540,9 +3541,10 @@ describe('fleet stop verdicts', () => {
   });
 
   it('reads the held sentinel end to end through the shared unfed read', async () => {
-    // dispatchd's held sentinel is ~/.ashlr/DESKTOP_UPDATE_STOP on the
-    // dispatchd host; the worker home's .ashlr stands in for it here.
-    const sentinel = join(homedir(), '.ashlr', 'DESKTOP_UPDATE_STOP');
+    // dispatchd's held sentinel is ~/.ashlr/DESKTOP_UPDATE_STOP. A private
+    // home keeps that probe off the worker home other suites share.
+    const home = mkdtempSync(join(tmpdir(), 'fleet-unfed-interlock-'));
+    const sentinel = join(home, '.ashlr', 'DESKTOP_UPDATE_STOP');
     mkdirSync(dirname(sentinel), { recursive: true });
     writeFileSync(sentinel, '{}');
     try {
@@ -3557,15 +3559,12 @@ describe('fleet stop verdicts', () => {
         },
       }));
       writeFileSync(join(dir, 'queue', 'ready.tsv'), TWO_WAITING);
-      const text = await run([]);
-      expect(text.code).toBe(1);
-      expect(text.lines.join('\n')).toContain('Fleet admission stopped (desktop update interlock held)');
-      const { code, lines } = await run();
-      const report = JSON.parse(lines.at(-1)!);
+      const report = await readUnfedReport({ runsDir: dir, interlockHome: home, now: () => Date.now() });
+      expect(unfedExitCode(report)).toBe(1);
+      expect(renderUnfed(report).join('\n')).toContain('Fleet admission stopped (desktop update interlock held)');
       expect(report).toMatchObject({ fleetStop: 'admission_stopped', fleetStopWhy: 'desktop update interlock held' });
-      expect(code).toBe(1);
     } finally {
-      rmSync(sentinel, { force: true });
+      rmSync(home, { recursive: true, force: true });
     }
   });
 
