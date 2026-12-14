@@ -18,15 +18,29 @@
  *     whose direction held dispatch — and records attempted, judged,
  *     judgeCapped, verifyBeforeJudgePerPass/Ran/Capped,
  *     judgeEstimatedSpendUsd, merged, handoffs, autoArchived,
- *     ttlRejected and invalidRejected. The summary is omitted entirely
- *     when every counter is zero, so an absent field is a clean or
- *     unrun pass, never evidence.
+ *     ttlRejected and invalidRejected, plus `skippedChecks`: a bounded
+ *     per-check tally of AutoMergePassResult.skipped — WHICH gate,
+ *     readiness or verification check held each proposal. The scalar
+ *     counters alone cannot see those skips: every one of them
+ *     `continue`s before attempted++ or any judge counter, so a pass
+ *     whose whole pending queue was held used to record an all-zero
+ *     summary the writer then omitted entirely — a fail-closed check
+ *     firing every pass looked identical to an empty queue. The
+ *     summary is omitted entirely when every counter AND every skip
+ *     tally is zero, so an absent field is a clean or unrun pass,
+ *     never evidence.
  *   - `remoteHandoff`: remoteHandoffTickSummary's tally of
  *     reconcileRemoteHandoffs (src/core/inbox/remote-handoff.ts) —
- *     checked/merged/closed/open/unknown per tick. `unknown` counts
- *     handoffs whose remote state could not be determined: a failed
- *     gh read, missing branch/head evidence, or lapsed outward
- *     authority. Omitted when nothing was checked.
+ *     checked/merged/closed/open/unknown per tick plus `recovered`
+ *     (proven no-PR recoveries) and `sourceQuality`, the proposal
+ *     store read's own verdict. `unknown` counts handoffs whose
+ *     remote state could not be determined: a failed gh read, missing
+ *     branch/head evidence, or lapsed outward authority.
+ *     `sourceQuality` is recorded only when the reconcile refused or
+ *     short-circuited on an incomplete/degraded inbox read — every
+ *     counter stays 0 on those ticks, so without it a degraded read
+ *     was indistinguishable from an empty queue. Omitted when nothing
+ *     was checked and no degraded read was recorded.
  *   - `directionMode`/`directionReason`: the M308 resource strategy's
  *     verdict for the tick (buildDaemonStrategyPlan →
  *     resourceStrategyToDaemonPlan in
@@ -40,7 +54,7 @@
  * Until now the only readers were point-in-time surfaces: `phm daemon
  * status` prints the LAST tick's summaries and src/core/web/control.ts
  * renders the recent-tick list — current-state renders, never a trend
- * and never work. Four degraded states never became backlog items:
+ * and never work. Six degraded states never became backlog items:
  *
  *  - Judge-cap saturation. judgeCapped > 0 means proposals were skipped
  *    because the pass's inline judge budget (judgePerPass) ran out —
@@ -60,6 +74,28 @@
  *    recurring unknown means gh reads or the handoff records are
  *    systematically failing and merged/closed outcomes are being
  *    missed.
+ *  - Degraded inbox reads on the handoff path.
+ *    remoteHandoff.sourceQuality recorded means reconcileRemoteHandoffs
+ *    refused to reconcile because listProposalsDetailed could not
+ *    authoritatively read the proposal store — and because the read
+ *    failed before any handoff was enumerated, every counter stayed 0.
+ *    Recurring degraded reads mean remote PR handoffs are accumulating
+ *    unreconciled while the inbox read keeps failing (oversized or
+ *    corrupt proposal files, an io-error, a read that hit its file or
+ *    byte limits).
+ *  - Recurring per-check merge-gate holds. autoMerge.skippedChecks
+ *    tallies WHICH check each skipped proposal hit — the additive
+ *    M193 checks (red-team, blast-radius, claim-integrity,
+ *    spec-contract, merge-gate-contract), the outcome-standing /
+ *    outcome-current holds, readiness-preflight, decision-source and
+ *    the verify-before-judge/-merge variants. A check that keeps
+ *    skipping means proposals are being held before they ever reach
+ *    attempted/judged/merged: either the gate is correctly rejecting
+ *    work the producer keeps minting, or the check itself is
+ *    fail-closing on an infrastructure fault. Checks already owned by
+ *    a scalar cell — the '*-cap' verify-budget skips and
+ *    'ephemeral-regression-goal' invalid rejects — do not emit a
+ *    second cell for the same evidence.
  *  - Persistent dispatch restriction. directionMode recurring in
  *    'pause' (hard stops: kill switch, guard blocks, budget exhausted,
  *    depleted resources, degraded sources — or the strategy planner
@@ -98,8 +134,10 @@
  *    writer actually recorded a positive value; absent summary objects
  *    and absent fields are unknown-or-clean, never zero-evidence. The
  *    autoMerge/remoteHandoff summaries are omitted by their writers
- *    when every counter is zero, so presence already means the pass
- *    did something.
+ *    when every counter (and, for autoMerge, every skip tally) is
+ *    zero, so presence already means the pass did something — and a
+ *    remoteHandoff summary carrying sourceQuality means the reconcile
+ *    measured a degraded read, which is itself the evidence.
  *  - Fleet machinery only. The daemon, its passes and this state file
  *    are this install's own code, so items emit only when the backlog
  *    target's repository name is 'phantom', the same last-segment rule
@@ -122,8 +160,11 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-/** Items one call may emit; the cell space is six kinds plus three direction modes. */
-export const TICK_PASS_MAX_ITEMS = 8;
+/**
+ * Items one call may emit; the cell space is the scalar kinds plus one
+ * gate-skip cell per distinct check name plus three direction modes.
+ */
+export const TICK_PASS_MAX_ITEMS = 12;
 const TICK_PASS_ITEM_HARD_MAX = 25;
 /**
  * Ticks inside the retained window a cell needs before it counts as
@@ -163,6 +204,53 @@ const DIRECTION_NOTES: Readonly<Record<string, string>> = {
   'verify-only': 'the resource strategy returned \'verify-only\' — pending proposals needing verification, recorded verification failures, or a failing ecosystem check kept new dispatch off',
   'local-only': 'the resource strategy returned \'local-only\' — cloud/frontier capacity constrained or the daily budget near its cap while local capacity stayed open, so dispatch ran local-backend-only',
 };
+
+/**
+ * Skip checks whose evidence a scalar cell already owns: the '*-cap'
+ * variants are exactly the verifyBeforeJudgeCapped events (the writer
+ * bumps the counter and records the skip together) and
+ * 'ephemeral-regression-goal' is exactly the invalidRejected event.
+ * Emitting a gate-skip cell for them would queue a second backlog item
+ * describing the same recorded skip.
+ */
+function gateSkipOwnedElsewhere(check: string): boolean {
+  return check.endsWith('-cap') || check === 'ephemeral-regression-goal';
+}
+
+/** Recorded check names are code-controlled; still bounded at the fold like every other recorded string. */
+const MAX_SKIP_CHECK_CHARS = 64;
+
+/**
+ * What each recorded skip check means, keyed by the exact check string
+ * runAutoMergePass writes into AutoMergePassResult.skipped. Unknown
+ * names (a newer pass check this feed has not learned) fall back to the
+ * generic note — the cell still emits, honestly unnamed.
+ */
+const GATE_SKIP_NOTES: Readonly<Record<string, string>> = {
+  'outcome-standing': 'outcome proposals are held — the legacy automatic merge path is held for outcome work items pending current standing host progression',
+  'outcome-current': 'the outcome a proposal belongs to is paused, retired or unavailable, so the proposal stays pending unmerged',
+  'readiness-preflight': 'the static readiness preflight keeps failing — immutable, pure, no-I/O merge prerequisites the proposal does not satisfy',
+  'verify-before-judge': 'verification-mode verification keeps failing or a known-failed verification result is being re-read — proposals never reach the judge',
+  'verify-before-merge': 'evidence-mode verification keeps failing or a known-failed verification result is being re-read — proposals never reach the merge gates',
+  'verify-before-judge-persistence': 'the verification-before-judge result could not be persisted, so the pass aborts the proposal — a store or authority fault, not a verdict on the work',
+  'verify-before-judge-authority': 'verification authority was revoked mid-pass — the proposal cannot be verified authoritatively this pass',
+  'verify-before-judge-contract': 'the verification transaction breached its contract — the pass treats the result as untrustworthy and stops',
+  'verify-before-merge-persistence': 'the verification-before-merge result could not be persisted, so the pass aborts the proposal — a store or authority fault, not a verdict on the work',
+  'verify-before-merge-authority': 'verification authority was revoked mid-pass — the proposal cannot be verified authoritatively this pass',
+  'verify-before-merge-contract': 'the verification transaction breached its contract — the pass treats the result as untrustworthy and stops',
+  'decision-source': 'the decisions ledger source is degraded or incomplete — the pass refuses judge-cache reads and merge progression rather than trust partial evidence',
+  'red-team': 'the additive red-team check keeps rejecting or fail-closing on these proposals',
+  'blast-radius': 'the additive blast-radius check keeps rejecting or fail-closing on these proposals',
+  'claim-integrity': 'the additive claim-integrity check keeps rejecting or fail-closing on these proposals',
+  'spec-contract': 'the additive spec-contract check keeps rejecting, fail-closing, or cannot load the named spec',
+  'merge-gate-contract': 'the merge-gate contract keeps being breached — the pass refuses to merge on untrustworthy gate evidence',
+  other: 'several less-frequent check names were folded into this overflow bucket by the tick writer — each is still a per-check merge-path hold',
+};
+
+function gateSkipNote(check: string): string {
+  return GATE_SKIP_NOTES[check]
+    ?? 'a merge-path gate or readiness check this feed has not classified yet — read runAutoMergePass in src/core/fleet/automerge-pass.ts for what the check name means';
+}
 
 export interface TickPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -205,18 +293,18 @@ function counter(value: unknown): number | null {
 // ---------------------------------------------------------------------------
 
 export interface TickPassCell {
-  kind: 'judge-capped' | 'verify-capped' | 'ttl-rejected' | 'invalid-rejected' | 'handoff-unknown' | 'direction';
-  /** Cell discriminator inside a kind (the restricted direction mode). */
+  kind: 'judge-capped' | 'verify-capped' | 'ttl-rejected' | 'invalid-rejected' | 'handoff-unknown' | 'handoff-degraded' | 'gate-skip' | 'direction';
+  /** Cell discriminator inside a kind (the restricted direction mode, or the recorded skip check name for gate-skip). */
   mode?: string;
   /** In-window ticks that recorded this cell's evidence. */
   ticks: number;
-  /** Summed recorded counter across those ticks (cell-specific meaning). */
+  /** Summed recorded counter across those ticks (cell-specific meaning; 1 per degraded read or direction tick). */
   total: number;
   /** Last recorded per-pass cap (judge/verify cells); null when never recorded. */
   context: number | null;
   /** Summed recorded context across hit ticks (handoff checked count); null when never recorded. */
   contextTotal: number | null;
-  /** Up to MAX_REASON_SAMPLES scrubbed direction reasons, first-seen order (direction cells). */
+  /** Up to MAX_REASON_SAMPLES scrubbed samples — direction reasons, skip reasons or degraded-read stop reasons, first-seen order. */
   reasons: string[];
   /** ISO timestamps bounding the cell's in-window observations. */
   firstSeen: string;
@@ -311,6 +399,29 @@ export function foldTickPass(rows: readonly unknown[], now: Date = new Date(), w
       if (invalidRejected !== null && invalidRejected > 0) {
         bump({ kind: 'invalid-rejected' }, ts, invalidRejected, null, false, null);
       }
+      // Per-check skip tally: WHICH gate/readiness/verification check
+      // held each proposal. The scalar counters above cannot see these
+      // skips — they all `continue` before attempted++ — so a check
+      // fail-closing every pass was invisible until the writer started
+      // recording skippedChecks. Checks a scalar cell already owns
+      // ('*-cap' verify-budget skips, 'ephemeral-regression-goal') are
+      // skipped here so one recorded skip never queues two items.
+      const skippedChecks = autoMerge['skippedChecks'];
+      if (Array.isArray(skippedChecks)) {
+        for (const entry of skippedChecks) {
+          if (!isRecord(entry)) continue;
+          const checkRaw = entry['check'];
+          const count = counter(entry['count']);
+          if (typeof checkRaw !== 'string' || checkRaw.trim() === '' || count === null || count <= 0) continue;
+          const check = fieldText(checkRaw.trim(), MAX_SKIP_CHECK_CHARS);
+          if (check === '' || gateSkipOwnedElsewhere(check)) continue;
+          const reasonRaw = entry['reason'];
+          const reason = typeof reasonRaw === 'string' && reasonRaw !== ''
+            ? fieldText(reasonRaw, MAX_REASON_CHARS)
+            : null;
+          bump({ kind: 'gate-skip', mode: check }, ts, count, null, false, reason === null || reason === '' ? null : reason);
+        }
+      }
     }
 
     const remoteHandoff = raw['remoteHandoff'];
@@ -319,6 +430,27 @@ export function foldTickPass(rows: readonly unknown[], now: Date = new Date(), w
       const unknown = counter(remoteHandoff['unknown']);
       if (unknown !== null && unknown > 0) {
         bump({ kind: 'handoff-unknown' }, ts, unknown, counter(remoteHandoff['checked']), true, null);
+      }
+      // A degraded/incomplete inbox read is itself the evidence: the
+      // reconcile refused before enumerating any handoff, so every
+      // counter above stayed 0 — this field is the only record the
+      // pass ran at all. Fire only on degraded/incomplete verdicts;
+      // a healthy or missing source is a clean read, not a cell.
+      const sourceQuality = remoteHandoff['sourceQuality'];
+      if (isRecord(sourceQuality)) {
+        const sourceState = sourceQuality['sourceState'];
+        const complete = sourceQuality['complete'];
+        const degraded = sourceState === 'degraded' || complete === false;
+        if (degraded) {
+          const stopReasons = Array.isArray(sourceQuality['stopReasons'])
+            ? (sourceQuality['stopReasons'] as unknown[])
+                .filter((r): r is string => typeof r === 'string' && r !== '')
+                .map((r) => fieldText(r, MAX_REASON_CHARS))
+                .filter((r) => r !== '')
+            : [];
+          const joined = stopReasons.length > 0 ? fieldText(stopReasons.join(', '), MAX_REASON_CHARS) : '';
+          bump({ kind: 'handoff-degraded' }, ts, 1, null, false, joined === '' ? null : joined);
+        }
       }
     }
 
@@ -347,7 +479,7 @@ interface BacklogCandidate {
   ticks: number;
 }
 
-const REPRO = 'Reproduce the fold by reading daemon.json under ~/.ashlr directly, keeping ticks[] entries whose ts parses inside the window, then tallying the recorded fields: autoMerge.judgeCapped / verifyBeforeJudgeCapped / ttlRejected / invalidRejected positive counters, remoteHandoff.unknown positive counters with remoteHandoff.checked context, and directionMode inside the restricted set {pause, verify-only, local-only} with directionReason samples. The writers are autoMergeTickSummary and remoteHandoffTickSummary in src/core/daemon/loop.ts (which drop all-zero summaries), runAutoMergePass in src/core/fleet/automerge-pass.ts (the budgets and gates the counters measure), reconcileRemoteHandoffs in src/core/inbox/remote-handoff.ts (what unknown means), and recommendMode/resourceStrategyToDaemonPlan in src/core/autonomy/resource-strategy.ts (the direction modes and their reasons).';
+const REPRO = 'Reproduce the fold by reading daemon.json under ~/.ashlr directly, keeping ticks[] entries whose ts parses inside the window, then tallying the recorded fields: autoMerge.judgeCapped / verifyBeforeJudgeCapped / ttlRejected / invalidRejected positive counters, autoMerge.skippedChecks per-check {check, count} entries (skipping the *-cap and ephemeral-regression-goal names a scalar cell already owns), remoteHandoff.unknown positive counters with remoteHandoff.checked context, remoteHandoff.sourceQuality degraded/incomplete verdicts, and directionMode inside the restricted set {pause, verify-only, local-only} with directionReason samples. The writers are autoMergeTickSummary and remoteHandoffTickSummary in src/core/daemon/loop.ts (which drop all-zero summaries), runAutoMergePass in src/core/fleet/automerge-pass.ts (the budgets, gates and skipped[].check vocabulary the counters measure), reconcileRemoteHandoffs in src/core/inbox/remote-handoff.ts plus listProposalsDetailed in src/core/inbox/store.ts (what unknown and the degraded sourceQuality verdict mean), and recommendMode/resourceStrategyToDaemonPlan in src/core/autonomy/resource-strategy.ts (the direction modes and their reasons).';
 
 const NO_CHANGE = 'If the window has rolled forward, the counters were a transient burst the fleet recovered from, the recorded reasons name an owner-intended hold (kill switch engaged, daily budget cap, a deliberate pause), the cause is owner-side or pinned ops machinery (credentials, billing, host resources, the installed schedules, the Security-reviewed files under contrib/mac and ~/.ashlr-runs/bin), or this checkout is not the fleet repository the state file describes — report no-change and name the evidence.';
 
@@ -363,6 +495,10 @@ function cellTitle(cell: TickPassCell): string {
       return `Daemon auto-merge pass keeps rejecting invalid proposals`.slice(0, MAX_TITLE_CHARS);
     case 'handoff-unknown':
       return `Daemon remote-handoff reconciliation keeps reading unknown`.slice(0, MAX_TITLE_CHARS);
+    case 'handoff-degraded':
+      return `Daemon remote-handoff reconciliation keeps reading a degraded inbox`.slice(0, MAX_TITLE_CHARS);
+    case 'gate-skip':
+      return `Daemon auto-merge pass keeps skipping proposals at '${cell.mode}'`.slice(0, MAX_TITLE_CHARS);
     case 'direction':
       return `Daemon resource strategy keeps directing '${cell.mode}'`.slice(0, MAX_TITLE_CHARS);
   }
@@ -408,6 +544,34 @@ function cellPrompt(cell: TickPassCell, fold: TickPassFold): string {
         `Window: ${window}. The remoteHandoff summary was recorded on ${fold.handoffObserved} in-window tick(s); an absent summary means nothing was checked, never a zero tally.`,
       ].join('\n');
       break;
+    case 'handoff-degraded': {
+      const reasons = cell.reasons.length === 0
+        ? 'none recorded'
+        : cell.reasons.map((r) => `- ${r}`).join('\n');
+      body = [
+        `Phantom's daemon state recorded remote-handoff reconciliation refusing to run on a degraded or incomplete inbox read in ${cell.ticks} of ${observed} in-window tick(s). On each of those ticks every remoteHandoff counter stayed 0 — no handoff was checked, merged, closed or recovered — because reconcileRemoteHandoffs declines to reconcile when listProposalsDetailed cannot authoritatively read the proposal store. Remote PR handoffs are accumulating unreconciled while the inbox read keeps failing.`,
+        '',
+        `Window: ${window}. The remoteHandoff summary was recorded on ${fold.handoffObserved} in-window tick(s); a summary carrying sourceQuality is itself the degraded-read evidence.`,
+        '',
+        'Recorded read stop reasons (scrubbed, first-seen order):',
+        reasons,
+      ].join('\n');
+      break;
+    }
+    case 'gate-skip': {
+      const reasons = cell.reasons.length === 0
+        ? 'none recorded'
+        : cell.reasons.map((r) => `- ${r}`).join('\n');
+      body = [
+        `Phantom's daemon state recorded the auto-merge maintenance pass skipping ${cell.total} proposal(s) at the '${cell.mode}' check across ${cell.ticks} of ${observed} in-window tick(s). Every skip of this kind continues before attempted++ or any judge counter — the proposals never reached a verdict — so the scalar pass counters cannot see it; the per-check tally is the only record. ${gateSkipNote(cell.mode ?? '')}. Recurring holds at one check mean either the gate is correctly rejecting work the producer keeps minting, or the check itself is fail-closing on an infrastructure fault (a degraded ledger, an unverifiable spec, a check that throws).`,
+        '',
+        `Window: ${window}. The autoMerge summary was recorded on ${fold.autoMergeObserved} in-window tick(s); an absent summary means a clean or unrun pass, never a zero tally.`,
+        '',
+        'Recorded skip reasons (scrubbed, first-seen order):',
+        reasons,
+      ].join('\n');
+      break;
+    }
     case 'direction': {
       const reasons = cell.reasons.length === 0
         ? 'none recorded'
@@ -426,12 +590,16 @@ function cellPrompt(cell: TickPassCell, fold: TickPassFold): string {
   return [
     body,
     '',
-    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` shows only the LAST tick's autoMerge/remoteHandoff/direction fields, so recurrence is invisible there. Ticks carrying dryRun:true are --dry-run simulations and are excluded before any tally${fold.dryRunTicks > 0 ? ` — ${fold.dryRunTicks} in-window simulation tick(s) were dropped` : ''}. ${REPRO} Find why the recorded pass keeps producing this verdict and fix the cause in this repository — a saturated judge or verify budget, a proposal producer minting work the gates discard, failing gh reads on the handoff path, or a resource strategy that keeps restricting dispatch. ${NO_CHANGE}`,
+    `The ledger is ${DAEMON_STATE_RELATIVE} under ~/.ashlr; ticks[] is capped at 100 entries. \`phm daemon status --json\` shows only the LAST tick's autoMerge/remoteHandoff/direction fields, so recurrence is invisible there. Ticks carrying dryRun:true are --dry-run simulations and are excluded before any tally${fold.dryRunTicks > 0 ? ` — ${fold.dryRunTicks} in-window simulation tick(s) were dropped` : ''}. ${REPRO} Find why the recorded pass keeps producing this verdict and fix the cause in this repository — a saturated judge or verify budget, a proposal producer minting work the gates discard, a merge-path check fail-closing on every pass, failing gh reads or a degraded inbox read on the handoff path, or a resource strategy that keeps restricting dispatch. ${NO_CHANGE}`,
   ].join('\n');
 }
 
 function cellItem(cell: TickPassCell, fold: TickPassFold, repo: string): BacklogCandidate {
-  const idKey = cell.kind === 'direction' ? `direction:${cell.mode}` : cell.kind;
+  const idKey = cell.kind === 'direction'
+    ? `direction:${cell.mode}`
+    : cell.kind === 'gate-skip'
+      ? `gate-skip:${cell.mode}`
+      : cell.kind;
   const id = `tick-pass-${createHash('sha256').update(idKey).digest('hex').slice(0, 16)}`;
   return {
     item: {
@@ -448,10 +616,10 @@ function cellItem(cell: TickPassCell, fold: TickPassFold, repo: string): Backlog
 
 /**
  * Backlog items for the daemon tick ledger's recurring pass outcomes —
- * auto-merge cap saturation and gate rejections, blind handoff
- * reconciliation and persistent dispatch restriction — worst-recorded
- * first. Total: any read or fold failure yields no items rather than
- * throwing into discovery.
+ * auto-merge cap saturation, gate rejections and per-check merge-path
+ * holds, blind or degraded handoff reconciliation and persistent
+ * dispatch restriction — worst-recorded first. Total: any read or
+ * fold failure yields no items rather than throwing into discovery.
  */
 export async function tickPassBacklogItems(opts: TickPassItemsOptions): Promise<CloudBacklogItem[]> {
   try {
