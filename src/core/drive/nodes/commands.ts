@@ -5,7 +5,7 @@ import { isVersionCap } from './phm-version.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { actionableClaim, fencedJobsForNode, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -123,8 +123,9 @@ const USAGE_FIX = '--usage is self-reported load in permille: 0 idle, 1000 satur
 /** Flag values that name registry objects must satisfy the store's own rules;
  * a malformed one is bad usage — exit 2 naming the flag — never the masked
  * store failure the same DriveNodes check would surface as. Owner scope is a
- * comma list on join/status/list but a single scope on plan/enqueue/withdraw/
- * result, so the helpers are applied per verb, not per flag name. */
+ * comma list on join/status/list/plan but a single scope on
+ * enqueue/withdraw/result, so the helpers are applied per verb, not per flag
+ * name. */
 const ID_FIX = 'Ids start with a letter or digit and use only letters, digits and . _ : / - (200 characters max). Run: phm node --help';
 const CAP_FIX = 'Capabilities start with a lowercase letter or digit and use only lowercase letters, digits and . _ : - (64 characters max). Run: phm node --help';
 const SECRET_FIX = 'Secret flags take NAMES such as DEPLOY_KEY, never values. Run: phm node --help';
@@ -178,10 +179,34 @@ const needIdList = (flags: Map<string, string>, name: string): string[] => {
   }
   return items;
 };
-const optCapList = (flags: Map<string, string>, name: string): string[] => {
+/** plan's --owner is the optional spelling of needIdList: absent scopes every
+ * owner, present must still be a real 1-64 id list — an explicit empty or
+ * malformed value is refused rather than silently widening the preview. */
+const optIdList = (flags: Map<string, string>, name: string): string[] | undefined => {
+  if (!flags.has(name)) return undefined;
+  const items = nodeFleetListItems(flags.get(name), name);
+  if (items.length === 0 || items.length > 64 || !items.every(validId)) {
+    throw badFlag(name, `${name} must be a comma-separated list of 1-64 ids.`, joinFix(ID_FIX, LIST_FIX));
+  }
+  return items;
+};
+const optCapList = (flags: Map<string, string>, name: string, secretFlag?: string): string[] => {
   const items = nodeFleetListItems(flags.get(name), name);
   if (items.length > 64 || !items.every(validCap)) {
-    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, joinFix(CAP_FIX, LIST_FIX));
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME, and a SCREAMING_SNAKE entry or the fleet market's
+    // secrets:NAME spelling is not a capability any node advertises — name
+    // the sibling --secrets flag so the refusal lands on the right flag
+    // instead of teaching a re-spelled cap. The underscore keeps a short
+    // all-caps cap typo (GH for gh) reading as a capability mistake, not a
+    // secret name; only --requires passes secretFlag, since join's --caps
+    // advertises lanes and has no secrets concept.
+    const secretShaped = secretFlag !== undefined && items.some(item =>
+      item.startsWith('secrets:') || (validSecretName(item) && item.includes('_')));
+    const fix = secretShaped
+      ? joinFix(`Secret NAMES such as DEPLOY_KEY are not capabilities — a job's secret names go in ${secretFlag}, not ${name}.`, CAP_FIX, LIST_FIX)
+      : joinFix(CAP_FIX, LIST_FIX);
+    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, fix);
   }
   return items;
 };
@@ -717,7 +742,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // fenced read: a pool witness's jobs claim through the pool worker,
       // not `phm node pull`. Best-effort — the join already landed, so a
       // failed snapshot keeps the bare answer rather than fail the enroll.
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -726,7 +751,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
               ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
-              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the join already landed; the fence read is an annotation */ }
@@ -804,7 +830,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // and each field stays off the reply while zero, the same
       // only-when-it-says-something rule the admission fields follow.
       let open: number | undefined;
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -815,7 +841,8 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
               ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
-              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}) };
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
@@ -830,7 +857,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'enqueue');
       const owner = needId(flags, '--owner');
-      const requires = optCapList(flags, '--requires');
+      const requires = optCapList(flags, '--requires', '--secrets');
       const pack = optId(flags, '--pack');
       const secrets = optSecretList(flags, '--secrets');
       let task;
@@ -886,7 +913,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         differs: enqueueDiffs(stored, spec),
       } };
     }
-    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optId(flags, '--owner')), opts.rejoinWatch === true) };
+    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optIdList(flags, '--owner')), opts.rejoinWatch === true) };
     case 'pull': {
       const s = session();
       const pulled = nodes.pull(s);
@@ -925,30 +952,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // versionCapNote applies to route fixes. A required local-model cap
         // is never listed either: the join's lane plan owns it — --caps
         // omlx-* would pin a tier the plan re-derives (joinHintCommand's rule).
-        const scoped = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
-          routable(j, state.observedAt)).map(j => jobBlockers(rec, j));
-        const open = scoped.filter(blockers => blockers.length === 0).length;
-        const fencedBy = { caps: 0, auth: 0, declined: 0 };
-        const capsNeeded = new Set<string>();
-        const capsLanePlan = new Set<string>();
-        let fenced = 0;
-        for (const blockers of scoped) {
-          if (blockers.length === 0) continue;
-          fenced++;
-          for (const b of blockers) {
-            const kind = b.split(':')[0];
-            if (kind === 'caps') {
-              fencedBy.caps++;
-              if (b.startsWith('caps:')) {
-                for (const cap of b.slice(5).split(',')) {
-                  if (isLocalModelCap(cap)) capsLanePlan.add(cap);
-                  else if (!isVersionCap(cap)) capsNeeded.add(cap);
-                }
-              }
-            } else if (kind === 'auth') fencedBy.auth++;
-            else if (kind === 'declined') fencedBy.declined++;
-          }
-        }
+        // Both counts come from the same helpers join, beat and status read,
+        // so every surface reports one fence split.
+        const open = openJobsForNode(state, rec);
+        const f = fencedJobsForNode(state, rec);
+        const fenced = f.jobs === 0 ? undefined : { jobs: f.jobs, caps: f.caps, auth: f.auth,
+          declined: f.declined,
+          ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+          ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+          ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
         // Claims this session still holds are none of the above: the jobs are
         // running under this node and session, so they are not routable and
         // never counted in `open` — yet "no job" would read as an idle node
@@ -982,10 +994,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
           ...(open > 0 ? { open } : {}),
-          ...(fenced > 0 ? { fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
-            declined: fencedBy.declined,
-            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}),
-            ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) } } : {}),
+          ...(fenced === undefined ? {} : { fenced }),
           ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;

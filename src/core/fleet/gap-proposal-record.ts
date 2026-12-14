@@ -11,13 +11,13 @@ import { appendFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export const GAP_PROPOSAL_RECORD = 'gap-proposed.jsonl';
-export const GAP_PROPOSAL_WINDOW_MS = 24 * 3_600_000;
+const GAP_PROPOSAL_WINDOW_MS = 24 * 3_600_000;
 const MAX_BYTES = 1024 * 1024;
 
 export interface GapProposal { at: string; id: string; title: string; repo: string }
 export type GapProposalRead = { state: 'known'; path: string; proposals: GapProposal[] } | { state: 'unknown'; path: string; why: string };
 
-export const gapProposalPath = (runsDir: string): string => join(runsDir, 'metrics', GAP_PROPOSAL_RECORD);
+const gapProposalPath = (runsDir: string): string => join(runsDir, 'metrics', GAP_PROPOSAL_RECORD);
 
 /** Appends one line per proposal. Refuses a symlinked record. Throws on failure; the caller treats that as non-fatal. */
 export async function recordGapProposal(runsDir: string, entry: GapProposal): Promise<void> {

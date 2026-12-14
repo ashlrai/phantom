@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import { acquireCoordination, type CoordinationOrigin } from '../src/core/agents/claim-store.js';
-import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 
 const NAME = 'ashlr_agent_bus_claims';
@@ -112,7 +112,14 @@ describe('ashlr_agent_bus_claims registration', () => {
         contains: { type: 'string' }, origin: { type: 'string', enum: ['resource', 'message', 'team', 'board'] },
         repo: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         job: { type: 'string' }, jobs: { type: 'boolean' }, diverged: { type: 'boolean' },
-        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] }, limit: { type: 'integer' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' }, excludeAnnouncer: { type: 'string' },
+        to: { type: 'string' }, priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        channel: { type: 'string' }, topic: { type: 'string' }, id: { type: 'string' },
+        limit: { type: 'integer' },
       },
     });
   });
@@ -133,6 +140,16 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { jobs: 'yes' }, { jobs: 1 }, { jobs: null },
       { diverged: 'yes' }, { diverged: 1 }, { diverged: null },
       { result: 'bogus' }, { result: 'DONE' }, { result: '' }, { result: 5 }, { result: null },
+      { provider: 'bogus' }, { provider: 'DEVIN' }, { provider: '' }, { provider: 5 }, { provider: null },
+      { status: 'DONE' }, { status: 'bogus' }, { status: '' }, { status: 5 }, { status: null },
+      { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) }, { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
+      { to: 'has space' }, { to: '' }, { to: 'x'.repeat(129) }, { to: 5 }, { to: null },
+      { priority: 'bogus' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { channel: 'Has-Caps' }, { channel: 'has space' }, { channel: '' }, { channel: 'x'.repeat(33) }, { channel: 5 }, { channel: null },
+      { topic: 'Has-Caps' }, { topic: 'has space' }, { topic: '' }, { topic: 'x'.repeat(33) }, { topic: 5 }, { topic: null },
+      { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { id: 5 }, { id: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -341,6 +358,160 @@ describe('ashlr_agent_bus_claims read', () => {
     expect(plain['feed']).toBeUndefined();
     expect(plain['resultJobs']).toBeUndefined();
     expect(plain.claims).toHaveLength(5);
+  });
+
+  it('keeps only claims blocking feed jobs carrying the announced provider, status or tier', async () => {
+    // RQ-DEV announces devin at work tier and moves to running; RQ-CLAUDE
+    // announces claude at fast tier and stays queued; RQ-NODISP announces
+    // codex-cmp with no dispatch spec at all and reports done — each
+    // attribute names exactly one job, and the no-spec job never matches a
+    // tier, the same verdicts the feed's own attribute filters apply.
+    const spec = (tier: string) => ({ tier, scope: 'the scope', acceptance: 'the check' });
+    const post = (jobId: string, provider: string, claimKeys: string[], dispatch?: unknown) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider,
+        ...(dispatch === undefined ? {} : { dispatch }) });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'agent-1', to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-dev', post('RQ-DEV', 'devin', ['queue:RQ-DEV'], spec('work')), NOW).status).toBe('posted');
+    expect(append('w-post-claude', post('RQ-CLAUDE', 'claude', ['queue:RQ-CLAUDE'], spec('fast')), NOW).status).toBe('posted');
+    expect(append('w-post-nodisp', post('RQ-NODISP', 'codex-cmp', ['queue:RQ-NODISP']), NOW).status).toBe('posted');
+    expect(append('w-status-dev', { kind: 'work.status', jobId: 'RQ-DEV', status: 'running' }, NOW + 30_000).status).toBe('posted');
+    expect(append('w-status-nodisp', { kind: 'work.status', jobId: 'RQ-NODISP', status: 'done' }, NOW + 30_000).status).toBe('posted');
+    claim('queue:RQ-DEV', 'worker');
+    claim('queue:RQ-CLAUDE', 'worker');
+    claim('queue:RQ-NODISP', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const page = await read({ provider: 'devin' });
+    expect(page['feed']).toBe('ok');
+    expect(page['providerJobs']).toBe(1);
+    expect(page.claims.map(row => row.key)).toEqual(['queue:RQ-DEV']);
+    const byStatus = await read({ status: 'done' });
+    expect(byStatus['statusJobs']).toBe(1);
+    expect(byStatus.claims.map(row => row.key)).toEqual(['queue:RQ-NODISP']);
+    const byTier = await read({ tier: 'fast' });
+    expect(byTier['tierJobs']).toBe(1);
+    expect(byTier.claims.map(row => row.key)).toEqual(['queue:RQ-CLAUDE']);
+    // The attributes compose conjunctively — a claim must overlap a job
+    // carrying every requested attribute.
+    const composed = await read({ provider: 'devin', status: 'queued' });
+    expect(composed['providerJobs']).toBe(1);
+    expect(composed['statusJobs']).toBe(1);
+    expect(composed.claims).toEqual([]);
+    // Without the filters the same table lists every live claim and
+    // reports no feed state or attribute counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['providerJobs']).toBeUndefined();
+    expect(plain['statusJobs']).toBeUndefined();
+    expect(plain['tierJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
+  });
+
+  it('keeps only claims blocking feed jobs the named announcer posted', async () => {
+    // agent-1 announces two jobs and agent-2 one; agent-2 is a registered
+    // identity carrying the lane-two alias, so a ref naming the alias
+    // resolves to the same announcer under the busWorkFeedOwnerMatcher
+    // identity-label rule the feed --owner and claim-next --announcer
+    // filters share. Each job declares one queue key its own claim blocks.
+    registerAgentIdentity({ handle: 'agent-2', aliases: ['lane-two'] }, { root: fleetRoot });
+    const post = (jobId: string, claimKeys: string[]) =>
+      ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys, provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'leaders', priority: 'P2',
+        ttl: 86_400_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('w-post-a1', 'agent-1', post('RQ-A1', ['queue:RQ-A1']), NOW).status).toBe('posted');
+    expect(append('w-post-a2', 'agent-1', post('RQ-A2', ['queue:RQ-A2']), NOW).status).toBe('posted');
+    expect(append('w-post-b1', 'agent-2', post('RQ-B1', ['queue:RQ-B1']), NOW).status).toBe('posted');
+    claim('queue:RQ-A1', 'worker');
+    claim('queue:RQ-A2', 'worker');
+    claim('queue:RQ-B1', 'worker');
+    claim('repo:other/repo', 'worker');
+
+    const byAnnouncer = await read({ announcer: 'agent-1' });
+    expect(byAnnouncer['feed']).toBe('ok');
+    expect(byAnnouncer['announcerJobs']).toBe(2);
+    expect(byAnnouncer.claims.map(row => row.key).sort()).toEqual(['queue:RQ-A1', 'queue:RQ-A2']);
+    // The alias resolves to agent-2's announced job — never an exact-label
+    // guess that would miss it.
+    const byAlias = await read({ announcer: 'lane-two' });
+    expect(byAlias['announcerJobs']).toBe(1);
+    expect(byAlias.claims.map(row => row.key)).toEqual(['queue:RQ-B1']);
+    // excludeAnnouncer inverts the same match: only claims blocking jobs a
+    // ref OTHER than the excluded one announced survive.
+    const excluded = await read({ excludeAnnouncer: 'agent-1' });
+    expect(excluded['excludeAnnouncerJobs']).toBe(1);
+    expect(excluded.claims.map(row => row.key)).toEqual(['queue:RQ-B1']);
+    // Without the filters the same table lists every live claim and
+    // reports no feed state or announcer counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['announcerJobs']).toBeUndefined();
+    expect(plain['excludeAnnouncerJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
+  });
+
+  it('keeps only claims blocking feed jobs matching the announcement envelope filters', async () => {
+    // worker is a registered agent and an ops-channel member; atlas announces
+    // every job. Each job declares one queue key its own claim blocks, so
+    // every envelope attribute names a known set of feed jobs — the same
+    // announcement-envelope verdicts the feed's own --to/--priority/
+    // --channel/--topic/--id filters apply.
+    registerAgentIdentity({ handle: 'worker' }, { root: fleetRoot });
+    registerAgentIdentity({ handle: 'atlas' }, { root: fleetRoot });
+    createAgentChannel({ name: 'ops', createdBy: 'atlas', members: ['worker'] }, { root: fleetRoot });
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, to: string, priority: string, jobId: string) =>
+      appendBusInbox({ id, from: 'agent:atlas', to, priority, ttl: 86_400_000,
+        body: post(jobId) }, { root: fleetRoot, now: () => NOW });
+    // RQ-OP addresses the ops room (worker is a member) at P2; RQ-DM addresses
+    // agent:worker directly at P0; RQ-LEAD addresses leaders at P3.
+    expect(append('w-post-op', 'group:ops:deploy', 'P2', 'RQ-OP').status).toBe('posted');
+    expect(append('w-post-dm', 'agent:worker', 'P0', 'RQ-DM').status).toBe('posted');
+    expect(append('w-post-lead', 'leaders', 'P3', 'RQ-LEAD').status).toBe('posted');
+    claim('queue:RQ-OP', 'worker-1');
+    claim('queue:RQ-DM', 'worker-2');
+    claim('queue:RQ-LEAD', 'worker-3');
+    claim('repo:other/repo', 'worker-4');
+
+    const keys = (page: ClaimsPage & Record<string, unknown>) => page.claims.map(row => row.key).sort();
+    // `to` reaches the ops-channel post (worker is a member) and the direct
+    // agent:worker post, not the leaders post.
+    const byTo = await read({ to: 'worker' });
+    expect(byTo['feed']).toBe('ok');
+    expect(byTo['toJobs']).toBe(2);
+    expect(keys(byTo)).toEqual(['queue:RQ-DM', 'queue:RQ-OP']);
+    expect((await read({ to: 'ghost' }))['toJobs']).toBe(0);
+    // priority reads the announcement envelope's own P0..P3 band.
+    expect((await read({ priority: 'P0' }))['priorityJobs']).toBe(1);
+    expect(keys(await read({ priority: 'P0' }))).toEqual(['queue:RQ-DM']);
+    // channel matches the raw group:<channel>: prefix; topic the exact
+    // groupAddressTopicOf component — composing into room AND topic.
+    expect((await read({ channel: 'ops' }))['channelJobs']).toBe(1);
+    expect(keys(await read({ channel: 'ops' }))).toEqual(['queue:RQ-OP']);
+    expect((await read({ channel: 'ghost' }))['channelJobs']).toBe(0);
+    expect((await read({ topic: 'deploy' }))['topicJobs']).toBe(1);
+    expect(keys(await read({ topic: 'deploy' }))).toEqual(['queue:RQ-OP']);
+    expect(keys(await read({ channel: 'ops', topic: 'general' }))).toEqual([]);
+    // id keeps the claims blocking the job each retained envelope citation
+    // belongs to — the work.post announcement's own wire id here.
+    expect((await read({ id: 'w-post-op' }))['idJobs']).toBe(1);
+    expect(keys(await read({ id: 'w-post-op' }))).toEqual(['queue:RQ-OP']);
+    expect(keys(await read({ id: 'w-post-ghost' }))).toEqual([]);
+    // The filters compose conjunctively over the same feed read.
+    expect(keys(await read({ to: 'worker', priority: 'P0' }))).toEqual(['queue:RQ-DM']);
+    // Without the filters the same table lists every live claim and reports
+    // no feed state or envelope counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['toJobs']).toBeUndefined();
+    expect(plain['priorityJobs']).toBeUndefined();
+    expect(plain['channelJobs']).toBeUndefined();
+    expect(plain['topicJobs']).toBeUndefined();
+    expect(plain['idJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
   });
 
   it('keeps unavailable honest — a damaged store never reads as an empty list', async () => {

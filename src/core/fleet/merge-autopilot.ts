@@ -135,7 +135,7 @@ export interface MergeAutopilotResult {
 // ---------------------------------------------------------------------------
 
 /** The env flag that arms --apply; injected so tests never see the real env. */
-export function mergeAutopilotArmed(env: NodeJS.ProcessEnv = process.env): boolean {
+function mergeAutopilotArmed(env: NodeJS.ProcessEnv = process.env): boolean {
   return env['PHANTOM_MERGE_AUTOPILOT'] === '1';
 }
 
@@ -432,7 +432,20 @@ async function act(
   }
   const input = kind === 'drain-task' ? drainTaskInput(row.repo, record) : fixupTaskInput(row.repo, record, row.firstFailingCheck);
   if (row.class === 'red-required' && row.devinReview?.findings?.count) {
-    input.detail += '\n\nAdvisory Devin Review findings (not gating): ' + clean(row.devinReview.findings.items.map(item => `${item.path ?? 'review'}:${item.line ?? ''} ${item.body}`).join('; '), 2000);
+    const findings = row.devinReview.findings;
+    const recorded = findings.count;
+    const sampled = findings.items.length;
+    // findings.count is every devin-bot item recorded on this head;
+    // findings.items is the bounded sample readDevinReviewFindings keeps
+    // (at most 20) and the joined text is char-capped, so the excerpt is
+    // partial whenever the sampler dropped findings. Disclose the recorded
+    // total and the sample size — and point at the PR's review comments for
+    // the rest — so the agent does not treat a truncated excerpt as the
+    // complete findings list and stop after addressing only what it saw.
+    const scope = sampled < recorded
+      ? `${recorded} recorded on this head — bounded excerpt of the first ${sampled}; fetch the rest from the PR's review comments`
+      : `${recorded} recorded on this head`;
+    input.detail += `\n\nAdvisory Devin Review findings (not gating; ${scope}): ` + clean(findings.items.map(item => `${item.path ?? 'review'}:${item.line ?? ''} ${item.body}`).join('; '), 2000);
   }
   let result: EnqueueTaskResult;
   try {

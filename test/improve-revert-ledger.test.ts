@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,9 +10,10 @@ import {
   standingRevertKeys,
   validateRevertOutcomeRecord,
 } from '../src/core/improve/revert-ledger.js';
-import { revertedPrKeys, type RevertOutcomeRecord } from '../src/core/improve/reverted.js';
-import type { LedgerEvent, LedgerRecord, MetricSpec } from '../src/core/improve/outcomes.js';
+import { revertedPrKeys, standingRevertedPrKeys, type RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import { appendLedger, type LedgerEvent, type LedgerRecord, type MetricSpec } from '../src/core/improve/outcomes.js';
 import type { PostMergeObservation, PostMergeObservationReadResult } from '../src/core/fleet/post-merge-observations.js';
+import type { RouterOutcomeEvidenceRow } from '../src/core/router/outcomes.js';
 import { cmdFleetReverts } from '../src/cli/fleet-reverts.js';
 import type { ObserveExec } from '../src/core/improve/observe.js';
 import type { CloudTaskV1 } from '../src/core/cloud/types.js';
@@ -237,6 +238,117 @@ describe('revertedPrKeys post-merge observation evidence', () => {
     expect(revertedPrKeys([], records, emptyScan, () => pmRead([obs()], 'degraded')).size).toBe(0);
     expect(revertedPrKeys([], records, emptyScan, () => pmRead([], 'missing')).size).toBe(0);
     expect(revertedPrKeys([], records, emptyScan, () => { throw new Error('io'); }).size).toBe(0);
+  });
+});
+
+describe('revertedPrKeys authority-ledger evidence', () => {
+  const emptyScan = { records: [], intact: true, reasons: [], state: 'read' as const };
+  const noPostMerge = (): PostMergeObservationReadResult => ({
+    observations: [], sourceState: 'healthy', sourcePresent: true, complete: true,
+    stopReasons: [], filesRead: 0, bytesRead: 0, physicalRows: 0, invalidRows: 0,
+    conflictingEvents: 0, duplicateRows: 0, supersededRows: 0, limitExceeded: false,
+  });
+  const ev = (kind: string, landingId: string | null, revertsLandingId?: string | null): RouterOutcomeEvidenceRow =>
+    ({ kind, at: '2026-11-01T00:00:00.000Z', landingId, ...(revertsLandingId === undefined ? {} : { revertsLandingId }) });
+  const MERGE_LANDING = 'ashlrai/phantom#5@aaaaaaaaaaaa';
+  const REVERT_LANDING = 'ashlrai/phantom#9@bbbbbbbbbbbb';
+
+  it('marks the PR a landed revert chain names, not the revert PR itself', () => {
+    const keys = revertedPrKeys([], [], emptyScan, noPostMerge, () => [
+      ev('merge:landed', MERGE_LANDING),
+      ev('revert:landed', REVERT_LANDING, MERGE_LANDING),
+    ]);
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#9')).toBe(false);
+  });
+
+  it('lowercases the repo the landing id carries, matching prKey form', () => {
+    const keys = revertedPrKeys([], [], emptyScan, noPostMerge, () => [
+      ev('merge:landed', 'Ashlrai/Phantom#5@aaaaaaaaaaaa'),
+      ev('revert:landed', 'ashlrai/phantom#9@bbbbbbbbbbbb', 'Ashlrai/Phantom#5@aaaaaaaaaaaa'),
+    ]);
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+  });
+
+  it('ignores reverts of non-merge landings, unchained reverts and unparseable merge ids', () => {
+    const keys = revertedPrKeys([], [], emptyScan, noPostMerge, () => [
+      ev('merge:landed', MERGE_LANDING),
+      ev('revert:landed', REVERT_LANDING),
+      ev('revert:landed', 'ashlrai/phantom#8@cccccccccccc', 'gate:would-merge#2@dddddddddddd'),
+      ev('revert:landed', 'ashlrai/phantom#7@eeeeeeeeeeee', 'not-a-landing-id'),
+      ev('merge:landed', 'malformed'),
+    ]);
+    expect(keys.size).toBe(0);
+  });
+
+  it('contributes nothing on an empty read or a throwing one, and never disturbs the other sources', () => {
+    expect(revertedPrKeys([], [], emptyScan, noPostMerge, () => []).size).toBe(0);
+    expect(revertedPrKeys([], [], emptyScan, noPostMerge, () => { throw new Error('io'); }).size).toBe(0);
+    const scan = { records: [rec()], intact: true, reasons: [], state: 'read' as const };
+    const keys = revertedPrKeys([], [], scan, noPostMerge, () => { throw new Error('io'); });
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+  });
+
+  it('reads the live authority ledger as no evidence under an empty home', () => {
+    expect(revertedPrKeys([], [], emptyScan, noPostMerge).size).toBe(0);
+  });
+});
+
+describe('standingRevertedPrKeys', () => {
+  const metric: MetricSpec = { name: 'gate-ms', direction: 'decrease', runner: { kind: 'npm', script: 'bench:gate' } };
+  const improveFile = (name: string) => join(process.env.ASHLR_HOME!, 'improve', name);
+  // Live fixtures land under the suite's relocated ASHLR_HOME; drop them so
+  // one test's standing keys never leak into the next read.
+  afterEach(() => {
+    rmSync(improveFile('outcomes.jsonl'), { recursive: true, force: true });
+    rmSync(improveFile('revert-outcomes.jsonl'), { recursive: true, force: true });
+  });
+
+  const creditRevertedProposal = (proposalId: string, pr: number) => {
+    appendLedger({ type: 'registered', proposalId, title: `Proposal ${proposalId}`, proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null });
+    appendLedger({ type: 'pr', proposalId, repository: 'ashlrai/phantom', number: pr });
+    appendLedger({ type: 'observed', proposalId, observation: 'merged', sha: MERGE });
+    appendLedger({ type: 'observed', proposalId, observation: 'reverted', sha: REVERT });
+  };
+
+  it('resolves the full union from the live stores, not the scan journal alone', () => {
+    // The gap this helper closes: a merge reverted through the outcome
+    // ledger — evidence the git-history scan never records — must join
+    // the standing set the fleet outcome folds consume.
+    creditRevertedProposal('a1b2c3d4e5', 6);
+    recordRevertOutcomes([rec()], { now: new Date(MERGED_AT) });
+    const keys = standingRevertedPrKeys();
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#6')).toBe(true);
+  });
+
+  it('keeps the surviving sources when one store read throws', () => {
+    creditRevertedProposal('a1b2c3d4e5', 6);
+    recordRevertOutcomes([rec()], { now: new Date(MERGED_AT) });
+    // A directory where the outcome ledger belongs makes readLedger throw —
+    // the guarded read contributes nothing while the scan journal still joins.
+    rmSync(improveFile('outcomes.jsonl'));
+    mkdirSync(improveFile('outcomes.jsonl'));
+    const keys = standingRevertedPrKeys();
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#6')).toBe(false);
+  });
+
+  it('passes every injected source through to the union fold', () => {
+    const scan = { records: [rec()], intact: true, reasons: [], state: 'read' as const };
+    const ledgerRec = (e: LedgerEvent): LedgerRecord =>
+      ({ v: 1, at: '2026-11-01T00:00:00.000Z', prev: '', digest: '', ...e }) as LedgerRecord;
+    const records = [
+      ledgerRec({ type: 'registered', proposalId: 'a1b2c3d4e5', title: 'Proposal', proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null }),
+      ledgerRec({ type: 'pr', proposalId: 'a1b2c3d4e5', repository: 'ashlrai/phantom', number: 7 }),
+      ledgerRec({ type: 'observed', proposalId: 'a1b2c3d4e5', observation: 'merged', sha: MERGE }),
+      ledgerRec({ type: 'observed', proposalId: 'a1b2c3d4e5', observation: 'reverted', sha: REVERT }),
+    ];
+    // A throwing post-merge read and an empty authority read change nothing,
+    // matching the guards revertedPrKeys already applies inside the fold.
+    const keys = standingRevertedPrKeys([], records, scan, () => { throw new Error('io'); }, () => []);
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#7')).toBe(true);
   });
 });
 

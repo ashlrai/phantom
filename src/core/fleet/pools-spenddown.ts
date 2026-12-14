@@ -114,7 +114,7 @@ function verdictOf(row: PoolRow, state: SpendDownState, ageMin: number | null): 
 }
 
 /** "6 days left", "5 hours left", "under an hour left"; "reset time unknown" when there is no future reset. */
-export function timeLeftText(hours: number | null): string {
+function timeLeftText(hours: number | null): string {
   if (hours === null) return 'reset time unknown';
   if (hours < 1) return 'under an hour left';
   if (hours < 48) return `${Math.round(hours)} hour${Math.round(hours) === 1 ? '' : 's'} left`;
@@ -187,7 +187,7 @@ export const queuedText = (hours: number | null): string => hours === null ? 'qu
 const RECENT_JOBS_HOURS = 72;
 
 /** Median minutes per finished job by lane, from the jobs ledger through the outcome metrics; a lane with no timed job is null. */
-export async function readMedianJobMinutes(opts: { runsDir?: string; nowMs: number }): Promise<Record<string, number | null> | null> {
+async function readMedianJobMinutes(opts: { runsDir?: string; nowMs: number }): Promise<Record<string, number | null> | null> {
   const [{ readText }, { buildOutcomeMetrics }, { defaultRunsDir }] = await Promise.all([
     import('./empty-cause.js'), import('./outcome-metrics.js'), import('./landed-closes-read.js'),
   ]);

@@ -21,6 +21,16 @@ it('preserves observed slot counts, including zero', async () => {
   expect(await cmdFleetLaneSlots(['--bogus'])).toBe(2);
 });
 
+it('prints usage for --help anywhere in argv without reading the snapshot', async () => {
+  read.mockClear();
+  const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  for (const args of [['--help'], ['--json', '--help'], ['--help', '--json'], ['-h']]) {
+    expect(await cmdFleetLaneSlots(args)).toBe(0);
+    expect(String(out.mock.calls.at(-1)![0])).toContain('Usage: phm fleet lane-slots');
+  }
+  expect(read).not.toHaveBeenCalled();
+});
+
 it('names the usage on stderr for a refused flag, like every sibling lane report', async () => {
   const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);

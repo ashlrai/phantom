@@ -12,6 +12,7 @@ import {
 } from '../src/core/improve/shadow-policy-evidence-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
+import { SHADOW_POLICY_NAMES } from '../src/core/router/shadow-policy.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -287,6 +288,33 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     // Stable ids: a refresh re-derives the same item, never a twin.
     const again = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
+  });
+
+  it('emits for every registered policy past the bars — the registry, not a lagging literal, bounds the feed', async () => {
+    // The retired fixed cap (14) predated most of the registry: policies
+    // ranked below it by resolved pairs could never surface a promotion
+    // item. Every registered policy crossing both bars must emit — the
+    // feed's bound derives from SHADOW_POLICY_NAMES itself.
+    expect(SHADOW_POLICY_NAMES.length).toBeGreaterThan(14);
+    const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
+    const shadow: string[] = [];
+    const jobs: Record<string, 'good'> = {};
+    SHADOW_POLICY_NAMES.forEach((policy, i) => {
+      const prefix = `RQ-V${String(i).padStart(2, '0')}`;
+      shadow.push(...evidenceRun(policy, pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED, prefix));
+      Object.assign(jobs, allGood(pairs, prefix));
+    });
+    const dir = await runsDir('runs-registry', { shadow, jobs: outcomeRows(jobs) });
+    const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(SHADOW_POLICY_NAMES.length);
+    for (const item of items) {
+      expect(validBacklogItem(item)).not.toBeNull();
+      expect(item).toMatchObject({ priority: 3, area: 'route-shadow' });
+      expect(item.id).toMatch(/^shadow-policy-evidence-[0-9a-f]{16}$/);
+    }
+    // An explicit limit still bounds the call below the registry size.
+    const capped = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS), limit: 3 });
+    expect(capped).toHaveLength(3);
   });
 
   it('emits nothing below the pairs bar, below the disagreed bar, or with unresolved outcomes', async () => {

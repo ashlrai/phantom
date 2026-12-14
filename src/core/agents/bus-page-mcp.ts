@@ -80,7 +80,7 @@ import { BUS_PROTOCOL_KINDS, isTopicPattern } from '../fleet/bus-protocol.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busReadContains } from './bus-unified.js';
+import { busReadContains, type UnifiedBusOptions } from './bus-unified.js';
 import {
   busPageAddressMatchers, countBusPageMatches, filterBusInboxPage, type BusPageFilters,
 } from '../fleet/bus-page-filters.js';
@@ -127,6 +127,10 @@ export interface AgentBusPageArgs {
 export interface AgentBusPageDeps {
   inspect?: typeof inspectBusInbox;
   list?: typeof scanBusInboxPage;
+  /** Bus store and registry root retarget — the fleet CLI's `--root`
+   * spelling; absent keeps the server-owned default root every MCP
+   * surface uses, so the two MCP callers can never widen scope. */
+  options?: UnifiedBusOptions;
 }
 
 /** The durable bus page one call returns — the same shape `fleet_bus_inbox` reports. */
@@ -305,7 +309,8 @@ export async function readAgentBusPage(
   deps: AgentBusPageDeps = {},
 ): Promise<AgentBusPageResult> {
   const inspect = deps.inspect ?? inspectBusInbox, list = deps.list ?? scanBusInboxPage;
-  const inspection = inspect();
+  const options = deps.options;
+  const inspection = inspect(options);
   const filters = input.filters;
   const base = {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,
@@ -321,12 +326,13 @@ export async function readAgentBusPage(
     return { ...base, sourceState: 'missing' as const, messages: null, returnedMessages: null, nextCursor: null,
       ...(input.matched ? { matched: null } : {}) };
   }
-  const page = list(input.after, input.limit);
+  const page = list(input.after, input.limit, options);
   if (page.status !== 'ok') {
     return { ...base, sourceState: page.status, messages: null, returnedMessages: null, nextCursor: null,
       ...(input.matched ? { matched: null } : {}) };
   }
-  const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom, with: input.with });
+  const matchers = busPageAddressMatchers({ to: input.to, from: input.from, excludeFrom: filters?.excludeFrom, with: input.with },
+    { root: options?.root });
   const filtered = filterBusInboxPage(page, filters ?? {}, matchers);
   const messages = filtered.status === 'ok' ? filtered.messages : [];
   // `matched` counts every filter-kept live receipt after `after` through the
@@ -337,7 +343,7 @@ export async function readAgentBusPage(
   // proved — a separate scan from the shown page's, so it can differ from
   // `skipped` under churn; null when the count cannot prove coverage.
   const count = input.matched
-    ? countBusPageMatches(input.after, filters ?? {}, matchers, { list })
+    ? countBusPageMatches(input.after, filters ?? {}, matchers, { list, root: options?.root, now: options?.now })
     : undefined;
   return {
     ...base, sourceState: 'ok' as const, messages,

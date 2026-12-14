@@ -146,7 +146,7 @@ const COMMAND = 'phm fleet lane-starve';
 
 /** Read-only: never changes holds or launches work. */
 export async function cmdFleetLaneStarve(args: string[], io: LaneStarveIo = defaultIo): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }

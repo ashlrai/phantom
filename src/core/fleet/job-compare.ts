@@ -3,7 +3,7 @@ import type { JobCurrentReport, JobTreeEntry } from './job-current.js';
 import { validJobId } from './job-path-history.js';
 
 /** Comparison payload version; bump on any shape change. */
-export const JOB_COMPARE_SCHEMA = 1;
+const JOB_COMPARE_SCHEMA = 1;
 
 /** Injected seam: production uses jobCurrentBatch; tests pass a fixed batch. */
 export type JobCompareReader = (ids: string[]) => Promise<JobCurrentBatchReport>;

@@ -35,7 +35,19 @@
  * is one filtered read on the durable registry; both imply the
  * retained-citation join, annotate each surviving row with its newest
  * citation and divergence verdict, and report `results:{source,skipped}`
- * coverage.
+ * coverage. `to`/`with`/`priority`/`tier`/`channel`/`topic`/`id` extend
+ * the same join idea to the announcement evidence the feed projects:
+ * they keep rows whose job's retained `work.post` announcement was
+ * addressed to the ref (the pending-to rule), forms the named two-way
+ * exchange (`with` requires `to`), carried that P0..P3 band or declared
+ * dispatch tier, or was posted to that `group:<room>:<topic>` address —
+ * plus rows whose job's retained envelope citations include the wire
+ * `id` — under the exact match rules `work feed`'s own filters apply,
+ * so "which feed-forgotten jobs were announced to me, at this band,
+ * tier or group address, or which job does this envelope belong to" is
+ * one filtered read on the durable registry; all imply the retained-
+ * feed join and report `feed:{skipped}` coverage, a row whose job the
+ * retained store no longer projects never matching.
  *
  * Served twice off this one implementation: `fleet_work_statuses` on the
  * isolated phantom-fleet server (through the `src/mcp/fleet-work-statuses.ts`
@@ -76,17 +88,20 @@ import {
   type BusWorkStatusesOptions, type BusWorkStatusesResult,
 } from './bus-statuses.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
+import { agentChannelNameSchema } from './bus-identity.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
-import { parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES } from './bus-v2-schema.js';
+import { parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  type WorkDispatch } from './bus-v2-schema.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-/** The printable routing-label bound feed job ids share — 1–128 chars. */
+/** The printable routing-label bound feed job ids and addressed refs share — 1–128 chars. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'holder', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'result', 'diverged', 'limit']);
+const WORK_STATUSES_KEYS = new Set(['job', 'owner', 'excludeOwner', 'holder', 'status', 'provider', 'repo', 'key', 'since', 'before', 'contains', 'claims', 'open', 'claimable', 'result', 'diverged', 'to', 'with', 'priority', 'tier', 'channel', 'topic', 'id', 'limit']);
 
 export interface AgentBusWorkStatusesArgs {
   /** Keep only the row recorded for this exact job id. */
@@ -121,6 +136,20 @@ export interface AgentBusWorkStatusesArgs {
   result?: string;
   /** Keep only rows whose newest retained terminal `work.result` citation postdates the last status move while the row still reads non-terminal — the same `work statuses --diverged`/`work feed --diverged` reconciliation verdict on the durable registry; implies the retained-citation join and reports `results` coverage. */
   diverged?: boolean;
+  /** Keep only rows whose job's retained `work.post` announcement was addressed to this routing ref — the same pending-to rule `work feed --to`/`phm agents bus work statuses --to` applies; implies the retained-feed join and reports `feed` coverage. */
+  to?: string;
+  /** Keep only rows whose job's announcement forms the two-way exchange this ref and one peer name — requires `to`, the same `work feed --with`/`--to` rule; implies the retained-feed join and reports `feed` coverage. */
+  with?: string;
+  /** Keep only rows whose job's announcement envelope carried this P0..P3 band — the same `work feed --priority`/`phm agents bus work statuses --priority` match; implies the retained-feed join and reports `feed` coverage. */
+  priority?: string;
+  /** Keep only rows whose job's announcement declared this dispatch tier — the same `work feed --tier`/`phm agents bus work statuses --tier` match; implies the retained-feed join and reports `feed` coverage. */
+  tier?: string;
+  /** Keep only rows whose job's announcement address starts `group:<channel>:` — the same `work feed --channel`/`phm agents bus work statuses --channel` room match; implies the retained-feed join and reports `feed` coverage. */
+  channel?: string;
+  /** Keep only rows whose job's announcement address is a well-formed `group:<room>:<topic>` carrying this exact topic — the same `work feed --topic`/`phm agents bus work statuses --topic` match; implies the retained-feed join and reports `feed` coverage. */
+  topic?: string;
+  /** Keep only rows whose job's retained envelope citations include this wire id — the `work.post`/`work.status`/`work.result` receipts the feed job cites, the same `work feed --id`/`phm agents bus work statuses --id` match on the durable registry; implies the retained-feed join and reports `feed` coverage. */
+  id?: string;
   /** Keep only the first rows of the filtered order — newest `updatedAt` first — and report `matched`/`omitted`; the same page bound `work statuses --limit` applies. */
   limit?: number;
 }
@@ -233,6 +262,44 @@ export function parseAgentBusWorkStatusesArgs(args: Record<string, unknown>): Ag
     if (typeof diverged !== 'boolean') return null;
     if (diverged) parsed.diverged = true;
   }
+  const to = args.to;
+  if (to !== undefined) {
+    if (typeof to !== 'string' || !JOB_LABEL.test(to)) return null;
+    parsed.to = to;
+  }
+  const withPeer = args.with;
+  if (withPeer !== undefined) {
+    // `with`+`to` is the exchange read: with no addressed agent there is no
+    // exchange for the peer to pair with — the same rule every bus `--with`
+    // surface enforces before any store read.
+    if (typeof withPeer !== 'string' || !JOB_LABEL.test(withPeer) || parsed.to === undefined) return null;
+    parsed.with = withPeer;
+  }
+  const priority = args.priority;
+  if (priority !== undefined) {
+    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    parsed.priority = priority;
+  }
+  const tier = args.tier;
+  if (tier !== undefined) {
+    if (typeof tier !== 'string' || !(WORK_TIERS as readonly string[]).includes(tier)) return null;
+    parsed.tier = tier;
+  }
+  const channel = args.channel;
+  if (channel !== undefined) {
+    if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
+    parsed.channel = channel;
+  }
+  const topic = args.topic;
+  if (topic !== undefined) {
+    if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
+    parsed.topic = topic;
+  }
+  const id = args.id;
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !JOB_LABEL.test(id)) return null;
+    parsed.id = id;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_WORK_STATUSES_LIMIT_MAX) return null;
@@ -290,6 +357,13 @@ export async function readAgentBusWorkStatuses(
     ...(args.claimable === true ? { claimable: true as const } : {}),
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.diverged === true ? { diverged: true as const } : {}),
+    ...(args.to === undefined ? {} : { to: args.to }),
+    ...(args.with === undefined ? {} : { with: args.with }),
+    ...(args.priority === undefined ? {} : { priority: args.priority as BusPriority }),
+    ...(args.tier === undefined ? {} : { tier: args.tier as WorkDispatch['tier'] }),
+    ...(args.channel === undefined ? {} : { channel: args.channel }),
+    ...(args.topic === undefined ? {} : { topic: args.topic }),
+    ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

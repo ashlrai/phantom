@@ -66,12 +66,14 @@ async function readLogTail(path: string, maxBytes: number): Promise<{ text: stri
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile()) return null;
-    const length = Math.min(info.size, maxBytes);
-    const bytes = Buffer.alloc(length);
-    const { bytesRead } = await file.read(bytes, 0, length, info.size - length);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - maxBytes - 1);
+    const bytes = Buffer.alloc(info.size - start);
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, start);
     let text = bytes.subarray(0, bytesRead).toString('utf8');
-    if (info.size > maxBytes) text = text.slice(text.indexOf('\n') + 1);
-    return { text, truncated: info.size > maxBytes };
+    if (start > 0) text = text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1);
+    return { text, truncated: start > 0 };
   } catch { return null; } finally { await file?.close(); }
 }
 

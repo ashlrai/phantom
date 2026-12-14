@@ -15,8 +15,10 @@ async function readTail(path: string, limit: number): Promise<string> {
     file = await open(path, 'r');
     const info = await file.stat();
     if (!info.isFile()) throw new Error('not a regular file');
-    const start = Math.max(0, info.size - limit);
-    const buffer = Buffer.alloc(Math.min(info.size, limit));
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - limit - 1);
+    const buffer = Buffer.alloc(info.size - start);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
     const text = buffer.subarray(0, bytesRead).toString('utf8');
     return start ? text.slice(text.indexOf('\n') + 1) : text;

@@ -62,6 +62,7 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
   { usage: 'phm queue batches [--runs <directory>] [--json]', description: 'Read batch sessions and per-line PR, empty, failed or unknown results. Local receipts only; never launches or publishes.', safety: 'read', jsonShape: 'phantom.queue-batches.v1 {evidence,sessions:[{id,repo,area,outcomes:[{job,outcome,pr,reason,autoMerge}]}],totals,gaps}' },
   { usage: 'phm queue visits-sync [--jobs <path>] [--merge-events <path>] [--queue <path>] [--journal <path>] [--apply] [--json]', description: 'Fold the jobs ledger, merge-events check observations and live router queue into station visits for the visit journal that queue stats reads. Dry run unless --apply; derived visits use recorded timestamps only, missing boundaries stay open or absent. Exit 0 ok, 1 unreadable input, 2 usage.', safety: 'append', jsonShape: 'queue.visits-sync.v1 {applied,jobs,mergeEvents,queue,journal,derived,plan:{append,unchanged,regression,appended}}' },
   { usage: 'phm fleet vitals [--runs-dir <directory>] [--json]', description: 'Read first-minute launch process and sampled CPU costs, plus the top three causes of empty jobs in 24 hours. Missing or incomplete evidence stays unknown or partial; no launches or writes.', safety: 'read', jsonShape: 'fleet.vitals.v1 {status,disk,launch,launchCost:{source,state,launches},local_gate:{source,state,reports,passed,failed,steps,last},emptyCauses:{total,top},stuck:{count,oldestAgeSeconds}}' },
+  { usage: 'phm fleet processes [--runs-dir <directory>] [--json] [--apply <plan>]', description: 'Group this host\'s processes by owner — desktop apps, the fleet daemon and main guardian, live jobs (job:<id>), proven orphan job roots (orphan:<id>) and unattributed (unknown) — with top-10 CPU and memory rankings (CPU is ps percent of one core; summed RSS may count shared pages more than once). The orphan reaper lists only proven roots: parented to init, owned by this user, a known tool, a finished fleet job whose terminal outcome is over a minute old, and a resource-session claim matching this boot. A preview prints a plan digest and signals nothing; --apply <plan> re-sends SIGTERM to each candidate only while fresh evidence still matches the plan and refuses the whole apply on any change. Missing or incomplete evidence stays unknown or partial. Exit 0 report, 1 unknown census or stale plan, 2 usage.', safety: 'append', jsonShape: 'fleet.processes.v1 {schema,readOnly,asOf,state,cpuBasis,sharedRssMayBeCountedMultipleTimes,perProcessSwapBytes,topCpu:[{owner,processes,cpuPercentOneCore,rssBytes}],topMemory:[{owner,processes,cpuPercentOneCore,rssBytes}],reaper:{plan,candidates:[{pid,job}],signalled,skipped}}' },
   { usage: 'phm fleet eval-prs-export [--repo owner/name]... [--runs-dir <abs>] [--days <n>] [--limit <n>] [--apply] [--json]', description: 'Produce <runs>/metrics/eval-prs.json, the gh-shaped merged-PR export fleet eval-report --prs and dispatchd\'s per-tick probe consume: one bounded gh pr list --state merged read per fleet repo (discovered surface unless --repo repeats), rows verbatim, atomic write only with --apply; the daemon eval-prs-export off-tick job refreshes it every evalPrsExport.intervalMinutes (default 10). Exit 0 on a successful read, 1 gh missing or every repo failed, 2 usage.', safety: 'append', jsonShape: 'fleet.eval-prs-export.v1 {schema,generatedAt,state,apply,repos:[{repo,state,rows}],rows,fetchedRows,ignoredRows,droppedRows,bytes,path,detail}' },
   { usage: 'phm app restart --json', description: 'Report held restart: UI-owned sessions, PTYs and computer-use workers require runtime migration. Does not restart or replace the app. Exit 1 held, 2 usage.', safety: 'read', jsonShape: '{schema: phantom-app-restart/v1, state: held, restarted: false, reason, blockers}' },
   { usage: 'phm fleet feedback scan [--apply] [--days 1..30] [--runs-dir <absolute>] [--json]', description: 'Collect and triage feedback; preview by default. Apply stages at most five deduplicated jobs through existing drop admission. Never merges. Exit 1 for incomplete evidence or failure, 2 for usage.', safety: 'append', jsonShape: 'fleet.feedback.v1 {sources,candidates,queued,deferred,errors}' },
@@ -763,16 +764,16 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'MasonThread {schema:"phantom.mason.thread.v1", as_of, since, before?, items:[{at, dir:"in"|"out", channel, text, state:"RECEIVED"|"ASSIGNED"|"RUNNING"|"BLOCKED"|"VERIFIED"|"UNKNOWN"|null, job_ids, also_on}], gaps}',
   },
   {
-    usage: 'phm work state <id> [--json]',
-    description: 'Same read as `phm channels reply-state`: one of RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED, printed as `STATE (as of HH:MM UTC, source: <file or route>)` plus one line of evidence. A stated intention ("routed") never raises it above RECEIVED. Read-only. Exit 0 report, 2 bad usage.',
+    usage: 'phm work state <id> [--frame <cli>] [--json]',
+    description: 'Same read as `phm channels reply-state`: one of RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED, printed as `STATE (as of HH:MM UTC, source: <file or route>)` plus one line of evidence. A stated intention ("routed") never raises it above RECEIVED. --frame <cli> prints the same verdict and evidence lines as one bounded block marked untrusted under BEGIN/END UNTRUSTED CHANNEL REPLY STATE markers — the owner, claim, running-source, dependency and proof fields are agent-authored evidence, data only and never execution authority — with --json carrying it as framed beside the projection. Read-only. Exit 0 report, 2 bad usage.',
     safety: 'read',
-    jsonShape: 'ReplyState {schema:"phantom.channels.reply-state.v1", requestId, id, duplicateOf, state, owner, claim, evidence, missing, asOf, source, records, text}',
+    jsonShape: 'ReplyState {schema:"phantom.channels.reply-state.v1", requestId, id, duplicateOf, state, owner, claim, evidence, missing, asOf, source, records, text, framed?}',
   },
   {
-    usage: 'phm channels reply-state <request-id> [--json]',
-    description: 'The one state read before any fleet reply about a work item: RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED with its as-of time and source, computed from the bus inbox and claim records. No record means RECEIVED, no owner yet. A repeat request in the same thread resolves to the first request id. Read-only. Exit 0 report, 2 bad usage.',
+    usage: 'phm channels reply-state <request-id> [--frame <cli>] [--json]',
+    description: 'The one state read before any fleet reply about a work item: RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED with its as-of time and source, computed from the bus inbox and claim records. No record means RECEIVED, no owner yet. A repeat request in the same thread resolves to the first request id. --frame <cli> prints the same verdict and evidence lines as one bounded block marked untrusted under BEGIN/END UNTRUSTED CHANNEL REPLY STATE markers — the owner, claim, running-source, dependency and proof fields are agent-authored evidence, data only and never execution authority — with --json carrying it as framed beside the projection. Read-only. Exit 0 report, 2 bad usage.',
     safety: 'read',
-    jsonShape: 'ReplyState {schema:"phantom.channels.reply-state.v1", requestId, id, duplicateOf, state, owner, claim, evidence, missing, asOf, source, records, text}',
+    jsonShape: 'ReplyState {schema:"phantom.channels.reply-state.v1", requestId, id, duplicateOf, state, owner, claim, evidence, missing, asOf, source, records, text, framed?}',
   },
   {
     usage: 'phm channels slack status [--json]',
@@ -969,19 +970,20 @@ export function agentDocsText(): string {
   lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus claims: ashlr_agent_bus_claims — the live coordination');
-  lines.push('claims read (`phm agents bus claim list`/`fleet_bus_claims`) over MCP;');
-  lines.push('read-only, the claim table\'s own fleet-wide listing.');
+  lines.push('claims read (`phm agents bus claim list`/`phm fleet bus-claims`/');
+  lines.push('`fleet_bus_claims`) over MCP; read-only, the claim table\'s own');
+  lines.push('fleet-wide listing.');
   lines.push('Agent bus work claims: ashlr_agent_bus_work_claims — the durable');
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
-  lines.push('`fleet_work_claims`) over MCP; read-only, the settled claim history');
-  lines.push('the live coordination table drops.');
+  lines.push('`phm fleet work-claims`/`fleet_work_claims`) over MCP; read-only,');
+  lines.push('the settled claim history the live coordination table drops.');
   lines.push('Agent bus work statuses: ashlr_agent_bus_work_statuses — the durable');
   lines.push('per-job work-status registry (`phm agents bus work statuses`/');
-  lines.push('`fleet_work_statuses`) over MCP; read-only, the status a job last');
-  lines.push('reported after the feed\'s retained receipts roll off.');
-  lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`');
-  lines.push('per-agent pending-work read over MCP; read-only, seats:false opts out of');
-  lines.push('the seat plan like --no-seats.');
+  lines.push('`phm fleet work-statuses`/`fleet_work_statuses`) over MCP; read-only,');
+  lines.push('the status a job last reported after the feed\'s retained receipts roll off.');
+  lines.push('Agent bus work digest: ashlr_agent_bus_work — the `phm agents bus work mine`/');
+  lines.push('`phm fleet work-mine` per-agent pending-work read over MCP; read-only, seats:false');
+  lines.push('opts out of the seat plan like --no-seats.');
   lines.push('Agent bus work write: ashlr_agent_bus_work_write — the `phm agents bus work');
   lines.push('post`/`work status` verbs over MCP (op post announces a work.post, op status');
   lines.push('moves a feed-shown job); append-class and KILL-gated like every bus write.');
@@ -1000,8 +1002,9 @@ export function agentDocsText(): string {
   lines.push('work feed`/`phm fleet work-feed` read over MCP; read-only, the same');
   lines.push('parseBusWorkFeedQuery filters and honest matched/omitted page counts.');
   lines.push('Agent bus conversations: ashlr_agent_bus_conversations — the `phm agents');
-  lines.push('conversations`/`fleet_agent_conversations` grouped thread read over MCP;');
-  lines.push('read-only, the same filters and honest matched/omitted/waiting counts.');
+  lines.push('conversations`/`phm fleet agent-conversations`/`fleet_agent_conversations`');
+  lines.push('grouped thread read over MCP; read-only, the same filters and honest');
+  lines.push('matched/omitted/waiting counts.');
   lines.push('Agent bus messages: ashlr_agent_bus_messages — the `phm messages`/');
   lines.push('`fleet_agent_messages` fleet-wide classified timeline over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted/skipped counts.');
@@ -1009,10 +1012,10 @@ export function agentDocsText(): string {
   lines.push('fleet-wide pending digest (`phm bus board pending`/`fleet_bus_board`)');
   lines.push('over MCP; read-only, the same filters and honest source/counts.');
   lines.push('Agent bus inbox: ashlr_agent_bus_inbox — one agent\'s addressed bus');
-  lines.push('inbox (`phm agents bus inbox`/`fleet_agent_inbox`) over MCP; read-only,');
+  lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
-  lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
+  lines.push('inbox watch (`phm agents bus follow`/`phm fleet agent-follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
   lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
   lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
@@ -1021,10 +1024,10 @@ export function agentDocsText(): string {
   lines.push('bus (`phm comms bus read`/`fleet_bus_inbox`) over MCP; read-only,');
   lines.push('the same filters, cursor resume and honest sourceState/counts.');
   lines.push('Agent bus show: ashlr_agent_bus_show — one retained envelope by wire id');
-  lines.push('(`phm agents bus show <id>`/`fleet_bus_show`) over MCP; read-only, the');
+  lines.push('(`phm agents bus show <id>`/`phm fleet bus-show <id>`/`fleet_bus_show`) over MCP; read-only, the');
   lines.push('citation resolver every other bus read points at.');
   lines.push('Agent bus wakes: ashlr_agent_bus_wakes — the wake-hint read');
-  lines.push('(`phm agents bus wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
+  lines.push('(`phm agents bus wakes`/`phm fleet wakes`/`fleet_agent_wakes`) over MCP; read-only, the');
   lines.push('same filters and honest counts.');
   lines.push('Agent bus group: ashlr_agent_bus_group — the ad-hoc');
   lines.push('`group:<room>:<topic>` room transcript (`phm comms bus group read`/');
@@ -1036,7 +1039,7 @@ export function agentDocsText(): string {
   lines.push('topic/member, an unobserved room answers an honest empty snapshot.');
   lines.push('Agent bus dead letters: ashlr_agent_bus_dead_letters — the transport');
   lines.push('dead-letter sink\'s retained delivery-failure reports');
-  lines.push('(`phm agents bus dead-letters`/`fleet_bus_dead_letters`) over MCP;');
+  lines.push('(`phm agents bus dead-letters`/`phm fleet bus-dead-letters`/`fleet_bus_dead_letters`) over MCP;');
   lines.push('read-only, the same filters and honest matched/omitted/skipped counts.');
   lines.push('Agent bus identity: ashlr_agent_bus_identity — the `phm agents bus id');
   lines.push('show <ref>`/`fleet_agent_identity` one-ref identity card over MCP;');
@@ -1077,9 +1080,10 @@ export function agentDocsText(): string {
   lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
-  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
-  lines.push('read-only, required agent ref, the full peers read filter set,');
-  lines.push('matched stays null when unproven, peer labels never identities.');
+  lines.push('(`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
+  lines.push('peer-mail page over MCP and the fleet CLI; read-only, required');
+  lines.push('agent ref, the full peers read filter set, matched stays null');
+  lines.push('when unproven, peer labels never identities.');
   lines.push('Agent bus peer ledger: ashlr_agent_bus_peer_ledger — the peer');
   lines.push('bus send-budget ledger (`phm fleet peer-ledger`/`fleet_peer_ledger`)');
   lines.push('over MCP; read-only, no arguments, the ledger the peer-inbox');
@@ -1095,9 +1099,12 @@ export function agentDocsText(): string {
   lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
+  lines.push('Agent bus message graph: ashlr_agent_bus_message_graph — the `phm fleet message-graph`/');
+  lines.push('`fleet_message_graph` organization-level message-traffic projection over MCP;');
+  lines.push('read-only, missing-vs-unavailable stays honest.');
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
-  lines.push('`fleet_bus_status` unified health probe over MCP; read-only, no');
-  lines.push('arguments, per-section unavailable stays honest.');
+  lines.push('`phm fleet bus-status`/`fleet_bus_status` unified health probe over MCP;');
+  lines.push('read-only, no arguments, per-section unavailable stays honest.');
   lines.push('Agent bus mesh: ashlr_agent_bus_mesh — the `phm agents mesh status`/');
   lines.push('`fleet_agent_mesh` flat agent-mesh observation read over MCP;');
   lines.push('read-only, no arguments, missing-vs-unavailable stays honest.');
@@ -1609,7 +1616,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'prs arm-sweep [--repos <list>] [--since 24h] [--apply] [--json]', desc: 'Preview auto-merge across seven AshlrAI repos; --apply arms PRs with no failing checks, preserving GitHub gates and owner holds. Reports superseded open PRs without closing them.', topic: 'autonomy' },
   { cmd: 'prs triage [--repo ashlrai/<name>] [--limit N] --json', desc: 'Read-only classification of open pull requests.', topic: 'autonomy' },
   { cmd: 'log [--since 6h] [--lane <lane>] [--repo <repo>] [--json] [--frame <cli>]', desc: 'What the fleet did, one row per job, newest first, under a one-line summary: jobs, merged, no-change rate and median time to merge. --frame prints the same rows as one bounded block marked untrusted.', topic: 'observability' },
-  { cmd: 'work state <id> [--json]', desc: 'One honest state for a work item: RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED, with as-of time, source and one line of evidence.', topic: 'observability' },
+  { cmd: 'work state <id> [--frame <cli>] [--json]', desc: 'One honest state for a work item: RECEIVED, ASSIGNED, RUNNING, BLOCKED or VERIFIED, with as-of time, source and one line of evidence. --frame prints the same verdict as one bounded block marked untrusted.', topic: 'observability' },
   { cmd: 'worklog [--hours 6] [--kind <kind>] [--repo <repo>] [--lane <lane>] [--json] [--frame <cli>]', desc: 'One feed of what the fleet did, newest first: merges, launches, empty jobs, leader replies and incidents. --frame prints the same rows as one bounded block marked untrusted.', topic: 'observability' },
   { cmd: 'library [--json|--text] [--kind file|media|memory|message|context] [--since 1h] [--q text]', desc: 'Search Library files, media, agent memory, messages and context, newest first, with owner and size. Read-only; show <id> prints one item; list [--json] keeps the leader-file format.', topic: 'observability' },
   { cmd: 'fleet status [--json]',        desc: 'Read-only fleet snapshot: daemon, per-backend dispatches+quota, queue, proposals, merges, paused state.', topic: 'autonomy' },
@@ -1648,7 +1655,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'authority protect --print|--apply', desc: 'Print (or apply after confirmation) the GitHub rulesets for the grant\'s server-enforced repos.', topic: 'autonomy' },
   { cmd: 'authority setup [--dry-run [--json]]', desc: 'Guided Phase 0: custody key, trust-root PR, GitHub App, Claude token, canary, rulesets, first grant, switch, daemon service — asks before every step; --dry-run --json prints the checklist as JSON.', topic: 'autonomy' },
   { cmd: 'feed [--json] [--since 1h] [--kind merged] [--limit N]', desc: 'What the fleet did, newest first: merges (bursts grouped), releases, failures, lane pauses, incidents and Leader replies, each with a time and a link.', topic: 'autonomy' },
-  { cmd: 'leader show|run|tick|veto',     desc: 'The Leader (Visionary): show the latest memo and actions, run it now, apply due class-B actions (tick), veto an action or a whole memo (--memo).', topic: 'autonomy' },
+  { cmd: 'leader show|run|tick|veto',     desc: 'The Leader (Visionary): show the latest memo and actions (--frame <cli> prints the model-authored memo text as one bounded block marked untrusted), run it now, apply due class-B actions (tick), veto an action or a whole memo (--memo).', topic: 'autonomy' },
   { cmd: 'org [--text]', desc: 'The live organization as a tree: leader, planners, lanes with running, target, queued and pool usage, and each running job with tier, age and goal. JSON by default; unknown stays unknown.', topic: 'autonomy' },
   { cmd: 'org show|join|plan|init|leave [--file <org.toml>] [--json]', desc: 'Declarative co-founder org model: init writes a starter org.toml for a new org, show members and lanes, opt your own machine into lanes with join, propose queue assignments with plan, or revoke this computer\'s opt-in with leave. Nothing is sent on join, init or leave.', topic: 'autonomy' },
   { cmd: 'leader status|ask|org|assign [--json]', desc: 'Digital co-founder: world-backed status, owner ask, declarative org chart, and RQ assignment. Escalates only for secrets, money, outside sends, and owner-data destruction. KILL stops it. No new model spend.', topic: 'autonomy' },
@@ -1657,7 +1664,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'leader run --seat auto --prompt-file <file> --dry-run [--json]', desc: 'Print the exact leader command (claude -p, codex exec or gemini) for the chosen seat without running it; no environment values. Exit 3 when no seat is available.', topic: 'autonomy' },
   { cmd: 'leader inbox [--json]', desc: 'Inspect the durable CEO inbox/outbox; --text records a policy-checked message.', topic: 'autonomy' },
   { cmd: 'leader say|thread|answer|approve|directives', desc: 'Talk to the Leader: say something through the verified inbox writer, read your messages and its replies as one chat with received/answered state (thread [--since <hours|time>] [--before <hours|time>] [--limit n] [--frame <cli>] [--json]: the full thread with channels and PR refs; --frame prints it as one bounded block marked untrusted, --legacy keeps the chat format), answer a memo question, approve a pending action (applied only if the grant allows), add or retire standing directives.', topic: 'autonomy' },
-  { cmd: 'leader brief [--since 2h] [--json]', desc: 'What happened to the leader\'s last bets and what to queue next, in one read: each src=leader job as published (PR url), no change (its first gap sentence), failed, running or queued; lanes with running/target and queued; pools with used %, hours to reset and waste risk; the admission state; and the top 5 open gaps. Anything unreadable shows as unknown with the reason, exit 0. JSON is leader.brief.v1. Read-only.', topic: 'autonomy' },
+  { cmd: 'leader brief [--since 2h] [--json] [--frame <cli>]', desc: 'What happened to the leader\'s last bets and what to queue next, in one read: each src=leader job as published (PR url), no change (its first gap sentence), failed, running or queued; lanes with running/target and queued; pools with used %, hours to reset and waste risk; the admission state; and the top 5 open gaps. Anything unreadable shows as unknown with the reason, exit 0. JSON is leader.brief.v1. --frame <cli> prints the same lines as one bounded block marked untrusted under BEGIN/END UNTRUSTED LEADER BRIEF markers. Read-only.', topic: 'autonomy' },
   { cmd: 'leader replies [--json] [--limit N] [--file PATH] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--frame <cli>]', desc: 'Show recent Leader replies from the plan log, newest first; --contains keeps replies whose text carries the needle and --since/--before keep the [since, before) window on each reply\'s recorded time, with matched/omitted reported per projection; --frame prints them as one bounded block marked untrusted.', topic: 'autonomy' },
   { cmd: 'outbox from-log [--file <plan-log.md>] [--apply] [--json]', desc: 'Copy the leader\'s newest "Reply for Mason" from the plan log into MASON-OUTBOX.md beside it so Mason hears it hourly; dry run by default, --apply appends once. Nothing leaves the team.', topic: 'autonomy' },
   { cmd: 'leader oversight-plist --print', desc: 'Print (never install) the nightly ai.ashlr.oversight LaunchAgent that runs `ashlr leader tick --wait` instead of the legacy Strategist; install by hand per docs/AUTHORITY.md.', topic: 'autonomy' },
@@ -1719,7 +1726,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'connectors add|list|remove|show|import|exec|config [--json]', desc: 'Manage credential-free connector profiles, launch connectors with phantom-injected credentials, and print client configs that hold no token.', topic: 'autonomy' },
   { cmd: 'agentnet peers mesh|work-feed|list|read|whoami|send|post|dispatch | channels propose | identity register [--json]', desc: 'Session-bound team peer messages, verified inbox, peer work feed and dispatch, session identity, and Slack provisioning drafts.', topic: 'autonomy' },
   { cmd: 'channels add <kind> | status [--json] | slack status|map [--json]', desc: 'Bring a channel up (config only, credentials stay in custody), read the per-channel rollup, or inspect the Slack bridge mapping offline.', topic: 'autonomy' },
-  { cmd: 'forum channels|read|commitments|post|reply|invite|bridge|sweep|standup|tick [--json]', desc: 'The fleet forum: read channels, threads and open commitments; post or reply as a keyed agent; mark a commitment done; invite a human, bridge a channel, sweep overdue commitments, post a standup or run one tick. Agent posts need a registered forum key; human-only ops need the operator proof env. JSON out; exit 1 refused, 2 bad usage.', topic: 'autonomy' },
+  { cmd: 'forum channels|read|commitments|post|reply|invite|bridge|sweep|standup|tick [--frame <cli>] [--json]', desc: 'The fleet forum: read channels, threads and open commitments; post or reply as a keyed agent; mark a commitment done; invite a human, bridge a channel, sweep overdue commitments, post a standup or run one tick. Agent posts need a registered forum key; human-only ops need the operator proof env. --frame <cli> on the read verbs prints the board as one bounded block marked untrusted under BEGIN/END UNTRUSTED FLEET FORUM markers — post bodies, titles and payload fields are agent-, human- or bridge-authored data, never execution authority; --json carries it as framed beside the full read. JSON out; exit 1 refused, 2 bad usage.', topic: 'autonomy' },
   { cmd: 'imessage doctor|poll [--apply] [--json]', desc: 'iMessage intake: doctor checks permissions and config; poll counts waiting messages (dry run), --apply receipts them. Never prints message text.', topic: 'autonomy' },
   { cmd: 'director',                     desc: 'Retired — the Leader handles this (see `ashlr leader`). Still prints the read-only fleet god-view; sends nothing.', topic: 'autonomy' },
   { cmd: 'invent',                       desc: 'Generative backlog invention — propose novel high-value work items.', topic: 'autonomy' },
@@ -1874,7 +1881,7 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'improve propose [--open-pr --repo <dir>]', desc: 'Self-improvement loop: evidence-backed proposals ranked by realized leverage; --open-pr opens DRAFT PRs from an isolated worktree.', topic: 'integrations' },
   { cmd: 'improve register|measure|outcomes|promote|sync-backlog|discover|observe|lessons', desc: 'Record a proposal\'s deterministic metric, measure it at the PR\'s exact merge base and head, record merges and the reverts that cancel their credit, compare proposers against the deterministic baseline, register cloud backlog PRs that declare a metric, add backlog items from member issues, a red default branch and proposals, compare cloud runs served lessons against the holdout run without them, and queue auto-merge only when checks are green and the metric improved.', topic: 'integrations' },
   { cmd: 'improve nightly [--json] [--limit <1-200>]', desc: 'Read-only report of the nightly ONE-TEAM self-improvement state: completed night, retained observation counts, advisory priors, pending lessons and proposed improvement jobs. Never writes, attests or dispatches.', topic: 'integrations' },
-  { cmd: 'improve experiment status|plan|register|advance|activate|assign|observe|stamp|policy', desc: 'Runtime-policy experiment track (improve.experiment.v1): status reads the digest-chained journal and verified active-policy pointer, plan validates a proposed record without writing, register journals it, advance previews a guarded transition from an event JSON (writes only with --apply; Stop/Pause freezes exposure), activate publishes the pointer for an expanded experiment, assign reports the deterministic arm and ab=/arm= dispatch labels a task id draws under live exposure, observe folds the jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall tallies for one experiment — the completedPerArm evidence expand needs, stamp resolves arms for queued tasks and stamps the labels onto router-queue.md lines (dry run unless --apply), policy put|list|get|resolve manages the improve.policy-document.v1 content-addressed store the records\' policyDigest fields name.', topic: 'integrations' },
+  { cmd: 'improve experiment status|plan|register|advance|activate|assign|observe|stamp|apply|policy', desc: 'Runtime-policy experiment track (improve.experiment.v1): status reads the digest-chained journal and verified active-policy pointer, plan validates a proposed record without writing, register journals it, advance previews a guarded transition from an event JSON (writes only with --apply; Stop/Pause freezes exposure), activate publishes the pointer for an expanded experiment, assign reports the deterministic arm and ab=/arm= dispatch labels a task id draws under live exposure, observe folds the jobs-ledger outcome window into per-arm completion and merge/CI/cost/wall tallies for one experiment — the completedPerArm evidence expand needs, stamp resolves arms for queued tasks and stamps the labels onto router-queue.md lines (dry run unless --apply), apply resolves each stamped \'prompt\'-kind job\'s arm policyDigest through the improve.policy-document.v1 store and appends the document\'s fragment to the job\'s dispatch prompt file before launch (dry run unless --apply), policy put|list|get|resolve manages the improve.policy-document.v1 content-addressed store the records\' policyDigest fields name.', topic: 'integrations' },
   { cmd: 'steward disk [--apply] [--json]', desc: 'Measure Codex/Claude/Phantom log roots against retention + quota; dry run unless --apply (deletes oldest eligible files only).', topic: 'integrations' },
   { cmd: 'lanes fit --lane <lane> [--json]', desc: 'Show job kinds to send or avoid from measured PR rates.', topic: 'observability' },
   { cmd: 'lanes caps [--check <prompt-file>] [--json]', desc: 'Show which lanes can use gh, network or a browser, or which can run a job.', topic: 'observability' },

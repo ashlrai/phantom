@@ -2619,6 +2619,7 @@ export function createLiveTickHooks(options: CreateLiveTickHooksOptions = {}): L
         repo: record.repo,
         prNumber: record.prNumber,
         proposalId: record.proposalId,
+        revertsLandingId: record.revertsLandingId ?? null,
       });
       let registered: RegisterLandingResult;
       try {

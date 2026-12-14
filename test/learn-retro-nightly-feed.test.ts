@@ -727,4 +727,84 @@ describe('ensureNightlyInputs', () => {
     // the empty review file still means "the task producer looked".
     expect(await readReviewsInput()).toEqual([]);
   });
+
+  /** The termination journals the jobs feed joins: runs-root dispatch-events.log plus queue/job-stops.jsonl and queue/stuck-jobs.jsonl. */
+  async function writeTerminationJournals(journals: {
+    events?: readonly string[];
+    stops?: readonly Record<string, unknown>[];
+    ghosts?: readonly Record<string, unknown>[];
+  }): Promise<void> {
+    await mkdir(runsDir, { recursive: true, mode: 0o700 });
+    if (journals.events !== undefined) {
+      await writeFile(join(runsDir, 'dispatch-events.log'), `${journals.events.join('\n')}\n`, { mode: 0o600 });
+    }
+    if (journals.stops !== undefined || journals.ghosts !== undefined) {
+      await mkdir(join(runsDir, 'queue'), { recursive: true, mode: 0o700 });
+    }
+    if (journals.stops !== undefined) {
+      await writeFile(join(runsDir, 'queue', 'job-stops.jsonl'),
+        `${journals.stops.map((row) => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
+    }
+    if (journals.ghosts !== undefined) {
+      await writeFile(join(runsDir, 'queue', 'stuck-jobs.jsonl'),
+        `${journals.ghosts.map((row) => JSON.stringify(row)).join('\n')}\n`, { mode: 0o600 });
+    }
+  }
+
+  it('folds termination-journal kills into failed jobs the ledger never resolved', async () => {
+    await writeLedger([
+      // A watchdog-killed job: launch and exit-124 finish rows but no
+      // terminal verdict — exactly what the REAP journal records.
+      { event: 'launch', job: 'RQ-K1', repo: 'ashlrai/phantom', lane: 'codex', ts: '2026-10-25T20:00:00.000Z' },
+      { event: 'finish', job: 'RQ-K1', repo: 'ashlrai/phantom', lane: 'codex', exit_code: 124, ts: '2026-10-25T23:50:00.000Z' },
+      // A ghost-closed job: its process died before writing any verdict.
+      { event: 'launch', job: 'RQ-G1', repo: 'ashlrai/phantom', lane: 'work', ts: '2026-10-25T20:00:00.000Z' },
+      fleetRow(),
+    ]);
+    await writeTerminationJournals({
+      events: ['2026-10-25T23:55:00Z REAP TIMEOUT RQ-K1 lane=codex age=3700s limit=3600s'],
+      ghosts: [{ at: '2026-10-25T23:40:00Z', job: 'RQ-G1', action: 'ghost-closed' }],
+    });
+    await ensureNightlyInputs({ runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [] });
+    const jobs = await readJobsInput();
+    expect(jobs.map((job) => [job.id, job.arm, job.status])).toEqual(expect.arrayContaining([
+      ['RQ-K1', 'codex', 'failed'],
+      ['RQ-G1', 'work', 'failed'],
+      ['RQ-TEST-1', 'work', 'succeeded'],
+    ]));
+  });
+
+  it('keeps recorded merges authoritative over kill stamps on either side of the verdict', async () => {
+    await writeLedger([
+      // The kill lands after the merge stamp — a posthumous reap of a
+      // lingering process must not flip the recorded verdict.
+      fleetRow({ job: 'RQ-BOTH', lane: 'codex', state: 'MERGED', ts: '2026-10-25T23:00:00.000Z' }),
+      // A job killed, relaunched and merged: the later merge stands.
+      { event: 'launch', job: 'RQ-RELAUNCH', repo: 'ashlrai/phantom', lane: 'codex', ts: '2026-10-25T19:00:00.000Z' },
+      fleetRow({ job: 'RQ-RELAUNCH', lane: 'codex', state: 'MERGED', ts: '2026-10-25T23:00:00.000Z' }),
+    ]);
+    await writeTerminationJournals({
+      stops: [
+        { at: '2026-10-25T20:30:00Z', id: 'RQ-RELAUNCH', pids: [21], outcome: 'stopped', by: 'stuck-jobs' },
+        { at: '2026-10-25T23:30:00Z', id: 'RQ-BOTH', pids: [22], outcome: 'stopped', by: 'stuck-jobs' },
+      ],
+    });
+    await ensureNightlyInputs({ runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [] });
+    const jobs = await readJobsInput();
+    expect(jobs.map((job) => [job.id, job.status])).toEqual(expect.arrayContaining([
+      ['RQ-BOTH', 'succeeded'],
+      ['RQ-RELAUNCH', 'succeeded'],
+    ]));
+  });
+
+  it('emits no job for a kill the retained ledger cannot attribute', async () => {
+    await writeLedger([fleetRow()]);
+    await writeTerminationJournals({
+      ghosts: [{ at: '2026-10-25T23:30:00Z', job: 'RQ-GHOST', action: 'ghost-closed' }],
+    });
+    await ensureNightlyInputs({ runsDir, nowMs: NOW, cloudTasks: () => [], devinTasks: () => [] });
+    // The synthesized row carries no repo and the job has no ledger rows to
+    // prove one — unknown stays unknown, never fabricated.
+    expect((await readJobsInput()).map((job) => job.id)).toEqual(['RQ-TEST-1']);
+  });
 });

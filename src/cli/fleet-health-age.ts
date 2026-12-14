@@ -12,6 +12,10 @@ export async function cmdFleetHealthAge(
     return 0;
   }
   if (args.some(arg => !['--json', '--service', '--log', '--diagnose'].includes(arg)) || new Set(args).size !== args.length) {
+    // --json answers the standard read-only command envelope on stdout —
+    // {schemaVersion, command, readOnly, error:{code,message,fix}} — read off
+    // raw argv since the failing token can precede the flag.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'health-age', readOnly: true, error: { code: 'usage', message: USAGE.split('\n')[0], fix: 'Run: phm fleet health-age --help' } }));
     console.error(USAGE);
     return 2;
   }

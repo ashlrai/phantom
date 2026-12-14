@@ -73,9 +73,9 @@ export interface MergeBatchPr {
 }
 
 /** Snapshot shapes the parser accepts — all forms a `gh pr list` page already takes. */
-export type MergeBatchInputKind = 'gh-pr-list' | 'merge-backlog' | 'pr-hygiene';
+type MergeBatchInputKind = 'gh-pr-list' | 'merge-backlog' | 'pr-hygiene';
 
-export interface MergeBatchPrsParseOk {
+interface MergeBatchPrsParseOk {
   ok: true;
   kind: MergeBatchInputKind;
   /** Canonical owner/name when the snapshot envelope carries one. */
@@ -93,7 +93,7 @@ export interface MergeBatchPrsParseOk {
   /** Rows repeating an already-seen PR number (first sighting wins). */
   duplicates: number;
 }
-export type MergeBatchPrsParse = MergeBatchPrsParseOk | { ok: false; reason: string };
+type MergeBatchPrsParse = MergeBatchPrsParseOk | { ok: false; reason: string };
 
 const bounded = (value: unknown, max = MAX_TEXT_CHARS): string =>
   typeof value === 'string' ? value.slice(0, max) : '';
@@ -226,11 +226,11 @@ export function parseMergeBatchPrs(raw: unknown): MergeBatchPrsParse {
 // The plan
 // ---------------------------------------------------------------------------
 
-export type MergeBatchWave = 'clean' | 'rebase';
-export type MergeBatchRebase = 'none' | 'expected' | 'already-required';
-export type MergeBatchRiskLevel = 'low' | 'medium' | 'high';
+type MergeBatchWave = 'clean' | 'rebase';
+type MergeBatchRebase = 'none' | 'expected' | 'already-required';
+type MergeBatchRiskLevel = 'low' | 'medium' | 'high';
 
-export interface MergeBatchPlanPr {
+interface MergeBatchPlanPr {
   number: number;
   /** Bounded and secret-scrubbed — a title is untrusted text. */
   title: string;
@@ -260,7 +260,7 @@ export interface MergeBatchRisk {
   reasons: string[];
 }
 
-export interface MergeBatch {
+interface MergeBatch {
   /** B1..Bn assigned after the plan's batch ordering. */
   id: string;
   /** `serial` batches must merge in `order`; `independent` batches are single PRs. */
@@ -306,7 +306,7 @@ export interface MergeBatchPlan {
   order: number[];
 }
 
-export interface MergeBatchPlanInput {
+interface MergeBatchPlanInput {
   prs: readonly MergeBatchPr[];
   repo?: string | null;
   /** Counts carried over from the parse so the plan reports honestly. */
