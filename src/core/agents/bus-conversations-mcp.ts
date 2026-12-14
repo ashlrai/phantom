@@ -53,7 +53,9 @@
  * `before` the same grammar as the exclusive upper bound composing with
  * `since` into one `[since, before)` window on last activity,
  * `contains` the bounded needle `busReadContains` normalizes over each
- * member message's scrubbed one-line subject — never the raw body — and
+ * member message's scrubbed one-line subject — never the raw body —
+ * `repo` an `owner/name` repo slug the same `busWorkFeedRepoKey`
+ * normalization every bus read's repo filter applies — and
  * `limit` an integer in 1–1024. Unknown keys, wrong types, caller roots
  * and malformed values are all refused before the store is touched.
  *
@@ -72,6 +74,7 @@
  * posts, claims, acks, replies or writes.
  */
 import { busReadContains } from './bus-unified.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
@@ -87,7 +90,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 const CONVERSATION_KEYS = new Set([
   'agent', 'waiting', 'blocked', 'state', 'job', 'waitingOn', 'since', 'before', 'contains',
   'inReplyTo', 'id', 'channel', 'topic', 'priority', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind',
-  'result', 'kind', 'key', 'limit',
+  'result', 'kind', 'key', 'repo', 'limit',
 ]);
 const LABEL_KEYS = ['agent', 'job', 'waitingOn', 'inReplyTo', 'id', 'from', 'excludeFrom', 'to', 'with', 'thread', 'bodyKind'] as const;
 /** The same page cap `phm agents conversations --limit` and the API param share. */
@@ -140,6 +143,8 @@ export interface AgentBusConversationsArgs {
   kind?: AgentMessageKind;
   /** Keep only threads where at least one member message's body declares a claim key overlapping this v2 claim key — the shared `--key` rule. */
   key?: string;
+  /** Keep only threads where at least one member message's body provably scopes to this `owner/name` repo — the shared `--repo` rule. */
+  repo?: string;
   /** Cap the returned threads, longest-waiting order kept; `matched` still reports the full filtered count. */
   limit?: number;
 }
@@ -234,6 +239,14 @@ export function parseAgentBusConversationsArgs(args: Record<string, unknown>): A
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     parsed.key = key;
   }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    // The owner/name slug grammar `busWorkFeedRepoKey` owns — the same
+    // normalization every bus read's `--repo` applies; a malformed value
+    // is refused before the store is touched, never a silently emptied page.
+    if (typeof repo !== 'string' || busWorkFeedRepoKey(repo) === undefined) return null;
+    parsed.repo = repo;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > CONVERSATIONS_LIMIT_MAX) return null;
@@ -300,6 +313,7 @@ export async function readAgentBusConversations(
     ...(args.result === undefined ? {} : { result: args.result }),
     ...(args.kind === undefined ? {} : { kind: args.kind }),
     ...(args.key === undefined ? {} : { key: args.key }),
+    ...(args.repo === undefined ? {} : { repo: args.repo }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   };
   const result: AgentConversations = read(query);

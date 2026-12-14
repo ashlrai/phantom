@@ -35,6 +35,7 @@ import {
 } from './bus-unified.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import { WORK_RESULT_OUTCOMES, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { BUS_INBOX_MAX_READ } from '../fleet/bus-inbox.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseSince } from '../fleet/agent-messages.js';
@@ -48,7 +49,7 @@ const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
 const INBOX_KEYS = new Set([
   'agent', 'after', 'limit', 'matched',
-  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key',
+  'thread', 'from', 'excludeFrom', 'with', 'priority', 'kind', 'job', 'since', 'before', 'channel', 'topic', 'contains', 'inReplyTo', 'id', 'bodyKind', 'result', 'key', 'repo',
 ]);
 const LABEL_KEYS = ['thread', 'from', 'excludeFrom', 'with', 'job', 'inReplyTo', 'id', 'bodyKind'] as const;
 
@@ -71,6 +72,8 @@ export interface AgentBusInboxFilters {
   bodyKind?: string;
   result?: WorkResultOutcome;
   key?: string;
+  /** Keep only mail whose body provably scopes to this `owner/name` repo — the normalized lowercase key `busWorkFeedRepoKey` returns. */
+  repo?: string;
 }
 
 export interface AgentBusInboxArgs {
@@ -94,9 +97,10 @@ export interface AgentBusInboxArgs {
  * the P0–P3 priority enum, the
  * four delivery kinds, the channel-name schema `channel` and `topic`
  * share, the shared `since` grammar, the bounded `contains` needle
- * normalized by `busReadContains` and the v2 claim-key grammar `key`
+ * normalized by `busReadContains`, the v2 claim-key grammar `key`
  * validates through `parseClaimKey` (wider than the printable-label bound —
- * a `path:` glob may carry spaces). Unknown
+ * a `path:` glob may carry spaces) and the `owner/name` repo slug `repo`
+ * normalizes through `busWorkFeedRepoKey`. Unknown
  * keys, wrong types, caller roots and malformed values are all refused
  * before the store is touched.
  */
@@ -137,6 +141,13 @@ export function parseAgentBusInboxArgs(args: Record<string, unknown>): AgentBusI
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     filters.key = key;
+  }
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
   }
   const channel = args.channel;
   if (channel !== undefined) {

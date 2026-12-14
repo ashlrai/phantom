@@ -65,7 +65,7 @@ export function parkedWords(waiting: readonly GapLaneWaiting[]): string {
 const when = (iso: string): string => new Date(iso).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 
 /** Pick the lane for one gap: gh work only on codex-personal, everything else the best open lane. Null when none has room. */
-export function pickGapLane(room: GapLaneRoom, needsGh: boolean): string | null {
+function pickGapLane(room: GapLaneRoom, needsGh: boolean): string | null {
   const order = needsGh ? ['codex-personal'] : GAP_LANE_ORDER;
   return order.find(lane => room.open.some(o => o.lane === lane && o.free > 0)) ?? null;
 }

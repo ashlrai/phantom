@@ -246,6 +246,69 @@ describe('standalone join advertises the planned local lane caps', () => {
     expect(store.state.nodes[0]!.caps).toEqual(['build', 'omlx', 'omlx-work', 'phm-9.9.9']);
   });
 
+  it('replaces a --caps local tier the plan does not produce and names it', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    // The plan tops out at omlx-work on this machine: an explicit omlx-frontier
+    // would advertise a tier no `omlx serve` can fill, so the plan's own set
+    // stands and the dropped spelling is reported, not silently kept.
+    const { code, store, out } = await joinOnce('n-tier-mismatch', deps({ headroom: headroom() }), 'omlx-frontier,build', () => '9.9.9');
+    expect(code).toBe(0);
+    expect(store.state.nodes[0]!.caps).toEqual(['build', 'omlx', 'omlx-work', 'phm-9.9.9']);
+    expect(out['caps']).toEqual(['build', 'omlx', 'omlx-work', 'phm-9.9.9']);
+    expect(out['replacedLocalModelCaps']).toEqual(['omlx-frontier']);
+  });
+
+  it('does not report a requested local cap the plan does produce', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    // `omlx` is in the plan's set, so the requested spelling survives through
+    // the union — the same `c !== reported` rule the version stamp applies.
+    const { out } = await joinOnce('n-tier-match', deps({ headroom: headroom() }), 'omlx,build');
+    expect(out['caps']).toEqual(['build', 'omlx', 'omlx-work']);
+    expect(out['replacedLocalModelCaps']).toBeUndefined();
+  });
+
+  it('drops a requested local cap when the plan backs off and reports it', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    // Memory pressure holds the plan at zero local caps: a fresh join has no
+    // prior advertisement to preserve, so the requested omlx cap is not carried
+    // and the reply names the plan verdict that replaced it.
+    const { store, out } = await joinOnce('n-plan-held', deps({ headroom: headroom(60, 0, 4) }), 'omlx,build');
+    expect(store.state.nodes[0]!.caps).toEqual(['build']);
+    expect(out['caps']).toEqual(['build']);
+    expect(out['replacedLocalModelCaps']).toEqual(['omlx']);
+    expect(out['localLanes']).toEqual({ state: 'held', reason: expect.stringContaining('memory') });
+  });
+
+  it('keeps a requested local cap verbatim when the lane probe cannot run', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    // A probe that cannot run is the same unknown the version cap treats as
+    // pass-through: the requested caps stay as typed and nothing is reported.
+    const { store, out } = await joinOnce('n-probe-null',
+      deps({ totalBytes: () => { throw new Error('sysctl unavailable'); } }), 'omlx-frontier,build');
+    expect(store.state.nodes[0]!.caps).toEqual(['build', 'omlx-frontier']);
+    expect(out['caps']).toEqual(['build', 'omlx-frontier']);
+    expect(out['replacedLocalModelCaps']).toBeUndefined();
+    expect(out['localLanes']).toBeUndefined();
+  });
+
+  it('prints the plan-owns-local-caps line in text mode', async () => {
+    writeFileSync(configPath, JSON.stringify(enable));
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      const store = new MemoryStore();
+      const code = await cmdNodeFleet('join',
+        ['--node', 'n-tier-text', '--owner', 'mason', '--caps', 'omlx-frontier,build'],
+        { store, phmVersion: () => null, localLanes: deps({ headroom: headroom() }), providerLanes: () => [] });
+      expect(code).toBe(0);
+      const text = lines.join('\n');
+      expect(text).toContain('Local-model caps come from this machine\'s lane plan, not --caps');
+      expect(text).toContain('join advertised omlx, omlx-work');
+      expect(text).toContain('did not carry --caps omlx-frontier');
+      expect(text).toContain('phm node lanes');
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('advertises nothing extra when the lane is absent, disabled or backed off', async () => {
     let r = await joinOnce('n-absent', deps({ headroom: headroom() }), 'build');
     expect(r.store.state.nodes[0]!.caps).toEqual(['build']);
@@ -586,6 +649,82 @@ describe('phm node lanes --init writes the starter local-lanes.json', () => {
       expect(usage.error.code).toBe('usage');
       expect(usage.error.message).toContain('--init');
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it('cmdNode lanes --json marks the read form readOnly and leaves --init unmarked', async () => {
+    // The read-only invocation writes nothing — config, endpoint and cli
+    // probes and node records are all reads — so its --json reply carries
+    // the sibling verbs' `readOnly: true` marker on both envelopes; `--init`
+    // mutates (it writes local-lanes.json) and stays unmarked, the same
+    // boundary `light restock --apply` draws.
+    const run = async (argv: string[]) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await cmdNode(argv, { localLanes: deps() });
+        return JSON.parse(lines.at(-1)!);
+      } finally { vi.restoreAllMocks(); }
+    };
+    // Read form: the plan report is a pure read.
+    const read = await run(['lanes', '--json']);
+    expect(read.command).toBe('lanes');
+    expect(read.readOnly).toBe(true);
+    // --init writes the starter config: a mutating invocation, unmarked.
+    const init = await run(['lanes', '--init', '--json']);
+    expect(init.command).toBe('lanes');
+    expect(init.readOnly).toBeUndefined();
+    // A read-intent usage error still reports the read marker; a write-intent
+    // one (bad flag beside --init) does not.
+    const badRead = await run(['lanes', '--bogus', '--json']);
+    expect(badRead.error.code).toBe('usage');
+    expect(badRead.readOnly).toBe(true);
+    const badInit = await run(['lanes', '--init', '--bogus', '--json']);
+    expect(badInit.error.code).toBe('usage');
+    expect(badInit.readOnly).toBeUndefined();
+  });
+
+  it('cmdNode lanes --json carries localLaneInit only while the config is absent', async () => {
+    // The absent-config plan is the one held state `--init` fixes outright,
+    // and text mode already names the command through localLaneInitHint on the
+    // caps line. The --json report carries the same remediation as the
+    // `localLaneInit` field the join reply and contributor status report for
+    // the identical state, so a scripted consumer reads the runnable pointer
+    // off the report instead of parsing backoffReason prose. The field rides
+    // only while the config is genuinely absent: --init's own reply plans the
+    // file it just wrote (no longer absent), an enabled or disabled config
+    // needs no init, and a malformed one needs the hand edit its parse error
+    // names — localLaneInitCommand's boundary, never a guessed hint.
+    const run = async (argv: string[], laneDeps = deps({ headroom: headroom() })) => {
+      const lines: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+      try {
+        await cmdNode(argv, { localLanes: laneDeps });
+        return JSON.parse(lines.at(-1)!);
+      } finally { vi.restoreAllMocks(); }
+    };
+    // Absent local-lanes.json: the read names the --init that creates it.
+    const absent = await run(['lanes', '--json']);
+    expect(absent.config).toBeNull();
+    expect(absent.plan.backoff).toBe('disabled');
+    expect(absent.localLaneInit).toBe('phm node lanes --init');
+    // --init writes the starter config then plans it: the config is no longer
+    // absent, so the same report drops the field (and stays unmarked — a write).
+    const inited = await run(['lanes', '--init', '--json']);
+    expect(inited.init.status).toBe('written');
+    expect(inited.localLaneInit).toBeUndefined();
+    // A present config — enabled or disabled — never invites an overwrite.
+    writeFileSync(configPath, JSON.stringify(enable));
+    const enabled = await run(['lanes', '--json']);
+    expect(enabled.localLaneInit).toBeUndefined();
+    writeFileSync(configPath, JSON.stringify({ schemaVersion: 1, enabled: false }));
+    const disabled = await run(['lanes', '--json']);
+    expect(disabled.localLaneInit).toBeUndefined();
+    // A malformed config needs the hand edit its parse error names, not --init.
+    writeFileSync(configPath, 'not json');
+    const malformed = await run(['lanes', '--json']);
+    expect(malformed.configError).not.toBeNull();
+    expect(malformed.localLaneInit).toBeUndefined();
   });
 });
 

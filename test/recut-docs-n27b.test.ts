@@ -12,7 +12,15 @@ describe('PR #10963 contribution guidance', () => {
   it('shows contributors how to offer compute and points them to the node guides', () => {
     const text = read(guide);
     const section = text.split("## 9. Offer this computer's compute\n")[1];
-    expect(section).toContain('`phm node join --owner <scope>`');
+    // The keep-alive join is the offer that persists: a bare join's session
+    // expires ~30 s after its last beat, so prescribing it alone would let a
+    // contributor's compute lapse almost immediately. Every other surface
+    // (`nodeJoin` on the contributor/supply/join replies, the status and
+    // nodes fixes) names the --watch form; this section must too, and must
+    // keep saying why.
+    expect(section).toContain('`phm node join --owner <scope> --watch`');
+    expect(section).not.toContain('`phm node join --owner <scope>`');
+    expect(section).toContain('30 seconds');
     expect(section).toContain('/docs/add-a-computer.md)');
     expect(section).toContain('/docs/NODE-ROUTER.md)');
 

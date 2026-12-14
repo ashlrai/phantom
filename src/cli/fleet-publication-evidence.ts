@@ -22,7 +22,14 @@ export async function cmdFleetPublicationEvidence(args: string[], read: (opts: R
   if (opts.repo !== undefined && !releaseRepo(opts.repo)) { console.error('Unknown enrolled repository'); return 2; }
   if (opts.root !== undefined && (!isAbsolute(opts.root) || [...opts.root].some(char => char.charCodeAt(0) < 32))) { console.error('--root must be an absolute directory'); return 2; }
   let report: PublicationEvidenceV1;
-  try { report = sanitizePublicJson(await read(opts)) as PublicationEvidenceV1; } catch { console.error('Publication evidence could not be read.'); return 1; }
+  try { report = sanitizePublicJson(await read(opts)) as PublicationEvidenceV1; }
+  catch {
+    // --json still answers with the report envelope so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'phantom.publication-evidence.v1', readOnly: true, error: 'publication evidence could not be read' }));
+    console.error('Publication evidence could not be read.');
+    return 1;
+  }
   console.log(json ? JSON.stringify(report) : report.repos.map(publicationEvidenceLine).join('\n'));
   return 0;
 }

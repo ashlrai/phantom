@@ -52,7 +52,22 @@ describe('fleet defer-stale', () => {
       await rm(join(root, 'metrics/jobs.jsonl'));
       expect(await cmdFleetDeferStale(['--json'])).toBe(1);
       expect(error).toHaveBeenCalledWith('fleet defer-stale: queue or metrics evidence unavailable');
+      // --json failure answers with the same typed envelope the unfed/
+      // lane-starve/dead-heads family emits, not prose alone on stderr.
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+        schema: 'fleet.defer-stale.v1', readOnly: true, error: 'queue or metrics evidence unavailable',
+      });
+      log.mockClear();
+      expect(await cmdFleetDeferStale([])).toBe(1);
+      expect(log).not.toHaveBeenCalled();
       expect(await cmdFleetDeferStale(['--bad'])).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      // --json usage failures answer with the same typed envelope the
+      // operational failure above emits, not prose alone on stderr.
+      expect(await cmdFleetDeferStale(['--bad', '--json'])).toBe(2);
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+        schema: 'fleet.defer-stale.v1', readOnly: true, error: 'Usage: ashlr fleet defer-stale [--json]',
+      });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

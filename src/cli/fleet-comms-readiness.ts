@@ -3,7 +3,7 @@
  * Projects local evidence into per-capability states with fixed next steps;
  * never claims Commsbot can be retired on config alone.
  */
-import { buildCommsCutoverReadiness, type CommsCutoverReadinessDeps } from '../core/comms/cutover-readiness.js';
+import { buildCommsCutoverReadiness, CUTOVER_READINESS_SCHEMA, type CommsCutoverReadinessDeps } from '../core/comms/cutover-readiness.js';
 
 const usage = 'Usage: ashlr fleet comms-readiness [--json]';
 
@@ -13,6 +13,11 @@ export async function cmdFleetCommsReadiness(args: string[], deps: CommsCutoverR
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // A refused read answers --json with the same typed envelope the success
+    // payload names — {schema: fleet.comms-cutover-readiness.v1, readOnly,
+    // error} — so a parser never reads prose on stderr for the verdict.
+    // --json is read off raw argv because the failing token can precede it.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: CUTOVER_READINESS_SCHEMA, readOnly: true, error: usage }));
     console.error(usage);
     return 2;
   }

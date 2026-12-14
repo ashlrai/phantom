@@ -31,6 +31,7 @@ describe('lane yield board', () => {
   it('counts each lane and credits a repeated merge once', () => {
     const r = report();
     expect(r.schema).toBe(LANE_YIELD_SCHEMA);
+    expect(r.readOnly).toBe(true);
     expect(r.lanes.map(l => l.lane)).toEqual(['alpha', 'beta', 'gamma']);
     const [alpha, beta, gamma] = r.lanes;
     expect(alpha).toMatchObject({ launches: 4, finished: 3, prs_opened: 2, merged: 2, merged_per_launch: 0.5, not_paying_off: false });
@@ -64,7 +65,7 @@ describe('lane yield board', () => {
       expect(out[0]).toContain('Last 24 h: 2 merged PRs. Best lane: alpha');
       out.length = 0;
       expect(await cmdFleetYield(['--by', 'lane', '--json'], read, now)).toBe(0);
-      expect(JSON.parse(out[0]!).schema).toBe('fleet.lane-yield.v1');
+      expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'fleet.lane-yield.v1', readOnly: true });
     } finally { spy.mockRestore(); }
   });
 });

@@ -1,6 +1,6 @@
 /**
  * LaneHealthBadge: the lane's one verdict (ok, held, starved, wasteful,
- * drained) as a colored pill; hover or focus shows the plain reason with the
+ * drained, unknown) as a colored pill; hover or focus shows the plain reason with the
  * number behind it. Shared by the 2D map, the 3D map and the lane card so
  * they cannot disagree. Renders nothing when the server sent no verdict.
  */

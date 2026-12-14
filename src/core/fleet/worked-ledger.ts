@@ -985,7 +985,7 @@ export function workedEventIsCooling(
  * as opposed to 'empty' (no diff produced) or 'dispatch-blocked' (an infra
  * hiccup), neither of which is a considered rejection.
  */
-export function isRejectionWorkedOutcome(outcome: WorkedOutcome): boolean {
+function isRejectionWorkedOutcome(outcome: WorkedOutcome): boolean {
   return outcome === 'judged-review' || outcome === 'judged-noise' || outcome === 'judged-decline';
 }
 
@@ -1071,7 +1071,7 @@ export function recordVerdict(itemId: string, verdict: string, ts?: string): voi
  *
  * Normalisation: lowercase, collapse whitespace, strip punctuation.
  */
-export function stableItemSig(repo: string, title: string): string {
+function stableItemSig(repo: string, title: string): string {
   const repoName = basename(repo);
   const normTitle = title.toLowerCase().replace(/[^\w\s]/g, '').replace(/\s+/g, ' ').trim();
   return `${repoName}::${normTitle}`;

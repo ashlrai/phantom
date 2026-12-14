@@ -78,4 +78,20 @@ describe('cmdFleetLoadWhy', () => {
     expect((await run(['--nope'], [])).code).toBe(2);
     expect((await run([], new Error('boom'))).code).toBe(2);
   });
+
+  it('answers --json refusals with the command envelope on stdout', async () => {
+    for (const args of [['--json', '--nope'], ['--nope', '--json']]) {
+      const { code, out } = await run(args, []);
+      expect(code).toBe(2);
+      expect(JSON.parse(out)).toMatchObject({ schemaVersion: 1, command: 'load-why', readOnly: true,
+        error: { code: 'usage' } });
+    }
+    const psFail = await run(['--json'], new Error('boom'));
+    expect(psFail.code).toBe(2);
+    expect(JSON.parse(psFail.out)).toMatchObject({ command: 'load-why', readOnly: true,
+      error: { code: 'error', message: 'Could not read the process list (ps failed).' } });
+    const text = await run(['--nope'], []);
+    expect(text.code).toBe(2);
+    expect(text.out).toBe('');
+  });
 });

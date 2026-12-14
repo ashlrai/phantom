@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { coalesceQueue } from '../core/queue/coalesce.js';
+import { queueFail } from './queue-envelope.js';
 
 const help = `Usage: phm queue coalesce [<file>] [--apply --out <directory>] [--json]
 Merge small READY lines for the same repo into batch jobs (up to 8 tasks each).
@@ -17,18 +18,21 @@ async function readStdin(): Promise<string> {
 }
 
 export async function cmdQueueCoalesce(args: string[]): Promise<number> {
-  let file: string | undefined, out: string | undefined, apply = false, json = false;
+  // --json is order-independent: a bad flag before it must still answer the
+  // typed envelope, so detection is hoisted above the parse loop.
+  const json = args.includes('--json');
+  let file: string | undefined, out: string | undefined, apply = false;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--help' || arg === '-h') { console.log(help); return 0; }
     if (arg === '--apply') apply = true;
-    else if (arg === '--json') json = true;
+    else if (arg === '--json') continue;
     else if (arg === '--out' && args[i + 1] && !args[i + 1]!.startsWith('--')) out = args[++i];
     else if (!arg.startsWith('-') && file === undefined) file = arg;
     else if (arg === '-' && file === undefined) file = '-';
-    else { console.error(help); return 2; }
+    else return queueFail(json, { command: 'coalesce', code: 'usage', message: help });
   }
-  if (apply !== (out !== undefined)) { console.error(help); return 2; }
+  if (apply !== (out !== undefined)) return queueFail(json, { command: 'coalesce', code: 'usage', message: help });
   try {
     const input = file === undefined || file === '-' ? await readStdin() : await readFile(file, 'utf8');
     const { report, output } = coalesceQueue(input);
@@ -51,7 +55,6 @@ export async function cmdQueueCoalesce(args: string[]): Promise<number> {
     const message = (error as NodeJS.ErrnoException).code === 'EEXIST'
       ? 'Output directory already has a coalesce plan; choose an empty directory'
       : error instanceof Error ? error.message : 'Queue unavailable';
-    if (json) console.log(JSON.stringify({ error: message })); else console.error(message);
-    return 1;
+    return queueFail(json, { command: 'coalesce', code: 'error', message });
   }
 }

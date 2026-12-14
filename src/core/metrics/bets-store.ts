@@ -53,18 +53,40 @@ export async function killBet(runsDir: string, id: string, reason: string, at: D
   return { ...bet, status: 'killed', decidedAt: at.toISOString(), reason: `killed by operator: ${reason.trim()}` };
 }
 
-export interface ScoreCycle { decisions: BetDecision[]; written: boolean; shareFile: string | null }
+export interface ScoreCycle {
+  decisions: BetDecision[];
+  written: boolean;
+  shareFile: string | null;
+  /**
+   * Why no cycle ran when one was owed, absent after a completed cycle.
+   * 'jobs-ledger-unreadable': metrics/jobs.jsonl could not be read, so
+   * every bet's merge, lane-hour and job-count observation would fold
+   * fabricated zeros — a bet could be killed on evidence never collected.
+   */
+  reason?: 'jobs-ledger-unreadable';
+}
 
 /**
  * One scoring cycle: collect the loop once, score every launched bet against
  * it and append each decision (hold included) with its numbers. Also refresh
  * bets-share.json, the file dispatchd can read. dryRun computes without writing.
+ *
+ * The jobs ledger is every observation's evidence — merges, lane-hours and
+ * job counts all fold from metrics/jobs.jsonl, and 'kept' requires a merged
+ * bet job. When that read fails the fold cannot tell "no jobs" from "jobs
+ * unreadable", so the cycle refuses: no decisions, no appends, no share
+ * refresh, and the reason reports why. An existing-but-empty ledger still
+ * scores — it genuinely records zero jobs.
  */
 export async function scoreCycle(readers: LoopReaders, opts: { dryRun?: boolean } = {}): Promise<ScoreCycle> {
   const { bets } = await readBets(readers.runsDir);
   const collection = await collectLoop(readers);
+  const launched = bets.filter((b) => b.status === 'launched');
+  if (launched.length > 0 && collection.jobsText === null) {
+    return { decisions: [], written: false, shareFile: null, reason: 'jobs-ledger-unreadable' };
+  }
   const jobs = jobTimelines(collection.jobsText, readers.now());
-  const decisions = bets.filter(b => b.status === 'launched').map(b => scoreBet(b, betObservation(b, jobs, collection.report)));
+  const decisions = launched.map((b) => scoreBet(b, betObservation(b, jobs, collection.report)));
   if (opts.dryRun) return { decisions, written: false, shareFile: null };
   const ts = new Date(readers.now()).toISOString();
   append(readers.runsDir, decisions.map(decision => ({ schema: BETS_LEDGER_SCHEMA, event: 'score' as const, ts, decision })));

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdCommsBus, type CommsBusDependencies } from '../src/cli/comms-bus.js';
@@ -7,13 +7,18 @@ import { cmdCommsBus, type CommsBusDependencies } from '../src/cli/comms-bus.js'
 const roots: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 function fixture() {
-  const root = mkdtempSync(join(tmpdir(), 'bus-protocol-recut-c193-'));
-  chmodSync(root, 0o700);
-  roots.push(root);
+  const home = realpathSync(mkdtempSync(join(tmpdir(), 'bus-protocol-recut-c193-')));
+  roots.push(home);
+  const root = join(home, 'private-bus');
+  mkdirSync(root, { mode: 0o700 });
+  vi.stubEnv('HOME', home);
+  vi.stubEnv('USERPROFILE', home);
+  vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
   const options = { root };
   let count = 0;
   const post = async (envelope: unknown) => {
@@ -54,8 +59,8 @@ it('watch honours --kind and --topic and stops after one bounded page', async ()
 
 it('checkpoint identity includes protocol filters and rejects reuse under different filters', async () => {
   const f = fixture();
-  await f.post(task('fake-c1', 'fleet.deploy'));
-  await f.post(task('fake-c2', 'fleet.deploy', 'status'));
+  expect((await f.post(task('fake-c1', 'fleet.deploy'))).code).toBe(0);
+  expect((await f.post(task('fake-c2', 'fleet.deploy', 'status'))).code).toBe(0);
   const checkpoint = join(f.root, 'fake-checkpoint.json');
   const first = await f.run(['read', '--checkpoint', checkpoint, '--kind', 'task']);
   expect(first.code).toBe(0);

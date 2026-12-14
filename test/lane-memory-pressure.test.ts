@@ -83,6 +83,7 @@ describe('buildLanePressure', () => {
   it('reports every lane sorted, with a gap when memory is unknown', () => {
     const report = buildLanePressure({ now: 0, memory: mem(null), lanes: [claude, codexLocal] });
     expect(report.schema).toBe('lanes.pressure.v1');
+    expect(report.readOnly).toBe(true);
     expect(report.lanes.map(l => l.lane)).toEqual(['claude', 'codex-local']);
     expect(report.gaps.join(' ')).toContain('no lane is throttled');
   });

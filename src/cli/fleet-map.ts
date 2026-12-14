@@ -12,15 +12,22 @@ export async function cmdFleetMap(args: string[]): Promise<number> {
   if (args[0] === 'messages') return (await import('./fleet-map-messages.js')).cmdFleetMapMessages(args.slice(1));
   let minutes = 60;
   const seen = new Set<string>();
+  // --json is read off raw argv since the failing token can precede it; the
+  // typed read-only envelope keeps a --json consumer off the stderr prose.
+  const refuse = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'map', readOnly: true, error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet map --help' } }));
+    process.stderr.write(`${usage}\n`);
+    return 2;
+  };
   try {
     for (let i = 0; i < args.length; i++) {
       const flag = args[i]!;
-      if (seen.has(flag)) return 2;
+      if (seen.has(flag)) return refuse();
       seen.add(flag);
       if (flag === '--minutes' && args[i + 1] !== undefined) minutes = mapWindowMinutes(args[++i]);
-      else if (flag !== '--json') return 2;
+      else if (flag !== '--json') return refuse();
     }
-  } catch { return 2; }
+  } catch { return refuse(); }
   const map = sanitizePublicJson(await readFleetOrgMap(minutes));
   console.log(args.includes('--json') ? JSON.stringify(map) : JSON.stringify(map, null, 2));
   return 0;

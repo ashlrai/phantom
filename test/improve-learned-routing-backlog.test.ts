@@ -247,7 +247,7 @@ describe('learnedRoutingBacklogItems', () => {
     expect(items[0]!.prompt).toContain('unsafe permissions');
   });
 
-  it('consults the key probe only when the missing cell emits', async () => {
+  it('consults the key probe only when a capture-outage cell emits', async () => {
     const probe = vi.fn((): 'present' | 'absent' | 'unsafe' => 'present');
     // Healthy store: dormant cell path, probe untouched.
     await learnedRoutingBacklogItems({
@@ -267,9 +267,23 @@ describe('learnedRoutingBacklogItems', () => {
       dispatches: inWindowDispatches(), provenanceKey: probe,
     });
     expect(probe).toHaveBeenCalledTimes(1);
+    // Healthy-empty + armed + in-window dispatches: the probe runs once.
+    await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+      dispatches: inWindowDispatches(), provenanceKey: probe,
+    });
+    expect(probe).toHaveBeenCalledTimes(2);
+    // Healthy-empty + armed but no dispatches: still untouched.
+    await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+      dispatches: dispatches(), provenanceKey: probe,
+    });
+    expect(probe).toHaveBeenCalledTimes(2);
   });
 
-  it('reads the dispatch ledger only when the missing cell needs it', async () => {
+  it('reads the dispatch ledger only when a capture-outage cell needs it', async () => {
     dispatchesReadMock.mockClear();
     // Healthy store: the dispatch read is never consulted.
     await learnedRoutingBacklogItems({
@@ -301,6 +315,21 @@ describe('learnedRoutingBacklogItems', () => {
       inspectionOnly: true,
       canonicalTimestamps: true,
     });
+    // Healthy-empty + armed + no injection: the same bounded read runs.
+    dispatchesReadMock.mockClear();
+    dispatchesReadMock.mockReturnValueOnce(dispatches());
+    await learnedRoutingBacklogItems({
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+    });
+    expect(dispatchesReadMock).toHaveBeenCalledWith({
+      sinceMs: NOW.getTime() - LEARNED_ROUTING_WINDOW_MS,
+      asOfMs: NOW.getTime(),
+      inspectionOnly: true,
+      canonicalTimestamps: true,
+    });
   });
 
   it('reads the receipt store with requireComplete when nothing is injected', async () => {
@@ -308,6 +337,87 @@ describe('learnedRoutingBacklogItems', () => {
     receiptsReadMock.mockReturnValueOnce(receipts());
     await learnedRoutingBacklogItems({ repo: REPO, now: NOW, armed: false });
     expect(receiptsReadMock).toHaveBeenCalledWith({ requireComplete: true });
+  });
+
+  it('emits the empty cell when armed dispatches ran but the healthy store holds zero receipts', async () => {
+    const items = await learnedRoutingBacklogItems({
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+      dispatches: inWindowDispatches(),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toMatch(/^learned-routing-[0-9a-f]{16}$/);
+    expect(items[0]!.title).toContain('zero receipts');
+    expect(items[0]!.area).toBe('learned-routing');
+    expect(items[0]!.priority).toBe(3);
+    expect(items[0]!.repo).toBe(REPO);
+    expect(items[0]!.prompt).toContain('prepareDirectories');
+    expect(items[0]!.prompt).toContain('publishReceiptWithoutClobber');
+    expect(items[0]!.prompt).toContain('sample-floor-unmet');
+    expect(items[0]!.prompt).toContain('2 dispatch-production event(s)');
+    expect(items[0]!.prompt).toContain('owner-only');
+    expect(items[0]!.prompt).not.toContain('store root does not exist');
+  });
+
+  it('stays quiet on a healthy empty store without armed in-window dispatch evidence', async () => {
+    const empty = () => receipts({ sourceState: 'healthy', sourcePresent: true });
+    // Healthy-empty + disarmed: the channel is off, nothing should have minted.
+    expect(await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: false, receipts: empty(), dispatches: inWindowDispatches(),
+    })).toEqual([]);
+    // Healthy-empty + armed but no recorded dispatches: a quiet install.
+    expect(await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true, receipts: empty(), dispatches: dispatches(),
+    })).toEqual([]);
+    // Healthy-empty + armed but every dispatch event is outside the window.
+    expect(await learnedRoutingBacklogItems({
+      repo: REPO, now: NOW, armed: true, receipts: empty(),
+      dispatches: dispatches({ events: [dispatchEvent('2026-06-01T00:00:00.000Z')] }),
+    })).toEqual([]);
+  });
+
+  it('records each durable-key verdict in the empty cell prompt', async () => {
+    const base = {
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+      dispatches: inWindowDispatches(),
+    };
+    const absent = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'absent' });
+    expect(absent).toHaveLength(1);
+    expect(absent[0]!.prompt).toContain('NO valid key');
+    expect(absent[0]!.prompt).toContain('CURRENT state');
+
+    const present = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'present' });
+    expect(present).toHaveLength(1);
+    expect(present[0]!.prompt).toContain('NOT the blocker');
+
+    const unsafe = await learnedRoutingBacklogItems({ ...base, provenanceKey: () => 'unsafe' });
+    expect(unsafe).toHaveLength(1);
+    expect(unsafe[0]!.prompt).toContain('unsafe permissions');
+  });
+
+  it('keeps the empty cell id stable across refreshes with shifted counts', async () => {
+    const base = {
+      repo: REPO,
+      now: NOW,
+      armed: true,
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+    };
+    const first = await learnedRoutingBacklogItems({
+      ...base,
+      dispatches: dispatches({ events: [dispatchEvent('2026-07-09T12:00:00.000Z')] }),
+    });
+    const shifted = await learnedRoutingBacklogItems({ ...base, dispatches: inWindowDispatches() });
+    expect(first).toHaveLength(1);
+    expect(shifted).toHaveLength(1);
+    expect(first[0]!.id).toBe(shifted[0]!.id);
+    expect(first[0]!.prompt).toContain('1 dispatch-production event(s)');
+    expect(shifted[0]!.prompt).toContain('2 dispatch-production event(s)');
+    expect(first[0]!.prompt).not.toBe(shifted[0]!.prompt);
   });
 
   it('emits the dormant cell on a healthy armed store whose receipts are all V1', async () => {
@@ -429,10 +539,16 @@ describe('learnedRoutingBacklogItems', () => {
       stopReasons: ['io-error'],
     });
     const missingArmed = { receipts: receipts(), armed: true, dispatches: inWindowDispatches() };
+    const emptyArmed = {
+      receipts: receipts({ sourceState: 'healthy', sourcePresent: true }),
+      armed: true,
+      dispatches: inWindowDispatches(),
+    };
     const dormantArmed = { receipts: healthyWithReceipts(), armed: true };
     for (const scenario of [
       { receipts: degraded, armed: true },
       missingArmed,
+      emptyArmed,
       dormantArmed,
     ]) {
       expect(await learnedRoutingBacklogItems({ repo: 'someone/else', now: NOW, ...scenario })).toEqual([]);
@@ -442,6 +558,7 @@ describe('learnedRoutingBacklogItems', () => {
     }
     for (const alias of [' Phantom ', 'ASHLRAI/PHANTOM']) {
       expect(await learnedRoutingBacklogItems({ repo: alias, now: NOW, ...missingArmed })).toHaveLength(1);
+      expect(await learnedRoutingBacklogItems({ repo: alias, now: NOW, ...emptyArmed })).toHaveLength(1);
       expect(await learnedRoutingBacklogItems({ repo: alias, now: NOW, ...dormantArmed })).toHaveLength(1);
     }
   });

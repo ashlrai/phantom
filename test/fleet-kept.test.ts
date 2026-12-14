@@ -94,6 +94,10 @@ describe('cmdFleetKept', () => {
     expect(out).toHaveBeenCalled();
     expect(await cmdFleetKept(['--bogus'])).toBe(2);
     expect(err).toHaveBeenCalled();
+    // --json can sit after the flag that fails, so the refusal answers with
+    // the typed envelope the sibling fleet read reports emit.
+    expect(await cmdFleetKept(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(out.mock.calls.at(-1)![0]))).toMatchObject({ schema: FLEET_KEPT_SCHEMA, readOnly: true });
   });
 
   it('is registered', () => {

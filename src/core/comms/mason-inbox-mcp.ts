@@ -23,13 +23,13 @@
  *
  * Every argument maps onto the same fields the CLI flags fill, so an
  * MCP client can never disagree with `phm comms inbox read` about what
- * a value means: the six keys are exactly the read verb's
- * `--source`/`--contains`/`--priority`/`--after`/`--before`/`--limit`
+ * a value means: the seven keys are exactly the read verb's
+ * `--source`/`--contains`/`--priority`/`--after`/`--before`/`--id`/`--limit`
  * set, serialized into the same `URLSearchParams` the CLI builds and
  * validated by the one `parseInboxReadQuery` grammar both the CLI and
  * the Verse route share — `source` the bounded label regex, `contains`
  * the non-blank 512-char needle, `priority` the exact P0–P3 band,
- * `after`/`before` strict RFC3339-with-zone bounds composing into one
+ * `id` the exact entry-id match, `after`/`before` strict RFC3339-with-zone bounds composing into one
  * `(after, before)` window (never the 15m/2h/1d shorthand other bus
  * reads take), and `limit` the 1–200 page cap defaulting to 50.
  * `--watch`, `--new-only` and `--frame` stay CLI-side like every other
@@ -76,8 +76,8 @@ export const COMMS_MASON_INBOX_LIMIT_DEFAULT = 50;
 /** The parsed read query — `parseInboxReadQuery`'s success shape, never its `{ error }` arm. */
 type InboxReadQuery = Exclude<ReturnType<typeof parseInboxReadQuery>, { error: string }>;
 
-const INBOX_READ_KEYS = new Set(['limit', 'source', 'contains', 'priority', 'after', 'before']);
-const INBOX_READ_VALUE_KEYS = ['source', 'contains', 'priority', 'after', 'before'] as const;
+const INBOX_READ_KEYS = new Set(['limit', 'source', 'contains', 'priority', 'after', 'before', 'id']);
+const INBOX_READ_VALUE_KEYS = ['source', 'contains', 'priority', 'after', 'before', 'id'] as const;
 
 export interface CommsMasonInboxArgs {
   /** The validated read query — limit, source and every optional filter, exactly what the CLI's flags resolve to. */
@@ -119,6 +119,13 @@ export function parseCommsMasonInboxArgs(args: Record<string, unknown>): CommsMa
 export interface CommsMasonInboxDeps {
   /** The bounded inbox read; tests inject a spy or a bound real read. */
   read?: typeof readInboxEntries;
+  /** Runs root override forwarded to the reader verbatim; absent, the
+   * reader keeps its own ASHLR_RUNS_DIR-or-`~/.ashlr-runs` resolution.
+   * The MCP handlers never pass it — their runs root stays
+   * server-owned — while the `phm fleet mason-inbox --runs-dir` flag
+   * and tests use the seam, the same dep shape the sibling
+   * comms *-mcp readers keep. */
+  runsDir?: string;
 }
 
 interface CommsMasonInboxMeta {
@@ -152,8 +159,11 @@ export type CommsMasonInboxResult = CommsMasonInboxMeta & {
  * never diverge between the CLI, the Verse route and either MCP
  * surface. The read always pulls the whole bounded tail
  * (`Number.MAX_SAFE_INTEGER`, exactly like the CLI) so the query
- * filters — never the reader's own limit — decide the page, and the
- * runs root stays server-owned: no `runsDir` is ever passed. A
+ * filters — never the reader's own limit — decide the page. The MCP
+ * callers never pass `deps.runsDir`, so their runs root stays
+ * server-owned exactly as `phm comms inbox read` resolves it; the dep
+ * seam exists for the `phm fleet mason-inbox --runs-dir` retarget and
+ * tests, the same shape the sibling comms *-mcp readers keep. A
  * missing file reports `missing`, an unreadable one `degraded`,
  * never an invented empty or healthy page; a projection that cannot
  * read the store's shape reports `degraded` with an empty page rather
@@ -164,7 +174,7 @@ export async function readCommsMasonInbox(
   deps: CommsMasonInboxDeps = {},
 ): Promise<CommsMasonInboxResult> {
   const read = deps.read ?? readInboxEntries;
-  const result = await read({ limit: Number.MAX_SAFE_INTEGER });
+  const result = await read({ runsDir: deps.runsDir, limit: Number.MAX_SAFE_INTEGER });
   // Entries whose `at` reads as neither Eastern wall time nor RFC3339
   // cannot satisfy a window; the projection excludes them silently, so
   // the count is reported here for the caller — the same rule the CLI applies.

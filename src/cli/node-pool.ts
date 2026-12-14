@@ -316,6 +316,27 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           throw new PoolUsageError(`${name} was given more than once.`);
         }
       }
+      // A valued flag spelled with no value — `--caps` last on the line or
+      // `--caps --json` — reads through `take` exactly like an absent flag
+      // (undefined, or the next flag's own spelling), so it would cross SSH
+      // and come back masked as a pool failure where the pool parser's
+      // missing-value refusal is a usage error this pre-check names at exit
+      // 2. `--flag=` and `--flag ""` still carry a value — an empty caps
+      // list is a legitimate lane-less join pool-side — so only the space
+      // form with no usable next argument is refused here. --node needs no
+      // entry: its absent-or-valueless read already lands on the dedicated
+      // 'needs --node <id>' refusal below.
+      const missingValue = (name: string): boolean => {
+        for (let i = 0; i < args.length; i++) {
+          const a = args[i]!;
+          if (a === name) return args[i + 1] === undefined || args[i + 1]!.startsWith('--');
+          if (a.startsWith(`${name}=`)) return false;
+        }
+        return false;
+      };
+      for (const name of ['--owner', '--caps', '--slots']) {
+        if (missingValue(name)) throw new PoolUsageError(`${name} needs a value.`);
+      }
       const nodeId = take('--node');
       if (nodeId === undefined || nodeId.startsWith('--')) {
         throw new PoolUsageError('Explicit pool join needs --node <id>: it names the node this join enrolls under. Bare `phm node join --json` re-enrolls this computer with its probed lanes instead.');

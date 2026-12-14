@@ -13,6 +13,17 @@ vi.mock('../src/core/improve/friction-backlog.js', async (importOriginal) => {
   };
 });
 
+// selfHealCycleBacklogItems was the one feed discoverBacklog awaited
+// directly instead of through feed(): a throw there rejected the whole
+// pass. Mocking it proves the call now sits inside the same isolation.
+vi.mock('../src/core/improve/self-heal-cycle-backlog.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/improve/self-heal-cycle-backlog.js')>();
+  return {
+    ...actual,
+    selfHealCycleBacklogItems: vi.fn(async () => { throw new Error('corrupt self-heal journal'); }),
+  };
+});
+
 import { discoverBacklog } from '../src/core/improve/discover.js';
 
 let home: string;
@@ -48,6 +59,9 @@ describe('discoverBacklog feed isolation', () => {
     const res = await discoverBacklog('ashlrai/phantom', { gh: gh() });
     expect(res.errors.some((e) => e.startsWith('frictionBacklogItems:'))).toBe(true);
     expect(res.errors.find((e) => e.startsWith('frictionBacklogItems:'))).toContain('corrupt friction journal');
+    // The formerly unwrapped self-heal feed reports the same way.
+    expect(res.errors.some((e) => e.startsWith('selfHealCycleBacklogItems:'))).toBe(true);
+    expect(res.errors.find((e) => e.startsWith('selfHealCycleBacklogItems:'))).toContain('corrupt self-heal journal');
     // The GitHub polls still produced their item — one bad feed did not
     // reject the pass or invent items for the failed read.
     expect(res.items.map((i) => i.id)).toContain(`ci-red-${SHA.slice(0, 12)}`);

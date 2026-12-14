@@ -111,4 +111,19 @@ describe('fleet shed plan', () => {
         JSON.stringify({ schema: 'fleet.shed-plan.v1', readOnly: true, error: `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.` }));
     } finally { log.mockRestore(); }
   });
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const reader = async () => JSON.stringify(fixture);
+      expect(await cmdFleetShedPlan(['--bogus', '--json'], reader)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toEqual({
+        schema: 'fleet.shed-plan.v1', readOnly: true, error: 'Usage: phm fleet shed-plan [--json]',
+      });
+      expect(err).toHaveBeenCalledOnce();
+      log.mockClear();
+      expect(await cmdFleetShedPlan(['--json', '--json'], reader)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ schema: 'fleet.shed-plan.v1', readOnly: true });
+    } finally { log.mockRestore(); err.mockRestore(); }
+  });
 });

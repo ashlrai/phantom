@@ -201,4 +201,18 @@ describe('fleet waiting', () => {
     expect(await cmdFleetWaiting(['--apply'], readers)).toBe(2);
     expect(readers.queue).not.toHaveBeenCalled();
   });
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const readers = input();
+    expect(await cmdFleetWaiting(['--apply', '--json'], readers)).toBe(2);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.waiting.v1', readOnly: true, error: 'Usage: ashlr fleet waiting [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    output.mockClear();
+    expect(await cmdFleetWaiting(['--json', '--json'], readers)).toBe(2);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.waiting.v1', readOnly: true });
+    expect(readers.queue).not.toHaveBeenCalled();
+  });
 });

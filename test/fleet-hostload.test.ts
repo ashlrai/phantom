@@ -97,6 +97,24 @@ it('bounds CLI JSON and text, rejects bad flags, and keeps read failures private
   } finally { out.mockRestore(); err.mockRestore(); }
 });
 
+it('answers --json usage refusals with the command envelope on stdout', async () => {
+  const ps = async () => fixture;
+  const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const args of [['--json', '--bad'], ['--bad', '--json'], ['--json', '--json']]) {
+      out.mockClear(); err.mockClear();
+      expect(await cmdFleetHostload(args, ps)).toBe(2);
+      expect(JSON.parse(String(out.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'hostload', readOnly: true,
+        error: { code: 'usage' } });
+      expect(String(err.mock.calls[0]![0])).toContain('Usage: phm fleet hostload');
+    }
+    out.mockClear();
+    expect(await cmdFleetHostload(['--bad'], ps)).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+  } finally { out.mockRestore(); err.mockRestore(); }
+});
+
 it('names busy executable families, folds app helpers and Spotlight, and blames the top two', () => {
   const table = [
     [10, 1, 100, '/System/mds'], [11, 1, 50, '/System/mdworker'], [12, 1, 40, '/System/mdworker_shared'],

@@ -669,7 +669,10 @@ export interface RouterWeightEvidence {
    * eligible lanes on at decision time (`empty_rate`/`yield_rate`
    * recorded 0..1 fractions, `latency_s` recorded model-latency
    * seconds, `cost_class`/`posture` bounded labels and the derived
-   * `utilization` running/target ratio). `market_view` reports the
+   * `utilization` running/target ratio, plus the quota-window
+   * signals `advisory_utilization`, `deadline_lead_s` and
+   * `spend_down_projected_unused_pct` this block does not tally).
+   * `market_view` reports the
    * group's recorded views as advisory context — a coverage count
    * and mean per numeric signal plus the `posture`/`cost_class`
    * label tallies, most jobs first — so a group's held-merge rate
@@ -2620,7 +2623,9 @@ export function proposeRouterWeights(outcomes: readonly RouterOutcome[], opts: R
     // lane that ran is the market's recorded lane view — the
     // lane_view() snapshot choose() sorted on at that instant:
     // utilization/empty_rate/yield_rate/latency_s figures plus the
-    // posture/cost_class labels. Advisory context like the other
+    // posture/cost_class labels (the view's quota-window signals —
+    // advisory_utilization, deadline_lead_s,
+    // spend_down_projected_unused_pct — stay untallied here). Advisory context like the other
     // market joins: it shows what the market itself read about the
     // lane behind the group's merge evidence — a rate built on lanes
     // the market read as saturated, slow or costly reads differently
@@ -3660,9 +3665,10 @@ export interface RouterWeightProposalReport {
    */
   community_seats_areas: CommunityAreaTally | null;
   /**
-   * Newest scan receipt's coverage fields — gh source state, revert-ledger
-   * state and degraded/partial repo reads. Null when no scan row parsed or
-   * the journal was not read; the tallies then carry no coverage context.
+   * Newest scan receipt's coverage fields — its journaled `at` (`scan_at`),
+   * gh source state, revert-ledger state and degraded/partial repo reads.
+   * Null when no scan row parsed or the journal was not read; the tallies
+   * then carry no coverage context.
    */
   community_seats_coverage: CommunitySeatsCoverage | null;
   proposals: RouterWeightProposal[];

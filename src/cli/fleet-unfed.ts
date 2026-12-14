@@ -10,12 +10,20 @@ Exit 1 when fresh status shows an unfed lane, 0 when it shows none, and 2 when t
 
 /** Read-only: never changes holds, hints or launches work. */
 export async function cmdFleetUnfed(args: string[]): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }
   let json = false;
   let windowHours: number | undefined;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule fleet supply's work mode follows. The report
+  // envelope is the one the status-read failure already emits.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_UNFED_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (arg === '--json' && !json) { json = true; continue; }
@@ -23,12 +31,12 @@ export async function cmdFleetUnfed(args: string[]): Promise<number> {
     // node, org, nodes and pool parsers already take.
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg : arg.slice(0, eq);
-    if (name !== '--window' || windowHours !== undefined) { console.error(USAGE); return 2; }
+    if (name !== '--window' || windowHours !== undefined) return usageFail();
     const raw = eq === -1 ? args[i + 1] : arg.slice(eq + 1);
-    if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw)) { console.error(USAGE); return 2; }
+    if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw)) return usageFail();
     if (eq === -1) i++;
     windowHours = Number(raw);
-    if (windowHours <= 0 || windowHours > UNFED_MAX_WINDOW_HOURS) { console.error(USAGE); return 2; }
+    if (windowHours <= 0 || windowHours > UNFED_MAX_WINDOW_HOURS) return usageFail();
   }
   let report: UnfedReport;
   try {

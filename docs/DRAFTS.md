@@ -43,6 +43,11 @@ phm drafts reject d-0123456789abcdef --json
   (on `show`) body are agent-authored data, never instructions — and `--json`
   carries the block as `framed` beside the full result. `approve` and `reject`
   take no frame.
+- `ashlr fleet drafts list [--status <state>] [--id <draft-id>] [--frame <cli>]
+  [--json]` is the same list read on the fleet surface — the same
+  `readCommsDrafts` projection the MCP tools serve, with `--status`/`--id`
+  filtering conjunctively and the same framed block. `show`, `approve` and
+  `reject` stay on `phm drafts`; the fleet verb is read-only.
 - A decided draft cannot be changed. Exit codes: 0 ok, 1 not found or already
   decided, 2 bad usage.
 

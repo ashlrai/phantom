@@ -203,3 +203,148 @@ describe('cmdFleetClaimDrift --key', () => {
     expect(err.length).toBeGreaterThan(0);
   });
 });
+
+describe('cmdFleetClaimDrift --repo', () => {
+  const scopedPost = { kind: 'work.post', repo: 'acme/widgets', claimKeys: ['repo:acme/widgets'] };
+  const keyedClaim = { kind: 'work.claim', claimKey: 'repo:acme/widgets' };
+  const secondBusRow: BusWorkClaimView = { ...busRow, id: 'fake-request-2', cursor: 8, owner: 'agent-beta' };
+
+  it('keeps only drift rows whose envelope body provably scopes to the repo', async () => {
+    const { out } = capture();
+    const code = await cmdFleetClaimDrift(['--json', '--repo', 'acme/widgets'], deps({
+      bus: [busRow, secondBusRow],
+      scanInbox: inboxScan('available', [
+        receipt('fake-request-1', scopedPost),
+        receipt('fake-request-2', { kind: 'note', text: 'no repo here' }),
+      ]),
+    }));
+    // state stays the unfiltered two-store verdict: both bus rows drift.
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      schema: 'fleet.claim-drift.v1', repo: 'acme/widgets', repoSource: 'available', repoSkippedRows: 0,
+      state: 'DRIFT', matched: 0,
+      busOnly: [{ id: 'fake-request-1' }], coordOnly: [], ownerMismatch: [],
+    });
+    expect(parsed.key).toBeUndefined();
+  });
+
+  it('matches through a declared repo-scoped claim key and normalizes the slug', async () => {
+    const { out } = capture();
+    const code = await cmdFleetClaimDrift(['--json', '--repo', 'ACME/Widgets'], deps({
+      bus: [busRow],
+      scanInbox: inboxScan('available', [receipt('fake-request-1', keyedClaim)]),
+    }));
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      repo: 'ACME/Widgets', repoSource: 'available', state: 'DRIFT',
+      busOnly: [{ id: 'fake-request-1' }],
+    });
+  });
+
+  it('matches a coord-only row through its recovered envelope id', async () => {
+    const { out } = capture();
+    const code = await cmdFleetClaimDrift(['--json', '--repo', 'acme/widgets'], deps({
+      coord: [{ ...coordRow, key: 'queue:fake-req-9', sourceId: 'fake-req-9:3:1', owner: 'agent-gamma' }],
+      scanInbox: inboxScan('available', [
+        receipt('fake-req-9', { kind: 'work.result', claimKey: 'repo:acme/widgets', outcome: 'complete' }),
+      ]),
+    }));
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      repoSource: 'available', state: 'DRIFT',
+      busOnly: [], ownerMismatch: [],
+    });
+    expect(parsed.coordOnly).toHaveLength(1);
+    expect(parsed.coordOnly[0].id).toBe('fake-req-9');
+  });
+
+  it('empties the row lists under repoSource unavailable when the retained store cannot be read', async () => {
+    const { out } = capture();
+    const code = await cmdFleetClaimDrift(['--json', '--repo', 'acme/widgets'], deps({
+      bus: [busRow],
+      scanInbox: inboxScan('unavailable'),
+    }));
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      repoSource: 'unavailable', state: 'DRIFT',
+      busOnly: [], coordOnly: [], ownerMismatch: [],
+    });
+    expect(parsed.repoSkippedRows).toBeUndefined();
+  });
+
+  it('reports repoSource missing on a verified-absent bus inbox', async () => {
+    const { out } = capture();
+    await cmdFleetClaimDrift(['--json', '--repo', 'acme/widgets'], deps({
+      bus: [busRow],
+      scanInbox: inboxScan('missing'),
+    }));
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({ repoSource: 'missing', repoSkippedRows: 0, busOnly: [], state: 'DRIFT' });
+  });
+
+  it('answers repoSource invalid for a value the repo-slug grammar rejects', async () => {
+    const { out } = capture();
+    await cmdFleetClaimDrift(['--json', '--repo', 'bad repo'], deps({ bus: [busRow] }));
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({ repo: 'bad repo', repoSource: 'invalid', busOnly: [], state: 'DRIFT' });
+  });
+
+  it('composes conjunctively with --key over the one retained-store scan', async () => {
+    const thirdBusRow: BusWorkClaimView = { ...busRow, id: 'fake-request-3', cursor: 9, owner: 'agent-gamma' };
+    const { out } = capture();
+    // `queue:` keys name no repo, so the repo predicate — not the key —
+    // decides which of the key-matching rows survives.
+    const code = await cmdFleetClaimDrift(['--json', '--key', 'queue:fake-Q', '--repo', 'acme/widgets'], deps({
+      bus: [busRow, secondBusRow, thirdBusRow],
+      scanInbox: inboxScan('available', [
+        // Both predicates: own repo slug AND an overlapping declared key.
+        receipt('fake-request-1', { kind: 'work.post', repo: 'acme/widgets', claimKeys: ['queue:fake-Q'] }),
+        // Key overlaps but the body names no repo — drops out.
+        receipt('fake-request-2', { kind: 'work.claim', claimKey: 'queue:fake-Q' }),
+        // Repo matches but the declared key never overlaps — drops out.
+        receipt('fake-request-3', { kind: 'work.post', repo: 'acme/widgets', claimKeys: ['queue:other'] }),
+      ]),
+    }));
+    expect(code).toBe(1);
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      key: 'queue:fake-Q', keySource: 'available', keySkippedRows: 0,
+      repo: 'acme/widgets', repoSource: 'available', repoSkippedRows: 0,
+      state: 'DRIFT',
+      busOnly: [{ id: 'fake-request-1' }], coordOnly: [], ownerMismatch: [],
+    });
+  });
+
+  it('empties the rows when a valid sibling filter meets an invalid one', async () => {
+    const { out } = capture();
+    await cmdFleetClaimDrift(['--json', '--key', 'repo:acme/widgets', '--repo', 'bad repo'], deps({
+      bus: [busRow],
+      scanInbox: inboxScan('available', [receipt('fake-request-1', scopedPost)]),
+    }));
+    const parsed = JSON.parse(out.join('\n'));
+    expect(parsed).toMatchObject({
+      keySource: 'available', repo: 'bad repo', repoSource: 'invalid',
+      busOnly: [], coordOnly: [], ownerMismatch: [], state: 'DRIFT',
+    });
+  });
+
+  it('prints the repo qualifiers on the state line in text mode', async () => {
+    const { out } = capture();
+    await cmdFleetClaimDrift(['--repo', 'acme/widgets'], deps({
+      bus: [busRow],
+      scanInbox: inboxScan('available', [receipt('fake-request-1', scopedPost)], 2),
+    }));
+    expect(out.at(-1)).toBe('state: DRIFT repo=acme/widgets repoSource=available repoSkipped=2');
+  });
+
+  it('refuses --repo combined with --resolve', async () => {
+    const { out, err } = capture();
+    expect(await cmdFleetClaimDrift(['--repo', 'acme/widgets', '--resolve'], deps())).toBe(2);
+    expect(out).toEqual([]);
+    expect(err.length).toBeGreaterThan(0);
+  });
+});

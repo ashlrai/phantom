@@ -27,7 +27,7 @@ const LAUNCH_EVENTS = new Set(['launch', 'launched', 'start', 'started']),
   OUTCOME_EVENTS = new Set(['outcome', 'result', 'resolved', 'resolution']),
   TERMINAL_PHASES = new Set(['MERGED', 'CLOSED']);
 
-export interface LaneRewardLane {
+interface LaneRewardLane {
   lane: string; attempts: number; scored: number; unscored: number;
   meanReward: number | null; // mean rewardPerToken over scored attempts
   outcomes: { published: number; stable: number; reverted: number };
@@ -42,7 +42,7 @@ export interface LaneRewardLane {
   tokensPerVerifiedResult: number | null;
 }
 export interface LaneRewardV1 {
-  schema: typeof LANE_REWARD_SCHEMA; generatedAt: string; source: 'healthy' | 'missing' | 'degraded';
+  schema: typeof LANE_REWARD_SCHEMA; readOnly: true; generatedAt: string; source: 'healthy' | 'missing' | 'degraded';
   /** true when the ledger exceeded the bounded tail window; counts cover recent rows only. */
   truncated: boolean;
   weight: number; attempts: number; scored: number; unscored: number;
@@ -55,7 +55,7 @@ export interface LaneRewardV1 {
   tokensPerVerifiedResult: number | null;
 }
 /** What a jobsText dep may return: raw ledger text, or text plus its tail-window flag. */
-export interface LaneRewardLedgerRead { text: string; truncated: boolean }
+interface LaneRewardLedgerRead { text: string; truncated: boolean }
 export interface LaneRewardDeps {
   jobsText(path: string): Promise<string | LaneRewardLedgerRead | null>; // null = unreadable
   proposal(id: string): Proposal | null; // trusted inbox lookup (loadProposal)
@@ -73,7 +73,7 @@ export const defaultLaneRewardDeps: LaneRewardDeps = {
   nowMs: Date.now,
 };
 
-export interface LaneRewardAttempt {
+interface LaneRewardAttempt {
   lane: string | null; tokens: number | null;
   published: boolean; outcome: 'merged' | 'closed' | null; outcomeTsMs: number;
   /** Set when terminal receipts disagree at the latest recorded outcome time. */
@@ -252,7 +252,7 @@ export async function readLaneReward(opts: {
   const nowMs = deps.nowMs();
   // Pin one observation time across every attempt's window inspection.
   const pinned: LaneRewardDeps = { ...deps, nowMs: () => nowMs };
-  const base: LaneRewardV1 = { schema: LANE_REWARD_SCHEMA,
+  const base: LaneRewardV1 = { schema: LANE_REWARD_SCHEMA, readOnly: true,
     generatedAt: new Date(Number.isFinite(nowMs) ? nowMs : Date.now()).toISOString(), source: 'healthy',
     truncated: ledger?.truncated ?? false,
     weight: LANE_REWARD_WEIGHT, attempts: 0, scored: 0, unscored: 0, meanReward: null, lanes: [],
