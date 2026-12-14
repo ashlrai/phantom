@@ -8,7 +8,10 @@ const USAGE = 'Usage: phm fleet model-verify [--json]\n'
 
 export async function cmdFleetModelVerify(args: string[], opts: ModelVerifyOptions = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
-  if (args.length > 1 || args.some(arg => arg !== '--json')) { console.error(USAGE); return 2; }
+  if (args.length > 1 || args.some(arg => arg !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'model-verify', readOnly: true, error: { code: 'usage', message: USAGE.split('\n')[0], fix: 'Run: phm fleet model-verify --help' } }));
+    console.error(USAGE); return 2;
+  }
   let report: ModelVerifyReport;
   try { report = await verifyFleetModels(opts); }
   // Never echo parser errors: they can contain arbitrary input file contents.

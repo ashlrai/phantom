@@ -50,7 +50,11 @@ export async function cmdFleetLoginHealth(args: string[], reader?: LoginHealthRe
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'login-health', readOnly: true, error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet login-health --help' } }));
+    console.error(usage);
+    return 2;
+  }
   const result = await readLoginHealth(reader);
   console.log(sanitizePublicJson(args.includes('--json') ? JSON.stringify(sanitizePublicJson(result)) : result.lanes === null ? 'Login health: unknown'
     : result.lanes.length === 0 ? 'No lanes observed.' : result.lanes.map(lane =>

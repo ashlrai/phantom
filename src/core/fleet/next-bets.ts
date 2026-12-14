@@ -156,7 +156,7 @@ export function suggestBets(inputs: BetInputs, now: number, limit = Number.MAX_S
 }
 
 /** The existing readers, each reduced to "known data or null". */
-export function defaultBetReaders(runsDir = runsRoot(), now = Date.now()): BetReaders {
+function defaultBetReaders(runsDir = runsRoot(), now = Date.now()): BetReaders {
   return {
     lanes: async () => { const state = await readFleetRunsDirState({ runsDir, now: () => now }); return state.sources.status === 'healthy' ? state.lanes : null; },
     pace: async () => { const rows = (await readUsagePace(join(runsDir, 'queue', 'status.json'))).pools.filter(row => row.unusedPercent !== null); return rows.length ? rows : null; },
@@ -181,7 +181,7 @@ const UNKNOWN_HINT: Record<keyof BetInputs, string> = {
   lanes: 'lane status', pace: 'usage pace', yield: 'launch yield', mains: 'main health', releases: 'releases', autonomy: 'autonomy score',
 };
 export const betNumbersText = (bet: BetSuggestion): string => Object.entries(bet.numbers).map(([key, value]) => `${key}=${value ?? 'unknown'}`).join(', ');
-export function notCheckedBets(report: Pick<NextBetsReport, 'signals'>): string | null {
+function notCheckedBets(report: Pick<NextBetsReport, 'signals'>): string | null {
   const unknown = report.signals.filter(signal => signal.status === 'unknown').map(signal => UNKNOWN_HINT[signal.name] ?? signal.name);
   return unknown.length ? `Not checked: ${unknown.join(', ')}.` : null;
 }

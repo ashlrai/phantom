@@ -133,7 +133,21 @@ export function readTestSupplyCandidatesFile(path: string): TestSupplyCandidates
       ignored += 1;
       continue;
     }
-    cases.push({ repo: record['repo'], file: record['file'], title: record['title'] });
+    // Every row this reader returns is journal-derived supply: mark it so
+    // plan drops can attribute consumed ('already-known') or malformed
+    // ('invalid-input') journal candidates apart from checkout todo
+    // declarations. `source` carries the row's own bounded provenance
+    // label when present — never invented.
+    const source = typeof record['source'] === 'string' && record['source'] !== ''
+      ? record['source'].slice(0, 128)
+      : undefined;
+    cases.push({
+      repo: record['repo'],
+      file: record['file'],
+      title: record['title'],
+      journal: true,
+      ...(source !== undefined ? { source } : {}),
+    });
   }
   return { state: 'read', cases, rows, ignored };
 }

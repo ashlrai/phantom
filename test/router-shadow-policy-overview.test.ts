@@ -171,6 +171,25 @@ describe('buildShadowPolicyOverview', () => {
     ]);
   });
 
+  it('counts a no_candidates row with a recorded live pick as coverage, not disagreement', async () => {
+    // live_lane recorded, shadow_lane null: the policy formed no pick —
+    // absent evidence, matching the writer's disagreed:false and the
+    // per-policy report's both-lanes rule. Before the fix the null pick
+    // read as live !== shadow and inflated the disagreed tallies.
+    await record(DEFAULT_SHADOW_POLICY, { job: 'RQ-N1', live_lane: 'alpha', shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'] });
+    const overview = await buildShadowPolicyOverview({ runsDir: runs });
+    expect(overview.policies).toEqual([
+      {
+        policy: DEFAULT_SHADOW_POLICY, total_decisions: 1, agreed: 1, disagreed: 0,
+        insufficient_support: 0, no_candidates: 1,
+        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
+      },
+    ]);
+    // The per-policy report agrees — the overview never diverges from it.
+    const report = await buildShadowPolicyReport({ runsDir: runs, policy: DEFAULT_SHADOW_POLICY });
+    expect(report).toMatchObject({ total_decisions: 1, agreed: 1, disagreed: 0, no_candidates: 1 });
+  });
+
   it('surfaces shadow_policies inside phm route explain', async () => {
     await record(CI_FIRST_PASS_SHADOW_POLICY, { job: 'RQ-E1', live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
     const explained = await explainRoutes(runs);

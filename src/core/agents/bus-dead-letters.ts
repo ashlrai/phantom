@@ -434,3 +434,25 @@ export function readBusDeadLetters(options: BusDeadLettersOptions = {}): BusDead
     omitted: filtered.length - letters.length,
     truncated: filtered.length > letters.length, skipped: scan.skipped, asOf };
 }
+
+/** Human-readable dead-letter lines shared by `phm agents bus dead-letters` and
+ * `phm fleet bus-dead-letters`: the verified-missing store's own `dead-letter
+ * store missing` line, one line per letter — ISO ts, priority band, wire id,
+ * scrubbed summary, the original id (`unknown` when unprovable) and the
+ * classified reason — then the `matched`/`shown`/`omitted`/`truncated`/
+ * `source`/`as-of` summary and the skipped-damaged-rows note, so every
+ * surface renders the same letter list identically. Callers print their own
+ * flag-specific line for a non-ok result — `invalid: <reason>` or
+ * `<status>: <reason>` — the same split the agents bus dispatcher keeps, so
+ * this takes only the ok variant. */
+export function formatBusDeadLetters(result: Extract<BusDeadLettersResult, { status: 'ok' }>): string[] {
+  return [
+    ...(result.source === 'missing' ? ['dead-letter store missing'] : []),
+    ...result.letters.map(item =>
+      `${item.ts} ${item.priority} ${item.id} ${item.summary}` +
+      ` original=${item.originalId ?? 'unknown'} reason=${item.reasonKind}`),
+    `matched=${result.matched} shown=${result.letters.length} omitted=${result.omitted}` +
+      `${result.truncated ? ' truncated' : ''} source=${result.source} as-of=${result.asOf}`,
+    ...(result.skipped > 0 ? [`Skipped ${result.skipped} damaged bus record${result.skipped === 1 ? '' : 's'}.`] : []),
+  ];
+}

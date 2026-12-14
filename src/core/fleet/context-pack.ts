@@ -40,15 +40,12 @@ export function compactContext(job: string, lane: string, sections: { name: stri
 
 async function eventsFile(runsDir: string): Promise<{ path: string; text: string }> {
   for (const path of dispatchEventsCandidates(runsDir)) {
-    let file: Awaited<ReturnType<typeof open>> | undefined;
-    try {
-      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('size');
-      return { path, text: await file.readFile('utf8') };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Cannot read outcome log. Restore a regular dispatch-events.log under 8 MiB in the runs directory.');
-    } finally { await file?.close(); }
+    // Bounded tail, same cap the sibling outcome readers apply: an
+    // append-only event log that outgrows it still yields its newest
+    // records instead of failing the whole read.
+    const tail = await readLedgerTail(path, 8 * 1024 * 1024);
+    if (tail.state === 'read') return { path, text: tail.text };
+    if (tail.state !== 'missing') throw new Error('Cannot read outcome log. Restore a regular dispatch-events.log in the runs directory.');
   }
   throw new Error('Outcome log missing. Start the fleet to create queue/dispatch-events.log in the runs directory.');
 }
@@ -299,6 +296,7 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
     outcomeEvidence?.emptyTags,
     outcomeEvidence?.reviewRejects,
     outcomeEvidence?.ciFirstPass,
+    outcomeEvidence?.reviewRejectReasons,
   ));
   const pins = pinnedContextRows(10, { home: options.home });
   const json = compactContext(job, lane, [

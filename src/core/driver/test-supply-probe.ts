@@ -165,6 +165,16 @@ export interface TestSupplyProbeSupply {
   /** Journal lines that failed the row contract — counted, never guessed. */
   journalIgnored?: number;
   /**
+   * Journal-sourced plan drops by reason — present only on 'read' queue
+   * passes like the other plan tallies. already-known + invalid-input are
+   * the permanently dead share of the agent-derived journal (the named
+   * case shipped, or the row can never become one); file-busy is
+   * transient and stays out of any exhaustion reading.
+   */
+  journalDroppedAlreadyKnown?: number;
+  journalDroppedInvalidInput?: number;
+  journalDroppedFileBusy?: number;
+  /**
    * The armed apply half's outcome — present only when the caller passed
    * `apply: true` on a 'probed' pass (a queue-dark or unarmed pass carries
    * neither field). 'applied' pairs with `applied` > 0; the other states
@@ -277,17 +287,32 @@ function planTallies(plan: TestSupplyPlan, queueText: string): Pick<
   TestSupplyProbeSupply,
   | 'batches' | 'withheldBelowMinimum' | 'withheldAlreadyQueued'
   | 'droppedAlreadyKnown' | 'droppedFileBusy' | 'droppedInvalidInput' | 'queueIds'
+  | 'journalDroppedAlreadyKnown' | 'journalDroppedInvalidInput' | 'journalDroppedFileBusy'
 > {
   let withheldBelowMinimum = 0;
   let withheldAlreadyQueued = 0;
   let droppedAlreadyKnown = 0;
   let droppedFileBusy = 0;
   let droppedInvalidInput = 0;
+  // Journal-sourced drop tallies: a candidates-journal row that drops
+  // 'already-known' named a case the checkout already implements — the
+  // supply it asked for shipped, so the row is consumed evidence, never
+  // pending work. 'invalid-input' rows can never become cases. Together
+  // they measure how much of the agent-derived journal still names
+  // missing cases; file-busy stays transient and out of the dead count.
+  let journalDroppedAlreadyKnown = 0;
+  let journalDroppedInvalidInput = 0;
+  let journalDroppedFileBusy = 0;
   for (const group of plan.withheld) {
     if (group.reason === 'below-minimum') withheldBelowMinimum += 1;
     else withheldAlreadyQueued += 1;
   }
   for (const drop of plan.dropped) {
+    if (drop.journal === true) {
+      if (drop.reason === 'already-known') journalDroppedAlreadyKnown += 1;
+      else if (drop.reason === 'invalid-input') journalDroppedInvalidInput += 1;
+      else journalDroppedFileBusy += 1;
+    }
     if (drop.reason === 'already-known') droppedAlreadyKnown += 1;
     else if (drop.reason === 'file-busy') droppedFileBusy += 1;
     else droppedInvalidInput += 1;
@@ -299,6 +324,9 @@ function planTallies(plan: TestSupplyPlan, queueText: string): Pick<
     droppedAlreadyKnown,
     droppedFileBusy,
     droppedInvalidInput,
+    journalDroppedAlreadyKnown,
+    journalDroppedInvalidInput,
+    journalDroppedFileBusy,
     queueIds: new Set(queueText.match(TESTSUPPLY_JOB_ID) ?? []).size,
   };
 }

@@ -2,8 +2,11 @@
  * core/fleet/route-moves.ts — dispatcher route moves and refusals from
  * dispatch-events.log. Backs `phm fleet route-moves [--hours N] [--json]`.
  *
- * The log is append-only and never compacted, so readers fold it line by
- * line. Two dispatcher grammars share the stream:
+ * The log is append-only and never compacted, so readers fold a bounded
+ * tail of it line by line — readRouteMoves keeps only the newest
+ * ROUTE_MOVES_TAIL_BYTES and the report's journalStart states how far
+ * back that retained evidence reaches. Two dispatcher grammars share the
+ * stream:
  *
  * - The managed tick supervisor (contrib/mac/dispatchd.py — the pinned
  *   ~/.ashlr-runs/bin/dispatchd.py install.sh ships) journals the hysteresis
@@ -33,14 +36,21 @@
  * thrown. The per-job signature map grows with distinct jobs holding route
  * verdicts in the window — bounded by queue throughput, not ledger size.
  */
-import { createReadStream } from 'node:fs';
-import { createInterface } from 'node:readline';
-import { localTimestamp } from './runs-parked-queue.js';
+import { JOURNAL_STAMP_PREFIX, localTimestamp, readSource } from './runs-parked-queue.js';
 
 export interface RouteMove { at: string; id: string; from: string; to: string; tier: string; refused: boolean }
 export const FLEET_ROUTE_MOVES_SCHEMA = 'fleet.route-moves.v1';
 export interface RouteMovesReport {
   schema: typeof FLEET_ROUTE_MOVES_SCHEMA; hours: number; windowStart: string; windowEnd: string;
+  /**
+   * ISO instant of the oldest timestamped line the fold saw — the retained
+   * journal evidence's leading stamp. When the read was tail-bounded this is
+   * the tail's first complete line; journal content older than it — cut by
+   * the bound or simply absent — is not represented, so counts describe
+   * [journalStart, windowEnd], which can be narrower than the requested
+   * [windowStart, windowEnd]. null when no timestamped line was seen.
+   */
+  journalStart: string | null;
   moves: number; refused: number;
   pairs: Array<{ from: string; to: string; moves: number; refused: number }>;
   tiers: Array<{ tier: string; moves: number; refused: number }>;
@@ -100,12 +110,14 @@ export interface RouteMoveTally {
 }
 
 /** Incremental fold of the route verdicts inside [now-hours, now]. */
-export function routeMoveTally(hours: number, now: number): RouteMoveTally {
+function routeMoveTally(hours: number, now: number): RouteMoveTally {
   const since = now - hours * 3_600_000;
   const events: RouteMove[] = [];
   const pairs = new Map<string, RouteMovesReport['pairs'][number]>();
   const tiers = new Map<string, RouteMovesReport['tiers'][number]>();
   const reasons = new Map<string, number>();
+  /** First timestamped line the fold saw — the retained evidence's leading stamp. */
+  let firstStamp: string | null = null;
   /** Each job's last counted verdict signature: the managed supervisor
    *  re-judges a held row every tick, so an identical repeat is one episode
    *  re-emitted — counted once — while any different verdict (a move, a new
@@ -113,6 +125,8 @@ export function routeMoveTally(hours: number, now: number): RouteMoveTally {
   const lastSignature = new Map<string, string>();
   return {
     add(line: string) {
+      const stamp = JOURNAL_STAMP_PREFIX.exec(line);
+      if (firstStamp === null && stamp !== null) firstStamp = stamp[1]!;
       const parsed = parseRouteEvent(line);
       if (parsed === null) return;
       const ms = localTimestamp(parsed.stamp).ms;
@@ -133,7 +147,9 @@ export function routeMoveTally(hours: number, now: number): RouteMoveTally {
     },
     report() {
       const moves = events.filter(event => !event.refused);
+      const firstMs = firstStamp === null ? Number.NaN : localTimestamp(firstStamp).ms;
       return { schema: FLEET_ROUTE_MOVES_SCHEMA, hours, windowStart: new Date(since).toISOString(), windowEnd: new Date(now).toISOString(),
+        journalStart: Number.isFinite(firstMs) ? new Date(firstMs).toISOString() : null,
         moves: moves.length, refused: events.length - moves.length,
         pairs: [...pairs.values()].sort((a, b) => a.from.localeCompare(b.from) || a.to.localeCompare(b.to)),
         tiers: [...tiers.values()].sort((a, b) => a.tier.localeCompare(b.tier)),
@@ -150,10 +166,30 @@ export function routeMoves(text: string, hours = 6, now = Date.now()): RouteMove
   return tally.report();
 }
 
-/** Stream dispatch-events.log line by line; a missing or failed read rejects like readFile did. */
+/**
+ * Newest bytes of the append-only dispatch journal one read folds. The log
+ * is never rotated, so the whole-file stream this replaced grew without
+ * bound; the tail still covers every `--hours` window the report is asked
+ * for in practice, and `journalStart` states the retained floor honestly
+ * when a wider window reaches past it.
+ */
+export const ROUTE_MOVES_TAIL_BYTES = 16 * 1024 * 1024;
+
+/**
+ * Read the bounded tail of dispatch-events.log into the same fold. A
+ * missing journal rejects ENOENT like readFile did; any other unreadable
+ * source — including a non-regular or symlinked path, which the shared
+ * bounded reader refuses — rejects as unreadable.
+ */
 export async function readRouteMoves(path: string, hours = 6, now = Date.now()): Promise<RouteMovesReport> {
+  const tail = await readSource(path, ROUTE_MOVES_TAIL_BYTES, true);
+  if (tail.state === 'missing') {
+    const error = new Error(`ENOENT: no such file or directory, open '${path}'`) as NodeJS.ErrnoException;
+    error.code = 'ENOENT';
+    throw error;
+  }
+  if (tail.state !== 'healthy') throw new Error(`unreadable: ${path}`);
   const tally = routeMoveTally(hours, now);
-  const lines = createInterface({ input: createReadStream(path, { encoding: 'utf8' }), crlfDelay: Infinity });
-  for await (const line of lines) tally.add(line);
+  for (const line of tail.text.split(/\r?\n/)) tally.add(line);
   return tally.report();
 }

@@ -10,6 +10,10 @@
  * reply outcome, or audit which channels the leader network recorded.
  * Read-only: it takes no writer lock, writes nothing, sends nothing and
  * never calls the network's mutating `pending()`.
+ *
+ * `ashlr fleet leader-network` is the fleet-CLI spelling of the same read:
+ * both dispatch through `runCommsLeaderNetworkCli`, so the flags, filters,
+ * JSON, frame block and exit codes can never disagree.
  */
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameCommsLeaderNetwork } from '../core/agents/bus-cli-adapters.js';
@@ -39,9 +43,27 @@ Exit 0 read, 2 usage.`;
 /** `--flag <value>` pairs the read accepts; `--json` and `--frame` are handled beside the wire. */
 const VALUE_FLAGS = new Set(['--channel', '--to', '--job', '--since', '--before', '--contains', '--limit']);
 
-export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
-    console.log(HELP);
+export interface CommsLeaderNetworkCliDeps {
+  /** Test seam: the shared ledger read; production runs readCommsLeaderNetwork. */
+  read?: typeof readCommsLeaderNetwork;
+}
+
+/**
+ * The one parse-and-render both `phm comms leader-network` and the fleet
+ * spelling `ashlr fleet leader-network` run — the same flags, the same
+ * filters, the same JSON result, the same --frame block and the same exit
+ * codes (0 read, 1 an unreadable or unsafe state file, 2 usage), so the
+ * two surfaces can never disagree; `usage` is the only per-spelling text.
+ * `--help`/`-h` anywhere prints `usage` on stdout and exits 0 — the same
+ * pre-scan every fleet read runs.
+ */
+export async function runCommsLeaderNetworkCli(
+  args: string[],
+  usage: string,
+  deps: CommsLeaderNetworkCliDeps = {},
+): Promise<number> {
+  if (args.includes('--help') || args.includes('-h')) {
+    console.log(usage);
     return 0;
   }
   const wire: Record<string, unknown> = {};
@@ -57,7 +79,7 @@ export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
       // usage error, never a guessed cli.
       if (value === undefined || value.startsWith('--') ||
         !(BUS_CLIS as readonly string[]).includes(value)) {
-        console.error(HELP); return 2;
+        console.error(usage); return 2;
       }
       frame = value as BusCli;
       i++;
@@ -65,18 +87,18 @@ export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
     }
     if (VALUE_FLAGS.has(arg)) {
       const value = args[i + 1];
-      if (value === undefined || value.startsWith('--')) { console.error(HELP); return 2; }
+      if (value === undefined || value.startsWith('--')) { console.error(usage); return 2; }
       const key = arg.slice(2);
       wire[key] = key === 'limit' ? Number(value) : value;
       i++;
       continue;
     }
-    console.error(HELP);
+    console.error(usage);
     return 2;
   }
   const parsed = parseCommsLeaderNetworkArgs(wire);
-  if (parsed === null) { console.error(HELP); return 2; }
-  const result = readCommsLeaderNetwork(parsed);
+  if (parsed === null) { console.error(usage); return 2; }
+  const result = (deps.read ?? readCommsLeaderNetwork)(parsed);
   if (result.sourceState === 'unavailable') {
     console.error(json ? JSON.stringify({ error: 'leader-network-unavailable' }) : 'Leader network state is unavailable.');
     return 1;
@@ -120,4 +142,8 @@ export async function cmdCommsLeaderNetwork(args: string[]): Promise<number> {
     }
   }
   return 0;
+}
+
+export async function cmdCommsLeaderNetwork(args: string[], deps: CommsLeaderNetworkCliDeps = {}): Promise<number> {
+  return runCommsLeaderNetworkCli(args, HELP, deps);
 }

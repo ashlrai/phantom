@@ -172,6 +172,37 @@ describe('runTestSupplyProbe', () => {
     });
   });
 
+  it('tallies journal-sourced plan drops separately so consumed supply is measurable', async () => {
+    await seedCheckout();
+    const queuePath = await seedQueue('');
+    const candidatesPath = await seedCandidates([
+      // Three identical journal rows: the first survives into its file
+      // group, the other two drop 'already-known' — consumed supply.
+      candidateRow('dup case'), candidateRow('dup case'), candidateRow('dup case'),
+      // A valid v:1 row whose file fails the planner contract drops
+      // 'invalid-input' — it can never become a case.
+      JSON.stringify({ v: 1, repo: 'phantom', file: '../escape.test.ts', title: 'bad path' }),
+      'garbage line',
+    ]);
+    const result = await runTestSupplyProbe({ root, homeDir: dir, queuePath, candidatesPath });
+    expect(result.state).toBe('probed');
+    expect(result.supply).toMatchObject({
+      journalState: 'read',
+      journalCandidates: 4,
+      journalIgnored: 1,
+      journalDroppedAlreadyKnown: 2,
+      journalDroppedInvalidInput: 1,
+      journalDroppedFileBusy: 0,
+      // The aggregate tallies count the same drops — journal rows are
+      // candidates too.
+      droppedAlreadyKnown: 2,
+      droppedInvalidInput: 1,
+      droppedFileBusy: 0,
+      // The five todo declarations still mint their batch untouched.
+      batches: 1,
+    });
+  });
+
   it('still plans on todo supply alone when the journal read is degraded', async () => {
     await seedCheckout();
     const queuePath = await seedQueue('');

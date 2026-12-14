@@ -37,10 +37,14 @@
  *  - `empty_rate` — the lane's recorded empty-finish fraction, scored
  *    against the outcome's recorded empty-diff verdict (`empty`
  *    non-null on a finish row; empty === true scores 1).
- * `latency_s`, `cost_class`, `posture` and `utilization` stay out:
+ * `latency_s`, `cost_class`, `posture`, `utilization` and the
+ * quota-window signals (`advisory_utilization`, `deadline_lead_s`,
+ * `spend_down_projected_unused_pct`) stay out:
  * latency_s is a model-latency estimate, not a probability, and wall
  * time is not its outcome; the labels carry no numeric estimate to
- * score. The pooled dose-response fold still bands all six.
+ * score, and the quota-window figures describe capacity timing,
+ * not a lane-quality probability. The pooled dose-response fold
+ * still bands all nine.
  *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only analysis of evidence already folded; the fold writes

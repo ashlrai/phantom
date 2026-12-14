@@ -144,6 +144,8 @@ it('handles help and rejects unknown or duplicate flags without reading status',
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const reader = vi.fn();
   expect(await cmdFleetIdleLanes(['--help'], reader)).toBe(0);
+  expect(await cmdFleetIdleLanes(['--json', '--help'], reader)).toBe(0);
+  expect(await cmdFleetIdleLanes(['--help', '--json'], reader)).toBe(0);
   expect(await cmdFleetIdleLanes(['--bad'], reader)).toBe(2);
   expect(await cmdFleetIdleLanes(['--json', '--json'], reader)).toBe(2);
   expect(reader).not.toHaveBeenCalled();

@@ -61,7 +61,7 @@ export const CI_BOUNDARY_JOBS_LEDGER_RELATIVE = join('metrics', 'jobs.jsonl');
 /** `<runs>/metrics/ci-boundaries.json` — per-job stamp state, the durable dedup. */
 export const CI_BOUNDARY_STATE_RELATIVE = join('metrics', 'ci-boundaries.json');
 /** Tail window for candidate discovery and ledger-side dedup; ~weeks of fleet activity. */
-export const CI_BOUNDARY_LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
+const CI_BOUNDARY_LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
 /** The state file is small; the cap only refuses a corrupt oversized file. */
 export const CI_BOUNDARY_STATE_MAX_BYTES = 1024 * 1024;
 /** gh reads per pass; each is a `gh pr view` (~1s typical, 15s timeout). */
@@ -69,9 +69,9 @@ export const CI_BOUNDARY_MAX_GH_READS = 40;
 /** Consecutive gh misses before a candidate stops being polled. */
 export const CI_BOUNDARY_GH_MISS_LIMIT = 12;
 /** State entries kept; oldest `updated` drops first past the cap. */
-export const CI_BOUNDARY_STATE_MAX_JOBS = 4096;
+const CI_BOUNDARY_STATE_MAX_JOBS = 4096;
 /** State entries older than this are pruned — stamps themselves live in the ledger. */
-export const CI_BOUNDARY_STATE_MAX_AGE_MS = 30 * 24 * 3_600_000;
+const CI_BOUNDARY_STATE_MAX_AGE_MS = 30 * 24 * 3_600_000;
 /** The row's provenance tag; readers ignore it, audits group by it. */
 export const CI_BOUNDARY_SOURCE = 'ci-boundary-sync';
 

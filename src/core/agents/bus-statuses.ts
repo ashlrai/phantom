@@ -42,7 +42,7 @@ import { busReadContains, busReadContainsMatch } from './bus-unified.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busWorkFeedClaimOverlapIndex, busWorkFeedExchangeMatcher, busWorkFeedHoldIndex, busWorkFeedJobCitesEnvelope,
-  busWorkFeedJobHold, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+  busWorkFeedJobHold, busWorkJobResultSuffix, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   busWorkDivergedResult, busWorkResultCitationIndex, readBusWorkFeed, BUS_FEED_OPEN_STATUSES, BUS_WORK_HOLDS_MAX,
   type BusWorkFeedClaims, type BusWorkFeedHold, type BusWorkFeedHoldCoverage, type BusWorkFeedJob } from './bus-work-feed-read.js';
 import type { WorkFeedResultCitation } from './bus-work-feed.js';
@@ -654,4 +654,36 @@ export function listBusWorkStatuses(options: BusWorkStatusesOptions = {}): BusWo
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }),
     ...(holderMatch === undefined ? {} : { holder: holderMatch }) };
+}
+
+/** Human-readable status-registry lines shared by `phm agents bus work statuses` and `phm fleet work-statuses`: one line per row — job id, status, announcer owner, provider, repo, updated stamp, declared claim keys, the open-row `claimable` verdict, the newest retained `work.result` citation suffix and the `diverged` marker — then one `held` line per live coordination hold the claims join reported (regrouped under the shown page), then the `statuses=… source=…` summary carrying the claims/results/feed join coverage, the owner/excludeOwner/holder resolution reports, the matched/omitted page counts and the as-of stamp, so every surface renders the same registry identically. A non-ok result prints its own state line — `invalid` callers print their flag-specific usage message instead, the same split the agents bus dispatcher keeps. */
+export function formatBusWorkStatuses(result: BusWorkStatusesResult): string[] {
+  if (result.status !== 'ok') {
+    return [`${result.status} statuses=unknown as-of=${result.asOf}`];
+  }
+  const lines = result.statuses.map(row =>
+    `${row.jobId} status=${row.status} owner=${row.owner} provider=${row.provider} repo=${row.repo}` +
+    ` updated=${new Date(row.updatedAt).toISOString()} keys=${row.claimKeys.length === 0 ? 'none' : row.claimKeys.join(',')}` +
+    (row.claimable === undefined ? '' :
+      ` claimable=${row.claimable === null ? 'unknown' : row.claimable ? 'yes' : 'no'}`) +
+    (row.result === undefined ? '' : busWorkJobResultSuffix({ result: row.result })) +
+    (row.diverged === true ? ' diverged' : ''));
+  for (const hold of result.claims?.holds ?? []) {
+    lines.push(`held ${hold.jobId} ${hold.claimKey} owner=${hold.owner} until=${new Date(hold.leaseUntil).toISOString()} origin=${hold.origin}`);
+  }
+  const ownerNote = result.owner === undefined ? '' :
+    ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+  const excludeNote = result.excludeOwner === undefined ? '' :
+    ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+  const holderNote = result.holder === undefined ? '' :
+    ` holder=${result.holder.ref} identity=${result.holder.identity ?? 'label'} registry=${result.holder.registry}`;
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+  const claimsNote = result.claims === undefined ? '' :
+    ` claims=${result.claims.source}${result.claims.truncated ? ':truncated' : ''}`;
+  const resultsNote = result.results === undefined ? '' :
+    ` results=${result.results.source}${result.results.skipped > 0 ? `:skipped=${result.results.skipped}` : ''}`;
+  const feedNote = result.feed === undefined ? '' :
+    ` feed=ok${result.feed.skipped > 0 ? `:skipped=${result.feed.skipped}` : ''}`;
+  lines.push(`statuses=${result.statuses.length} source=${result.source}${claimsNote}${resultsNote}${feedNote}${ownerNote}${excludeNote}${holderNote}${pageNote} as-of=${result.asOf}`);
+  return lines;
 }
