@@ -55,7 +55,7 @@ async function receive(call: SlackCall, deps: Parameters<typeof ownerStatusReply
   await vi.waitFor(() => expect(socket.send).toHaveBeenCalledOnce(), { timeout: WAIT_MS });
 }
 
-describe('long owner evidence ask over Slack', () => {
+describe('long owner evidence ask over Slack [slack-original-preservation-792s]', () => {
   it('records the message at ingest, replies once with the recheck, and ignores a redelivery', async () => {
     const call = fakeCall(), recheck = vi.fn(async () => RECHECK_TEXT), brief = vi.fn(async () => 'digest');
     await receive(call, { recheck, brief }, slackEvent(EVIDENCE, 'Ev-evidence'));

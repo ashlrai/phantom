@@ -17,7 +17,7 @@ function fixture() {
   };
 }
 
-describe('owner share source qualification', () => {
+describe('owner share source qualification [owner-share-preservation-585s]', () => {
   it('requires explicit intent, provenance, recipient approval and an active gate', () => {
     const input = fixture();
     expect(prepareOwnerChatShare(input)).toMatchObject({ status: 'prepared', requiresVerifiedIngress: true, grantsExecutionAuthority: false });

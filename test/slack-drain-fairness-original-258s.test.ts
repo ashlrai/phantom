@@ -13,7 +13,7 @@ afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: 
 // Preserves PR #4275's leader-slack-fairness-reconcile-09snp1 scenario against
 // current contracts: five blocked drafts must not starve a sixth reply across
 // reconstructed drain invocations, through the real journal and cursor files.
-it('resumes persisted rotation past blocked drafts and skips requests awaiting a reply', async () => {
+it('resumes persisted rotation past blocked drafts and skips requests awaiting a reply [slack-drain-fairness-original-258s]', async () => {
   const root = mkdtempSync(join(tmpdir(), 'slack-fair-')); roots.push(root);
   const configDir = join(root, 'config'), runsDir = join(root, 'runs'), busRoot = join(root, 'bus');
   mkdirSync(configDir, { mode: 0o700 });

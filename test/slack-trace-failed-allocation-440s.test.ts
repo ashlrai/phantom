@@ -21,7 +21,7 @@ const sent = (forMessage: string, ts = replyTs, extra: Partial<SentReceipt> = {}
 const trace = (entries: SlackObservation[], receipts: SentReceipt[]) =>
   traceSlackRequests({ entries, receipts, now });
 
-describe('Slack trace failed-ingress reply allocation', () => {
+describe('Slack trace failed-ingress reply allocation [slack-trace-failed-allocation-440s]', () => {
   it('a failed row never steals the only confirmed reply from a later posted row', () => {
     const failed = entry(atFailed, '1700000000.000100', 'failed');
     const posted = entry(atPosted, '1700000000.000200', 'posted');

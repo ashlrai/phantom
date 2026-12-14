@@ -264,7 +264,7 @@ describe('conflicted-PR recut queue', () => {
   });
 });
 
-describe('queue age and merge latency stats', () => {
+describe('queue age and merge latency stats [router-queue-recut]', () => {
   it('reports outstanding age, event→completion latency and queue residence per kind', () => {
     enqueueRouterFollowup({ ...merge, prUrl: PR2 });
     const { jobId } = enqueueRouterRecut(conflict);
