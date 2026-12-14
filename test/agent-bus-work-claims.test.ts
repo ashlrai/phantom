@@ -791,6 +791,93 @@ describe('listBusWorkClaims', () => {
     expect(listBusWorkClaims({ root, now: NOW, tier: 'bogus' as never })).toMatchObject({ status: 'invalid' });
   });
 
+  it('filters by --announcer/--exclude-announcer on the leased body\'s resolved job feed state', () => {
+    const root = tempDir('bus-claims-');
+    /** Post one envelope from `from` carrying `body` at `receivedAt` and claim it for worker-a. */
+    const claimed = (id: string, from: string, body: unknown, receivedAt = NOW - 5_000): void => {
+      const res = appendBusInbox({ id, from, to: 'worker', priority: 'P1', ttl: 3_600_000, body },
+        { root, now: () => receivedAt });
+      expect(res.status).toBe('posted');
+      now = NOW;
+      acquire(root, id, 'worker-a');
+      now = NOW;
+    };
+    // Two announced jobs under different announcers: 'planner' announces
+    // RQ-PLAN and 'builder' announces RQ-BUILD — the feed job's `owner` is
+    // the work.post sender, the job's announcer. RQ-BUILD also reports a
+    // status receipt, which must come from the same announcer or the feed
+    // refuses it owner-mismatch.
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    claimed('env-post-plan', 'planner', post('RQ-PLAN'), NOW - 40_000);
+    claimed('env-post-build', 'builder', post('RQ-BUILD'), NOW - 35_000);
+    claimed('env-status-build', 'builder', { kind: 'work.status', jobId: 'RQ-BUILD', status: 'running' }, NOW - 30_000);
+    // An orphan result cites a job no work.post announced — the feed
+    // projects no such job, so the row's feed annotation can never prove
+    // an announcer and it stays out of both filters.
+    claimed('env-result-orphan', 'planner', { kind: 'work.result', jobId: 'RQ-GONE', claimKey: 'queue:RQ-GONE',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd', outcome: 'complete' }, NOW - 25_000);
+    claimed('env-plain', 'planner', 'work', NOW - 20_000);
+    // --announcer keeps only rows whose resolved primary job citation was
+    // announced by that ref — the announcement and its status receipt both
+    // cite RQ-BUILD, so both rows match builder.
+    const byPlanner = listBusWorkClaims({ root, now: NOW, announcer: 'planner' });
+    if (byPlanner.status !== 'ok') throw new Error('expected ok');
+    expect(byPlanner.claims.map(row => row.id)).toEqual(['env-post-plan']);
+    const byBuilder = listBusWorkClaims({ root, now: NOW, announcer: 'builder' });
+    if (byBuilder.status !== 'ok') throw new Error('expected ok');
+    expect(byBuilder.claims.map(row => row.id).sort()).toEqual(['env-post-build', 'env-status-build']);
+    // --exclude-announcer keeps only rows whose cited job's announcer is a
+    // provable ref OTHER than the excluded one — planner's announcement
+    // drops, builder's pair stays, and the orphan/plain rows name no
+    // provable announcer so unknown stays out of the exclusion too.
+    const notPlanner = listBusWorkClaims({ root, now: NOW, excludeAnnouncer: 'planner' });
+    if (notPlanner.status !== 'ok') throw new Error('expected ok');
+    expect(notPlanner.claims.map(row => row.id).sort()).toEqual(['env-post-build', 'env-status-build']);
+    const notBuilder = listBusWorkClaims({ root, now: NOW, excludeAnnouncer: 'builder' });
+    if (notBuilder.status !== 'ok') throw new Error('expected ok');
+    expect(notBuilder.claims.map(row => row.id)).toEqual(['env-post-plan']);
+    // The pair composes conjunctively and with the sibling filters: an
+    // announcer naming a job the other filters exclude is an honest empty.
+    const composed = listBusWorkClaims({ root, now: NOW, announcer: 'builder', status: 'running' });
+    if (composed.status !== 'ok') throw new Error('expected ok');
+    expect(composed.claims.map(row => row.id).sort()).toEqual(['env-post-build', 'env-status-build']);
+    expect(listBusWorkClaims({ root, now: NOW, announcer: 'builder', status: 'blocked' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    expect(listBusWorkClaims({ root, now: NOW, announcer: 'builder', job: 'RQ-PLAN' }))
+      .toMatchObject({ status: 'ok', claims: [] });
+    expect(listBusWorkClaims({ root, now: NOW, announcer: 'builder', excludeAnnouncer: 'planner' }))
+      .toMatchObject({ status: 'ok' });
+    const both = listBusWorkClaims({ root, now: NOW, announcer: 'builder', excludeAnnouncer: 'builder' });
+    if (both.status !== 'ok') throw new Error('expected ok');
+    expect(both.claims).toEqual([]);
+    // Without the filters every retained row still lists.
+    const plain = listBusWorkClaims({ root, now: NOW });
+    if (plain.status !== 'ok') throw new Error('expected ok');
+    expect(plain.claims).toHaveLength(5);
+    // A row whose pinned generation is gone names no provable feed state
+    // and never satisfies either filter — unknown stays out, even though
+    // its retained body cited the planner-announced job.
+    const gone = appendBusInbox({ id: 'env-gone-ann', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 1_000, body: post('RQ-PLAN') }, { root, now: () => NOW - 5_000 });
+    expect(gone.status).toBe('posted');
+    now = NOW - 4_500;
+    acquire(root, 'env-gone-ann', 'worker-a');
+    now = NOW;
+    for (const options of [{ announcer: 'planner' }, { excludeAnnouncer: 'planner' }]) {
+      const withGone = listBusWorkClaims({ root, now: NOW, ...options });
+      if (withGone.status !== 'ok') throw new Error('expected ok');
+      expect(withGone.claims.map(row => row.id)).not.toContain('env-gone-ann');
+    }
+    // Malformed refs are invalid before any store read — the same
+    // printable routing-label bound `id`/`job` validate under.
+    expect(listBusWorkClaims({ root, now: NOW, announcer: 'bad ref!' as never }))
+      .toMatchObject({ status: 'invalid' });
+    expect(listBusWorkClaims({ root, now: NOW, excludeAnnouncer: '' as never }))
+      .toMatchObject({ status: 'invalid' });
+  });
+
   it('degrades message annotations to unavailable when the bus store cannot be read', () => {
     const root = tempDir('bus-claims-');
     seedClaim(root, 'msg-1', 'worker', { receivedAt: NOW - 5_000 });

@@ -617,6 +617,59 @@ async function compactHits(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// Bounded journal tail reads (shared by the learn journal readers below)
+// ---------------------------------------------------------------------------
+
+type JournalTailRead =
+  | { state: 'read'; text: string; truncated: boolean }
+  | { state: 'missing' | 'degraded' };
+
+const JOURNAL_WHOLE_CHUNK_BYTES = 64 * 1024;
+
+/**
+ * Bounded tail read of one learn journal. A file at or under `maxBytes`
+ * reads whole, to EOF like readFile; a larger file reads the newest
+ * `maxBytes` plus the proof byte before the window. When the window
+ * opens exactly on a line boundary that byte is '\n' and the first
+ * retained line is complete — kept, not dropped with the partial-prefix
+ * discard. ENOENT maps to 'missing', every other failure to 'degraded'.
+ */
+async function readJournalTail(file: string, maxBytes: number): Promise<JournalTailRead> {
+  let handle: Awaited<ReturnType<typeof open>>;
+  try {
+    handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    return { state: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded' };
+  }
+  try {
+    const size = (await handle.stat()).size;
+    if (size <= maxBytes) {
+      const chunks: Buffer[] = [];
+      for (;;) {
+        const chunk = Buffer.allocUnsafe(JOURNAL_WHOLE_CHUNK_BYTES);
+        const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+        if (!bytesRead) break;
+        chunks.push(bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead));
+      }
+      return { state: 'read', text: Buffer.concat(chunks).toString('utf8'), truncated: false };
+    }
+    const buf = Buffer.alloc(maxBytes + 1);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, size - maxBytes - 1);
+    if (bytesRead !== buf.length) return { state: 'degraded' };
+    const newline = buf.indexOf(0x0a);
+    return {
+      state: 'read',
+      text: newline < 0 ? buf.toString('utf8') : buf.subarray(newline + 1).toString('utf8'),
+      truncated: true,
+    };
+  } catch {
+    return { state: 'degraded' };
+  } finally {
+    await handle.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Injection runs (trajectory correlation)
 // ---------------------------------------------------------------------------
 //
@@ -640,7 +693,7 @@ const RUNS_KEEP_ROWS = 2048;
 /** Compact once the log passes this size (well under the kept-rows footprint). */
 const RUNS_COMPACT_BYTES = 512 * 1024;
 /** Tail bytes a read inspects; older rows are outside every join window. */
-const RUNS_READ_BYTES = 2 * 1024 * 1024;
+export const RUNS_READ_BYTES = 2 * 1024 * 1024;
 const RUNS_MAX_ROWS = 20_000;
 
 /**
@@ -677,31 +730,14 @@ export interface KnowledgeRunsRead {
 /** Bounded tail read of the runs log; malformed lines are skipped, never fatal. */
 export async function readKnowledgeRuns(): Promise<KnowledgeRunsRead> {
   const out: KnowledgeRunsRead = { state: 'read', byNote: new Map(), truncated: false };
-  const file = knowledgeRunsPath();
-  let raw: string;
-  try {
-    const size = (await stat(file)).size;
-    if (size > RUNS_READ_BYTES) {
-      out.truncated = true;
-      const handle = await open(file, 'r');
-      try {
-        const buf = Buffer.alloc(RUNS_READ_BYTES);
-        const { bytesRead } = await handle.read(buf, 0, RUNS_READ_BYTES, size - RUNS_READ_BYTES);
-        raw = buf.subarray(0, bytesRead).toString('utf8');
-        const nl = raw.indexOf('\n');
-        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
-      } finally {
-        await handle.close();
-      }
-    } else {
-      raw = await readFile(file, 'utf8');
-    }
-  } catch (error) {
-    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+  const tail = await readJournalTail(knowledgeRunsPath(), RUNS_READ_BYTES);
+  if (tail.state !== 'read') {
+    out.state = tail.state;
     return out;
   }
+  out.truncated = tail.truncated;
   let rows = 0;
-  for (const line of raw.split('\n')) {
+  for (const line of tail.text.split('\n')) {
     if (!line.trim()) continue;
     if (++rows > RUNS_MAX_ROWS) { out.truncated = true; break; }
     try {
@@ -827,7 +863,7 @@ const SWEEPS_KEEP_ROWS = 2048;
 /** Compact once the journal passes this size (well under the kept-rows footprint). */
 const SWEEPS_COMPACT_BYTES = 512 * 1024;
 /** Tail bytes a read inspects; older rows are outside every recurrence window. */
-const SWEEPS_READ_BYTES = 1024 * 1024;
+export const SWEEPS_READ_BYTES = 1024 * 1024;
 const SWEEPS_MAX_ROWS = 8192;
 
 export function retroSweepsPath(): string {
@@ -896,31 +932,14 @@ function isSweepJournalRow(raw: unknown): raw is RetroSweepJournalRow {
 /** Bounded tail read of the sweep journal; malformed lines are counted, never fatal. */
 export async function readRetroSweeps(): Promise<RetroSweepJournalRead> {
   const out: RetroSweepJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
-  const file = retroSweepsPath();
-  let raw: string;
-  try {
-    const size = (await stat(file)).size;
-    if (size > SWEEPS_READ_BYTES) {
-      out.truncated = true;
-      const handle = await open(file, 'r');
-      try {
-        const buf = Buffer.alloc(SWEEPS_READ_BYTES);
-        const { bytesRead } = await handle.read(buf, 0, SWEEPS_READ_BYTES, size - SWEEPS_READ_BYTES);
-        raw = buf.subarray(0, bytesRead).toString('utf8');
-        const nl = raw.indexOf('\n');
-        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
-      } finally {
-        await handle.close();
-      }
-    } else {
-      raw = await readFile(file, 'utf8');
-    }
-  } catch (error) {
-    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+  const tail = await readJournalTail(retroSweepsPath(), SWEEPS_READ_BYTES);
+  if (tail.state !== 'read') {
+    out.state = tail.state;
     return out;
   }
+  out.truncated = tail.truncated;
   let lines = 0;
-  for (const line of raw.split('\n')) {
+  for (const line of tail.text.split('\n')) {
     if (!line.trim()) continue;
     if (++lines > SWEEPS_MAX_ROWS) { out.truncated = true; break; }
     try {
@@ -994,7 +1013,7 @@ const NIGHTLY_RETRO_KEEP_ROWS = 2048;
 /** Compact once the journal passes this size (well under the kept-rows footprint). */
 const NIGHTLY_RETRO_COMPACT_BYTES = 512 * 1024;
 /** Tail bytes a read inspects; older rows are outside every recurrence window. */
-const NIGHTLY_RETRO_READ_BYTES = 1024 * 1024;
+export const NIGHTLY_RETRO_READ_BYTES = 1024 * 1024;
 const NIGHTLY_RETRO_MAX_ROWS = 8192;
 
 export function nightlyRetroPath(): string {
@@ -1075,31 +1094,14 @@ export interface NightlyRetroJournalRead {
 /** Bounded tail read of the nightly run journal; malformed lines are counted, never fatal. */
 export async function readNightlyRetroRuns(): Promise<NightlyRetroJournalRead> {
   const out: NightlyRetroJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
-  const file = nightlyRetroPath();
-  let raw: string;
-  try {
-    const size = (await stat(file)).size;
-    if (size > NIGHTLY_RETRO_READ_BYTES) {
-      out.truncated = true;
-      const handle = await open(file, 'r');
-      try {
-        const buf = Buffer.alloc(NIGHTLY_RETRO_READ_BYTES);
-        const { bytesRead } = await handle.read(buf, 0, NIGHTLY_RETRO_READ_BYTES, size - NIGHTLY_RETRO_READ_BYTES);
-        raw = buf.subarray(0, bytesRead).toString('utf8');
-        const nl = raw.indexOf('\n');
-        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
-      } finally {
-        await handle.close();
-      }
-    } else {
-      raw = await readFile(file, 'utf8');
-    }
-  } catch (error) {
-    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+  const tail = await readJournalTail(nightlyRetroPath(), NIGHTLY_RETRO_READ_BYTES);
+  if (tail.state !== 'read') {
+    out.state = tail.state;
     return out;
   }
+  out.truncated = tail.truncated;
   let lines = 0;
-  for (const line of raw.split('\n')) {
+  for (const line of tail.text.split('\n')) {
     if (!line.trim()) continue;
     if (++lines > NIGHTLY_RETRO_MAX_ROWS) { out.truncated = true; break; }
     try {
@@ -1194,7 +1196,7 @@ const PRUNED_KEEP_ROWS = 2048;
 /** Compact once the journal passes this size (well under the kept-rows footprint). */
 const PRUNED_COMPACT_BYTES = 512 * 1024;
 /** Tail bytes a read inspects; older rows are outside every recurrence window. */
-const PRUNED_READ_BYTES = 1024 * 1024;
+export const PRUNED_READ_BYTES = 1024 * 1024;
 const PRUNED_MAX_ROWS = 8192;
 /** Per-record summaries kept per journal row; `dropped` still counts the rest. */
 const PRUNED_MAX_ITEMS = 25;
@@ -1290,31 +1292,14 @@ function isPruneJournalRow(raw: unknown): raw is LearnPruneJournalRow {
 /** Bounded tail read of the prune journal; malformed lines are counted, never fatal. */
 export async function readLearnPruned(): Promise<LearnPruneJournalRead> {
   const out: LearnPruneJournalRead = { state: 'read', rows: [], truncated: false, invalidRows: 0 };
-  const file = learnPrunedPath();
-  let raw: string;
-  try {
-    const size = (await stat(file)).size;
-    if (size > PRUNED_READ_BYTES) {
-      out.truncated = true;
-      const handle = await open(file, 'r');
-      try {
-        const buf = Buffer.alloc(PRUNED_READ_BYTES);
-        const { bytesRead } = await handle.read(buf, 0, PRUNED_READ_BYTES, size - PRUNED_READ_BYTES);
-        raw = buf.subarray(0, bytesRead).toString('utf8');
-        const nl = raw.indexOf('\n');
-        if (nl >= 0) raw = raw.slice(nl + 1); // drop the partial first line
-      } finally {
-        await handle.close();
-      }
-    } else {
-      raw = await readFile(file, 'utf8');
-    }
-  } catch (error) {
-    out.state = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'degraded';
+  const tail = await readJournalTail(learnPrunedPath(), PRUNED_READ_BYTES);
+  if (tail.state !== 'read') {
+    out.state = tail.state;
     return out;
   }
+  out.truncated = tail.truncated;
   let lines = 0;
-  for (const line of raw.split('\n')) {
+  for (const line of tail.text.split('\n')) {
     if (!line.trim()) continue;
     if (++lines > PRUNED_MAX_ROWS) { out.truncated = true; break; }
     try {

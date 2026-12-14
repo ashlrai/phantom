@@ -16,6 +16,7 @@ export const usage = `Usage: phm bus thread create <title> [--peer <id>] [--json
        phm bus thread post <thread-id> <body> [--peer <id>] [--json]
        phm bus thread list [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus board pending [--peer <id>] [--all] [--job <id>] [--id <envelope-id>] [--contains <text>] [--since <15m|2h|1d|ISO|ms>] [--before <15m|2h|1d|ISO|ms>] [--from <agent>] [--exclude-from <agent>] [--frame <cli>] [--json]
+       phm bus board capacity [--json]
        phm bus task create <thread-id> <fleet-item-id> <title> [--peer <id>] [--json]
        phm bus task list <thread-id> [--peer <id>] [--contains <text>] [--job <id>] [--limit <1..${BUS_BOARD_READ_LIMIT_MAX}>] [--frame <cli>] [--json]
        phm bus task claim|renew|release <task-id> [--peer <id>] [--json]
@@ -31,7 +32,13 @@ authority.
 board pending digests one peer's unacknowledged deliveries and per-task hold
 state; --all instead returns the fleet-wide digest every thread member shares
 (the same read fleet_bus_board and comms inbox's board source project, reported
-under peers rather than peer). --job keeps only threads carrying a task whose
+under peers rather than peer). board capacity is the store's own write-wall
+probe — the committed state.json byte size and the threads/tasks/deliveries/
+receipts row counts BusBoard.inspect() reports, the same figures
+readBusBoardCapacity feeds comms inbox's store-capacity source — so an agent
+can ask whether its next board write will answer 'Bus storage is full' before
+triggering one; it takes no filter and reports source missing on a
+never-written board, never an invented zero. --job keeps only threads carrying a task whose
 fleet item id cites it — on board pending that scopes the whole digest, on
 thread list it keeps only the joined threads carrying such a task, and on
 task list it keeps only the tasks whose itemId cites it. Thread delivery
@@ -75,7 +82,7 @@ framed beside the full result.`;
 const ARITIES: Record<string, number> = {
   'thread:create': 1, 'thread:join': 1, 'thread:post': 2,
   'thread:read': 1, 'thread:pending': 1, 'thread:list': 0, 'thread:hops': 1, 'thread:ack': 2, 'thread:receipts': 1,
-  'board:pending': 0,
+  'board:pending': 0, 'board:capacity': 0,
   'task:create': 3, 'task:list': 1, 'task:claim': 1,
   'task:handoff': 2, 'task:renew': 1, 'task:release': 1,
 };
@@ -297,6 +304,27 @@ export async function cmdFleetBus(args: string[], deps: FleetBusDeps = {}): Prom
           ? board.pendingAll(Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id)
           : board.pending(actor, Date.now(), parsed.job, parsed.contains, boardSinceMs, boardBeforeMs, pendingSender, parsed.id);
         break;
+      case 'board:capacity': {
+        // The store's own write-wall probe — inspect()'s committed
+        // state.json byte size and collection row counts, the same
+        // lock-free read readBusBoardCapacity wraps for the
+        // store-capacity inbox source. A null summary is a verified-absent
+        // board (no state.json was ever written); a throw — unsafe,
+        // unreadable or invalid store, disabled event bus — is the same
+        // safe-error exit every other board command reports.
+        const summary = board.inspect();
+        result = summary === null
+          ? { source: 'missing' }
+          : {
+            source: 'available',
+            bytes: summary.bytes,
+            threads: summary.threads,
+            tasks: summary.tasks,
+            deliveries: summary.deliveries,
+            receipts: summary.receipts,
+          };
+        break;
+      }
       case 'task:create': result = board.createTask(actor, first!, second!, third!); break;
       case 'task:list': result = board.listTasks(actor, first!, parsed.contains, parsed.job); break;
       case 'task:claim': result = board.claimTask(actor, first!); break;

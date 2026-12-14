@@ -50,4 +50,18 @@ describe('fleet park-audit', () => {
     expect(await cmdFleetParkAudit(['--bogus'])).toBe(2);
     vi.unstubAllEnvs();
   });
+
+  it('answers a --json usage failure with the standard command envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetParkAudit(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schemaVersion: 1, command: 'park-audit', readOnly: true,
+      error: { code: 'usage', message: 'Usage: phm fleet park-audit [--json]', fix: 'Run: phm fleet park-audit --help' },
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetParkAudit(['--json', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schemaVersion: 1, command: 'park-audit', readOnly: true });
+  });
 });

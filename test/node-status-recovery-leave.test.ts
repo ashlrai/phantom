@@ -4,15 +4,20 @@
  * The text render already annotates an expired node with its `join --watch`
  * rejoin and a heartbeat-stale node with its `beat --watch` restore, and
  * `phm node contributor status --json` `localNodes` already reports the same
- * per-node `recovery`/`leave` commands. The status/list `--json` view handed
+ * per-node `recovery`/`leave`/`pull` commands, and the `--json` view handed
  * an agent consumer only the raw projection — `live`, `routingLive`, `caps`,
  * `auth` — so recovering a node meant parsing the node line or round-tripping
  * a session-expired error for its `fix`. The `--json` nodes now carry the
- * same two fields contributor status does: `recovery` names the join/beat
- * command that restores the node (absent while it routes), and `leave` names
- * the `phm node leave` that retires the record. Both derive from the one
- * store snapshot the text hints already read — no live probe — so the fields
- * are additive on the projected nodes and the rest of the view is unchanged.
+ * same fields contributor status does: `recovery` names the join/beat
+ * command that restores the node (absent while it routes), `leave` names
+ * the `phm node leave` that retires the record, and `pull` names the
+ * `phm node pull` that claims the job the router assigns the node. All three
+ * derive from the one store snapshot the text hints already read — no live
+ * probe — so the fields are additive on the projected nodes and the rest of
+ * the view is unchanged. Text mode has no `pull` field, so the routed node
+ * line itself names the same claim command, gated on the identical
+ * live-session / standalone / plan-assigned conditions the `--json` field
+ * applies.
  */
 import { describe, expect, it, vi } from 'vitest';
 import { DriveNodes, type NodesState, type NodesStore } from '../src/core/drive/nodes/index.js';
@@ -159,6 +164,33 @@ describe('status/list --json per-node recovery and leave', () => {
       const listed = JSON.parse(lines.join('\n')) as JsonView;
       expect(listed.nodes.find(n => n.nodeId === 'box')!.pull).toBe(routed.pull);
       expect(listed.nodes.find(n => n.nodeId === 'other')!.pull).toBeUndefined();
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('names the pull command on the routed node line in text mode', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      const now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: version };
+      const nodes = () => new DriveNodes(store, { now: () => now });
+      // The same routing as the --json case: 'box' alone can take the build
+      // job, so the plan assigns it there. Text mode has no `pull` field, so
+      // the node line itself must name the claim command — and only where the
+      // command returns work.
+      const box = executeNodeFleet('join', ['--node', 'box', '--owner', 'acme', '--caps', 'build'], nodes()) as { session: number };
+      executeNodeFleet('join', ['--node', 'other', '--owner', 'acme', '--caps', 'test'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'build'], nodes());
+      const nodeLines = () => lines.join('\n').split('\n').filter(l => l.startsWith('node '));
+      lines.length = 0;
+      expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
+      expect(nodeLines().find(l => l.startsWith('node box '))).toContain(` — pull: phm node pull --node box --session ${box.session}`);
+      expect(nodeLines().find(l => l.startsWith('node other '))).not.toContain('pull:');
+      // list shares the same rendering.
+      lines.length = 0;
+      expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
+      expect(nodeLines().find(l => l.startsWith('node box '))).toContain(` — pull: phm node pull --node box --session ${box.session}`);
+      expect(nodeLines().find(l => l.startsWith('node other '))).not.toContain('pull:');
     } finally { vi.restoreAllMocks(); }
   });
 });

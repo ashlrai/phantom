@@ -15,7 +15,9 @@
  * `since`/`before` start-time
  * window, `job` feed-job scope filter, `diverged` feed-divergence filter,
  * `result` feed-outcome filter, `provider`/`status`/`tier` feed-job
- * attribute filters and `jobs` feed join the
+ * attribute filters, `announcer`/`excludeAnnouncer` feed-job
+ * announcer-owner filters, `to`/`priority`/`channel`/`topic`/`id`
+ * feed-job announcement-envelope filters and `jobs` feed join the
  * CLI flags apply, with `source` keeping a missing table verified-empty
  * and an unreadable one `unavailable` — never an invented empty list.
  *
@@ -54,13 +56,15 @@ import {
   type WorkDispatch, type WorkJob, type WorkResultOutcome,
 } from './bus-v2-schema.js';
 import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
+import { agentChannelNameSchema } from './bus-identity.js';
+import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { BUS_READ_CONTAINS_MAX } from './bus-unified.js';
 import { parseSince } from '../fleet/agent-messages.js';
 
 /** The claim store's own owner-label bound — printable ASCII, 1–256 chars. */
 const CLAIM_OWNER = /^[\x21-\x7e]{1,256}$/;
 
-const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'result', 'provider', 'status', 'tier', 'announcer', 'excludeAnnouncer', 'limit']);
+const CLAIMS_KEYS = new Set(['key', 'owner', 'excludeOwner', 'contains', 'origin', 'repo', 'since', 'before', 'job', 'jobs', 'diverged', 'result', 'provider', 'status', 'tier', 'announcer', 'excludeAnnouncer', 'to', 'priority', 'channel', 'topic', 'id', 'limit']);
 
 /** The feed `--job` grammar `claim list --job` shares: a printable routing label of 1-128 characters. */
 const JOB_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -100,6 +104,16 @@ export interface AgentBusClaimsArgs {
   announcer?: string;
   /** Keep only live claims that block at least one feed job announced by a ref other than this one — the negative counterpart of `announcer`, the same `busWorkFeedOwnerMatcher` identity-label rule applied inverted `claim list --exclude-announcer` and `work feed --exclude-owner` keep; the ok result's `excludeAnnouncerJobs` counts how many feed jobs the ref did not announce. */
   excludeAnnouncer?: string;
+  /** Keep only live claims that block at least one feed job whose announcement was addressed to this routing ref — the same `busWorkFeedPendingToMatcher` pending-to rule `claim list --to`, `work feed --to`, `work statuses --to` and `work claims --to` apply; the ok result's `toJobs` counts how many feed jobs the addressed rule matched. */
+  to?: string;
+  /** Keep only live claims that block at least one feed job whose announcement envelope carried this P0..P3 band — the same `envelope.priority` equality `claim list --priority` and every sibling work read's `--priority` apply; the ok result's `priorityJobs` counts how many feed jobs carry the band. */
+  priority?: BusPriority;
+  /** Keep only live claims that block at least one feed job announced to `group:<channel>:*` — the same room-prefix match `claim list --channel`, `work feed --channel`, `work statuses --channel` and `work claims --channel` apply; the ok result's `channelJobs` counts how many feed jobs the room prefix matched. */
+  channel?: string;
+  /** Keep only live claims that block at least one feed job announced under this exact `group:<room>:<topic>` topic — the same `groupAddressTopicOf` match `claim list --topic`, `work feed --topic`, `work statuses --topic` and `work claims --topic` apply, composing with `channel` into one room and one topic; the ok result's `topicJobs` counts how many feed jobs the topic matched. */
+  topic?: string;
+  /** Keep only live claims that block at least one feed job whose retained envelope citations include this wire id — the same `busWorkFeedJobCitesEnvelope` postId/statusId/result.id match `claim list --id`, `work feed --id`, `work statuses --id` and `work claims --id` apply; the ok result's `idJobs` counts how many feed jobs cite the envelope. */
+  id?: string;
   /** Keep only the first `limit` claims of the filtered list in the store's own order; the result then reports `matched` (the filtered total before the slice) and `omitted` (the claims beyond the shown page) — the same page bound `phm agents bus claim list --limit` applies. */
   limit?: number;
 }
@@ -121,8 +135,12 @@ export interface AgentBusClaimsArgs {
  * `provider` one PROVIDERS member, `status` one WORK_STATUSES member, `tier`
  * one WORK_TIERS member, `announcer` and `excludeAnnouncer` the feed
  * routing-label grammar `claim list --announcer`/`--exclude-announcer`
- * and `work claim-next --announcer`/`--exclude-announcer` share and
- * `limit` an integer page bound of
+ * and `work claim-next --announcer`/`--exclude-announcer` share, `to` and
+ * `id` the same feed routing-label grammar `claim list --to`/`--id` and
+ * every sibling work read's `--to`/`--id` share, `priority` one
+ * BUS_PRIORITIES member, `channel` and `topic` the bus channel-name grammar
+ * `claim list --channel`/`--topic` and every sibling work read's
+ * `--channel`/`--topic` share, and `limit` an integer page bound of
  * 1..BUS_CLAIMS_LIST_LIMIT_MAX.
  * Unknown keys, wrong types, caller roots and malformed values are all
  * refused before the store is touched.
@@ -221,6 +239,31 @@ export function parseAgentBusClaimsArgs(args: Record<string, unknown>): AgentBus
     if (typeof excludeAnnouncer !== 'string' || !JOB_LABEL.test(excludeAnnouncer)) return null;
     parsed.excludeAnnouncer = excludeAnnouncer;
   }
+  const to = args.to;
+  if (to !== undefined) {
+    if (typeof to !== 'string' || !JOB_LABEL.test(to)) return null;
+    parsed.to = to;
+  }
+  const priority = args.priority;
+  if (priority !== undefined) {
+    if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
+    parsed.priority = priority as BusPriority;
+  }
+  const channel = args.channel;
+  if (channel !== undefined) {
+    if (typeof channel !== 'string' || !agentChannelNameSchema.safeParse(channel).success) return null;
+    parsed.channel = channel;
+  }
+  const topic = args.topic;
+  if (topic !== undefined) {
+    if (typeof topic !== 'string' || !agentChannelNameSchema.safeParse(topic).success) return null;
+    parsed.topic = topic;
+  }
+  const id = args.id;
+  if (id !== undefined) {
+    if (typeof id !== 'string' || !JOB_LABEL.test(id)) return null;
+    parsed.id = id;
+  }
   const limit = args.limit;
   if (limit !== undefined) {
     if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > BUS_CLAIMS_LIST_LIMIT_MAX) return null;
@@ -252,7 +295,8 @@ export type AgentBusClaimsResult = AgentBusClaimsMeta & BusClaimsListResult;
  * the `job` feed-job scope filter, the `diverged` feed-divergence filter,
  * the `result` feed-outcome filter, the `provider`/`status`/`tier`
  * feed-job attribute filters, the `announcer`/`excludeAnnouncer`
- * feed-job announcer-owner filters, the `jobs` feed join and the
+ * feed-job announcer-owner filters, the `to`/`priority`/`channel`/`topic`/
+ * `id` feed-job announcement-envelope filters, the `jobs` feed join and the
  * `missing`/`available`/`unavailable` source honesty can never diverge
  * between the surfaces. Non-ok results pass through untouched:
  * `invalid` and `unavailable` keep their own status, `asOf` and `feed`
@@ -284,6 +328,11 @@ export async function readAgentBusClaims(
     ...(args.tier === undefined ? {} : { tier: args.tier }),
     ...(args.announcer === undefined ? {} : { announcer: args.announcer }),
     ...(args.excludeAnnouncer === undefined ? {} : { excludeAnnouncer: args.excludeAnnouncer }),
+    ...(args.to === undefined ? {} : { to: args.to }),
+    ...(args.priority === undefined ? {} : { priority: args.priority }),
+    ...(args.channel === undefined ? {} : { channel: args.channel }),
+    ...(args.topic === undefined ? {} : { topic: args.topic }),
+    ...(args.id === undefined ? {} : { id: args.id }),
     ...(args.limit === undefined ? {} : { limit: args.limit }),
   });
   return {

@@ -6,6 +6,7 @@ import { discoverBacklog } from '../src/core/improve/discover.js';
 import { postMergeBacklogItems } from '../src/core/improve/postmerge-backlog.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 import { recordPostMergeObservation } from '../src/core/fleet/post-merge-observations.js';
+import { recordRevertOutcomes } from '../src/core/improve/revert-ledger.js';
 import type { EvalObservationRow } from '../src/core/fleet/eval-report.js';
 
 let home: string;
@@ -381,5 +382,74 @@ describe('postMergeBacklogItems', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('counts standing revert and red-master keys as adverse evidence the observation ledger missed', async () => {
+    jobSeq = 0;
+    const rows: Record<string, unknown>[] = [];
+    for (const n of [801, 802, 803]) {
+      rows.push(...mergeJob('devin', 'work', 'phantom', 'ashlrai/phantom', n, sha(500 + n), 6));
+    }
+    const items = await postMergeBacklogItems({
+      repo: 'ashlrai/phantom',
+      jobsText: ledger(rows),
+      observations: obs([]),
+      revertJoin: { keys: new Set(['ashlrai/phantom#801', 'ashlrai/phantom#802']), ledgerState: 'read' },
+      breakageJoin: { keys: new Set(['ashlrai/phantom#803']), state: 'read', truncated: false },
+      now: NOW,
+    });
+    const lane = byPrefix(items, 'postmerge-lane-');
+    expect(lane).toHaveLength(1);
+    const item = lane[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.prompt).toContain('3 merged PR(s)');
+    expect(item.prompt).toContain('2 reverted, 1 regressed, 0 followed-up');
+    expect(item.prompt).toContain('3 deterministic, 0 heuristic');
+    expect(item.prompt).toContain('standing revert union');
+    expect(item.prompt).toContain('/pull/801');
+  });
+
+  it('reads the revert-outcomes journal and red-master tail live when no joins are injected', async () => {
+    process.env.ASHLR_HOME = path.join(home, '.ashlr');
+    jobSeq = 0;
+    const rows: Record<string, unknown>[] = [];
+    for (const n of [811, 812, 813]) {
+      rows.push(...mergeJob('devin', 'work', 'phantom', 'ashlrai/phantom', n, sha(600 + n), 6));
+    }
+    const runsDir = path.join(home, 'runs');
+    fs.mkdirSync(path.join(runsDir, 'metrics'), { recursive: true });
+    fs.writeFileSync(path.join(runsDir, 'metrics', 'jobs.jsonl'), ledger(rows));
+    fs.writeFileSync(path.join(runsDir, 'metrics', 'red-master.jsonl'),
+      [813].map((pr) => JSON.stringify({
+        detected_et: '2026-11-20 01:00:00 EST', culprit_sha: null, culprit_pr: pr,
+        fix_pr: null, fixed_et: null, minutes_to_fix: null,
+      })).join('\n') + '\n');
+    const recorded = recordRevertOutcomes([811, 812].map((n) => ({
+      repository: 'ashlrai/phantom', number: n, pr: `ashlrai/phantom#${n}`,
+      mergeSha: sha(600 + n), mergedAt: daysAgo(10), revertedBy: sha(900 + n),
+      revertedAt: daysAgo(9), revertLatencyMs: 86_400_000, relandedBy: null,
+    })));
+    expect(recorded.appended).toBe(2);
+    const items = await postMergeBacklogItems({
+      repo: 'ashlrai/phantom', runsDir, observations: obs([]), now: NOW,
+    });
+    const lane = byPrefix(items, 'postmerge-lane-');
+    expect(lane).toHaveLength(1);
+    expect(lane[0]!.prompt).toContain('2 reverted, 1 regressed, 0 followed-up');
+  });
+
+  it('joins nothing when the standing joins are null or name another repository', async () => {
+    jobSeq = 0;
+    const rows: Record<string, unknown>[] = [];
+    for (const n of [831, 832, 833]) {
+      rows.push(...mergeJob('devin', 'work', 'phantom', 'ashlrai/phantom', n, sha(700 + n), 6));
+    }
+    const base = { repo: 'ashlrai/phantom', jobsText: ledger(rows), observations: obs([]), now: NOW };
+    expect(await postMergeBacklogItems({ ...base, revertJoin: null, breakageJoin: null })).toEqual([]);
+    expect(await postMergeBacklogItems({
+      ...base,
+      revertJoin: { keys: new Set(['ashlrai/locus#831', 'ashlrai/locus#832', 'ashlrai/locus#833']), ledgerState: 'read' },
+      breakageJoin: { keys: new Set(['ashlrai/locus#831']), state: 'read', truncated: false },
+    })).toEqual([]);
   });
 });

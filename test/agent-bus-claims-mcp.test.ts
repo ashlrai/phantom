@@ -28,7 +28,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callNativeTool, listNativeTools, nativeToolSafety } from '../src/core/mcp-native.js';
 import { acquireCoordination, type CoordinationOrigin } from '../src/core/agents/claim-store.js';
-import { registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
+import { createAgentChannel, registerAgentIdentity, stableAgentId } from '../src/core/agents/bus-identity.js';
 import { appendBusInbox } from '../src/core/fleet/bus-inbox.js';
 
 const NAME = 'ashlr_agent_bus_claims';
@@ -117,6 +117,8 @@ describe('ashlr_agent_bus_claims registration', () => {
         status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
         tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
         announcer: { type: 'string' }, excludeAnnouncer: { type: 'string' },
+        to: { type: 'string' }, priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        channel: { type: 'string' }, topic: { type: 'string' }, id: { type: 'string' },
         limit: { type: 'integer' },
       },
     });
@@ -143,6 +145,11 @@ describe('ashlr_agent_bus_claims argument gates', () => {
       { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
       { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) }, { announcer: 5 }, { announcer: null },
       { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
+      { to: 'has space' }, { to: '' }, { to: 'x'.repeat(129) }, { to: 5 }, { to: null },
+      { priority: 'bogus' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { channel: 'Has-Caps' }, { channel: 'has space' }, { channel: '' }, { channel: 'x'.repeat(33) }, { channel: 5 }, { channel: null },
+      { topic: 'Has-Caps' }, { topic: 'has space' }, { topic: '' }, { topic: 'x'.repeat(33) }, { topic: 5 }, { topic: null },
+      { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { id: 5 }, { id: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ];
     for (const args of bad) {
@@ -442,6 +449,68 @@ describe('ashlr_agent_bus_claims read', () => {
     expect(plain['feed']).toBeUndefined();
     expect(plain['announcerJobs']).toBeUndefined();
     expect(plain['excludeAnnouncerJobs']).toBeUndefined();
+    expect(plain.claims).toHaveLength(4);
+  });
+
+  it('keeps only claims blocking feed jobs matching the announcement envelope filters', async () => {
+    // worker is a registered agent and an ops-channel member; atlas announces
+    // every job. Each job declares one queue key its own claim blocks, so
+    // every envelope attribute names a known set of feed jobs — the same
+    // announcement-envelope verdicts the feed's own --to/--priority/
+    // --channel/--topic/--id filters apply.
+    registerAgentIdentity({ handle: 'worker' }, { root: fleetRoot });
+    registerAgentIdentity({ handle: 'atlas' }, { root: fleetRoot });
+    createAgentChannel({ name: 'ops', createdBy: 'atlas', members: ['worker'] }, { root: fleetRoot });
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, to: string, priority: string, jobId: string) =>
+      appendBusInbox({ id, from: 'agent:atlas', to, priority, ttl: 86_400_000,
+        body: post(jobId) }, { root: fleetRoot, now: () => NOW });
+    // RQ-OP addresses the ops room (worker is a member) at P2; RQ-DM addresses
+    // agent:worker directly at P0; RQ-LEAD addresses leaders at P3.
+    expect(append('w-post-op', 'group:ops:deploy', 'P2', 'RQ-OP').status).toBe('posted');
+    expect(append('w-post-dm', 'agent:worker', 'P0', 'RQ-DM').status).toBe('posted');
+    expect(append('w-post-lead', 'leaders', 'P3', 'RQ-LEAD').status).toBe('posted');
+    claim('queue:RQ-OP', 'worker-1');
+    claim('queue:RQ-DM', 'worker-2');
+    claim('queue:RQ-LEAD', 'worker-3');
+    claim('repo:other/repo', 'worker-4');
+
+    const keys = (page: ClaimsPage & Record<string, unknown>) => page.claims.map(row => row.key).sort();
+    // `to` reaches the ops-channel post (worker is a member) and the direct
+    // agent:worker post, not the leaders post.
+    const byTo = await read({ to: 'worker' });
+    expect(byTo['feed']).toBe('ok');
+    expect(byTo['toJobs']).toBe(2);
+    expect(keys(byTo)).toEqual(['queue:RQ-DM', 'queue:RQ-OP']);
+    expect((await read({ to: 'ghost' }))['toJobs']).toBe(0);
+    // priority reads the announcement envelope's own P0..P3 band.
+    expect((await read({ priority: 'P0' }))['priorityJobs']).toBe(1);
+    expect(keys(await read({ priority: 'P0' }))).toEqual(['queue:RQ-DM']);
+    // channel matches the raw group:<channel>: prefix; topic the exact
+    // groupAddressTopicOf component — composing into room AND topic.
+    expect((await read({ channel: 'ops' }))['channelJobs']).toBe(1);
+    expect(keys(await read({ channel: 'ops' }))).toEqual(['queue:RQ-OP']);
+    expect((await read({ channel: 'ghost' }))['channelJobs']).toBe(0);
+    expect((await read({ topic: 'deploy' }))['topicJobs']).toBe(1);
+    expect(keys(await read({ topic: 'deploy' }))).toEqual(['queue:RQ-OP']);
+    expect(keys(await read({ channel: 'ops', topic: 'general' }))).toEqual([]);
+    // id keeps the claims blocking the job each retained envelope citation
+    // belongs to — the work.post announcement's own wire id here.
+    expect((await read({ id: 'w-post-op' }))['idJobs']).toBe(1);
+    expect(keys(await read({ id: 'w-post-op' }))).toEqual(['queue:RQ-OP']);
+    expect(keys(await read({ id: 'w-post-ghost' }))).toEqual([]);
+    // The filters compose conjunctively over the same feed read.
+    expect(keys(await read({ to: 'worker', priority: 'P0' }))).toEqual(['queue:RQ-DM']);
+    // Without the filters the same table lists every live claim and reports
+    // no feed state or envelope counts — the reads never ran.
+    const plain = await read({});
+    expect(plain['feed']).toBeUndefined();
+    expect(plain['toJobs']).toBeUndefined();
+    expect(plain['priorityJobs']).toBeUndefined();
+    expect(plain['channelJobs']).toBeUndefined();
+    expect(plain['topicJobs']).toBeUndefined();
+    expect(plain['idJobs']).toBeUndefined();
     expect(plain.claims).toHaveLength(4);
   });
 

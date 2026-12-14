@@ -6,7 +6,7 @@ import { validJobId } from './job-path-history.js';
 
 const exec = promisify(execFile);
 /** Batch payload version; bump on any shape change. */
-export const JOB_CURRENT_BATCH_SCHEMA = 1;
+const JOB_CURRENT_BATCH_SCHEMA = 1;
 
 type Git = (args: string[]) => Promise<string>;
 const git: Git = async args => (await exec('git', args, {

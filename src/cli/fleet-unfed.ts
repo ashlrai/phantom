@@ -10,7 +10,7 @@ Exit 1 when fresh status shows an unfed lane, 0 when it shows none, and 2 when t
 
 /** Read-only: never changes holds, hints or launches work. */
 export async function cmdFleetUnfed(args: string[]): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }

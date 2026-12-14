@@ -63,14 +63,16 @@ describe('fleet_bus_claims argument parsing', () => {
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
       job: 'RQ-9', jobs: true, diverged: true, result: 'complete',
       provider: 'devin', status: 'running', tier: 'work',
-      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 25,
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other',
+      to: 'agent:worker', priority: 'P1', channel: 'ops', topic: 'general', id: 'env-123', limit: 25,
     })).toEqual({
       key: 'path:ashlrai/phantom:docs/**', owner: 'agent:worker', excludeOwner: 'agent:other',
       contains: 'phantom', origin: 'resource', repo: 'ashlrai/phantom',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
       job: 'RQ-9', jobs: true, diverged: true, result: 'complete',
       provider: 'devin', status: 'running', tier: 'work',
-      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 25,
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other',
+      to: 'agent:worker', priority: 'P1', channel: 'ops', topic: 'general', id: 'env-123', limit: 25,
     });
     expect(parseFleetBusClaimsArgs({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 }))
       .toEqual({ key: 'queue:RQ-1', owner: 'lane:executor', origin: 'message', jobs: false, limit: 1 });
@@ -102,6 +104,11 @@ describe('fleet_bus_claims argument parsing', () => {
       { tier: 'bogus' }, { tier: 'WORK' }, { tier: '' }, { tier: 5 }, { tier: null },
       { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) }, { announcer: 5 }, { announcer: null },
       { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) }, { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
+      { to: 'has space' }, { to: '' }, { to: 'x'.repeat(129) }, { to: 5 }, { to: null },
+      { priority: 'bogus' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { channel: 'Has-Caps' }, { channel: 'has space' }, { channel: '' }, { channel: 'x'.repeat(33) }, { channel: 5 }, { channel: null },
+      { topic: 'Has-Caps' }, { topic: 'has space' }, { topic: '' }, { topic: 'x'.repeat(33) }, { topic: 5 }, { topic: null },
+      { id: 'has space' }, { id: '' }, { id: 'x'.repeat(129) }, { id: 5 }, { id: null },
       { limit: 0 }, { limit: -1 }, { limit: 1.5 }, { limit: '5' }, { limit: null }, { limit: 1025 },
     ]) expect(parseFleetBusClaimsArgs(bad)).toBeNull();
   });
@@ -139,7 +146,8 @@ describe('fleet_bus_claims reader', () => {
         since: 1_700_000_000_000, before: 1_900_000_000_000,
         job: 'RQ-9', jobs: true, diverged: true, result: 'failed',
         provider: 'devin', status: 'running', tier: 'work',
-        announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 10 },
+        announcer: 'agent:publisher', excludeAnnouncer: 'agent:other',
+        to: 'agent:worker', priority: 'P1', channel: 'ops', topic: 'general', id: 'env-123', limit: 10 },
       { list },
     );
     expect(seen).toEqual([{
@@ -148,7 +156,8 @@ describe('fleet_bus_claims reader', () => {
       since: 1_700_000_000_000, before: 1_900_000_000_000,
       job: 'RQ-9', jobs: true, diverged: true, result: 'failed',
       provider: 'devin', status: 'running', tier: 'work',
-      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other', limit: 10,
+      announcer: 'agent:publisher', excludeAnnouncer: 'agent:other',
+      to: 'agent:worker', priority: 'P1', channel: 'ops', topic: 'general', id: 'env-123', limit: 10,
     }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',

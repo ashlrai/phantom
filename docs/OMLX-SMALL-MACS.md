@@ -173,7 +173,12 @@ numbers exist in `benchmarks/omlx-model-candidates.json`, per-node stays.
 - `src/core/drive/nodes/worker.ts` — `probeNodeLanes` merges the caps into join/worker advertisement.
 - `phm node lanes [--json]` — the node's current plan and held reasons, plus
   the leave+join refresh for joined nodes whose advertised caps went stale
-  and the join that carries the planned caps when no live node exists.
+  and the join that carries the planned caps when no live node exists. While
+  no `local-lanes.json` exists its `--json` also carries `localLaneInit` —
+  the `phm node lanes --init` command that writes the starter — the same
+  field the join reply and `phm node contributor status` report for the
+  identical absent-config state, so a scripted read drives the enable step
+  without parsing the held reason's prose.
 - `src/core/local-runtime/model-roots.ts` + `runSteward` — protected caches.
 
 ## Commission muse (8 GB, RQ-MUSE-OMLX-1)

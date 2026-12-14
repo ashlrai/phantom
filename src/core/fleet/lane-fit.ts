@@ -1,5 +1,5 @@
 /** Evidence-only lane fit. Missing outcomes and dimensions are never inferred. */
-export interface LaneFitKind {
+interface LaneFitKind {
   repo: string | null;
   tier: string | null;
   verb: string | null;
@@ -9,7 +9,7 @@ export interface LaneFitKind {
   prRate: number | null;
   recommendation: 'send' | 'avoid' | 'unknown';
 }
-export interface LaneFitReport {
+interface LaneFitReport {
   schema: 'lanes.fit.v1';
   readOnly: true;
   lane: string;
