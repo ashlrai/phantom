@@ -1,0 +1,449 @@
+#!/usr/bin/env node
+// Open a revert pull request when CI fails on a push to master.
+//
+// The job uses the built-in GITHUB_TOKEN. That token's pushes do not fire
+// pull_request, so after the branch is pushed this script dispatches ci.yml
+// on the revert ref. workflow_dispatch attaches the same required check names
+// to the head, and auto-merge then enters the merge queue.
+//
+// Loop guard: a commit that is already an auto-revert is skipped. A master
+// tip that has moved on, with a completed green push run, is skipped too.
+
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+
+const SHA = /^[0-9a-f]{40}$/;
+const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const REVERT_BRANCH = /^revert\/[0-9a-f]{40}$/;
+const SELFTEST_BRANCH = /^revert\/selftest-[0-9]+$/;
+const AUTO_SUBJECT = /^revert:\s+.+\(auto\)\s*$/i;
+const TRAILER = /^Autorevert-Of:\s*[0-9a-f]{40}\s*$/im;
+
+export function assertRepo(repo) {
+  if (!REPO.test(repo ?? '')) throw new Error('repository must be owner/name');
+  return repo;
+}
+
+export function assertSha(sha, label = 'sha') {
+  if (!SHA.test(sha ?? '')) throw new Error(`${label} must be a 40-character hex sha`);
+  return sha;
+}
+
+export function assertPushBranch(branch) {
+  if (branch === 'master' || branch === 'main' || branch === 'refs/heads/master' || branch === 'refs/heads/main') {
+    throw new Error('refusing to push the default branch');
+  }
+  if (!REVERT_BRANCH.test(branch) && !SELFTEST_BRANCH.test(branch)) {
+    throw new Error('refusing to push outside revert branches');
+  }
+  return branch;
+}
+
+export function assertSafeCommand(tool, args) {
+  if (!Array.isArray(args) || args.some((arg) => typeof arg !== 'string')) throw new Error('refusing a non-array command');
+  if (args.includes('--admin') || args.includes('--force') || args.includes('--force-with-lease')) {
+    throw new Error('refusing a bypass flag');
+  }
+  if (tool === 'git' && args[0] === 'push') {
+    const refspec = args.at(-1) ?? '';
+    if (/:(refs\/heads\/)?(master|main)$/.test(refspec) || refspec === 'master' || refspec === 'main') {
+      throw new Error('refusing to push the default branch');
+    }
+  }
+}
+
+/** True when this commit is one of our auto-reverts, so a red revert cannot revert itself. */
+export function isAutoRevertCommit({ message = '', pullHeadRefs = [], pullTitles = [] } = {}) {
+  const text = String(message).replace(/\r\n/g, '\n');
+  const subject = text.split('\n', 1)[0] ?? '';
+  if (AUTO_SUBJECT.test(subject)) return true;
+  if (TRAILER.test(text)) return true;
+  for (let i = 0; i < pullHeadRefs.length; i += 1) {
+    const ref = pullHeadRefs[i] ?? '';
+    const title = pullTitles[i] ?? '';
+    if (REVERT_BRANCH.test(ref) && AUTO_SUBJECT.test(title)) return true;
+  }
+  return false;
+}
+
+/**
+ * Choose the failed push sha, or skip.
+ * newerConclusion is the latest push run on the current master sha:
+ * success skips; every other conclusion, including null, does not.
+ */
+export function selectRevert({ failedSha, masterSha, newerConclusion = null, autoRevert = false }) {
+  assertSha(failedSha, 'failed sha');
+  assertSha(masterSha, 'master sha');
+  if (autoRevert) return { action: 'skip', reason: 'auto-revert-loop' };
+  if (failedSha !== masterSha && newerConclusion === 'success') {
+    return { action: 'skip', reason: 'superseded-by-green-master' };
+  }
+  return {
+    action: 'revert',
+    sha: failedSha,
+    reason: failedSha === masterSha ? 'failed-sha-is-master' : 'newer-master-not-green',
+  };
+}
+
+/** Squash commits have one parent. Merge commits revert with -m 1. */
+export function revertGitArgs(sha, parentCount) {
+  assertSha(sha);
+  if (!Number.isInteger(parentCount) || parentCount < 1) throw new Error('commit has no parent');
+  if (parentCount > 1) return ['revert', '--no-edit', '-m', '1', sha];
+  return ['revert', '--no-edit', sha];
+}
+
+export function revertPullTitle(originalTitle) {
+  const title = String(originalTitle ?? '').trim().replace(/\s+/g, ' ');
+  if (!title) throw new Error('missing original title');
+  const stripped = title.replace(/^(?:revert:\s*)+/i, '').replace(/\s*\(auto\)\s*$/i, '').trim();
+  const next = `revert: ${stripped || title} (auto)`;
+  return next.length <= 240 ? next : `${next.slice(0, 233).trimEnd()} (auto)`;
+}
+
+export function revertPullBody({ sha, runUrl, originalUrl }) {
+  assertSha(sha);
+  return [
+    `Auto-revert of ${sha} after CI failed on master.`,
+    '',
+    `Failed run: ${runUrl}`,
+    `Original pull request: ${originalUrl ?? 'none linked on this commit'}`,
+    '',
+    `Autorevert-Of: ${sha}`,
+    '',
+    'This pull request uses the merge queue and the required checks.',
+  ].join('\n');
+}
+
+export function revertCommitMessage(sha, subject) {
+  assertSha(sha);
+  return `${subject}\n\nAutorevert-Of: ${sha}\n`;
+}
+
+export function selftestBranch(runId) {
+  if (!/^[0-9]+$/.test(String(runId ?? ''))) throw new Error('run id must be digits');
+  return assertPushBranch(`revert/selftest-${runId}`);
+}
+
+export function workflowDispatchArgs(branch, repo) {
+  assertPushBranch(branch);
+  assertRepo(repo);
+  return [
+    'workflow', 'run', 'ci.yml', '--repo', repo, '--ref', branch,
+    '-f', 'release_gate=false',
+    '-f', 'mac_shard=all',
+    '-f', 'install_smoke=false',
+    '-f', 'windows_fast=false',
+    '-f', 'autorevert_selftest=false',
+  ];
+}
+
+export function autoMergeArgs(number, repo) {
+  if (!Number.isInteger(number) || number < 1) throw new Error('pull request number missing');
+  assertRepo(repo);
+  return ['pr', 'merge', String(number), '--repo', repo, '--auto', '--squash'];
+}
+
+export function parsePullNumber(text) {
+  const match = String(text).match(/\/pull\/(\d+)\b/);
+  if (!match) throw new Error('pull request url missing');
+  return Number(match[1]);
+}
+
+export function newerConclusionFromRuns(masterSha, runs) {
+  assertSha(masterSha, 'master sha');
+  const push = (Array.isArray(runs) ? runs : []).filter((run) => run?.event === 'push' && run?.headSha === masterSha);
+  const latest = push[0];
+  if (!latest) return null;
+  if (latest.status === 'completed') return latest.conclusion ?? null;
+  return latest.status ?? null;
+}
+
+export function planFixFollowUp(pr, { sha, runUrl }) {
+  if (!pr?.number) return { action: 'none' };
+  const comment = [
+    `Fix PR for the auto-revert of ${sha}.`,
+    '',
+    `CI on master failed: ${runUrl}`,
+    '',
+    'The original change needs a fix and another trip through the merge queue.',
+  ].join('\n');
+  if (pr.state === 'open') return { action: 'comment', number: pr.number, comment };
+  const headOk = pr.sameRepository === true && pr.branchExists === true &&
+    typeof pr.headRef === 'string' && pr.headRef.length > 0 && !pr.headRef.startsWith('revert/');
+  const fallback = headOk
+    ? {
+      action: 'open-new',
+      headRef: pr.headRef,
+      title: /^fix:/i.test(pr.title ?? '') ? String(pr.title).slice(0, 240) : `fix: ${pr.title ?? 'restored change'}`.slice(0, 240),
+      body: comment,
+    }
+    : { action: 'comment', number: pr.number, comment };
+  return { action: 'reopen', number: pr.number, comment, fallback };
+}
+
+function pullCreateArgs(repo, head, title, body) {
+  assertPushBranch(head);
+  return ['pr', 'create', '--repo', repo, '--base', 'master', '--head', head, '--title', title, '--body', body];
+}
+
+function pushCommand(branch) {
+  assertPushBranch(branch);
+  return ['git', ['push', 'origin', `HEAD:${branch}`]];
+}
+
+/**
+ * Pure plan: skip, revert, selftest, or reuse an open pull request.
+ * Commands never include --admin, --force, or a push to master.
+ */
+export function planAutorevert(input) {
+  const repo = assertRepo(input.repo);
+  const runUrl = input.runUrl;
+  if (input.mode === 'selftest') {
+    const branch = selftestBranch(input.runId);
+    const title = `ci: autorevert selftest ${input.runId}`;
+    const body = [
+      `Empty-commit self-test of the auto-revert pipeline.`,
+      '',
+      `Run: ${runUrl}`,
+    ].join('\n');
+    if (input.existingPullNumber) {
+      return reuse(branch, input.existingPullNumber, repo, 'selftest-pr-exists');
+    }
+    return {
+      action: 'selftest',
+      reason: 'selftest',
+      branch,
+      prepare: [
+        ['git', ['checkout', '-B', branch, 'origin/master']],
+        ['git', ['commit', '--allow-empty', '-m', title]],
+        pushCommand(branch),
+      ],
+      pullArgs: pullCreateArgs(repo, branch, title, body),
+      afterPull: (number) => [
+        workflowDispatchArgs(branch, repo),
+        autoMergeArgs(number, repo),
+      ],
+      fix: { action: 'none' },
+    };
+  }
+
+  const failedSha = assertSha(input.failedSha, 'failed sha');
+  const decision = selectRevert({
+    failedSha,
+    masterSha: input.masterSha,
+    newerConclusion: input.newerConclusion ?? null,
+    autoRevert: isAutoRevertCommit(input),
+  });
+  if (decision.action === 'skip') {
+    return { action: 'skip', reason: decision.reason, prepare: [], pullArgs: null, afterPull: () => [], fix: { action: 'none' } };
+  }
+  const branch = assertPushBranch(`revert/${failedSha}`);
+  const fix = planFixFollowUp(input.originalPull ?? null, { sha: failedSha, runUrl });
+  if (input.existingPullNumber) return { ...reuse(branch, input.existingPullNumber, repo, 'revert-pr-exists'), fix };
+  const title = revertPullTitle(input.originalTitle);
+  const body = revertPullBody({
+    sha: failedSha,
+    runUrl,
+    originalUrl: input.originalPull?.url ?? null,
+  });
+  return {
+    action: 'revert',
+    reason: decision.reason,
+    branch,
+    prepare: [
+      ['git', ['checkout', '-B', branch, 'origin/master']],
+      ['git', revertGitArgs(failedSha, input.parentCount)],
+      ['git', ['commit', '--amend', '-m', revertCommitMessage(failedSha, title)]],
+      pushCommand(branch),
+    ],
+    pullArgs: pullCreateArgs(repo, branch, title, body),
+    afterPull: (number) => [
+      workflowDispatchArgs(branch, repo),
+      autoMergeArgs(number, repo),
+    ],
+    fix,
+  };
+}
+
+function reuse(branch, number, repo, reason) {
+  return {
+    action: 'reuse',
+    reason,
+    branch,
+    prepare: [],
+    pullArgs: null,
+    existingPullNumber: number,
+    afterPull: (pull) => [
+      workflowDispatchArgs(branch, repo),
+      autoMergeArgs(pull, repo),
+    ],
+    fix: { action: 'none' },
+  };
+}
+
+export async function applyFix(fix, gh) {
+  if (!fix || fix.action === 'none') return;
+  if (fix.action === 'reopen') {
+    try {
+      assertSafeCommand('gh', ['pr', 'reopen', String(fix.number)]);
+      await gh(['pr', 'reopen', String(fix.number)]);
+      assertSafeCommand('gh', ['pr', 'comment', String(fix.number), '--body', fix.comment]);
+      await gh(['pr', 'comment', String(fix.number), '--body', fix.comment]);
+      return;
+    } catch {
+      await applyFix(fix.fallback, gh);
+      return;
+    }
+  }
+  if (fix.action === 'open-new') {
+    const args = ['pr', 'create', '--base', 'master', '--head', fix.headRef, '--title', fix.title, '--body', fix.body];
+    assertSafeCommand('gh', args);
+    await gh(args);
+    return;
+  }
+  if (fix.action === 'comment') {
+    const args = ['pr', 'comment', String(fix.number), '--body', fix.comment];
+    assertSafeCommand('gh', args);
+    await gh(args);
+  }
+}
+
+export async function executePlan(plan, run) {
+  if (plan.action === 'skip') return plan;
+  for (const [tool, args] of plan.prepare) {
+    assertSafeCommand(tool, args);
+    await run(tool, args);
+  }
+  let number = plan.existingPullNumber ?? null;
+  if (plan.pullArgs) {
+    assertSafeCommand('gh', plan.pullArgs);
+    number = parsePullNumber(await run('gh', plan.pullArgs));
+  }
+  if (!Number.isInteger(number)) throw new Error('pull request number missing');
+  for (const args of plan.afterPull(number)) {
+    assertSafeCommand('gh', args);
+    await run('gh', args);
+  }
+  if (plan.fix) await applyFix(plan.fix, (args) => run('gh', args));
+  return { action: plan.action, reason: plan.reason, branch: plan.branch, number };
+}
+
+function safeText(error) {
+  return String(error?.stderr || error?.message || error)
+    .replace(/gh[pousr]_[A-Za-z0-9_]+/g, '[redacted]')
+    .slice(0, 500);
+}
+
+async function runCommand(tool, args) {
+  try {
+    const { stdout } = await execFileAsync(tool, args, {
+      encoding: 'utf8',
+      maxBuffer: 10 * 1024 * 1024,
+      env: process.env,
+    });
+    return stdout;
+  } catch (error) {
+    throw new Error(`${tool} ${args[0] ?? ''} failed: ${safeText(error)}`);
+  }
+}
+
+async function main() {
+  const repo = assertRepo(process.env.GITHUB_REPOSITORY);
+  const runId = process.env.GITHUB_RUN_ID ?? '';
+  const server = process.env.GITHUB_SERVER_URL ?? 'https://github.com';
+  const runUrl = `${server}/${repo}/actions/runs/${runId}`;
+  const mode = process.env.AUTOREVERT_MODE === 'selftest' ? 'selftest' : 'revert';
+  if (!process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) throw new Error('GITHUB_TOKEN is required');
+
+  await runCommand('gh', ['auth', 'setup-git']);
+  await runCommand('git', ['config', 'user.name', 'github-actions[bot]']);
+  await runCommand('git', ['config', 'user.email', '41898282+github-actions[bot]@users.noreply.github.com']);
+  await runCommand('git', ['fetch', '--no-tags', 'origin', 'master']);
+
+  const masterSha = assertSha((await runCommand('git', ['rev-parse', 'origin/master'])).trim(), 'master sha');
+  let input = { mode, repo, runId, runUrl, masterSha };
+  if (mode === 'selftest') {
+    const branch = selftestBranch(runId);
+    input.existingPullNumber = await openPullNumber(repo, branch);
+  } else {
+    const failedSha = assertSha(process.env.GITHUB_SHA, 'failed sha');
+    const message = await runCommand('git', ['log', '-1', '--format=%B', failedSha]);
+    const parentLine = (await runCommand('git', ['log', '-1', '--format=%P', failedSha])).trim();
+    const parentCount = parentLine ? parentLine.split(/\s+/).filter(Boolean).length : 0;
+    const pulls = JSON.parse(await runCommand('gh', ['api', '--paginate', `repos/${repo}/commits/${failedSha}/pulls`]));
+    const original = chooseOriginalPull(pulls, repo);
+    let newerConclusion = null;
+    if (masterSha !== failedSha) {
+      const runs = JSON.parse(await runCommand('gh', [
+        'run', 'list', '--repo', repo, '--workflow', 'ci.yml', '--branch', 'master',
+        '--commit', masterSha, '--json', 'conclusion,status,event,headSha', '--limit', '20',
+      ]));
+      newerConclusion = newerConclusionFromRuns(masterSha, runs);
+    }
+    const branch = `revert/${failedSha}`;
+    let branchExists = false;
+    const headRef = original?.headRef ?? '';
+    if (headRef && !headRef.startsWith('revert/') && /^[A-Za-z0-9._/-]+$/.test(headRef) && !headRef.includes('..')) {
+      const listed = await runCommand('git', ['ls-remote', '--heads', 'origin', `refs/heads/${headRef}`]);
+      branchExists = listed.trim().length > 0;
+    }
+    input = {
+      ...input,
+      failedSha,
+      message,
+      parentCount,
+      pullHeadRefs: Array.isArray(pulls) ? pulls.map((pull) => pull?.head?.ref ?? '') : [],
+      pullTitles: Array.isArray(pulls) ? pulls.map((pull) => pull?.title ?? '') : [],
+      originalTitle: original?.title || message.split('\n', 1)[0],
+      originalPull: original ? { ...original, branchExists } : null,
+      newerConclusion,
+      existingPullNumber: await openPullNumber(repo, branch),
+    };
+  }
+
+  const plan = planAutorevert(input);
+  if (plan.action === 'skip') {
+    console.log(`skip: ${plan.reason}`);
+    return;
+  }
+  const done = await executePlan(plan, runCommand);
+  console.log(`${done.action}: ${done.branch} pull ${done.number}`);
+}
+
+async function openPullNumber(repo, branch) {
+  const owner = repo.split('/')[0];
+  const listed = JSON.parse(await runCommand('gh', [
+    'pr', 'list', '--repo', repo, '--head', `${owner}:${branch}`, '--state', 'open', '--json', 'number',
+  ]));
+  const number = listed?.[0]?.number;
+  return Number.isInteger(number) ? number : null;
+}
+
+function chooseOriginalPull(pulls, repo) {
+  if (!Array.isArray(pulls)) return null;
+  const ranked = pulls.filter((pull) => pull && Number.isInteger(pull.number));
+  const merged = ranked.filter((pull) => pull.merged_at);
+  const pick = (merged[0] ?? ranked[0]);
+  if (!pick) return null;
+  const headRepo = pick.head?.repo?.full_name ?? '';
+  return {
+    number: pick.number,
+    title: pick.title ?? '',
+    state: pick.state ?? '',
+    merged: Boolean(pick.merged_at),
+    sameRepository: headRepo === repo,
+    headRef: pick.head?.ref ?? '',
+    url: pick.html_url ?? `https://github.com/${repo}/pull/${pick.number}`,
+  };
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  main().catch((error) => {
+    console.error(safeText(error));
+    process.exitCode = 1;
+  });
+}
