@@ -67,7 +67,7 @@ async function seed() {
   at(6_000);
 }
 
-describe('fleet coordination inbox read filters', () => {
+describe('fleet coordination inbox read filters', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('keeps the addressed set and narrows it by sender, window and text', async () => {
     await seed();
 

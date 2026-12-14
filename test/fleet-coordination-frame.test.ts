@@ -91,7 +91,7 @@ async function seed() {
   at(5_000);
 }
 
-describe('fleet coordination --frame', () => {
+describe('fleet coordination --frame', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('prints the board as one bounded block under the FLEET COORDINATION markers', async () => {
     await seed();
     const { code, text } = await cli(['board', '--frame', 'claude']);
