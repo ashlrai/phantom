@@ -2,8 +2,7 @@
 ashlr fleet doctor
 ```
 
-Start here. Doctor checks whether each worker engine is installed, signed in
-and ready. `phm fleet health` runs the operational checks below together and
+Start here. Doctor checks whether each worker engine is installed, signed in and ready. `phm fleet health` runs the operational checks below together and
 prints one ok/warn/red line per reader — the same report `phantom_fleet_doctor`
 serves over MCP. Then use the matching read-only check to investigate a problem.
 For agents, run `ashlr fleet doctor --json` or `ashlr fleet health --json`; every
