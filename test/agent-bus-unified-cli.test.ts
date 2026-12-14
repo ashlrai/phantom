@@ -149,6 +149,68 @@ describe('phm agents bus (unified)', () => {
       expect(await run(['id', 'list', '--cli', 'CLAUDE'])).toMatchObject({ code: 2 });
     } finally { read.mockRestore(); }
   });
+  it('narrows the id list roster by name needle', async () => {
+    const reviewSeat = { participantId: 'review-seat', provider: 'devin' as const, displayName: 'Review seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'review-seat' } };
+    const opsSeat = { participantId: 'ops-seat', provider: 'claude' as const, displayName: 'Ops seat', capabilities: ['code'],
+      status: 'idle' as const, wake: { kind: 'poll' as const, target: 'ops-seat' } };
+    const read = vi.spyOn(seats, 'seatParticipants').mockResolvedValue([reviewSeat, opsSeat]);
+    try {
+      // atlas answers to a display name and an alias beyond its handle.
+      expect((await run(['id', 'register', 'atlas', '--cli', 'devin', '--display', 'Atlas Prime', '--alias', 'prime-minister'])).json)
+        .toMatchObject({ status: 'created' });
+      expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['id', 'register', 'orion', '--alias', 'review-bot'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['channel', 'create', 'ops', '--from', 'atlas', '--member', 'nova'])).json).toMatchObject({ status: 'created' });
+      expect((await run(['channel', 'create', 'review-board', '--from', 'atlas'])).json).toMatchObject({ status: 'created' });
+
+      // 'prime' hits atlas's display name and alias — no channel or seat carries it.
+      const prime = await run(['id', 'list', '--contains', 'PRIME']);
+      expect(prime.code).toBe(0);
+      expect(prime.json).toMatchObject({ status: 'ok', contains: 'prime' });
+      expect(prime.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      expect(prime.json.channels).toEqual([]);
+      expect(prime.json.participants).toEqual([]);
+
+      // 'review' hits orion's alias, the review-board channel name and the
+      // review seat's participantId/displayName — every section narrows by
+      // the names it carries.
+      const review = await run(['id', 'list', '--contains', 'review']);
+      expect(review.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['orion']);
+      expect(review.json.channels.map((c: { name: string }) => c.name)).toEqual(['review-board']);
+      expect(review.json.participants).toEqual([reviewSeat]);
+
+      // The needle composes conjunctively with the enum filters.
+      const both = await run(['id', 'list', '--provider', 'devin', '--contains', 'prime']);
+      expect(both.json).toMatchObject({ provider: 'devin', contains: 'prime' });
+      expect(both.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas']);
+      expect(both.json.participants).toEqual([]);
+      const cliBoth = await run(['id', 'list', '--cli', 'devin', '--contains', 'review']);
+      expect(cliBoth.json.identities).toEqual([]);
+      expect(cliBoth.json.participants).toEqual([reviewSeat]);
+      expect(cliBoth.json.channels.map((c: { name: string }) => c.name)).toEqual(['review-board']);
+
+      // A needle nothing carries is an honest empty roster — and the
+      // unfiltered read still reports every row with no contains echo.
+      const none = await run(['id', 'list', '--contains', 'zzz']);
+      expect(none.code).toBe(0);
+      expect(none.json).toMatchObject({ status: 'ok', contains: 'zzz', identities: [], channels: [], participants: [] });
+      const all = await run(['id', 'list']);
+      expect(all.json.identities.map((i: { handle: string }) => i.handle)).toEqual(['atlas', 'nova', 'orion']);
+      expect(all.json).not.toHaveProperty('contains');
+      expect(all.json.channels.map((c: { name: string }) => c.name).sort()).toEqual(['ops', 'review-board']);
+      expect(all.json.participants).toEqual([reviewSeat, opsSeat]);
+
+      // A needle the shared busReadContains rule rejects is an invalid
+      // verdict before the store is read — never a usage error.
+      expect(await run(['id', 'list', '--contains', '   '])).toMatchObject({ code: 1, json: { status: 'invalid' } });
+
+      // Human output names the applied filters on an honest empty roster.
+      const text: string[] = [];
+      expect(await runAgentsBusUnified(['id', 'list', '--root', root, '--contains', 'zzz'], t => text.push(t), () => {}, {})).toBe(0);
+      expect(text.join('\n')).toContain('No agents on contains zzz.');
+    } finally { read.mockRestore(); }
+  });
   it('registers, messages, hands off and reads an inbox end to end', async () => {
     expect((await run(['id', 'register', 'atlas', '--cli', 'claude', '--model', 'opus'])).json).toMatchObject({ status: 'created', identity: { handle: 'atlas' } });
     expect((await run(['id', 'register'], { PHM_AGENT_ID: 'nova', CODEX_SANDBOX: 'seatbelt' })).json)
@@ -484,6 +546,37 @@ describe('phm agents bus (unified)', () => {
     expect(await run(['wakes', '--all', '--topic', 'deploy:extra'])).toMatchObject({ code: 1, json: { status: 'invalid' } });
   });
 
+  it('filters the inbox by --repo body scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown, to = 'agent:nova') =>
+      expect(appendBusInbox({ id, from: 'agent:atlas', to, priority: 'P2', ttl: 60_000, body }, { root }).status)
+        .toBe('posted');
+    // A work.post naming the repo on its own slug — matched case-insensitively.
+    post('rb-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N', claimKeys: ['repo:o/n'] });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    post('rb-res', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.result whose claimKey is queue-scoped names no repo — never matches.
+    post('rb-queue', { kind: 'work.result', jobId: 'RQ-R-2', claimKey: 'queue:RQ-R-2',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.post naming a different repo, a note, and mail to another agent.
+    post('rb-other', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo', claimKeys: ['repo:other/repo'] });
+    post('rb-note', { kind: 'note', text: 'plain' });
+    post('rb-theirs', { kind: 'work.post', jobId: 'RQ-R-4', title: 't', repo: 'o/n' }, 'agent:atlas');
+
+    const ids = (json: { messages: Array<{ envelope: { id: string } }> }) => json.messages.map(m => m.envelope.id).sort();
+    expect(ids((await run(['inbox', 'nova', '--repo', 'o/n'])).json)).toEqual(['rb-post', 'rb-res']);
+    // The owner/name slug is case-insensitive on input as well as on the body.
+    expect(ids((await run(['inbox', 'nova', '--repo', 'O/N'])).json)).toEqual(['rb-post', 'rb-res']);
+    // A repo nothing scopes to is an honest empty page, never an error.
+    expect(ids((await run(['inbox', 'nova', '--repo', 'absent/repo'])).json)).toEqual([]);
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['bogus', 'has space', 'a/b/c', 'o/']) {
+      expect(await run(['inbox', 'nova', '--repo', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
   it('filters wakes by the resolved referent thread label and reply citation', async () => {
     expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
     expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
@@ -532,6 +625,17 @@ describe('phm agents bus (unified)', () => {
     const mine = await run(['channel', 'list', '--agent', 'agent:atlas']);
     expect(mine.json).toMatchObject({ status: 'ok', agent: 'atlas' });
     expect(mine.json.channels.map((c: { name: string }) => c.name)).toEqual(['zeta']);
+    // --contains narrows names case-insensitively, echoes the needle on ok,
+    // composes with --agent and refuses a needle the shared rule rejects.
+    const named = await run(['channel', 'list', '--contains', 'ZET']);
+    expect(named.json).toMatchObject({ status: 'ok', contains: 'zet' });
+    expect(named.json.channels.map((c: { name: string }) => c.name)).toEqual(['zeta']);
+    const mineNamed = await run(['channel', 'list', '--agent', 'nova', '--contains', 'ph']);
+    expect(mineNamed.json).toMatchObject({ status: 'ok', agent: 'nova', contains: 'ph' });
+    expect(mineNamed.json.channels.map((c: { name: string }) => c.name)).toEqual(['alpha']);
+    const missed = await run(['channel', 'list', '--contains', 'zzz']);
+    expect(missed.json).toMatchObject({ status: 'ok', contains: 'zzz', channels: [] });
+    expect(await run(['channel', 'list', '--contains', '   '])).toMatchObject({ code: 1, json: { status: 'invalid' } });
     expect(await run(['channel', 'list', '--agent', 'ghost'])).toMatchObject({ code: 1, json: { status: 'unknown-agent' } });
     expect(await run(['channel', 'list', 'extra'])).toMatchObject({ code: 2 });
     // Human output prints members, creator and the honest source footer.
@@ -539,6 +643,9 @@ describe('phm agents bus (unified)', () => {
     expect(await runAgentsBusUnified(['channel', 'list', '--root', root], t => text.push(t), () => {}, {})).toBe(0);
     expect(text.join('\n')).toContain('#zeta  members=atlas,nova  createdBy=atlas');
     expect(text.join('\n')).toContain('channels=2 source=available');
+    const namedText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'list', '--root', root, '--contains', 'zet'], t => namedText.push(t), () => {}, {})).toBe(0);
+    expect(namedText.join('\n')).toContain('channels=1 source=available contains=zet');
   });
 
   it('reads a channel transcript with topic and sender filters', async () => {
@@ -616,6 +723,48 @@ describe('phm agents bus (unified)', () => {
     // A malformed key is a usage error, never a widened or silent page.
     for (const bad of ['not a claim key', '', 'repo:']) {
       expect(await run(['channel', 'read', 'release', '--key', bad])).toMatchObject({ code: 2 });
+    }
+  });
+
+  it('filters the channel transcript by --repo body scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['channel', 'create', 'release', '--from', 'atlas'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown, to = 'group:release:general') =>
+      expect(appendBusInbox({ id, from: 'agent:atlas', to, priority: 'P2', ttl: 60_000, body }, { root }).status)
+        .toBe('posted');
+    // A work.post naming the repo on its own slug — matched case-insensitively.
+    post('crb-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N', claimKeys: ['repo:o/n'] });
+    // A declared repo-scoped claim key matches even when the post's own
+    // repo slug names another repo.
+    post('crb-claimkey', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'other/repo',
+      claimKeys: ['path:o/n:src/**'] });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    post('crb-res', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'pr:o/n#7',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    // A work.claim whose claimKey is queue-scoped names no repo — never matches.
+    post('crb-queue', { kind: 'work.claim', op: 'acquire', claimKey: 'queue:RQ-R-2', owner: 'alice', leaseMs: 60_000 });
+    // A note, a work.post naming a different repo, and the same repo post on
+    // another channel's address.
+    post('crb-note', { kind: 'note', text: 'plain' });
+    post('crb-other', { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo', claimKeys: ['repo:other/repo'] });
+    post('crb-elsewhere', { kind: 'work.post', jobId: 'RQ-R-4', title: 't', repo: 'o/n' }, 'group:alerts:general');
+
+    const ids = (json: { messages: Array<{ envelope: { id: string } }> }) => json.messages.map(m => m.envelope.id);
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'o/n'])).json))
+      .toEqual(['crb-post', 'crb-claimkey', 'crb-res']);
+    // The owner/name slug is case-insensitive on input as well as on the body.
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'O/N'])).json))
+      .toEqual(['crb-post', 'crb-claimkey', 'crb-res']);
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'other/repo'])).json))
+      .toEqual(['crb-claimkey', 'crb-other']);
+    // A repo nothing scopes to is an honest empty page, never an error.
+    expect(ids((await run(['channel', 'read', 'release', '--repo', 'absent/repo'])).json)).toEqual([]);
+    // The filter composes with the page filters and the whole-store count.
+    const counted = await run(['channel', 'read', 'release', '--repo', 'o/n', '--matched']);
+    expect(counted.json).toMatchObject({ status: 'ok', matched: 3 });
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['bogus', 'has space', 'a/b/c', 'o/']) {
+      expect(await run(['channel', 'read', 'release', '--repo', bad])).toMatchObject({ code: 2 });
     }
   });
 
@@ -758,6 +907,27 @@ describe('phm agents bus (unified)', () => {
       { topic: 'general', members: [{ member: 'agent:atlas', memberAgent: 'atlas', receivedAt: expect.any(Number) }] },
     ]);
     expect((await run(['channel', 'presence', 'release', '--topic', 'deploy'])).json.topics).toHaveLength(1);
+    // --frame prints the same snapshot as one bounded untrusted block, and
+    // --json carries it as framed beside the full result.
+    const framed = await run(['channel', 'presence', 'release', '--frame', 'claude']);
+    expect(framed.code).toBe(0);
+    expect(framed.json).toMatchObject({ status: 'ok', channel: 'release' });
+    expect(framed.json.framed).toContain('BEGIN UNTRUSTED AGENT BUS PRESENCE');
+    expect(framed.json.framed).toContain('#release:deploy  online=agent:nova(nova)');
+    expect(framed.json.framed).toContain('#release:general  online=agent:atlas(atlas)');
+    expect(framed.json.framed).toContain('topics=2');
+    expect(framed.json.framed).toContain('END UNTRUSTED AGENT BUS PRESENCE');
+    // A bad cli is a usage error; a refused read answers its own status and
+    // never frames an invented roster.
+    expect(await run(['channel', 'presence', 'release', '--frame', 'gemini'])).toMatchObject({ code: 2 });
+    const missed = await run(['channel', 'presence', 'missing', '--frame', 'claude']);
+    expect(missed).toMatchObject({ code: 1, json: { status: 'unknown-channel' } });
+    expect(missed.json).not.toHaveProperty('framed');
+    // Human output is the bare frame, not a JSON envelope.
+    const framedText: string[] = [];
+    expect(await runAgentsBusUnified(['channel', 'presence', 'release', '--frame', 'grok', '--root', root], t => framedText.push(t), () => {}, {})).toBe(0);
+    expect(framedText.join('\n')).toContain('BEGIN UNTRUSTED AGENT BUS PRESENCE');
+    expect(framedText.join('\n')).toContain('#release:deploy  online=agent:nova(nova)');
     // Offline clears the member; the transcript still shows no heartbeat rows.
     await run(['channel', 'heartbeat', 'release', '--from', 'atlas', '--state', 'offline']);
     expect((await run(['channel', 'presence', 'release', '--topic', 'general'])).json).toMatchObject({ topics: [] });
@@ -1042,6 +1212,55 @@ describe('phm agents bus (unified)', () => {
     for (const bad of ['bogus', 'repo:', 'has space']) {
       expect(await run(['thread', 'ky-1', '--key', bad]))
         .toMatchObject({ code: 1, json: { status: 'invalid' } });
+    }
+  });
+
+  it('filters the reply chain by repo scope', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['dm', '--from', 'atlas', '--to', 'nova', '--text', 'root ask', '--id', 'rp-1'])).json)
+      .toMatchObject({ status: 'posted' });
+    // A work.post's own repo field matches case-insensitively; claim-scoped
+    // bodies name their repo through claimKey — repo:/path:/pr: count,
+    // queue: never does, and a body naming no repo never matches.
+    expect(appendBusInbox({ id: 'rp-2', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.post', text: 'scoped work', repo: 'AshlrAI/Phantom' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-3', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/core/**', jobId: 'RQ-1' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-4', from: 'agent:nova', to: 'agent:atlas', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'work.release', claimKey: 'queue:rq-other', jobId: 'RQ-2' } },
+      { root }).status).toBe('posted');
+    expect(appendBusInbox({ id: 'rp-5', from: 'agent:atlas', to: 'agent:nova', priority: 'P2', ttl: 60_000,
+      body: { inReplyTo: 'rp-1', kind: 'note', text: 'plain note' } }, { root }).status).toBe('posted');
+
+    const ids = (json: { messages: { envelope: { id: string } }[] }) =>
+      json.messages.map(m => m.envelope.id);
+    const all = await run(['thread', 'rp-1']);
+    expect(all.code).toBe(0);
+    expect(ids(all.json)).toEqual(['rp-1', 'rp-2', 'rp-3', 'rp-4', 'rp-5']);
+    expect(all.json.total).toBe(5);
+    // The lowercase slug matches the mixed-case work.post repo field and
+    // the path:-scoped claim; the queue: release and repo-less bodies
+    // never match, and mixed case normalizes to the same key.
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'ashlrai/phantom'])).json))
+      .toEqual(['rp-2', 'rp-3']);
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'AshlrAI/Phantom'])).json))
+      .toEqual(['rp-2', 'rp-3']);
+    // A repo nothing declares keeps an honest empty page — rootFound
+    // stays true and total still reports the whole chain.
+    const none = await run(['thread', 'rp-1', '--repo', 'nobody/else']);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ rootFound: true, messages: [], total: 5, complete: true });
+    // --repo composes conjunctively with the other member filters.
+    expect(ids((await run(['thread', 'rp-1', '--repo', 'ashlrai/phantom', '--from', 'atlas'])).json))
+      .toEqual(['rp-3']);
+    // A malformed repo slug is a usage error before any store read — the
+    // same refusal every other bad thread filter gets on this surface.
+    for (const bad of ['bogus', 'has space', 'a/b/c']) {
+      expect(await run(['thread', 'rp-1', '--repo', bad]))
+        .toMatchObject({ code: 2 });
     }
   });
 
@@ -1435,6 +1654,44 @@ describe('phm agents bus (unified)', () => {
       .toMatchObject({ matched: 0, wakes: [] });
     expect(await run(['wakes', 'nova', '--key', 'bogus'])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
     expect(await run(['wakes', '--all', '--key='])).toMatchObject({ code: 2, json: { error: 'invalid-argument' } });
+  });
+
+  it('filters wakes by --repo', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'nova'])).json).toMatchObject({ status: 'created' });
+    const post = (id: string, body: unknown) =>
+      expect(appendBusInbox({ id, from: 'atlas', to: 'agent:nova', priority: 'P3', ttl: 60_000, body }, { root }).status).toBe('posted');
+    // The same bodies the inbox --repo read judges: a work.post body's own
+    // repo slug (matched case-insensitively), a repo-scoped claimKey on a
+    // work.result, and bodies naming no repo that never match.
+    post('wr-post', { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'O/N',
+      claimKeys: ['repo:o/n'] });
+    post('wr-other', { kind: 'work.post', jobId: 'RQ-R-2', title: 't', repo: 'other/repo',
+      claimKeys: ['queue:RQ-R-2'] });
+    post('wr-result', { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' });
+    post('wr-note', { kind: 'note', text: 'plain' });
+    for (const id of ['wr-post', 'wr-other', 'wr-result', 'wr-note']) {
+      enqueueBusWake({ kind: 'bus.send', id, from: 'agent:atlas', to: 'agent:nova' }, { root: join(base, 'runs') });
+    }
+    const ids = (json: { wakes: { id: string }[] }) => json.wakes.map(w => w.id);
+    expect((await run(['wakes', 'nova', '--repo', 'o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', 'nova', '--repo', 'o/n'])).json)).toEqual(['wr-post', 'wr-result']);
+    // The slug normalizes case on both sides of the comparison.
+    expect(ids((await run(['wakes', 'nova', '--repo', 'O/N'])).json)).toEqual(['wr-post', 'wr-result']);
+    expect(ids((await run(['wakes', 'nova', '--repo', 'other/repo'])).json)).toEqual(['wr-other']);
+    expect((await run(['wakes', 'nova', '--repo', 'absent/repo'])).json).toMatchObject({ matched: 0, wakes: [] });
+    // The repo filter composes with the other wakes filters.
+    expect((await run(['wakes', 'nova', '--repo', 'o/n', '--from', 'ghost'])).json)
+      .toMatchObject({ matched: 0, wakes: [] });
+    // The fleet-wide read resolves the same referent repo scopes.
+    expect((await run(['wakes', '--all', '--repo', 'o/n'])).json).toMatchObject({ matched: 2 });
+    expect(ids((await run(['wakes', '--all', '--repo', 'o/n'])).json)).toEqual(['wr-post', 'wr-result']);
+    // --repo takes the owner/name slug grammar; anything else is a usage error.
+    for (const bad of ['o', 'o/n extra', 'has space', '', 'o//n', '/o', 'o/']) {
+      expect(await run(['wakes', 'nova', '--repo', bad])).toMatchObject({ code: 2 });
+    }
+    expect(await run(['wakes', '--all', '--repo='])).toMatchObject({ code: 2 });
   });
 
   it('filters inbox and channel reads by --priority', async () => {
@@ -2262,6 +2519,76 @@ describe('phm agents bus (unified)', () => {
     expect(fAnnounced.items.map(item => item.id)).toEqual(['RQ-MDIV']);
     // --diverged is a boolean flag: a stray value is a usage error.
     expect(await run(['work', 'mine', 'atlas', '--diverged', 'true'])).toMatchObject({ code: 2 });
+  });
+
+  it('filters work mine to feed jobs by --status, --provider and --tier', async () => {
+    expect((await run(['id', 'register', 'atlas'])).json).toMatchObject({ status: 'created' });
+    expect((await run(['id', 'register', 'ghost'])).json).toMatchObject({ status: 'created' });
+    const at = 1_800_000_000_000;
+    const post = (id: string, from: string, jobId: string,
+      provider: 'claude' | 'devin' | 'glm',
+      tier: 'fast' | 'mid' | 'work' | 'frontier' | undefined, to: string) =>
+      appendBusInbox({ id, from, to, priority: 'P2', ttl: 120_000,
+        body: { kind: 'work.post', jobId, title: `Work ${jobId}`, repo: 'o/n',
+          claimKeys: [`queue:${jobId}`], provider,
+          ...(tier === undefined ? {} : { dispatch: { tier, scope: 'test scope', acceptance: 'test acceptance' } }) } },
+        { root, now: () => at });
+    // atlas's own announcements: claude/fast, devin/work and a spec-less
+    // claude job no --tier value can ever match.
+    post('pm-a', 'agent:atlas', 'RQ-FA', 'claude', 'fast', 'leaders');
+    post('pm-b', 'agent:atlas', 'RQ-FB', 'devin', 'work', 'leaders');
+    post('pm-c', 'agent:atlas', 'RQ-FC', 'claude', undefined, 'leaders');
+    // ghost's open jobs addressed to atlas: devin/fast and glm/frontier.
+    post('pm-d', 'agent:ghost', 'RQ-FD', 'devin', 'fast', 'agent:atlas');
+    post('pm-e', 'agent:ghost', 'RQ-FE', 'glm', 'frontier', 'agent:atlas');
+    // RQ-FA moves to running: out of the open jobs set, still announced.
+    expect((await run(['work', 'status', '--from', 'atlas', '--job', 'RQ-FA',
+      '--status', 'running', '--id', 'ws-fa'])).json).toMatchObject({ status: 'posted' });
+
+    const all = await run(['work', 'mine', 'atlas']);
+    expect(all.code).toBe(0);
+    expect(all.json.jobStatus).toBeUndefined();
+    expect(all.json.provider).toBeUndefined();
+    expect(all.json.tier).toBeUndefined();
+    // The open set is every queued feed job with claim keys — atlas's own
+    // RQ-FB/RQ-FC plus ghost's addressed pair; RQ-FA runs so it is not
+    // claimable.
+    expect(all.json.jobs).toMatchObject({ open: 4 });
+    expect(all.json.announced).toMatchObject({ matched: 3 });
+
+    // --status keeps feed jobs whose recorded status equals the filter and
+    // echoes the applied value as jobStatus — `status` is the result's own
+    // discriminant, so the echo takes the sibling parsers' name.
+    const running = await run(['work', 'mine', 'atlas', '--status', 'running']);
+    expect(running.code).toBe(0);
+    expect(running.json.status).toBe('ok');
+    expect(running.json.jobStatus).toBe('running');
+    expect(running.json.jobs).toMatchObject({ open: 0 });
+    expect(running.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FA']);
+
+    // --provider keeps feed jobs announced for or recorded under the
+    // provider: devin keeps the two open devin jobs — atlas's own RQ-FB and
+    // ghost's addressed RQ-FD — plus atlas's RQ-FB announcement.
+    const devin = await run(['work', 'mine', 'atlas', '--provider', 'devin']);
+    expect(devin.code).toBe(0);
+    expect(devin.json.provider).toBe('devin');
+    expect(devin.json.jobs).toMatchObject({ open: 2 });
+    expect(devin.json.jobs.jobs.map((job: { id: string }) => job.id)).toEqual(['RQ-FB', 'RQ-FD']);
+    expect(devin.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FB']);
+
+    // --tier keeps feed jobs whose dispatch spec declares the tier: fast
+    // keeps ghost's RQ-FD and atlas's RQ-FA; the spec-less RQ-FC never
+    // matches any tier.
+    const fast = await run(['work', 'mine', 'atlas', '--tier', 'fast']);
+    expect(fast.code).toBe(0);
+    expect(fast.json.tier).toBe('fast');
+    expect(fast.json.jobs.jobs.map((job: { id: string }) => job.id)).toEqual(['RQ-FD']);
+    expect(fast.json.announced.items.map((item: { id: string }) => item.id)).toEqual(['RQ-FA']);
+
+    // Values outside the closed enums are usage errors before any read.
+    expect(await run(['work', 'mine', 'atlas', '--status', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await run(['work', 'mine', 'atlas', '--provider', 'bogus'])).toMatchObject({ code: 2 });
+    expect(await run(['work', 'mine', 'atlas', '--tier', 'bogus'])).toMatchObject({ code: 2 });
   });
 
   it('filters claim list to the live claims blocking one feed job', async () => {

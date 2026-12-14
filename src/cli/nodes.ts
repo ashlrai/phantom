@@ -122,7 +122,11 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const lanePlan = fenced.capsLanePlan !== undefined && fenced.capsLanePlan.length > 0
       ? `; local-model caps ${fenced.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
-    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}`;
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const version = fenced.capsVersion !== undefined && fenced.capsVersion.length > 0
+      ? `; build caps ${fenced.capsVersion.join(',')} — \`phm node self-update\`` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}${version}`;
   })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
@@ -401,8 +405,17 @@ async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number>
   // list that names others.
   const shown = discover ? nodes.filter(node => node.joined) : nodes;
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
+  // An offline computer's state words already carry its last sighting
+  // ("offline since <clock>") — the same line its fleet row would show — so
+  // the discover line keeps it rather than a bare "(offline)" that reads as
+  // if it just dropped. `state` is offline-prefixed by construction for
+  // reachable === false (nodes-view.ts builds it in the offline branch);
+  // online and unknown keep their parenthetical reachability.
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
-    ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
+    ...discovered.map(node => {
+      const reach = node.reachable === true ? 'online' : node.reachable === false ? node.state : 'unknown';
+      return `${node.name} (${reach}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`;
+    })] : [];
   console.log([...choice, ...(shown.length ? shown.map(node => line(node, unverified, omlxEndpointDown)) : empty ? [empty] : []), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }

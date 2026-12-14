@@ -351,7 +351,7 @@ export function gapJobId(title: string): string {
   return `GAP${createHash('sha256').update(normalizeTitle(title)).digest('hex').slice(0, 10).toUpperCase()}`;
 }
 
-export function gapJobBody(gap: GapCandidate): string {
+function gapJobBody(gap: GapCandidate): string {
   return scrubSecrets(`Goal: ${gap.title}\n\nWhy: ${gap.why}\nSource: gap feed, from the notes of finished job ${gap.sourceJob}. Re-check master first; if the work is already there, finish with a short note instead of a change.`);
 }
 

@@ -48,6 +48,24 @@
  *                                      partial coverage, so its tallies
  *                                      are a lower bound, not the
  *                                      checkout's full supply.
+ *  - 'src-candidates-<state>'        — the agent-derived candidates
+ *                                      journal (metrics/test-supply-
+ *                                      candidates.jsonl) refused the
+ *                                      bounded read: 'unreadable' |
+ *                                      'not-file' | 'too-large'. Agent
+ *                                      supply the probe cannot see
+ *                                      makes every plan tally a
+ *                                      todo-only lower bound. 'absent'
+ *                                      is designed — most installs
+ *                                      have no agent-derived supply.
+ *  - 'apply-busy'                    — an apply-armed pass found the
+ *                                      shared research-digest queue
+ *                                      lock held by another writer, so
+ *                                      it persisted nothing.
+ *  - 'apply-failed'                  — an apply-armed pass threw while
+ *                                      persisting the minted lines
+ *                                      (queue vanished or unwritable
+ *                                      mid-pass, plan or write error).
  *
  * Designed absences emit NO signal: state:'missing' (no fleet checkout
  * on this install — nothing to measure), state:'fresh' (the throttle —
@@ -71,7 +89,12 @@ import { dirname, join } from 'node:path';
 
 import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
-import type { TestSupplyProbeQueueState, TestSupplyProbeResult, TestSupplyProbeSupply } from '../driver/test-supply-probe.js';
+import {
+  type TestSupplyApplyState,
+  type TestSupplyProbeQueueState,
+  type TestSupplyProbeResult,
+  type TestSupplyProbeSupply,
+} from '../driver/test-supply-probe.js';
 
 /** Journal path relative to the runs dir: metrics/improve-test-supply-probe.jsonl. */
 export const TEST_SUPPLY_PROBE_PASS_JOURNAL_RELATIVE = join('metrics', 'improve-test-supply-probe.jsonl');
@@ -81,8 +104,8 @@ export const TEST_SUPPLY_PROBE_PASS_MAX_SIGNALS = 8;
 const MAX_SIGNAL_CHARS = 96;
 /** Detail bound after scrubbing — a compact tally line, never a payload. */
 export const TEST_SUPPLY_PROBE_PASS_MAX_DETAIL_CHARS = 400;
-/** Tally parts kept per detail line. */
-const MAX_DETAIL_PARTS = 14;
+/** Tally parts kept per detail line — sized so every supplyDetail part survives. */
+const MAX_DETAIL_PARTS = 24;
 /** Error text kept inside an error row's detail before the shared scrub/bound. */
 const MAX_ERROR_DETAIL_CHARS = 200;
 /** Bounded tail read for the throttle's latest-scan lookup and every backlog fold. */
@@ -104,6 +127,16 @@ const NO_FOLLOW = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOF
 const QUEUE_STATES: ReadonlySet<string> = new Set(['read', 'missing', 'unreadable', 'not-file', 'too-large']);
 /** Queue states that signal on a landed scan — 'read' is the only clean verdict. */
 const ADVERSE_QUEUE_STATES: ReadonlySet<string> = new Set(['missing', 'unreadable', 'not-file', 'too-large']);
+
+/** Candidates-journal read states the writer's supply block may carry. */
+const CANDIDATES_STATES: ReadonlySet<string> = new Set(['absent', 'read', 'unreadable', 'not-file', 'too-large']);
+/** Journal states that signal on a landed scan — 'absent' and 'read' are clean. */
+const ADVERSE_CANDIDATES_STATES: ReadonlySet<string> = new Set(['unreadable', 'not-file', 'too-large']);
+
+/** Apply-half outcomes the writer's supply block may carry (armed passes only). */
+const APPLY_STATES: ReadonlySet<string> = new Set(['applied', 'empty', 'busy', 'failed']);
+/** Apply outcomes that signal on an armed pass — 'applied' and 'empty' are clean. */
+const ADVERSE_APPLY_STATES: ReadonlySet<string> = new Set(['busy', 'failed']);
 
 /**
  * The runs dir pass journals live under: $ASHLR_RUNS_DIR when set and
@@ -128,6 +161,9 @@ const SUPPLY_COUNT_FIELDS = [
   'filesScanned', 'filesSkipped', 'cases', 'todos', 'todoFiles',
   'batches', 'withheldBelowMinimum', 'withheldAlreadyQueued',
   'droppedAlreadyKnown', 'droppedFileBusy', 'droppedInvalidInput', 'queueIds',
+  'journalCandidates', 'journalIgnored',
+  'journalDroppedAlreadyKnown', 'journalDroppedInvalidInput', 'journalDroppedFileBusy',
+  'applied',
 ] as const;
 
 function countField(record: Record<string, unknown>, key: string): number | undefined {
@@ -156,6 +192,19 @@ export function projectTestSupplyProbeSupply(value: unknown): TestSupplyProbeSup
   if (typeof record['truncatedFiles'] !== 'boolean' || typeof record['truncatedBytes'] !== 'boolean') return null;
   const queueState = record['queueState'];
   if (typeof queueState !== 'string' || !QUEUE_STATES.has(queueState)) return null;
+  // journalState is optional (rows journaled before the field existed
+  // lack it) but when present it must be a known verdict — a garbage
+  // value means the block did not come from the writer's contract.
+  const journalState = record['journalState'];
+  if (journalState !== undefined
+      && (typeof journalState !== 'string' || !CANDIDATES_STATES.has(journalState))) return null;
+  // applyState is optional (unarmed passes and rows journaled before the
+  // field existed lack it) but when present it must be a known outcome —
+  // a garbage value means the block did not come from the writer's
+  // contract. `applied` rides SUPPLY_COUNT_FIELDS as an optional count.
+  const applyState = record['applyState'];
+  if (applyState !== undefined
+      && (typeof applyState !== 'string' || !APPLY_STATES.has(applyState))) return null;
   const supply: TestSupplyProbeSupply = {
     filesScanned,
     filesSkipped,
@@ -165,6 +214,12 @@ export function projectTestSupplyProbeSupply(value: unknown): TestSupplyProbeSup
     truncatedFiles: record['truncatedFiles'],
     truncatedBytes: record['truncatedBytes'],
     queueState: queueState as TestSupplyProbeQueueState,
+    ...(journalState !== undefined
+      ? { journalState: journalState as TestSupplyProbeSupply['journalState'] }
+      : {}),
+    ...(applyState !== undefined
+      ? { applyState: applyState as TestSupplyApplyState }
+      : {}),
   };
   const extras: Record<string, number> = {};
   for (const key of SUPPLY_COUNT_FIELDS.slice(5)) {
@@ -215,6 +270,12 @@ function classifyPass(result: TestSupplyProbeResult): string[] {
   const supply = result.supply;
   if (supply !== null) {
     if (ADVERSE_QUEUE_STATES.has(supply.queueState)) signal(`src-queue-${supply.queueState}`);
+    if (supply.journalState !== undefined && ADVERSE_CANDIDATES_STATES.has(supply.journalState)) {
+      signal(`src-candidates-${supply.journalState}`);
+    }
+    if (supply.applyState !== undefined && ADVERSE_APPLY_STATES.has(supply.applyState)) {
+      signal(`apply-${supply.applyState}`);
+    }
     if (supply.truncatedFiles || supply.truncatedBytes) signal('scan-truncated');
   }
   return signals;
@@ -236,6 +297,14 @@ function supplyDetail(supply: TestSupplyProbeSupply): string {
     ['dBusy', supply.droppedFileBusy],
     ['dInv', supply.droppedInvalidInput],
     ['qIds', supply.queueIds],
+    ['jState', supply.journalState],
+    ['jCand', supply.journalCandidates],
+    ['jIgn', supply.journalIgnored],
+    ['jDKnown', supply.journalDroppedAlreadyKnown],
+    ['jDInv', supply.journalDroppedInvalidInput],
+    ['jDBusy', supply.journalDroppedFileBusy],
+    ['aState', supply.applyState],
+    ['applied', supply.applied],
     ['tFiles', supply.truncatedFiles ? 1 : 0],
     ['tBytes', supply.truncatedBytes ? 1 : 0],
   ];

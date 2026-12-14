@@ -90,6 +90,8 @@ describe('ashlr_agent_bus_bot_seats registration', () => {
       properties: {
         seat: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
         key: { type: 'string', description: expect.any(String) },
+        state: { type: 'string', enum: ['active', 'draining', 'idle'], description: expect.any(String) },
+        acceptsNewWork: { type: 'boolean', description: expect.any(String) },
       },
       required: [],
       additionalProperties: false,
@@ -98,19 +100,26 @@ describe('ashlr_agent_bus_bot_seats registration', () => {
 });
 
 describe('adapter argument parsing', () => {
-  it('accepts an empty argument object and the seat/key filters — every other key stays server-owned', () => {
+  it('accepts an empty argument object and the seat/key/state/acceptsNewWork filters — every other key stays server-owned', () => {
     expect(parseAgentBusBotSeatsArgs({})).toEqual({});
     expect(parseAgentBusBotSeatsArgs({ seat: 'helper' })).toEqual({ seat: 'helper' });
     expect(parseAgentBusBotSeatsArgs({ key: 'pr:o/r#20' })).toEqual({ key: 'pr:o/r#20' });
     expect(parseAgentBusBotSeatsArgs({ seat: 'helper', key: 'repo:o/r' })).toEqual({ seat: 'helper', key: 'repo:o/r' });
+    expect(parseAgentBusBotSeatsArgs({ state: 'draining' })).toEqual({ state: 'draining' });
+    expect(parseAgentBusBotSeatsArgs({ acceptsNewWork: true })).toEqual({ acceptsNewWork: true });
+    expect(parseAgentBusBotSeatsArgs({ acceptsNewWork: false })).toEqual({ acceptsNewWork: false });
+    expect(parseAgentBusBotSeatsArgs({ state: 'idle', acceptsNewWork: false, seat: 'helper' }))
+      .toEqual({ state: 'idle', acceptsNewWork: false, seat: 'helper' });
   });
 
   it('rejects unknown keys, caller roots and malformed filter values before any roster read runs', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' },
-      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' }, { state: 'active' },
+      { limit: 1 }, { extra: 1 }, { json: true }, { agent: 'x' },
       { seat: 1 }, { seat: '' }, { seat: 'has space' }, { seat: 'line\nbreak' },
       { key: 1 }, { key: 'not a claim key' }, { key: 'repo:' }, { key: '' },
+      { state: 'bogus' }, { state: 'ACTIVE' }, { state: 1 }, { state: '' }, { state: null },
+      { acceptsNewWork: 'yes' }, { acceptsNewWork: 1 }, { acceptsNewWork: null },
     ]) expect(parseAgentBusBotSeatsArgs(bad)).toBeNull();
   });
 });
@@ -175,6 +184,30 @@ describe('adapter reader', () => {
     expect((both as { seats: AgentBusBotSeatEntry[] }).seats).toEqual([]);
   });
 
+  it('narrows the roster by lifecycle state and new-work admission — the `phm bots seats --state|--accepts-new-work|--not-accepting-new-work` verdicts', async () => {
+    const base = roster().seats[0]!;
+    const view = roster({
+      seats: [
+        { ...base, id: 'helper', participantId: 'helper', state: 'active', acceptsNewWork: true },
+        { ...base, id: 'drainer', participantId: 'drainer', state: 'draining', acceptsNewWork: false },
+        { ...base, id: 'idler', participantId: 'idler', state: 'idle', acceptsNewWork: false },
+      ] as BotSeatsRoster['seats'],
+    });
+    const seats = async () => view;
+    const ids = async (args: Parameters<typeof readAgentBusBotSeats>[0]) =>
+      ((await readAgentBusBotSeats(args, { seats })) as { seats: AgentBusBotSeatEntry[] }).seats.map(s => s.id);
+    expect(await ids({ state: 'draining' })).toEqual(['drainer']);
+    expect(await ids({ state: 'idle' })).toEqual(['idler']);
+    expect(await ids({ acceptsNewWork: true })).toEqual(['helper']);
+    expect(await ids({ acceptsNewWork: false })).toEqual(['drainer', 'idler']);
+    // The filters compose conjunctively with seat/key like the CLI flags.
+    expect(await ids({ state: 'active', acceptsNewWork: true })).toEqual(['helper']);
+    expect(await ids({ state: 'active', acceptsNewWork: false })).toEqual([]);
+    expect(await ids({ seat: 'idler', state: 'draining' })).toEqual([]);
+    // A verdict or state no seat reports is an honest empty page — never a widened read.
+    expect(await ids({ state: 'active', acceptsNewWork: false, seat: 'helper' })).toEqual([]);
+  });
+
   it('reports an unreadable roster as unavailable — never an invented empty roster', async () => {
     const result = await readAgentBusBotSeats({}, {
       seats: async () => { throw new Error('seat store unreadable'); },
@@ -190,7 +223,7 @@ describe('adapter reader', () => {
 describe('ashlr_agent_bus_bot_seats argument gates', () => {
   it('refuses unknown keys, roots, limits and malformed filter values before any store read', async () => {
     for (const args of [
-      { agent: 'helper' }, { limit: 10 }, { extra: 1 }, { state: 'active' },
+      { agent: 'helper' }, { limit: 10 }, { extra: 1 }, { state: 'bogus' }, { acceptsNewWork: 'yes' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
       { seat: '' }, { seat: 'has space' }, { key: 'bogus' }, { key: 'repo:' },
     ]) {

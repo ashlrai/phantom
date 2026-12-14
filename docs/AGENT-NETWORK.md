@@ -104,7 +104,14 @@ measured beat advertises no bound (`slots=unbounded` in `phm node status`),
 and the router's slot check treats that as eligible, so the row carries
 `slotsUnbounded` and still qualifies while its free-slot count stays `unknown`.
 A pool record without slots is unmeasured evidence, not unbounded routing, and
-never qualifies this way.
+never qualifies this way. A computer whose live sessions all have stale
+heartbeats never qualifies either: claim renewals keep the session — and its
+claims — alive without beating, so the router offers it no new work. Its row
+still reads `running` (the session is real) but its state says `heartbeat
+stale`, `--json` carries `heartbeatStale`, `phm nodes plan` suggests it no
+slots, `phm nodes offload` skips it and `phm nodes doctor` reports the gap
+instead of `ready for jobs`; `phm node status` on that computer names the
+beat that restores routing.
 `--can-take gh` applies the router's own login fence: a computer advertising
 the `gh` cap counts only while a live session reports `gh auth ok` — a missing
 or unverified login can never take gh work, so it is not listed.
@@ -372,6 +379,18 @@ phm channels slack map --topic leaders --json
 phm channels slack map --topic leaders --snapshot ./slack-audience.json --json
 ```
 
+`ashlr fleet slack status|map|replies` serves the same offline reads on the
+fleet CLI — the identical `buildSlackBridgeStatus`/`buildSlackMapReport`
+projections, flags, JSON documents and human lines through the shared core
+renderers, so an agent confined to `ashlr fleet` answers "is the bridge
+configured and mapped, which topic routes where, would the audience gates
+admit a post, and which ingested requests still lack a same-thread sent
+receipt" without shelling out to `phm channels`. `replies` is the
+reply-binding evidence document the `fleet_slack_replies`/
+`ashlr_comms_slack_replies` tools serve; `phm channels slack probe|run`
+stay on the channels spelling — they authenticate and drive the live
+transport, which is not a read.
+
 Ask `Phantom status` in the mapped Slack conversation. Each threaded reply
 carries a plain state line: RECEIVED, ASSIGNED (owner and claim), RUNNING,
 BLOCKED (dependency), or VERIFIED (PR and head). Missing evidence says unknown.
@@ -409,7 +428,7 @@ unknown. `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no
-credential IO. `ready` describes configuration only; `transport.health` remains unknown until an authenticated probe. The actual host commands are:
+credential IO. `ready` describes configuration only; `transport.health` remains unknown until an authenticated probe. `status` also takes `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`): it prints the same report as one bounded block under BEGIN/END UNTRUSTED SLACK BRIDGE STATUS markers — the work-item owner, claim, source, dependency and proof fields are agent-authored evidence, data only and never execution authority — with `--json` carrying the block as `framed` beside the full status object, the same marking every bus `--frame` read produces. The actual host commands are:
 
 ```sh
 phm channels slack probe --json
@@ -454,8 +473,11 @@ are refused. Spending stays with each member; nothing here changes billing.
   that machine for the named lane — which must be one of the `--lane` contributions;
   init refuses an agent on an undeclared lane and names the `--lane` to add —
   reporting to the founder. Declare at least one agent per contributed lane or
-  `phm org plan` can assign nothing ("no implementer agent declared"). It refuses
-  to overwrite an existing file — add the
+  `phm org plan` can assign nothing ("no implementer agent declared"). An init
+  with no `--lane`/`--agent` writes no contributions or agents, so the file ends
+  with a commented `members.contributions`/`members.agents` example to uncomment
+  and edit — the schema travels with the file rather than only the guide. Init
+  refuses to overwrite an existing file — add the
   other members, their machines, agents and lanes by editing it, then share a copy with
   each member (ids and shares only, never credentials). Init declares the lanes but
   joins nothing: the reply's `next` (and the text output) carries the
@@ -553,7 +575,11 @@ With `--json`, a failed `phm org` call prints
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
 exit 1), `not-configured` (no org.toml exists to act on — `join` and `show`
 exit 1 with `error.file` naming the probed path, the same missing-setup state
-`plan` reports as `state: "not-configured"`) or `error` (operational failure,
+`plan` reports as `state: "not-configured"`, and the envelope carries plan's
+self-serve contributor pointer fields — `repo`/`repoUrl`, `workDiscovery`,
+`readiness`, `nodeJoin`, `guide`/`guideUrl` — at top level so a first run that
+lands on join or show gets the same runnable pointers without parsing
+`error.message`) or `error` (operational failure,
 exit 1). Without `--json` the same failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each
@@ -561,7 +587,17 @@ member's contributed limits. With no `org.toml`, the command succeeds with
 `org.plan.v1` and `state: "not-configured"` — `file` names the org.toml path
 probed, and `message` carries the same guidance `org join` and `org show` give
 for a missing file (where a copy comes from, or `phm org init` to start one),
-which text mode prints after "planning skipped"; the
+which text mode prints after "planning skipped". A machine with no org leader
+to copy a file from also gets the self-serve contributor paths in the same
+message — `phm fleet supply --contributor --json` for pickable work,
+`phm node contributor status --json` for readiness and `phm node join --owner
+<scope> --watch` to offer the machine's compute — and as the structured
+fields `repo`/`repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`,
+`guide`/`guideUrl`, the same pointer set `phm fleet supply`'s unreadable
+report and the contributor surfaces carry, so a --json consumer never parses
+the prose (see
+[add a computer](add-a-computer.md) and
+[contribute with an agent](CONTRIBUTE-WITH-AN-AGENT.md)). The
 leader skips team planning and does not interpret null plan fields as zero
 capacity or empty work. An invalid or unreadable org file is still rejected.
 Solo fleet planning is independent.
@@ -645,7 +681,7 @@ phm agentnet identity register reviewer --json
 
 `peers read` accepts the shared bus filters (`--from`, `--exclude-from`,
 `--to`, `--with`, `--since`, `--before`, `--contains`, `--id`, `--kind`,
-`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`, `--key`)
+`--body-kind`, `--priority`, `--peer-kind`, `--thread`, `--reply-to`, `--job`, `--result`, `--repo`, `--key`)
 applied to the
 admitted page only — they narrow the view, never the admission, and the cursor
 still advances over every scanned row — plus `--matched`, which adds the
@@ -670,7 +706,15 @@ grammar (wider than the printable label bound: path globs carry `*`/`?`/
 spaces); a `repo:` query also matches declared `path:` keys in that repo,
 other kinds never cross, a body declaring no key never matches and
 `peers dispatch` accepts the flag in its work.post-matchable subset for the
-same reason.
+same reason. `--repo` keeps bodies that provably scope to the
+`owner/name` repo under the same `busBodyRepoMatch` verdict every other
+bus read's `--repo` applies — a `work.post` body's own `repo` slug equal
+case-insensitively, or any claim key the body declares repo-scoped to it
+(a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo and never
+matches); a body naming no repo — `peer.message`, note/context,
+work.status, a keyless work.post — never matches, and `peers dispatch`
+accepts the flag for the same reason: admitted `work.post` proposals are
+the only bodies a repo filter can ever keep.
 `peers work-feed` accepts
 the shared work-feed query instead —
 `--claims`, `--open`, `--claimable`, `--diverged`, `--status`, `--job`,
@@ -679,16 +723,21 @@ the shared work-feed query instead —
 `--key`, `--since`, `--before`, `--contains` and `--limit` — the same
 `parseBusWorkFeedQuery` validation `phm fleet work-feed` and the feed
 HTTP/MCP surfaces apply, projected through `readPeerFleet`'s authenticated
-read. `peers mesh` takes no filters. `peers read --frame <cli>` and
-`peers work-feed --frame <cli>` attach the same bounded untrusted-data
+read. `peers mesh` takes no filters. `peers read --frame <cli>`,
+`peers work-feed --frame <cli>` and `peers mesh --frame <cli>` attach the
+same bounded untrusted-data
 block every bus read's `--frame` produces as `framed` on the JSON page —
 peer mail under BEGIN/END UNTRUSTED AGENTNET PEER MAIL markers, one
 `[priority id=… from … to …]` bracket and scrubbed summary per admitted
 envelope (the wire callsign/topic labels are routing labels the admission
 ledger proved were sent, never authenticated identity), the feed under the
-shared WORK FEED markers — so a host hands a CLI's next turn remote-authored
-peer content as marked-untrusted data in a single block. `peers mesh` and
-every other verb refuse `--frame`. `peers whoami` authenticates the session
+shared WORK FEED markers, the mesh under the shared AGENT BUS MESH markers
+`agents mesh status --frame` produces for the identical `agent-mesh.v1`
+rows — so a host hands a CLI's next turn remote-authored
+peer content as marked-untrusted data in a single block. A mesh read that
+cannot complete holds no observation fields and frames nothing, like the
+local read's own unavailable verdict. Every other verb refuses `--frame`.
+`peers whoami` authenticates the session
 against the same bindings file and reports the one identity it resolves to —
 callsign, lane, sessionId, `expiresAt`, `teamId`, `topic` — plus the
 enrolled/live peer counts, so an agent answers which callsign it speaks as
@@ -696,6 +745,12 @@ and until when without a probe send; `sessionHash`, `userId` and `botId`
 never leave the file, a missing bindings file reports `not-enrolled`, an
 unreadable one `unavailable`, and a session that does not authenticate
 `refused`.
+
+Usage refusals answer uniformly across the verbs: an unknown flag, a missing
+or malformed value, a read-only filter on a verb that does not accept it, or
+an oversized or unparsable `peers post` work-json prints the usage block on
+stderr and exits 2 — stdout stays silent, reserved for real JSON results, so
+a refused argv never emits a fake page.
 
 The admitted peer-mail page also has an MCP surface that needs no peer
 session: `ashlr_agent_bus_peer_inbox` on the native `phm mcp` gateway takes

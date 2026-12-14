@@ -2,6 +2,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { queueWait } from '../core/queue/wait.js';
 import { fleetMergeLatency, readMergeEvents } from './fleet-merge-latency.js';
+import { queueFail } from './queue-envelope.js';
 
 const HELP = `Usage: phm queue wait [--events <file>] [--json]
 Show the oldest recorded queued PR, seconds waiting and the current wait reason.
@@ -13,11 +14,18 @@ Read-only. Required checks and merge-queue rules stay enforced.`;
 
 export async function cmdQueueWait(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(HELP); return 0; }
-  let path: string | undefined, json = false;
+  // --json answers includes() for every exit (a bad flag before it still gets
+  // the envelope); the loop's jsonSeen keeps the doubled-spelling refusal.
+  const json = args.includes('--json');
+  const usage = (): number => queueFail(json, { command: 'wait', code: 'usage', message: HELP, readOnly: true });
+  let path: string | undefined, jsonSeen = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
-    else if (args[i] === '--events' && path === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) path = args[++i];
-    else { console.error(HELP); return 2; }
+    if (args[i] === '--json') {
+      if (jsonSeen) return usage();
+      jsonSeen = true; continue;
+    }
+    if (args[i] === '--events' && path === undefined && args[i + 1] && !args[i + 1]!.startsWith('-')) { path = args[++i]; continue; }
+    return usage();
   }
   const now = Date.now();
   const report = queueWait(await fleetMergeLatency(readMergeEvents(path ?? join(homedir(), '.ashlr-runs', 'metrics', 'merge-events.jsonl')), now), now);

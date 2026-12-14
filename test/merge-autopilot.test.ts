@@ -446,7 +446,57 @@ describe('runMergeAutopilot --apply', () => {
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(enqueue.mock.calls[0]![0].title).toContain('ci');
     expect(enqueue.mock.calls[0]![0].detail).toContain('ci');
-    expect(enqueue.mock.calls[0]![0].detail).toContain('Advisory Devin Review findings (not gating): x.ts:1 Inspect the edge case');
+    expect(enqueue.mock.calls[0]![0].detail).toContain('Advisory Devin Review findings (not gating; 1 recorded on this head): x.ts:1 Inspect the edge case');
+  });
+
+  it('discloses a truncated Devin-review findings excerpt on the FIXUP detail', async () => {
+    const repo = nextRepo();
+    mkRecord(repo, 12);
+    const host = fakeHost(repo, greenRoutes(repo, {
+      [`GET /commits/${HEAD}/check-runs?per_page=100&page=1`]: {
+        status: 200,
+        body: {
+          check_runs: [{ id: 3, name: 'ci', app: { id: 4242 }, status: 'completed', conclusion: 'failure' }],
+          total_count: 1,
+        },
+      },
+      'GET /rules/branches/main?per_page=100': {
+        status: 200,
+        body: [{ type: 'required_status_checks', parameters: { required_status_checks: [{ context: 'ci' }] } }],
+      },
+    }));
+    const enqueue = vi.fn((input: FleetTaskInput) => ({
+      ok: true as const, deduped: false,
+      task: {
+        v: 1 as const, id: 't-1', repo: input.repo, source: input.source, title: input.title, detail: input.detail,
+        difficulty: input.difficulty, value: input.value, requestedBy: input.requestedBy,
+        goalId: null, landingId: null, insightId: null, dedupeKey: input.dedupeKey ?? null,
+        status: 'queued' as const, sizeBudget: { files: 10, lines: 200 }, attempts: 0, parkedUntil: null,
+        createdAt: NOW_ISO, updatedAt: NOW_ISO,
+      },
+    }));
+    // 25 findings recorded on the head but only the bounded sample joined
+    // into the detail — the header must say the excerpt is partial and
+    // point the agent at the PR's review comments for the rest.
+    const devinReview = vi.fn(async () => ({
+      state: 'triggered' as const,
+      findings: {
+        count: 25,
+        items: [
+          { path: 'a.ts', line: 1, body: 'First sampled finding' },
+          { path: 'b.ts', line: 2, body: 'Second sampled finding' },
+        ],
+      },
+    }));
+    const fixup = await runMergeAutopilot({ repo, apply: true, deps: deps(host.host, { enqueue, devinReview }) });
+    expect(fixup.prs[0]!.class).toBe('red-required');
+    expect(fixup.prs[0]!.action).toMatchObject({ kind: 'fixup-task', status: 'applied' });
+    const detail = enqueue.mock.calls[0]![0].detail;
+    expect(detail).toContain('25 recorded on this head');
+    expect(detail).toContain('bounded excerpt of the first 2');
+    expect(detail).toContain("fetch the rest from the PR's review comments");
+    expect(detail).toContain('a.ts:1 First sampled finding');
+    expect(detail).toContain('b.ts:2 Second sampled finding');
   });
 
   it('journals each apply-mode review observation to review-signals.jsonl with producer attribution', async () => {

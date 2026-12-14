@@ -33,7 +33,8 @@ function registration(over: Partial<BacklogOutcomeSync> = {}): BacklogOutcomeSyn
 function observation(over: Partial<OutcomeObservationSync> = {}): OutcomeObservationSync {
   return {
     intact: true, reasons: [], proposals: 0, matched: 0, appended: 0,
-    merged: 0, reverted: 0, revertLedger: 'missing', rekeyed: 0, ...over,
+    merged: 0, reverted: 0, brokeMaster: 0, revertLedger: 'missing',
+    redMasterLedger: 'missing', rekeyed: 0, ...over,
   };
 }
 
@@ -101,6 +102,22 @@ describe('appendObservationSyncPass', () => {
     expect(first!['state']).toBe('degraded');
     expect(second!['signals']).toEqual([]);
     expect(second!['state']).toBe('ok');
+  });
+
+  it('signals red-master-ledger-unreadable only for unreadable and journals the new tallies', async () => {
+    appendObservationSyncPass(observation({
+      appended: 3, merged: 1, reverted: 0, brokeMaster: 2,
+      redMasterLedger: 'unreadable',
+    }), { journalPath });
+    appendObservationSyncPass(observation({ redMasterLedger: 'missing' }), { journalPath });
+    appendObservationSyncPass(observation({ redMasterLedger: 'read' }), { journalPath });
+    const [first, second, third] = await rows();
+    expect(first!['signals']).toEqual(['red-master-ledger-unreadable']);
+    expect(first!['state']).toBe('degraded');
+    expect(first!['detail']).toContain('brokeMaster=2');
+    expect(first!['detail']).toContain('redMasterLedger=unreadable');
+    expect(second!['signals']).toEqual([]);
+    expect(third!['signals']).toEqual([]);
   });
 
   it('combines shared and observation-specific signals', async () => {

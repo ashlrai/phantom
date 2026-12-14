@@ -27,6 +27,7 @@ import * as path from 'node:path';
 const realized = vi.hoisted(() => ({
   times: new Map<string, string>(),
   producers: new Map<string, { engineModel: string; workSource: string; provenanceValid?: boolean }>(),
+  mergeCommitOids: new Map<string, string>(),
 }));
 
 vi.mock('../src/core/inbox/realized-merge.js', async (importOriginal) => {
@@ -90,7 +91,7 @@ vi.mock('../src/core/inbox/store.js', () => {
           base: 'main',
           baseBeforeOid: '1'.repeat(40),
           proposalHeadOid: '2'.repeat(40),
-          mergeCommitOid: '3'.repeat(40),
+          mergeCommitOid: realized.mergeCommitOids.get(id) ?? '3'.repeat(40),
           observedAt,
         }} : {}),
       };
@@ -127,8 +128,13 @@ beforeEach(() => {
   tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'm240-test-'));
   process.env['HOME'] = tmpHome;
   process.env['ASHLR_HOME'] = path.join(tmpHome, '.ashlr');
+  // writeDecisions' recursive mkdir would leave .ashlr at 0755, which the
+  // post-merge observation ledger's private-directory check rejects; the real
+  // store is owner-only, so create it correctly up front.
+  fs.mkdirSync(process.env['ASHLR_HOME'], { recursive: true, mode: 0o700 });
   realized.times.clear();
   realized.producers.clear();
+  realized.mergeCommitOids.clear();
 });
 
 afterEach(() => {
@@ -228,6 +234,7 @@ import {
   recordPolicyAssignmentReceipt,
   type PolicyAssignmentReceiptInput,
 } from '../src/core/learning/policy-assignment-receipts.js';
+import { recordPostMergeObservation } from '../src/core/fleet/post-merge-observations.js';
 import type { AshlrConfig, RunState, WorkItem } from '../src/core/types.js';
 
 // ---------------------------------------------------------------------------
@@ -1319,5 +1326,146 @@ describe('buildEngineScores — taskClass isolation', () => {
     const todoScores = buildEngineScores('todo');
     // No todo verdicts were written → map should be empty for todo
     expect(todoScores.size).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 12. Post-merge adverse observations → reject evidence
+//
+// The outcome-watcher and merge-bisect sentinel append signed 'reverted'/
+// 'regressed'/'followed-up' rows to fleet/post-merge-observations.jsonl. Only
+// deterministic adverse outcomes bound to the proposal's authenticated
+// realized-merge commit count as negative evidence here; heuristic rows and
+// 'followed-up' overlap fixes never do, and a degraded ledger read fails
+// closed (unverifiable evidence never discounts a merge).
+// ---------------------------------------------------------------------------
+
+describe('buildEngineScores — post-merge adverse observations', () => {
+  function mergedShipCohort(n: number, tsMs?: number): string[] {
+    writeDecisions(judgedEntries(n, 'claude', 'opus', 'issue', 'ship', tsMs));
+    return [...realized.times.keys()];
+  }
+
+  function assignCommits(proposalIds: string[]): string[] {
+    return proposalIds.map((pid, i) => {
+      const commit = i.toString(16).padStart(40, '0');
+      realized.mergeCommitOids.set(pid, commit);
+      return commit;
+    });
+  }
+
+  function recordAdverse(
+    proposalId: string,
+    mergeCommit: string,
+    outcome: 'reverted' | 'regressed' | 'followed-up',
+    confidence: 'deterministic' | 'heuristic',
+    observedAt: string,
+  ): void {
+    const result = recordPostMergeObservation({
+      observedAt,
+      outcome,
+      basis: outcome === 'reverted' ? 'git-revert-reference'
+        : outcome === 'regressed' ? 'bisect-first-bad' : 'overlapping-fix',
+      confidence,
+      repo: '/tmp/test-repo',
+      proposalId,
+      mergeCommit,
+      observedHead: '4'.repeat(40),
+    });
+    expect(result.recorded).toBe(1);
+  }
+
+  it('counts deterministic reverted/regressed observations as reject evidence', () => {
+    const now = Date.now();
+    const n = LEARNED_ROUTING_MIN_SAMPLES + 1;
+    const proposalIds = mergedShipCohort(n, now - 120_000);
+    const commits = assignCommits(proposalIds);
+    const observedAt = new Date(now - 60_000).toISOString();
+    proposalIds.forEach((pid, i) => {
+      recordAdverse(pid, commits[i]!, i % 2 === 0 ? 'reverted' : 'regressed', 'deterministic', observedAt);
+    });
+
+    const entry = buildEngineScores('issue', now).get('claude:opus');
+    expect(entry).toBeDefined();
+    expect(entry!.score).toBe(0);
+    expect(entry!.samples).toBeGreaterThanOrEqual(LEARNED_ROUTING_MIN_SAMPLES);
+  });
+
+  it('ignores heuristic regressed and followed-up observations entirely', () => {
+    const now = Date.now();
+    const n = LEARNED_ROUTING_MIN_SAMPLES + 1;
+    const proposalIds = mergedShipCohort(n, now - 120_000);
+    const commits = assignCommits(proposalIds);
+    const observedAt = new Date(now - 60_000).toISOString();
+    proposalIds.forEach((pid, i) => {
+      if (i % 2 === 0) {
+        recordAdverse(pid, commits[i]!, 'regressed', 'heuristic', observedAt);
+      } else {
+        recordAdverse(pid, commits[i]!, 'followed-up', 'heuristic', observedAt);
+      }
+    });
+
+    // No countable evidence: ship credit stays gated off and no reject is
+    // fabricated from unverifiable observations, so the producer key is absent.
+    expect(buildEngineScores('issue', now).get('claude:opus')).toBeUndefined();
+  });
+
+  it('does not join an observation bound to a different merge commit', () => {
+    const now = Date.now();
+    const n = LEARNED_ROUTING_MIN_SAMPLES + 1;
+    const proposalIds = mergedShipCohort(n, now - 120_000);
+    assignCommits(proposalIds);
+    const observedAt = new Date(now - 60_000).toISOString();
+    for (const pid of proposalIds) {
+      recordAdverse(pid, 'f'.repeat(40), 'reverted', 'deterministic', observedAt);
+    }
+
+    expect(buildEngineScores('issue', now).get('claude:opus')).toBeUndefined();
+  });
+
+  it('counts a judge reject and an adverse observation on one proposal once', () => {
+    const now = Date.now();
+    const n = LEARNED_ROUTING_MIN_SAMPLES + 1;
+    const proposalIds = mergedShipCohort(n, now - 120_000);
+    const commits = assignCommits(proposalIds);
+    const harmful = proposalIds.map((pid) => ({
+      proposalId: pid,
+      action: 'judged',
+      engine: 'claude',
+      model: 'opus',
+      verdict: 'harmful',
+      ts: new Date(now - 45_000).toISOString(),
+    }));
+    writeDecisions(harmful);
+    const observedAt = new Date(now - 30_000).toISOString();
+    proposalIds.forEach((pid, i) => {
+      recordAdverse(pid, commits[i]!, 'reverted', 'deterministic', observedAt);
+    });
+
+    const entry = buildEngineScores('issue', now).get('claude:opus');
+    expect(entry).toBeDefined();
+    expect(entry!.score).toBe(0);
+    // One negative sample per proposal: ~n, not ~2n.
+    expect(entry!.samples).toBeLessThan(n * 1.5);
+  });
+
+  it('fails closed when the observation ledger cannot be verified', () => {
+    const now = Date.now();
+    const n = LEARNED_ROUTING_MIN_SAMPLES + 1;
+    const proposalIds = mergedShipCohort(n, now - 120_000);
+    const commits = assignCommits(proposalIds);
+    const observedAt = new Date(now - 60_000).toISOString();
+    for (const [i, pid] of proposalIds.entries()) {
+      recordAdverse(pid, commits[i]!, 'reverted', 'deterministic', observedAt);
+    }
+    // One unverifiable row degrades the whole signed read: the authentic
+    // adverse rows above must not count either.
+    fs.appendFileSync(
+      path.join(tmpHome, '.ashlr', 'fleet', 'post-merge-observations.jsonl'),
+      'this is not a signed observation row\n',
+      'utf8',
+    );
+
+    expect(buildEngineScores('issue', now).get('claude:opus')).toBeUndefined();
   });
 });

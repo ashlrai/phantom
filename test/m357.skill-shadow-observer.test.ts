@@ -18,10 +18,26 @@ import { observeShadowSkills } from '../src/core/fleet/skill-shadow-observer.js'
 
 const CREDIT_RELEASE_LABEL = 'post-merge-credit-release-v1' as const;
 const CREDIT_RELEASE_TAG = 'credit:released-v1' as const;
+const RELEASED_TOKEN = `post-merge-credit-release-v1:${'a'.repeat(24)}:${'b'.repeat(24)}`;
 const selectedAt = '2026-07-10T12:00:00.000Z';
 const query = { title: 'Verify TypeScript changes', tags: ['typescript', 'verification'] };
 const route = { backend: 'codex', tier: 'frontier', model: 'gpt-5.5' };
 const identity = { trajectoryId: 'attempt:credit-latch-357', runId: 'run-credit-latch-357' };
+
+// Simulates the ops gate opening for exactly one signed-token fixture
+// label, the same seam test/m356.skill-retrieval.test.ts uses: the real
+// verifier answers true only for RELEASED_TOKEN while every other
+// labelBasis — bare literals included — still answers false.
+const mockHasReleasedPostMergeCredit = vi.fn(
+  (labelBasis: unknown) => labelBasis === RELEASED_TOKEN,
+);
+vi.mock('../src/core/fleet/post-merge-credit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/fleet/post-merge-credit.js')>();
+  return {
+    ...actual,
+    hasReleasedPostMergeCredit: (labelBasis: unknown) => mockHasReleasedPostMergeCredit(labelBasis),
+  };
+});
 
 let previousHome: string | undefined;
 let home: string;
@@ -78,6 +94,17 @@ function card(overrides: Partial<SkillCard> = {}): SkillCard {
   return { ...unsigned, contentHash, attestation };
 }
 
+/**
+ * A card carrying the signed release token as labelBasis — the shape
+ * attestPostMergeCreditSkillCard produces once the ops gate opens. The
+ * fixture signs directly (like card() does) because the generic
+ * attestSkillCard refuses credit-carrying cards by design; the mocked
+ * verifier above is what makes parseCard read it creditReleased.
+ */
+function releasedCard(overrides: Partial<SkillCard> = {}): SkillCard {
+  return card({ labelBasis: RELEASED_TOKEN, ...overrides });
+}
+
 function observe(cards: readonly SkillCard[], record = vi.fn()) {
   return {
     record,
@@ -98,12 +125,12 @@ describe('M357 released-credit shadow observation', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it.each([
+  it.each<[string, Partial<SkillCard>]>([
     ['legacy label', { labelBasis: 'evidence-policy' }],
     ['missing label', { labelBasis: undefined }],
     ['realized-only label', { labelBasis: 'realized-merge-v1' }],
     ['missing release tag', { tags: ['typescript', 'verification'] }],
-  ] as const)('does not select or observe %s metadata', (_label, overrides) => {
+  ])('does not select or observe %s metadata', (_label, overrides) => {
     const { record, result } = observe([card(overrides)]);
 
     expect(result.selection).toMatchObject({ eligibleCount: 0, selectedSkillIds: [], selected: [] });
@@ -183,6 +210,112 @@ describe('M357 released-credit shadow observation', () => {
 
     const result = observeShadowSkills(
       { cards: [], query, identity, selectedAt, route },
+      { select: vi.fn(() => forged), buildEvent, record },
+    );
+
+    expect(result.selection.selected).toEqual([]);
+    expect(result.events).toEqual([]);
+    expect(buildEvent).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('records shadow events for a real selection the release proofs cover', () => {
+    const released = releasedCard();
+    const record = vi.fn<(events: SkillUseEvent | SkillUseEvent[]) => void>();
+
+    const result = observeShadowSkills(
+      { cards: [released], query, identity, selectedAt, route },
+      { record },
+    );
+
+    expect(result.selection.selectedSkillIds).toEqual(['skill.released-credit']);
+    expect(result.selection.eligibleCount).toBe(1);
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      skillId: 'skill.released-credit',
+      skillRevision: 1,
+      contentHash: released.contentHash,
+      mode: 'shadow',
+      stage: 'selected',
+      outcome: 'unknown',
+    });
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(record.mock.calls[0]![0]).toHaveLength(1);
+  });
+
+  it('returns an eligible-but-unmatched selection without recording', () => {
+    const released = releasedCard();
+    const record = vi.fn();
+
+    const result = observeShadowSkills(
+      {
+        cards: [released],
+        query: { title: 'unrelated quantum chromodynamics' },
+        identity,
+        selectedAt,
+        route,
+      },
+      { record },
+    );
+
+    // The selection is honest about eligibility even though nothing
+    // matched: it is not collapsed into the dormant zeroed result.
+    expect(result.selection.selectedSkillIds).toEqual([]);
+    expect(result.selection.eligibleCount).toBe(1);
+    expect(result.events).toEqual([]);
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('fails closed when a well-formed selection outruns the release proofs', () => {
+    const released = releasedCard();
+    const forged: ShadowSkillSelection = {
+      mode: 'shadow',
+      policyVersion: SKILL_RETRIEVAL_POLICY_VERSION,
+      consideredCount: 1,
+      eligibleCount: 1,
+      selectedSkillIds: ['skill.forged-release'],
+      selected: [{
+        skillId: 'skill.forged-release',
+        revision: 1,
+        contentHash: 'a'.repeat(64),
+        rank: 1,
+        score: 0.5,
+        name: 'Forged released skill',
+        summary: 'Must not become a use event.',
+        matchedFields: ['tags'],
+        status: 'verified',
+        source: 'verified-proposal',
+        labelBasis: CREDIT_RELEASE_LABEL,
+        creditReleased: true,
+      }],
+    };
+    const buildEvent = vi.fn();
+    const record = vi.fn();
+
+    const result = observeShadowSkills(
+      { cards: [released], query, identity, selectedAt, route },
+      { select: vi.fn(() => forged), buildEvent, record },
+    );
+
+    expect(result.selection.selected).toEqual([]);
+    expect(result.events).toEqual([]);
+    expect(buildEvent).not.toHaveBeenCalled();
+    expect(record).not.toHaveBeenCalled();
+  });
+
+  it('rejects a proven skillId whose contentHash the proof does not match', () => {
+    const released = releasedCard();
+    const selection = selectVerifiedSkills([released], query);
+    expect(selection.selected).toHaveLength(1);
+    const forged: ShadowSkillSelection = {
+      ...selection,
+      selected: [{ ...selection.selected[0]!, contentHash: 'b'.repeat(64) }],
+    };
+    const buildEvent = vi.fn();
+    const record = vi.fn();
+
+    const result = observeShadowSkills(
+      { cards: [released], query, identity, selectedAt, route },
       { select: vi.fn(() => forged), buildEvent, record },
     );
 

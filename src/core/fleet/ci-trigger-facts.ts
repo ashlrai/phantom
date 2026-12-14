@@ -61,7 +61,7 @@ export interface CiTriggerFactsReport {
   caveats: string[];
 }
 
-export const CI_TRIGGER_CAVEATS = Object.freeze([
+const CI_TRIGGER_CAVEATS = Object.freeze([
   'Static cron declarations do not prove actual once-per-day execution.',
   'Reusable/manual events (workflow_call, workflow_dispatch) are not daily scheduled runs.',
   'Owner-review rows name trigger facts; workflow and required-check edits remain owner actions.',
@@ -133,7 +133,7 @@ const PER_CHANGE: Record<string, string> = {
 };
 
 /** One fetched workflow item → one report row. Source text never reaches the row. */
-export function workflowTriggerRow(item: CiTriggerWorkflowItem): CiTriggerWorkflowRow {
+function workflowTriggerRow(item: CiTriggerWorkflowItem): CiTriggerWorkflowRow {
   const base = {
     path: item.path, name: item.name, enabled: item.enabled,
     classification: classifyWorkflow(item.name, item.path),

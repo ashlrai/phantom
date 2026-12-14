@@ -37,10 +37,11 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, statfsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile } from '../drive/nodes/provider-binary.js';
+import { binaryCandidates, COMMUNITY_CLI_CANDIDATES, executableFile, providerSessionEnv } from '../drive/nodes/provider-binary.js';
 import { capSpellSuggestions } from '../drive/nodes/cap-suggest.js';
 import { isLocalModelCap } from '../local-runtime/omlx/models.js';
 import { omlxEndpointFix, probeOmlxEndpoint, type OmlxEndpointDeps } from '../drive/nodes/local-model-caps.js';
+import { readPoolConfig } from '../drive/nodes/pool-host.js';
 import { UNKNOWN } from './runtime-identity.js';
 import { capServesLane, poolJoinCommand, readNodesRegistry, readNodesView, registryDiskFree, type NodeRow, type NodesViewDeps } from './nodes-view.js';
 
@@ -116,6 +117,16 @@ export interface NodesDoctorDeps {
    *  on their own machine — and 'up'/'unknown'/an unrun probe mark
    *  nothing: unknown stays unknown, never a guessed verdict. */
   omlxEndpoint?: OmlxEndpointDeps;
+  /** This computer's node-pool role — the same answer `readPoolConfig`
+   *  gives the fleet verbs' delegation check — consulted only when the
+   *  registry read failed, to tell a broken store the verbs themselves
+   *  need (the standalone nodes/nodes.json, the backup witness store, an
+   *  invalid pool config) from a pool primary's display mirror, whose
+   *  corruption degrades `phm nodes` but leaves join/beat/pull working
+   *  over the SSH witness. Injectable so tests never touch a real home;
+   *  the default reads the live config, and a config that cannot be read
+   *  counts as blocking — the verbs refuse on it too. */
+  poolRole?: () => 'primary' | 'backup' | 'worker' | null;
 }
 
 /** unknowns and gaps are reasons and fixes, not a log: several checks can share
@@ -151,8 +162,18 @@ export function localProbe(run: typeof spawnSync = spawnSync, home: string = hom
   executable: (path: string) => boolean = executableFile): NodeProbeReply {
   // 'ok' the CLI answered 0; 'failed' it ran to a nonzero exit — a real verdict;
   // 'unknown' it could not be spawned, was killed or timed out — never a verdict.
+  // The --version and sign-in checks run under the same scrubbed session env
+  // the join's provider probes pay (providerSessionEnv): a bare {PATH, HOME}
+  // stripped USER/LOGNAME and the CLI-home vars a login lives under
+  // (CLAUDE_CONFIG_DIR, CODEX_HOME, the XDG dirs), so this probe could read a
+  // signed-in machine as signed-out while `phm node contributor status`, the
+  // join reply and `phm node status`/`list` — all on probeProviderStates —
+  // reported ok: two surfaces disagreeing on the same machine's sign-in. HOME
+  // pins to the probed home so a test's scratch home stays isolated; every
+  // other var is the allowlisted session set, secrets dropped.
+  const sessionEnv = { ...providerSessionEnv(), HOME: home };
   const probe = (binary: string, args: string[]): 'ok' | 'failed' | 'unknown' => {
-    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: { PATH: process.env['PATH'], HOME: home } });
+    const r = run(binary, args, { timeout: 5000, stdio: 'ignore', shell: false, env: sessionEnv });
     return r.error || r.status === null ? 'unknown' : r.status === 0 ? 'ok' : 'failed';
   };
   const lanes: NodeProbeReply['lanes'] = {};
@@ -282,6 +303,21 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
   const view = readNodesView(deps.view);
   let registry: ReturnType<typeof readNodesRegistry> | null = null;
   try { registry = deps.view.readRegistry(); } catch { /* disk stays unknown */ }
+  // A failed registry read is this computer's own defect only when the file
+  // that failed is one `phm node` verbs actually read. readNodesRegistry
+  // throws 'Node list unreadable' for the standalone nodes/nodes.json, the
+  // backup witness store, an invalid pool config and a pool primary's
+  // primary-mirror.json alike — but the mirror is display evidence ("no
+  // path loads this as authority", pool-host.ts), so on a primary its
+  // corruption degrades `phm nodes` while join/beat/pull still reach the
+  // witness over SSH, and this computer stays ready. Every other role —
+  // or a config that cannot be read at all, which the verbs refuse on —
+  // means the broken store is one the verbs need, so self cannot take
+  // jobs and the row gets a gap instead of a silent "ready for jobs".
+  const storeBlocksVerbs = registry === null && (() => {
+    try { return (deps.poolRole ?? (() => readPoolConfig()?.role ?? null))() !== 'primary'; }
+    catch { return true; }
+  })();
   const nowMs = Date.parse(view.asOf);
   const safeProbe = async (row: NodeRow) => { try { return await deps.probe(row.name, row.isSelf); } catch { return null; } };
   const rows = view.nodes.filter(n => only === undefined || n.name === only);
@@ -332,6 +368,25 @@ export async function readNodesDoctor(deps: NodesDoctorDeps, only?: string): Pro
     // For an unjoined computer that state line is the same enrollment command
     // the membership line above prints, so the generic form would only repeat it.
     if (row.stateCode === 'not-running' && row.joined) note(gaps, `${row.name}: ${row.state}`);
+    // A live session whose heartbeat aged past the router's freshness window
+    // keeps its claims but is offered no new work — the same heartbeatStale
+    // verdict `phm node status` prints as `live (heartbeat stale)`. "ready
+    // for jobs" would certify the one thing it cannot do, so it is a gap:
+    // the remedy is restoring the beat on that computer (its beat watch, or
+    // the pool worker that holds it), which `phm node status` there names.
+    // An offline computer is already covered by its reachability gap.
+    if (row.heartbeatStale === true && row.reachable !== false) {
+      note(gaps, `${row.name}: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — \`phm node status\` there names the session.`);
+    }
+    // This computer's own registry read failed on a store the verbs need:
+    // join, beat, pull and the claim verbs all refuse on it, so lane, disk
+    // and repo readiness cannot make the row "ready for jobs" — the same
+    // broken-store verdict `phm node contributor status` reports as
+    // localNodesStore, here as the gap that keeps `ready` honest. Peers are
+    // untouched: their stores live on their own machines.
+    if (row.isSelf && storeBlocksVerbs) {
+      note(gaps, `${row.name}: this computer's node registry could not be read — the store file failed its integrity checks, so the \`phm node\` verbs that read it refuse until it is repaired; inspect the file the \`phm node\` error names and, if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.`);
+    }
     const lanes = doctorLanesFor(row, probe).map(lane => laneStatus(lane, probe, row.reachable === false ? UNKNOWN : row.lanes));
     // This computer with no node records has the same unseen advertisement a
     // memberless peer does — a first join, or a rejoin after leave removed

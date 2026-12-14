@@ -95,6 +95,11 @@ export async function cmdFleetLeaderBoard(args: string[], deps: FleetBoardDeps =
     else if (arg === '--frame' && frame === undefined && next !== undefined && !next.startsWith('-') &&
         (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; }
     else {
+      // --json can sit after the flag that fails, so the usage refusal reads
+      // it off raw argv — the same rule the fleet report family follows. The
+      // board is read-only, so the envelope carries the report's own schema
+      // and readOnly marker; text mode keeps the stderr usage and exit 2.
+      if (args.includes('--json')) console.log(JSON.stringify({ schema: LEADER_BOARD_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
       process.stderr.write(`${USAGE}\n`);
       return 2;
     }

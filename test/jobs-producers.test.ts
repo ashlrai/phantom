@@ -100,6 +100,18 @@ describe('phm jobs producers CLI', () => {
     expect(await run(['--help'])).toBe(0);
   });
 
+  it('a --json usage refusal answers jobs.producers.v1 on stdout and keeps the usage on stderr', async () => {
+    expect(await run(['--since', 'soon', '--json'])).toBe(2);
+    expect(JSON.parse(out[0]!)).toEqual({ schema: 'jobs.producers.v1', readOnly: true, error: 'Usage: phm jobs producers [--since 6h] [--metrics <jobs.jsonl>] [--queue <router-queue.md>] [--json]' });
+    expect(err[0]).toContain('Usage: phm jobs producers');
+    out.length = 0; err.length = 0;
+    expect(await run(['--json', '--bogus'])).toBe(2);
+    expect(JSON.parse(out[0]!)).toMatchObject({ schema: 'jobs.producers.v1', readOnly: true });
+    out.length = 0; err.length = 0;
+    expect(await run(['--since', 'soon'])).toBe(2);
+    expect(out).toEqual([]);
+  });
+
   it('missing queue still reports starts, all unknown', async () => {
     writeFileSync(join(dir, 'jobs.jsonl'), ledger.join('\n'));
     expect(await run(['--metrics', join(dir, 'jobs.jsonl'), '--queue', join(dir, 'none.md'), '--json'])).toBe(0);

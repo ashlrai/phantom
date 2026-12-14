@@ -1,9 +1,10 @@
 /**
  * Retrospectives + suggested knowledge — the vocabulary (3.15).
  *
- * Every task the fleet, the cloud lane or the Leader finishes (merged,
- * reverted, closed with a reason, refused by a gate, failed verification,
- * sent to the owner lane, vetoed) becomes a compact RETRO: what was asked,
+ * Every task the fleet, the cloud lane, the Leader or an outside
+ * contributor's agent finishes (merged, reverted, closed with a reason,
+ * refused by a gate, failed verification, sent to the owner lane, vetoed)
+ * becomes a compact RETRO: what was asked,
  * what happened, the root cause when it went wrong, what to do differently,
  * a better prompt, and CANDIDATE knowledge notes scoped to where they apply.
  *
@@ -37,8 +38,12 @@ export const KNOWLEDGE_NOTE_MAX_CHARS = 600;
 // Task ends
 // ---------------------------------------------------------------------------
 
-/** Where the finished task ran. */
-export type RetroSource = 'fleet' | 'cloud' | 'leader';
+/**
+ * Where the finished task ran. 'outside-pr' is a merged or unmerged-closed
+ * pull request an outside contributor's agent opened on a fleet repo —
+ * recorded by the fleet's own outside-PR outcome sync, never a fleet task.
+ */
+export type RetroSource = 'fleet' | 'cloud' | 'leader' | 'outside-pr';
 
 /**
  * How it ended.

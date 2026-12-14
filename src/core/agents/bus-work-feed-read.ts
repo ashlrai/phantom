@@ -271,6 +271,20 @@ export function busWorkFeedJobIdsBlockedByKey(
   return jobs.filter(job => job.claimKeys.some(key => claimKeysOverlap(claimKey, key))).map(job => job.id);
 }
 
+/**
+ * The ids of the feed jobs scoped to one repo — the normalized lowercase
+ * `owner/name` key `busWorkFeedRepoKey` returns, compared exactly the way
+ * the feed's own `--repo` filter and `busClaimRepoMatch` compare
+ * (`job.repo.toLowerCase() === repo`). A `work mine` section joins this
+ * set to prove a session-handoff checkpoint's or peer journal record's
+ * repo-scoped job names this repo without re-reading the feed.
+ */
+export function busWorkFeedJobIdsInRepo(
+  jobs: readonly Pick<BusWorkFeedJob, 'id' | 'repo'>[], repo: string,
+): Set<string> {
+  return new Set(jobs.filter(job => job.repo.toLowerCase() === repo).map(job => job.id));
+}
+
 export type BusWorkFeedReadResult =
   | { status: 'ok'; jobs: BusWorkFeedJob[]; receipts: number;
       /** Damaged retained rows the tolerant scan skipped — the verified count, 0 on a clean or verified-missing store, so a partial feed never passes as complete. */

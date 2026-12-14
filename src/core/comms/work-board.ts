@@ -11,7 +11,7 @@
  * calls. */
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
 import { handoffAnswerScope } from '../fleet/handoff-body.js';
@@ -277,6 +277,17 @@ export function listWorkBoard(opts: {
    * `parseClaimKey` grammar and a well-formed key nothing overlaps is an
    * honest empty match, never an error. */
   key?: string;
+  /** Keep only requests whose body provably scopes to this one
+   * `owner/name` repo — the shared `busBodyRepoMatch` rule every bus
+   * read's `--repo` applies: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped to
+   * it. Every other body kind — notes, contexts, statuses, handoffs,
+   * claimable work — names no repo and never matches, so unknown repo
+   * scope stays out of the match. The value is normalized to the
+   * lowercase key inside the read, so callers may pass the slug as
+   * spelled; a value no body can equal is an honest empty match, never
+   * an error. */
+  repo?: string;
   /** Keep only requests whose scrubbed one-line summary carries this
    * needle as a case-insensitive substring — the shared
    * `busReadContainsMatch` rule every bus read's `--contains` applies,
@@ -354,6 +365,7 @@ export function listWorkBoard(opts: {
     // through the shared `busReadContains` rule so the match compares the
     // same normalized form every other bus read applies.
     const containsNeedle = busReadContains(opts.contains) ?? undefined;
+    const repoNeedle = opts.repo === undefined ? undefined : opts.repo.toLowerCase();
     const requests: BusInboxReceipt[] = [];
     const channelPrefix = opts.channel === undefined ? undefined : `group:${opts.channel}:`;
     for (const row of read.receipts) {
@@ -383,6 +395,7 @@ export function listWorkBoard(opts: {
       if (opts.bodyKind !== undefined && busBodyKind(row.envelope.body) !== opts.bodyKind) continue;
       if (opts.result !== undefined && busBodyResultOutcome(row.envelope.body) !== opts.result) continue;
       if (opts.key !== undefined && !busBodyClaimKeyMatch(row.envelope.body, opts.key)) continue;
+      if (repoNeedle !== undefined && !busBodyRepoMatch(row.envelope.body, repoNeedle)) continue;
       if (containsNeedle !== undefined && !busReadContainsMatch(row.envelope.body, containsNeedle)) continue;
       requests.push(row);
     }
@@ -420,7 +433,7 @@ export function listWorkBoard(opts: {
       || opts.to !== undefined || opts.with !== undefined || opts.from !== undefined || opts.excludeFrom !== undefined
       || opts.priority !== undefined || opts.job !== undefined
       || opts.bodyKind !== undefined || opts.result !== undefined || opts.key !== undefined
-      || opts.contains !== undefined;
+      || opts.repo !== undefined || opts.contains !== undefined;
     if (opts.state === undefined) {
       const kept = requests.slice(0, limit(opts));
       return { items: kept.map(toItem), inbox: 'ok', truncated: requests.length > kept.length,

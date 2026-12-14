@@ -259,8 +259,42 @@ export function initOrg(req: { member: string; machine: string; name?: string; l
   }
   const org = validateOrg(doc);
   if (existsSync(file)) fail(`org.toml already exists at ${file}. Edit it or remove it first.`);
-  writePrivateAtomic(file, INIT_HEADER + stringify(doc));
+  // A bare init declares no lanes or agents, so `phm org plan` can assign
+  // nothing until the leader edits org.toml — and the edit's TOML shape
+  // (members.contributions/members.agents) is documented only in
+  // docs/AGENT-NETWORK.md#team-org, not in the file it produces. Leave a
+  // commented, ready-to-uncomment example under the member so the schema
+  // travels with the file the leader actually edits; comments never parse,
+  // so loadOrg and every reader see the same document. An init that already
+  // declared lanes or agents skips it — real entries make the example noise.
+  const bare = req.lanes.length === 0 && agents.length === 0;
+  writePrivateAtomic(file, INIT_HEADER + stringify(doc) + (bare ? initSchemaExample(req) : ''));
   return { file, org };
+}
+
+/** The commented contributions/agents example a bare `phm org init` appends to
+ * org.toml. Member and machine ids are the real declared ones so uncommenting
+ * lands a valid entry; lane and agent id stay obvious placeholders since those
+ * are the leader's choices. TOML comments never parse, so the document
+ * loadOrg validates is unchanged with or without the block. */
+function initSchemaExample(req: { member: string; machine: string }): string {
+  return '\n'
+    + '# Example — uncomment and edit to declare lane contributions and agents.\n'
+    + '# A contribution offers a share (0-100) of that lane\'s budget; an agent is an\n'
+    + '# implementer on a machine for one contributed lane — its lane must appear in\n'
+    + '# this member\'s contributions. Duplicate ids and agents on undeclared lanes\n'
+    + '# are refused.\n'
+    + '#\n'
+    + '# [[members.contributions]]\n'
+    + '# lane = "<lane-id>"\n'
+    + '# share = 100\n'
+    + '#\n'
+    + '# [[members.agents]]\n'
+    + '# id = "<agent-id>"\n'
+    + '# lane = "<lane-id>"\n'
+    + `# machine = "${req.machine}"\n`
+    + '# roles = [ "implementer" ]\n'
+    + `# reports_to = "${req.member}"\n`;
 }
 
 /** One member's opt-in on one machine. Never contains credentials; usage and auth stay on that machine. */

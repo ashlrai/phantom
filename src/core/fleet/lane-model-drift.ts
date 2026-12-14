@@ -10,8 +10,8 @@ import type { LaneModelSnapshot } from './lane-models.js';
 
 /** The catalog fields classification needs — KNOWN_MODELS satisfies it. */
 export interface DriftCatalogEntry { id: string; apiModelId?: string; historical?: boolean }
-export type LaneModelStatus = 'known' | 'historical' | 'unknown';
-export interface LaneModelDriftRow {
+type LaneModelStatus = 'known' | 'historical' | 'unknown';
+interface LaneModelDriftRow {
   lane: string; tier: string; model: string; via: string; status: LaneModelStatus;
 }
 export interface LaneModelDriftReport {

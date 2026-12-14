@@ -228,6 +228,27 @@ describe('cmdFleetLaneMerges', () => {
     expect(error).toHaveBeenCalledWith('fleet lane-merges: metrics unavailable');
   });
 
+  it('answers a --json jobs-reader failure with the typed envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const failing = {
+      readJobs: async () => { throw new Error('private path'); },
+      readLimits: async () => noLimits,
+      now: () => NOW,
+    };
+    expect(await cmdFleetLaneMerges(['--json'], failing)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.lane-merges.v1', readOnly: true, error: 'metrics unavailable',
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith('fleet lane-merges: metrics unavailable');
+    expect(String(log.mock.calls[0]![0])).not.toContain('private path');
+    // An unusable clock is the same failure verdict, not a crash.
+    log.mockClear();
+    expect(await cmdFleetLaneMerges(['--json'], { ...failing, readJobs: async () => '', now: () => Number.NaN })).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.lane-merges.v1', readOnly: true, error: 'metrics unavailable' });
+  });
+
   it('still reports when the limits reader fails; limits stay unknown', async () => {
     const jobs = row({ event: 'launch', job: 'RQ-A', lane: 'devin', ts: at('10:00') });
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});

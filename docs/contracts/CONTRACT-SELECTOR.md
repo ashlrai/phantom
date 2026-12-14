@@ -60,10 +60,15 @@ renormalizes over merged+used. The grader's only feature is `mergeRate`,
 the recorded smoothed merge prior — the sole calibrated [0,1] probability
 the picks log stores; `score`/`predictedValue` are unbounded value-scale
 products and `minutes`/`usage` unsigned estimates, so they stay out of the
-weight model. Grades append to `~/.ashlr/picks/grades.jsonl`, the SGD weight
-step to `~/.ashlr/picks/weights.json` (advisory; nothing routes on it yet),
-and a 7d grade with realized >= 0.5 closes the pick's `friction_id` ledger
-item with reason `grader-7d` — the only automatic close. A pick whose
+weight model. Grades append to `~/.ashlr/picks/grades.jsonl`, and the SGD
+weight step persists to `~/.ashlr/picks/weights.json` (advisory; nothing
+routes on it yet) only after `promoteWithEval`'s paired held-out replay finds
+no regression on recent prior grades — the update is a `'prior'` candidate
+whose apply re-checks the file's content revision, and a rejection or gate
+failure keeps the prior weights while grades still append. With no held-out
+grades the first update applies ungated. A 7d grade with realized >= 0.5
+closes the pick's `friction_id` ledger item with reason `grader-7d` — the
+only automatic close. A pick whose
 window starts before the retained jobs tail's first dated row defers rather
 than scoring a partial window as a miss. Because the ledger only grows, the
 grading read escalates through wider specialized bounds
@@ -71,7 +76,8 @@ grading read escalates through wider specialized bounds
 still-ungraded pick is coverage-blocked, so the 7d horizon stays provable;
 a pick funded before even the widest retained coverage stays ungraded.
 `--json` reports `grading` (`state`, `picks`, `newGrades`,
-`frictionClosed`, `line`, `jobsTailBytes` — the bound the fold read);
+`frictionClosed`, `line`, `jobsTailBytes` — the bound the fold read — and
+`weightGate`, the eval-gate verdict on the weight update when one ran);
 text mode prints the accuracy line on stderr. `--dry-run` grades nothing.
 
 ## Funding

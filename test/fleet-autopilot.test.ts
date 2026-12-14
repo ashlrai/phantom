@@ -719,10 +719,25 @@ describe('cmdFleetAutopilot', () => {
     ['--json', '--json'],
     ['--once', '--once'],
   ])('rejects invalid arguments %j', async (...args: string[]) => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const load = vi.fn();
     expect(await cmdFleetAutopilot(args, { loadState: load })).toBe(2);
     expect(error).toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('answers a --json usage refusal with the fleet.autopilot.v1 envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = vi.fn();
+    for (const args of [['--bogus', '--json'], ['--json', '--repo'], ['--json', '--json']]) {
+      log.mockClear();
+      expect(await cmdFleetAutopilot(args, { loadState: load })).toBe(2);
+      const printed = JSON.parse(log.mock.calls[0]![0] as string);
+      expect(printed).toEqual({ schema: FLEET_AUTOPILOT_SCHEMA, readOnly: true, error: expect.stringContaining('Usage: phm fleet autopilot') });
+      expect(error).toHaveBeenCalled();
+    }
     expect(load).not.toHaveBeenCalled();
   });
 

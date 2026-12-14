@@ -202,6 +202,32 @@ classifications are missing. Missing ledgers and empty windows return null
 shares. The report reflects available ledger and export evidence, not proof
 of complete coverage.
 
+Both reports join the standing revert set (`owner/repo#n` keys resolved by
+`src/core/improve/reverted.ts` — the same union `phm fleet outcomes`, the
+reward feed and the eval report consume): a merge the set records as
+reverted landed but did not hold, so it leaves every class, total and
+share count and reports under `reverted` instead — the same verdict
+outcome-learning resolves as `reverted`, never a held merge. Merges keyed
+by `job:<id>` name no pull request and cannot join; they still count.
+`reverted` is a measured count when the join ran, `null` when no revert
+evidence was supplied or the ledger read was unavailable — unreported,
+never a guessed zero. Text output notes the excluded count when it is
+nonzero.
+
+Both reports also join the standing red-master culprit set
+(`owner/repo#n` keys resolved by `redMasterBreakageKeys` over
+`<runs>/metrics/red-master.jsonl` — the same union the outcome fold's
+`breakagePrKeys` and the router tune report's per-cohort `red_master`
+block read): a merge the set records as a culprit landed and stayed
+merged — a held merge that observably broke the default branch — so,
+exactly like the tune fold keeps it inside merge rate, it stays inside
+every class, total and share count and reports under `brokeMaster` as the
+count of counted merges carrying that recorded breakage. `brokeMaster`
+is advisory context beside the leverage share, never a discount, and is
+`null` when no breakage evidence was supplied or the journal read was
+unavailable — unreported, never a guessed zero. Text output notes the
+counted-cause total when it is nonzero.
+
 ## Self-awareness loop and bets lane
 
 `phm metrics loop` and `phm bets` (loop report, selection hints, bets share and
