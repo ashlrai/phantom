@@ -55,7 +55,7 @@ plan-log entries with their stable `plan-` ids — narrowed by
 `limit`/`contains`/`since`/`before`, off the one shared adapter
 `fleet_leader_replies` re-exports),
 `fleet_comms_thread` on the isolated fleet
-server (the same read with `limit` plus the same eight filters),
+server (the same read with `limit` plus the same nine filters),
 `fleet_owner_history` there too (the archived pages `fleet_comms_thread`
 cannot see, with `before`/`limit` plus the same view slice),
 `fleet_mason_thread` (the same merged cross-channel read
