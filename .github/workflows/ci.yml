@@ -125,7 +125,8 @@ jobs:
             fi
             base="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")"
           fi
-          git diff --no-color --no-ext-diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
+          # --text also scans paths git would call binary (a NUL byte, or -diff or binary in .gitattributes); --no-textconv keeps the raw blob.
+          git diff --no-color --no-ext-diff --no-textconv --text "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
           set +e
           perl .github/tests/secret-shape/scrub.pl --check --allow-fixtures < "${RUNNER_TEMP}/candidate.diff" > "${RUNNER_TEMP}/secret-shape.out" 2>&1
           code=$?
