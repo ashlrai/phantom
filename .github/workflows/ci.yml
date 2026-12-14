@@ -172,12 +172,16 @@ jobs:
       # Only the release-please PR may change the release version. A hand bump
       # still gets a tag and draft from auto-tag, but the release train refuses
       # it (release_message_mismatch) and it is never published (#4098, #4735).
-      # PR-only: the merge queue admits a PR after its PR checks pass.
+      # pull_request keeps its own SHAs. merge_group has no pull_request payload,
+      # so those expressions are empty and the check dies before git runs
+      # (run 49210292824). Push does not run this step and does not use
+      # github.event.before. The checkout is fetch-depth 1; the preceding
+      # "Fetch the candidate range" step already fetches this same base SHA.
       - name: Require release-please provenance for version bumps
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
