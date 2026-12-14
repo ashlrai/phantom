@@ -175,7 +175,7 @@ const FRONTEND_GATE_JOB_DIGEST = '8c477174fb3c694aa5e3ea4e7f8cf0480a561ff7d9cfb2
 const hasDocumentationTopology = (topology: CiAncillaryTopology): boolean => ['documentation-gate', 'frontend-gate'].includes(topology);
 const classifierStepName = (topology: CiAncillaryTopology): string => hasDocumentationTopology(topology)
   ? 'Classify exact reviewed PR lane' : 'Classify exact ecosystem-only PR';
-async function sourceCiAncillaryJobs(base: string, sourceSha: string, reader: ReleasePublicReader, signal?: AbortSignal): Promise<CiAncillaryTopology> {
+async function sourceCiAncillaryJobs(base: string, sourceSha: string, reader: ReleasePublicReader, pin: { workflowSha?: string }, signal?: AbortSignal): Promise<CiAncillaryTopology> {
   const path = '.github/workflows/ci.yml';
   const file = object(await reader.github(`${base}/contents/${path}?ref=${sourceSha}`, signal));
   equal(file['type'], 'file', 'CI workflow type'); equal(file['path'], path, 'CI workflow path');
@@ -193,6 +193,7 @@ async function sourceCiAncillaryJobs(base: string, sourceSha: string, reader: Re
   // roles and their successful steps, never the fast producer's green summary.
   if (COMPLETE_CI_WORKFLOW_SHA256.has(createHash('sha256').update(bytes).digest('hex'))) return 'gate-complete';
   const workflowSha = createHash('sha256').update(bytes).digest('hex');
+  pin.workflowSha = workflowSha;
   if (COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256.has(workflowSha)) return 'gate-complete-combined-scan';
   if (COMBINED_COMPLETE_CI_WORKFLOW_SHA256.has(workflowSha)) return 'gate-complete-combined';
   const hasClassifier = Object.hasOwn(jobs, 'classify'); const hasSite = Object.hasOwn(jobs, 'site');
@@ -311,6 +312,20 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // needs and conditions as the entry above; exact bytes only.
   'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258',
 ]);
+// Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
+// derived inventory with every job name the full run reports, matrix lanes expanded;
+// pins absent from this map keep their derived inventory unchanged. Exact names only.
+export const CI_JOB_INVENTORY_BY_WORKFLOW_SHA256: ReadonlyMap<string, readonly string[]> = new Map([
+  ['e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258', Object.freeze([
+    'Secret-shape scan', 'Quick typecheck', 'Check generated files', 'Check authority drift (hermetic)',
+    'Fast gate (typecheck + affected tests)', 'Classify PR site lane',
+    'Fast gate (windows 1/2)', 'Fast gate (windows 2/2)', 'Fast gate (windows 3/4)', 'Fast gate (windows 4/4)', 'Fast gate (macos)',
+    'install smoke (linux)', 'install smoke (windows)', 'install smoke (macos)', 'Gate (linux)', 'Gate (windows)', 'Gate (macos)',
+    'Site PR (ecosystem)', 'Docs PR (docs-only)', ...RELEASE_CI_JOBS,
+    'Secret scan (diff)', 'Security Gate', 'Merge Gate', 'Master full qualification', 'Daily fixup queue', 'Desktop release smoke',
+    'Release suites (build + signing path)', 'Dispatch Auto-tag for green release-gate SHA', 'Auto-revert red master', 'Auto-revert selftest',
+  ])],
+]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
 const FAST_SUFFIX = " && github.event_name != 'pull_request' && github.event_name != 'merge_group'";
@@ -423,10 +438,11 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
   if (runs.length === 0) throw new Error('Candidate qualification missing');
   const ordered = runs.sort((a, b) => positive(b['id']) - positive(a['id']));
   let ancillary: CiAncillaryTopology = 'historical';
+  const pin: { workflowSha?: string } = {};
   let selected: Record<string, unknown>;
   if (workflow === 'ci.yml') {
     // Static workflow identity first: an unreviewed ci.yml is refused before any run is read.
-    try { ancillary = await sourceCiAncillaryJobs(base, sourceSha, reader, signal); }
+    try { ancillary = await sourceCiAncillaryJobs(base, sourceSha, reader, pin, signal); }
     catch { throw new ReleaseFactsError('ci_workflow_unpinned'); }
     selected = await selectFullCiRun(reader, base, ordered, sourceSha, signal);
   } else selected = ordered[0]!;
@@ -438,14 +454,15 @@ async function successfulRun(reader: ReleasePublicReader, base: string, reposito
   if (!['pull_request', 'push', 'workflow_dispatch'].includes(String(run['event']))) throw new Error('Unexpected qualification event');
   const jobs = await jobsFor(reader, base, id, attempt, signal);
   const names = workflow === 'ci.yml' ? RELEASE_CI_JOBS : ['Dependency audit (root + Raycast)'];
-  const allNames: readonly string[] = ancillary === 'historical' ? names :
+  const pinnedNames = pin.workflowSha === undefined ? undefined : CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.get(pin.workflowSha);
+  const allNames: readonly string[] = pinnedNames ?? (ancillary === 'historical' ? names :
     [...names, 'Classify PR site lane', 'Site PR (ecosystem)',
       ...(ancillary === 'gate-docs' || ancillary === 'gate-fast' || isCompleteTopology(ancillary) ? ['Docs PR (docs-only)'] : []),
       ...(hasDocumentationTopology(ancillary) ? ['Documentation PR (reviewed prose)'] : []),
       ...(ancillary === 'frontend-gate' ? ['Frontend PR (reviewed presentation)'] : []),
       ...(ancillary === 'gate-complete-combined-scan' ? ['Secret scan (diff)'] : []),
       ...(ancillary === 'site' ? [] : ['Merge Gate']), ...(ancillary === 'gate-fast' || isCompleteTopology(ancillary) ? FAST_JOBS : []),
-      ...(isCompleteTopology(ancillary) ? completeSkippedJobs(ancillary).filter(name => name !== 'Daily fixup queue') : [])];
+      ...(isCompleteTopology(ancillary) ? completeSkippedJobs(ancillary).filter(name => name !== 'Daily fixup queue') : [])]);
   if (jobs.length !== allNames.length || new Set(jobs.map((job) => job['id'])).size !== jobs.length ||
       new Set(jobs.map((job) => job['name'])).size !== jobs.length || jobs.some((job) => !allNames.includes(String(job['name'])))) {
     throw workflow === 'ci.yml' ? new ReleaseFactsError('job_inventory_mismatch') : new Error('Unexpected qualification job inventory');
