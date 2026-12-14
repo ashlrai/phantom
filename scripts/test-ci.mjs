@@ -86,7 +86,14 @@ const memory = prepareJobMemory({ ...memoryJob.env, HOME: home }, 'test');
 const vitestBin = join(process.cwd(), 'node_modules', 'vitest', 'vitest.mjs');
 const progressReporter = fileURLToPath(new URL('./vitest-progress-reporter.mjs', import.meta.url));
 const hasExplicitReporter = extraArgs.some((arg) => arg === '--reporter' || arg.startsWith('--reporter='));
+// The Vitest coordinator keeps every file's result and console output for the whole
+// run, so a 6,800-file shard outgrows the 1 GiB test heap policy (V8 aborted at
+// the limit after 17 minutes, SIGABRT). The command-line flag outranks the
+// NODE_OPTIONS value, so the coordinator alone gets headroom; the pooled workers
+// keep the 1 GiB policy through NODE_OPTIONS.
+const COORDINATOR_MAX_OLD_SPACE_MIB = 2048;
 const args = [
+  `--max-old-space-size=${COORDINATOR_MAX_OLD_SPACE_MIB}`,
   vitestBin,
   'run',
   ...(!hasExplicitReporter ? ['--reporter=default'] : []),
