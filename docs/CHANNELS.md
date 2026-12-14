@@ -239,7 +239,12 @@ no arguments, `unknown` stays `unknown`. Each row's `credential` enum
 serves as `credentialLocation` — the only key form both surfaces'
 wire scrubbers pass identically — and `next`/`lastSeenAt` are
 home/IP-sanitized with any remaining absolute-path token reduced to
-its basename, so a path or address never leaves.
+its basename, so a path or address never leaves. The fleet CLI serves
+the same object: `ashlr fleet channels-status [--json]` prints the
+identical `ChannelsStatus` projection and the same human lines through
+the shared `channelsStatusLines` renderer — an agent confined to
+`ashlr fleet` needs no `phm channels` shell-out, and every store root
+stays server-owned with no `--root`/`--runs-dir` retarget.
 
 ## Where to watch it
 
