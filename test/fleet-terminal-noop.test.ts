@@ -57,7 +57,7 @@ describe('landSources', () => {
       'RQ-LAND-phantom-9 (P1): phantom#1\n', []],
     ['RQ-FIXUP-phantom-1', 'phantom',
       'RQ-FIXUP-phantom-1 (P1): phantom#99 not a land job\n', []],
-  ])('%s over %s', (job, repo, prompt, want) => {
+  ])('%s over %s (row %#)', (job, repo, prompt, want) => {
     expect(landSources(job, repo, prompt)).toEqual(want);
   });
 });
@@ -100,7 +100,7 @@ describe('terminalTarget', () => {
     ['RQ-T-1', 'phantom',
       'RQ-T-1 (P1): do it): see pr=99 for context\n', { 99: 'MERGED' }, null],
     ['RQ-T-1', 'phantom', 'no task line at all\n', { 1: 'MERGED' }, null],
-  ])('%s', (job, repo, prompt, d, want) => {
+  ])('%s (row %#)', (job, repo, prompt, d, want) => {
     expect(terminalTarget(job, repo, prompt, states(d))).toBe(want);
   });
 });

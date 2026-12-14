@@ -69,7 +69,7 @@ describe('docs drift inventory and comparison', () => {
     ['env', '`ASHLR_REMOVED`', 'ASHLR_REMOVED'], ['tool', '`ashlr_removed`', 'ashlr_removed'],
     ['config', '`phm config get models.gone`', 'models.gone'], ['config', 'Config key: `models.gone`', 'models.gone'],
     ['version', 'This source tree targets version 1.0.0;', '1.0.0'],
-  ])('reports known %s drift with the exact document and line', (kind, claim, value) => {
+  ])('reports known %s drift with the exact document and line (row %#)', (kind, claim, value) => {
     const root = fixture({ 'docs/guide.md': `# Guide\n${claim}\n` });
     expect(checkDocsDrift({ root, profile }).mismatches).toEqual([
       expect.objectContaining({ kind, value, file: 'docs/guide.md', line: 2 }),

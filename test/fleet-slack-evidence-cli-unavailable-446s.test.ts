@@ -20,7 +20,7 @@ const healthy: Bundle = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('fleet slack-evidence CLI collector boundary', () => {
-  it.each([new Error('/synthetic/private-marker'), '/synthetic/private-marker'])('contains collector failures', async (failure) => {
+  it.each([new Error('/synthetic/private-marker'), '/synthetic/private-marker'])('contains collector failures (row %#)', async (failure) => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const readBundle = vi.fn((): Bundle => { throw failure; });
     expect(await cmdFleetSlackEvidence(args, { ...roots, readBundle })).toBe(1);

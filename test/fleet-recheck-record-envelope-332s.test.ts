@@ -96,7 +96,7 @@ describe('recheck history CLI envelope', () => {
     ['--last', '1', '--json', '--envelope', '--envelope'],
     ['--last', '1', '--json', '--envelope', '--json'],
     ['--last', '1', '--json', '--envelope', '--last', '2'],
-  ])('rejects invalid arguments %s', async (...args) => {
+  ])('rejects invalid arguments %s (row %#)', async (...args) => {
     const dir = root();
     const result = await run(dir, args);
     expect(result.code).toBe(2);

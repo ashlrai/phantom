@@ -317,7 +317,7 @@ describe('cmdEcosystem changelog', () => {
     ['changelog', '--max-pages', '0'],
     ['changelog', '--deep'],
     ['changelog', '--bogus'],
-  ])('rejects invalid usage %j with exit 2', async (...args: string[]) => {
+  ])('rejects invalid usage %j with exit 2 (row %#)', async (...args: string[]) => {
     const { code } = await captureStdout(() => cmdEcosystem(args));
     expect(code).toBe(2);
     expect(mocks.execFile).not.toHaveBeenCalled();

@@ -35,7 +35,7 @@ it.each([[], ['--json']])('uses safe receipts and compatible operations %j', asy
   expect(await cmdFleetTeammateTasks(['--help', ...flags], deps)).toBe(0);
   expect(output.mock.lastCall?.[0]).toContain('phm fleet imessage-tasks cancel');
 });
-it.each([['cancel'], ['cancel', '--job', 'bad/job'], ['cancel', '--job', 'FAKE-458', '--apply', '--dry-run'], ['list', '--apply'], ['dispatch', '--json', '--json'], [...enqueue, '--unknown'], enqueue.map(x => x === 'fixture/example' ? 'bad' : x)])('rejects invalid arguments before access %j', async (...args) => {
+it.each([['cancel'], ['cancel', '--job', 'bad/job'], ['cancel', '--job', 'FAKE-458', '--apply', '--dry-run'], ['list', '--apply'], ['dispatch', '--json', '--json'], [...enqueue, '--unknown'], enqueue.map(x => x === 'fixture/example' ? 'bad' : x)])('rejects invalid arguments before access %j (row %#)', async (...args) => {
   const access = vi.fn(() => { throw new Error('FAKE_PRIVATE'); }); const output = vi.fn();
   expect(await cmdFleetTeammateTasks(args, { config: access, enqueue: access, cancel: access, list: access, dispatch: access, peers: access, output })).toBe(2);
   expect(access).not.toHaveBeenCalled(); expect(output.mock.lastCall?.[0]).not.toContain('FAKE_PRIVATE');

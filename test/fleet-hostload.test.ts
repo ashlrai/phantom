@@ -169,7 +169,7 @@ it.each([
   ['Codex/Claude helpers', '/usr/bin/codex'], ['Codex/Claude helpers', '/usr/bin/claude'],
   ['browsers', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'], ['browsers', '/usr/libexec/com.apple.WebKit.WebContent'],
   ['browsers', '/Applications/Safari.app/Contents/MacOS/Safari'], ['Python', '/usr/bin/python3'], ['unknown', '/usr/bin/plain'],
-])('classifies %s by executable or server path', (family, command) => {
+])('classifies %s by executable or server path (row %#)', (family, command) => {
   const report = groupHostFamilies(`10 1 12 2048 00:01 ${command} hiddenword`);
   expect(report.families).toMatchObject([{ job: null, processes: 1, cpuPercent: 12, rssMb: 2 }]);
   expect(report.unknownCommands).toHaveLength(family === 'unknown' ? 1 : 0);
