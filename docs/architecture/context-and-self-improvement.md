@@ -261,9 +261,18 @@ clobbered, conflicting same-version rows abort the feed, and a file whose
 merged rows are unchanged is left byte-for-byte intact.
 
 The jobs half folds the tail of the fleet jobs ledger
-(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus terminal
+(`<runs>/metrics/jobs.jsonl`, bounded to the input byte cap) plus the
+synthesized `job_terminated` rows the runs directory's termination
+journals carry — the watchdog's REAP kills on `dispatch-events.log`,
+stray-stop kills on `queue/job-stops.jsonl` and ghost closes on
+`queue/stuck-jobs.jsonl`, deaths that never reach a terminal jobs.jsonl
+row — plus terminal
 cloud and Devin task records and the outside-PR outcome journal
 (`<runs>/metrics/outside-pr-outcomes.jsonl`) into `retro-input/jobs.jsonl`.
+A synthesized kill resolves `failed` only for a job the retained tail
+never resolved to a terminal verdict: recorded jobs.jsonl outcomes stay
+authoritative, the same never-override rule the sibling outcome folds
+apply.
 Only explicit
 terminal outcomes become jobs (MERGED counts as `succeeded`;
 FAILED/CLOSED-unmerged/reverted evidence as `failed`; CANCELLED as

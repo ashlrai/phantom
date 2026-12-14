@@ -37,13 +37,13 @@ export const CONTRIBUTOR_REPO_URL = `https://github.com/${CONTRIBUTOR_REPO}`;
 export const CONTRIBUTOR_VERBS = ['join', 'status', 'leave'] as const;
 export type ContributorVerb = (typeof CONTRIBUTOR_VERBS)[number];
 
-export interface ContributorTier {
+interface ContributorTier {
   name: 'guest' | 'verified-community' | 'enrolled-team';
   contribution: string;
   boundary: string;
 }
 
-export interface ContributorPath {
+interface ContributorPath {
   path: string;
   /** The path's fetchable URL on the repository's default branch — a --json
    *  consumer on a machine with no clone resolves it directly instead of
@@ -52,7 +52,7 @@ export interface ContributorPath {
   does: string;
 }
 
-export interface ContributorPlan {
+interface ContributorPlan {
   schemaVersion: 1;
   dryRun: true;
   executable: false;
@@ -274,7 +274,7 @@ export interface ContributorLocalNode {
    *  verified empty, never unmeasured. `openJobs: 0` beside this field names
    *  work waiting behind a fence the node does not satisfy; `openJobs: 0`
    *  without it reads an empty queue. */
-  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] };
+  fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] };
   /** Jobs this node is actively working: live claims the router's own
    *  actionable-claim rule still honors — unexpired, under the live leader
    *  epoch, on a live session of this node — the same count `phm node
@@ -452,7 +452,7 @@ export function contributorLeaveCommand(nodeId: string, session: number): string
  *  record — the single spelling the localNodes `pull` field and any text
  *  clause naming it share, so --json and text can never name different claim
  *  commands. */
-export function contributorPullCommand(nodeId: string, session: number): string {
+function contributorPullCommand(nodeId: string, session: number): string {
   return `phm node pull --node ${nodeId} --session ${session}`;
 }
 
@@ -1377,7 +1377,7 @@ export function contributorOriginSync(local: string | null, remote: string | nul
  *  github.com url (contributorForkPushUrl matched it), so a scp-like
  *  spelling is ssh by construction; an unparseable url is 'other', never
  *  a guessed transport. */
-export type ContributorPushTransport = 'https' | 'ssh' | 'other';
+type ContributorPushTransport = 'https' | 'ssh' | 'other';
 export function contributorPushTransport(url: string): ContributorPushTransport {
   const trimmed = url.trim();
   if (/^https?:\/\//i.test(trimmed)) return 'https';
@@ -1788,7 +1788,7 @@ export function contributorDisk(freeBytes: number | null): ContributorDisk {
  *  held level verbatim; both are null when the
  *  measurement could not run — unknown stays unknown, never a guessed
  *  verdict and never a fabricated percentage. */
-export type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
+type ContributorMemoryVerdict = 'ok' | 'pressure' | 'unknown';
 export interface ContributorMemory {
   freePercent: number | null;
   pressureLevel: 1 | 2 | 4 | null;

@@ -30,27 +30,42 @@
  * request's newest recorded cross-model review verdict — a `reject`
  * whose reasons cite `missing-tests` or `weakens-tests` is the
  * reviewer's own recorded verdict that the change's test coverage was
- * inadequate, the most direct coverage-gap evidence the fleet keeps).
+ * inadequate, the most direct coverage-gap evidence the fleet keeps;
+ * a `reject` citing `incorrect-logic`, `weakens-security`,
+ * `unsafe-side-effects` or `suspicious-instructions` is the same
+ * join's recorded verdict that the change itself is wrong or
+ * dangerous — the defect finding a regression test exists to catch
+ * before review has to).
  * An area whose outcomes keep landing
- * reverted, master-breaking, review-rejected for missing tests,
- * task-failed or failure-classed is where a
+ * reverted, master-breaking, review-rejected as defective or
+ * under-tested, task-failed or failure-classed is where a
  * missing regression test lets bad work hold — the highest-value
  * place to derive candidates. testSupplyDeriveBacklogItems folds
  * that evidence into discoverBacklog, so `phm improve discover` and the
  * scheduler's autoDiscover queue the derivation prompt like every
  * sibling evidence feed.
  *
- * This feed is deliberately the bootstrap half only. It fires while the
- * candidates journal holds ZERO valid agent-derived rows — the clean,
- * honest line between "no agent has fed the journal yet" and "the
- * convention is established". The moment any valid row lands the feed
- * retires permanently (the journal is append-only and never shrinks),
- * because measuring "thin but nonzero" supply would need an arbitrary
- * coverage threshold the evidence cannot support. It is also
- * complementary to, not a twin of, testSupplyBacklogItems: that feed
- * owns total supply dormancy (zero RQ-TESTSUPPLY- ids in the retained
- * queue window); this one owns the producer gap — pointing agent
- * derivation at the adverse outcome areas once the seam is understood.
+ * This feed is deliberately evidence-gated in two phases. Phase one
+ * fires while the candidates journal holds ZERO valid agent-derived
+ * rows — the clean, honest line between "no agent has fed the journal
+ * yet" and "the convention is established". Phase two covers what the
+ * append-only journal cannot say on its own: once valid rows exist the
+ * bootstrap prompt retires, but those rows get CONSUMED — every
+ * shipped case turns its row 'already-known' at the next probe plan,
+ * malformed rows drop 'invalid-input', and the journal never shrinks.
+ * When the newest probe pass measured every current journal row dead
+ * (already-known + invalid-input == journalCandidates, with no valid
+ * row appended since that scan) the agent-derived supply is exhausted
+ * while the adverse outcome areas keep recurring — a second, distinct
+ * item asks for FRESH derivation pointed at the same evidence, never a
+ * re-append of consumed {repo, file, title} triples. Anything less —
+ * live supply, unmeasured rows, a queue-dark probe, a missing or
+ * pre-field supply block — stays quiet, because "exhausted" is a
+ * measured claim, not an inference. It is also complementary to, not a
+ * twin of, testSupplyBacklogItems: that feed owns total supply
+ * dormancy (zero RQ-TESTSUPPLY- ids in the retained queue window); this
+ * one owns the producer gap — pointing agent derivation at the adverse
+ * outcome areas, first to fill the journal and then to refill it.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. metrics/jobs.jsonl is read through readRouterOutcomes'
@@ -60,10 +75,19 @@
  *  - Degraded evidence yields no items. A jobs ledger that is not
  *    'read' is an unknown outcome set — never a guessed adverse cell.
  *    A candidates journal that is 'unreadable', 'not-file' or
- *    'too-large' cannot establish thinness, so the source stays quiet
- *    rather than claiming a producer gap it cannot see; 'absent' is the
- *    designed empty source and 'read' with zero valid rows is the same
- *    gap stated explicitly.
+ *    'too-large' can establish neither thinness nor exhaustion, so the
+ *    source stays quiet rather than claiming a producer gap it cannot
+ *    see; 'absent' is the designed empty source and 'read' with zero
+ *    valid rows is the same gap stated explicitly. Exhaustion is
+ *    likewise a measured claim: it fires only when the newest probe
+ *    pass's supply block carries the journal-drop tallies (absent on
+ *    queue-dark passes and rows journaled before the fields existed —
+ *    unknown, never zero) AND already-known + invalid-input drops equal
+ *    the measured journalCandidates AND the journal still holds exactly
+ *    that many valid rows — a row appended since the scan is unmeasured
+ *    supply, so exhaustion stays unproven until the next probe folds it
+ *    in. 'file-busy' journal drops are transient and never count toward
+ *    exhaustion.
  *  - Recurring means recorded. An area names itself only at
  *    TEST_SUPPLY_DERIVE_MIN_ADVERSE adverse outcomes inside the
  *    retained window, and the unlabeled cohort (adverse outcomes whose
@@ -78,12 +102,15 @@
  *    undone), `red_master` non-null (the merge pipeline recorded the
  *    job's standing PR as a red-default-branch culprit — the merge
  *    observably broke main, fixed forward or not), a `cross_review`
- *    `reject` verdict whose recorded reasons cite `missing-tests` or
- *    `weakens-tests` (the independent reviewer's own recorded verdict
- *    that the change's coverage was inadequate — joined evidence only:
- *    a null cross_review, a non-reject verdict, a reject citing other
- *    reason codes, or an unrecorded reason list all contribute
- *    nothing), `task_outcome ===
+ *    `reject` verdict whose recorded reasons cite a defect code
+ *    (`incorrect-logic`, `weakens-security`, `unsafe-side-effects`,
+ *    `suspicious-instructions` — the independent reviewer's own
+ *    recorded verdict that the change itself is wrong or dangerous)
+ *    or a coverage code (`missing-tests`, `weakens-tests` — the same
+ *    verdict that the change's coverage was inadequate; joined
+ *    evidence only — a null cross_review, a non-reject verdict, a
+ *    reject citing other reason codes, or an unrecorded reason list
+ *    all contribute nothing), `task_outcome ===
  *    'failed'` (the member's recorded final word), or a recorded
  *    `failure_class` on a job that did not merge (a failed-then-
  *    recovered job is not adverse). `empty`, `merged: false` and
@@ -131,6 +158,7 @@ import {
   readTestSupplyCandidatesFile,
   TEST_SUPPLY_CANDIDATES_JOURNAL_RELATIVE,
 } from '../driver/test-supply-candidates.js';
+import { latestTestSupplyProbeSupply } from './test-supply-probe-pass-journal.js';
 
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -195,26 +223,48 @@ function fleetRepoName(repo: string): string {
 const REVIEW_GAP_REASONS: ReadonlySet<string> = new Set(['missing-tests', 'weakens-tests']);
 
 /**
+ * The cross-review reason codes that name a defect in the change
+ * itself — the four codes of the same closed REVIEW_REASON_CODES
+ * vocabulary that assert the change is wrong or dangerous as written:
+ * `incorrect-logic` a named correctness regression, `weakens-security`
+ * a loosened gate or check, `unsafe-side-effects` reach the change
+ * does not need, `suspicious-instructions` adversarial text inside
+ * the change. This is the defect half of the split the review-defect-
+ * rate shadow policy draws off the same vocabulary; the coverage half
+ * (`missing-tests`, `weakens-tests`) stays in REVIEW_GAP_REASONS
+ * because a coverage finding is this feed's namesake signal — a
+ * reject citing both lands 'review_defect', the stronger verdict.
+ * `out-of-scope`, `incomplete`, `unreadable-diff`, `other` and the
+ * approve codes name process asks or non-findings and never count.
+ */
+const REVIEW_DEFECT_REASONS: ReadonlySet<string> = new Set([
+  'incorrect-logic', 'weakens-security', 'unsafe-side-effects', 'suspicious-instructions',
+]);
+
+/**
  * The mutually-exclusive adverse bucket an outcome lands in, or null.
  * Priority order keeps the buckets non-overlapping so their sum equals
  * the area's adverse count exactly: a merged-then-reverted outcome is
  * 'reverted' even if it also recorded a failure word, broke master or
- * drew a coverage-flagging review — the undo is the recorded end state;
+ * drew a review reject — the undo is the recorded end state;
  * a recorded red-master culprit verdict is 'broke_master' — the merge
  * pipeline's own proof the landed change observably broke the default
  * branch, stronger repo-health evidence than any recorded word, so it
- * outranks 'review_gap', 'task_failed' and 'failure_class'; a
- * cross_review 'reject' citing a coverage reason is 'review_gap' — the
- * independent reviewer's recorded verdict that tests were missing or
- * weakened, the most direct coverage-gap evidence this feed exists to
- * consume, so it outranks the member's own failure word and failure
- * class; a task_outcome of 'failed' outranks a bare
+ * outranks every review and member bucket; a cross_review 'reject'
+ * citing a defect reason is 'review_defect' — the independent
+ * reviewer's recorded verdict that the change itself is wrong or
+ * dangerous, the strongest review evidence this feed consumes (a
+ * regression test is what catches that class of bug before review
+ * does), so it outranks 'review_gap', the same reject citing only
+ * coverage reasons — the reviewer's recorded verdict that tests were
+ * missing or weakened — and both outrank the member's own failure
+ * word and failure class; a task_outcome of 'failed' outranks a bare
  * failure_class; a failure_class counts only when the job did not
  * merge (a failed-then-recovered job is not adverse). `empty`,
  * `merged:false` and `ci_first_pass` never qualify — see the module
  * header for why each is excluded.
  */
-export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_gap' | 'task_failed' | 'failure_class';
+export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_defect' | 'review_gap' | 'task_failed' | 'failure_class';
 
 export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket | null {
   if (o.reverted === true) return 'reverted';
@@ -222,10 +272,9 @@ export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket
   // literal can carry: absent evidence is never a guessed breakage.
   if (o.red_master != null) return 'broke_master';
   const review = o.cross_review;
-  if (review != null && review.outcome === 'reject'
-      && Array.isArray(review.reasons)
-      && review.reasons.some((r) => REVIEW_GAP_REASONS.has(r))) {
-    return 'review_gap';
+  if (review != null && review.outcome === 'reject' && Array.isArray(review.reasons)) {
+    if (review.reasons.some((r) => REVIEW_DEFECT_REASONS.has(r))) return 'review_defect';
+    if (review.reasons.some((r) => REVIEW_GAP_REASONS.has(r))) return 'review_gap';
   }
   if (o.task_outcome === 'failed') return 'task_failed';
   if (o.failure_class !== null && o.merged !== true) return 'failure_class';
@@ -238,11 +287,13 @@ export interface TestSupplyDeriveArea {
   area: string;
   /** Outcomes carrying this area label — the denominator context. */
   jobs: number;
-  /** Outcomes landing an adverse bucket — reverted + broke_master + review_gap + task_failed + failure_class. */
+  /** Outcomes landing an adverse bucket — reverted + broke_master + review_defect + review_gap + task_failed + failure_class. */
   adverse: number;
   reverted: number;
   /** Outcomes whose standing PR the merge pipeline recorded as a red-default-branch culprit. */
   brokeMaster: number;
+  /** Outcomes whose standing PR's newest recorded cross-model review rejected it citing a defect reason (incorrect-logic, weakens-security, unsafe-side-effects, suspicious-instructions). */
+  reviewDefect: number;
   /** Outcomes whose standing PR's newest recorded cross-model review rejected it citing missing-tests or weakens-tests. */
   reviewGap: number;
   taskFailed: number;
@@ -300,12 +351,13 @@ export function foldTestSupplyDeriveAreas(outcomes: readonly RouterOutcome[]): T
     labeledJobs += 1;
     let cell = cells.get(area);
     if (cell === undefined) {
-      cell = { area, jobs: 0, adverse: 0, reverted: 0, brokeMaster: 0, reviewGap: 0, taskFailed: 0, failureClass: 0, examples: [] };
+      cell = { area, jobs: 0, adverse: 0, reverted: 0, brokeMaster: 0, reviewDefect: 0, reviewGap: 0, taskFailed: 0, failureClass: 0, examples: [] };
       cells.set(area, cell);
     }
     cell.jobs += 1;
     if (bucket === 'reverted') { cell.adverse += 1; cell.reverted += 1; }
     else if (bucket === 'broke_master') { cell.adverse += 1; cell.brokeMaster += 1; }
+    else if (bucket === 'review_defect') { cell.adverse += 1; cell.reviewDefect += 1; }
     else if (bucket === 'review_gap') { cell.adverse += 1; cell.reviewGap += 1; }
     else if (bucket === 'task_failed') { cell.adverse += 1; cell.taskFailed += 1; }
     else if (bucket === 'failure_class') { cell.adverse += 1; cell.failureClass += 1; }
@@ -340,14 +392,12 @@ function deriveItemId(areas: readonly TestSupplyDeriveArea[], unlabeledQualifies
 
 function areaLine(cell: TestSupplyDeriveArea): string {
   const examples = cell.examples.length > 0 ? `; adverse jobs ${cell.examples.join(', ')}` : '';
-  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, broke_master=${cell.brokeMaster}, review_gap=${cell.reviewGap}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
+  return `- ${cell.area}: adverse=${cell.adverse} of ${cell.jobs} labeled outcome(s) (reverted=${cell.reverted}, broke_master=${cell.brokeMaster}, review_defect=${cell.reviewDefect}, review_gap=${cell.reviewGap}, task_failed=${cell.taskFailed}, failure_class=${cell.failureClass})${examples}`;
 }
 
-function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean, crossReviewState: string): string {
+/** The qualifying-areas block plus the unlabeled cohort note — shared by both phases' prompts. */
+function adverseAreaLines(fold: TestSupplyDeriveFold): string[] {
   const lines: string[] = [];
-  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through appendTestSupplyCandidate (src/core/driver/test-supply-candidates.ts). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, pull requests independent cross-model review rejected for missing or weakened tests, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
-  lines.push('');
-  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). review_gap counts outcomes whose standing pull request\'s newest recorded cross-model review verdict is a reject citing missing-tests or weakens-tests — the reviewer\'s own recorded coverage finding, joined through the same PR claim and verdict-time cutoff the sibling evidence uses. Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows — and its cross-review.jsonl row under the Phantom state directory for the recorded verdict — then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
   if (fold.areas.length > 0) {
     lines.push('');
     lines.push(`The qualifying areas (adverse >= ${TEST_SUPPLY_DERIVE_MIN_ADVERSE}):`);
@@ -359,22 +409,39 @@ function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, trunca
     const ids = fold.unlabeledExamples.length > 0 ? ` (recorded jobs ${fold.unlabeledExamples.join(', ')})` : '';
     lines.push(`A further ${fold.unlabeledAdverse} adverse outcome(s) carry no source-area label — solo work records none${ids} — so they cannot be named as an area; fold them into the same derivation pass by inspecting the involved jobs' PRs and review evidence directly.`);
   }
+  return lines;
+}
+
+/** The recorded-window and cross-review coverage notes — shared by both phases' prompts. */
+function foldNotes(truncated: boolean, crossReviewState: string): string[] {
+  const lines: string[] = [
+    '',
+    truncated
+      ? 'The jobs ledger was read through a bounded tail, so this census covers only the retained window — a lower bound, not the full history.'
+      : 'The jobs ledger read covered its full retained window.',
+  ];
+  if (crossReviewState !== 'read') {
+    lines.push('');
+    lines.push(`The cross-review ledger state is '${crossReviewState}' — no review verdicts joined the outcome fold, so review_defect and review_gap evidence is absent coverage here, never a recorded zero.`);
+  }
+  return lines;
+}
+
+function derivePrompt(fold: TestSupplyDeriveFold, journalIgnored: number, truncated: boolean, crossReviewState: string): string {
+  const lines: string[] = [];
+  lines.push('Phantom\'s regression-test supply has an agent-producer gap the fleet\'s own outcome evidence can close. src/core/driver/test-supply.ts generateTestSupply mints RQ-TESTSUPPLY-<digest> P1 lines only from caller-supplied {repo, file, title} candidates; the one machine producer, `phm fleet test-supply --emit-candidates`, covers only the checkout\'s todo-mode vitest declarations. Every other evidence class — review findings, flake reports, coverage gaps an agent names — must be derived into metrics/test-supply-candidates.jsonl, one test-supply-candidate.v1 row per line appended through `phm fleet test-supply append <repo> <file> <title> [--source <label>] [--apply]` (appendTestSupplyCandidate, src/core/driver/test-supply-candidates.ts — preview is the default, --apply writes). That journal currently holds no valid agent-derived rows, while the jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, pull requests independent cross-model review rejected as defective or for missing or weakened tests, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold.');
   lines.push('');
-  lines.push('For each named area — and for the unlabeled cohort when present — derive candidate {repo, file, title} triples ONLY from evidence you can actually name. The journals point, they do not supply the triple: review-signals.jsonl rows carry per-PR finding counts (never bodies or paths — the count is the evidence), so use them to pick which pull requests to open and read the actual review comments on those PRs; the CI flake journals name tests that already exist and flake — context for where coverage is thin, never a missing case by themselves. The file and title must come from evidence you open and read: the adverse jobs\' pull-request diffs and review threads, a flaky test\'s own source when the flake is the signal, the failed job\'s recorded error. NEVER invent titles — a row whose file or title you cannot point at named evidence for does not get appended. Append each kept candidate as a test-supply-candidate.v1 row (appendTestSupplyCandidate, or a hand-written {"v":1,"repo","file","title","at","source"} line) to <runs>/metrics/test-supply-candidates.jsonl; the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
+  lines.push('The clusters below are the recorded adverse evidence — src/core/router/outcomes.ts folds metrics/jobs.jsonl into one router.outcome.v1 per job over the retained tail window, and `area` is the batch\'s recorded source-area label (solo claim rows record none, so they join no named cell). review_defect counts outcomes whose standing pull request\'s newest recorded cross-model review verdict is a reject citing a defect reason — incorrect-logic, weakens-security, unsafe-side-effects or suspicious-instructions, the reviewer\'s own recorded verdict that the change itself is wrong or dangerous; review_gap counts the same reject citing missing-tests or weakens-tests — the reviewer\'s recorded coverage finding. Both join through the same PR claim and verdict-time cutoff the sibling evidence uses. Each area\'s `adverse jobs` are recorded job_id values: grep <runs>/metrics/jobs.jsonl for one to reach that job\'s launch, publish and pull-request rows — and its cross-review.jsonl row under the Phantom state directory for the recorded verdict — then read the PR\'s diff and review threads for the file/title evidence. Counts are recorded floors.');
+  lines.push(...adverseAreaLines(fold));
+  lines.push('');
+  lines.push('For each named area — and for the unlabeled cohort when present — derive candidate {repo, file, title} triples ONLY from evidence you can actually name. The journals point, they do not supply the triple: review-signals.jsonl rows carry per-PR finding counts (never bodies or paths — the count is the evidence), so use them to pick which pull requests to open and read the actual review comments on those PRs; the CI flake journals name tests that already exist and flake — context for where coverage is thin, never a missing case by themselves. The file and title must come from evidence you open and read: the adverse jobs\' pull-request diffs and review threads, a flaky test\'s own source when the flake is the signal, the failed job\'s recorded error. NEVER invent titles — a row whose file or title you cannot point at named evidence for does not get appended. Append each kept candidate as a test-supply-candidate.v1 row — `phm fleet test-supply append <repo> <file> <title> --source <evidence-class> --apply` (the verb validates each triple against the planner contract and refuses the whole call on any failure; appendTestSupplyCandidate or a hand-written {"v":1,"repo","file","title","at","source"} line at <runs>/metrics/test-supply-candidates.jsonl is the equivalent); the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
   if (journalIgnored > 0) {
     lines.push('');
     lines.push(`The journal file exists but holds ${journalIgnored} malformed line(s) and zero valid rows — fix or ignore those lines as you append; the reader counts them, never guesses.`);
   }
   lines.push('');
   lines.push(NO_CHANGE);
-  lines.push('');
-  lines.push(truncated
-    ? 'The jobs ledger was read through a bounded tail, so this census covers only the retained window — a lower bound, not the full history.'
-    : 'The jobs ledger read covered its full retained window.');
-  if (crossReviewState !== 'read') {
-    lines.push('');
-    lines.push(`The cross-review ledger state is '${crossReviewState}' — no review verdicts joined the outcome fold, so review_gap evidence is absent coverage here, never a recorded zero.`);
-  }
+  lines.push(...foldNotes(truncated, crossReviewState));
   return lines.join('\n');
 }
 
@@ -394,6 +461,125 @@ function deriveItem(
     id: deriveItemId(fold.areas, unlabeledQualifies),
     title: title.slice(0, MAX_TITLE_CHARS),
     prompt: derivePrompt(fold, journalIgnored, truncated, crossReviewState),
+    area: 'test-supply',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Phase two — measured exhaustion of the agent-derived journal
+// ---------------------------------------------------------------------------
+
+/**
+ * The newest probe pass's measured verdict that every current journal
+ * row is dead supply. Built only when the supply block carries the
+ * journal-drop tallies AND their dead sum equals the measured
+ * journalCandidates AND the journal still holds exactly that many
+ * valid rows — each clause removes a way the claim could be wrong.
+ */
+interface TestSupplyJournalExhaustion {
+  /** Valid journal rows the probe's plan folded in — and the journal still holds. */
+  journalCandidates: number;
+  /** Rows the plan dropped 'already-known': the named case already exists — consumed supply. */
+  deadKnown: number;
+  /** Rows the plan dropped 'invalid-input': they can never become cases. */
+  deadInvalid: number;
+  /** Rows dropped 'file-busy' — transient, quoted as context only when measured. */
+  deadBusy?: number;
+  /** The probe pass row's recorded timestamp. */
+  probeAt: string;
+}
+
+async function measureJournalExhaustion(
+  currentRows: number,
+  runsDir: string,
+): Promise<TestSupplyJournalExhaustion | null> {
+  const probe = await latestTestSupplyProbeSupply(undefined, { runsDir }).catch(() => null);
+  const supply = probe?.supply;
+  if (probe === null || supply === undefined) return null;
+  const journalCandidates = supply.journalCandidates;
+  const known = supply.journalDroppedAlreadyKnown;
+  const invalid = supply.journalDroppedInvalidInput;
+  // The drop tallies exist only on passes whose queue read landed —
+  // absent fields are unknown, never zero, so a queue-dark pass or a
+  // row journaled before the fields existed can never prove exhaustion.
+  if (journalCandidates === undefined || journalCandidates <= 0
+      || known === undefined || invalid === undefined) return null;
+  // A valid row appended after the scan is unmeasured supply: the
+  // journal's current count must equal what the plan folded in, or the
+  // dead sum covers only part of the journal and exhaustion is unproven.
+  if (currentRows !== journalCandidates) return null;
+  if (known + invalid !== journalCandidates) return null;
+  return {
+    journalCandidates,
+    deadKnown: known,
+    deadInvalid: invalid,
+    ...(supply.journalDroppedFileBusy !== undefined ? { deadBusy: supply.journalDroppedFileBusy } : {}),
+    probeAt: probe.at,
+  };
+}
+
+/**
+ * The exhaustion id hashes the qualifying-area set plus the measured
+ * row count — count-dependent unlike the bootstrap id, because "N
+ * agent-derived rows all consumed" IS the evidence: a different supply
+ * size is a materially different exhaustion wave and mints a fresh
+ * prompt, while an unchanged picture re-derives the same id (dedup).
+ */
+function exhaustedItemId(
+  areas: readonly TestSupplyDeriveArea[],
+  unlabeledQualifies: boolean,
+  journalCandidates: number,
+): string {
+  const names = areas.map((a) => a.area).sort();
+  if (unlabeledQualifies) names.push('*unlabeled*');
+  return `test-supply-exhausted-${sha(`${names.join('|')}|rows=${journalCandidates}`)}`;
+}
+
+const EXHAUSTED_NO_CHANGE = 'If the supply has since been refed — the candidates journal holds valid rows appended after that probe pass (unmeasured supply the next scan will fold in), a newer probe pass measured live candidates, or fresh RQ-TESTSUPPLY- lines appear in router-queue.md — or deriving new regression-test candidates needs an owner decision this session cannot make, report no-change and name the evidence.';
+
+function exhaustedPrompt(
+  fold: TestSupplyDeriveFold,
+  exhaustion: TestSupplyJournalExhaustion,
+  journalIgnored: number,
+  truncated: boolean,
+  crossReviewState: string,
+): string {
+  const lines: string[] = [];
+  lines.push(`Phantom's agent-derived regression-test supply is measured exhausted while the fleet's own outcome evidence keeps recurring. metrics/test-supply-candidates.jsonl holds ${exhaustion.journalCandidates} valid test-supply-candidate.v1 row(s), and the scheduled probe's newest scanned pass (journaled ${exhaustion.probeAt}) folded every one into its dry-run plan only to drop them all: ${exhaustion.deadKnown} as 'already-known' — each row's named case already exists in the checkout, so the supply it asked for has shipped or been covered — and ${exhaustion.deadInvalid} as 'invalid-input' — rows that can never become cases.${exhaustion.deadBusy !== undefined ? ` A further ${exhaustion.deadBusy} row(s) dropped 'file-busy' — transient file-lock contention, not dead supply.` : ''} The journal is append-only and never shrinks, so those rows remain as consumed evidence forever; appending the same {repo, file, title} triples again drops 'already-known' on the next probe exactly as before — this is a refill signal, not a re-append signal.`);
+  lines.push('');
+  lines.push(`The jobs ledger records ${fold.totalAdverse} adverse outcome(s) in the retained window concentrated in the source areas below — merged-then-reverted work, merges the pipeline recorded as red-default-branch culprits, pull requests independent cross-model review rejected as defective or for missing or weakened tests, members whose recorded end word was failed, and jobs carrying a failure_class that never merged. Those are exactly the places a missing regression test lets bad work hold — and exactly where FRESH candidates should be derived.`);
+  lines.push(...adverseAreaLines(fold));
+  lines.push('');
+  lines.push('For each named area — and for the unlabeled cohort when present — derive NEW candidate {repo, file, title} triples ONLY from evidence you can actually name — cases the consumed rows did NOT already cover. The journals point, they do not supply the triple: review-signals.jsonl rows carry per-PR finding counts (never bodies or paths — the count is the evidence), so use them to pick which pull requests to open and read the actual review comments on those PRs; the CI flake journals name tests that already exist and flake — context for where coverage is thin, never a missing case by themselves. The file and title must come from evidence you open and read: the adverse jobs\' pull-request diffs and review threads, a flaky test\'s own source when the flake is the signal, the failed job\'s recorded error. NEVER invent titles and NEVER re-append a consumed triple — a row whose file or title you cannot point at named evidence for, or whose case the checkout already implements, does not get appended. Append each kept candidate as a test-supply-candidate.v1 row — `phm fleet test-supply append <repo> <file> <title> --source <evidence-class> --apply` (the verb validates each triple against the planner contract and refuses the whole call on any failure; appendTestSupplyCandidate or a hand-written {"v":1,"repo","file","title","at","source"} line at <runs>/metrics/test-supply-candidates.jsonl is the equivalent); the scheduled probe folds valid rows into its measured plan and `phm fleet test-supply --candidates-journal <file>` merges them into the reviewed plan before --apply. See docs/TEST-SUPPLY.md.');
+  if (journalIgnored > 0) {
+    lines.push('');
+    lines.push(`The journal file also holds ${journalIgnored} malformed line(s) the reader counted but could not use — fix or ignore those lines as you append; the reader counts them, never guesses.`);
+  }
+  lines.push('');
+  lines.push(EXHAUSTED_NO_CHANGE);
+  lines.push(...foldNotes(truncated, crossReviewState));
+  return lines.join('\n');
+}
+
+function exhaustedItem(
+  fold: TestSupplyDeriveFold,
+  exhaustion: TestSupplyJournalExhaustion,
+  journalIgnored: number,
+  truncated: boolean,
+  crossReviewState: string,
+  repo: string,
+): CloudBacklogItem {
+  const unlabeledQualifies = fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN;
+  const named = fold.areas.length;
+  const title = named > 0
+    ? `Refill test-supply candidates: ${exhaustion.journalCandidates} journal row(s) consumed, ${named} adverse-outcome area(s) still recurring`
+    : `Refill test-supply candidates: ${exhaustion.journalCandidates} journal row(s) consumed, unlabeled adverse outcomes still recurring`;
+  return {
+    id: exhaustedItemId(fold.areas, unlabeledQualifies, exhaustion.journalCandidates),
+    title: title.slice(0, MAX_TITLE_CHARS),
+    prompt: exhaustedPrompt(fold, exhaustion, journalIgnored, truncated, crossReviewState),
     area: 'test-supply',
     priority: 3,
     ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
@@ -435,16 +621,25 @@ export async function testSupplyDeriveBacklogItems(
     const envRuns = process.env['ASHLR_RUNS_DIR'];
     const runsDir = opts.runsDir ?? (envRuns !== undefined && envRuns.startsWith('/') ? envRuns : join(home, '.ashlr-runs'));
 
-    // The producer-gap gate: the journal must hold zero valid
-    // agent-derived rows. 'absent' is the designed empty source and
-    // 'read' with no valid cases is the same gap stated explicitly;
-    // every other state either means supply exists (read with rows) or
-    // thinness cannot be established (unreadable/not-file/too-large) —
-    // all stay quiet.
+    // Phase gate one: the producer-gap prompt fires only while the
+    // journal holds zero valid agent-derived rows. 'absent' is the
+    // designed empty source and 'read' with no valid cases is the same
+    // gap stated explicitly; every other state either means supply
+    // exists or thinness cannot be established.
     const journal = readTestSupplyCandidatesFile(join(runsDir, TEST_SUPPLY_CANDIDATES_JOURNAL_RELATIVE));
     const journalThin = journal.state === 'absent'
       || (journal.state === 'read' && journal.cases.length === 0);
-    if (!journalThin) return [];
+    // Phase gate two: with valid rows present, the only honest claim is
+    // measured exhaustion — the newest probe pass dropped every current
+    // journal row as dead supply. Live supply, rows appended since that
+    // scan, a queue-dark pass or a pre-field supply block all stay
+    // quiet; a journal that cannot be read establishes neither phase.
+    let exhaustion: TestSupplyJournalExhaustion | null = null;
+    if (!journalThin) {
+      if (journal.state !== 'read') return [];
+      exhaustion = await measureJournalExhaustion(journal.cases.length, runsDir);
+      if (exhaustion === null) return [];
+    }
 
     const read = await readRouterOutcomes({
       runsDir,
@@ -459,7 +654,10 @@ export async function testSupplyDeriveBacklogItems(
     const unlabeledQualifies = fold.unlabeledAdverse >= TEST_SUPPLY_DERIVE_UNLABELED_MIN;
     if (fold.areas.length === 0 && !unlabeledQualifies) return [];
 
-    return [deriveItem(fold, journal.state === 'read' ? journal.ignored : 0, read.truncated, read.cross_review_state, repo)];
+    const journalIgnored = journal.state === 'read' ? journal.ignored : 0;
+    return [exhaustion !== null
+      ? exhaustedItem(fold, exhaustion, journalIgnored, read.truncated, read.cross_review_state, repo)
+      : deriveItem(fold, journalIgnored, read.truncated, read.cross_review_state, repo)];
   } catch {
     return [];
   }

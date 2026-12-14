@@ -38,7 +38,7 @@ import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders
 import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
   noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkFeedRepoKey, busWorkJobDivergedResult, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { busWorkFeedRepoKey, busWorkJobDivergedResult, formatBusWorkFeedJob, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { busDeadLetterBodySummary } from './bus-dead-letter.js';
 import {
   AGENT_ADDRESS_PREFIX, agentChannelNameSchema, agentLabels, agentRefAddressMatcher, findAgentChannel, readAgentRegistry,
@@ -1814,6 +1814,51 @@ export function formatBusInboxPage(page: { messages: readonly InboxMessage[];
     ...(page.matched === undefined ? [] : [`matched ${page.matched} shown ${page.messages.length} omitted ${page.omitted ?? 0}`]),
     ...((page.skipped ?? 0) > 0 ? [`Skipped ${page.skipped} damaged bus record${page.skipped === 1 ? '' : 's'}.`] : []),
     `nextCursor ${nextCursor}`,
+  ];
+}
+
+/** One human line for the live feed state a lookup's job-citing body resolved — the `showJobLine` `agents bus show` and `ashlr fleet bus-show` print for the same `BusEnvelopeLookupJob`. */
+export function formatBusEnvelopeLookupJob(job: BusEnvelopeLookupJob): string {
+  if (job.feed === 'ok') {
+    return job.job === null ? `  job ${job.jobId} feed=ok job=absent` : `  job ${formatBusWorkFeedJob(job.job)}`;
+  }
+  if (job.feed === 'refused') {
+    return `  job ${job.jobId} feed=refused:${job.reason}` +
+      `${job.receipt === undefined ? '' : ` receipt=${job.receipt.id}`}`;
+  }
+  return `  job ${job.jobId} feed=${job.feed}`;
+}
+
+/**
+ * The human lines `agents bus show <id>` and `ashlr fleet bus-show <id>`
+ * both print for one `readBusEnvelopeById` result — shared so the two
+ * spellings can never disagree on a row's text. An `ok` lookup renders the
+ * resolved receipt row, its scrubbed summary and the held/holder,
+ * wake-hint, job and claim-key evidence the read annotated; `not-found`
+ * prints its own verdict with the damaged-row coverage the proving scan
+ * verified, and `invalid`/`unavailable`/`retryable` print
+ * `<status>: <reason>` — the same verdict line every bus read's failure
+ * prints. Only an `ok` lookup ever reaches the `--frame` wrappers, which
+ * the callers apply to these same lines.
+ */
+export function formatBusEnvelopeLookup(lookup: BusEnvelopeLookup): string[] {
+  if (lookup.status === 'not-found') {
+    const skipped = (lookup.skipped ?? 0) > 0
+      ? ` — skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}` : '';
+    return [`not-found: ${lookup.id}${skipped}`];
+  }
+  if (lookup.status !== 'ok') return [`${lookup.status}: ${lookup.reason}`];
+  const m = lookup.message;
+  return [
+    `${m.cursor} ${m.envelope.priority} ${m.envelope.id} from ${m.fromAgent ?? m.envelope.from} -> ${m.envelope.to}`,
+    `  ${busBodySummary(m.envelope.body) ?? busBodyFallbackSummary(m.envelope.body)}`,
+    ...(lookup.held === undefined ? [] : [`  held=${lookup.held === null ? 'unknown' : lookup.held ? 'yes' : 'no'}` +
+      (lookup.holder ? ` holder=${lookup.holder}` : '')]),
+    ...(lookup.wakeHint === undefined ? [] : [`  via claim-holder wake hint ${lookup.id}` +
+      ` to=${lookup.wakeHint.to} job=${lookup.wakeHint.jobId} status=${lookup.wakeHint.status}`]),
+    ...(lookup.job === undefined ? [] : [formatBusEnvelopeLookupJob(lookup.job)]),
+    ...(lookup.claimKeys === undefined ? [] : [`  keys=${lookup.claimKeys.join(',')}`]),
+    ...((lookup.skipped ?? 0) > 0 ? [`  Skipped ${lookup.skipped} damaged bus record${lookup.skipped === 1 ? '' : 's'}.`] : []),
   ];
 }
 

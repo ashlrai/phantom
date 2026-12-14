@@ -468,6 +468,25 @@ describe('phm node contributor status reads the local registry', () => {
     expect(body).toContain('move it aside and rejoin');
   });
 
+  it('names the real $ASHLR_HOME store path in the broken-store repair, not ~/.ashlr', async () => {
+    new DriveNodes(new LocalNodesStore(nodesDir()))
+      .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
+    writeFileSync(join(nodesDir(), 'nodes.json'), 'not a nodes state', { mode: 0o600 });
+    const lines: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
+    try {
+      expect(await cmdNodeContributor(['status'], { gitIdentity: () => 'ok', npm: () => 'ok', npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok', ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), checkout: async () => null, phmPublished: () => null })).toBe(0);
+    } finally { vi.restoreAllMocks(); }
+    const body = lines.join('\n');
+    // docs/add-a-computer.md's scratch-home exercise sets ASHLR_HOME, so the
+    // repair must name that store — the default ~/.ashlr spelling would send
+    // the contributor to inspect a different (or absent) registry. The fleet
+    // verbs' store failures already print the home-contracted path; this
+    // clause now spells it the same way.
+    expect(body).toContain(`inspect ${join(home, 'nodes', 'nodes.json')}`);
+    expect(body).not.toContain('~/.ashlr/nodes');
+  });
+
   it('answers localNodes:null on a pool-configured Mac even with a joined node', async () => {
     new DriveNodes(new LocalNodesStore(nodesDir()))
       .join('mini-8gb', { owners: ['mason'], caps: ['build'] });
@@ -1839,6 +1858,35 @@ describe('phm node contributor status reads the local registry', () => {
     expect(out).not.toHaveProperty('providerLogin');
     const allServed = await statusJson({ providerSignIn: () => ({ codex: 'ok', claude: 'absent' }) });
     expect(allServed.out).not.toHaveProperty('providerLogin');
+  });
+
+  it('reports ghLogin — the gh sign-in command — beside ghAuth on status --json', async () => {
+    // ghLogin is ghAuth's action half, the same field the join reply carries:
+    // a 'missing' or 'unknown' verdict maps to `gh auth login`, so a scripted
+    // contributor fixes the sign-in without re-deriving the command or
+    // scanning blockers for it — the same convenience providerLogin gives
+    // each provider lane, for the credential the fork pull-request path
+    // needs most.
+    const { out } = await statusJson({ ghAuth: () => 'missing' });
+    expect(out['ghAuth']).toBe('missing');
+    expect(out['ghLogin']).toBe('gh auth login');
+
+    const unknown = await statusJson({ ghAuth: () => 'unknown' });
+    // 'unknown' still names its login command — the check could not complete,
+    // so signing in is the fix to try.
+    expect(unknown.out['ghLogin']).toBe('gh auth login');
+  });
+
+  it('omits ghLogin when gh needs no login or cannot take one', async () => {
+    // 'ok' is already signed in and 'absent' waits on the gh install, so
+    // neither carries a login command — the same verdicts providerLogin
+    // withholds. The field also stays absent rather than emitting an empty
+    // value a consumer must special-case.
+    const signedIn = await statusJson({ ghAuth: () => 'ok' });
+    expect(signedIn.out).not.toHaveProperty('ghLogin');
+    const notInstalled = await statusJson({ ghAuth: () => 'absent' });
+    expect(notInstalled.out['ghAuth']).toBe('absent');
+    expect(notInstalled.out).not.toHaveProperty('ghLogin');
   });
 
   it('prints the provider clause per verdict in text mode', async () => {

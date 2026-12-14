@@ -240,6 +240,7 @@ import {
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
   TICK_PHASE_EXPERIMENT_STAMP_MS,
+  TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
   TICK_PHASE_TUNE_WEIGHTS_SYNC_MS,
@@ -5749,7 +5750,29 @@ export async function tick(
       launchOffTickJob('scorecard-snapshot', async signal => {
         if (signal.aborted) return;
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
-        const result = snapshotScorecardIfDue();
+        const { appendScorecardSnapshotPass, appendScorecardSnapshotPassError } = await import('../improve/scorecard-snapshot-pass-journal.js');
+        let result;
+        try {
+          result = snapshotScorecardIfDue();
+        } catch (err) {
+          // snapshotScorecardIfDue is contracted never to throw — a throw
+          // here is a module load or contract failure; journal it before
+          // the tick wrapper settles the pass so a dead pass leaves a
+          // durable trace instead of only the tick ledger's error bit.
+          try {
+            appendScorecardSnapshotPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('scorecard-snapshot: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a refused append
+        // or a thrown-inside pass stops looking identical to a healthy
+        // throttle check. A journal problem must never surface as a
+        // pass failure.
+        try {
+          appendScorecardSnapshotPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'fresh' (both windows already inside the 24h interval) and
         // 'unsupported' (win32 withholds persistence by design) are
         // designed absences; 'append-failed'/'error' mean a due snapshot
@@ -5946,12 +5969,33 @@ export async function tick(
       // nothing. Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        const result = await syncExperimentStamps({ signal, apply: true });
+        const { appendExperimentStampPass, appendExperimentPassError } = await import('../improve/experiment-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentStamps({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentPassError('experiment-stamp', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger emptying the executed-set, an
+        // unverifiable experiment journal, a degraded queue read) stops
+        // looking identical to a healthy pass over a quiet window. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendExperimentStampPass(result);
+        } catch { /* pass journal is observability only */ }
         // The sync reports per-source states instead of throwing; derive the
         // phase verdict the same way the ledger-fold syncs settle: an
         // unverifiable journal/queue/jobs read or an exhausted apply is
         // degraded, an absent journal or queue is a designed absence.
-        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
@@ -5961,6 +6005,50 @@ export async function tick(
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
         }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
+      // Experiment policy application: the per-job consumer the stamp
+      // labels were missing. For every live-exposure 'prompt'-kind
+      // experiment, resolve each stamped job's arm policyDigest through
+      // the policy-document store and append the arm's prompt fragment
+      // to the job's prompts/<job>.md before dispatch commits it — so
+      // completedPerArm measures a real policy delta instead of
+      // identical-policy task-mix noise. Best-effort; overlay writes
+      // are idempotent and independent. launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('experiment-policy-apply', async signal => {
+        const { syncExperimentPolicyApply } = await import('../improve/experiment-policy-apply.js');
+        const { appendExperimentPolicyApplyPass, appendExperimentPassError } = await import('../improve/experiment-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentPolicyApply({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentPassError('experiment-policy-apply', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('experiment-policy-apply: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing policy-document store leaving every live
+        // 'prompt' experiment's arm resolution 'unknown', an unverifiable
+        // experiment journal, a degraded queue or jobs read) stops
+        // looking identical to a healthy pass over a quiet window. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendExperimentPolicyApplyPass(result);
+        } catch { /* pass journal is observability only */ }
+        if (result.error !== undefined) throw new Error(`experiment-policy-apply: ${result.error}`);
+        const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || degraded.includes(result.storeState)) {
+          throw new Error(`experiment-policy-apply: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState} store=${result.storeState}`);
+        }
+        if (result.journalState === 'missing' || result.queueState === 'missing') {
+          return skipTickPhase(`experiment-policy-apply: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
+        }
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS, parentSignal: opts.signal, log: phaseLog });
       // Agent-quality telemetry producer: fold the same jobs-ledger tail into
       // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
       // recommend and the telemetry-quality backlog read but nothing wrote.

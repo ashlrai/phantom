@@ -45,6 +45,10 @@ phm channels slack map --json
 phm channels slack map --topic leaders --snapshot ./audience.json --json
 ```
 
+`ashlr fleet slack status|map|replies` is the fleet-CLI spelling of the
+same offline reads — identical projections, flags and human lines, plus the
+reply-binding evidence document — for an agent confined to `ashlr fleet`.
+
 `status` and `map` are read-only: no socket, no Slack API call, no credential
 IO. `map --snapshot` evaluates a saved `{conversation, members}` JSON through
 the audience gates (no shared/Connect audience, fully-paginated members, every member

@@ -892,7 +892,8 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       { id: 'needs-gh', state: 'pending', owner: 'mason', requires: ['gh'] },
       // A real missing cap joins capsNeeded.
       { id: 'needs-deploy', state: 'pending', owner: 'mason', requires: ['deploy'] },
-      // Join-managed caps fence on caps but stay out of capsNeeded.
+      // Join-managed caps fence on caps but stay out of capsNeeded: the
+      // version marker lands on capsVersion, the lane cap on capsLanePlan.
       { id: 'needs-version', state: 'pending', owner: 'mason', requires: ['phm-99.0.0'] },
       { id: 'needs-omlx', state: 'pending', owner: 'mason', requires: ['omlx'] },
       // This session's own decline fences with no cap or auth kind.
@@ -903,7 +904,7 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out).toEqual([
       expect.objectContaining({
         nodeId: 'worker', openJobs: 1,
-        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'] },
+        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'], capsVersion: ['phm-99.0.0'] },
       }),
     ]);
   });

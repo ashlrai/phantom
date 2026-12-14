@@ -156,6 +156,16 @@ const READ_ONLY_HELPERS = new Set([
   // (bus-v2-schema, bus-work-feed-read) — they compute a verdict, never mutate.
   'parseClaimKey', 'claimKeysOverlap', 'busBodyClaimKeyMatch', 'claimKeyRepoMatch',
   'busBodyClaimKeys',
+  // The work-claim journal read and its renderers (bus-work-claims-list,
+  // bus-cli-adapters): listBusWorkClaims only scans the claims table and its
+  // live-envelope join, formatBusWorkClaims/frameBusWorkClaims only project —
+  // the 'Claim' inner word is the journal's name, never a mutation.
+  'cmdFleetWorkClaims', 'listBusWorkClaims', 'formatBusWorkClaims', 'frameBusWorkClaims',
+  // The live coordination-claims read and its renderers (bus-claims,
+  // bus-cli-adapters): listBusClaims scans the one coordination store's live
+  // leases, formatBusClaimsList/busClaimJobLabel only project rows and the
+  // blocked-job labels — reads and renderers, never claim mutations.
+  'cmdFleetBusClaims', 'listBusClaims', 'formatBusClaimsList', 'busClaimJobLabel',
   // Stigmergy trail read + renderers (trail-claims-list, bus-cli-adapters):
   // the filtered marker scan and its text/frame projections only read.
   'listTrailClaimsFiltered', 'formatTrailClaimsListText', 'formatTrailClaimRow',
@@ -164,6 +174,10 @@ const READ_ONLY_HELPERS = new Set([
   'readClaims', 'readClaimsState', 'readSlackTraceClaims', 'readSlackTraceClaimsState',
   'readClaimedTsv', 'readQueuedClaims', 'readQueuedPathClaims', 'readReadyRetryBlocks',
   'readClaimStoreDrift',
+  // readRosterClaims joins the live coordination leases (claim-store) with
+  // the read-only bus-work fallback for the agent roster's claim column —
+  // the inner 'Claims' is the journal's name, never a mutation.
+  'readRosterClaims',
   // Pure resolvers and projections: read-only git rev-parse probes, path/owner
   // resolution, report-row builders and the read-only update-feed diagnosis.
   'resolveJobPrecheckRef', 'resolveRef', 'resolveRegistryPath', 'resolveCosRunsDir',
@@ -173,6 +187,16 @@ const READ_ONLY_HELPERS = new Set([
   // `phm comms requests` and `ashlr fleet comms-requests` dispatch through —
   // a read-only ledger view, never a write.
   'runCommsRequestsCli',
+  // runCommsLeaderNetworkCli is the shared comms leader-network
+  // parse-and-render both `phm comms leader-network` and
+  // `ashlr fleet leader-network` dispatch through — a read-only ledger
+  // view, never a write.
+  'runCommsLeaderNetworkCli',
+  // runReplyStateCli is the shared reply-state parse-and-render `phm
+  // channels reply-state`/`phm work state` and `ashlr fleet reply-state`
+  // dispatch through — the read-only phantom.channels.reply-state.v1
+  // projection, never a write.
+  'runReplyStateCli',
   // Claim-key, open/launch/run/retry and archive report fields — identifiers and
   // parsed data, never calls, so they carry no write of their own.
   'claimKey', 'claimKeys', 'claimReceipt', 'claimId', 'claimAt', 'claimTime', 'nClaims',
@@ -186,11 +210,13 @@ const READ_ONLY_HELPERS = new Set([
   'archiveCandidateCount', 'archiveCandidates', 'archiveCount', 'archivePlans',
   'archiveStore', 'archiveExecution', 'cleanupEligibility', 'holdAllSeg',
   // Names that only look mutating: sendGate is bus-status's send-gate verdict
-  // section (a read, not a send), retryJobs a CI cohort report field, writeAudit
+  // section (a read, not a send), sendReplies is the email diagnosis's
+  // send-replies config verdict field (enabled/disabled/unknown — a read,
+  // never a send), retryJobs a CI cohort report field, writeAudit
   // an injected no-op audit sink (voidAudit), runEvalReport the eval-report
   // runner, openError an error-string formatter, and holdFile/holdPath/
   // holdSource rebase-plan's hold-list path variables — all pure reads.
-  'sendGate', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
+  'sendGate', 'sendReplies', 'retryJobs', 'writeAudit', 'runEvalReport', 'openError',
   'holdFile', 'holdPath', 'holdSource',
   // write-budget's plan renderer and status.json folder: the 'write' lead
   // only looks mutating — fleet-write-budget.ts is read-only end to end.

@@ -18,14 +18,14 @@ import { scanBusInbox, type BusInboxOptions } from './bus-inbox.js';
 import { agentToAgent } from './fleet-edges.js';
 import { mapEdgeAgent } from './map-edges.js';
 
-export const AGENTS_MESSAGES_DEFAULT_SINCE = '1h';
-export const AGENTS_MESSAGES_DEFAULT_LIMIT = 50;
+const AGENTS_MESSAGES_DEFAULT_SINCE = '1h';
+const AGENTS_MESSAGES_DEFAULT_LIMIT = 50;
 /** How many summaries a pair keeps for the map's hover card. */
-export const AGENTS_MESSAGES_RECENT = 5;
-export const UNKNOWN_NODE = 'unknown';
+const AGENTS_MESSAGES_RECENT = 5;
+const UNKNOWN_NODE = 'unknown';
 
 /** Key order is the JSON contract. */
-export interface AgentsMessage {
+interface AgentsMessage {
   at: string;
   /** Map node id of the sender, or "unknown" when the map does not draw it. */
   from: string;
@@ -103,7 +103,7 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
  * (`before` exclusive) with this read's 1h default; every other filter is the
  * `phm messages` vocabulary validated by the same parser — `limit` 1..1024.
  */
-export function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number):
+function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number):
   { ok: true; query: AgentMessagesQuery & { since: number; limit: number } } | { ok: false; error: string } {
   const since = parseSince(input.since ?? AGENTS_MESSAGES_DEFAULT_SINCE, now);
   if (since === null) return { ok: false, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' };

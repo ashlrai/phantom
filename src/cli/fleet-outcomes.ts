@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import {
   censorFromConfig,
   formatOutcomeLearning,
+  learnedSeatPenalty,
   learnFleetOutcomes,
   offersFromLearning,
   outcomeLearningView,
+  resourceWords,
   routeLearnedJob,
   type LearnedPriority,
   type LearnedRoute,
@@ -36,7 +38,7 @@ const usage = `Usage: phm fleet outcomes --lane <lane|all> [--hours 24] [--json]
 --lane <lane>   What each finished job in the last --hours (default 24) produced: merged, pr open, pr closed, empty or failed. The exit code never decides alone: a job that exited 1 but whose PR merged is merged. Shows the top 3 plain-words reasons for empty and failed, from the end of each job log. JSON schema: fleet.job-outcomes.v1.
 --runs-dir <dir> and --jobs <file> point that report at another runs folder or jobs ledger.
 
-Without --lane, prints merge rate, time to merge, usage, and breakage for each resource, model, job type, and repo, plus improvement jobs for recurring failures. route adds the assignment and a plain-language reason. The logs are the memory; there is no routing setting to tune.`;
+Without --lane, prints merge rate, time to merge, usage, and breakage for each resource, model, job type, and repo, plus improvement jobs for recurring failures. route adds the assignment, a plain-language reason and the per-resource seat record for the pair (seatPenalty in --json). The logs are the memory; there is no routing setting to tune.`;
 
 const MAX_BYTES = 8 * 1024 * 1024;
 
@@ -65,8 +67,15 @@ function fallbackEventLog(): string {
 }
 
 async function readEvents(path: string | undefined): Promise<string | null> {
-  if (path) return readText(path);
-  return await readText(defaultEventLog()) ?? await readText(fallbackEventLog());
+  // Bounded tail, same as the jobs ledger and every sibling outcome
+  // consumer: an append-only event log that outgrows the cap still yields
+  // its newest records instead of going dark on a whole-file read.
+  const candidates = path !== undefined ? [path] : [defaultEventLog(), fallbackEventLog()];
+  for (const candidate of candidates) {
+    const tail = await readLedgerTail(candidate, MAX_BYTES);
+    if (tail.state === 'read') return tail.text;
+  }
+  return null;
 }
 
 function defaultJobsLedger(): string {
@@ -179,8 +188,21 @@ function parseArgs(args: string[]): Parsed | null {
   return parsed;
 }
 
-function payload(view: OutcomeLearningView, route: LearnedRoute | null): OutcomeLearningView & { route: LearnedRoute | null } {
-  return { ...view, route };
+function payload(view: OutcomeLearningView, route: LearnedRoute | null, seatPenalty: Record<string, number> | null): OutcomeLearningView & { route: LearnedRoute | null; seatPenalty: Record<string, number> | null } {
+  return { ...view, route, seatPenalty };
+}
+
+/**
+ * The resource-level seat record for the routed (repo, jobType): learnedSeatPenalty
+ * pools each resource's best recorded cell on that pair, lower penalty is better.
+ * Rendered only when the fold recorded evidence — an empty map means no finished
+ * job on the pair, never a zeroed ranking.
+ */
+function formatSeatPenalty(repo: string, jobType: string, penalty: Record<string, number>): string {
+  const ranked = Object.entries(penalty).sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]));
+  if (ranked.length === 0) return '';
+  const lines = ranked.slice(0, 5).map(([resource, p], i) => `  ${i + 1}. ${resourceWords(resource)} — penalty ${p.toFixed(2)}`);
+  return `\nSeat record for ${repo} ${jobType} jobs (lower penalty is better; best stays 0):\n${lines.join('\n')}\n`;
 }
 
 const JOB_FLAGS = new Set(['--lane', '--hours', '--runs-dir', '--jobs']);
@@ -228,7 +250,7 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
     readFleetOutcomeEvidence({ mergeEventsPath: parsed.mergeEvents, redMasterPath: parsed.redMaster, crossReviewPath: parsed.crossReview }),
   ]);
   if (text === null && ledger === null) {
-    const empty = payload({ schema: 'routing.outcome-learning.v1', finished: 0, malformed: 0, cells: [], improvementJobs: [] }, null);
+    const empty = payload({ schema: 'routing.outcome-learning.v1', finished: 0, malformed: 0, cells: [], improvementJobs: [] }, null, null);
     if (parsed.json) process.stdout.write(`${JSON.stringify(empty)}\n`);
     else process.stderr.write('error: event log unavailable\n');
     return 1;
@@ -241,9 +263,10 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
   const { loadConfigReadOnly } = await import('../core/config.js');
-  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass);
+  const learning = learnFleetOutcomes(text, jobsText, censorFromConfig(loadConfigReadOnly().router, Date.now()), standingRevertedPrKeys(), evidence.mergeQueue, evidence.breakagePrKeys, evidence.emptyTags, evidence.reviewRejects, evidence.ciFirstPass, evidence.reviewRejectReasons);
   const view = outcomeLearningView(learning);
   let route: LearnedRoute | null = null;
+  let seatPenalty: Record<string, number> | null = null;
   if (parsed.mode === 'route') {
     const offers = parsed.offers ? await readOffers(parsed.offers) : offersFromLearning(learning);
     if (offers === null) {
@@ -256,7 +279,14 @@ export async function cmdFleetOutcomes(args: string[]): Promise<number> {
       jobType: parsed.jobType!,
       priority: parsed.priority,
     }, offers, { nowMs: Date.now() });
+    // The resource-level record beside the route's per-offer pick:
+    // learnedSeatPenalty pools each resource's best cell on this exact
+    // (repo, jobType) — the same cells evidenceFor matches — so it is
+    // empty exactly when the route found no recorded evidence either.
+    seatPenalty = learnedSeatPenalty(learning, parsed.jobType!, parsed.repo!);
   }
-  process.stdout.write(parsed.json ? `${JSON.stringify(payload(view, route))}\n` : `${formatOutcomeLearning(view, route)}\n`);
+  process.stdout.write(parsed.json
+    ? `${JSON.stringify(payload(view, route, seatPenalty))}\n`
+    : `${formatOutcomeLearning(view, route)}${seatPenalty === null ? '' : formatSeatPenalty(parsed.repo!, parsed.jobType!, seatPenalty)}`);
   return 0;
 }

@@ -1184,6 +1184,44 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
   };
 }
 
+/**
+ * The one human rendering of a `comms.owner-thread.status.v1` rollup:
+ * the `owner thread:`/`kill:`/`awaiting reply:`/`undelivered replies:`/
+ * `pending bus mirrors:`/`pending plan replies:` count lines — every
+ * count printing `unknown` when the read could not prove it, never an
+ * invented 0 — then the two coverage notes (a partial delivery-receipts
+ * tail and an unproven archive window each named, never silently
+ * folded into the counts) and one `  <channel>: enabled|disabled —
+ * <reason>` line per owner adapter with its `    next:` step when one
+ * is owed. Exactly the lines `phm comms status`'s owner-status view
+ * prints and the fleet spelling `ashlr fleet comms-status` renders
+ * through this same helper, so the surfaces can never disagree; an
+ * unreadable thread still answers its own null-count lines — unknown
+ * stays unknown — and the secret handle names adapters carry are
+ * names, never values.
+ */
+export function ownerCommsStatusLines(status: OwnerCommsStatus): string[] {
+  const lines = [
+    `owner thread: ${status.threadId} (messages: ${status.messages ?? 'unknown'})`,
+    `kill: ${status.kill}  paused: ${status.paused}`,
+    `awaiting reply: ${status.awaitingReply ?? 'unknown'}`,
+    `undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`,
+    `pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`,
+    `pending plan replies: ${status.pendingPlanReplies ?? 'unknown'}`,
+  ];
+  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
+    lines.push('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
+  }
+  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
+    lines.push('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
+  }
+  for (const adapter of status.adapters) {
+    lines.push(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
+    if (adapter.nextStep !== null) lines.push(`    next: ${adapter.nextStep}`);
+  }
+  return lines;
+}
+
 /** Best-effort copy of an authenticated receipt. Failures never change the caller's receipt. */
 export async function noteOwnerReceipt(input: OwnerInboundInput, options: OwnerThreadOptions): Promise<void> {
   try {

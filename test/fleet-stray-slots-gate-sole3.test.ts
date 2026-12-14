@@ -89,10 +89,37 @@ describe('fleet stray-slots check', () => {
       expect(await cmdFleetStraySlots(['--check', '--json'], {
         ...readers(), [key]: async () => { throw new Error('fake private detail'); },
       })).toBe(1);
+      // --json answers the typed command envelope on stdout — the fleet read
+      // verbs' failure contract — while stderr keeps only the content-free
+      // prose line and the source error is never echoed.
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({
+        schemaVersion: 1, command: 'stray-slots', readOnly: true,
+        error: { code: 'error', message: 'fleet stray-slots unavailable',
+          fix: expect.stringContaining('fleet host') },
+      });
     }
-    expect(log).not.toHaveBeenCalled();
     expect(error.mock.calls.flat().join('')).not.toContain('fake private detail');
     expect(error).toHaveBeenCalledTimes(2);
+  });
+
+  it('answers --json usage failures with the typed envelope and keeps stderr prose', async () => {
+    const { log, error } = output();
+    const readJobs = vi.fn(readers().readJobs);
+    // --json can sit after the refused flag: the envelope still answers.
+    for (const args of [['--bogus', '--json'], ['--json', '--json'], ['--lane', 'bad/lane', '--json']]) {
+      expect(await cmdFleetStraySlots(args, { ...readers(), readJobs })).toBe(2);
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toEqual({
+        schemaVersion: 1, command: 'stray-slots', readOnly: true,
+        error: { code: 'usage', message: 'Usage: ashlr fleet stray-slots [--json] [--check] [--lane NAME ...]',
+          fix: 'Run: phm fleet stray-slots --help' },
+      });
+    }
+    expect(readJobs).not.toHaveBeenCalled();
+    expect(error.mock.calls.flat().join('')).toContain('Usage: ashlr fleet stray-slots');
+    // Without --json the refusal stays stderr-only prose.
+    log.mockClear();
+    expect(await cmdFleetStraySlots(['--bogus'], readers())).toBe(2);
+    expect(log).not.toHaveBeenCalled();
   });
 
   it('rejects invalid arguments before collecting evidence', async () => {

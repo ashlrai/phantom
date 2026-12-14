@@ -2007,8 +2007,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
       ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const fencedVersion = f !== undefined && f.capsVersion !== undefined && f.capsVersion.length > 0
+      ? `; build caps ${f.capsVersion.join(',')} — \`phm node self-update\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}${fencedVersion}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
@@ -2110,10 +2114,13 @@ function nodePoolLine(configured: boolean): string {
  *  refuses on the same store, so the clause names the reason and the repair
  *  the fleet verbs print — a silent null would leave a contributor whose
  *  registry is damaged reading "no nodes" with no signal the compute path is
- *  down. Absent on a healthy read, a never-joined machine and a pool Mac —
- *  the same "check never ran / known state" silence every optional clause
- *  keeps. */
-function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string {
+ *  down. `nodesDir` is the store directory's operator-facing spelling — the
+ *  same home-contracted path the fleet verbs' store failures print, so a
+ *  relocated $ASHLR_HOME names its real store instead of the default
+ *  ~/.ashlr one. Absent on a healthy read, a never-joined machine and a pool
+ *  Mac — the same "check never ran / known state" silence every optional
+ *  clause keeps. */
+function localNodesStoreLine(reason: LocalNodesStoreReason | undefined, nodesDir: string): string {
   if (reason === undefined) return '';
   const detail = reason === 'corrupt' ? 'nodes.json is damaged'
     : reason === 'capacity' ? 'nodes.json is over the 16 MiB bound'
@@ -2121,8 +2128,8 @@ function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string 
     : reason === 'unsafe' ? 'the nodes directory fails its privacy checks'
     : 'the store could not be read';
   const fix = reason === 'unsafe'
-    ? '~/.ashlr/nodes must be a private (0700) directory you own with no symlinks'
-    : 'inspect ~/.ashlr/nodes/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)';
+    ? `${nodesDir} must be a private (0700) directory you own with no symlinks`
+    : `inspect ${nodesDir}/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)`;
   return ` This machine's local node registry could not be read (${detail}) — every \`phm node\` verb fails until it is repaired: ${fix}.`;
 }
 
@@ -3097,6 +3104,16 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
         .map(([provider]) => [provider, PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`] as const);
   const providerLogin = providerLoginEntries.length === 0 ? undefined : Object.fromEntries(providerLoginEntries);
+  // ghLogin is ghAuth's action half — the same `gh auth login` the join
+  // reply's ghLogin field and ghAuthLine's text clause name — so a --json
+  // consumer fixes a 'missing' or 'unknown' verdict without re-deriving the
+  // command or scanning blockers for it, the same convenience providerLogin
+  // gives each provider lane. 'absent' needs the gh install first and 'ok'
+  // needs none, so neither carries it — the same verdicts a login answers
+  // that providerLogin applies. Advisory like ghAuth: it reports the fix,
+  // never gates nextStep. ghAuth is probed only for status, so the field
+  // can only appear there.
+  const ghLogin = ghAuth === 'missing' || ghAuth === 'unknown' ? 'gh auth login' : undefined;
   // status alone also pays the local-model lane probe a bare join runs to
   // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
   // live headroom — plus, only when the plan advertises caps, the same
@@ -3457,6 +3474,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
+    ...(ghLogin === undefined ? {} : { ghLogin }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(providerLogin === undefined ? {} : { providerLogin }),
     ...(runtime === undefined ? {} : { runtime }),
@@ -3491,9 +3509,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // module is already loaded by the probe above, so this import is a
     // cache hit, not a new load on the status path.
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
+    // The broken-store clause names the store's real path — the same
+    // home-contracted spelling the fleet verbs' store failures print — so
+    // a relocated $ASHLR_HOME never sends the repair at ~/.ashlr. Resolved
+    // only when a store failure was reported; a home that cannot resolve
+    // keeps the default spelling rather than failing the report.
+    let nodesDirLabel = '~/.ashlr/nodes';
+    if (localNodesStore !== undefined) {
+      try { nodesDirLabel = (await import('../core/cloud/store.js')).ashlrHomePath('nodes'); }
+      catch { /* keep the default spelling */ }
+    }
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore, nodesDirLabel), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),

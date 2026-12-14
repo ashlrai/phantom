@@ -114,6 +114,18 @@ export interface LaunchablePlan {
    * guessed.
    */
   statusFresh: boolean | null;
+  /**
+   * Whether the work-market replay ran: true when queue/slots.json parsed
+   * into a market context, so each lane's `launchable`/`openSupply` and its
+   * `blocked`/`scored` tallies are market-verified; false when the market
+   * inputs were absent or unreadable and those fields fall back to the
+   * prompt-filtered hint counts — the status-quo approximation, with
+   * `blocked`/`scored`/`openSupply` staying null on every lane. The
+   * fleet-wide counterpart of `statusFresh`: both say how much of the
+   * report is live evidence versus last-published approximation, and both
+   * stay honest rather than guessing a zero.
+   */
+  marketMeasured: boolean;
 }
 
 export interface LaunchableInputs {
@@ -338,6 +350,7 @@ export async function planLaunchable(
     openRows,
     statusAsOf,
     statusFresh,
+    marketMeasured: ctx !== null,
   };
 }
 

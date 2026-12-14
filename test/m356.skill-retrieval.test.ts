@@ -14,6 +14,7 @@ import {
   rankSkillRetrievalCandidates,
   SKILL_RETRIEVAL_POLICY_VERSION,
   selectVerifiedSkills,
+  verifiedSkillReleaseProofs,
 } from '../src/core/fleet/skill-retrieval.js';
 
 let previousHome: string | undefined;
@@ -263,6 +264,31 @@ describe('M356 verified skill retrieval', () => {
     });
     expect(inspectVerifiedSkillCorpus([released]))
       .toEqual({ considered: 1, current: 1, eligible: 1, conflicting: 0 });
+  });
+
+  it('returns release proofs only for currently eligible cards', () => {
+    const proven = creditReleasedCard({ skillId: 'skill.proven' });
+    const unproven = card({ skillId: 'skill.unproven' });
+    const revoked = creditReleasedCard({ skillId: 'skill.revoked-proof', status: 'revoked' });
+
+    expect(verifiedSkillReleaseProofs([proven, unproven, revoked])).toEqual([
+      { skillId: 'skill.proven', revision: 1, contentHash: proven.contentHash },
+    ]);
+    // The proof set is exactly the eligible set the selector draws from:
+    // every selected skillId the selector can emit is covered, and nothing
+    // else is.
+    const selection = selectVerifiedSkills([proven, unproven, revoked], { title: 'Verify TypeScript changes' });
+    expect(selection.selectedSkillIds.every((id) =>
+      verifiedSkillReleaseProofs([proven, unproven, revoked])
+        .some((proof) => proof.skillId === id))).toBe(true);
+  });
+
+  it('returns no proofs for unreleased, malformed or absent corpora', () => {
+    expect(verifiedSkillReleaseProofs([card()])).toEqual([]);
+    expect(verifiedSkillReleaseProofs([])).toEqual([]);
+    expect(verifiedSkillReleaseProofs(null)).toEqual([]);
+    expect(verifiedSkillReleaseProofs(undefined)).toEqual([]);
+    expect(verifiedSkillReleaseProofs([creditReleasedCard({ labelBasis: `${RELEASED_TOKEN}x` })])).toEqual([]);
   });
 
   it('keeps release-token cards ineligible when any other gate fails', () => {

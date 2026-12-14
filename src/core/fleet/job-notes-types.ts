@@ -21,7 +21,7 @@ export const JOB_NOTES_READ_MAX = 50;
  * - `refused` — not recorded; `reason` says why in plain words (finished job, bad text).
  * - `unknown` — no such job; nothing was recorded.
  */
-export const JOB_SAY_STATUSES = ['sent', 'refused', 'unknown'] as const;
+const JOB_SAY_STATUSES = ['sent', 'refused', 'unknown'] as const;
 export type JobSayStatus = (typeof JOB_SAY_STATUSES)[number];
 
 export interface JobNoteV1 {
