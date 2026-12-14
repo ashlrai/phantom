@@ -84,7 +84,7 @@ describe('Leader pane: Ask now', () => {
 
     fireEvent.change(input, { target: { value: 'Order this' } });
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true });
-    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { text: 'Order this', source: 'Phantom desktop' } }));
+    await waitFor(() => expect(net.posted).toContainEqual({ url: inboxPath, body: { text: 'Order this', source: 'Phantom desktop', requestId: expect.stringMatching(/^req-/) } }));
     expect(posts(net, threadPath)).toHaveLength(1);
   });
 
