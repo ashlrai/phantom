@@ -211,6 +211,16 @@ the machine already has rather than a second `git clone`. A source whose
 GitHub search the tracker flagged incomplete reports `partial` beside its
 `ok` count — the rows are real but the matching set may be larger, so
 counts and marks are lower bounds; a retry can return the full set.
+The list is one page of the pickable supply, not all of it: `--n <N>`
+bounds how many items emit (20 by default) and `--skip <n>` reads the
+next window of the same ranked order. The `--json` report's
+`requested`/`skip`/`emitted`/`available`/`gap` fields say how much of
+the supply the page covered — `available` is every item the scan ranked
+pickable across all pages, `gap` how many short of `requested` this
+page fell, and `nextSkip` names the `--skip` offset that reads the next
+window when `available` runs past this page (text mode prints the same
+"re-run with --skip" hint), so supply ranked past the first page stays
+reachable instead of reading as all there is.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug
