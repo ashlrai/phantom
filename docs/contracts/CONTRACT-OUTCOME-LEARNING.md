@@ -521,7 +521,12 @@ module does not enqueue them, spend, or merge.
 
 `phm fleet outcomes` and `phm fleet outcomes route` print the view. `--json`
 is the same object the desktop imports from
-`desktop/outcome-learning-view.ts`. The fleet context pack
+`desktop/outcome-learning-view.ts`. Route mode adds `route` (the
+`routeLearnedJob` assignment) and `seatPenalty` — the `learnedSeatPenalty`
+per-resource penalties pooled over the same (repo, jobType) cells the route
+matched, lower is better with the best resource at 0; it is `null` in
+report mode and an empty map when no finished job on the pair is on record.
+The fleet context pack
 (`phm fleet context-pack build`) folds the same sources through
 `learnFleetOutcomes` — the dispatch log plus the jobs-ledger tail (the
 dispatch log alone carries no stamped outcome lines, so the ledger is

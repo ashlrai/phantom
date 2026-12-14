@@ -916,10 +916,12 @@ describe('pull open-work count', () => {
     f.a.enqueue('needs-build', { owner: 'o', requires: ['phm-99.0.0'] });
     // The job is fenced on the missing build marker, but capsNeeded stays
     // empty: no --caps choice serves a version cap — self-update does — so
-    // the field is omitted rather than teach an unadvertisable cap.
+    // capsNeeded is omitted rather than teach an unadvertisable cap.
+    // capsVersion names the build the fence actually waits on, so an empty
+    // capsNeeded never reads as an unexplained fence.
     expect(executeNodeFleet('pull', pullArgs('worker', worker.session), f.a))
       .toEqual({ pulled: false, slots: 1,
-        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0 } });
+        fenced: { jobs: 1, caps: 1, auth: 0, declined: 0, capsVersion: ['phm-99.0.0'] } });
   });
   it('never lists a required local-model cap as an addable --caps either', () => {
     const f = fixture();
@@ -2420,7 +2422,10 @@ describe('text output names outcomes in plain words', () => {
     let now = 1_000_000;
     const deps = { store, now: () => now,
       // A bare beat self-measures capacity and host stats on this machine; the
-      // stub keeps those samples deterministic and off the real probes.
+      // stub keeps those samples deterministic and off the real probes. The
+      // installed-CLI list is the same class: status's installed-clis clause
+      // reads it, and these tests assert the rejoin hints it would widen.
+      installedClis: () => [] as string[],
       beatSample: {
         measure: () => ({ ramBytes: 16 * 1024 ** 3, slots: 4, held: null }),
         hostStats: () => ({ sampledAtMs: now, uptimeSeconds: 1, load: [1, 1, 1],
@@ -2506,6 +2511,27 @@ describe('text output names outcomes in plain words', () => {
       expect(last(lines)).toBe(`Node box was not left; it is live as session ${live}. Run: phm node leave --node box --session ${live}`);
       expect(await cmdNodeFleet('leave', ['--node', 'box', '--session', live], deps)).toBe(0);
       expect(last(lines)).toBe('Node box left the registry. Its advertised profile (owner scopes acme) left with it — re-join with the same advertisement:\n  phm node join --node box --owner acme --watch');
+    } finally { vi.restoreAllMocks(); }
+  });
+  it('status names a multi-scope --owner as scopes, not one literal "a,b" scope', async () => {
+    const { deps, nodes, lines } = harness();
+    try {
+      // An empty multi-scope read pluralizes the header and the empty lines,
+      // while the rejoin hint keeps the canonical comma-joined --owner value.
+      executeNodeFleet('join', ['--node', 'box', '--owner', 'acme,beta'], nodes());
+      executeNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme'], nodes());
+      expect(await cmdNodeFleet('status', ['--owner', 'acme,beta'], deps)).toBe(0);
+      expect(last(lines).split('\n')[0]).toBe('Owner scopes: acme, beta');
+      // Scopes the store does not know still pluralize; the known-scope
+      // correction and the rejoin hint are unchanged.
+      expect(await cmdNodeFleet('status', ['--owner', 'x,y'], deps)).toBe(0);
+      expect(last(lines)).toBe([
+        'Owner scopes: x, y',
+        'No nodes joined in these scopes.',
+        'No jobs queued in these scopes.',
+        'This store knows: acme, beta — none of the requested scopes have nodes or jobs here.',
+        'Join this computer: phm node join --owner x,y --watch',
+      ].join('\n'));
     } finally { vi.restoreAllMocks(); }
   });
   it('complete names the pull that asks for the next job', async () => {
@@ -3275,16 +3301,18 @@ describe('text output names outcomes in plain words', () => {
       executeNodeFleet('enqueue', ['--job', 'needs-build', '--owner', 'acme', '--requires', 'phm-99.0.0'], nodes);
       expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
       const view = JSON.parse(last(lines)) as { nodes: { nodeId: string; openJobs?: number;
-        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } }[] };
+        fenced?: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsVersion?: string[] } }[] };
       const worker = view.nodes.find(n => n.nodeId === 'worker')!;
       expect(worker.openJobs).toBe(1);
       // jobs counts fenced jobs; caps/auth count fence kinds (needs-gh carries
-      // both); capsNeeded unions the addable caps and drops the version
-      // marker no --caps list can advertise — the pull fenced rule.
-      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['aider', 'gh'] });
-      // Text mode names the count, the fence kinds and the caps a rejoin adds.
+      // both); capsNeeded unions the addable caps, drops the version marker no
+      // --caps list can advertise onto capsVersion — the pull fenced rule.
+      expect(worker.fenced).toEqual({ jobs: 3, caps: 3, auth: 1, declined: 0,
+        capsNeeded: ['aider', 'gh'], capsVersion: ['phm-99.0.0'] });
+      // Text mode names the count, the fence kinds, the caps a rejoin adds and
+      // the build the version fence waits on.
       expect(await cmdNodeFleet('status', ['--owner', 'acme'], deps)).toBe(0);
-      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh');
+      expect(last(lines)).toContain('open=1 — fenced=3 (caps, auth) needs aider,gh; build caps phm-99.0.0 — `phm node self-update`');
       // --json stays the bare scoped view: the fenced block rides the node.
       expect(await cmdNodeFleet('list', ['--owner', 'acme'], deps)).toBe(0);
       expect(last(lines)).toContain('fenced=3');
@@ -3860,6 +3888,30 @@ describe('fleet flag value validation', () => {
       const err = run(verb, [...args], f);
       expect(err.fix, `${verb} ${args.join(' ')}`).toMatch(/Run: phm node --help$/);
       expect(err.fix!.match(/Run: phm node --help/g), `${verb} ${args.join(' ')}`).toHaveLength(1);
+    }
+  });
+  it('names --secrets when --requires is given a secret NAME', () => {
+    const f = fixture();
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME; a SCREAMING_SNAKE entry or the fleet market's secrets:NAME
+    // spelling is not a capability any node advertises, so the refusal names
+    // the sibling --secrets flag instead of only the cap format. The fix keeps
+    // the single trailing help pointer the composed list fix guarantees.
+    for (const requires of ['AWS_KEY', 'secrets:DEPLOY_KEY', 'build,DB_PASS']) {
+      const err = run('enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', requires], f);
+      expect(err, requires).toMatchObject({ code: 'bad-requires', exit: 2 });
+      expect(err.fix, requires).toContain('go in --secrets, not --requires');
+      expect(err.fix, requires).toMatch(/Run: phm node --help$/);
+    }
+    // A short all-caps entry is a capability typo (GH for gh), not a secret
+    // name — it keeps the plain cap fix, and join's --caps has no --secrets
+    // sibling so it never names one either.
+    for (const [verb, args] of [
+      ['enqueue', ['--job', 'j1', '--owner', 'acme', '--requires', 'GH']],
+      ['join', ['--node', 'n1', '--owner', 'acme', '--caps', 'AWS_KEY']],
+    ] as const) {
+      const err = run(verb, [...args], f);
+      expect(err.fix, `${verb} ${args.join(' ')}`).not.toContain('--secrets');
     }
   });
   it('names the embedded-task failure instead of the store fix', () => {

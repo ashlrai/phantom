@@ -105,6 +105,28 @@ describe('fleet forum registration and usage', () => {
     }
     expect(err.length).toBeGreaterThan(0);
   });
+
+  it('answers a --json usage refusal with the typed read-only envelope', async () => {
+    // The failing token can precede --json — the envelope still answers, and
+    // stderr keeps the prose usage with exit 2 unchanged.
+    expect(await cmdFleetForum(['bogus', '--json'])).toBe(2);
+    expect(out).toHaveLength(1);
+    expect(JSON.parse(out[0]!)).toMatchObject({
+      schemaVersion: 1, command: 'forum', readOnly: true,
+      error: { code: 'usage', message: expect.stringContaining('Usage: ashlr fleet forum'),
+        fix: expect.stringContaining('--help') } });
+    expect(err.join('\n')).toContain('Usage: ashlr fleet forum');
+    out.length = 0; err.length = 0;
+    // A bad flag after a valid op refuses the same way.
+    expect(await cmdFleetForum(['read', '--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(out[0]!)).toMatchObject({
+      schemaVersion: 1, command: 'forum', readOnly: true, error: { code: 'usage' } });
+    out.length = 0; err.length = 0;
+    // Without --json the refusal stays stderr prose with empty stdout.
+    expect(await cmdFleetForum(['bogus'])).toBe(2);
+    expect(out).toHaveLength(0);
+    expect(err.length).toBeGreaterThan(0);
+  });
 });
 
 describe('fleet forum reads', () => {

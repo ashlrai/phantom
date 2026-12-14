@@ -51,8 +51,7 @@
  * presence or authority.
  */
 import {
-  agentIdentityContainsMatch, agentIdentityRunsOnCli, agentIdentityRunsOnProvider,
-  agentParticipantContainsMatch, readAgentRegistry,
+  filterAgentIdentityRoster, readAgentRegistry,
   BUS_CLIS,
   type AgentChannel, type AgentIdentity, type BusCli, type BusProvider,
 } from './bus-identity.js';
@@ -189,24 +188,12 @@ export async function readAgentBusIdentities(
   }
   const provider = args.provider;
   const cli = args.cli;
-  const identities = read.registry.identities
-    .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
-      (cli === undefined || agentIdentityRunsOnCli(identity, cli)) &&
-      (contains === undefined || agentIdentityContainsMatch(identity, contains)));
-  const roster = (provider === undefined ? participants
-    : participants.filter(participant => participant.provider === provider))
-    .filter(participant => contains === undefined || agentParticipantContainsMatch(participant, contains));
-  const channels = read.registry.channels
-    .filter(channel => contains === undefined || channel.name.includes(contains));
-  return {
-    ...base, status: 'ok', source: read.source,
-    ...(provider === undefined ? {} : { provider }),
-    ...(cli === undefined ? {} : { cli }),
-    ...(contains === undefined ? {} : { contains }),
-    identities: identities.map(identity => structuredClone(identity)),
-    channels: channels.map(channel => structuredClone(channel)),
-    participants: roster.map(participant => structuredClone(participant)),
-  };
+  // filterAgentIdentityRoster is the one join `agents bus id list` and
+  // `phm fleet identities list` share — the same provider/cli/contains
+  // narrowing can never diverge between the CLI spellings and this tool.
+  const page = structuredClone(filterAgentIdentityRoster(read.registry, participants,
+    { provider, cli, contains }));
+  return { ...base, status: 'ok' as const, source: read.source, ...page };
 }
 
 /**

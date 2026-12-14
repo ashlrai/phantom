@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
 import { lstat, mkdir, open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
@@ -9,7 +9,7 @@ import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { ashlrHome } from '../cloud/store.js';
 import { readLaneScores, type LaneScoresRead } from '../eval/passk.js';
 import { parseEmptyTagReceipt } from '../fleet/empty-tag-receipt.js';
-import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LEDGER, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
+import { DISPATCH_EVENTS_LEDGER, JOB_STOPS_LEDGER, ledgerEventTs, STUCK_JOBS_LEDGER, TERMINATION_ROW_EVENT, terminationOutcomeLedgerRows } from '../fleet/jobs-ledger-dialect.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { prAreaLabel } from '../metrics/telemetry.js';
 import { foldRouteDecisionWorkClasses, recordedWorkClass } from './market-work-class.js';
@@ -530,7 +530,15 @@ export interface RouterOutcome {
    * a recorded jobs-ledger verdict always wins, and the reward row's
    * merged:false covers its closed-unmerged and reverted resolutions
    * alike (the v1 schema has no revert dimension — `reverted` still
-   * joins independently).
+   * joins independently). A synthesized `job_terminated` row — the
+   * termination journals' recorded kill evidence, never a verdict the
+   * job reached — resolves merged:false in a closing post-pass only
+   * for jobs every verdict source left unresolved and only when the
+   * newest kill postdates the job's last recorded attempt boundary:
+   * a kill that ended the standing attempt is the recorded non-merge,
+   * while a relaunch boundary after it belongs to a newer attempt
+   * still in flight and any recorded verdict — jobs-ledger or
+   * reward-ledger — stays authoritative.
    */
   merged: boolean | null;
   /**
@@ -1696,6 +1704,62 @@ export async function readLedgerTail(path: string, maxBytes = ROUTER_OUTCOME_LED
 }
 
 /**
+ * Synchronous twin of readLedgerTail for callers that cannot await (the
+ * seat router's routeSeat path, the checkout-free observe pass): the same
+ * newest-`maxBytes` window with the byte before it proving whether the
+ * first kept line is whole, the same symlink and file-type refusals, and
+ * the same short-read failure. Every refusal collapses to null — sync
+ * consumers fold evidence, so a missing or untrusted file contributes
+ * nothing rather than a guess.
+ */
+export function readLedgerTailSync(path: string, maxBytes = ROUTER_OUTCOME_LEDGER_LIMIT): string | null {
+  const noFollow = constants.O_NOFOLLOW || 0;
+  const flags = constants.O_RDONLY | noFollow | constants.O_NONBLOCK;
+  let fd: number;
+  try {
+    if (noFollow) {
+      fd = openSync(path, flags);
+    } else {
+      // Windows does not expose O_NOFOLLOW. Verify the name and descriptor before reading.
+      const before = lstatSync(path, { bigint: true });
+      if (before.isSymbolicLink() || !before.isFile()) return null;
+      fd = openSync(path, flags);
+      const opened = fstatSync(fd, { bigint: true });
+      const named = lstatSync(path, { bigint: true });
+      const verified = opened.isFile() && named.isFile() &&
+        opened.dev === before.dev && opened.ino === before.ino &&
+        named.dev === opened.dev && named.ino === opened.ino;
+      if (!verified) {
+        try { closeSync(fd); } catch { /* already closed */ }
+        return null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) return null;
+    const truncated = stat.size > maxBytes;
+    const start = truncated ? stat.size - maxBytes - 1 : 0;
+    const length = stat.size - start;
+    const bytes = Buffer.alloc(length);
+    let offset = 0;
+    while (offset < length) {
+      const n = readSync(fd, bytes, offset, length - offset, start + offset);
+      if (n === 0) return null;
+      offset += n;
+    }
+    const newline = truncated ? bytes.indexOf(0x0a) : -1;
+    return truncated && newline < 0 ? '' : bytes.subarray(newline + 1).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    try { closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+/**
  * The synthesized `job_terminated` outcome rows a runs directory's
  * termination journals carry, as one jobs-ledger JSONL text to prepend
  * ahead of the jobs.jsonl tail — the same evidence
@@ -2765,6 +2829,11 @@ function foldRouterOutcomesWithCiCoverage(
   const outcomes = new Map<string, RouterOutcome>();
   const unlaunchedLanes = new Map<string, string>();
   const mergedAt = new Map<string, number>();
+  // Synthesized job_terminated rows are kill evidence, not lifecycle:
+  // the row pass records each kill's stamp per job and resolves nothing,
+  // and the post-pass below closes only the attempts no verdict source
+  // resolved — the same rule every learnFleetOutcomes caller applies.
+  const terminationKills = new Map<string, number[]>();
   const revertVerdicts: { job: string; pr: string | null; reverted: boolean }[] = [];
   const ciVerdicts: { job: string; pr: string | null; passed: boolean }[] = [];
   let unattached = 0;
@@ -2906,6 +2975,20 @@ function foldRouterOutcomesWithCiCoverage(
         // figure is never attached (the sibling fleet readers gate the same
         // way). The newest winning row replaces it wholesale.
         o.ttm_s = merged === true ? num(r['ttm_s']) ?? num(r['ttmS']) : null;
+      }
+    }
+    // A synthesized job_terminated row never resolves a verdict here —
+    // its state is the kill's TIMEOUT/FAILED word, not a merge phase —
+    // so the row pass only records the kill's stamp for the post-pass.
+    // Rows already bounded to throughMs by the parse filter above, so
+    // every recorded stamp orders inside the window; an unparseable
+    // stamp records nothing and the kill stays invisible, never guessed.
+    if (str(r, ...EVENT_NAME_KEYS)?.toLowerCase() === TERMINATION_ROW_EVENT) {
+      const killAt = ledgerEventTs(r, null);
+      if (killAt !== null) {
+        const kills = terminationKills.get(j) ?? [];
+        kills.push(killAt);
+        terminationKills.set(j, kills);
       }
     }
     const revertEvidence = r['reverted'] === true || hasRevertStamp(r) || hasRevertName(r, EVENT_NAME_KEYS) || hasRevertName(r, PHASE_KEYS);
@@ -3421,6 +3504,28 @@ function foldRouterOutcomesWithCiCoverage(
       }
     }
   }
+  // Termination kills resolve nothing during the row pass, so they run
+  // last — after every verdict source (jobs-ledger rows and the
+  // reward-ledger fill) has stood or fallen. A job still unresolved
+  // whose newest recorded kill postdates its last attempt boundary died
+  // in that attempt: the plain recorded non-merge every sibling outcome
+  // consumer counts. A batch_claim/launch boundary stamped after the
+  // kill belongs to a newer attempt still in flight, an unparseable
+  // boundary leaves the ordering unknown, and a job with no recorded
+  // boundary at all — its launch rows aged out of the retained window —
+  // reads the kill as its standing death, the same close the sibling
+  // folds apply. merged stays untouched for every other outcome:
+  // recorded verdicts are authoritative and unknown stays null.
+  if (terminationKills.size > 0) {
+    for (const [job, kills] of terminationKills) {
+      const o = outcomes.get(job);
+      if (o === undefined || o.merged !== null) continue;
+      const killAt = Math.max(...kills);
+      const relaunched = attemptBoundaries.get(job)
+        ?.some((at) => at === null || at > killAt) === true;
+      if (!relaunched) o.merged = false;
+    }
+  }
   return {
     outcomes: [...outcomes.values()],
     malformed_rows: malformed,
@@ -3560,15 +3665,35 @@ export interface MarketRejectedLane {
  * One lane's recorded market view inside a route_decision row's
  * `ranking_inputs` — the lane_view() snapshot choose() sorted the
  * eligible lanes on at that instant (contrib/mac/work_market.py).
- * Only the bounded quality and capacity signals the outcome join
- * consumes are kept; quota stays out because the producer's figure
- * mixes percentage and credit units under one min(), and the
- * provenance/fit/spend-down fields describe the sort, not the lane.
+ * Only the bounded quality, capacity and quota-window signals the
+ * outcome join consumes are kept; quota stays out because the
+ * producer's figure mixes percentage and credit units under one
+ * min(), the provenance labels (`posture_reason`, `cost_class_reason`,
+ * `latency_source`) are measurement metadata rather than lane state,
+ * `fit` is a pure function of the kept posture and work_class,
+ * `allowance` is the Devin lane's unit-specific reservation internals,
+ * and `zero_cost`'s only true state was the Devin free-preview window
+ * the producer's own expiry constant has since closed. Of the
+ * `spend_down` projection only `projected_unused_pct` joins — the
+ * projected unspent subscription-allowance magnitude; its `posture`
+ * sibling folds into the kept `posture` label and `reason`/
+ * `hours_to_reset` duplicate the deadline lead or stay provenance.
  * Every field stays null when the row recorded none — unknown,
- * never a guessed market reading. `utilization` is derived, not
- * recorded: the row's `running`/`target` pair under the market's own
- * `max(1, target)` clamp when both parse, else null — the same
- * ratio the ranking sort reads, `running >= target` landing >= 1.
+ * never a guessed market reading. `utilization`,
+ * `advisory_utilization` and `deadline_lead_s` are derived, not
+ * recorded: utilization is the row's `running`/`target` pair under
+ * the market's own `max(1, target)` clamp when both parse, else null
+ * — the same ratio the ranking sort reads, `running >= target`
+ * landing >= 1; advisory_utilization is `running` over
+ * `max(1, advisory_target)`, the utilization against the fleet
+ * resource plan's advisory ceiling (`below_advisory_target`'s own
+ * `running < advisory` verdict lands under 1), null when the plan
+ * recorded no target for the lane; deadline_lead_s is the recorded
+ * `deadline_priority` epoch minus the decision row's own `ts` — the
+ * seconds until the lane's soonest expiring quota window the market
+ * projects will leave capacity unused (the sort's first key), null
+ * when the lane recorded no deadline and able to read slightly
+ * negative when the window's end precedes the row's timestamp.
  */
 export interface MarketLaneView {
   /** ranking_inputs[lane].empty_rate — the lane's recorded empty-finish fraction in [0, 1]. */
@@ -3583,6 +3708,12 @@ export interface MarketLaneView {
   posture: string | null;
   /** Derived running/max(1, target) utilization — the ratio the market's own ranking sort reads; null when either figure was unrecorded or malformed. */
   utilization: number | null;
+  /** Derived running/max(1, advisory_target) — utilization against the fleet resource plan's advisory ceiling; null when the plan recorded no advisory target for the lane or running was unrecorded. */
+  advisory_utilization: number | null;
+  /** Derived deadline_priority minus the decision row's ts — seconds until the lane's soonest expiring quota window projected to leave capacity unused; null when the lane recorded no deadline_priority. */
+  deadline_lead_s: number | null;
+  /** ranking_inputs[lane].spend_down.projected_unused_pct — the lane's recorded projected unspent subscription allowance in [0, 100] percent; null when no fresh spend-down projection was recorded. */
+  spend_down_projected_unused_pct: number | null;
 }
 
 /**
@@ -3590,7 +3721,7 @@ export interface MarketLaneView {
  * newest route_decision row's `ranking_inputs` entry for the
  * outcome's standing lane, carried on `o.market_view`. `lane`
  * records which lane the view describes (the outcome's own lane at
- * join time) so the label never guesses; the six signals stay null
+ * join time) so the label never guesses; the nine signals stay null
  * individually when the decision recorded none for that lane.
  */
 export interface MarketViewEvidence extends MarketLaneView {
@@ -3643,6 +3774,9 @@ const marketViewLatency = (v: unknown): number | null =>
 /** A recorded bounded label (cost_class/posture); anything outside the shape reads unrecorded. */
 const marketViewLabel = (v: unknown): string | null =>
   typeof v === 'string' && MARKET_VIEW_LABEL.test(v) ? v : null;
+/** A recorded non-negative finite figure (running counts); anything else reads unrecorded. */
+const marketViewCount = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 /**
  * The derived utilization figure — the same ratio the market's own
  * ranking sort reads: the row's recorded `running` over
@@ -3653,19 +3787,66 @@ const marketViewLabel = (v: unknown): string | null =>
  * unrecorded.
  */
 const marketViewUtilization = (entry: Record<string, unknown>): number | null => {
-  const running = entry['running'];
-  const target = entry['target'];
-  return typeof running === 'number' && Number.isFinite(running) && running >= 0
-    && typeof target === 'number' && Number.isFinite(target) && target >= 0
-    ? running / Math.max(1, target) : null;
+  const running = marketViewCount(entry['running']);
+  const target = marketViewCount(entry['target']);
+  return running !== null && target !== null ? running / Math.max(1, target) : null;
+};
+/**
+ * The derived advisory-utilization figure — the same ratio shape
+ * against the fleet resource plan's advisory ceiling: the row's
+ * recorded `running` over `max(1, advisory_target)` when both parse.
+ * `advisory_target` joins only as a positive finite figure — the
+ * producer writes `min(plan target, configured target)`, always a
+ * positive count — so a recorded 0 or malformed value reads
+ * unrecorded rather than dividing by a guessed ceiling. The market's
+ * own `below_advisory_target` verdict (`running < advisory`) lands
+ * under 1 on this ladder. Anything else reads unrecorded.
+ */
+const marketViewAdvisoryUtilization = (entry: Record<string, unknown>): number | null => {
+  const running = marketViewCount(entry['running']);
+  const advisory = entry['advisory_target'];
+  const advisoryTarget = typeof advisory === 'number' && Number.isFinite(advisory) && advisory > 0 ? advisory : null;
+  return running !== null && advisoryTarget !== null ? running / Math.max(1, advisoryTarget) : null;
+};
+/**
+ * The derived deadline-lead figure — the lane's recorded
+ * `deadline_priority` epoch (the market's first ranking-sort key:
+ * the soonest expiring quota window still projected to leave
+ * capacity unused) minus the decision row's own `ts`, in seconds.
+ * The priority joins only as a positive finite epoch — a deadline
+ * is always a future timestamp under the producer's contract — and
+ * the lead keeps its recorded sign so a window whose end precedes
+ * the row's timestamp reads slightly negative rather than clamped.
+ * Null when the lane recorded no usable deadline_priority.
+ */
+const marketViewDeadlineLead = (entry: Record<string, unknown>, ts: number): number | null => {
+  const priority = entry['deadline_priority'];
+  return typeof priority === 'number' && Number.isFinite(priority) && priority > 0 ? priority - ts : null;
+};
+/**
+ * The recorded spend-down projection's `projected_unused_pct` — the
+ * lane's projected unspent subscription allowance as a [0, 100]
+ * percentage (work_market.py's spend_down() bounds `unused` to that
+ * range by construction). The `spend_down` member joins only as a
+ * record; a missing member, a non-record value or an out-of-range
+ * figure reads unrecorded. Non-subscription lanes record the
+ * projection's null pct — the no-projection cohort, never a zero.
+ */
+const marketViewSpendDownUnused = (entry: Record<string, unknown>): number | null => {
+  const spendDown = entry['spend_down'];
+  if (!isLedgerRecord(spendDown)) return null;
+  const pct = spendDown['projected_unused_pct'];
+  return typeof pct === 'number' && Number.isFinite(pct) && pct >= 0 && pct <= 100 ? pct : null;
 };
 /**
  * One ranking_inputs lane entry under the bounded field shapes. The
  * entry joins as a record — a lane whose every field reads unrecorded
  * still yields an all-null view (recorded lane, unmeasured signals),
- * distinct from a lane the row never named.
+ * distinct from a lane the row never named. `ts` is the decision
+ * row's own recorded epoch-seconds timestamp, the reference the
+ * deadline lead derives against.
  */
-const marketLaneView = (v: unknown): MarketLaneView | null => {
+const marketLaneView = (v: unknown, ts: number): MarketLaneView | null => {
   if (!isLedgerRecord(v)) return null;
   return {
     empty_rate: marketViewRate(v['empty_rate']),
@@ -3674,6 +3855,9 @@ const marketLaneView = (v: unknown): MarketLaneView | null => {
     cost_class: marketViewLabel(v['cost_class']),
     posture: marketViewLabel(v['posture']),
     utilization: marketViewUtilization(v),
+    advisory_utilization: marketViewAdvisoryUtilization(v),
+    deadline_lead_s: marketViewDeadlineLead(v, ts),
+    spend_down_projected_unused_pct: marketViewSpendDownUnused(v),
   };
 };
 /**
@@ -3685,13 +3869,13 @@ const marketLaneView = (v: unknown): MarketLaneView | null => {
  * bounded lane-id shape and entries only as records; malformed
  * entries skip entry-by-entry, never guessed.
  */
-const marketLaneViews = (v: unknown): Record<string, MarketLaneView> | null => {
+const marketLaneViews = (v: unknown, ts: number): Record<string, MarketLaneView> | null => {
   if (!isLedgerRecord(v)) return null;
   const views: Record<string, MarketLaneView> = {};
   for (const [lane, entry] of Object.entries(v)) {
     if (Object.keys(views).length >= MARKET_VIEW_MAX_LANES) break;
     if (!LANE_BLOCKED_HINT.test(lane)) continue;
-    const view = marketLaneView(entry);
+    const view = marketLaneView(entry, ts);
     if (view !== null) views[lane] = view;
   }
   return views;
@@ -3763,7 +3947,9 @@ const marketRejectedLanes = (v: unknown): MarketRejectedLane[] | null => {
  * entry is malformed reads as unrecorded too. `ranking_inputs` folds
  * under the same newest-decision rule into `views` — each lane's
  * recorded market view (empty_rate, yield_rate, latency_s, cost_class,
- * posture and the derived running/target utilization) under the
+ * posture, the derived running/target utilization, the derived
+ * advisory-target utilization, the derived deadline lead and the
+ * recorded spend-down projected-unused percentage) under the
  * bounded field shapes, so the outcome join can attach the market's
  * recorded view of the lane that ran each job. Rows with a missing or
  * non-finite ts, a wrong schema/event, or a malformed job id are
@@ -3790,7 +3976,7 @@ export function foldRouteDecisions(text: string, throughEpochSeconds = Infinity)
     const overrideReason = isLedgerRecord(override) ? override['reason'] : undefined;
     const reasons = boundedReasonList(row['reason_codes']);
     const rejected = marketRejectedLanes(row['rejected_lanes']);
-    const views = marketLaneViews(row['ranking_inputs']);
+    const views = marketLaneViews(row['ranking_inputs'], ts);
     const decision: MarketRouteDecision = {
       lane: typeof lane === 'string' && LANE_BLOCKED_HINT.test(lane) ? lane : null,
       preferred: typeof preferred === 'string' && LANE_BLOCKED_HINT.test(preferred) ? preferred : null,
@@ -5709,6 +5895,19 @@ function unionRevertKeys(authority: ReadonlySet<string> | undefined, scan: Reado
  * outcomes. `red_master_state` reports the ledger's health and
  * `red_master_truncated` marks a cut tail; anything but 'read' leaves
  * every `red_master` null — unknown, never a guessed breakage verdict.
+ *
+ * The jobs-ledger text the fold reads also carries the synthesized
+ * `job_terminated` rows `readTerminationOutcomeRows` joins ahead of the
+ * retained tail — the runs-root dispatch-events.log REAP kills plus the
+ * stray-stop reaper's queue audit ledgers, the same evidence every
+ * sibling outcome consumer prepends. They are kill evidence, not
+ * lifecycle: the fold's closing post-pass resolves `merged:false` only
+ * for jobs no verdict source resolved and only when the newest kill
+ * postdates the job's last recorded attempt boundary, so a recorded
+ * jobs-ledger or reward-ledger verdict always stays authoritative and
+ * a missing journal degrades to the prior unresolved read. Like the
+ * sibling consumers the join reports no state of its own — absent
+ * journals simply contribute no rows.
  */
 export async function readRouterOutcomes(opts: {
   runsDir?: string;
@@ -5810,7 +6009,17 @@ export async function readRouterOutcomes(opts: {
   const mergeEvents = mergeEventsRead.state === 'read' ? parseMergeEvents(mergeEventsRead.text, reportStartedAt) : undefined;
   const redMaster = redMasterRead.state === 'read' ? foldRedMasterEvents(redMasterRead.text, reportStartedAt) : undefined;
   const rewards = rewardRead.state === 'read' ? foldRewardSignalsThrough(rewardRead.text, reportStartedAt) : undefined;
-  const folded = foldRouterOutcomesWithCiCoverage(read.text, {
+  // The runs directory's termination journals carry the kills jobs.jsonl
+  // never records — the watchdog's REAP verdicts, the stray-stop reaper's
+  // kills and ghost closes. Every sibling outcome consumer prepends the
+  // same synthesized rows; the fold's post-pass resolves them as the
+  // recorded non-merge only for jobs no verdict source resolved, so a
+  // missing or unreadable journal degrades to the prior unresolved read
+  // and never overrides a recorded outcome. The rows precede the tail so
+  // real jobs.jsonl attribution wins wherever both name the job.
+  const terminationRows = await readTerminationOutcomeRows(runsDir, read.text, reportStartedAt);
+  const outcomeText = terminationRows === null ? read.text : `${terminationRows}\n${read.text}`;
+  const folded = foldRouterOutcomesWithCiCoverage(outcomeText, {
     passkFor: laneScoreLookup(laneScores),
     workClassFor: (jobId) => workClasses.get(jobId) ?? null,
     revertedPrKeys: unionRevertKeys(

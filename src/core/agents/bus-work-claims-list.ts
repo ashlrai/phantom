@@ -1008,3 +1008,21 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }) };
 }
+
+/** Human-readable work-claim journal lines shared by `phm agents bus work claims` and `ashlr fleet work-claims`: one line per row — envelope id, claim owner, computed lifecycle state, journal cursor, the claimed envelope's received/lease-until stamps and the completed stamp when a `completedAt` tombstone settles it — then the `claims=… source=…` summary carrying the owner/excludeOwner resolution reports, the matched/omitted page counts and the as-of stamp, so every surface renders the same journal identically. A non-ok result prints its own state line — `invalid` callers print their flag-specific usage message instead, the same split the agents bus dispatcher keeps. */
+export function formatBusWorkClaims(result: BusWorkClaimsListResult): string[] {
+  if (result.status !== 'ok') {
+    return [`${result.status} claims=unknown as-of=${result.asOf}`];
+  }
+  const lines = result.claims.map(row =>
+    `${row.id} owner=${row.owner} state=${row.state} cursor=${row.cursor}` +
+    ` received=${new Date(row.receivedAt).toISOString()} leaseUntil=${new Date(row.leaseUntil).toISOString()}` +
+    `${row.completedAt === null ? '' : ` completed=${new Date(row.completedAt).toISOString()}`}`);
+  const ownerNote = result.owner === undefined ? '' :
+    ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+  const excludeNote = result.excludeOwner === undefined ? '' :
+    ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+  lines.push(`claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`);
+  return lines;
+}

@@ -2007,8 +2007,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
       ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const fencedVersion = f !== undefined && f.capsVersion !== undefined && f.capsVersion.length > 0
+      ? `; build caps ${f.capsVersion.join(',')} — \`phm node self-update\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}${fencedVersion}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
@@ -3100,6 +3104,16 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
         .map(([provider]) => [provider, PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`] as const);
   const providerLogin = providerLoginEntries.length === 0 ? undefined : Object.fromEntries(providerLoginEntries);
+  // ghLogin is ghAuth's action half — the same `gh auth login` the join
+  // reply's ghLogin field and ghAuthLine's text clause name — so a --json
+  // consumer fixes a 'missing' or 'unknown' verdict without re-deriving the
+  // command or scanning blockers for it, the same convenience providerLogin
+  // gives each provider lane. 'absent' needs the gh install first and 'ok'
+  // needs none, so neither carries it — the same verdicts a login answers
+  // that providerLogin applies. Advisory like ghAuth: it reports the fix,
+  // never gates nextStep. ghAuth is probed only for status, so the field
+  // can only appear there.
+  const ghLogin = ghAuth === 'missing' || ghAuth === 'unknown' ? 'gh auth login' : undefined;
   // status alone also pays the local-model lane probe a bare join runs to
   // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
   // live headroom — plus, only when the plan advertises caps, the same
@@ -3460,6 +3474,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
+    ...(ghLogin === undefined ? {} : { ghLogin }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
     ...(providerLogin === undefined ? {} : { providerLogin }),
     ...(runtime === undefined ? {} : { runtime }),

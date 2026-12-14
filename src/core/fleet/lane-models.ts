@@ -10,8 +10,8 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export interface LaneModelLaunch { lane: string; tier: string | null; model: string; at: string | null }
-export interface LaneModelTierRow { tier: string; model: string | null; via: string | null }
+interface LaneModelLaunch { lane: string; tier: string | null; model: string; at: string | null }
+interface LaneModelTierRow { tier: string; model: string | null; via: string | null }
 export interface LaneModelLane { lane: string; family: string; tiers: LaneModelTierRow[]; lastLaunch: LaneModelLaunch | null; mismatch: boolean }
 export interface LaneModelSnapshot {
   schema: 'fleet.lane-models.v1'; readOnly: true; generatedAt: string; tiers: string[]; lanes: LaneModelLane[];
@@ -21,7 +21,7 @@ export interface LaneModelSnapshot {
   };
 }
 /** runsDir: `$ASHLR_RUNS_DIR` else `~/.ashlr-runs`; models.json + metrics/jobs.jsonl beneath it. */
-export interface LaneModelViewOptions { runsDir?: string; modelsPath?: string; now?: () => Date }
+interface LaneModelViewOptions { runsDir?: string; modelsPath?: string; now?: () => Date }
 
 const MAX_BYTES = 4 * 1024 * 1024;
 const LANE_RE = /^[a-z][a-z0-9-]{0,62}$/;

@@ -1572,15 +1572,25 @@ job: the lane's recorded `yield_rate` and `empty_rate`
 recorded `latency_s` model-latency estimate (the fleet's
 canonical seconds ladder), the derived `utilization`
 (recorded `running`/`target`, a saturation-aware ladder whose
-top band is the market's own `running >= target` verdict) and
-the recorded `cost_class`/`posture` bounded labels kept
-verbatim — reporting jobs, resolved, held and reverted merges,
+top band is the market's own `running >= target` verdict), the
+derived `advisory_utilization` (recorded `running` over the
+fleet resource plan's `advisory_target` ceiling, on the same
+ladder — under 1 is the market's own `below_advisory_target`
+verdict), the derived `deadline_lead_s` (the recorded
+`deadline_priority` epoch minus the decision row's timestamp —
+seconds until the lane's soonest expiring quota window, on its
+own urgent-to-distant ladder) and the recorded
+`spend_down.projected_unused_pct` (the projected unspent
+subscription allowance, a [0, 100] percentage on a quartile
+ladder), plus the recorded `cost_class`/`posture` bounded
+labels kept verbatim — reporting jobs, resolved, held and
+reverted merges,
 the held-merge rate, CI first-pass rate, mean `cost_usd` and
 mean `wall_s` figures, the recorded empty-finish verdict, the
 count of recorded figures for the signal (`figure_known`) and
 the exact in-band mean of that figure (`figure_mean`; label
 cells carry no figure, so `figure_known` stays 0 there). An
-outcome joins once per recorded view field — up to six cells
+outcome joins once per recorded view field — up to nine cells
 per job, the same overlap rule the market_reasons and
 market_rejected folds keep. This is the market-calibration
 verdict no other surface shows: the per-job `market_view=`
@@ -1603,9 +1613,14 @@ no standing lane (unlaunched outcomes), a lane the decision
 never named, or a decision without `ranking_inputs` — and
 outcomes whose field stayed null for a given signal join no
 cell for that signal: the untallied remainder is the
-no-reading cohort, never guessed onto a band. Cells present
+no-reading cohort, never guessed onto a band — a lane with no
+recorded deadline, advisory target or fresh spend-down
+projection likewise joins no cell for those signals rather
+than banding as zero. Cells present
 signal by signal in declaration order — `yield_rate`,
-`empty_rate`, `latency_s`, `utilization`, `cost_class`,
+`empty_rate`, `latency_s`, `utilization`,
+`advisory_utilization`, `deadline_lead_s`,
+`spend_down_projected_unused_pct`, `cost_class`,
 `posture` — numeric ladders running low to steep and label
 cells alphabetically, capped at 48; the block covers the whole
 retained window, not just the `--limit` page, and stays empty
@@ -2167,7 +2182,22 @@ links descending then kind then reason and cap at
 retained window, not just the `--limit` page, renders one
 `cover_kind=`/`cover_reason=` text line per cell before the outcome
 rows, and stays empty when no retained outcome's standing verdict
-recorded a covering job.
+recorded a covering job. The same per-cell tallies feed a backlog
+source: `coverOutcomeBacklogItems`
+(`src/core/improve/cover-outcome-backlog.ts`, registered in
+`discoverBacklog`) emits a self-improvement item when a cell's
+cited covers keep dying — dead covers (`cover_closed` +
+`cover_reverted` = `cover_resolved` - `cover_held`) recurring at
+>=2 absolute and covering >=a third of >=6 resolved cover
+verdicts — so a recorded hold or no-op reason whose covers
+repeatedly close unmerged or come back reverted queues a session
+instead of waiting for someone to run the report. `cover_absent`
+and `cover_open` covers are unknown or pending, never dead;
+self-links join no cover figure; `merged:null` unknowns never
+count; every rate stays null on a zero denominator; item ids hash
+the (kind, reason, signal) identity so refreshes re-derive rather
+than twin; and items emit only for the fleet's own repository
+since the ledgers describe this install's dispatch machinery.
 The report's `attempt_identities` block is the same rollup for the
 fleet's recorded attempt identities: `foldAttemptIdentityOutcomes`
 (`src/core/router/attempt-identity-outcomes.ts`) groups every
@@ -2466,7 +2496,13 @@ pair with null halves first and cap at
 whole retained window, not just the `--limit` page, renders
 one `lane_hint=` text line per cell before the outcome rows,
 and stays empty when no retained outcome's newest claim
-recorded a lane override.
+recorded a lane override. The same fold feeds the claim-move
+improvement backlog's adverse-signal items — recurring
+no-diff finishes and recurring reverted merges per recorded
+(`lane_hint` → `lane`) pair — so a move cohort that keeps
+yielding nothing or keeps landing work that does not hold
+queues a session instead of waiting for someone to run the
+report.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every
@@ -2495,7 +2531,25 @@ receipt's reason, blind to the finish-row causes that make up most
 of the failure mass. Cells sort by jobs descending then
 `failure_class` and cap at 64; the block covers the whole retained
 window, not just the `--limit` page, and stays empty when no
-retained outcome carried a recorded failure classification.
+retained outcome carried a recorded failure classification. The
+same per-class cells feed a backlog source:
+`failureClassBacklogItems`
+(`src/core/improve/failure-class-backlog.ts`, registered in
+`discoverBacklog`) emits a self-improvement item when a class
+cohort is recurring (>=4 outcomes carrying the recorded class on
+the target repository's outcomes) AND measurably worse than the
+same repository's no-recorded-failure cohort — either the cell's
+held-merge rate trailing the clean cohort's by >=0.25 over >=6
+resolved verdicts each side, >=2 standing reverts covering >=a
+third of >=6 resolved, or >=3 recorded empty finishes covering
+>=a half of >=4 known finish verdicts — so a recorded failure
+cause whose jobs keep resolving worse than clean work becomes
+queued work instead of a report someone had to run and read. A
+`merged:null` unknown never counts, every rate stays null on a
+zero denominator, repo attribution is the outcome's recorded
+target repo under the fleet repo-name rule, and item ids hash
+the (repo, class) identity so refreshes re-derive rather than
+twin.
 The report's `cross_reviews` block is the same rollup for the
 standing pull request's newest recorded cross-model review verdict:
 `foldCrossReviewOutcomes`
@@ -3795,7 +3849,17 @@ outcome dialect the sibling fleet readers share: a terminal phase across
 `phase`/`state`/`outcome`/`status`/`result`/`conclusion`, or a `merged` /
 `closed` event name when no phase field resolves — a resolved phase stays
 authoritative over the event name, `mergedAt`/`closedAt` stay the preferred
-stamps on terminal rows, and every other spelling resolves nothing. Unknown
+stamps on terminal rows, and every other spelling resolves nothing. The
+read also prepends the synthesized `job_terminated` rows the runs
+directory's termination journals carry — the dispatch-events.log REAP
+kills plus the stray-stop reaper's queue audit ledgers, the same
+kill evidence every sibling outcome consumer joins — and a closing
+post-pass resolves `merged: false` only for jobs every verdict source
+left unresolved and only when the newest kill stamp postdates the job's
+last recorded attempt boundary: a kill that ended the standing attempt
+is the recorded non-merge, a relaunch boundary after it belongs to a
+newer attempt still in flight, and any recorded jobs-ledger or
+reward-ledger verdict stays authoritative. Unknown
 fields stay `null` in JSON and
 `unknown` in text — the fold never infers a merge from a PR URL or VERIFIED
 marker, and a PR URL claimed by two jobs attaches to neither. This is the
@@ -4777,7 +4841,14 @@ replays the rows past its `metrics/route.shadow-eval.json` byte-offset
 watermark through `evaluateShadowPolicy` on fresh route sources, router
 outcomes and controller-quality receipts, and appends the same
 `route.shadow.v1` records — capped per run, abortable, and deferred rather
-than guessed when the evidence reads fail. The recorded live lane is passed
+than guessed when the evidence reads fail. The per-run budget is
+request-denominated on the default path: it floors at
+`MAX_SHADOW_REQUESTS_PER_RUN` (10) fully-evaluated request rows at the
+run's policy count, so the drain rate holds as the policy registry
+grows — the flat `MAX_SHADOW_EVALS_PER_RUN` (100) record cap that sized
+the drain at the original ~11-policy registry admitted barely one
+request per cadence at ~56 policies. An explicit `maxEvals` override
+stays record-denominated for callers that bound appends directly. The recorded live lane is passed
 through as `live_lane`, so `live` in each record is what production
 actually chose while candidate ranking and outcome support reflect
 evaluation-time evidence. The probe request also carries the sampled
@@ -6678,3 +6749,1522 @@ same comparison by hand. Each record's
 for every policy, so the per-lane
 hint-fidelity evidence rides the
 journal whatever pick the record names.
+
+A forty-fourth registered policy,
+`usage-coverage`, ranks the same
+eligible candidates by the recorded
+token-capture share over each lane's
+usage-evidenced cohort outcomes in
+this (repo, work_class) — a standing
+measured `tokens_total` over the
+outcomes whose retained window
+recorded any trace of the finish
+row's usage block (`usage_source`,
+`usage_missing` or the total
+itself). This is the per-lane
+usage-evidence completeness the cost
+and token policies structurally
+cannot see: tokens-per-merge,
+cost-per-merge and
+modeled-cost-per-merge each average
+over their own `*_known` subsets,
+so a lane whose finishes
+systematically leave the token total
+unknowable posts the same clean mean
+over a much thinner evidence base
+while a fully measured lane posts it
+over every outcome — the mean alone
+cannot tell measured-cheap from
+mostly-unmeasured, and nothing else
+in the shadow eval distinguishes a
+lane whose economics are measurable
+from one whose usage capture is
+broken. usage-provenance-outcomes.ts
+already folds the same standing
+labels per (kind, label) over the
+retained window for `phm router
+outcomes`, and the usage-gaps report
+block plus usage-gap-backlog turn
+recurring capture holes into queue
+items fleet-wide; nothing ranks lanes
+on capture completeness. An outcome
+whose retained window recorded no
+usage trace — never finished inside
+the window, only pre-field rows, or
+evidence that aged out — contributes
+nothing: unknown stays unknown, never
+a guessed measured or unmeasured job.
+The share is correlational cohort
+evidence, never a causal claim — it
+reflects the lane's finish-dialect
+usage coverage (which measurement
+path its jobs' finish rows reach:
+devin-sessions-db, claude-result-
+json, tokens-line) as much as lane
+choice, and a fleet-wide ledger or
+dispatcher change that drops usage
+labels hits every lane alike. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry a recorded usage
+trace; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_usage_evidence`) when no
+eligible lane reaches the bar, never
+a guessed pick. The highest recorded
+share wins — a lane whose usage the
+fleet actually measures gives the
+cost policies real evidence to rank
+on — live keeps ties, and a
+disagreement means an evidenced lane
+strictly recorded a higher capture
+share than the live lane's. Its
+evidence is the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync` evaluates it
+beside `class-failure-avoidance` on
+every request — no separate journal —
+and `phm route shadow eval --policy
+usage-coverage` runs the same
+comparison by hand. Each record's
+`lane_stats` entries also carry
+`usage_known`/`usage_coverage` for
+every policy, so the per-lane
+usage-capture evidence rides the
+journal whatever pick the record
+names.
+
+A forty-fifth registered policy,
+`already-done-rate`, ranks the same
+eligible candidates by the recorded
+already-on-master share over each
+lane's dupcheck-evidenced cohort
+outcomes in this (repo, work_class)
+— a standing `skip` gate decision or
+a recorded `already_done` outcome
+tag over the outcomes whose retained
+window carries any dupcheck-gate
+decision or post-hoc tag
+(`dupcheck_action`/`dupcheck_tag`).
+This is the per-lane redundant-work
+surface every realized-outcome
+policy structurally cannot see: a
+job the fleet's own
+already-on-master check proved or
+confirmed redundant resolves no
+merge verdict, no finish row and no
+exit status, so every
+delivery- and run-conditioned tally
+reads it as absence rather than
+waste, while the queue-churn
+tallies (skip-decline-rate,
+defer-rate) only see the declines
+that never launched and cannot
+distinguish a declined already-done
+job from any other empty-gate
+decline. dupcheck-gate.ts writes
+the `queue.dupcheck-event.v1`
+decisions and `recordDupcheckOutcomes`
+appends the `already_done` outcome
+tags to `metrics/dupcheck.jsonl`,
+and the outcome fold joins them
+onto each outcome as
+`dupcheck_action`/`dupcheck_confidence`/
+`dupcheck_tag`; nothing ranks lanes
+on them. An outcome whose retained
+window recorded no dupcheck
+decision or tag — the gate never
+ran on the job, only rows that aged
+out of the retained dupcheck tail,
+or a malformed receipt —
+contributes nothing: unknown stays
+unknown, never a guessed redundant
+or clean launch. A `warn` or
+`launch` decision with no
+`already_done` tag is
+suspected-or-clean work that
+produced a real outcome — evidence,
+never a hit. The share is
+correlational cohort evidence,
+never a causal claim — it reflects
+per-lane task mix (which cohorts
+draw already-on-master or repeat
+work the check catches) as much as
+lane choice, and a fleet-wide
+stale-queue or dedupe episode hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded dupcheck
+evidence; lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_dupcheck_evidence`) when no
+eligible lane reaches the bar,
+never a guessed pick. The lowest
+recorded share wins — a lane whose
+routed work keeps proving
+already-on-master starves more of
+its dispatch budget on redundant
+changes than one whose check
+evidence stays clean — live keeps
+ties, and a disagreement means an
+evidenced lane strictly undercut
+the live lane's recorded
+already-done share. Its evidence is
+the outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`class-failure-avoidance` on every
+request — no separate journal — and
+`phm route shadow eval --policy
+already-done-rate` runs the same
+comparison by hand. Each record's
+`lane_stats` entries also carry
+`dupcheck_known`/`already_done_rate`
+for every policy, so the per-lane
+redundant-work evidence rides the
+journal whatever pick the record
+names.
+
+A forty-sixth registered policy,
+`repeat-task-rate`, ranks the same
+eligible candidates by the recorded
+redundant-repeat share over each
+lane's task-identified cohort
+outcomes in this (repo, work_class)
+— the share of `task_hash`-carrying
+outcomes that sat inside an attempt
+identity carried by two or more
+cohort outcomes where at least one
+member held a merge, excluding
+members that themselves held it.
+dispatchd's `claim_identity` stamps
+`attempt_identity`
+(`task_hash`/`prompt_hash`/`base_sha`/
+`rebase_hash`) on `claim` and
+`skipped_empty` rows and the outcome
+fold joins them onto each outcome;
+`task_hash` is the sha256 of the
+normalized task text — job id,
+scheduling attrs, case and
+whitespace excluded — so a re-cut
+under a new job id or a re-route to
+another lane keeps the same
+identity. This is the post-launch
+duplicate-work surface every
+realized-outcome policy
+structurally cannot see: a job that
+re-ran or raced work another
+attempt already delivered reads the
+same clean merge, failure or
+pending tally as first-run work —
+the merge verdict records what this
+job produced, never that the same
+normalized task already ran —
+while the already-done tally only
+sees the runs the dupcheck gate
+caught and the queue-churn tallies
+only see the declines that never
+launched; a confirmed re-run that
+failed, stayed in flight, or
+slipped the check hides inside all
+of them. The identity join is
+cohort-wide — members on any lane,
+or none, count toward whether the
+hash was multiply run — but the
+per-lane credit only ever lands on
+the lane that executed the outcome,
+so a lane is never blamed for
+another lane's repeat. An identity
+whose every member failed or stayed
+unresolved is a retry chain the
+machinery worked — evidence, never
+a hit; only non-delivering members
+of identities where a sibling held
+a merge count, and a held merge
+itself is never the redundant run
+— which attempt was the duplicate
+is unknowable without ordering
+evidence. An outcome whose retained
+row carries no `task_hash`
+contributes nothing: unknown
+identity is never scored (batch
+members' rows carry no identity
+spread, so batch-claimed jobs read
+null by design — a recorded floor,
+never a guessed identity). The
+share is correlational cohort
+evidence, never a causal claim —
+it reflects per-lane task mix
+(which cohorts draw recut, retried
+or racing work) as much as lane
+choice, and a fleet-wide
+duplication episode hits every
+lane alike. A lane is evidenced
+only when at least `minSupport` (3)
+of its cohort outcomes carry a
+recorded `task_hash`; lanes below
+that bar stay unranked, and the
+policy reports `insufficient_support`
+(`no_task_identity_evidence`) when
+no eligible lane reaches the bar,
+never a guessed pick. The lowest
+recorded share wins — a lane whose
+routed work keeps re-running
+delivered tasks starves more of its
+dispatch budget on duplicate spend
+than one whose identified outcomes
+stay first-run — live keeps ties,
+and a disagreement means an
+evidenced lane strictly undercut
+the live lane's recorded repeat
+share. Its evidence is the outcome
+fold the sync already reads, so
+`route-shadow-eval-sync` evaluates
+it beside `class-failure-avoidance`
+on every request — no separate
+journal — and `phm route shadow eval
+--policy repeat-task-rate` runs the
+same comparison by hand. Each
+record's `lane_stats` entries also
+carry `repeat_known`/`repeat_rate`
+for every policy, so the per-lane
+redundant-repeat evidence rides the
+journal whatever pick the record
+names.
+
+A forty-seventh registered policy,
+`failure-class-coverage`, ranks the
+same eligible candidates by the
+recorded failure-attribution share
+over each lane's
+classifiable-failure cohort outcomes
+in this (repo, work_class) —
+`failure_class`-carrying outcomes
+over the outcomes whose recorded
+verdicts made a classification
+owed. The owed set is exactly the
+surfaces the producer contract
+always labels: a finish row's
+`empty_class` resolved to the
+producer's classified-empty `error`
+or `unknown` kinds — the two kinds
+`classify_empty_failure` labels
+unconditionally (`agent_exit_nonzero`,
+`exit_status_missing` and the
+provider, sandbox and tool-missing
+families) — or a standing
+`launch_failed` `give_up` whose
+recorded bounded `reason`
+(`launch_fail_reason` non-null) is
+the same label `failure_class`
+joins. This is the per-lane
+failure-diagnosis completeness
+every realized-outcome policy
+structurally cannot see: merge
+rate, failure rate, exit health,
+launch churn and the wait/cost
+family all score a dead job the
+same whether the fleet recorded
+WHY it died or not — a lane whose
+classifiable failures systematically
+arrive with no joined
+`failure_class` posts the same
+tallies over evidence no audit can
+decompose into provider walls,
+agent errors, timeouts or capture
+gaps, while a fully attributed
+lane's identical `failure_rate` is
+diagnosable down to the recorded
+cause. The outcome fold already
+joins the label — the finish row's
+`failure_class`/`failure_reason`/
+`pool_error` precedence and the
+`give_up` reason — and the tune
+cohort's non-held `failure_classes`
+tally plus weight-proposals'
+`unknown_failure_classes`
+diagnostic already publish the same
+per-cohort tallies as advisory
+context; nothing ranks lanes on
+attribution coverage. Surfaces
+the outcome fields cannot prove
+owed — a non-empty finish's
+`pool_error` label, the devin
+pool's nonzero-exit
+`failure_class`, and pre-field
+finish rows whose `empty_class`
+never resolved — stay out of the
+denominator rather than guessed
+at: unknown stays unknown. The
+share is correlational cohort
+evidence, never a causal claim —
+it reflects the lane's
+finish/launch dialect coverage
+(which producers stamp
+`failure_reason`, `pool_error` and
+`give_up` reasons onto the rows
+the lane's jobs produce) as much
+as lane choice, and a fleet-wide
+dispatcher or ledger change that
+drops the labels hits every lane
+alike. A lane is evidenced only
+when at least `minSupport` (3) of
+its cohort outcomes carry
+classifiable-failure evidence;
+lanes below that bar stay
+unranked, and the policy reports
+`insufficient_support`
+(`no_failure_class_evidence`) when
+no eligible lane reaches the bar,
+never a guessed pick. The highest
+recorded share wins — a lane
+whose failures the fleet can
+actually explain gives every
+sibling policy's verdicts on it an
+actionable cause to route
+around — live keeps ties, and a
+disagreement means an evidenced
+lane strictly recorded a higher
+attribution share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`class-failure-avoidance` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy failure-class-coverage`
+runs the same comparison by hand.
+Each record's `lane_stats` entries
+also carry
+`failure_class_known`/
+`failure_class_coverage` for every
+policy, so the per-lane
+failure-attribution evidence rides
+the journal whatever pick the
+record names.
+
+A forty-eighth registered policy,
+`merge-conflict-rate`, ranks the
+same eligible candidates by the
+recorded merge-conflict share
+over each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries conflict evidence: a
+`'conflict'` member of
+`blocked_reasons` or `conflicts > 0`
+— over `merge_queue_known`, the
+same coverage `merge-queue-friction`
+divides by. This is the collision
+slice merge-queue-friction
+structurally cannot isolate: that
+policy counts every recorded
+friction kind alike — a 'conflict'
+blocked reason or conflict event
+row reads the same there as a
+review block, a required-check
+failure, a merge retry or a recut
+request — while this measures only
+the friction where the standing
+PR's diff collided with the
+default branch, the slice most
+attributable to what the lane's
+work touched (diff scope, base
+freshness, rebase behavior) rather
+than to queue process. The tally
+runs over every queue-observed
+member outcome like the sibling
+evidence fields — held merges,
+resolved failures and in-flight
+claims alike — because the
+receipts are recorded on the PR
+regardless of the job's merge
+resolution; a conflicted-then-
+merged PR still burned the
+collision the merge verdict cannot
+see. An outcome with no joined
+queue record contributes nothing:
+unknown queue behavior is never
+scored as clean or conflicted.
+The share is correlational cohort
+evidence, never a causal claim —
+conflicts reflect master movement
+and diff scope as much as lane
+choice, and a repo-wide conflict
+wave hits every lane alike. A lane
+is evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded
+merge-queue evidence — the same
+bar merge-queue-friction applies,
+since the two rates share the
+denominator; lanes below that bar
+stay unranked, and the policy
+reports `insufficient_support`
+(`no_merge_conflict_evidence`)
+when no eligible lane reaches the
+bar, never a guessed pick. The
+lowest recorded share wins — a
+lane whose PRs keep colliding with
+master is the worse bet even when
+its total friction rate looks
+ordinary — live keeps ties, and a
+disagreement means an evidenced
+lane strictly recorded a lower
+conflict share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so `route-shadow-eval-sync`
+evaluates it beside
+`merge-queue-friction` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy merge-conflict-rate`
+runs the same comparison by hand.
+Each record's `lane_stats` entries
+also carry `merge_conflict_rate`
+— divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the two figures read
+on one denominator — for every
+policy, so the per-lane
+merge-collision evidence rides
+the journal whatever pick the
+record names.
+
+A forty-ninth registered policy,
+`acus-per-merge`, ranks the
+same eligible candidates by the
+mean recorded `acus` over each
+lane's held merges in this (repo,
+work_class) cohort — the billed
+ACU spend per delivered merge,
+the only cost figure subscription
+lanes record in a billed unit:
+the Devin lane's sessions.db
+`total_acu_cost` per job,
+stamped onto the jobs.jsonl rows
+the outcome fold joins. This is
+the billed-unit objective the
+cost family cannot answer for
+that lane: `cost_usd` is the
+metered-lane billed figure
+subscription finish rows never
+carry, `modeled_cost_usd` the
+ops-side estimate rather than a
+billed figure, and
+`pool_pct_used` a percentage
+point of plan allowance —
+`acus` is the Devin lane's own
+billed consumption unit, a
+different unit than all of them
+that never sums or averages with
+them, so the policy ranks only
+lanes whose held merges actually
+recorded the figure. Held-merge
+conditioning keeps failed and
+unresolved work's spend out of
+the mean, and the figure honestly
+stays absent where no `acus` was
+recorded — every non-devin
+lane's rows carry null by
+contract, a devin job whose
+sessions.db lookup found no
+session or no `total_acu_cost`
+contributes nothing, and a
+pre-field row contributes
+nothing: unknown spend is never
+scored as cheap or expensive,
+and a lane is never compared
+across units. The mean is
+correlational cohort evidence,
+never a causal claim — it
+reflects per-lane model, prompt
+and task-mix differences as much
+as lane choice, and a fleet-wide
+ACU price or plan change hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its held
+merges recorded `acus`; lanes
+below that bar stay unranked, and
+the policy reports
+`insufficient_support`
+(`no_acus_evidence`) when no
+eligible lane reaches the bar,
+never a guessed pick. The
+lowest recorded mean wins, live
+keeps ties, and a disagreement
+means an evidenced lane strictly
+undercut the live lane's
+recorded ACU merge cost. Its
+evidence is the outcome fold the
+sync already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`cost-per-merge` on every
+request — no separate journal —
+and `phm route shadow eval
+--policy acus-per-merge` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`acus_known` and
+`acus_per_merged` for every
+policy, so the per-lane billed
+ACU evidence rides the journal
+whatever pick the record names.
+
+A fiftieth registered policy,
+`merge-check-failure-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-check-failure share over
+each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries at least one failed
+check observation
+(`check_failures > 0`, the
+producer's own count of
+`check_observed` rows whose
+conclusion is `failure`,
+required and unrelated check
+failures alike) — over
+`merge_queue_known`, the same
+coverage `merge-queue-friction`
+divides by. This is the
+check-failure slice
+merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind alike —
+a failed check observation
+reads the same there as a
+review block, a conflict, a
+merge retry or a recut request —
+while this measures only the
+friction where the merge
+queue's own observer recorded
+a check verdict of failure on
+the standing PR's heads, the
+slice most attributable to
+whether the lane's work passes
+the repo's checks.
+`ci-first-pass` scores the
+job's own recorded CI verdict
+while this reads the queue-side
+observation record — re-run
+heads, unrelated checks and
+post-review pushes the
+job-level verdict never sees.
+The `required_checks` blocked
+reason stays out of the tally:
+it can record pending checks
+still running, never a failed
+verdict, so only the observed
+failure conclusion marks it.
+The tally runs over every
+queue-observed member outcome
+like the sibling evidence
+fields — held merges, resolved
+failures and in-flight claims
+alike — because the receipts
+are recorded on the PR
+regardless of the job's merge
+resolution; a
+failed-check-then-merged PR
+still burned the CI cycle the
+merge verdict cannot see. An
+outcome with no joined queue
+record contributes nothing:
+unknown queue behavior is
+never scored as clean or
+check-failed. The share is
+correlational cohort evidence,
+never a causal claim — check
+failures reflect suite
+flakiness and repo state as
+much as lane choice, and a
+repo-wide CI outage hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its cohort
+outcomes carry recorded
+merge-queue evidence — the same
+bar merge-queue-friction
+applies, since the two rates
+share the denominator; lanes
+below that bar stay unranked,
+and the policy reports
+`insufficient_support`
+(`no_merge_check_failure_evidence`)
+when no eligible lane reaches
+the bar, never a guessed pick.
+The lowest recorded share
+wins — a lane whose PRs keep
+failing recorded checks is the
+worse bet even when its total
+friction rate looks ordinary —
+live keeps ties, and a
+disagreement means an
+evidenced lane strictly
+recorded a lower check-failure
+share than the live lane's. Its
+evidence is the outcome fold
+the sync already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-queue-friction` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy
+merge-check-failure-rate` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`merge_check_failure_rate` —
+divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the two figures
+read on one denominator — for
+every policy, so the per-lane
+merge-check-failure evidence
+rides the journal whatever
+pick the record names.
+
+A fifty-first registered policy,
+`merge-recut-rate`, ranks the
+same eligible candidates by the
+recorded merge-recut share over
+each lane's queue-observed
+cohort outcomes in this (repo,
+work_class) — outcomes whose
+standing `merge_queue` record
+carries at least one recut
+request (`recuts > 0`, the
+recorded `recut_requested` rows)
+— over `merge_queue_known`, the
+same coverage `merge-queue-friction`
+divides by. This is the redo
+slice merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind alike —
+a recut request reads the same
+there as a review block, a
+conflict, a failed check or a
+merge retry — while
+`merge-conflict-rate` counts
+every recorded collision alike,
+including conflicts the queue
+resolved without asking for
+fresh work. This measures
+only the friction where the
+merge machinery judged the
+standing PR's head unable to
+merge and recorded a recut
+request — the strongest
+recorded "this work could not
+land as written" verdict the
+merge-events ledger carries,
+the slice most attributable to
+whether the lane's diff scope
+and base freshness survive
+queue review. The tally runs
+over every queue-observed
+member outcome like the
+sibling evidence fields —
+held merges, resolved
+failures and in-flight claims
+alike — because the receipts
+are recorded on the PR
+regardless of the job's merge
+resolution; a
+recut-then-merged PR still
+burned the redo cycle the
+merge verdict cannot see. An
+outcome with no joined queue
+record contributes nothing:
+unknown queue behavior is
+never scored as clean or
+recut. The share is
+correlational cohort evidence,
+never a causal claim — recuts
+reflect master movement and
+diff scope as much as lane
+choice, and a repo-wide
+conflict wave that forced
+recuts on every lane's PRs
+alike hits every lane alike.
+A lane is evidenced only when
+at least `minSupport` (3) of
+its cohort outcomes carry
+recorded merge-queue evidence —
+the same bar
+merge-queue-friction applies,
+since the rate shares its
+denominator; lanes below that
+bar stay unranked, and the
+policy reports
+`insufficient_support`
+(`no_merge_recut_evidence`)
+when no eligible lane reaches
+the bar, never a guessed pick.
+The lowest recorded share
+wins — a lane whose PRs keep
+drawing recut requests is the
+worse bet even when its total
+friction rate or collision
+share looks ordinary — live
+keeps ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+recut share than the live
+lane's. Its evidence is the
+outcome fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-check-failure-rate` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy merge-recut-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `merge_recut_rate` —
+divided by the same
+`merge_queue_known` coverage
+`merge_queue_friction_rate`
+reports, so the figures read
+on one denominator — for every
+policy, so the per-lane
+merge-recut evidence rides the
+journal whatever pick the
+record names.
+
+A fifty-second registered
+policy, `hint-execution-rate`,
+ranks the same eligible
+candidates by the recorded
+hint-execution share over
+each lane's hinted-and-
+executed cohort outcomes in
+this (repo, work_class) —
+`o.lane === market_preferred`
+over the outcomes whose
+newest work-market
+route_decision named the lane
+as the job's declared
+`preferred_lane` AND which
+carry a recorded claim and a
+standing execution lane. This
+is the launch-side sibling of
+`preferred-lane-keep-rate`:
+that policy measures whether
+the market's `chosen_lane`
+honored the hint when it
+decided (decision-side
+evidence, unlaunched jobs
+included); this measures
+whether the fleet's recorded
+execution lane honored it
+after dispatch resolved — the
+`batch_session` moves,
+launch-time
+`preferred_lane_fallback`s
+and hysteresis releases
+between the route_decision
+and the claim that the
+decision row structurally
+cannot see. A hinted job
+that never dispatched (no
+recorded claim or no
+standing execution lane)
+contributes nothing:
+execution fidelity is a
+launch-side measure and
+unknown execution is never
+scored as kept or
+overridden. The share is
+correlational cohort
+evidence, never a causal
+claim — it reflects live
+market state and per-lane
+capacity at claim time as
+much as lane fitness. A lane
+is evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry a
+recorded hinted-and-executed
+verdict; lanes below that
+bar stay unranked, and the
+policy reports
+`insufficient_support`
+(`no_hint_execution_evidence`)
+when no eligible lane reaches
+the bar, never a guessed
+pick. The highest recorded
+share wins — a lane the fleet
+keeps executing hinted work
+on is the better bet for
+hinted work than one whose
+preferences keep landing on
+other lanes — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a higher
+execution-keep share than
+the live lane's. Its evidence
+is the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`preferred-lane-keep-rate` on
+every request — no separate
+journal — and `phm route shadow
+eval --policy hint-execution-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `hint_exec_known` and
+`hint_exec_rate` — the
+hinted-and-executed evidence
+count and the
+execution-keep share — for
+every policy, so the per-lane
+hint-execution evidence rides
+the journal whatever pick
+the record names.
+
+A fifty-third registered
+policy, `merge-retry-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-retry share over each
+lane's queue-observed
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing
+`merge_queue` record
+carries merge-retry
+evidence: at least one
+recorded `retry_requested`
+row (`retries > 0`, the
+fleet merge-retry pass's
+re-arm request for a
+dropped auto-merge) or a
+recorded `retry_failed`
+row (`retry_failures > 0`,
+a submitted re-arm that
+failed) — over
+`merge_queue_known`, the
+same coverage
+`merge-queue-friction`
+divides by. This is the
+retry slice
+merge-queue-friction
+structurally cannot
+isolate: that policy
+counts every recorded
+friction kind alike — a
+retry request reads the
+same there as a review
+block, a conflict, a
+failed check or a recut
+request — while
+`merge-conflict-rate`
+counts every recorded
+collision alike,
+`merge-check-failure-rate`
+every failed check and
+`merge-recut-rate` every
+recut request. This
+measures only the
+friction where the
+queue's retry machinery
+engaged — the slice most
+attributable to whether
+the lane's PRs keep their
+auto-merge armed through
+queue review. Either
+receipt marks the outcome:
+the two record different
+producer rows (a re-arm
+request versus a failed
+submission), so a PR can
+carry one without the
+other and the union is
+the honest retry evidence.
+The tally runs over every
+queue-observed member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims
+alike — because the
+receipts are recorded on
+the PR regardless of the
+job's merge resolution; a
+retried-then-merged PR
+still burned the stall the
+merge verdict cannot see.
+An outcome with no joined
+queue record contributes
+nothing: unknown queue
+behavior is never scored
+as clean or retried. The
+share is correlational
+cohort evidence, never a
+causal claim — retries
+reflect queue timing and
+transient merge-state
+races as much as lane
+choice, and a repo-wide
+queue stall hits every
+lane alike. A lane is
+evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry
+recorded merge-queue
+evidence — the same bar
+merge-queue-friction
+applies, since the rate
+shares its denominator;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_merge_retry_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep
+drawing retry requests is
+the worse bet even when
+its total friction or
+collision share looks
+ordinary — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+retry share than the live
+lane's. Its evidence is
+the outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`hint-execution-rate` on
+every request — no
+separate journal — and
+`phm route shadow eval
+--policy merge-retry-rate`
+runs the same comparison
+by hand. Each record's
+`lane_stats` entries also
+carry `merge_retry_rate` —
+divided by the same
+`merge_queue_known`
+coverage
+`merge_queue_friction_rate`
+reports, so the figures
+read on one denominator —
+for every policy, so the
+per-lane merge-retry
+evidence rides the
+journal whatever pick the
+record names.
+
+A fifty-fourth registered
+policy, `merge-review-block-rate`,
+ranks the same eligible
+candidates by the recorded
+merge-review-block share over
+each lane's queue-observed
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing
+`merge_queue` record carries
+a recorded `'review'`
+member of `blocked_reasons`
+(the merge queue's own
+reviewDecision block:
+CHANGES_REQUESTED or
+REVIEW_REQUIRED at
+observation time) — over
+`merge_queue_known`, the
+same coverage
+`merge-queue-friction`
+divides by. This is the
+review-gate slice
+merge-queue-friction
+structurally cannot isolate:
+that policy counts every
+recorded friction kind
+alike — a review block
+reads the same there as a
+queue wait, a
+required-checks or conflict
+block, a failed check, a
+retry or a recut request —
+while `merge-conflict-rate`
+counts every recorded
+collision alike,
+`merge-check-failure-rate`
+every observed check
+failure and
+`merge-retry-rate` every
+retry receipt. This
+measures only the friction
+where the queue's review
+gate held the standing PR —
+the slice most attributable
+to whether the lane's work
+satisfies the repo's review
+decision. The blocked
+reason rides the producer's
+closed vocabulary, so a
+fresh block and a block
+still standing at the next
+observation mark the
+outcome the same way. The
+tally runs over every
+queue-observed member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims alike
+— because the receipt is
+recorded on the PR
+regardless of the job's
+merge resolution; a
+review-blocked-then-merged
+PR still burned the stall
+the merge verdict cannot
+see. An outcome with no
+joined queue record
+contributes nothing:
+unknown queue behavior is
+never scored as clean or
+review-blocked. The share
+is correlational cohort
+evidence, never a causal
+claim — review blocks
+reflect reviewer
+availability and repo
+review policy as much as
+lane choice, and a
+repo-wide review backlog
+hits every lane alike. A
+lane is evidenced only when
+at least `minSupport` (3)
+of its cohort outcomes carry
+recorded merge-queue
+evidence — the same bar
+merge-queue-friction
+applies, since the rate
+shares its denominator;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_merge_review_block_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep
+drawing review blocks is
+the worse bet even when
+its total friction or
+collision rate looks
+ordinary — live keeps
+ties, and a disagreement
+means an evidenced lane
+strictly recorded a lower
+review-block share than
+the live lane's. Its
+evidence is the outcome
+fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`merge-retry-rate` on
+every request — no
+separate journal — and
+`phm route shadow eval
+--policy merge-review-block-rate`
+runs the same comparison
+by hand. Each record's
+`lane_stats` entries also
+carry `merge_review_block_rate`
+— divided by the same
+`merge_queue_known`
+coverage
+`merge_queue_friction_rate`
+reports, so the figures
+read on one denominator —
+for every policy, so the
+per-lane merge-review-block
+evidence rides the
+journal whatever pick the
+record names.
+
+A fifty-fifth registered
+policy, `review-unjudged-rate`,
+ranks the same eligible
+candidates by the recorded
+review non-verdict share over
+each lane's review-evidenced
+cohort outcomes in this
+(repo, work_class) —
+outcomes whose standing pull
+request's newest recorded
+cross-model review verdict
+was a producer non-verdict
+(`failed`: the reviewer
+could not run; `skipped`:
+the change escalated before
+a model was asked) — over
+`review_unjudged_known`,
+every outcome whose standing
+PR carries any recorded
+verdict, approve, reject,
+failed or skipped alike.
+This is the review-pipeline
+coverage signal the
+verdict-conditioned policies
+structurally cannot see:
+`review-acceptance` and
+`review-defect-rate` both
+divide by approve/reject
+rows only, so a lane whose
+PRs keep drawing failed or
+skipped reviews reads an
+ordinary accept rate and
+defect share over the
+judged subset while most of
+its work never reached a
+verdict at all. The tally
+runs over every
+review-evidenced member
+outcome like the sibling
+evidence fields — held
+merges, resolved failures
+and in-flight claims alike
+— because the review record
+is written on the PR
+regardless of the job's
+merge resolution; an outcome
+whose standing PR carries no
+recorded review row
+contributes nothing: unknown
+review coverage is never
+scored as judged or
+unjudged. The share is
+correlational cohort
+evidence, never a causal
+claim — failed/skipped rows
+mix reviewer-infrastructure
+gaps with changes that
+escalated before review, and
+a fleet-wide reviewer outage
+or review-policy change hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its
+cohort outcomes carry a
+recorded review verdict —
+the same bar the sibling
+review policies apply to
+their own denominators;
+lanes below that bar stay
+unranked, and the policy
+reports
+`insufficient_support`
+(`no_review_unjudged_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose PRs keep failing
+to reach a verdict is the
+worse bet even when its
+judged accept rate looks
+clean — live keeps ties, and
+a disagreement means an
+evidenced lane strictly
+recorded a lower non-verdict
+share than the live lane's.
+Its evidence is the outcome
+fold the sync already reads,
+so `route-shadow-eval-sync`
+evaluates it beside
+`merge-review-block-rate` on
+every request — no separate
+journal — and `phm route
+shadow eval --policy
+review-unjudged-rate` runs
+the same comparison by hand.
+Each record's `lane_stats`
+entries also carry
+`review_unjudged_known` and
+`review_unjudged_rate` —
+divided by the same wider
+verdict coverage
+`review_known`'s approve/
+reject tally cannot see —
+for every policy, so the
+per-lane review non-verdict
+evidence rides the journal
+whatever pick the record
+names.
+
+A fifty-sixth registered
+policy, `launch-local-failure-rate`,
+ranks the same eligible
+candidates by the recorded
+local-infrastructure
+launch-failure share over
+each lane's launch-evidenced
+cohort outcomes in this
+(repo, work_class) —
+launch_failed receipts whose
+recorded `reason` names a
+death of the lane's own
+launch infrastructure
+(`launch_timeout`,
+`launch_interrupted`,
+`launch_script_error`,
+`local_backend_unavailable`,
+`resource_exhausted`) —
+over `launch_known`, the
+same dispatch-evidence
+coverage `launch-failure-rate`
+divides by. This is the
+lane-attributable slice of
+launch churn the sibling
+policies structurally cannot
+isolate: `launch-failure-rate`
+counts every classified
+launch_failed receipt alike,
+so a lane whose launches
+keep dying on a saturated
+host, a wedged local
+backend or a launcher
+timeout reads the same rate
+as a lane whose launches die
+on `provider_unavailable`
+or `authentication` — and
+the run-time wall policies
+(`provider-wall-rate`,
+`quota-wall-rate`) never see
+either side of this surface,
+because a launch that dies
+before any run exists leaves
+no autobackoff hold receipt
+for them to count. The tally
+runs over every launch-
+evidenced member outcome
+like the sibling evidence
+fields — held merges,
+resolved failures and
+in-flight claims alike —
+because the receipt records
+that a classified launch
+failure happened regardless
+of the job's merge
+resolution; an outcome whose
+retained window carries
+neither a claim nor a
+launch_failed receipt
+contributes nothing: unknown
+launch behavior is never
+scored as clean or locally
+churned. The share is
+correlational cohort
+evidence, never a causal
+claim — a fleet-wide
+launcher regression, a
+host-image fault or a shared
+local-backend outage hits
+every lane alike. A lane is
+evidenced only when at least
+`minSupport` (3) of its
+cohort outcomes carry
+recorded dispatch evidence —
+the same bar
+`launch-failure-rate`
+applies to its own
+denominator; lanes below
+that bar stay unranked, and
+the policy reports
+`insufficient_support`
+(`no_launch_local_failure_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+recorded share wins — a
+lane whose launches keep
+dying on its own
+infrastructure is the
+worse bet even when its
+total launch churn looks
+ordinary — live keeps ties,
+and a disagreement means an
+evidenced lane strictly
+recorded a lower local
+failure share than the live
+lane's. Its evidence is the
+outcome fold the sync
+already reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`review-unjudged-rate` on
+every request — no separate
+journal — and `phm route
+shadow eval --policy
+launch-local-failure-rate`
+runs the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry
+`launch_local_failure_rate`
+— divided by the same
+`launch_known` coverage
+`launch_fail_rate` reports —
+for every policy, so the
+per-lane local launch
+failure evidence rides the
+journal whatever pick the
+record names.
+
+A fifty-seventh registered
+policy, `diff-breadth`, ranks
+the same eligible candidates
+by the mean recorded
+`diff_files` over each lane's
+cohort outcomes in this
+(repo, work_class) — the
+finish row's
+`job_diff_metrics` file
+count for the job's final
+tracked tree against its
+launch base (tracked diff
+paths union untracked
+files, `BRIDGE_NOTES.md`
+excluded), kept
+newest-explicit-wins. This
+is the change-dispersion
+signal `diff-size`'s line
+volume structurally cannot
+see: two lanes can post
+identical `diff_lines`
+means while one spreads the
+same change across several
+times the files — the
+conflict surface a wide
+diff collides with on a
+moving master, the review
+spread attention divides
+across more files, and the
+mechanical-vs-semantic mix
+breadth carries surface
+only as downstream
+merge-queue friction and
+review load everywhere
+else — while this measures
+the recorded file counts
+themselves, the same
+`diff_lines`/`diff_files`
+pair the outcome fold joins
+per job, and the tune
+cohort's `diff_lines_mean`/
+`diff_files_mean` publish
+as advisory context. The
+file count stands even
+where the line total stayed
+unmeasurable — untracked
+files leave `diff_lines`
+null while `diff_files`
+still records — so this
+evidence base is at least
+as wide as `diff-size`'s,
+never narrower. The tally
+runs over every member
+outcome like the sibling
+evidence fields — the
+breadth is recorded when
+the job's last finish ran,
+before its merge
+resolution, so a
+finished-then-failed job
+still counts, and a
+recorded `0` — an empty
+finish's measured tree —
+counts as real breadth
+evidence (`empty-finish-rate`
+carries the waste verdict;
+the policies read the same
+rows differently on
+purpose) — and an outcome
+whose retained window
+recorded no usable file
+count contributes nothing,
+never a guessed breadth.
+Breadth is correlational
+cohort evidence, never a
+causal claim — it reflects
+the task's shape as much as
+the lane's discipline (a
+wide mechanical rename is
+not the same failure a
+scattered semantic change
+is), and a work_class
+cohort's task mix is
+uncontrolled. A lane is
+evidenced only when at
+least `minSupport` (3) of
+its cohort outcomes carry
+a recorded `diff_files`;
+lanes below that bar stay
+unranked, and the policy
+reports `insufficient_support`
+(`no_diff_breadth_evidence`)
+when no eligible lane
+reaches the bar, never a
+guessed pick. The lowest
+mean wins, live keeps ties,
+and a disagreement means an
+evidenced lane strictly
+undercut the live lane's
+recorded mean diff breadth.
+Its evidence is the outcome
+fold the sync already
+reads, so
+`route-shadow-eval-sync`
+evaluates it beside
+`launch-local-failure-rate`
+on every request — no
+separate journal — and
+`phm route shadow eval
+--policy diff-breadth` runs
+the same comparison by
+hand. Each record's
+`lane_stats` entries also
+carry `diff_files_known`/
+`diff_files_mean` for every
+policy, so the per-lane
+change-dispersion evidence
+rides the journal whatever
+pick the record names.

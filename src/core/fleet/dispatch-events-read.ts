@@ -55,8 +55,10 @@ async function readEventsTail(path: string, maxBytes: number): Promise<DispatchE
     try {
       const info = await file.stat();
       if (!info.isFile() || info.size <= 0) return absent;
-      const start = Math.max(0, info.size - maxBytes);
-      const bytes = Buffer.alloc(Math.min(info.size, maxBytes));
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, info.size - maxBytes - 1);
+      const bytes = Buffer.alloc(info.size - start);
       let offset = 0;
       while (offset < bytes.length) {
         const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);
@@ -64,7 +66,7 @@ async function readEventsTail(path: string, maxBytes: number): Promise<DispatchE
         offset += bytesRead;
       }
       const text = bytes.subarray(0, offset).toString('utf8');
-      const truncated = info.size > maxBytes;
+      const truncated = start > 0;
       return { text: start ? text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1) : text, truncated };
     } finally { await file.close(); }
   } catch { return absent; }

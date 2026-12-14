@@ -669,6 +669,17 @@ server-owned — the same `ASHLR_RUNS_DIR`/`~/.ashlr-runs` and
 `--legacy`/`--follow` stay on the `phm leader thread` spelling, which
 reads the Leader's own session thread this verb does not claim.
 
+`ashlr fleet leader-replies` is the fleet-CLI spelling of the ranked
+`leader.replies.v1` digest — the identical `parseCommsLeaderRepliesArgs`
+grammar and `readCommsLeaderReplies` projection the
+`fleet_leader_replies`/`ashlr_comms_leader_replies` MCP tools serve, so
+the surfaces can never disagree: `--limit`/`--contains`/`--since`/
+`--before` narrow both projections before the slice with the honest
+`filtered` pair, `--frame <cli>` prints the same entry lines under the
+shared OWNER THREAD markers, and the plan-log path stays server-owned —
+no `--file`, `--root` or clock retarget — while `replies sync` stays a
+CLI-only write on `phm leader replies`.
+
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
 chat and `phm leader replies` each print the same lines as one bounded block

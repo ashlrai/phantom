@@ -122,7 +122,11 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const lanePlan = fenced.capsLanePlan !== undefined && fenced.capsLanePlan.length > 0
       ? `; local-model caps ${fenced.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
-    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}`;
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const version = fenced.capsVersion !== undefined && fenced.capsVersion.length > 0
+      ? `; build caps ${fenced.capsVersion.join(',')} — \`phm node self-update\`` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}${version}`;
   })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,

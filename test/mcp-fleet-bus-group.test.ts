@@ -246,7 +246,8 @@ describe('fleet_bus_group reader', () => {
     const result = await readFleetBusGroup(
       parseFleetBusGroupArgs({ room: 'ops', topic: 'general', after: 3, matched: true })!,
       { subscribe, countMatches });
-    expect(countMatches).toHaveBeenCalledWith('ops', 'general', 3, undefined);
+    // No deps.options: the reader passes the default empty store options (#13728).
+    expect(countMatches).toHaveBeenCalledWith('ops', 'general', 3, undefined, {});
     expect(result).toMatchObject({
       status: 'ok', nextCursor: 9, matched: 4, matchedSkipped: 1, skipped: 0,
     });
@@ -260,7 +261,7 @@ describe('fleet_bus_group reader', () => {
       parseFleetBusGroupArgs({ room: 'ops', topic: 'general', with: 'agent:peer', matched: true })!,
       { subscribe, subscribeExchange: () => okPage({ messages: [] }), countMatches, countExchangeMatches });
     expect(subscribe).not.toHaveBeenCalled();
-    expect(countExchangeMatches).toHaveBeenCalledWith('ops', 'general', 'agent:peer', 0, undefined);
+    expect(countExchangeMatches).toHaveBeenCalledWith('ops', 'general', 'agent:peer', 0, undefined, {});
     expect(countMatches).not.toHaveBeenCalled();
     expect(result).toMatchObject({ status: 'ok', matched: 2, matchedSkipped: null });
   });

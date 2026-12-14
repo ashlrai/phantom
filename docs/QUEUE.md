@@ -1354,6 +1354,17 @@ retry, promotion of HOLD/PROPOSED, dispatch, or merge.
 missing operands fail before mutation. All commands support `--json`, including
 errors; failures return exit code 1. `list` and JSON export do not create files.
 
+Under `--json`, a failure prints the standard command envelope
+`{schemaVersion:1, command, error:{code, message, fix}}` on stdout — the same
+shape the node, fleet and org verbs answer — for the job commands and every
+other `phm queue` verb (`stuck`, `supply`, `stats`, `report`, `yield`, `wait`,
+`batches`, `autofill`, `visits-sync`, `dedupe`, `dupcheck`, `coalesce`,
+`supersede`, `top`, `lane`, `drop`). Argument refusals carry `code: "usage"`;
+the steering verbs keep their refusal vocabulary (`job-not-found`,
+`lane-closed`, `queue-missing`, `queue-busy`, `queue-too-large`) as
+`error.code`. Text mode is unchanged: the message on stderr, the same exit
+code.
+
 ## Contract and interoperability
 
 The canonical TypeScript contract and runtime validator are in

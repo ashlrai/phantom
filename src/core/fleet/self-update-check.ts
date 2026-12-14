@@ -9,7 +9,7 @@ import { homedir } from 'node:os';
 import { liveStatePath } from './build-last.js';
 import { readBuildLive, type BuildLiveOptions, type BuildLiveReport } from './build-live.js';
 
-export const SELF_UPDATE_CHECK_SCHEMA = 'self-update.check.v1';
+const SELF_UPDATE_CHECK_SCHEMA = 'self-update.check.v1';
 
 export interface SelfUpdateCheck {
   schema: typeof SELF_UPDATE_CHECK_SCHEMA;
