@@ -90,7 +90,7 @@ const clean = (value: string | null | undefined): string | null => {
 };
 
 /** Only http(s) links leave as a PR link. */
-function safeJobPrUrl(value: string | null | undefined): string | null {
+export function safeJobPrUrl(value: string | null | undefined): string | null {
   const text = clean(value);
   if (!text) return null;
   try {
