@@ -4,7 +4,7 @@
  * never pushes to the default branch, never uses --admin and never tags/deploys.
  */
 import { credentialExecFileSync as execFileSync } from '../integrations/secrets.js';
-import { appendFileSync, fchmodSync, mkdirSync, mkdtempSync, readSync, statSync, writeFileSync,
+import { appendFileSync, fchmodSync, mkdirSync, mkdtempSync, statSync, writeFileSync,
   lstatSync, realpathSync, rmdirSync, openSync, closeSync, fstatSync, readFileSync, constants, type Stats } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -16,6 +16,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import type { StewardReport } from '../steward/disk.js';
 import { readTelemetry } from '../metrics/telemetry.js';
 import { rollup } from '../metrics/scoring.js';
+import { readLedgerTailSync } from '../router/outcomes.js';
 
 export interface Evidence { ref: string; summary: string }
 /**
@@ -458,34 +459,17 @@ function validProposalPrRecord(value: unknown): value is ProposalPrRecord {
 export function readProposalPrs(opts: ProposalPrJournalOptions = {}): ProposalPrRecord[] {
   try {
     const path = opts.journalPath ?? proposalPrJournalPath();
-    const size = journalFileSize(path);
-    if (size === 0) return [];
-    const start = size > PROPOSAL_PR_JOURNAL_MAX_BYTES ? size - PROPOSAL_PR_JOURNAL_MAX_BYTES : 0;
-    const length = size - start;
-    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    try {
-      const buf = Buffer.alloc(length);
-      let offset = 0;
-      while (offset < length) {
-        const bytesRead = readSync(fd, buf, offset, length - offset, start + offset);
-        if (!bytesRead) return [];
-        offset += bytesRead;
-      }
-      const text = buf.toString('utf8');
-      const firstNewline = start > 0 ? text.indexOf('\n') : -1;
-      const body = firstNewline >= 0 ? text.slice(firstNewline + 1) : start > 0 ? '' : text;
-      const rows: ProposalPrRecord[] = [];
-      for (const line of body.split('\n')) {
-        if (line.trim() === '') continue;
-        try {
-          const parsed: unknown = JSON.parse(line);
-          if (validProposalPrRecord(parsed)) rows.push(parsed);
-        } catch { /* a malformed line is skipped, never fatal */ }
-      }
-      return rows;
-    } finally {
-      closeSync(fd);
+    const text = readLedgerTailSync(path, PROPOSAL_PR_JOURNAL_MAX_BYTES);
+    if (text === null) return [];
+    const rows: ProposalPrRecord[] = [];
+    for (const line of text.split('\n')) {
+      if (line.trim() === '') continue;
+      try {
+        const parsed: unknown = JSON.parse(line);
+        if (validProposalPrRecord(parsed)) rows.push(parsed);
+      } catch { /* a malformed line is skipped, never fatal */ }
     }
+    return rows;
   } catch {
     return [];
   }

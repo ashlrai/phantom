@@ -146,7 +146,7 @@ export function nodeAuthOf(verdict: GhAuthVerdict): NodeAuth {
  * personal access token reports no OAuth scopes at all, so its permissions
  * can be neither confirmed nor ruled out), a malformed body or a probe
  * that could not run — never a verdict either way. */
-export type GhScopesVerdict = 'ok' | 'missing' | 'unknown';
+type GhScopesVerdict = 'ok' | 'missing' | 'unknown';
 
 /** The scopes that satisfy the fork pull-request path's writes on the
  * public canonical repository: full `repo` (which implies `public_repo`)

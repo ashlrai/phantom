@@ -23,6 +23,7 @@ import {
   foldSpendCosts,
   readLedgerFile,
   readLedgerTail,
+  readLedgerTailSync,
   readRouterOutcomes,
   ROUTER_OUTCOME_LEDGER_LIMIT,
   type CrossReviewDecisionEvidence,
@@ -1629,6 +1630,47 @@ describe('router outcome ledger (612S preservation)', () => {
     symlinkSync(target, ledgerPath(linkRoot));
     expect(await readLedgerTail(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
     expect(await readLedgerFile(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
+  });
+
+  it('sync tail reader keeps the same whole-line window as the async reader', async () => {
+    const root = runsDir('aaaa\nbbbb\ncccc\n');
+    // 'bbbb' begins a whole line inside the 10-byte window: the byte before
+    // the window proves it, so both readers keep it. The pre-dedup sync
+    // copies opened the window one byte later and dropped the line.
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('bbbb\ncccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 10)).toMatchObject({ text: 'bbbb\ncccc\n' });
+    // A window starting mid-line drops the partial 'bbbb' the same way.
+    expect(readLedgerTailSync(ledgerPath(root), 9)).toBe('cccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 9)).toMatchObject({ text: 'cccc\n' });
+    // File fits the bound: whole text either way.
+    expect(readLedgerTailSync(ledgerPath(root), 15)).toBe('aaaa\nbbbb\ncccc\n');
+    expect(readLedgerTailSync(ledgerPath(root))).toBe('aaaa\nbbbb\ncccc\n');
+  });
+
+  it('sync tail reader uses byte boundaries and drops a parseable suffix of a cut line', () => {
+    const receipt = '{"job":"T1"}\n';
+    const root = runsDir(`é\n${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe(receipt);
+    writeFileSync(ledgerPath(root), `é${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe('');
+  });
+
+  it('sync tail reader yields empty text when the window holds no newline', () => {
+    const root = runsDir('x'.repeat(20)); // one unterminated line, no '\n'
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('');
+  });
+
+  it('sync tail reader collapses every refusal to null', () => {
+    expect(readLedgerTailSync(join(runsDir(), 'metrics', 'jobs.jsonl'))).toBeNull();
+    const dirRoot = runsDir();
+    mkdirSync(ledgerPath(dirRoot), { recursive: true });
+    expect(readLedgerTailSync(ledgerPath(dirRoot))).toBeNull();
+    const linkRoot = runsDir();
+    const target = join(linkRoot, 'real.jsonl');
+    writeFileSync(target, '{"job":"S1"}\n');
+    mkdirSync(join(linkRoot, 'metrics'));
+    symlinkSync(target, ledgerPath(linkRoot));
+    expect(readLedgerTailSync(ledgerPath(linkRoot))).toBeNull();
   });
 
   it('leaves fixtures byte-identical and unmodified by reads', async () => {

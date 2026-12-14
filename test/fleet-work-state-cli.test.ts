@@ -95,8 +95,20 @@ it('--frame refuses a missing, repeated, unknown or flag-looking value', async (
     ['--evidence', file, '--frame=claude'],
     ['--evidence', file, '--frame', 'claude', '--frame', 'codex'],
     ['--frame', 'claude'],
-  ]) expect(await cmdFleetWorkState(args)).toBe(2);
-  expect(log).not.toHaveBeenCalled();
+  ]) {
+    const before = log.mock.calls.length;
+    expect(await cmdFleetWorkState(args)).toBe(2);
+    // A --json usage refusal answers the typed command envelope on
+    // stdout; every other refusal stays stderr-only.
+    if (args.includes('--json')) {
+      expect(log.mock.calls.length).toBe(before + 1);
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+        schemaVersion: 1, command: 'work-state', readOnly: true,
+        error: { code: 'usage', fix: 'Run: phm fleet work-state --help' } });
+    } else {
+      expect(log.mock.calls.length).toBe(before);
+    }
+  }
   expect(err).toHaveBeenCalled();
 });
 

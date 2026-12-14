@@ -7,7 +7,8 @@
   "bump-minor-pre-major": false,
   "packages": {
     ".": {
-      "package-name": "@ashlr/phantom"
+      "package-name": "@ashlr/phantom",
+      "release-as": "4.0.0"
     }
   },
   "versioning": "always-bump-patch",

@@ -7,7 +7,7 @@
  */
 import { WORKLOG_DEFAULT_HOURS, type WorklogEntry, type WorklogReport } from './worklog.js';
 
-export const WORKLOG_PRS_SCHEMA = 'fleet.worklog-prs.v1';
+const WORKLOG_PRS_SCHEMA = 'fleet.worklog-prs.v1';
 const HOUR_MS = 3_600_000;
 
 export interface ShippedPr {

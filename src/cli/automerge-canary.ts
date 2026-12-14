@@ -586,7 +586,10 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
 
   if (subcommand === '--help' || subcommand === '-h' || subcommand === 'help') {
     if (rest.length > 0) {
-      process.stderr.write(`${help()}\n`);
+      // Help with trailing args is a usage refusal: --json gets the same
+      // machine-readable refusal every other bad invocation prints.
+      if (jsonRequested(args)) emit(refusal(subcommand, 'usage'), true, '', true);
+      else process.stderr.write(`${help()}\n`);
       return 2;
     }
     process.stdout.write(`${help()}\n`);
@@ -595,7 +598,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
 
   if (subcommand === 'status') {
     if (!validJsonOnly(rest)) {
-      emit(refusal('status', 'usage'), jsonRequested(rest), `${help()}\nerror: status accepts only --json`, true);
+      emit(refusal('status', 'usage'), jsonRequested(args), `${help()}\nerror: status accepts only --json`, true);
       return 2;
     }
     const read = automergeCanaryStatus();
@@ -605,7 +608,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
 
   if (subcommand === 'report') {
     if (!validJsonOnly(rest)) {
-      emit(refusal('report', 'usage'), jsonRequested(rest), `${help()}\nerror: report accepts only --json`, true);
+      emit(refusal('report', 'usage'), jsonRequested(args), `${help()}\nerror: report accepts only --json`, true);
       return 2;
     }
     const read = automergeCanaryStatus();
@@ -621,7 +624,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
     if (!parsed.ok) {
       // A --help/-h here is refused like the other custody verbs: usage, exit 2.
       const usage = rest.includes('--help') || rest.includes('-h') ? `${help()}\n` : '';
-      emit(refusal('prepare-shadow', parsed.reason), jsonRequested(rest), `${usage}error: ${parsed.reason}`, true);
+      emit(refusal('prepare-shadow', parsed.reason), jsonRequested(args), `${usage}error: ${parsed.reason}`, true);
       return 2;
     }
     let cfg: import('../core/types.js').AshlrConfig;
@@ -678,7 +681,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
     if (!parsed.ok) {
       // A --help/-h here is refused like the other custody verbs: usage, exit 2.
       const usage = rest.includes('--help') || rest.includes('-h') ? `${help()}\n` : '';
-      emit(refusal('activate-shadow', parsed.reason), jsonRequested(rest), `${usage}error: ${parsed.reason}`, true);
+      emit(refusal('activate-shadow', parsed.reason), jsonRequested(args), `${usage}error: ${parsed.reason}`, true);
       return 2;
     }
     const input = readBoundedJsonFile(parsed.input);
@@ -702,7 +705,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
 
   if (subcommand === 'halt') {
     if (!validJsonOnly(rest)) {
-      emit(refusal('halt', 'usage'), jsonRequested(rest), `${help()}\nerror: halt accepts only --json`, true);
+      emit(refusal('halt', 'usage'), jsonRequested(args), `${help()}\nerror: halt accepts only --json`, true);
       return 2;
     }
     const json = rest.includes('--json');
@@ -759,7 +762,7 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
 
   if (subcommand === 'reconcile') {
     if (!validJsonOnly(rest)) {
-      emit(refusal('reconcile', 'usage'), jsonRequested(rest), `${help()}\nerror: reconcile accepts only --json`, true);
+      emit(refusal('reconcile', 'usage'), jsonRequested(args), `${help()}\nerror: reconcile accepts only --json`, true);
       return 2;
     }
     emit(
@@ -772,11 +775,11 @@ export async function cmdAutoMergeCanary(args: string[]): Promise<number> {
   }
 
   if (subcommand === 'activate-enforce' || subcommand === 'enforce') {
-    const json = jsonRequested(rest);
+    const json = jsonRequested(args);
     emit(refusal(subcommand, 'enforce-unsupported'), json, 'error: enforce mode is unsupported', true);
     return 1;
   }
 
-  emit(refusal(subcommand, 'unknown-command'), jsonRequested(rest), `${help()}\nerror: unknown subcommand: ${subcommand}`, true);
+  emit(refusal(subcommand, 'unknown-command'), jsonRequested(args), `${help()}\nerror: unknown subcommand: ${subcommand}`, true);
   return 2;
 }

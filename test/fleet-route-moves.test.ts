@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { routeMoves, readRouteMoves } from '../src/core/fleet/route-moves.js';
+import { routeMoves, readRouteMoves, ROUTE_MOVES_TAIL_BYTES } from '../src/core/fleet/route-moves.js';
+import { journalStartIso, localTimestamp } from '../src/core/fleet/runs-parked-queue.js';
 import { cmdFleetRouteMoves } from '../src/cli/fleet-route-moves.js';
 
 const stamp = (date: Date) => {
@@ -115,6 +116,29 @@ describe('fleet route moves', () => {
       expect(streamed).toEqual(routeMoves(`${text}\n${row(now - 3000, 'ROUTE job e -> f (tier mid)')}\n`, 6, now));
       expect(streamed.moves).toBe(2); expect(streamed.refused).toBe(1);
       await expect(readRouteMoves(join(root, 'missing.log'), 6, now)).rejects.toThrow();
+    } finally { await rm(root, { recursive: true, force: true }); }
+  });
+  it('reports journalStart as the oldest timestamped line the fold saw, null when none', () => {
+    const text = ['leading noise', '2020-05-05 05:05:05 old stamp', row(now - 1000, 'ROUTE job a -> b (tier work)')].join('\n');
+    // The evidence floor is the first stamped line, even one outside the count window.
+    expect(routeMoves(text, 6, now).journalStart).toBe(journalStartIso(text));
+    expect(routeMoves(text, 6, now).journalStart).toBe(new Date(localTimestamp('2020-05-05 05:05:05').ms).toISOString());
+    expect(routeMoves('no stamps at all', 6, now).journalStart).toBeNull();
+  });
+  it('reads only the bounded tail of a large journal and reports the retained floor', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'route-moves-tail-'));
+    try {
+      const path = join(root, 'dispatch-events.log');
+      const head = row(now - 1000, 'ROUTE headjob a -> b (tier work)');
+      const tail = row(now - 500, 'ROUTE tailjob c -> d (tier work)');
+      // One giant unstamped filler line pushes the head event past the tail bound,
+      // so only the newest bytes — ending at the tail event — are folded.
+      const filler = 'x'.repeat(ROUTE_MOVES_TAIL_BYTES + 4096);
+      await writeFile(path, `${head}\n${filler}\n${tail}\n`);
+      const report = await readRouteMoves(path, 6, now);
+      expect(report.moves).toBe(1);
+      expect(report.pairs).toEqual([{ from: 'c', to: 'd', moves: 1, refused: 0 }]);
+      expect(report.journalStart).toBe(journalStartIso(`${tail}\n`));
     } finally { await rm(root, { recursive: true, force: true }); }
   });
   it('reads the overridden root, supports JSON and validates arguments', async () => {

@@ -150,7 +150,7 @@ describe('phm queue coalesce', () => {
     expect(await readFile(file, 'utf8')).toBe(burstText);
     log.mockClear();
     expect(await cmdQueueCoalesce([file, '--apply', '--out', out, '--json'])).toBe(1);
-    expect(JSON.parse(printed()[0]!).error).toMatch(/already has a coalesce plan/);
+    expect(JSON.parse(printed()[0]!).error.message).toMatch(/already has a coalesce plan/);
     expect(await readFile(join(out, 'router-queue.original.md'), 'utf8')).toBe(burstText);
   });
 

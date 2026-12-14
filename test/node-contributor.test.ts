@@ -616,6 +616,33 @@ describe('node contributor argument handling', () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  // The read-only contributor commands — the bare plan and `status` — mark
+  // their success envelopes readOnly like the sibling node status/list/plan/
+  // result reports, so a usage failure on the same invocation carries the
+  // marker too: a --json consumer tells a report from an actionable reply
+  // without re-running to learn which it almost got. join enrolls and leave
+  // revokes, and an unknown verb proves nothing, so those failures stay
+  // unmarked.
+  it.each([
+    [['contributor', 'status', 'extra', '--json'], true],
+    [['contributor', 'status', '--json', '--json'], true],
+    [['contributor', '--json', '--json'], true],
+    [['contributor', '--bogus', '--json'], true],
+    [['contributor', '--bogus', 'status', '--json'], true],
+    [['contributor', 'join', 'extra', '--json'], false],
+    [['contributor', 'leave', 'extra', '--json'], false],
+    [['contributor', 'bogus', '--json'], false],
+    [['contributor', 'join', '--json', '--json'], false],
+  ])('marks the usage envelope readOnly only for read-only invocations %j (%#)', async (args: string[], readOnly: boolean) => {
+    const { log, error } = capture();
+    expect(await cmdNode(args)).toBe(2);
+    expect(log).toHaveBeenCalledTimes(1);
+    const parsed = JSON.parse(log.mock.calls[0]![0] as string);
+    expect(parsed).toMatchObject({ schemaVersion: 1, command: 'contributor', error: { code: 'usage' } });
+    expect(parsed.readOnly).toBe(readOnly ? true : undefined);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   // The usage error names the constraint that failed, not a bare "invalid
   // arguments": a first-run contributor's only signal is error.message, and
   // the specific line answers the mistake directly. Argument values are
@@ -865,7 +892,8 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
       { id: 'needs-gh', state: 'pending', owner: 'mason', requires: ['gh'] },
       // A real missing cap joins capsNeeded.
       { id: 'needs-deploy', state: 'pending', owner: 'mason', requires: ['deploy'] },
-      // Join-managed caps fence on caps but stay out of capsNeeded.
+      // Join-managed caps fence on caps but stay out of capsNeeded: the
+      // version marker lands on capsVersion, the lane cap on capsLanePlan.
       { id: 'needs-version', state: 'pending', owner: 'mason', requires: ['phm-99.0.0'] },
       { id: 'needs-omlx', state: 'pending', owner: 'mason', requires: ['omlx'] },
       // This session's own decline fences with no cap or auth kind.
@@ -876,7 +904,7 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     expect(out).toEqual([
       expect.objectContaining({
         nodeId: 'worker', openJobs: 1,
-        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'] },
+        fenced: { jobs: 5, caps: 3, auth: 1, declined: 1, capsNeeded: ['deploy'], capsLanePlan: ['omlx'], capsVersion: ['phm-99.0.0'] },
       }),
     ]);
   });
@@ -904,6 +932,50 @@ describe('contributorLocalNodes projects the local registry snapshot', () => {
     // The same claims under a dead leader epoch act for nobody.
     s.leader = null;
     expect(contributorLocalNodes(s)[0]).toMatchObject({ openJobs: 2, running: 0 });
+  });
+
+  it('names the pull command only on a node the router plan routes work to', () => {
+    // `pull` is the claim counterpart to `leave`: present exactly when
+    // planRoutes assigns this node a job on this read — the same plan,
+    // clock and owner scope `phm node pull` runs — so the field names the
+    // command that returns work rather than one that would answer empty.
+    const s = state([
+      { nodeId: 'worker', session: 1, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'idle', session: 2, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'expired', session: 3, heartbeatAt: 100_000, expiresAt: 300_000,
+        owners: ['mason'], caps: ['build'] },
+      // Session still live but the heartbeat is past NODE_OFFLINE_MS — the
+      // renew-only record the router offers nothing.
+      { nodeId: 'stale', session: 4, heartbeatAt: 99_000, expiresAt: 500_000,
+        owners: ['mason'], caps: ['build'] },
+      { nodeId: 'other-scope', session: 5, heartbeatAt: 399_900, expiresAt: 500_000,
+        owners: ['team'], caps: ['build'] },
+    ], 400_000, [
+      { id: 'plain', state: 'pending', owner: 'mason' },
+      { id: 'team-job', state: 'pending', owner: 'team' },
+    ]);
+    const out = contributorLocalNodes(s);
+    const byId = new Map(out.map(n => [n.nodeId, n]));
+    // worker and idle are both live and in mason's scope, but planRoutes
+    // sends each job to exactly one best node: 'plain' goes to the
+    // lexicographically-first live candidate and 'team-job' to other-scope,
+    // so only those two rows carry the claim command.
+    const assigned = out.filter(n => n.pull !== undefined).map(n => n.nodeId).sort();
+    expect(assigned).toEqual(expect.arrayContaining(['other-scope']));
+    expect(byId.get('other-scope')!.pull).toBe('phm node pull --node other-scope --session 5');
+    // The mason-scope job lands on one of worker/idle; whichever wins carries
+    // the command and the loser does not — never both, never neither.
+    const masonPull = ['worker', 'idle'].filter(id => byId.get(id)!.pull !== undefined);
+    expect(masonPull).toHaveLength(1);
+    expect(byId.get(masonPull[0]!)!.pull).toBe(`phm node pull --node ${masonPull[0]} --session ${masonPull[0] === 'worker' ? 1 : 2}`);
+    // An expired session, a heartbeat-stale node and a live node whose scope
+    // the pending jobs never enter are never route targets, so no pull.
+    expect(byId.get('expired')!.pull).toBeUndefined();
+    expect(byId.get('stale')!.pull).toBeUndefined();
+    // Every row still carries its leave command regardless of routing.
+    for (const n of out) expect(n.leave).toBe(`phm node leave --node ${n.nodeId} --session ${n.session}`);
   });
 });
 

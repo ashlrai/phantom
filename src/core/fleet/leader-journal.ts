@@ -100,8 +100,10 @@ async function readTail(path: string): Promise<{ text: string; truncated: boolea
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error('invalid source');
-    const start = Math.max(0, stat.size - TAIL_BYTES);
-    const buffer = Buffer.alloc(Math.min(stat.size, TAIL_BYTES));
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - TAIL_BYTES - 1);
+    const buffer = Buffer.alloc(Math.min(stat.size, TAIL_BYTES + 1));
     let used = 0;
     while (used < buffer.length) {
       const { bytesRead } = await file.read(buffer, used, buffer.length - used, start + used);

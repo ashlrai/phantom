@@ -8,7 +8,17 @@
  * `buildFleetEvalReport` (the fold `phm fleet eval-report` prints) joins
  * those rows through metrics/jobs.jsonl into per-lane, per-tier,
  * per-lane+tier, per-repo and per-model durability tallies — which parts
- * of the fleet produce work that holds. Until now that answer only ever
+ * of the fleet produce work that holds. The fold also joins the two
+ * standing post-merge evidence sets every sibling outcome consumer
+ * folds: the resolved standing revert union (improve/reverted.ts's
+ * revertedPrKeys — the outcome ledger, cloud tasks' revertedBy, the
+ * revert-outcomes scan journal, the same post-merge observations and
+ * the authority ledger's chain-verified revert:landed rows) and the
+ * red-master journal's recorded culprit PRs (metrics/red-master.jsonl,
+ * the merge-bisect tail bound) — reverts and regressions the
+ * observation passes have not reached yet still count as adverse, the
+ * same recall `phm fleet outcomes`, `phm fleet eval-report` and
+ * `phm select` already apply. Until now that answer only ever
  * reached the report itself (and the standing merge pass's internal
  * pacing read): a lane whose merges keep coming back reverted, a tier
  * whose diffs keep needing follow-up fixes, or a repository whose
@@ -21,9 +31,11 @@
  * Honesty rules, same as every other backlog source:
  *  - Read-only. metrics/jobs.jsonl is read through readLedgerTail's
  *    bounded no-follow tail (ROUTER_OUTCOME_LEDGER_LIMIT — the same bound
- *    the sibling feeders apply) and the observation ledger through
- *    readPostMergeObservations' verified private-file read; nothing is
- *    written and no network is touched.
+ *    the sibling feeders apply), metrics/red-master.jsonl through the
+ *    merge-bisect tail bound (MERGE_BISECT_TAIL_BYTES), the observation
+ *    ledger through readPostMergeObservations' verified private-file
+ *    read, and the standing revert union through each source's own
+ *    guarded read; nothing is written and no network is touched.
  *  - Healthy-only evidence bar. A missing or unreadable jobs ledger
  *    yields no items, and a degraded observation read (conflicts,
  *    invalid rows, byte/row limits, io errors) withholds the whole
@@ -31,7 +43,10 @@
  *    the sibling convention is that partially corrupt evidence stays
  *    quiet rather than queueing work on a guess. A genuinely absent
  *    observation ledger is a clean empty source: no adverse rows, no
- *    items.
+ *    items. The standing joins degrade independently: an unreadable
+ *    revert or red-master source contributes no keys of its own and
+ *    reports its state in the fold's sources block, never a fabricated
+ *    verdict and never a withheld observation channel.
  *  - Recurring means recorded. A group emits only at
  *    POSTMERGE_RECURRING adverse outcomes (reverted + regressed +
  *    followed-up) inside the report window — the fleet's
@@ -50,14 +65,14 @@
  *    repository ('phantom'); a repository item emits for whichever
  *    target the fold's repo name matches.
  *  - The fold's own honesty carries through. The report is built with
- *    no gh export — the same evidence bar the standing merge pass's
- *    evalReport dep applies — so 'stable' is unreachable and the
- *    durability rate/resolved figures are degenerate (they would read
- *    0% whenever any adverse row exists). Items therefore quote only
- *    what the fold actually measured: merged, reverted, regressed,
- *    followed-up, pending and unobserved counts plus the
- *    deterministic/heuristic confidence split off the attributed pull
- *    requests — never a durability percentage.
+ *    no gh export, so 'stable' is unreachable and the durability
+ *    rate/resolved figures are degenerate (they would read 0% whenever
+ *    any adverse row exists) — the standing joins add adverse evidence,
+ *    never a stability verdict. Items therefore quote only what the
+ *    fold actually measured: merged, reverted, regressed, followed-up,
+ *    pending and unobserved counts plus the deterministic/heuristic
+ *    confidence split off the attributed pull requests — never a
+ *    durability percentage.
  *  - Dedup is downstream. The item id embeds a stable hash of the group
  *    identity (dimension + recorded group name — never the counts or
  *    timestamps), so a refresh re-derives the same id and
@@ -78,14 +93,23 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   buildFleetEvalReport,
+  type EvalBreakageJoin,
   type EvalGroupRow,
   type EvalObservationRow,
   type EvalPullRequest,
+  type EvalRevertJoin,
   type FleetEvalReport,
 } from '../fleet/eval-report.js';
 import { readPostMergeObservations } from '../fleet/post-merge-observations.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
+import {
+  MERGE_BISECT_TAIL_BYTES,
+  redMasterBreakageKeys,
+  RED_MASTER_JOURNAL_RELATIVE,
+} from './merge-bisect-backlog.js';
+import { readRevertOutcomeRecords, type RevertLedgerRead } from './revert-ledger.js';
+import { standingRevertedPrKeys } from './reverted.js';
 
 /** Items one call may emit; group cells are bounded upstream but unbounded in practice. */
 export const POSTMERGE_MAX_ITEMS = 8;
@@ -127,6 +151,20 @@ export interface PostMergeItemsOptions {
    * confidence }.
    */
   observations?: { sourceState: 'healthy' | 'missing' | 'degraded'; rows: EvalObservationRow[] };
+  /**
+   * Standing revert join forwarded to the fold (tests); undefined
+   * resolves the live union — standingRevertedPrKeys(), the same set
+   * `phm fleet outcomes`, `phm fleet eval-report` and `phm select`
+   * fold. null reports the channel 'unreported' and joins nothing.
+   */
+  revertJoin?: EvalRevertJoin | null;
+  /**
+   * Red-master breakage join forwarded to the fold (tests); undefined
+   * reads the bounded tail of <runsDir>/metrics/red-master.jsonl —
+   * the same journal `phm fleet eval-report` folds. null reports
+   * 'unreported' and joins nothing.
+   */
+  breakageJoin?: EvalBreakageJoin | null;
   /** Report window in days (default POSTMERGE_WINDOW_DAYS). */
   windowDays?: number;
   /** Most items one call emits (default POSTMERGE_MAX_ITEMS, hard-capped). */
@@ -230,7 +268,7 @@ function postMergePrompt(candidate: GroupCandidate, report: FleetEvalReport): st
     tally + confidence + exampleLine,
     '',
   ];
-  const evidence = 'The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR); `phm fleet eval-report --json` folds the same inputs into per-lane, per-tier, per-lane+tier, per-repo and per-model durability tallies.';
+  const evidence = 'The evidence is $ASHLR_HOME/fleet/post-merge-observations.jsonl (signed, observation-only) joined to metrics/jobs.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR), plus the standing revert union (the improve outcome ledger, cloud tasks, the revert-outcomes scan journal, post-merge observations and the authority index — improve/reverted.ts) and the metrics/red-master.jsonl culprit keys every sibling outcome consumer folds; `phm fleet eval-report --json` folds the same inputs into per-lane, per-tier, per-lane+tier, per-repo and per-model durability tallies.';
   const body: Record<GroupCandidate['dim'], string> = {
     lane: [
       evidence,
@@ -283,6 +321,46 @@ function postMergeItem(candidate: GroupCandidate, report: FleetEvalReport, repo:
 }
 
 /**
+ * The standing revert join's live read — the same resolved set
+ * `phm fleet outcomes`, `phm fleet eval-report` and `phm select` fold
+ * (standingRevertedPrKeys: the improve outcome ledger, cloud tasks, the
+ * revert-outcomes scan journal, post-merge observations and the
+ * authority index). The scan journal is read once and shared so
+ * ledgerState reports exactly the read the fold consumed; a failed
+ * read is 'unreadable' and contributes no scan keys while the sibling
+ * sources still fold — the same wiring src/cli/fleet-eval-report.ts
+ * applies.
+ */
+function liveRevertJoin(): EvalRevertJoin {
+  let scan: RevertLedgerRead;
+  try {
+    scan = readRevertOutcomeRecords();
+  } catch {
+    scan = { records: [], intact: false, reasons: ['read-failed'], state: 'unreadable' };
+  }
+  const ledgerState = scan.state === 'missing' ? 'missing'
+    : scan.state === 'read' ? 'read'
+    : scan.reasons.includes('ledger-too-large') ? 'too-large' : 'unreadable';
+  return { keys: standingRevertedPrKeys(undefined, undefined, scan), ledgerState };
+}
+
+/**
+ * The red-master breakage join's live read: the bounded no-follow tail of
+ * <runsDir>/metrics/red-master.jsonl folded to standing `owner/repo#n`
+ * culprit keys — the same journal and bound `phm fleet eval-report`
+ * applies. A missing or unreadable journal contributes no keys and
+ * reports its own state; it never withholds the observation-ledger
+ * evidence beside it.
+ */
+async function liveBreakageJoin(journalPath: string): Promise<EvalBreakageJoin> {
+  const tail = await readLedgerTail(journalPath, MERGE_BISECT_TAIL_BYTES);
+  if (tail.state !== 'read') {
+    return { keys: new Set<string>(), state: tail.state, truncated: false };
+  }
+  return { keys: redMasterBreakageKeys(tail.text), state: 'read', truncated: tail.truncated };
+}
+
+/**
  * Backlog items for recurring adverse post-merge outcomes, strongest
  * evidence first. Total: any read, degraded source or fold failure
  * yields no items rather than throwing into discovery.
@@ -323,6 +401,16 @@ export async function postMergeBacklogItems(opts: PostMergeItemsOptions): Promis
       observations,
       nowMs: (opts.now ?? new Date()).getTime(),
       windowDays: opts.windowDays ?? POSTMERGE_WINDOW_DAYS,
+      // The same standing post-merge evidence joins every sibling outcome
+      // consumer folds: the resolved standing revert union and the
+      // red-master journal's recorded culprit PRs. Each resolves
+      // independently and fails closed — an unreadable journal
+      // contributes no keys, never a fabricated verdict, and never
+      // withholds the observation-ledger evidence beside it.
+      revertJoin: opts.revertJoin !== undefined ? opts.revertJoin : liveRevertJoin(),
+      breakageJoin: opts.breakageJoin !== undefined
+        ? opts.breakageJoin
+        : await liveBreakageJoin(join(runsDir, RED_MASTER_JOURNAL_RELATIVE)),
     });
 
     const candidates: GroupCandidate[] = [];

@@ -20,19 +20,15 @@
  * receipts — the comparison the policy exists to measure.
  *
  * Every registered policy the run's evidence supports evaluates each
- * request: class-failure-avoidance, tokens-per-merge, ci-first-pass,
- * wall-time-per-merge, review-acceptance, merge-latency,
- * empty-finish-rate, merge-queue-friction, review-load,
- * launch-failure-rate, provider-wall-rate, empty-error-rate,
- * pool-throttle-rate, queue-wait, nonzero-exit-rate, revert-rate,
- * publish-yield, empty-starvation-rate, pool-pct-per-merge,
- * publish-wait, diff-size, session-handoff-rate and
- * launch-give-up-rate always — all
- * twenty-three rank on the outcome fold the run already reads — and
+ * request: every name in SHADOW_POLICY_NAMES except tune-weights always —
+ * all of them rank on the outcome fold the run already reads — and
  * tune-weights whenever the router.weights.v1 journal
  * (metrics/router-weights.jsonl, read through readTuneWeightTable)
  * retains at least one class-scoped
- * proposal — the first consumer that journal ever had. Each policy's
+ * proposal — the first consumer that journal ever had. The evaluated set
+ * derives from the registry itself, so a policy added to
+ * SHADOW_POLICY_NAMES is evaluated here by construction and can never be
+ * silently left out of the production evidence channel. Each policy's
  * record is
  * independent evidence: a failed evaluation or append is counted and
  * skipped like any poison row, while the per-run cap admits a request
@@ -52,9 +48,16 @@
  *    and the offset never passes a row still awaiting evaluation. When the
  *    sources/outcomes/quality reads cannot produce evidence the run
  *    defers — offset stays, rows wait for the next cadence.
- *  - Evaluation is capped per run (MAX_SHADOW_EVALS_PER_RUN) so a backlog
- *    drains over successive ticks instead of one unbounded pass; the
- *    signal aborts between rows.
+ *  - Evaluation is capped per run so a backlog drains over successive
+ *    ticks instead of one unbounded pass; the signal aborts between
+ *    rows. The default budget is request-denominated — it floors at
+ *    MAX_SHADOW_REQUESTS_PER_RUN fully-evaluated request rows at the
+ *    current registry size, so registering another policy never
+ *    silently shrinks the drain rate the way the flat
+ *    MAX_SHADOW_EVALS_PER_RUN record cap did (100 records fit ~9
+ *    requests at the original ~11-policy registry but barely one at
+ *    ~56). An explicit opts.maxEvals stays record-denominated — the
+ *    override contract callers and tests rely on.
  *  - Nothing here routes, dispatches or mutates live state — records are
  *    advisory evidence for the shadow report and backlog feeds.
  */
@@ -70,10 +73,7 @@ import {
   readRouterOutcomes, resolveRouterRunsDir, type RouterOutcome,
 } from './outcomes.js';
 import {
-  CI_FIRST_PASS_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, parseShadowRouteRequestRow, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, recordShadowPolicyDecision,
-  REVERT_RATE_SHADOW_POLICY,
-  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY,
-  WALL_TIME_PER_MERGE_SHADOW_POLICY,
+  evaluateShadowPolicy, parseShadowRouteRequestRow, recordShadowPolicyDecision, SHADOW_POLICY_NAMES, SHADOW_REQUESTS_LEDGER_RELATIVE, TUNE_WEIGHTS_SHADOW_POLICY,
   type ShadowPolicyName, type ShadowPolicyRecord, type ShadowRouteRequestRow,
 } from './shadow-policy.js';
 import { readTuneWeightTable, type TuneWeightTableRead } from './tune-weight-ledger.js';
@@ -84,6 +84,16 @@ export const SHADOW_EVAL_STATE_SCHEMA = 'route.shadow-eval-state.v1' as const;
 const MAX_REQUEST_BYTES_PER_RUN = 4 * 1024 * 1024;
 /** Evaluations one run may append; bounds the per-tick cost of a deep backlog. */
 export const MAX_SHADOW_EVALS_PER_RUN = 100;
+/**
+ * Request rows the default per-run budget fully evaluates. The flat
+ * MAX_SHADOW_EVALS_PER_RUN record cap sized the drain when the registry
+ * held ~11 policies (~9 requests per run); as policies registered the
+ * same cap admitted fewer and fewer requests until ~56 policies left
+ * one per cadence — a silent starvation of every policy's evidence.
+ * Flooring the default budget at this many requests restores the
+ * original drain design point and holds it as the registry grows.
+ */
+export const MAX_SHADOW_REQUESTS_PER_RUN = 10;
 
 export interface ShadowEvalSyncDeps {
   /** Route sources for candidate enumeration; default loadRouteSources + withRunwayYield. */
@@ -259,6 +269,12 @@ export async function syncRouteShadowEvaluations(opts: {
 
   let evaluated = 0, failed = 0, deferredRows = 0, finished = 0;
   let offset = baseOffset;
+  // The effective per-run record budget both cap checks read. It starts
+  // at the caller's record-denominated maxEvals and, on the default
+  // path only, floors at MAX_SHADOW_REQUESTS_PER_RUN full request
+  // evaluations once the run's policy count is known — see the
+  // constant's comment for why a flat record cap starves the drain.
+  let evalBudget = maxEvals;
   let evidence: {
     sources: RouteSources; outcomes: readonly RouterOutcome[]; quality: readonly ControllerQualityReceipt[];
     policies: readonly ShadowPolicyName[]; weightTable: ReadonlyMap<string, number> | null;
@@ -272,7 +288,7 @@ export async function syncRouteShadowEvaluations(opts: {
 
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    if (opts.signal?.aborted || evidenceFailed || evaluated + failed >= maxEvals) {
+    if (opts.signal?.aborted || evidenceFailed || evaluated + failed >= evalBudget) {
       deferredRows = validRemaining(i);
       break;
     }
@@ -290,21 +306,20 @@ export async function syncRouteShadowEvaluations(opts: {
           ? weightRead.weights : null;
         evidence = {
           sources, outcomes, quality, weightTable,
-          // tokens-per-merge, ci-first-pass, wall-time-per-merge,
-          // review-acceptance, merge-latency, empty-finish-rate,
-          // merge-queue-friction, review-load, launch-failure-rate,
-          // provider-wall-rate, empty-error-rate,
-          // pool-throttle-rate, queue-wait, nonzero-exit-rate,
-          // revert-rate, publish-yield, empty-starvation-rate,
-          // pool-pct-per-merge, publish-wait, diff-size and
-          // session-handoff-rate rank on the same outcome fold the
-          // class-failure-avoidance policy already requires, so
-          // they evaluate unconditionally beside it; tune-weights joins
-          // only while the weights journal retains a usable proposal.
-          policies: weightTable === null
-            ? [DEFAULT_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY]
-            : [DEFAULT_SHADOW_POLICY, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY, REVIEW_ACCEPTANCE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY],
+          // Every registered policy ranks on the same outcome fold the
+          // run already reads, so all of SHADOW_POLICY_NAMES evaluate
+          // unconditionally beside class-failure-avoidance; tune-weights
+          // joins only while the weights journal retains a usable
+          // proposal. The set derives from the registry, so a newly
+          // registered policy is evaluated here by construction.
+          policies: SHADOW_POLICY_NAMES.filter(p => weightTable !== null || p !== TUNE_WEIGHTS_SHADOW_POLICY),
         };
+        // The default budget floors at MAX_SHADOW_REQUESTS_PER_RUN
+        // request evaluations at this run's policy count; an explicit
+        // opts.maxEvals keeps its record-denominated contract.
+        if (opts.maxEvals === undefined) {
+          evalBudget = Math.max(maxEvals, evidence.policies.length * MAX_SHADOW_REQUESTS_PER_RUN);
+        }
       } catch {
         evidenceFailed = true;
         deferredRows = validRemaining(i);
@@ -312,10 +327,11 @@ export async function syncRouteShadowEvaluations(opts: {
       }
     }
     // A request row is atomic across its policy set: it starts only when
-    // every policy's record fits the per-run cap, so the watermark never
-    // passes a half-evaluated row. The effective cap floors at the policy
-    // count so a tiny maxEvals cannot stall the journal forever.
-    const rowCap = Math.max(maxEvals, evidence.policies.length);
+    // every policy's record fits the per-run budget, so the watermark
+    // never passes a half-evaluated row. The effective budget floors at
+    // the policy count so a tiny maxEvals cannot stall the journal
+    // forever.
+    const rowCap = Math.max(evalBudget, evidence.policies.length);
     if (evaluated + failed + evidence.policies.length > rowCap) {
       deferredRows = validRemaining(i);
       break;

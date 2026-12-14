@@ -73,7 +73,10 @@ describe('status/list advertised-cap spelling suggestions', () => {
     try {
       const store = new MemoryStore();
       let now = 1_000_000;
-      const deps = { store, phmVersion: version, now: () => now };
+      // installedClis pins the machine probe this test does not exercise —
+      // status's installed-clis clause would otherwise widen the rejoin
+      // hint this test asserts on any host with community CLIs installed.
+      const deps = { store, phmVersion: version, now: () => now, installedClis: () => [] as string[] };
       expect(await cmdNodeFleet('join', ['--node', 'old', '--owner', 'acme', '--caps', 'gkemini', '--json'], deps)).toBe(0);
       now += 120_000; // past the 30 s session expiry
       lines.length = 0;

@@ -155,6 +155,18 @@ describe('phm spend', () => {
     expect(help.out[0]).toContain('usage.spend.v1');
   });
 
+  it('answers a --json usage failure with the report envelope, not bare stderr', async () => {
+    const { code, out, err } = await run(['--bogus', '--json']);
+    expect(code).toBe(2);
+    expect(JSON.parse(out[0]!)).toEqual({
+      schema: 'usage.spend.v1', readOnly: true, error: 'Usage: phm spend [--json]',
+    });
+    expect(err).toHaveLength(1);
+    const repeat = await run(['--json', '--json']);
+    expect(repeat.code).toBe(2);
+    expect(JSON.parse(repeat.out[0]!)).toMatchObject({ schema: 'usage.spend.v1', readOnly: true });
+  });
+
   it('shares the line format with the snapshot rows', () => {
     expect(spendLine(snapshot.pools.find(r => r.pool === 'zai')!)).toBe('zai: exhausted · 103% used · burn 1%/h · 0% unused at reset · resets in 2d 2h (2026-11-18T14:00:00.000Z)');
   });

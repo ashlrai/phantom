@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodesState, NodesStore } from '../src/core/drive/nodes/index.js';
 import { emptyState } from '../src/core/drive/nodes/state.js';
-import { cmdNodeFleet } from '../src/cli/node-fleet.js';
+import { cmdNodeFleet, type NodeFleetDeps } from '../src/cli/node-fleet.js';
 import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../src/core/util/node-runtime.js';
 
 class MemoryStore implements NodesStore {
@@ -36,6 +36,24 @@ afterEach(() => vi.restoreAllMocks());
 
 const joinArgs = (caps = 'build', extra: string[] = []) =>
   ['--node', 'laptop', '--owner', 'acme', '--caps', caps, ...extra];
+
+/** The first-run pointers a join --json reply carries on success and on
+ * refusal alike: the add-a-computer walkthrough and the contributor fleet
+ * status object — pinned here so a refused first run cannot silently lose
+ * the doc or the works-today paths. */
+const REFUSAL_POINTERS = {
+  guide: 'docs/add-a-computer.md',
+  guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md',
+  contributorFleet: {
+    command: 'phm node contributor',
+    broker: 'not-deployed',
+    workDiscovery: 'phm fleet supply --contributor --json',
+    readiness: 'phm node contributor status --json',
+    nodeJoin: 'phm node join --owner <scope> --watch',
+    guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+    guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md',
+  },
+};
 
 describe('nodeRuntimeSupported', () => {
   it('accepts stable releases at and above the floor, refuses older and unparseable spellings', () => {
@@ -80,6 +98,9 @@ describe('phm node join runtime floor', () => {
     expect(out.error.message).toContain('v20.19.0');
     expect(out.error.message).toContain(NODE_RUNTIME_MIN);
     expect(out.error.fix).toContain('https://nodejs.org');
+    // The refused join still names the same first-run pointers a successful
+    // one carries — this floor refusal is the common outside-machine case.
+    expect(out).toMatchObject(REFUSAL_POINTERS);
     expect(store.state.nodes).toEqual([]);
     // A bare join (no --caps) is refused the same way — the probe order is
     // what the throwing seams above prove.
@@ -143,5 +164,69 @@ describe('phm node join runtime floor', () => {
     const deps = { store, nodeVersion: () => 'v20.0.0' };
     expect(await cmdNodeFleet('status', ['--owner', 'acme', '--json'], deps)).toBe(0);
     expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'status', owners: ['acme'] });
+  });
+});
+
+describe('phm node join refusal pointers', () => {
+  // Every parsed join --json reply — success or refusal — names the same
+  // first-run pointers: the add-a-computer walkthrough and the contributor
+  // fleet status. A refused join used to answer a bare {error} envelope, so
+  // the most common first-run failure left an outside machine's agent
+  // without the doc or the works-today paths. The pointers are join-only:
+  // other verbs' failures and malformed join argvs keep the plain error
+  // envelope.
+  it('carries them on usage and store refusals alike', async () => {
+    const lines = capture();
+    // Usage refusal (exit 2): --caps naming nothing.
+    let store: NodesStore = new MemoryStore();
+    let deps: NodeFleetDeps = { store, phmVersion: () => '9.9.9',
+      providerLanes: () => { throw new Error('the sign-in probe must not run'); } };
+    expect(await cmdNodeFleet('join', ['--node', 'laptop', '--owner', 'acme', '--caps', '', '--json'], deps)).toBe(2);
+    expect(JSON.parse(lines.at(-1)!)).toMatchObject({ command: 'join',
+      error: { code: 'bad-caps' }, ...REFUSAL_POINTERS });
+    // Operational refusal (exit 1): the store itself cannot be read, so the
+    // masked 'rejected' envelope still names the walkthrough and the
+    // works-today paths — the join never happened, but the pointers describe
+    // what the machine can do next either way.
+    store = { transaction: () => { throw new Error('ssh secret detail'); } } as NodesStore;
+    deps = { store, phmVersion: () => '9.9.9' };
+    expect(await cmdNodeFleet('join', [...joinArgs('build', ['--json'])], deps)).toBe(1);
+    const rejected = JSON.parse(lines.at(-1)!);
+    expect(rejected).toMatchObject({ command: 'join', error: { code: 'rejected' }, ...REFUSAL_POINTERS });
+    expect(rejected.error.message).not.toContain('secret detail');
+  });
+
+  it("leaves other verbs' --json failures without the join pointers", async () => {
+    const lines = capture();
+    const store = new MemoryStore();
+    // A beat missing its session flag is a usage refusal on a mutating
+    // verb — the same envelope shape minus the join-only pointers.
+    expect(await cmdNodeFleet('beat', ['--node', 'laptop', '--json'], { store })).toBe(2);
+    const out = JSON.parse(lines.at(-1)!);
+    expect(out).toMatchObject({ command: 'beat', error: { code: 'missing-flag' } });
+    expect(out.guide).toBeUndefined();
+    expect(out.guideUrl).toBeUndefined();
+    expect(out.contributorFleet).toBeUndefined();
+  });
+
+  it('keeps a malformed join argv minimal — parse refusals carry no pointers', async () => {
+    const lines = capture();
+    const store = new MemoryStore();
+    // A stray positional may be a value the operator meant for a flag, so a
+    // parse-level refusal must not echo it — and the pointers' `<scope>`
+    // placeholder would itself put the word "scope" into the envelope.
+    // Pointers ride only once the argv parsed (joinParsed).
+    expect(await cmdNodeFleet('join', ['--node', 'x', '--owner', 'my', 'scope', '--json'], { store })).toBe(2);
+    const raw = lines.at(-1)!;
+    expect(raw).not.toContain('scope');
+    const out = JSON.parse(raw);
+    expect(out).toMatchObject({ command: 'join', error: { code: 'unexpected-argument' } });
+    expect(out.guide).toBeUndefined();
+    expect(out.contributorFleet).toBeUndefined();
+    // An unknown flag is the same parse-level refusal.
+    expect(await cmdNodeFleet('join', ['--node', 'x', '--owner', 'o', '--bogus', '--json'], { store })).toBe(2);
+    const flagged = JSON.parse(lines.at(-1)!);
+    expect(flagged.error.code).toBe('unknown-flag');
+    expect(flagged.contributorFleet).toBeUndefined();
   });
 });

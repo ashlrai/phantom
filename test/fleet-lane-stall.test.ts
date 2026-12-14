@@ -62,6 +62,34 @@ it.each([['--min-minutes'], ...['-1', 'NaN', 'Infinity', '', ' ', '1x', '0x10', 
   expect(r.runLines).not.toHaveBeenCalled();
 });
 
+it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const r = reader();
+  // A bad flag before the --json token still answers the report envelope —
+  // the refusal reads --json off raw argv, the same rule the sibling lane
+  // reports follow.
+  expect(await cmdFleetLaneStall(['--wat', '--json'], { reader: r })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    v: 1, readOnly: true, error: 'Usage: ashlr fleet lane-stall [--min-minutes N] [--json]',
+  });
+  expect(err).toHaveBeenCalledOnce();
+  log.mockClear();
+  expect(await cmdFleetLaneStall(['--json', '--json'], { reader: r })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ v: 1, readOnly: true });
+  log.mockClear();
+  // A bad --min-minutes value names the reason, not the usage line.
+  expect(await cmdFleetLaneStall(['--min-minutes', 'x', '--json'], { reader: r })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    v: 1, readOnly: true, error: '--min-minutes needs a finite nonnegative number',
+  });
+  // Without --json the same failures stay stderr-only.
+  log.mockClear();
+  expect(await cmdFleetLaneStall(['--wat'], { reader: r })).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(r.runLines).not.toHaveBeenCalled();
+});
+
 it('loads through the fleet registry and documents defaults without reading', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect((await FLEET_SUBCOMMAND_LOADERS['lane-stall']!()).cmdFleetLaneStall).toBe(cmdFleetLaneStall);

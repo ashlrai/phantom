@@ -144,6 +144,20 @@ export interface OutcomeCellView {
    */
   reviewRejects: number;
   /**
+   * The recorded reason codes on this cell's review-reject verdicts,
+   * counted per code — the reject rows' own closed-vocabulary labels
+   * (`incorrect-logic`, `missing-tests`, `out-of-scope`, …) joined
+   * through the same unambiguous-claim and causality rules
+   * `reviewRejects` follows, tallied per cell, sorted by count
+   * descending then code and capped at the top eight; null when no
+   * member recorded a usable code list — unknown, never a zeroed
+   * tally. Evidence beside `reviewRejects`: it names which review
+   * objection keeps recurring so the `review-reject` improvement job
+   * can point at the fix family the codes imply. Never the pooled
+   * seat score. Jobs-ledger only, same caller-supplied join.
+   */
+  reviewRejectReasons: { reason: string; count: number }[] | null;
+  /**
    * Attempts resolved `closed` while a recorded provider-wall receipt
    * for the job fell inside the attempt's launch era — the jobs
    * ledger's own post-hoc proof a run died on a provider wall: the
@@ -340,6 +354,12 @@ interface Cell extends OutcomeCellView {
    * publish() renders the sorted, capped view from this map.
    */
   failureReasonCounts: Map<string, number>;
+  /**
+   * Internal per-code tally behind the published `reviewRejectReasons`
+   * list — `reviewRejectReasons` itself stays null on the cell and
+   * publish() renders the sorted, capped view from this map.
+   */
+  reviewRejectReasonCounts: Map<string, number>;
 }
 
 interface AssignEvent {
@@ -431,6 +451,13 @@ interface OutcomeEvent {
    * join; jobs-ledger only.
    */
   reviewReject?: boolean;
+  /**
+   * The reject verdict's recorded reason codes that marked this
+   * attempt — set only alongside `reviewReject` through the
+   * caller-supplied `reviewRejectReasons` join, already filtered to
+   * bounded labels; tallied in the cell's `reviewRejectReasons`.
+   */
+  reviewRejectReasons?: readonly string[];
   /**
    * The attempt resolved `closed` while a recorded provider-wall
    * receipt for its job fell inside the attempt's launch era — the
@@ -679,6 +706,7 @@ function blankCell(resource: string, model: string, jobType: string, repo: strin
     resource, model, jobType, repo,
     attempts: 0, censored: 0, reverted: 0, merges: 0, goodMerges: 0, breakages: 0, dirty: 0, fixups: 0,
     emptyFailures: 0, launchDeaths: 0, publishDeaths: 0, poolCaps: 0, emptyNoops: 0, reviewRejects: 0,
+    reviewRejectReasons: null, reviewRejectReasonCounts: new Map(),
     wallDeaths: 0, wallCauses: null, wallCauseCounts: new Map(),
     failureReasons: null, failureReasonCounts: new Map(),
     usage: 0, usageAllowance: 0, usageAllowanceKnown: 0, mergeMinutes: 0, timedMerges: 0, usageAttempts: 0,
@@ -704,24 +732,25 @@ function wallCausesView(counts: ReadonlyMap<string, number>): { cause: string; c
     .slice(0, WALL_CAUSE_TALLY_LIMIT);
 }
 
-/** The published failure-reason tally keeps the top eight labels, largest first. */
-const FAILURE_REASON_TALLY_LIMIT = 8;
+/** The published per-label reason tally keeps the top eight labels, largest first. */
+const REASON_TALLY_LIMIT = 8;
 
-function failureReasonsView(counts: ReadonlyMap<string, number>): { reason: string; count: number }[] | null {
+function reasonTallyView(counts: ReadonlyMap<string, number>): { reason: string; count: number }[] | null {
   if (counts.size === 0) return null;
   return [...counts.entries()]
     .map(([reason, count]) => ({ reason, count }))
     .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason))
-    .slice(0, FAILURE_REASON_TALLY_LIMIT);
+    .slice(0, REASON_TALLY_LIMIT);
 }
 
 function publish(cell: Cell): OutcomeCellView {
   const attempts = cell.attempts;
-  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, wallCauseCounts, wallCauses: _wallCauses, failureReasonCounts, failureReasons: _failureReasons, ...view } = cell;
+  const { mergeMinutes, timedMerges, usageAttempts: _usageAttempts, wallCauseCounts, wallCauses: _wallCauses, failureReasonCounts, failureReasons: _failureReasons, reviewRejectReasonCounts, reviewRejectReasons: _reviewRejectReasons, ...view } = cell;
   return {
     ...view,
     wallCauses: wallCausesView(wallCauseCounts),
-    failureReasons: failureReasonsView(failureReasonCounts),
+    failureReasons: reasonTallyView(failureReasonCounts),
+    reviewRejectReasons: reasonTallyView(reviewRejectReasonCounts),
     mergeRate: attempts > 0 ? cell.merges / attempts : 0,
     goodMergeRate: attempts > 0 ? cell.goodMerges / attempts : 0,
     breakageRate: attempts > 0 ? cell.breakages / attempts : 0,
@@ -836,8 +865,17 @@ function fold(events: readonly ParsedEvent[], malformed: number, censor?: Censor
     // A review-rejected close is additive named-cause evidence like the
     // dead-attempt flags: the attempt keeps its `closed` state while the
     // cell's count records that independent review is why it produced
-    // nothing.
-    if (event.reviewReject === true) cell.reviewRejects += 1;
+    // nothing. The verdict's own recorded reason codes tally beside the
+    // count the same way wall causes and empty-finish causes do, so the
+    // improvement job can name which objection keeps recurring.
+    if (event.reviewReject === true) {
+      cell.reviewRejects += 1;
+      if (event.reviewRejectReasons !== undefined) {
+        for (const reason of event.reviewRejectReasons) {
+          cell.reviewRejectReasonCounts.set(reason, (cell.reviewRejectReasonCounts.get(reason) ?? 0) + 1);
+        }
+      }
+    }
     // A recorded provider wall is additive named-cause evidence like the
     // other dead-attempt flags: the attempt keeps its `closed` state
     // while the cell's count and per-cause tally record that a
@@ -1297,6 +1335,34 @@ function providerWallCause(row: Record<string, unknown>, event: string | null): 
   return null;
 }
 
+/**
+ * The bounded shape a cross-review reason code takes in the producer's
+ * closed vocabulary — lowercase-hyphen labels like `incorrect-logic`.
+ * The upstream fold already filters to the twelve recorded codes, but
+ * the reasons map is caller-supplied, so the join re-checks the shape
+ * the same way the other recorded-label tallies do: off-shape entries
+ * are skipped, never recorded raw.
+ */
+const REVIEW_REASON_CODE = /^[a-z][a-z0-9-]{0,63}$/;
+
+/**
+ * The usable reason codes a caller-supplied reject-reasons entry
+ * carries — bounded labels only, deduplicated in recorded order. Null
+ * or an empty usable list reads as unrecorded: the attempt still
+ * counts its `reviewRejects` mark, it just names no recurring code.
+ */
+function reviewRejectReasonCodes(recorded: readonly string[] | null | undefined): readonly string[] | null {
+  if (recorded === null || recorded === undefined) return null;
+  const seen = new Set<string>();
+  const codes: string[] = [];
+  for (const code of recorded) {
+    if (codes.length >= 16 || typeof code !== 'string' || !REVIEW_REASON_CODE.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    codes.push(code);
+  }
+  return codes.length === 0 ? null : codes;
+}
+
 function parseJobsLedgerEvents(
   text: string,
   revertedPrKeys?: ReadonlySet<string> | null,
@@ -1305,6 +1371,7 @@ function parseJobsLedgerEvents(
   emptyTags?: ReadonlyMap<string, string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
   ciFirstPass?: ReadonlyMap<string, boolean> | null,
+  reviewRejectReasons?: ReadonlyMap<string, readonly string[] | null> | null,
 ): { events: ParsedEvent[]; malformed: number } {
   const events: ParsedEvent[] = [];
   let malformed = 0;
@@ -1629,6 +1696,7 @@ function parseJobsLedgerEvents(
     let mergeFixup = false;
     let brokeMain = false;
     let reviewReject = false;
+    let reviewRejectCodes: readonly string[] | null = null;
     let ciVerdict: boolean | undefined;
     if (urlToJob !== null) {
       const verdictUrl = rowPrUrl(row);
@@ -1674,6 +1742,12 @@ function parseJobsLedgerEvents(
           if (state === 'CLOSED' && atMs !== null) {
             const rejectAt = reviewRejects?.get(key);
             reviewReject = rejectAt !== undefined && rejectAt <= atMs;
+            // The same reject verdict's own recorded reason codes ride
+            // the stamp: they name which objection keeps bouncing this
+            // cell's pull requests, filtered to bounded labels the way
+            // every other caller-supplied cause label is. Absent or
+            // unusable codes leave the mark but name no recurring code.
+            if (reviewReject) reviewRejectCodes = reviewRejectReasonCodes(reviewRejectReasons?.get(key));
           }
         }
       }
@@ -1687,6 +1761,7 @@ function parseJobsLedgerEvents(
       minutes, breakage: brokeMain ? 1 : 0,
       mergeDirty, mergeFixup,
       ...(reviewReject ? { reviewReject: true } : {}),
+      ...(reviewRejectCodes !== null ? { reviewRejectReasons: reviewRejectCodes } : {}),
       ...(ciVerdict !== undefined ? { ciFirstPass: ciVerdict } : {}),
     };
     events.push(verdict);
@@ -1779,8 +1854,10 @@ function parseJobsLedgerEvents(
  * null source contributes nothing. Events fold in the order given.
  *
  * `revertedPrKeys` is the optional standing revert set (`owner/repo#n`)
- * resolved from `improve/revert-outcomes.jsonl` — the detections
- * `phm fleet reverts --record` appends for merges only git history proves.
+ * `improve/reverted.ts revertedPrKeys()` resolves — the outcome ledger,
+ * cloud tasks, the `improve/revert-outcomes.jsonl` scan detections
+ * (`phm fleet reverts --record`), post-merge observations and the
+ * authority ledger's revert:landed evidence.
  * When supplied, a MERGED verdict whose own PR URL is unambiguously claimed
  * by its job and whose key stands reverted resolves `reverted`, the same
  * discount in-ledger revert evidence applies; absent, empty or unmatched
@@ -1837,6 +1914,22 @@ function parseJobsLedgerEvents(
  * approve/failed/skipped newest verdicts are absent from the map
  * upstream. Absent, empty or unmatched evidence changes nothing.
  *
+ * `reviewRejectReasons` is the companion per-PR reason-code map
+ * (`owner/repo#n` → the reject verdict's recorded codes or null)
+ * `foldCrossReviewRejectEvidence` produces from the same
+ * `fleet/cross-review.jsonl` tail — the reviewer's own closed-
+ * vocabulary labels on the same newest `reject` verdicts
+ * `reviewRejects` stamps. When supplied, an attempt that resolves
+ * with `reviewReject` also carries the verdict's usable codes —
+ * bounded labels only, deduplicated — tallied in the cell's
+ * `reviewRejectReasons` and named by the `review-reject` improvement
+ * job's task, so the recurring fix family (a logic defect, a missing
+ * test bar, an out-of-scope ask) is evidence the job text can point
+ * at instead of a generic "review keeps refusing". The map is only
+ * read where the stamp join already fired: it never marks an attempt
+ * on its own, an unrecorded or unusable code list leaves the mark
+ * but names nothing, and absent evidence changes nothing.
+ *
  * `ciFirstPass` is the optional per-PR resolved CI verdict map
  * (`owner/repo#n` → boolean) `foldMergeEventsCiFirstPass` produces
  * from `metrics/merge-events.jsonl` — the merge queue's own record of
@@ -1868,13 +1961,14 @@ export function learnFleetOutcomes(
   emptyTags?: ReadonlyMap<string, string> | null,
   reviewRejects?: ReadonlyMap<string, number> | null,
   ciFirstPass?: ReadonlyMap<string, boolean> | null,
+  reviewRejectReasons?: ReadonlyMap<string, readonly string[] | null> | null,
 ): OutcomeLearning {
   const dispatch = dispatchLog === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
     : parseEvents(dispatchLog);
   const ledger = jobsLedger === null
     ? { events: [] as ParsedEvent[], malformed: 0 }
-    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags, reviewRejects, ciFirstPass);
+    : parseJobsLedgerEvents(jobsLedger, revertedPrKeys, mergeQueue, breakagePrKeys, emptyTags, reviewRejects, ciFirstPass, reviewRejectReasons);
   return fold([...dispatch.events, ...ledger.events], dispatch.malformed + ledger.malformed, censor);
 }
 
@@ -2036,11 +2130,15 @@ function patternCopy(cell: OutcomeCellView, pattern: ImprovementPattern, mergeBa
         task: `${who} finished ${cause?.count ?? 0} of ${cell.attempts} ${where} empty with the fleet's recorded cause "${reason}" — the finish row's own classification, not a post-hoc guess.${tally} ${emptyCauseGuidance(reason)}`,
       };
     }
-    case 'review-reject':
+    case 'review-reject': {
+      const reasons = cell.reviewRejectReasons ?? [];
+      const reasonPhrase = reasons.length === 0 ? ''
+        : ` — recorded review reasons: ${reasons.slice(0, 3).map((reason) => `${reason.reason} (${reason.count})`).join(', ')}`;
       return {
         title: `Stop the review-rejected closes from ${who} on ${where}`,
-        task: `${who} closed ${cell.reviewRejects} of ${cell.attempts} ${where} unmerged after the fleet's recorded cross-review verdict rejected the pull request — each named pull request drew independent rejection and then closed without merging. Find what those jobs changed that review keeps refusing — the prompt's scope or test bar, a repo convention the brief never states, or a systematic mismatch between the ask and the diff — and add the check that catches it before the pull request opens.`,
+        task: `${who} closed ${cell.reviewRejects} of ${cell.attempts} ${where} unmerged after the fleet's recorded cross-review verdict rejected the pull request${reasonPhrase} — each named pull request drew independent rejection and then closed without merging. Find what those jobs changed that review keeps refusing — the prompt's scope or test bar, a repo convention the brief never states, or a systematic mismatch between the ask and the diff — and add the check that catches it before the pull request opens.`,
       };
+    }
     case 'ci-failure': {
       const fails = cell.ciFirstPassKnown - cell.ciFirstPasses;
       return {
@@ -2208,6 +2306,11 @@ function evidenceFor(learning: OutcomeLearning, resource: string, model: string,
     if (cell.failureReasons !== null) {
       for (const entry of cell.failureReasons) {
         sum.failureReasonCounts.set(entry.reason, (sum.failureReasonCounts.get(entry.reason) ?? 0) + entry.count);
+      }
+    }
+    if (cell.reviewRejectReasons !== null) {
+      for (const entry of cell.reviewRejectReasons) {
+        sum.reviewRejectReasonCounts.set(entry.reason, (sum.reviewRejectReasonCounts.get(entry.reason) ?? 0) + entry.count);
       }
     }
     sum.usage += cell.usage;

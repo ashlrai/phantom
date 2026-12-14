@@ -215,8 +215,9 @@ export function nudgeSkillsFromJobs(jobs: readonly SkillNudgeJob[], ts = new Dat
 //     (done/skipped/deferred) never resolve a job outcome.
 //   - reverted: sticky per PR for named receipts and job-wide for
 //     unscoped receipts. When the caller supplies the
-//     standing revert keys (`revertedPrKeys`: outcome-ledger, cloud-task and
-//     `fleet reverts --record` detections), a merged job whose standing
+//     standing revert keys (`revertedPrKeys`: outcome-ledger, cloud-task,
+//     `fleet reverts --record`, post-merge-observation and
+//     authority-ledger detections), a merged job whose standing
 //     verdict row's pull URL is claimed by exactly that job and whose
 //     `owner/repo#n` key stands in the set, the unambiguous-claim join
 //     outcome-learning applies.
@@ -670,9 +671,11 @@ export interface SkillNudgeSyncOptions {
   ghostsText?: string | null;
   /**
    * Standing revert keys (`owner/repo#n`) the caller resolved from the
-   * outcome ledger, cloud tasks and the revert-outcomes scan ledger — the
-   * same set outcome-learning consumes. A merged job whose standing
-   * verdict row's pull URL is claimed by exactly that job and whose key
+   * outcome ledger, cloud tasks, the revert-outcomes scan ledger,
+   * post-merge observations and the authority ledger's revert:landed
+   * evidence — the same set outcome-learning consumes. A merged job
+   * whose standing verdict row's pull URL is claimed by exactly that job
+   * and whose key
    * stands in the set folds as reverted; absent or unmatched keys change
    * nothing.
    */

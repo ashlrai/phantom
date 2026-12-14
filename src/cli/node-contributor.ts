@@ -71,8 +71,25 @@ this machine as a local node (docs/add-a-computer.md), the team pool by invitati
 
 const VERB_SET = new Set<string>(CONTRIBUTOR_VERBS);
 
-function usageError(json: boolean, message: string): number {
+/** The contributor invocations that only read — the bare plan and `status` —
+ *  mark their --json envelopes `readOnly: true` like the sibling node
+ *  status/list/plan/result reports, so a usage failure on the same
+ *  invocation carries the marker too: a --json consumer tells a report from
+ *  an actionable reply without re-running the command to learn which it
+ *  almost got. `join` enrolls and `leave` revokes — action verbs whose
+ *  envelopes stay unmarked — and an unknown verb proves nothing about what
+ *  would have run, so those failures stay unmarked as well. The first
+ *  non-flag token is the would-be verb: stray flags ahead of it change
+ *  nothing (`--bogus status` still fails as status), and no positional at
+ *  all means the bare plan. */
+function usageReadOnly(rest: readonly string[]): boolean {
+  const first = rest.find(a => !a.startsWith('-'));
+  return first === undefined || first === 'status';
+}
+
+function usageError(json: boolean, message: string, readOnly = false): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor',
+    ...(readOnly ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm node contributor --help' } }));
   else console.error(`${message}\n${CONTRIBUTOR_USAGE}`);
   return 2;
@@ -1990,8 +2007,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
     const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
       ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const fencedVersion = f !== undefined && f.capsVersion !== undefined && f.capsVersion.length > 0
+      ? `; build caps ${f.capsVersion.join(',')} — \`phm node self-update\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}${fencedVersion}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
@@ -2054,7 +2075,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
+    // The claim command the projection names only when the router's plan
+    // routes this node a job on this read — the exact `phm node pull` that
+    // returns work, beside recovery's fix command, so a node with work
+    // waiting hands over the claim rather than just the open count.
+    const pull = n.pull === undefined ? '' : ` — pull: ${n.pull}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}${pull}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
@@ -2088,10 +2114,13 @@ function nodePoolLine(configured: boolean): string {
  *  refuses on the same store, so the clause names the reason and the repair
  *  the fleet verbs print — a silent null would leave a contributor whose
  *  registry is damaged reading "no nodes" with no signal the compute path is
- *  down. Absent on a healthy read, a never-joined machine and a pool Mac —
- *  the same "check never ran / known state" silence every optional clause
- *  keeps. */
-function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string {
+ *  down. `nodesDir` is the store directory's operator-facing spelling — the
+ *  same home-contracted path the fleet verbs' store failures print, so a
+ *  relocated $ASHLR_HOME names its real store instead of the default
+ *  ~/.ashlr one. Absent on a healthy read, a never-joined machine and a pool
+ *  Mac — the same "check never ran / known state" silence every optional
+ *  clause keeps. */
+function localNodesStoreLine(reason: LocalNodesStoreReason | undefined, nodesDir: string): string {
   if (reason === undefined) return '';
   const detail = reason === 'corrupt' ? 'nodes.json is damaged'
     : reason === 'capacity' ? 'nodes.json is over the 16 MiB bound'
@@ -2099,8 +2128,8 @@ function localNodesStoreLine(reason: LocalNodesStoreReason | undefined): string 
     : reason === 'unsafe' ? 'the nodes directory fails its privacy checks'
     : 'the store could not be read';
   const fix = reason === 'unsafe'
-    ? '~/.ashlr/nodes must be a private (0700) directory you own with no symlinks'
-    : 'inspect ~/.ashlr/nodes/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)';
+    ? `${nodesDir} must be a private (0700) directory you own with no symlinks`
+    : `inspect ${nodesDir}/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)`;
   return ` This machine's local node registry could not be read (${detail}) — every \`phm node\` verb fails until it is repaired: ${fix}.`;
 }
 
@@ -2411,6 +2440,14 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** POSIX single-quote one shell word — a checkout path with spaces or
+ *  metacharacters would otherwise split the `cd` and `safe.directory`
+ *  commands the status clauses print into pieces the shell cannot run.
+ *  Plainly-safe paths pass through bare so the common case stays readable. */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
 /** status's checkout clause: the clone every "works today" code path runs
  *  inside — the documented fork pull-request flow branches and pushes there,
  *  and `phm fleet supply --contributor`'s checkout-local sources (ROADMAP.md,
@@ -2447,7 +2484,7 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
   }
   const elsewhere = checkout.foundElsewhere;
   if (typeof elsewhere === 'string' && elsewhere.length > 0) {
-    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${elsewhere}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
+    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${shellQuote(elsewhere)}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
   }
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
@@ -2472,7 +2509,7 @@ function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: C
   const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
   const at = root === null ? '' : ` at ${root}`;
   if (gitRepo === 'ok') return ` Git can run repository commands inside the checkout${at} — branch, commit and push are ready.`;
-  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root ?? '<checkout-path>'}\`, or clone into a directory this user owns, then re-run status.`;
+  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root === null ? '<checkout-path>' : shellQuote(root)}\`, or clone into a directory this user owns, then re-run status.`;
   if (gitRepo === 'no-repo') return ` The checkout${at} is not a git repository — there is no .git for branch, commit and push to work in; clone fresh with \`git clone ${CONTRIBUTOR_REPO_URL}.git\` (a tarball or copied directory is not a checkout).`;
   if (gitRepo === 'blocked') return ` Git could not complete a repository command inside the checkout${at} — run \`git status\` there to see the refusal before branch, commit or push.`;
   return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
@@ -2725,7 +2762,7 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
       : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
       : 'unexpected arguments — only a verb and --json are accepted';
-    return usageError(json, `Invalid contributor arguments: ${detail}.`);
+    return usageError(json, `Invalid contributor arguments: ${detail}.`, usageReadOnly(rest));
   }
   if (verb === undefined) {
     // The bare plan is a read-only report like status: it prints the not-yet-
@@ -3053,6 +3090,30 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // providerLogin is providerSignIn's action half for --json consumers: the
+  // same login command providerSignInLine's text clause names inline, keyed
+  // per reported provider so a scripted contributor fixes a 'signed-out' or
+  // 'unknown' verdict without re-deriving the command (claude's is
+  // `claude auth login`, not the `claude login` a guess would try). Emitted
+  // only beside providerSignIn and only for the verdicts a login answers —
+  // 'signed-out' (installed, refused) and 'unknown' (the check could not
+  // complete) — since 'ok' needs none and 'absent' needs the install first.
+  // Advisory like providerSignIn: it reports the fix, never gates nextStep.
+  const providerLoginEntries = providerSignIn === undefined ? []
+    : Object.entries(providerSignIn)
+        .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
+        .map(([provider]) => [provider, PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`] as const);
+  const providerLogin = providerLoginEntries.length === 0 ? undefined : Object.fromEntries(providerLoginEntries);
+  // ghLogin is ghAuth's action half — the same `gh auth login` the join
+  // reply's ghLogin field and ghAuthLine's text clause name — so a --json
+  // consumer fixes a 'missing' or 'unknown' verdict without re-deriving the
+  // command or scanning blockers for it, the same convenience providerLogin
+  // gives each provider lane. 'absent' needs the gh install first and 'ok'
+  // needs none, so neither carries it — the same verdicts a login answers
+  // that providerLogin applies. Advisory like ghAuth: it reports the fix,
+  // never gates nextStep. ghAuth is probed only for status, so the field
+  // can only appear there.
+  const ghLogin = ghAuth === 'missing' || ghAuth === 'unknown' ? 'gh auth login' : undefined;
   // status alone also pays the local-model lane probe a bare join runs to
   // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
   // live headroom — plus, only when the plan advertises caps, the same
@@ -3413,7 +3474,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
+    ...(ghLogin === undefined ? {} : { ghLogin }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
+    ...(providerLogin === undefined ? {} : { providerLogin }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
@@ -3446,9 +3509,19 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // module is already loaded by the probe above, so this import is a
     // cache hit, not a new load on the status path.
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
+    // The broken-store clause names the store's real path — the same
+    // home-contracted spelling the fleet verbs' store failures print — so
+    // a relocated $ASHLR_HOME never sends the repair at ~/.ashlr. Resolved
+    // only when a store failure was reported; a home that cannot resolve
+    // keeps the default spelling rather than failing the report.
+    let nodesDirLabel = '~/.ashlr/nodes';
+    if (localNodesStore !== undefined) {
+      try { nodesDirLabel = (await import('../core/cloud/store.js')).ashlrHomePath('nodes'); }
+      catch { /* keep the default spelling */ }
+    }
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore, nodesDirLabel), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),

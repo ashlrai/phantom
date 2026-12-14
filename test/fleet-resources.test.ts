@@ -266,4 +266,23 @@ describe('ashlr fleet resources', () => {
     expect(err).toContain('Usage: ashlr fleet resources');
     expect(read).not.toHaveBeenCalled();
   });
+
+  it('answers --json usage refusals with the fleet.resources.v1 envelope on stdout', async () => {
+    for (const [args, error] of [
+      [['--json', '--bogus'], 'unknown option: --bogus'],
+      [['--bogus', '--json'], 'unknown option: --bogus'],
+      [['--json', '--runs-dir', 'relative/path'], '--runs-dir requires an absolute path'],
+      [['--json', '--', 'extra'], 'unexpected argument: extra'],
+    ] as const) {
+      const { code, out, err, read } = await run(new Map(), [...args]);
+      expect(code).toBe(2);
+      expect(JSON.parse(out)).toMatchObject({ schema: 'fleet.resources.v1', readOnly: true, error });
+      expect(err).toContain('Usage: ashlr fleet resources');
+      expect(read).not.toHaveBeenCalled();
+    }
+    const text = await run(new Map(), ['--bogus']);
+    expect(text.code).toBe(2);
+    expect(text.out).toBe('');
+    expect(text.err).toContain('Usage: ashlr fleet resources');
+  });
 });

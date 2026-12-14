@@ -19,13 +19,31 @@
  * the attempt before it, and a re-landed merge counts as held (the change
  * stands again), matching scoreOutcomes' re-land rule.
  *
+ * The per-PR fold resolves merge/revert/re-land from task outcomes, fleet
+ * merge state and the revert-outcomes scan journal — but a carrier PR
+ * reverted through evidence those sources never saw still reads held:
+ * the authority ledger's chain-verified `revert:landed` landing record
+ * and the daemon's signed post-merge observations name standing reverts
+ * the git-history scan cannot reach (a revert merged without a
+ * recognizable body, a repo past the mirror cap, a scan not yet run).
+ * Every sibling outcome consumer joins the full standing set
+ * (improve/reverted.ts's revertedPrKeys — outcome ledger, cloud tasks,
+ * scan journal, post-merge observations and the authority index), so
+ * this fold consults the same set for carrier PRs whose own evidence
+ * resolved a merge with no recorded revert or re-land. A recorded
+ * re-land keeps the held verdict — the change stands again — and an
+ * absent or empty set changes nothing.
+ *
  * Honesty rules:
  *  - Read-only and bounded: the revert journal is read through
  *    readRevertOutcomeRecords (verified prefix, 'unreadable' contributes
- *    nothing — same rule observe-sync applies) and fleet merge state
- *    through readFleetMergeState per superseded task.
+ *    nothing — same rule observe-sync applies), fleet merge state
+ *    through readFleetMergeState per superseded task, and the standing
+ *    set through revertedPrKeys' own bounded reads — evaluated lazily,
+ *    once per call, only when a merged carrier lacks a recorded verdict.
  *  - Fail-closed: any thrown read yields an empty map — no evidence, no
- *    reordering, never a stall.
+ *    reordering, never a stall; a thrown standing-set read contributes
+ *    nothing rather than failing the fold's own evidence.
  *  - Unknown stays unknown: an item whose carrier PR has no merge or
  *    revert evidence contributes nothing; PRs still open or tasks without
  *    a PR are skipped, not counted as failures.
@@ -38,7 +56,7 @@ import { kindOf } from './outcomes.js';
 import { prKey } from './lesson-trial.js';
 import { outcomeObservationEvidence, type OutcomeObservationTask } from './observe-sync.js';
 import { readRevertOutcomeRecords, type RevertLedgerRead } from './revert-ledger.js';
-import type { RevertOutcomeRecord } from './reverted.js';
+import { revertedPrKeys, type RevertOutcomeRecord } from './reverted.js';
 
 /** Merge/revert outcome counts for one backlog area kind. */
 export interface AreaOutcomeCell {
@@ -72,6 +90,16 @@ export interface BacklogAreaOutcomeDeps {
   reverts?: () => RevertLedgerRead;
   /** Fleet merge-state read by state key; defaults to readFleetMergeState. */
   fleetState?: (key: string) => FleetMergeStateRead;
+  /**
+   * Standing revert keys (`owner/repo#n`, lowercase repo) — the same set
+   * every sibling outcome consumer joins; defaults to revertedPrKeys()'s
+   * union of the outcome ledger, cloud tasks, the revert-outcomes scan,
+   * the daemon's post-merge observations and the authority ledger.
+   * Consulted lazily, once per call, only for a carrier PR whose own
+   * evidence resolved a merge with no recorded revert or re-land; a
+   * throwing read contributes an empty set, never a failed fold.
+   */
+  revertedKeys?: () => ReadonlySet<string>;
 }
 
 /**
@@ -124,6 +152,23 @@ export function backlogAreaOutcomes(
     return cells;
   }
 
+  // The standing revert set is consulted lazily — the first carrier PR
+  // whose own evidence resolved a merge with no recorded revert or
+  // re-land pays for the one read, and every later candidate reuses it.
+  // A throwing read contributes an empty set: the fold's own evidence
+  // still stands, never a stalled ordering.
+  let standing: ReadonlySet<string> | null = null;
+  const standingReverts = (): ReadonlySet<string> => {
+    if (standing === null) {
+      try {
+        standing = (deps.revertedKeys ?? (() => revertedPrKeys()))();
+      } catch {
+        standing = new Set<string>();
+      }
+    }
+    return standing;
+  };
+
   for (const [itemId, itemTasks] of byItem) {
     const kind = kindOf(byId.get(itemId)!.area);
     // The newest task with resolved carrier evidence is this item's
@@ -133,7 +178,8 @@ export function backlogAreaOutcomes(
       const carrier = task.supersededBy ?? null;
       const prNumber = carrier?.number ?? task.pr?.number;
       if (typeof task.repo !== 'string' || typeof prNumber !== 'number') continue;
-      const ev = evidence.get(prKey(task.repo, prNumber));
+      const key = prKey(task.repo, prNumber);
+      const ev = evidence.get(key);
       if (!ev || (ev.mergeSha === null && ev.revertSha === null && ev.relandSha === null)) continue;
       const at = Date.parse(task.createdAt ?? '');
       // "Newest resolved wins" needs an orderable timestamp: NaN compares
@@ -142,7 +188,12 @@ export function backlogAreaOutcomes(
       // fail-closed rule claimOf applies to unparseable updatedAt.
       if (!Number.isFinite(at)) continue;
       if (best !== null && !(at > best.at)) continue;
-      best = { at, reverted: ev.revertSha !== null };
+      // A merge the carrier's own evidence cannot call reverted or
+      // re-landed may still stand in the shared revert set — the
+      // authority ledger's chain-verified revert:landed or the daemon's
+      // post-merge observation the scan journal and task fields never
+      // saw. A recorded re-land keeps the held verdict.
+      best = { at, reverted: ev.revertSha !== null || (ev.relandSha === null && standingReverts().has(key)) };
     }
     if (best === null) continue;
     const cell = cells.get(kind) ?? { held: 0, reverted: 0 };

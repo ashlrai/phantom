@@ -69,9 +69,9 @@ const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0
 function journalCanary(over: Record<string, unknown> = {}): void {
   const base = record(over);
   expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, BIND).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
 }
 
 const TS = '2026-01-01T00:00:00Z';
@@ -157,6 +157,9 @@ describe('observeExperiment journal handling', () => {
     expect(res.report.experiment.state).toBe('canary');
     expect(res.report.experiment.candidatePermille).toBe(50);
     expect(res.report.experiment.jobSurface).toBe(true);
+    // 'routing' is a per-job kind (stamped) but has no landed policy
+    // consumer — its arm deltas are task-mix noise, not a policy effect.
+    expect(res.report.experiment.hasPolicyConsumer).toBe(false);
     const journaled = experimentStates(readExperimentJournal(experimentJournalPath())).get(ID);
     expect(journaled).toBeDefined();
     expect(res.report.experiment.digest).toBe(experimentRecordDigest(journaled!));
@@ -291,7 +294,29 @@ describe('phm improve experiment observe <id>', () => {
     if (res.state !== 'read') return;
     expect(res.report.experiment.kind).toBe('skill');
     expect(res.report.experiment.jobSurface).toBe(false);
+    expect(res.report.experiment.hasPolicyConsumer).toBe(false);
     expect(res.report.experiment.candidatePermille).toBe(50);
+  });
+
+  it('reports hasPolicyConsumer per kind — stamped kinds split on a landed consumer', async () => {
+    // 'prompt' reaches experiment-policy-apply (a landed consumer); 'routing'
+    // is stamped and measured but nothing applies its arm policy. The report
+    // must tell the two apart so a routing delta never reads as a policy
+    // effect.
+    journalCanary({ kind: 'prompt', id: 'exp-prompt-1' });
+    const prompt = await observeExperiment({ id: 'exp-prompt-1', runsDir });
+    expect(prompt.state).toBe('read');
+    if (prompt.state === 'read') {
+      expect(prompt.report.experiment.jobSurface).toBe(true);
+      expect(prompt.report.experiment.hasPolicyConsumer).toBe(true);
+    }
+    journalCanary({ kind: 'routing', id: 'exp-routing-1' });
+    const routing = await observeExperiment({ id: 'exp-routing-1', runsDir });
+    expect(routing.state).toBe('read');
+    if (routing.state === 'read') {
+      expect(routing.report.experiment.jobSurface).toBe(true);
+      expect(routing.report.experiment.hasPolicyConsumer).toBe(false);
+    }
   });
 
   it('meets_min_completed stays false while an arm is under the record floor', async () => {
@@ -325,6 +350,16 @@ describe('phm improve experiment observe <id>', () => {
     const out = logs.join('\n');
     expect(out).toContain(`${ID} canary loop`);
     expect(out).toContain("kind 'loop' has no per-job dispatch surface");
+  });
+
+  it('warns that a stamped kind with no policy consumer measures task-mix noise', async () => {
+    // 'routing' is stamped and measured (jobSurface) but no consumer applies
+    // its arm policy — the arm deltas cannot be a policy effect.
+    journalCanary({ kind: 'routing' });
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain("kind 'routing' is stamped and measured but no consumer applies its arm policy");
+    expect(out).toContain('task-mix noise');
   });
 
   it('reports queue_stamps coverage for stamped queue lines', async () => {
@@ -650,6 +685,8 @@ describe('observeExperiment policy document resolution', () => {
     expect(pd.candidate.state).toBe('unknown');
     expect(pd.base.policyDigest).toBe(D('1'));
     expect(pd.candidate.policyDigest).toBe(D('2'));
+    // An unread store leaves the pair assessment unknown, never guessed.
+    expect(pd.assessment.policy_effect_basis).toBeNull();
   });
 
   it('resolves stored arm documents with their kind, surface and revision', async () => {
@@ -670,6 +707,34 @@ describe('observeExperiment policy document resolution', () => {
     expect(pd.corrupt).toBe(0);
     expect(pd.base).toEqual({ policyDigest: basePut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-base' });
     expect(pd.candidate).toEqual({ policyDigest: candPut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-cand' });
+    // Same-kind stored pair on the same surface — a valid policy-effect basis.
+    expect(pd.assessment).toEqual({
+      kind: 'routing', kind_mismatch: [], surface_match: true, policy_effect_basis: true,
+    });
+  });
+
+  it('flags a stored arm document of another kind as no policy-effect basis', async () => {
+    // The record is kind 'routing'; the candidate digest resolves to a
+    // 'prompt' document — stored, but not a routing policy, so the pair
+    // cannot underwrite a policy-effect reading of the arm deltas.
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: {} }));
+    const candPut = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-cand', { fragment: 'x' }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.candidate.state).toBe('stored');
+    expect(pd.candidate.kind).toBe('prompt');
+    expect(pd.assessment.kind_mismatch).toEqual(['candidate']);
+    expect(pd.assessment.surface_match).toBe(false);
+    expect(pd.assessment.policy_effect_basis).toBe(false);
   });
 
   it('reports missing when the store reads but neither pinned digest resolves', async () => {
@@ -683,6 +748,8 @@ describe('observeExperiment policy document resolution', () => {
     expect(pd.store_state).toBe('read');
     expect(pd.base.state).toBe('missing');
     expect(pd.candidate.state).toBe('missing');
+    // Store read but neither digest resolves — answerable, no basis.
+    expect(pd.assessment.policy_effect_basis).toBe(false);
   });
 
   it('counts corrupt store lines while still resolving the verifiable documents', async () => {
@@ -706,11 +773,28 @@ describe('observeExperiment policy document resolution', () => {
     expect(pd.candidate.state).toBe('missing');
   });
 
-  it('prints the per-arm policy resolution line', async () => {
+  it('prints the per-arm policy resolution and assessment lines', async () => {
     journalCanary();
     writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
     expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
     const out = logs.join('\n');
     expect(out).toContain('policy docs store=missing base=unknown candidate=unknown');
+    expect(out).toContain('policy assessment kind=routing mismatch=[] surface_match=unknown policy_effect_basis=unknown');
+  });
+
+  it('prints a kind-mismatch note when a stored arm document names another kind', async () => {
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: {} }));
+    const candPut = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-cand', { fragment: 'x' }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('policy assessment kind=routing mismatch=[candidate]');
+    expect(out).toContain("document kind(s) differ from experiment kind 'routing'");
   });
 });

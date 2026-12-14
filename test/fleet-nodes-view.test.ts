@@ -220,17 +220,17 @@ describe('readNodesView', () => {
     // node-a's only session lacks gemini, gh and the phm-9.9.9 build cap, and
     // its gh auth is missing: all three fence it — caps:gemini, caps:gh+auth
     // and caps:phm-9.9.9 (a version cap a rejoin cannot advertise, so it
-    // never joins capsNeeded). open-1 is its only open work; other-scope is
-    // outside its owners.
+    // never joins capsNeeded — capsVersion names the build instead).
+    // open-1 is its only open work; other-scope is outside its owners.
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
       openJobs: 1,
-      fencedJobs: { jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['gemini', 'gh'] },
+      fencedJobs: { jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['gemini', 'gh'], capsVersion: ['phm-9.9.9'] },
     });
     // node-b advertises gh with auth ok, so fenced-gh is open to it; only
     // fenced-both and versioned fence it — caps:gemini and caps:phm-9.9.9.
     expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({
       openJobs: 2,
-      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'], capsVersion: ['phm-9.9.9'] },
     });
   });
 

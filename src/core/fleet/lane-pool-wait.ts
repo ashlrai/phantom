@@ -11,9 +11,9 @@
 /** A pool this used cannot start another job. */
 export const POOL_USED_UP_PCT = 98;
 
-export type PoolWaitState = 'waiting' | 'normal' | 'no-meter';
+type PoolWaitState = 'waiting' | 'normal' | 'no-meter';
 
-export interface PoolWaitInput {
+interface PoolWaitInput {
   queued: number | null;
   running: number | null;
   /** Share of the pool used, 0 to 100; null when there is no reading. */

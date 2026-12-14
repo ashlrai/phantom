@@ -1,4 +1,5 @@
 import { GENERATOR_YIELD_GENERATION_TAIL_BYTES, GENERATOR_YIELD_JOBS_TAIL_BYTES, readGeneratorYield, type GeneratorYieldReport } from '../core/queue/generator-yield.js';
+import { queueFail } from './queue-envelope.js';
 
 const HELP = 'Usage: phm queue yield [--since 24h] [--json]';
 
@@ -16,17 +17,26 @@ function coverageNotes(report: GeneratorYieldReport): string[] {
 
 export async function cmdQueueYield(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(HELP); return 0; }
-  let hours = 24; let json = false; let seenSince = false;
+  // --json is order-independent: a bad flag before it must still answer the
+  // typed envelope, so detection is hoisted above the parse loop.
+  const json = args.includes('--json');
+  const usage = (message: string): number => queueFail(json, { command: 'yield', code: 'usage', message, readOnly: true });
+  let hours = 24, seenSince = false, jsonSeen = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--json' && !json) json = true;
+    if (args[i] === '--json') {
+      // A doubled --json is the same doubled-flag mistake every verb parser
+      // refuses — never a silently accepted second spelling.
+      if (jsonSeen) return usage(HELP);
+      jsonSeen = true; continue;
+    }
     else if (args[i] === '--since' && !seenSince) {
       seenSince = true;
       const match = /^(\d+(?:\.\d+)?)(h|d)$/.exec(args[++i] ?? '');
-      if (!match) { console.error('Use --since with hours or days, such as 24h.'); return 2; }
+      if (!match) return usage('Use --since with hours or days, such as 24h.');
       hours = Number(match[1]) * (match[2] === 'd' ? 24 : 1);
-    } else { console.error(HELP); return 2; }
+    } else return usage(HELP);
   }
-  if (!Number.isFinite(hours) || hours <= 0) { console.error('Since must be positive.'); return 2; }
+  if (!Number.isFinite(hours) || hours <= 0) return usage('Since must be positive.');
   const report = await readGeneratorYield(undefined, hours);
   if (json) console.log(JSON.stringify(report));
   else if (!report.known) console.log('Generator yield: unknown (job metrics unavailable).');
