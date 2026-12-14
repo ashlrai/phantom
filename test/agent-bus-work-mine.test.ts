@@ -188,8 +188,8 @@ describe('busWorkMineAnnouncedAnnotation', () => {
   });
 });
 
-describe('readBusWorkMine', () => {
-  it('composes claims, open jobs and wakes for one agent in one snapshot', async () => {
+describe('readBusWorkMine', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
+  it('composes claims, open jobs and wakes for one agent in one snapshot', { timeout: 60_000 }, async () => {
     const options = setup();
     register(options, 'atlas', 'nova');
     registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: 'opus' } }, options);

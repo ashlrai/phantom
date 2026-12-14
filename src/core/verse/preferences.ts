@@ -170,19 +170,20 @@ function securePrivateDirectoryOnWindows(path: string, created: boolean): void {
     securedWindowsDirectories.add(path);
     return;
   }
-  const options = { anchorPath: trustAnchorFor(path) };
-  const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
-  let secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
-    && assurePrivateStoragePath(path, 'directory', 'secure-created', options).ok);
-  // A directory this process just created under a temp parent cannot use the
-  // profile as its anchor: the ancestor walk crosses Temp, which is not a
-  // private directory. The parent is the trust root for that fresh directory.
-  if (!secured && created) {
+  // A directory this process just created under Temp cannot use the profile
+  // as its anchor: that walk crosses Temp and fails. Try the parent first so
+  // a failing profile inspection does not run at all.
+  if (created) {
     const parent = dirname(path);
-    if (parent !== path) {
-      secured = assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: parent }).ok;
+    if (parent !== path && assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: parent }).ok) {
+      securedWindowsDirectories.add(path);
+      return;
     }
   }
+  const options = { anchorPath: trustAnchorFor(path) };
+  const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
+  const secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
+    && assurePrivateStoragePath(path, 'directory', 'secure-created', options).ok);
   if (secured) securedWindowsDirectories.add(path);
 }
 
