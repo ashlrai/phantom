@@ -49,15 +49,30 @@ export async function inspectReadyBad(text: string, runsDir: string, home: strin
 }
 
 const usage = 'Usage: phm fleet ready-bad [--json]\nShow invalid ready queue rows and the first reason each cannot run. Read-only.';
+/** Every nonzero --json exit answers this typed read-only envelope on stdout;
+ * stderr keeps the prose line and the exit codes stay pinned. */
+const envelope = (code: 'usage' | 'error', message: string, fix: string): string =>
+  JSON.stringify({ schemaVersion: 1, command: 'ready-bad', readOnly: true, error: { code, message, fix } });
 export async function cmdFleetReadyBad(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the standard command envelope — read off raw
+  // argv since the failing token can precede the --json flag — so a --json
+  // consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(envelope('usage', usage.split('\n')[0], 'Run: phm fleet ready-bad --help'));
+    console.error(usage); return 2;
+  }
+  const json = args[0] === '--json';
   const root = resolve(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'));
   let text: string;
   try { text = await readFile(join(root, 'queue', 'ready.tsv'), 'utf8'); }
-  catch { console.error('error: unable to read queue/ready.tsv'); return 1; }
+  catch {
+    if (json) console.log(envelope('error', 'unable to read queue/ready.tsv', 'Check ASHLR_RUNS_DIR points at a runs directory with queue/ready.tsv, then retry.'));
+    console.error('error: unable to read queue/ready.tsv');
+    return 1;
+  }
   const report = await inspectReadyBad(text, root, homedir());
-  if (args[0] === '--json') console.log(JSON.stringify(report));
+  if (json) console.log(JSON.stringify(report));
   else {
     console.log(`Invalid ready rows: ${report.total}`);
     for (const reason of reasons) console.log(`${reason}: ${report.counts[reason]}`);

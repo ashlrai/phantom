@@ -53,8 +53,15 @@ export function classifyMessage(message: InboxMessage, ownerIds: readonly string
   const labels = (message.labels ?? []).map(label => label.toLowerCase());
   if (labels.some(label => BULK.has(label))) return 'bulk';
   if (labels.some(label => BOT.has(label))) return 'bot';
-  if (message.from.trim() && ownerIds.includes(message.from.trim())) return 'owner';
-  if (message.from.trim()) return 'person';
+  // The sender and each configured owner id canonicalize the same way —
+  // trimmed — so an owner id carrying stray whitespace still classifies its
+  // sender as owner rather than silently dropping to person. Exact match,
+  // never case-folded: a different-case id is a different label on the
+  // transports that keep case, so unknown identity state never widens the
+  // owner class.
+  const from = message.from.trim();
+  if (from !== '' && ownerIds.some(owner => owner.trim() === from)) return 'owner';
+  if (from !== '') return 'person';
   return 'unknown';
 }
 

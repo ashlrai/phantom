@@ -7,11 +7,12 @@ import { readFleetRunsDirState } from './runs-dir-state.js';
 import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { learnFleetOutcomes, outcomeLearningView } from '../routing/outcome-learning.js';
+import { learnFleetOutcomes, outcomeLearningView, type ImprovementJob } from '../routing/outcome-learning.js';
+import { readFleetOutcomeEvidence } from '../routing/fleet-outcome-evidence.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 import { ledgerPhase, ledgerPrUrl, ledgerLane } from './empty-cause.js';
 import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from './jobs-ledger-dialect.js';
-import { readStandingRevertKeys } from '../improve/revert-ledger.js';
+import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { hasRevertEvidence } from './slot-yield.js';
 import { pinnedContextRows } from './library-pins.js';
 
@@ -39,15 +40,12 @@ export function compactContext(job: string, lane: string, sections: { name: stri
 
 async function eventsFile(runsDir: string): Promise<{ path: string; text: string }> {
   for (const path of dispatchEventsCandidates(runsDir)) {
-    let file: Awaited<ReturnType<typeof open>> | undefined;
-    try {
-      file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-      const stat = await file.stat();
-      if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('size');
-      return { path, text: await file.readFile('utf8') };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Cannot read outcome log. Restore a regular dispatch-events.log under 8 MiB in the runs directory.');
-    } finally { await file?.close(); }
+    // Bounded tail, same cap the sibling outcome readers apply: an
+    // append-only event log that outgrows it still yields its newest
+    // records instead of failing the whole read.
+    const tail = await readLedgerTail(path, 8 * 1024 * 1024);
+    if (tail.state === 'read') return { path, text: tail.text };
+    if (tail.state !== 'missing') throw new Error('Cannot read outcome log. Restore a regular dispatch-events.log in the runs directory.');
   }
   throw new Error('Outcome log missing. Start the fleet to create queue/dispatch-events.log in the runs directory.');
 }
@@ -93,18 +91,33 @@ function standingReverted(
   return key !== null && keys.has(key);
 }
 
+/** Most recurring outcome patterns one pack carries — enough to warn, never a report. */
+const PACK_PATTERN_LIMIT = 3;
+
 /**
- * Standing revert keys for the merges fold. Anything but a fully intact
- * ledger read contributes an empty set — missing or corrupt evidence never
- * marks a merge reverted — and a read failure degrades the same way rather
- * than failing the pack: revert marking is advisory context, not a gate.
+ * The fleet section's bounded digest of the outcome fold's improvement
+ * jobs — the recurring failure patterns the fleet's own recorded
+ * evidence keeps producing (reverts, breakages, review rejects, first-pass
+ * CI failures, dead launches, ...). Patterns recorded on the pack's own
+ * lane lead, the view's severity order filling the rest, so the agent
+ * about to run there sees the warnings its lane earned first. Each row
+ * names the pattern and the cell it recurs on — attempts is the
+ * recurrence count, never a rate: pattern rates carry pattern-specific
+ * units (a failure share versus mean merge minutes) that one field
+ * cannot honestly flatten, and `phm fleet outcomes` prints them.
  */
-function standingRevertKeysSafe(): ReadonlySet<string> {
-  try {
-    return readStandingRevertKeys();
-  } catch {
-    return new Set<string>();
-  }
+function packOutcomePatterns(jobs: readonly ImprovementJob[], lane: string): Record<string, unknown>[] {
+  const own = jobs.filter((job) => job.resource === lane);
+  const ownSet = new Set(own);
+  const rest = jobs.filter((job) => !ownSet.has(job));
+  return [...own, ...rest].slice(0, PACK_PATTERN_LIMIT).map((job) => ({
+    pattern: job.pattern,
+    resource: job.resource,
+    model: job.model,
+    repo: job.repo,
+    jobType: job.jobType,
+    attempts: job.attempts,
+  }));
 }
 
 /**
@@ -125,12 +138,14 @@ function standingRevertKeysSafe(): ReadonlySet<string> {
  *     belongs to an earlier merge era and the verdict stays a fresh held
  *     merge. Revert rows without a parseable stamp cannot be ordered and
  *     never mark.
- *   - The standing `owner/repo#n` keys resolved from
- *     improve/revert-outcomes.jsonl mark a verdict whose own PR URL is
- *     claimed by exactly that job (the unambiguous-claim join) and whose
- *     key stands in the supplied set — reverts only git history proves.
- *     Absent, empty or unmatched keys change nothing, and a contested or
- *     foreign claim never resolves.
+ *   - The standing `owner/repo#n` keys the caller resolves — the
+ *     revertedPrKeys() union every sibling outcome fold joins — mark a
+ *     verdict whose own PR URL is claimed by exactly that job (the
+ *     unambiguous-claim join) and whose key stands in the supplied set:
+ *     git-history detections, outcome-ledger reverts, cloud-task
+ *     revertedBy claims, post-merge observations and landed
+ *     revert:landed records alike. Absent, empty or unmatched keys
+ *     change nothing, and a contested or foreign claim never resolves.
  * Only merges with a job id can carry the flag: a PR-only verdict has no
  * claimable identity, so it stays unmarked rather than guessed.
  */
@@ -192,10 +207,17 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
     throw new Error('Use safe job/lane IDs, --max-tokens 256..2000, and --merges 0..100.');
   }
   const now = (options.now ?? Date.now)();
-  const [state, events, ledger] = await Promise.all([
+  const [state, events, ledger, outcomeEvidence] = await Promise.all([
     readFleetRunsDirState({ runsDir, now: () => now }),
     eventsFile(runsDir),
     jobsLedgerTail(runsDir),
+    // The same optional side-ledger evidence every sibling outcome
+    // consumer feeds — merge-queue friction and CI first-pass verdicts,
+    // red-master breakage keys, empty-tag WHY tags and cross-review
+    // rejects — so the recurring patterns below see the full recorded
+    // picture `phm fleet outcomes` and `phm improve discover` fold. Any
+    // read failure degrades to absent evidence, never a failed pack.
+    readFleetOutcomeEvidence({ runsDir, nowMs: now }).catch(() => null),
   ]);
   if (state.sources.status !== 'healthy') throw new Error('Fleet status missing or unreadable. Restore queue/status.json and retry.');
   if (inspectBusInbox(options).source !== 'available') throw new Error('Bus missing or unreadable. Restore private bus storage and retry.');
@@ -234,11 +256,13 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   // shared `count` budget covers both sources, ledger first. Verdicts carry
   // `reverted: true` when the same revert evidence every outcome fold reads
   // proves the merge did not hold — in-ledger revert rows at or after the
-  // verdict's stamp, or a standing improve/revert-outcomes.jsonl key claimed
-  // by exactly that job — so a reverted merge never reads as landed work.
+  // verdict's stamp, or a standing reverted-PR key (the revertedPrKeys()
+  // union) claimed by exactly that job — so a reverted merge never reads
+  // as landed work.
   const ledgerSource = join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE);
+  const standingRevertKeys = standingRevertedPrKeys();
   const mergeRows = [
-    ...recentLedgerMerges(ledger, count, standingRevertKeysSafe()).map(({ at, row, reverted }) => ({
+    ...recentLedgerMerges(ledger, count, standingRevertKeys).map(({ at, row, reverted }) => ({
       source: ledgerSource,
       job: ledgerJobId(row),
       pr: ledgerPrUrl(row),
@@ -255,10 +279,28 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   // pipeline still counts as a finished attempt here.
   const terminationRows = await readTerminationOutcomeRows(runsDir, ledger, Date.now());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
-  const learning = outcomeLearningView(learnFleetOutcomes(events.text, jobsText));
+  // The fold gets the same evidence bundle its siblings pass — the
+  // standing revert keys this pack already resolves for the merges
+  // section, plus the side-ledger maps — so a merged-then-reverted job
+  // cannot read as a clean ship here while the merges rows mark it
+  // reverted, and the improvement patterns see every recorded failure
+  // class. The pack never passed a censor: finished stays the raw
+  // resolved-attempt count it has always reported.
+  const learning = outcomeLearningView(learnFleetOutcomes(
+    events.text,
+    jobsText,
+    undefined,
+    standingRevertKeys,
+    outcomeEvidence?.mergeQueue,
+    outcomeEvidence?.breakagePrKeys,
+    outcomeEvidence?.emptyTags,
+    outcomeEvidence?.reviewRejects,
+    outcomeEvidence?.ciFirstPass,
+    outcomeEvidence?.reviewRejectReasons,
+  ));
   const pins = pinnedContextRows(10, { home: options.home });
   const json = compactContext(job, lane, [
-    { name: 'fleet', rows: [{ lastTick: state.lastTick, sources: state.sources, paused: state.paused, lanes: state.lanes.sort((a, b) => a.lane.localeCompare(b.lane)).map(({ lane, running, target, queued, held }) => ({ lane, running, target, queued, held })), finished: learning.finished }] },
+    { name: 'fleet', rows: [{ lastTick: state.lastTick, sources: state.sources, paused: state.paused, lanes: state.lanes.sort((a, b) => a.lane.localeCompare(b.lane)).map(({ lane, running, target, queued, held }) => ({ lane, running, target, queued, held })), finished: learning.finished, patterns: packOutcomePatterns(learning.improvementJobs, lane) }] },
     { name: 'blockers', rows: [...state.lanes.filter(row => row.held).map(row => ({ lane: row.lane, reason: row.heldReason })),
       ...threads.filter(row => row.body && typeof row.body === 'object' && !Array.isArray(row.body) && row.body['status'] === 'blocked' &&
         !projectBusThread(rows, row.id).some(reply => reply.cursor > row.cursor && reply.envelope.body && typeof reply.envelope.body === 'object' && !Array.isArray(reply.envelope.body) &&

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { hooksFromPlannerReport, type SelfTickHook, type SelfTickHookName } from './self-tick-hooks.js';
 import { readSelfTickLast, SELF_TICK_LAST } from './self-tick-last.js';
 
-export const SELF_TICK_STATUS_SCHEMA = 'fleet.self-tick-status.v1';
+const SELF_TICK_STATUS_SCHEMA = 'fleet.self-tick-status.v1';
 export type { SelfTickHook, SelfTickHookName };
 export { hooksFromPlannerReport };
 

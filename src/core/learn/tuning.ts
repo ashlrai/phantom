@@ -67,6 +67,15 @@ const OVER_BUDGET_MULTIPLE = 1.75;
  *  kept local because learn/ must not import improve/. */
 const CATEGORY_FAIL_FLOOR = 0.5;
 
+/** A per-swarm cost rise of this percent or more vs the prior snapshot is a
+ *  cost regression worth a review note (computeDelta.costPct is a percent). */
+const COST_REGRESSION_PCT = 50;
+
+/** A local-share drop of this many percentage points or more vs the prior
+ *  snapshot is a routing regression worth a review note. Mirrors the
+ *  effectiveness watch's -10pp bar (computeDelta.localSharePct is points). */
+const LOCAL_SHARE_REGRESSION_PP = 10;
+
 // ---------------------------------------------------------------------------
 // Pure derivation (exported for testing) — NO I/O, NO LLM, NO MUTATION
 // ---------------------------------------------------------------------------
@@ -93,6 +102,8 @@ function clampConfidence(n: number): number {
  *    converter turns into a re-check prompt overlay, the same held-out path a
  *    recurring failure mode takes).
  *  - Effectiveness regressed vs prior        -> "review recent routing/policy".
+ *  - Per-swarm cost jumped vs prior          -> "review recent cost controls".
+ *  - Local share fell vs prior               -> "review local routing".
  *
  * NOTE: every suggestion only DESCRIBES a possible change. Nothing here applies
  * it — emitTuningProposals() routes them to the inbox as inert pending notes.
@@ -229,6 +240,54 @@ export function deriveTuning(report: ReflectionReport): TuningProposal[] {
           `(Suggestion only — nothing is reverted.)`,
         confidence: clampConfidence(
           0.4 + (Math.min(Math.abs(eff), 50) / 50) * 0.4,
+        ),
+      });
+    }
+
+    // -- 7/8. Regression watch: cost and local share moved week-over-week. ---
+    // computeDelta already reports all three movements in the report headline,
+    // but effectiveness was the only one turned into a suggestion — a fleet
+    // whose per-swarm spend jumped or whose local share collapsed produced a
+    // headline yet no tuning signal. Both emit the same proposal-only
+    // 'policy.*' note the effectiveness watch does: a prompt overlay cannot fix
+    // a cost or routing regression, so they never become harness hypotheses.
+    const cost = report.delta?.costPct;
+    if (analyzed >= MIN_SAMPLE && typeof cost === 'number' && cost >= COST_REGRESSION_PCT) {
+      out.push({
+        key: 'policy.cost-regression',
+        area: 'policy',
+        title: 'Review recent cost controls: per-swarm cost regressed',
+        rationale:
+          `Average cost per swarm rose ${Math.round(cost)}% vs the prior ` +
+          `snapshot. A sustained jump usually means a pricier lane or engine ` +
+          `took share, a retry or verification loop started firing, or usage ` +
+          `attribution widened. Worth reviewing before it compounds. ` +
+          `(Suggestion only — nothing is reverted.)`,
+        confidence: clampConfidence(
+          0.4 + (Math.min(cost, 100) / 100) * 0.4,
+        ),
+      });
+    }
+
+    const localDelta = report.delta?.localSharePct;
+    if (
+      analyzed >= MIN_SAMPLE &&
+      typeof localDelta === 'number' &&
+      localDelta <= -LOCAL_SHARE_REGRESSION_PP
+    ) {
+      const drop = Math.abs(Math.round(localDelta));
+      out.push({
+        key: 'policy.local-share-regression',
+        area: 'policy',
+        title: 'Review local routing: local-model share regressed',
+        rationale:
+          `Local-provider token share fell ${drop} points vs the prior ` +
+          `snapshot — more of the same work moved to metered cloud seats. If ` +
+          `the drop is intentional (local seats saturated or unhealthy) this ` +
+          `is the market working; if not, the local-first bias may have ` +
+          `drifted. (Suggestion only — routing is not changed.)`,
+        confidence: clampConfidence(
+          0.4 + (Math.min(drop, 40) / 40) * 0.4,
         ),
       });
     }

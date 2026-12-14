@@ -33,7 +33,7 @@ export function toClaudeQuotaReading(result: ClaudeAccountUsageResult, observedA
     ...(result.accountScope ? { accountId: result.accountScope } : {}) };
 }
 
-export function parseClaudeQuotaReading(value: unknown): ClaudeQuotaReadingV1 | null {
+function parseClaudeQuotaReading(value: unknown): ClaudeQuotaReadingV1 | null {
   if (!plain(value) || !exactKeys(value, ['v', 'observedAt', 'reason', 'fresh', 'windows',
     ...(Object.hasOwn(value, 'accountId') ? ['accountId'] : [])])) return null;
   if (Object.hasOwn(value, 'accountId') && (typeof value.accountId !== 'string' || !/^claude:[0-9a-f]{16}$/.test(value.accountId))) return null;

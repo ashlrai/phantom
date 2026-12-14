@@ -120,6 +120,30 @@ describe('claim keys and overlap', () => {
     ['path:a/b:src', 'path:a/b:src2/*', false],
     ['path:a/b:src', 'path:a/b:other/**', false],
     ['path:a/b:src/x.ts', 'path:a/b:src/*.ts', true],
+    // A glob covering any canonical spelling of a concrete subject
+    // conflicts: `//`, `.` segments, leading `./`/`/` runs and trailing
+    // `/` all canonize to the same files, so `a/**/b` covers `a/b`
+    // through its `a//b` spelling even though neither `a/b` nor `a/b/`
+    // matches — testing only those two strings would read the pair
+    // disjoint, a miss the contract forbids.
+    ['path:a/b:src/**/x', 'path:a/b:src//x', true],
+    ['path:a/b:src/*/x', 'path:a/b:src//x', true],
+    ['path:a/b:src/**/x', 'path:a/b:src/./x', true],
+    ['path:a/b:a/**/b', 'path:a/b:a//b', true],
+    ['path:a/b:a/*/b', 'path:a/b:a//b', true],
+    ['path:a/b:a/?/b', 'path:a/b:a/./b', true],
+    ['path:a/b:a/**/b', 'path:a/b:a/./b', true],
+    ['path:a/b:**/x', 'path:a/b:./x', true],
+    ['path:a/b:**', 'path:a/b:.//', true],
+    ['path:a/b:a/**', 'path:a/b:a/.', true],
+    ['path:a/b:a/*/b', 'path:a/b:a/b', true],
+    // Spellings that canonize to a different subject stay disjoint.
+    ['path:a/b:a/**/b', 'path:a/b:a/b/c', false],
+    ['path:a/b:**/y', 'path:a/b:a//b', false],
+    ['path:a/b:a/**/c', 'path:a/b:a//b', false],
+    ['path:a/b:src/*', 'path:a/b:src2//x', false],
+    ['path:a/b:src/**/x', 'path:a/b:src/x.ts', false],
+    ['path:a/b:a/*/b', 'path:a/b:a/b/c', false],
     ['queue:q1', 'queue:q1', true],
     ['queue:q1', 'queue:q2', false],
     ['pr:a/b#1', 'pr:a/b#1', true],
@@ -137,12 +161,17 @@ describe('claim keys and overlap', () => {
     // wildcard-free canonical form (the literal-file case), and paths over
     // {a,b,x} to depth 3. A glob covers a subject when it matches the
     // subject or its directory spelling `subject/`, the same coverage
-    // pathGlobsOverlap's wildcard-free branch and dir-accept positions
-    // implement; a canonical-empty glob is the root subject `.` itself.
-    // For every pair whose covered sets intersect, claimKeysOverlap must
-    // answer true in both directions — the coordination table treats false
-    // as proof of disjoint scopes, so a miss lets two live claims cover
-    // the same files. False positives stay allowed and unasserted.
+    // globLanguagesIntersect's dir-accept positions implement for
+    // wildcard-vs-wildcard pairs; a canonical-empty glob is the root
+    // subject `.` itself. For pairs with a wildcard-free side the oracle
+    // widens to every bounded spelling of the subject — `//`, `.`
+    // segments, leading `./`/`/` runs and trailing `/` — the coverage
+    // globLanguageIntersectsSpellings implements exactly. For every pair
+    // whose covered sets intersect under the applicable oracle,
+    // claimKeysOverlap must answer true in both directions — the
+    // coordination table treats false as proof of disjoint scopes, so a
+    // miss lets two live claims cover the same files. False positives
+    // stay allowed and unasserted.
     const alpha = ['a', '/', '*', '?'];
     const raws: string[] = [];
     for (const a of alpha) raws.push(a);
@@ -171,6 +200,36 @@ describe('claim keys and overlap', () => {
     const subjectList = [...subjects];
     expect(subjectList.length).toBeGreaterThan(40);
 
+    // Bounded spellings of a canonical subject: the subject itself, its
+    // directory spelling, removable segments (`//`, `.`) inserted at one
+    // or two interior gaps, and leading/trailing removable runs — enough
+    // to witness every canonicalization the overlap rule merges.
+    const spellingsOf = (s: string): string[] => {
+      if (s === '.') return ['', '.', './', '/', '/.', '/./', './/', '/./.', './/.', '//'];
+      const parts = s.split('/');
+      const out = new Set<string>([s, `${s}/`]);
+      const seps = ['//', '/./', '//./', '/.//', '/././'];
+      const edges = ['./', '/.', '//', '/./', './/'];
+      const tails = ['/', '/.', '/./', '//', '/./.', '/.//', '//.'];
+      for (const e of edges) { const p = e + s; if (canonClaimPath(p) === s) out.add(p); }
+      for (const t of tails) { const p = s + t; if (canonClaimPath(p) === s) out.add(p); }
+      for (let g = 0; g + 1 < parts.length; g += 1) {
+        for (const sep of seps) {
+          const p = `${parts.slice(0, g + 1).join('/')}${sep}${parts.slice(g + 1).join('/')}`;
+          if (canonClaimPath(p) === s) out.add(p);
+        }
+      }
+      for (let g = 0; g + 2 < parts.length; g += 1) {
+        for (const s1 of seps) for (const s2 of seps) {
+          const p = `${parts[0]}/${s1}${parts[1]}/${s2}${parts.slice(2).join('/')}`;
+          if (canonClaimPath(p) === s) out.add(p);
+        }
+      }
+      return [...out];
+    };
+    const spelled: { subject: number; path: string }[] = [];
+    subjectList.forEach((s, i) => { for (const p of spellingsOf(s)) spelled.push({ subject: i, path: p }); });
+
     const covers = (canon: string): Set<number> => {
       const covered = new Set<number>();
       if (canon === '') { covered.add(subjectList.indexOf('.')); return covered; }
@@ -180,15 +239,31 @@ describe('claim keys and overlap', () => {
       }
       return covered;
     };
+    const coversSpellings = (canon: string): Set<number> => {
+      const covered = new Set<number>();
+      if (canon === '') { covered.add(subjectList.indexOf('.')); return covered; }
+      for (const { subject, path } of spelled) {
+        if (globMatches(canon, path)) covered.add(subject);
+      }
+      return covered;
+    };
     const canons = [...byCanon.keys()];
     const coverage = canons.map(covers);
+    const coverageSpelled = canons.map(coversSpellings);
+    const wildcardFree = canons.map(c => !/[*?]/.test(c));
     let provenPairs = 0;
     for (let i = 0; i < canons.length; i += 1) {
       for (let j = i + 1; j < canons.length; j += 1) {
-        const smaller = coverage[i]!.size <= coverage[j]!.size ? coverage[i]! : coverage[j]!;
+        // Pairs with a wildcard-free side are checked under the full
+        // spelling coverage; wildcard-vs-wildcard pairs stay on the
+        // common-spelling coverage globLanguagesIntersect proves.
+        const sets = wildcardFree[i] || wildcardFree[j]
+          ? [coverageSpelled[i]!, coverageSpelled[j]!]
+          : [coverage[i]!, coverage[j]!];
+        const smaller = sets[0]!.size <= sets[1]!.size ? sets[0]! : sets[1]!;
         let shared = false;
         for (const s of smaller) {
-          if ((coverage[i]!.has(s) && coverage[j]!.has(s))) { shared = true; break; }
+          if ((sets[0]!.has(s) && sets[1]!.has(s))) { shared = true; break; }
         }
         if (!shared) continue;
         provenPairs += 1;

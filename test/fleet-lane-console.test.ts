@@ -185,6 +185,47 @@ describe('parseReadyTsv', () => {
     expect(rows.map(r => r.pool)).not.toContain('ashlrai/phantom');
   });
 
+  it('counts lane-open status-first READY rows as unhinted, never dropped', () => {
+    // The tolerant export dialect `fleet sessions` reads — READY job lane
+    // tier repo prompt — puts the lane in the same column the status-first
+    // parked dialect uses. An empty lane cell is lane-open supply: the
+    // generic positional reader used to drop it for naming no lane while
+    // its named-lane twin counted as a row. Malformed rows still drop.
+    const { rows, dropped, invalid, unhinted, unhintedRows } = parseReadyTsv([
+      'READY\tRQ-SF-OPEN\t\twork\tphantom\tprompts/open.md',
+      'READY\tRQ-SF-LANE\tcodex-local\tmid\tweyv\tP1 titled work',
+      'READY\tRQ-SF-BAD\t\twork\tphantom',              // no prompt cell
+      'READY\tnot a job!\t\twork\tphantom\tprompts/x.md', // bad job id
+      'DONE\tRQ-SF-DONE\t\twork\tphantom\tprompts/done.md', // not waiting supply
+      'READY\tRQ-SF-EXTRA\t\tfast\tphantom\tprompts/e.md\twith a trailing cell',
+    ].join('\n'));
+    expect(dropped).toBe(3);
+    expect(invalid).toBe(0);
+    expect(unhinted).toBe(2);
+    expect(unhintedRows).toEqual([
+      { id: 'RQ-SF-OPEN', repo: 'phantom', tier: 'work' },
+      { id: 'RQ-SF-EXTRA', repo: 'phantom', tier: 'fast' },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'RQ-SF-LANE', status: 'READY', pool: 'codex-local', tier: 'mid', repo: 'weyv' });
+  });
+
+  it('dedupes a lane-open status-first READY row against a hinted row for the same job', () => {
+    // uniqueReady keeps the first valid READY occurrence of each job ID in
+    // file order, hinted or lane-open — the same rule the dispatcher open
+    // rows already follow.
+    const { rows, unhinted, unhintedRows } = parseReadyTsv([
+      'READY\tRQ-SF-DUP\t\twork\tphantom\tprompts/open.md',
+      'RQ-SF-DUP\tphantom\tclaude\twork\tprompts/hinted.md',
+      'READY\tRQ-SF-DUP2\tclaude\twork\tphantom\tprompts/hinted-first.md',
+      'READY\tRQ-SF-DUP2\t\twork\tphantom\tprompts/open-second.md',
+    ].join('\n'), null, true);
+    expect(unhinted).toBe(1);
+    expect(unhintedRows).toEqual([{ id: 'RQ-SF-DUP', repo: 'phantom', tier: 'work' }]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: 'RQ-SF-DUP2', status: 'READY', pool: 'claude' });
+  });
+
   it('counts slash-repo dispatcher rows as invalid dead work, never supply', () => {
     // dispatchd's ok-check requires `"/" not in f[1]`: the repo cell names a
     // checkout under ~/Projects/ashlrai, so an owner/name spelling can never
@@ -620,6 +661,10 @@ describe('getFleetLaneSnapshot (fixture)', () => {
   it('projects credit, queue depth, live jobs and merges per lane', async () => {
     const snapshot = await getFleetLaneSnapshot(fixtureOptions);
     expect(snapshot.schema).toBe('fleet.lanes.v1');
+    // The snapshot only reads queue, ledger, usage and budget sources — it
+    // writes nothing — so the report carries the readOnly marker the sibling
+    // fleet read reports set.
+    expect(snapshot.readOnly).toBe(true);
     expect(snapshot.generatedAt).toBe('2026-10-28T02:00:00.000Z');
     expect(snapshot.mergeWindowMinutes).toBe(60);
 
@@ -756,6 +801,32 @@ describe('getFleetLaneSnapshot (fixture)', () => {
       expect(lane.mergesPerHour).toBeNull();
       expect(lane.credit.state).toBe('unknown');
     }
+  });
+
+  it('reports unknown health for a lane only budget evidence can name', async () => {
+    // The budget ledger alone puts 'devin' on the lane list: its quota is
+    // observed, but no queue, live-job, launch or merge read exists, so the
+    // health verdict is unknown — never a green 'ok' the missing sources
+    // cannot support.
+    const budgetsDir = join(scratch, 'budgets');
+    await mkdir(budgetsDir, { recursive: true });
+    await writeFile(join(budgetsDir, '11111111-2222-4333-8444-555555555555.json'), JSON.stringify([
+      { pool: 'devin', bucket: 'acus', remaining: 12.5, resetAt: null, timestamp: '2026-10-28T01:55:00Z', source: 'manual' },
+    ]));
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir: join(scratch, 'no-such-queue'),
+      budgetsDir,
+      usageLogPaths: [join(scratch, 'no-such-log')],
+      now: () => ANCHOR,
+      starvedStateDir: scratch,
+    });
+    const devin = snapshot.lanes.find(lane => lane.lane === 'devin');
+    expect(devin).toBeDefined();
+    expect(devin!.queueDepth).toBeNull();
+    expect(devin!.liveJobs).toBeNull();
+    expect(devin!.credit.state).toBe('observed');
+    expect(devin!.health).toMatchObject({ state: 'unknown', number: null });
+    expect(devin!.health.reason).toMatch(/^unknown: /);
   });
 
   it('falls back to queue.v1 READY counts when ready.tsv is absent', async () => {
@@ -988,6 +1059,7 @@ describe('GET /api/fleet/lanes', () => {
     expect(res.statusCode).toBe(200);
     const snapshot = JSON.parse(res.body) as FleetLaneSnapshot;
     expect(snapshot.schema).toBe('fleet.lanes.v1');
+    expect(snapshot.readOnly).toBe(true);
     expect(Array.isArray(snapshot.lanes)).toBe(true);
     // Default queue dir is absent under the isolated test HOME → honest nulls.
     expect(snapshot.sources.queue.state).toBe('missing');

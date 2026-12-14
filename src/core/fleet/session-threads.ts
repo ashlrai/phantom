@@ -29,7 +29,7 @@ import {
   type SessionThreadState, type SessionThreadV1, type SessionThreadWork,
 } from './session-thread.js';
 
-export const SESSION_THREADS_SCHEMA = 'fleet.session-threads.v1';
+const SESSION_THREADS_SCHEMA = 'fleet.session-threads.v1';
 /** The most sessions one read holds, the newest messages each one carries, and the longest message text. */
 export const THREADS_MAX = 40, THREADS_MESSAGES_SHOWN = 3, THREADS_TEXT_CHARS = 400;
 /** The newest lines of a session's own output a short thread carries. */

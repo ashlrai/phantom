@@ -21,6 +21,7 @@ describe('computeLanesHeld', () => {
   it('3 held and 0 finishes is self-held', () => {
     const r = run([launch(50, 'A'), held(48, 'A'), launch(40, 'B'), held(38, 'B'), launch(20, 'C'), held(18, 'C')]);
     expect(r.schema).toBe(LANES_HELD_SCHEMA);
+    expect(r.readOnly).toBe(true);
     expect(r.selfHeld).toEqual(['zai']);
     expect(r.lanes).toEqual([{ lane: 'zai', held: 3, finishes: 0, selfHeld: true, reason: 'lane zai holds every launch (3 in 60 min)' }]);
   });

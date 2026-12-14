@@ -41,7 +41,10 @@ describe('phm nodes --discover', () => {
     expect(code).toBe(0);
     expect(out).toContain('Not joined (on your Tailscale network):');
     expect(out).toContain(`studio-mac (online): not joined. On studio-mac, run: ${JOIN}`);
-    expect(out).toContain(`old-mini (offline): not joined. On old-mini, run: ${JOIN}`);
+    // An offline peer keeps its last-sighting words ("offline since 10:42",
+    // LastSeen 10:42Z vs NOW 12:00Z, UTC) instead of a bare "(offline)" that
+    // reads as a fresh drop.
+    expect(out).toContain(`old-mini (offline since 10:42): not joined. On old-mini, run: ${JOIN}`);
     expect(out).not.toContain('laptop-two (online): not joined');
   });
 

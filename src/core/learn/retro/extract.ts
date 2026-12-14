@@ -2,8 +2,9 @@
  * Deterministic retro extraction (3.15) — PURE: no I/O, no clock, no model.
  *
  * Each task end arrives as a small, already-joined input (the sweep does the
- * joining from the authority ledger, the inbox, the cloud task files and the
- * Leader's action log). This module reads ONLY what the system itself
+ * joining from the authority ledger, the inbox, the cloud and Devin task
+ * files, the Leader's action log and the outside-PR outcome journal).
+ * This module reads ONLY what the system itself
  * recorded — gate memos (code + reason), verify output (failed commands,
  * failure category, detail), post-merge detail and revert reason, close
  * reasons, launch failure codes, Leader veto notes — and turns it into:
@@ -32,6 +33,8 @@ import type {
 } from './types.js';
 import { classifyTaskKind } from './inject.js';
 import type { ExecutionFeedbackCase } from '../../fleet/execution-feedback-types.js';
+import type { OutsidePrStandingVerdict } from '../../fleet/outside-pr-outcome-ledger.js';
+import type { OutsidePrCiVerdict, OutsidePrReviewEvidence } from '../../fleet/outside-pr-outcomes.js';
 import type { NightlyCause, NightlyJob, NightlyReview } from './nightly-types.js';
 
 function nightlyRecord(raw: unknown): Record<string, unknown> {
@@ -170,6 +173,52 @@ export interface LeaderEndInput {
   statusReason: string | null;
   /** The action's repo param, when it names one. */
   repo: string | null;
+}
+
+/**
+ * One outside PR's recorded end, joined by the sweep from the
+ * outside-PR outcome journal (fleet.outside-pr-outcome.v1 /
+ * fleet.outside-pr-closed.v1 rows — community-scale merges and
+ * unmerged closes on fleet repos that the fleet's own ledgers never
+ * see). Every field is recorded evidence or an honest null; gh records
+ * no who-or-why on a close and the journal carries no diff paths, so
+ * `paths` stays empty and close causes come only from the review/CI
+ * evidence the sync captured.
+ */
+export interface OutsidePrEndInput {
+  /** GitHub owner/name. */
+  repo: string;
+  /** The PR number. */
+  number: number;
+  /** The PR title — the only recorded "ask". */
+  title: string;
+  /**
+   * Recorded agent attribution (branch/login convention first, else the
+   * body's declared "Agent used:" line); null = nothing recorded matched,
+   * an honest unknown rather than a guess.
+   */
+  agent: string | null;
+  /** Declared model label consistent with the attributed product; null otherwise. */
+  model: string | null;
+  endKind: Extract<RetroEndKind, 'merged' | 'reverted' | 'closed'>;
+  /**
+   * The standing revert verdict for outcome rows ('kept' | 'unknown' |
+   * 'reverted' — the last maps to endKind 'reverted'); null on closures,
+   * which cannot be reverted.
+   */
+  standing: OutsidePrStandingVerdict | null;
+  /** mergedAt for merges, closedAt for unmerged closes (ISO). */
+  endedAt: string;
+  /** gh's review evidence for the PR; null when the journal row carries none. */
+  reviews: OutsidePrReviewEvidence | null;
+  /** CI verdict on the head checks; null when the journal row carries none. */
+  ci: OutsidePrCiVerdict | null;
+  /**
+   * Directory-surface labels derived from gh's recorded file paths;
+   * null = evidence never captured, [] = the read succeeded and named
+   * no directory surface.
+   */
+  areas: string[] | null;
 }
 
 // ---------------------------------------------------------------------------
@@ -389,6 +438,26 @@ function firstLines(text: string | null | undefined, maxChars: number): string {
 
 function scope(repo: string | null, paths: readonly string[], kinds: TaskKind[]): KnowledgeScope {
   return { repo, pathGlobs: pathGlobsFor(paths), taskKinds: kinds };
+}
+
+/**
+ * Scope globs from journaled area labels (`src/core` → `src/core/**`).
+ * Areas are directory labels, never file paths; a label that cannot form
+ * a scope glob (empty after trim, a `..` segment, or one that would push
+ * the glob past the scope bound) is dropped rather than guessed.
+ */
+function areaGlobsFor(areas: readonly string[] | null, max = 4): string[] {
+  if (!areas || areas.length === 0) return [];
+  const globs: string[] = [];
+  for (const raw of areas) {
+    const area = raw.trim().replace(/^\.?\//, '');
+    if (!area || area.includes('..')) continue;
+    const glob = `${area}/**`;
+    if (glob.length > 150 || globs.includes(glob)) continue;
+    globs.push(glob);
+    if (globs.length >= max) break;
+  }
+  return globs;
 }
 
 function betterPrompt(asked: string, constraints: (string | null)[]): string | null {
@@ -838,5 +907,140 @@ export function retroFromLeader(input: LeaderEndInput, createdAt: string): Retro
     candidates: [],
     paths: [],
     createdAt,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Outside PRs
+// ---------------------------------------------------------------------------
+
+/**
+ * An outside contributor's PR end, from the fleet's own outside-PR outcome
+ * journal. Same honesty rules as the cloud extractor: gh records no
+ * who-or-why on a close, so a closed PR's cause comes only from its
+ * journaled review/CI evidence — failing head checks first, then a
+ * changes-requested review, then an honestly empty review rollup — and
+ * stays generic when nothing decisive was recorded. A reverted merge is
+ * the strongest failure signal and always teaches one candidate; a kept
+ * merge is a success record with no lesson, matching the fleet/cloud
+ * merged retros.
+ */
+export function retroFromOutsidePr(input: OutsidePrEndInput, createdAt: string): RetroV1 {
+  const asked = firstLines(input.title, 400) || '(no request recorded)';
+  const kind = classifyTaskKind(input.title);
+  const kinds: TaskKind[] = kind === 'other' ? [] : [kind];
+  const cite = `${input.repo}#${input.number}`;
+  const who = input.agent ? ` attributed to ${input.agent}${input.model ? ` (${input.model})` : ''}` : '';
+  const globs = areaGlobsFor(input.areas);
+  const at = where(input.repo, globs);
+  const common = {
+    sourceKey: `outside-pr:${cite}:${input.endKind}`,
+    source: 'outside-pr' as const,
+    taskId: cite,
+    repo: input.repo,
+    endKind: input.endKind,
+    endedAt: input.endedAt,
+    taskKind: kind,
+    asked,
+    paths: [] as string[],
+    createdAt,
+  };
+  const reviews = input.reviews;
+  const ciFailed = input.ci === 'failure';
+  const changesRequested = reviews?.decision === 'CHANGES_REQUESTED';
+  const unreviewed = reviews !== null && reviews.latest === 0;
+
+  if (input.endKind === 'reverted') {
+    const facts = [
+      ciFailed ? 'its head checks were failing at merge' : null,
+      changesRequested ? 'reviewers had asked for changes before it merged' : null,
+    ].filter((f): f is string => f !== null);
+    const advice = `Outside changes in ${at} were merged and reverted; run the repo’s CI checks and the tests nearest the change before opening a pull request.`;
+    const evidence: KnowledgeEvidenceRef[] = [
+      { kind: 'pr', repository: input.repo, number: input.number, sha: null, detail: 'merged then reverted' },
+      ...(ciFailed ? [{ kind: 'ci' as const, repository: input.repo, number: input.number, sha: null, detail: 'head checks failing at merge' }] : []),
+      ...(changesRequested ? [{ kind: 'review' as const, repository: input.repo, number: input.number, sha: null, detail: 'CHANGES_REQUESTED at merge' }] : []),
+    ];
+    return baseRetro({
+      ...common,
+      happened: `Outside PR merged${who} into ${input.repo}, then reverted — the standing revert ledger recorded the revert${facts.length ? ` (${facts.join('; ')})` : ''}.`,
+      rootCause: {
+        code: ciFailed ? 'outside-pr:reverted-ci-red' : 'outside-pr:reverted',
+        label: ciFailed ? 'Merged with failing checks; reverted' : 'Reverted after merge',
+        detail: `The standing revert ledger recorded a revert of this merge${facts.length ? `; recorded evidence: ${facts.join(' and ')}` : ''}. gh records no revert reason.`,
+        evidence: 'standing revert ledger + outside-pr outcome journal',
+      },
+      doDifferently: [advice],
+      betterPrompt: betterPrompt(asked, ['Run the repository’s CI checks locally and make them pass before opening the pull request.']),
+      candidates: [{
+        evidence,
+        text: `Outside pull requests${input.agent ? ` by ${input.agent}` : ''} in ${at} were merged and reverted; verify the change against the repo’s CI checks before opening a PR.`,
+        scope: { repo: input.repo, pathGlobs: globs, taskKinds: [] },
+      }],
+    });
+  }
+
+  if (input.endKind === 'merged') {
+    const notes = [
+      input.standing === 'unknown' ? 'its revert standing is unverifiable (journaled unknown or a recorded non-default base)'
+        : input.standing === 'reverted' ? 'a revert is recorded for it'
+        : 'no revert is recorded',
+      ciFailed ? 'its head checks were failing at merge' : null,
+      changesRequested ? 'reviewers had asked for changes before it merged' : null,
+    ].filter((f): f is string => f !== null);
+    return baseRetro({
+      ...common,
+      happened: `Outside PR merged${who} into ${input.repo}; ${notes.join('; ')}.`,
+      rootCause: null,
+      doDifferently: [],
+      betterPrompt: null,
+      candidates: [],
+    });
+  }
+
+  // closed without merging — gh records no who-or-why; the journaled
+  // review/CI evidence is the only recorded signal, so the cause stays
+  // generic when nothing decisive was captured.
+  const cause: RetroRootCause = ciFailed
+    ? { code: 'outside-pr:ci-failed', label: 'CI failed', detail: `The head checks were recorded failing on ${cite}; gh recorded no close reason.`, evidence: `CI rollup on ${cite}` }
+    : changesRequested
+      ? { code: 'outside-pr:changes-requested', label: 'Review asked for changes', detail: `gh recorded a changes-requested review decision on ${cite} and no close reason.`, evidence: `review on ${cite}` }
+      : unreviewed
+        ? { code: 'outside-pr:closed-unreviewed', label: 'Closed without review', detail: `gh recorded no reviews and no close reason on ${cite}.`, evidence: 'outside-pr journal' }
+        : { code: 'outside-pr:closed', label: 'Closed without landing', detail: 'gh recorded no close reason, actor or decisive review/check evidence.', evidence: 'outside-pr journal' };
+  const candidates: KnowledgeCandidate[] = [];
+  if (ciFailed) {
+    candidates.push({
+      evidence: [
+        { kind: 'pr', repository: input.repo, number: input.number, sha: null, detail: 'closed without landing' },
+        { kind: 'ci', repository: input.repo, number: input.number, sha: null, detail: 'head checks failing' },
+      ],
+      text: `Outside pull requests in ${at} closed unmerged with failing head checks; run the repo’s CI checks locally before opening a PR.`,
+      scope: { repo: input.repo, pathGlobs: globs, taskKinds: kinds },
+    });
+  } else if (changesRequested) {
+    candidates.push({
+      evidence: [{ kind: 'review', repository: input.repo, number: input.number, sha: null, detail: 'CHANGES_REQUESTED; closed unmerged' }],
+      text: `Outside pull requests in ${at} attracted changes-requested reviews and closed unmerged; read and address review feedback before resubmitting.`,
+      scope: { repo: input.repo, pathGlobs: globs, taskKinds: kinds },
+    });
+  }
+  return baseRetro({
+    ...common,
+    happened: `Outside PR closed without merging${who}; gh recorded no close reason or actor.${ciFailed ? ' Its head checks were failing.' : ''}${changesRequested ? ' Reviewers had asked for changes.' : ''}`,
+    rootCause: cause,
+    doDifferently: ciFailed
+      ? [`Run the repo’s CI checks locally before opening the PR; they were failing on ${cite}.`]
+      : changesRequested
+        ? ['Address the recorded review feedback before resubmitting; reviewers asked for changes before it closed.']
+        : unreviewed
+          ? ['Confirm the change is still wanted and its checks pass before resubmitting; it closed with no review.']
+          : ['gh recorded no close reason; confirm the change is still wanted before resubmitting it.'],
+    betterPrompt: ciFailed || changesRequested
+      ? betterPrompt(asked, [ciFailed
+        ? 'Run the repository’s CI checks locally and make them pass before opening the pull request.'
+        : 'Address the review feedback that asked for changes before resubmitting the pull request.'])
+      : null,
+    candidates,
   });
 }

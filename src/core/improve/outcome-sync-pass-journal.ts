@@ -33,7 +33,10 @@
  * write can also break the chain the next read verifies). The
  * observation sync adds revertLedger:'unreadable' — the standing
  * revert journal cannot be trusted whole, so revert verdicts fall
- * back to task outcome fields. Until this journal the scheduler kept
+ * back to task outcome fields — and redMasterLedger:'unreadable' —
+ * the merge-bisect breakage journal cannot be trusted whole, so
+ * recorded post-merge breakage contributes no evidence. Until this
+ * journal the scheduler kept
  * only the happy-path counts (`registered > 0`, `appended > 0`): a
  * sync that appended nothing because its ledger read broke, its
  * stores went unreadable or its appends kept failing looked
@@ -74,6 +77,14 @@
  *                                 whole; verdicts degraded to task
  *                                 fields. 'missing' is a genuine
  *                                 empty evidence set, never a signal.
+ *  - 'red-master-ledger-unreadable' — observation only:
+ *                                 redMasterLedger:'unreadable' — the
+ *                                 merge-bisect breakage journal could
+ *                                 not be trusted whole; no
+ *                                 'broke-master' evidence is
+ *                                 contributed. 'missing' is the
+ *                                 pipeline's never-run state, never
+ *                                 a signal.
  *  - 'reason:<key>'             — any other non-empty pass reason a
  *                                 future revision adds, kept verbatim
  *                                 under a bounded key (the same
@@ -245,12 +256,14 @@ export function appendObservationSyncPass(
 ): void {
   const signals = sharedSignals(result.intact, result.reason);
   if (result.revertLedger === 'unreadable') signals.push('revert-ledger-unreadable');
+  if (result.redMasterLedger === 'unreadable') signals.push('red-master-ledger-unreadable');
   const bounded = signals.slice(0, OUTCOME_SYNC_PASS_MAX_SIGNALS);
   const detail = detailOf([
     adversePrefix(result.intact, result.reasons, result.reason),
     tallyDetail([
       ['proposals', result.proposals], ['matched', result.matched], ['merged', result.merged],
-      ['reverted', result.reverted], ['rekeyed', result.rekeyed], ['revertLedger', result.revertLedger],
+      ['reverted', result.reverted], ['brokeMaster', result.brokeMaster], ['rekeyed', result.rekeyed],
+      ['revertLedger', result.revertLedger], ['redMasterLedger', result.redMasterLedger],
       ['appended', result.appended],
     ]),
   ]);

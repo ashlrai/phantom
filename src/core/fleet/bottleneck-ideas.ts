@@ -37,11 +37,11 @@ export const IDEA_LIST_SCHEMA = 'fleet.idea-list.v1';
 export const SIGNAL_NAMES = ['empty-launches', 'guardian-fixups', 'disk-trend', 'idle-lanes', 'unspent-usage', 'loop-hints', 'dupcheck-gate', 'vision', 'queue', 'mason-inbox', 'job-events'] as const;
 export type SignalName = typeof SIGNAL_NAMES[number];
 /** Window for the launch ledger: long enough to see a pattern, short enough to be current. */
-export const EMPTY_WINDOW_HOURS = 72;
+const EMPTY_WINDOW_HOURS = 72;
 const HOUR = 3_600_000;
 const LEDGER_BYTES = 4 * 1024 * 1024;
 /** A usage reading older than this says nothing about what is left now. */
-export const USAGE_READING_MAX_AGE_HOURS = 6;
+const USAGE_READING_MAX_AGE_HOURS = 6;
 
 export type Evidence = Record<string, number | string | null>;
 export interface BottleneckIdea {
@@ -55,7 +55,7 @@ export interface BottleneckIdea {
   lane: string | null;
   status: 'proposed' | 'queued' | 'running' | 'shipped';
 }
-export interface SignalStatus { name: SignalName; status: 'ok' | 'unknown'; reason: string | null }
+interface SignalStatus { name: SignalName; status: 'ok' | 'unknown'; reason: string | null }
 export interface IdeaListReport {
   schema: typeof IDEA_LIST_SCHEMA;
   generatedAt: string;
@@ -65,11 +65,11 @@ export interface IdeaListReport {
 
 /** One signal's parsed input, or why it is unknown. */
 export type Signal<T> = { ok: true; data: T } | { ok: false; reason: string };
-export interface FamilyLaunches { family: string; launched: number; empty: number }
-export interface GuardianFixups { repo: string; check: string | null; fixAttempts: number; emptyAttempts: number }
-export interface UsageLeft { pool: string; usedPct: number; hoursToReset: number; readingAgeHours: number; projectedLeftPct: number | null }
+interface FamilyLaunches { family: string; launched: number; empty: number }
+interface GuardianFixups { repo: string; check: string | null; fixAttempts: number; emptyAttempts: number }
+interface UsageLeft { pool: string; usedPct: number; hoursToReset: number; readingAgeHours: number; projectedLeftPct: number | null }
 /** The slice of metrics/selection-hints.json the Ideas list ranks; every field stays null when the report did not carry it. */
-export interface LoopHints {
+interface LoopHints {
   /** Report stamp (ISO) and its age in hours at read time. */
   at: string;
   ageHours: number;
@@ -101,7 +101,7 @@ const hoursText = (h: number): string => h < 1 ? 'under an hour' : `about ${plur
  * Pure: launches and empty runs per job family inside the window, from the same
  * tally `phm fleet yield` uses (family rules live in slot-yield's jobFamily).
  */
-export function familyLaunches(ledger: string, now: number, hours = EMPTY_WINDOW_HOURS): FamilyLaunches[] {
+function familyLaunches(ledger: string, now: number, hours = EMPTY_WINDOW_HOURS): FamilyLaunches[] {
   return fleetYield(ledger.split('\n'), now, hours).families
     .map(row => ({ family: row.name, launched: row.launches, empty: row.empty }))
     .sort((a, b) => a.family.localeCompare(b.family));
@@ -138,7 +138,7 @@ export function usageLeft(rows: Iterable<UsageJournalRow>, now: number): UsageLe
 /** selection-hints.json is small advisory loop output; a larger file is not the contract. */
 const LOOP_HINTS_MAX_BYTES = 256 * 1024;
 /** The hints report is `phm metrics loop` output; older than this it no longer describes the fleet. */
-export const LOOP_HINTS_MAX_AGE_HOURS = 72;
+const LOOP_HINTS_MAX_AGE_HOURS = 72;
 /** A loop stage only becomes an idea when its median wait reaches this many minutes. */
 export const LOOP_HINTS_MIN_STAGE_P50_MINUTES = 60;
 /** A skipped job that was launched later is a pattern at two or more; one can be a deliberate re-queue. */
@@ -389,7 +389,7 @@ export function rankBottlenecks(signals: BottleneckSignals, now: number): IdeaLi
   };
 }
 
-export interface ReadBottleneckOptions { runsDir?: string; usageLogPaths?: readonly string[]; now?: number }
+interface ReadBottleneckOptions { runsDir?: string; usageLogPaths?: readonly string[]; now?: number }
 
 const sourceReason = (path: string, state: string): string => state === 'missing' ? `${path} not found` : `${path} unreadable`;
 
@@ -466,14 +466,14 @@ export interface QueueIdeaResult { ideaId: string; jobId: string; queued: boolea
 export class QueueIdeaError extends Error {
   constructor(readonly status: 400 | 404 | 422 | 507, message: string) { super(message); this.name = 'QueueIdeaError'; }
 }
-export interface QueueIdeaDeps extends ReadBottleneckOptions {
+interface QueueIdeaDeps extends ReadBottleneckOptions {
   /** Defaults to a fresh read, so only an idea that is still current can be queued. */
   list?: () => Promise<IdeaListReport>;
   write?: (root: string, input: DropJobInput) => Promise<unknown>;
 }
 
 /** The drop-job body: the task line, its evidence and where it came from. */
-export function ideaJobBody(idea: BottleneckIdea): string {
+function ideaJobBody(idea: BottleneckIdea): string {
   const evidence = Object.entries(idea.evidence).map(([key, value]) => `${key}=${value ?? 'unknown'}`).join(', ');
   return `Goal: ${idea.task}\n\nWhy: ${idea.title}. Evidence: ${evidence}.\nPayoff: ${idea.payoff.text}.\nSource: Ideas list, idea ${idea.id}. Re-check the evidence first; if it no longer holds, finish with a short note instead of a change.`;
 }

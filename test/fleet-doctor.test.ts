@@ -104,7 +104,13 @@ describe('fleet doctor', () => {
 
   it('rejects bad usage with 2 and prints help with 0', async () => {
     expect(await cmdFleetDoctor(['--nope'])).toBe(2);
+    expect(out).toHaveLength(0);
     expect(await cmdFleetDoctor(['--json', '--json'])).toBe(2);
+    // --json usage failures answer with the typed report envelope the
+    // unfed/lane-starve family emits, not prose alone on stderr.
+    expect(JSON.parse(out[0]!)).toEqual({
+      schema: 'fleet.doctor.v1', readOnly: true, error: 'Usage: ashlr fleet doctor [--json]',
+    });
     expect(await cmdFleetDoctor(['--help'])).toBe(0);
   });
 });

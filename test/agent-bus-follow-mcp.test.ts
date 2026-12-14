@@ -134,6 +134,7 @@ describe('ashlr_agent_bus_follow registration', () => {
         bodyKind: { type: 'string' },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
         key: { type: 'string' },
+        repo: { type: 'string' },
       },
       required: ['agent', 'durationMs'],
     });
@@ -174,7 +175,7 @@ describe('parseAgentBusFollowArgs', () => {
       thread: 't-1', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P1', kind: 'handoff', job: 'RQ-9',
       since: '1800000000000', before: '1700000000000', channel: 'ops', topic: 'deploy', contains: '  Parser   Fix ',
-      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
+      inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n', repo: 'Acme/Widgets',
     });
     expect(parsed).toMatchObject({
       agent: 'agent:planner', after: 3, durationMs: 2_000, intervalMs: 100,
@@ -183,6 +184,8 @@ describe('parseAgentBusFollowArgs', () => {
         priority: 'P1', kind: 'handoff', job: 'RQ-9',
         since: 1800000000000, before: 1700000000000, channel: 'ops', topic: 'deploy', contains: 'parser fix',
         inReplyTo: 'm-0', id: 'm-9', bodyKind: 'work.result', result: 'failed', key: 'repo:o/n',
+        // repo normalizes to the lowercase owner/name key the feed reads compare under.
+        repo: 'acme/widgets',
       },
     });
   });
@@ -216,6 +219,8 @@ describe('parseAgentBusFollowArgs', () => {
       { agent: 'a', durationMs: 1, id: 'has space' }, { agent: 'a', durationMs: 1, inReplyTo: 5 },
       { agent: 'a', durationMs: 1, key: 'bogus' }, { agent: 'a', durationMs: 1, key: 'repo:' },
       { agent: 'a', durationMs: 1, key: 'has space' }, { agent: 'a', durationMs: 1, key: 5 },
+      { agent: 'a', durationMs: 1, repo: 'has space' }, { agent: 'a', durationMs: 1, repo: 'noslash' },
+      { agent: 'a', durationMs: 1, repo: 'a/b/c' }, { agent: 'a', durationMs: 1, repo: 5 }, { agent: 'a', durationMs: 1, repo: '' },
     ]) expect(parseAgentBusFollowArgs(bad)).toBeNull();
   });
 });
@@ -260,14 +265,14 @@ describe('readAgentBusFollow', () => {
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', since: '1800000000000', before: '1700000000000',
       channel: 'ops', topic: 'deploy', contains: 'Parser Fix', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
-      key: 'repo:o/n',
+      key: 'repo:o/n', repo: 'O/N',
     })!, { follow });
     expect(seenRequest).toMatchObject({
       agent: 'a', durationMs: 1_000,
       thread: 't-9', from: 'agent:sender', excludeFrom: 'agent:bot', with: 'agent:peer',
       priority: 'P0', kind: 'channel', job: 'RQ-1', since: 1800000000000, before: 1700000000000,
       channel: 'ops', topic: 'deploy', contains: 'parser fix', inReplyTo: 'm-0', id: 'm-9', bodyKind: 'wake', result: 'complete',
-      key: 'repo:o/n',
+      key: 'repo:o/n', repo: 'o/n',
     });
   });
 
@@ -350,6 +355,8 @@ describe('ashlr_agent_bus_follow argument gates', () => {
       { agent: 'a', durationMs: 1, since: 'never' }, { agent: 'a', durationMs: 1, before: 'never' },
       { agent: 'a', durationMs: 1, contains: '' }, { agent: 'a', durationMs: 1, id: 'has space' },
       { agent: 'a', durationMs: 1, untilReply: true }, { agent: 'a', durationMs: 1, untilReply: 'yes' },
+      { agent: 'a', durationMs: 1, repo: 'has space' }, { agent: 'a', durationMs: 1, repo: 'noslash' },
+      { agent: 'a', durationMs: 1, repo: 'a/b/c' }, { agent: 'a', durationMs: 1, repo: 5 },
     ]) {
       const result = await callNativeTool(NAME, args);
       expect(result.isError, JSON.stringify(args)).toBe(true);
@@ -434,6 +441,32 @@ describe('ashlr_agent_bus_follow read', () => {
     const byQueue = payload(await callNativeTool(NAME, { agent: 'worker-a', durationMs: 1, key: 'queue:RQ-K-2' }));
     expect(ids(byQueue)).toEqual(['m-queue']);
     const byMiss = payload(await callNativeTool(NAME, { agent: 'worker-a', durationMs: 1, key: 'repo:other/repo' }));
+    expect(ids(byMiss)).toEqual([]);
+  });
+
+  it('applies the repo body-scope filter inside the watch', async () => {
+    register('worker-a');
+    // A work.post naming the repo on its own slug.
+    post('m-post', { body: { kind: 'work.post', jobId: 'RQ-R-1', title: 't', repo: 'o/n',
+      claimKeys: ['repo:o/n'] } });
+    // A work.result whose own claimKey is repo-scoped to the same repo.
+    post('m-res-repo', { body: { kind: 'work.result', jobId: 'RQ-R-1', claimKey: 'repo:o/n',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' } });
+    // A work.result whose claimKey is queue-scoped names no repo — never matches.
+    post('m-res-queue', { body: { kind: 'work.result', jobId: 'RQ-R-2', claimKey: 'queue:RQ-R-2',
+      queueId: 'q', receiptId: 'r', outcome: 'complete' } });
+    // A work.post naming a different repo and a note never scope to o/n.
+    post('m-post-other', { body: { kind: 'work.post', jobId: 'RQ-R-3', title: 't', repo: 'other/repo',
+      claimKeys: ['repo:other/repo'] } });
+    post('m-note', { body: { kind: 'note', text: 'plain' } });
+
+    const ids = (watch: Record<string, unknown>) =>
+      (watch['records'] as { envelope: { id: string } }[]).map(record => record.envelope.id).sort();
+    const byRepo = payload(await callNativeTool(NAME, { agent: 'worker-a', durationMs: 1, repo: 'o/n' }));
+    expect(ids(byRepo)).toEqual(['m-post', 'm-res-repo']);
+    const byRepoCase = payload(await callNativeTool(NAME, { agent: 'worker-a', durationMs: 1, repo: 'O/N' }));
+    expect(ids(byRepoCase)).toEqual(['m-post', 'm-res-repo']);
+    const byMiss = payload(await callNativeTool(NAME, { agent: 'worker-a', durationMs: 1, repo: 'absent/repo' }));
     expect(ids(byMiss)).toEqual([]);
   });
 

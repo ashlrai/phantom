@@ -144,7 +144,7 @@ export function checkSelfTickSchedule(options: SelfTickCheckOptions): SelfTickCh
 /** Default staleness bound for the record verdict: the slowest legal gap plus margin. */
 export const SELF_TICK_RECORD_MAX_AGE_DEFAULT_SECONDS = 1800;
 /** A record `at` this far ahead of the injected clock is 'future', never fresh. */
-export const SELF_TICK_RECORD_FUTURE_SKEW_SECONDS = 60;
+const SELF_TICK_RECORD_FUTURE_SKEW_SECONDS = 60;
 
 export type SelfTickRecordReason =
   | 'ok' | 'missing' | 'unreadable' | 'future' | 'stale' | 'busy' | 'failed' | 'dry-run';

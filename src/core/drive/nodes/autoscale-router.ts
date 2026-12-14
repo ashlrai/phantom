@@ -55,7 +55,7 @@ export interface RouteJob {
   tokenWeight?: number;
 }
 
-export interface RouterInput {
+interface RouterInput {
   nodes: RouteNode[];
   costs: HarnessModelCost[];
   /** Keyed by provider (lane). */

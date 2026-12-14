@@ -58,6 +58,20 @@
  *                       projecting the same predicted repair across
  *                       analyses — the drift it describes is still
  *                       live and no repair has landed.
+ *  - 'pr-evidence-blind' — the analyzer's open-PR list read failed
+ *                       outright: report.errors carries 'open PRs
+ *                       unreadable' or 'invalid PR list', either of
+ *                       which leaves prs empty, so the pass recorded
+ *                       ZERO open-PR evidence — freshness, groups,
+ *                       probable-flake and pr-caused classifications
+ *                       are all absent rather than clean, and every
+ *                       PR-side tally reads empty while the report
+ *                       still completes. 'PR list capped at 100' is a
+ *                       designed bound on partial evidence, never
+ *                       this signal. Recurring means the analyzer keeps
+ *                       running blind on the PR side — gh auth, an API
+ *                       shape change or a payload drift — exactly the
+ *                       failure the tallies cannot show.
  *
  * Designed absences emit NO signal: a report with zero groups, only
  * probable-flake / pr-caused / unknown classifications, or an empty
@@ -100,6 +114,19 @@ const MAX_EXAMPLE_CHARS = 100;
 export const CI_BASELINE_PASS_MAX_DETAIL_CHARS = 400;
 /** testId slug bound inside a bg- signal key. */
 const MAX_SLUG_CHARS = 48;
+/**
+ * Writer signal key for analyses whose open-PR list read failed outright —
+ * every PR-side tally is empty by blindness, not by health. Exported so the
+ * backlog feed names the same key the writer records.
+ */
+export const CI_BASELINE_PR_EVIDENCE_BLIND = 'pr-evidence-blind';
+/**
+ * The analyzer error strings (analyzeCiBaseline's report.errors) that leave
+ * prs empty — zero open-PR evidence. 'PR list capped at 100' is deliberately
+ * absent: the pass still analyzed the first page, so evidence is partial,
+ * never blind.
+ */
+const PR_BLIND_ERRORS: ReadonlySet<string> = new Set(['open PRs unreadable', 'invalid PR list']);
 
 const NO_FOLLOW = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0;
 
@@ -129,6 +156,16 @@ export interface CiBaselinePassReport {
   }[];
   freshness: readonly { state?: string }[];
   master: { known: boolean };
+  /**
+   * The analyzer's own error strings — analyzeCiBaseline's report.errors.
+   * 'open PRs unreadable' and 'invalid PR list' are the two that leave
+   * the pass with zero open-PR evidence (prs stays empty, so every
+   * PR-side tally reads empty while the report still completes);
+   * 'PR list capped at 100' records a designed bound on partial
+   * evidence, not blindness. Optional so structural callers that never
+   * saw the field keep compiling; absent reads as no recorded errors.
+   */
+  errors?: readonly string[];
 }
 
 /**
@@ -210,6 +247,16 @@ export function ciBaselinePassSignals(input: CiBaselinePassInput): string[] {
     signals.push(key.slice(0, MAX_SIGNAL_CHARS));
     return true;
   };
+  // PR-side blindness outranks every group signal: when the open-PR list
+  // read fails the pass holds zero PR evidence, so no PR-observation group
+  // can form and every PR-side tally reads empty while the report still
+  // completes — the failure the tallies cannot show. Master-side bg-
+  // groups (master-observed failures) remain real evidence and still
+  // signal below.
+  if (Array.isArray(input.report.errors)
+    && input.report.errors.some((entry) => typeof entry === 'string' && PR_BLIND_ERRORS.has(entry))) {
+    signal(CI_BASELINE_PR_EVIDENCE_BLIND);
+  }
   let groupSignals = 0;
   const groups = Array.isArray(input.report.groups) ? input.report.groups : [];
   for (const group of groups) {

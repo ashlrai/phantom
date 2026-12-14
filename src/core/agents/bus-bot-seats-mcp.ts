@@ -19,14 +19,24 @@
  * (`handleAgentBusBotSeatsTool`), so the two surfaces can never disagree
  * on the argument rule, the stripped fields or the honest verdicts.
  *
- * `seat` and `key` are the only arguments, both optional and
- * conjunctive — the same `phm bots seats --seat|--key` read filters:
- * `seat` keeps the roster rows whose seat id or bus participantId
- * exactly equals the ref, `key` keeps only seats holding at least one
- * live claim whose key overlaps the validated v2 claim key under the
- * shared `claimKeysOverlap` verdict. Both narrow, never fabricate: a
- * ref or key matching nothing returns the view with an empty `seats`
- * list and the same `handoffsSkipped` the unfiltered read reports.
+ * `seat`, `key`, `state` and `acceptsNewWork` are the only arguments,
+ * all optional and conjunctive — the same `phm bots seats
+ * --seat|--key|--state|--accepts-new-work|--not-accepting-new-work` read
+ * filters: `seat` keeps the roster rows whose seat id or bus
+ * participantId exactly equals the ref, `key` keeps only seats holding
+ * at least one live claim whose key overlaps the validated v2 claim key
+ * under the shared `claimKeysOverlap` verdict, `state` keeps only rows
+ * whose projected lifecycle state equals the value — the same
+ * `SeatState['state']` vocabulary `phm bots handoffs --state` and
+ * `fleet_seat_handoffs`' `state` apply — and `acceptsNewWork` keeps only
+ * rows whose new-work admission verdict equals the boolean, the JSON
+ * form of the CLI's `--accepts-new-work`/`--not-accepting-new-work`
+ * pair (`true` the seats `seatMayClaim` would admit, `false` the seats
+ * it would refuse — draining, idle or unmeasured-quota rows alike, each
+ * still reporting its honest state and quota evidence). All narrow,
+ * never fabricate: a ref, key, state or verdict matching nothing
+ * returns the view with an empty `seats` list and the same
+ * `handoffsSkipped` the unfiltered read reports.
  * Every other key — caller roots, paths, working directories and every
  * other tool's arguments — is refused before the roster read runs; the
  * seat store (`~/.phantom/bots`), the fleet coordination root, the runs
@@ -49,22 +59,29 @@
  */
 import { parseClaimKey } from './bus-v2-schema.js';
 import {
-  filterBotSeatsRoster, filterBotSeatsRosterByClaimKey,
-  readBotSeats, type BotSeatsRoster,
+  filterBotSeatsRoster, filterBotSeatsRosterByAcceptsNewWork, filterBotSeatsRosterByClaimKey,
+  filterBotSeatsRosterByState,
+  readBotSeats, type BotSeatsRoster, type SeatState,
 } from '../bots/seats.js';
 
 /** The printable-label bound `seat` shares — the same bound every bus read's routing-label argument validates; it covers the whole match domain, seat ids and participantIds alike. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
 
-/** The `phm bots seats --seat|--key` read filters as MCP arguments — every field optional, both conjunctive. */
+/** The `phm bots seats --seat|--key|--state|--accepts-new-work|--not-accepting-new-work` read filters as MCP arguments — every field optional, all conjunctive. */
 export interface AgentBusBotSeatsArgs {
   /** Keep only the roster seat this ref exactly names — a config seat id or bus participantId, the same exact match `phm bots seats --seat` applies. */
   seat?: string;
   /** Keep only seats holding at least one live claim whose key overlaps this v2 claim key — the `claimKeysOverlap` verdict `phm bots seats --key` applies. */
   key?: string;
+  /** Keep only roster rows in this projected lifecycle state — the `--state` grammar `phm bots seats --state` and `phm bots handoffs --state` share. */
+  state?: SeatState['state'];
+  /** Keep only roster rows whose `acceptsNewWork` verdict equals this boolean — the JSON form of the CLI's `--accepts-new-work`/`--not-accepting-new-work` pair: true the seats `seatMayClaim` admits, false the seats it refuses. */
+  acceptsNewWork?: boolean;
 }
 
-const BOT_SEATS_KEYS = new Set(['seat', 'key']);
+const BOT_SEATS_KEYS = new Set(['seat', 'key', 'state', 'acceptsNewWork']);
+/** The three projected lifecycle states a `state` argument may name — the same vocabulary `fleet_seat_handoffs`' `state` validates. */
+const BOT_SEATS_STATES = ['active', 'draining', 'idle'] as const;
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
@@ -74,9 +91,10 @@ const BOT_SEATS_KEYS = new Set(['seat', 'key']);
  * roster read runs. `seat` takes the printable routing-label bound — a
  * superset of both grammars the exact match covers (the seat-id
  * `BOT_ID_PATTERN` and the participantId wake-target grammar), so a
- * configured participantId is never refused for its punctuation — and
+ * configured participantId is never refused for its punctuation —
  * `key` a v2 claim key `parseClaimKey` accepts, the same grammar
- * `phm bots seats --key` enforces.
+ * `phm bots seats --key` enforces, `state` one of the three projected
+ * lifecycle states and `acceptsNewWork` a JSON boolean.
  */
 export function parseAgentBusBotSeatsArgs(args: Record<string, unknown>): AgentBusBotSeatsArgs | null {
   if (Object.keys(args).some(key => !BOT_SEATS_KEYS.has(key))) return null;
@@ -90,6 +108,16 @@ export function parseAgentBusBotSeatsArgs(args: Record<string, unknown>): AgentB
   if (key !== undefined) {
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     parsed.key = key;
+  }
+  const state = args.state;
+  if (state !== undefined) {
+    if (typeof state !== 'string' || !(BOT_SEATS_STATES as readonly string[]).includes(state)) return null;
+    parsed.state = state as SeatState['state'];
+  }
+  const acceptsNewWork = args.acceptsNewWork;
+  if (acceptsNewWork !== undefined) {
+    if (typeof acceptsNewWork !== 'boolean') return null;
+    parsed.acceptsNewWork = acceptsNewWork;
   }
   return parsed;
 }
@@ -123,8 +151,10 @@ export type AgentBusBotSeatsResult = AgentBusBotSeatsMeta & (
  * One fleet-wide seat roster through the shared `readBotSeats` read —
  * the identical seat views `phm bots seats` computes, minus the
  * lifecycle persist that makes the CLI roster read a write — narrowed
- * by the same `filterBotSeatsRoster`/`filterBotSeatsRosterByClaimKey`
- * filters the CLI's `--seat`/`--key` flags apply, so a filtered roster
+ * by the same `filterBotSeatsRoster`/`filterBotSeatsRosterByClaimKey`/
+ * `filterBotSeatsRosterByState`/`filterBotSeatsRosterByAcceptsNewWork`
+ * filters the CLI's `--seat`/`--key`/`--state`/`--accepts-new-work`/
+ * `--not-accepting-new-work` flags apply, so a filtered roster
  * here names the same rows the CLI would. `persisted: false` stays on
  * every ok result as the explicit contract that this surface never
  * mutates seat state. Non-ok results pass through untouched: a throwing
@@ -144,6 +174,8 @@ export async function readAgentBusBotSeats(
     let view = await seats();
     if (args.seat !== undefined) view = filterBotSeatsRoster(view, args.seat);
     if (args.key !== undefined) view = filterBotSeatsRosterByClaimKey(view, args.key);
+    if (args.state !== undefined) view = filterBotSeatsRosterByState(view, args.state);
+    if (args.acceptsNewWork !== undefined) view = filterBotSeatsRosterByAcceptsNewWork(view, args.acceptsNewWork);
     return {
       ...meta, schema: 'phantom-bot-seats.v1' as const, persisted: false as const,
       seats: view.seats.map(({ secretHandle: _handle, adapter: _adapter, ...entry }) => entry),

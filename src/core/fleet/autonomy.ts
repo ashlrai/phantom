@@ -90,7 +90,7 @@ export interface AutonomyInput {
   jobs: readonly string[] | null; pulls?: unknown; releases: readonly string[] | null;
   mains: FleetMainHealthV1 | null; now: number; hours?: number;
 }
-export function autonomyTally(now: number, hours = 24) {
+function autonomyTally(now: number, hours = 24) {
   if (!Number.isSafeInteger(hours) || hours <= 0 || hours > 720) throw new Error('hours must be an integer from 1 to 720');
   const since = now - hours * 3_600_000;
   const merges = new Map<string, { at: number; recordedAt?: number; rows: Row[] }>();

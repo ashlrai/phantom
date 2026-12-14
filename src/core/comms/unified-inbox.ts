@@ -496,7 +496,9 @@
  *               serves, so the inbox and that surface can never disagree —
  *               plus the seat handoff notices that never confirmed delivery,
  *               the same `readSeatHandoffNotices` ledger
- *               `applySeatHandoff` retries unconfirmed receipts from. Only
+ *               `applySeatHandoff` retries unconfirmed receipts from — on
+ *               any seat, since notice debt is owed whether or not the seat
+ *               is a work-handoff candidate. Only
  *               eligible seats (draining, or idle while still holding
  *               work or handoff history) with pending — not yet journaled —
  *               handoff records list under `seat-handoff`: a draining seat
@@ -505,8 +507,8 @@
  *               notice stayed unconfirmed lists one warn `seat-notice` item
  *               per seat — `failed`, `halted`, `refused`, `unavailable`,
  *               `unknown` or never attempted — naming the owed channels and
- *               their last recorded statuses, because the next eligible
- *               apply is what retries them and nothing else surfaces the
+ *               their last recorded statuses, because the next apply is what
+ *               retries them and nothing else surfaces the
  *               debt. Seat handoffs are agent work, never Mason-blocking, so
  *               items are warn and non-blocking; `since` stays null on plan
  *               items because the plan's record timestamps are the read
@@ -2078,10 +2080,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, busWorkFeedRepoKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
-import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
+import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
 import { readHolds, readPendingProposals, readStagedPins, readTeamApprovals, type HoldItem, type ProposalApprovalItem, type StagedPinItem, type TeamApprovalItem } from '../approvals/surface.js';
 import { listDrafts, type Draft } from '../cos/drafts.js';
 import { cosDir, isCosJobId } from '../cos/intake.js';
@@ -2097,7 +2099,7 @@ import { defaultContextReplySpoolDir, listContextReplySpool, SPOOL_MAX_RECORDS, 
 import { BUS_PROTOCOL_KEY, isClaimableWork, type BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import { busReplyCitations, handoffAnswerScope, isWorkerHandoffBody, workerHandoffAnswered, type BusReplyCitation, type HandoffAnswerScope } from '../fleet/handoff-body.js';
-import { agentChannelNameSchema, readAgentRegistry, resolveAgent } from '../agents/bus-identity.js';
+import { AGENT_REGISTRY_MAX_BYTES, AGENT_REGISTRY_MAX_CHANNELS, AGENT_REGISTRY_MAX_IDENTITIES, agentChannelNameSchema, readAgentRegistry, resolveAgent, type RegistryRead } from '../agents/bus-identity.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, type OwnerChatReceipt } from '../agents/chat-owner-receipts.js';
 import { inspectBusWorkClaims, CLAIM_MAX_ROWS, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import { readBusMirrorLag, type BusMirrorLagRead } from '../fleet/bus-mirror-dispatch.js';
@@ -2115,10 +2117,10 @@ import { readLinkedInDrop, type LinkedInMessage } from './linkedin-drop.js';
 import { readOwnerAwaitingReplies, readOwnerMirrorPending, readOwnerUndeliveredReplies, type OwnerAwaitingReplies, type OwnerMirrorPendingRead, type OwnerUndeliveredReplies } from './owner-thread.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir } from './owner-channel.js';
 import { readOwnerPairPending, type OwnerPairPendingRead } from './owner-pair-pending.js';
-import { readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
+import { OWNER_REPLY_LEDGER_MAX_KEYS, readOwnerReplyLedger, type OwnerReplyLedgerRead } from './owner-reply-ledger.js';
 import { readInboxAcks, type InboxAcksRead } from '../fleet/inbox-acks-read.js';
 import { inboxEntryMs } from '../fleet/inbox-ack-match.js';
-import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
+import { commsRequestAgeStartMs, commsRequestTtlMs, DEFAULT_REQUEST_TTL_HOURS, pendingSendFailures, readCommsRequests, type CommsRequest, type CommsRequestsRead } from './requests.js';
 import { probePauseState, type PauseProbe } from './pause.js';
 import { devinConsumptionConnectionUnconfirmed, readDevinTaskInventory, type DevinTaskInventory } from '../devin/store.js';
 import { DEVIN_ATTENTION_TASK_LIMIT, devinTaskAttentionItems } from '../devin/task-attention.js';
@@ -2131,8 +2133,8 @@ import { readSlackRequestTrace, type SlackRequestTraceRead, type SlackTraceRow }
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { JOB_THREAD_PREFIX, parseSince } from '../fleet/agent-messages.js';
 import { classifyNeedsYou } from '../needs-you/classify.js';
-import { planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation,
-  type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan } from '../bots/seats.js';
+import { inspectSeatStoreSizes, planSeatHandoffs, readSeatHandoffNotices, seatHandoffFeedCitation, SEAT_FILE_MAX_BYTES,
+  type SeatHandoffNoticeOwed, type SeatHandoffNoticesRead, type SeatHandoffsPlan, type SeatStoreFileSize, type SeatStoreSizes } from '../bots/seats.js';
 import type { WorkDispatchJournal } from '../agentnet/work-dispatch-journal.js';
 import { busBodyKind, parseClaimKey, workResultBodySchema } from '../agents/bus-v2-schema.js';
 import { buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns } from '../agents/peer-inbox-admission.js';
@@ -2142,18 +2144,18 @@ import { z } from 'zod';
 import { DEFAULT_TEAM } from '../teams/tools.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { classifyTeammateIntent, readTeammateTexts, type TeammateText } from './imessage-teammate-inbox.js';
-import { listTeammateTasks } from './imessage-teammate-tasks.js';
+import { listTeammateTasks, TEAMMATE_TASK_LEDGER_MAX_TASKS } from './imessage-teammate-tasks.js';
 import { PATCH_RECEIPT_SCAN_MAX, readPatchReceipts } from './imessage-patch-transfer.js';
 import { readFindingsBridgePending, type FindingsBridgePendingRead } from './imessage-findings-bridge.js';
 import { CHANNEL_BUS_TTL_MS } from '../fleet/channel-bus-publish.js';
 import { readChannelReceipts, CHANNEL_RECEIPT_LIMIT, type ChannelReceiptsRead } from '../fleet/channel-dedupe-store.js';
 import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
-import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES, type TeammateResponderRead } from './imessage-teammate-receipts.js';
+import { readTeammateResponderReceipts, TEAMMATE_JOB_QUEUED_TTL_MS, TEAMMATE_RESPONDER_MAX_JOBS, TEAMMATE_RESPONDER_MAX_REPLIES, TEAMMATE_RESPONDER_OPEN_REPLY_STATES, type TeammateResponderRead } from './imessage-teammate-receipts.js';
 import { teammateReplyGapFromInbox, type TeammateReplyGap } from './teammate-reply-gap.js';
 import { imessageStateDir } from '../integrations/imessage.js';
 import { readLeaderThreadUndelivered, type LeaderThreadUndeliveredRead } from '../vision/leader-thread.js';
 import { readLeaderNetworkState, type LeaderNetworkStateRead } from '../agents/leader-network-read.js';
-import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
+import { LEADER_REPLIES_LEDGER_FILE, readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from './leader-replies-ledger.js';
 import { replyTime } from '../fleet/mason-outbox.js';
 import { readFleetCoordinationPending, readFleetBoard, type FleetCoordinationPending } from '../fleet/coordination.js';
 import { CLAIM_NOTICE_VIEW_ROWS, readClaimNoticeView, type ClaimNoticeView } from '../fleet/claim-notice-view.js';
@@ -2247,6 +2249,15 @@ const ORCHESTRATION_CAPACITY_WARN = 1600;
  * 80% of the store's own write bound — the same early-warning share the
  * orchestration journal's capacity item applies. */
 const STORE_CAPACITY_WARN_SHARE = 0.8;
+/** The leader-reply send ledger's whole-file read bound —
+ * `readPrivateFileCapped`'s cap inside `sendLeaderReplies`' `readClaimed`,
+ * which throws 'ledger unreadable' once
+ * `<imessageStateDir>/leader-sent.jsonl` passes it. Duplicated rather than
+ * imported from the send module — the same convention
+ * `leader-replies-ledger.ts` and `improve/leader-replies-backlog.ts` keep —
+ * so the writer stays out of this read's import closure; if the writer's
+ * bound moves, move this with it. */
+const LEADER_REPLIES_LEDGER_MAX_BYTES = 1024 * 1024;
 
 /** Every pending-work source the unified view can report, in display order. */
 export const UNIFIED_INBOX_SOURCES = [
@@ -2471,6 +2482,16 @@ export interface UnifiedInboxFilter {
    * scope never counts as a match. Callers validate the key through
    * `parseClaimKey` before it reaches the read. */
   key?: string;
+  /** Keep only items that provably cite a feed job announced for this
+   * `owner/name` repo — the same `job.repo` scope the work feed's `--repo`
+   * filter and `busWorkFeedJobIdsInRepo` join apply, decided on the
+   * `jobIds` citation set every source already records under the shared
+   * `busWorkFeedRepoKey` normalization: an item naming a feed job the
+   * repo announces stays, an item naming no job, a job the feed no
+   * longer projects, or a feed that could not be read stays out —
+   * unknown repo scope never counts as a match. Callers validate the
+   * value through `busWorkFeedRepoKey` before it reaches the read. */
+  repo?: string;
 }
 
 export interface UnifiedInbox {
@@ -3033,6 +3054,18 @@ export interface UnifiedInboxOptions {
    * board probe and `phm bus board` writes enforce, so the store-capacity
    * leg and every sibling board read can never disagree about the store. */
   readBusBoardCapacity?: (options: { busRoot?: string }) => BusBoardCapacityRead;
+  /** Agent-identity-registry seam; default reads `readAgentRegistry` — the
+   * same `<busRoot>/agent-identities/registry.json` store `agents bus id`,
+   * `agents bus channel` membership and every routing-label resolution
+   * consult, so the store-capacity leg and the registry's own reads can
+   * never disagree about the store. */
+  readAgentRegistry?: (options: { root?: string }) => RegistryRead;
+  /** Leader-reply ledger size seam; default stats
+   * `<imessageStateDir(runsDir)>/leader-sent.jsonl` — the same append-only
+   * journal `readLeaderReplies` folds and `sendLeaderReplies`' `readClaimed`
+   * bounds at `LEADER_REPLIES_LEDGER_MAX_BYTES`, so the store-capacity leg
+   * and the sender's own dedupe read can never disagree about the store. */
+  readLeaderRepliesLedgerSize?: (options: { runsDir?: string }) => LeaderRepliesLedgerSizeRead;
   /** Owner-chat seam; default reads `<busRoot>/owner-chat-receipts/receipts.json`
    * through `readOwnerChatReceipts` — the same ledger `agents bus chat`,
    * `agents bus inbox` and `work mine`'s inbox section consult for
@@ -3051,8 +3084,19 @@ export interface UnifiedInboxOptions {
    * `handoffs.jsonl`/`handoff-notices.json` pair `applySeatHandoff` retries
    * unconfirmed receipts from — folded into the `seats` source beside the plan. */
   readSeatNotices?: typeof readSeatHandoffNotices;
+  /** Seat-store size seam; default stats the four `~/.phantom/bots` files
+   * through `inspectSeatStoreSizes` — the same `SEAT_FILE_MAX_BYTES` bound
+   * `safe()`/`inspectSeatFile` enforce on every seat read and write, so the
+   * store-capacity leg and the seat surfaces can never disagree about the
+   * store. */
+  readSeatStoreSizes?: () => SeatStoreSizes;
   /** Peer-dispatch journal seam; default reads `agentnet/work-dispatch.json` under the bus root like `phm agentnet peers dispatch`. */
   readPeerDispatch?: (options: { busRoot?: string }) => WorkDispatchJournal;
+  /** Peer-dispatch capacity seam; default stats `agentnet/work-dispatch.json`
+   * under the bus root and folds the same gated journal read the
+   * peer-dispatch source runs, so the store-capacity leg and
+   * `phm agentnet peers dispatch` can never disagree about the store. */
+  readPeerDispatchCapacity?: (options: { busRoot?: string }) => PeerDispatchCapacityRead;
   /** Peer-inbox seam; default applies `readPeerInbox`'s admission proofs fleet-wide — the same bindings, coordination-ledger, dispatch-journal and bus-store reads `phm agentnet peers read` and the `peerInbox` section of `phm agents bus status` resolve. */
   readPeerInbox?: (options: { busRoot?: string; bindings?: string; now?: () => number }) => PeerInboxRead;
   /** Peer bindings path override — the same `PeerBusOptions.bindings`/`agentnetBindings` resolution the peer verbs and the bus-status probe apply (`<realHome>/.ashlr/agentnet/bindings.json`); a `busRoot` override never relocates it. */
@@ -4504,7 +4548,7 @@ const STATUS_DETAIL_MAX = 160;
  */
 function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   posts: ReadonlyMap<string, BusFeedPost>,
-  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string> } {
+  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const jobIds = new Set<string>();
   let feed: BusWorkFeedReadResult;
   try { feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, claims: true, now: () => now }); }
@@ -4541,6 +4585,16 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   // unfiltered read — no key was asked, so no overlap set is computed.
   const key = options.filter?.key;
   const keyJobs = key === undefined ? undefined : new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, key));
+  // A --repo read needs the feed's announced repo scope once: the job ids
+  // the repo filter provably scopes to under the shared busWorkFeedRepoKey
+  // normalization, so every source's jobIds citation resolves to the same
+  // verdict `work feed --repo` joins on. A value outside the slug grammar
+  // (reachable only by bypassing the CLI/MCP/query validation) scopes to
+  // nothing — an honest empty match, never a widened view.
+  const repo = options.filter?.repo;
+  const repoKey = repo === undefined ? undefined : busWorkFeedRepoKey(repo);
+  const repoJobs = repo === undefined ? undefined
+    : repoKey === undefined ? new Set<string>() : busWorkFeedJobIdsInRepo(feed.jobs, repoKey);
 
   const { coverage, heldByJob: heldKeys } = busWorkFeedHoldIndex(feed.claims);
   const holdsKnown = coverage === 'complete';
@@ -4725,7 +4779,8 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
     });
   }
   return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds,
-    ...(keyJobs === undefined ? {} : { keyJobs }) };
+    ...(keyJobs === undefined ? {} : { keyJobs }),
+    ...(repoJobs === undefined ? {} : { repoJobs }) };
 }
 
 /** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:`/`bus-status:` items. */
@@ -4802,7 +4857,7 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
   };
 }
 
-function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string> } {
+function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string>; mentionWakes: Map<string, Set<string>> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set(), mentionWakes: new Map() };
   const now = (options.now ?? Date.now)();
   // One tolerant snapshot scan is the whole retained-store read: every live
@@ -5107,7 +5162,8 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   // unavailable sibling store keeps its own verdict instead.
   if (scan.source === 'missing' && items.length === 0 && state === 'healthy') state = 'missing';
   return { report: { state, pending: pendingCount(state, items.length) }, items, covered,
-    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }) };
+    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }),
+    ...(feed.repoJobs === undefined ? {} : { repoJobs: feed.repoJobs }) };
 }
 
 /**
@@ -5913,7 +5969,9 @@ const SEAT_DETAIL_REFS = 4;
  * `planSeatHandoffs` read `phm bots handoffs` serves, so this source and that
  * surface can never disagree — plus the seat handoff notices that never
  * confirmed delivery, the same `readSeatHandoffNotices` ledger
- * `applySeatHandoff` retries unconfirmed receipts from. Only eligible seats
+ * `applySeatHandoff` retries unconfirmed receipts from — on any seat, since
+ * notice debt is owed whether or not the seat is a work-handoff candidate.
+ * Only eligible seats
  * with pending (not yet journaled) handoff records list under
  * `seat-handoff`: a draining seat with nothing left to release is already on
  * its way to idle, not pending work, and an ineligible seat's held work is
@@ -5921,7 +5979,7 @@ const SEAT_DETAIL_REFS = 4;
  * stayed unconfirmed — `failed`, `halted`, `refused`, `unavailable`,
  * `unknown` or never attempted — lists one warn `seat-notice` item per seat
  * naming the owed channels and their last recorded statuses, because the
- * next eligible apply is what retries them and nothing else surfaces the
+ * next apply is what retries them and nothing else surfaces the
  * debt. Seat handoffs are agent work, never Mason-blocking, so items are
  * warn and non-blocking; plan items keep `since` null because the plan
  * stamps records at the read instant, not a real age, while a notice item
@@ -6065,8 +6123,17 @@ const peerDispatchReceiptSchema = workResultBodySchema.extend({
   queueDigest: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   sent: workResultBodySchema.shape.outcome.optional(),
 }).strict();
+/** The journal's two write walls, restated locally for the same closure
+ * reason as the schema mirror: `consumePeerWork` throws 'dispatch-full'
+ * once `journal.receipts.length` reaches `PEER_DISPATCH_MAX_RECEIPTS` —
+ * the same `.max()` the canonical `workDispatchJournalSchema` enforces —
+ * and `readPeerJson`'s bounded stable read refuses a file past
+ * `PEER_DISPATCH_MAX_BYTES`, so every dispatch call answers
+ * 'dispatch-unavailable-or-gated' before the schema ever parses. */
+const PEER_DISPATCH_MAX_RECEIPTS = 512;
+const PEER_DISPATCH_MAX_BYTES = 512 * 1024;
 const peerDispatchJournalSchema = z.object({ version: z.literal(1),
-  receipts: z.array(peerDispatchReceiptSchema).max(512) }).strict();
+  receipts: z.array(peerDispatchReceiptSchema).max(PEER_DISPATCH_MAX_RECEIPTS) }).strict();
 
 /**
  * The journal's bus root: `agentnetPaths().busRoot` is
@@ -6109,6 +6176,54 @@ function readPeerDispatchJournal(options: { busRoot?: string }): WorkDispatchJou
     return { status: 'available',
       receipts: peerDispatchJournalSchema.parse(JSON.parse(read.text)).receipts };
   } catch { return { status: 'unavailable', receipts: [] }; }
+}
+
+/** The peer work-dispatch journal's capacity read for the store-capacity
+ * leg: 'missing' a verified-absent `work-dispatch.json` (dispatch never
+ * ran), 'available' the receipt count and on-disk byte size — `receipts`
+ * null when the file already passes the read bound, which proves the
+ * journal unreadable so the count is unmeasurable until it is truncated —
+ * 'unavailable' a path the same custody gate `readPeerDispatchJournal`
+ * applies refuses for a non-capacity reason. `bytes` is the same
+ * `stat.size` `readStableRegularFile`'s byte-limit check measures, kept
+ * even past the bound so the leg proves the wall rather than only
+ * tripping it — the same rule the leader-reply ledger and bot-seat size
+ * reads keep. */
+export type PeerDispatchCapacityRead =
+  | { source: 'missing' }
+  | { source: 'available'; receipts: number | null; bytes: number }
+  | { source: 'unavailable' };
+
+/** Default peer-dispatch capacity seam: `lstatSync` over
+ * `<busRoot>/agentnet/work-dispatch.json` for the byte measure plus the
+ * same gated `readPeerDispatchJournal` read the peer-dispatch source
+ * runs for the receipt count, so this leg and `phm agentnet peers
+ * dispatch` can never disagree about the store. A file failing the
+ * journal read's custody gate reports 'unavailable'; one past the byte
+ * bound reports 'available' with `receipts` null — the wall itself is
+ * the proven fact. */
+function readPeerDispatchCapacitySource(options: { busRoot?: string }): PeerDispatchCapacityRead {
+  const busRoot = peerDispatchBusRoot(options.busRoot);
+  const file = join(busRoot, 'agentnet', 'work-dispatch.json');
+  let stat: ReturnType<typeof lstatSync>;
+  try { stat = lstatSync(file); }
+  catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+  if (!stat.isFile() || stat.nlink !== 1 ||
+      (process.platform !== 'win32' && (stat.mode & 0o777) !== 0o600) ||
+      (process.getuid !== undefined && stat.uid !== process.getuid())) {
+    return { source: 'unavailable' };
+  }
+  const bytes = stat.size;
+  const journal = readPeerDispatchJournal({ busRoot });
+  if (journal.status === 'unavailable') {
+    return bytes > PEER_DISPATCH_MAX_BYTES
+      ? { source: 'available', receipts: null, bytes }
+      : { source: 'unavailable' };
+  }
+  if (journal.status === 'missing') return { source: 'missing' };
+  return { source: 'available', receipts: journal.receipts.length, bytes };
 }
 
 /**
@@ -7022,6 +7137,7 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
     const sent = r.status === 'sent';
     const start = commsRequestAgeStartMs(r);
     const timed = Number.isFinite(start);
+    const sendFailures = pendingSendFailures(r);
     const act = ['phm comms status'];
     const proposalId = r.meta?.['proposalId'];
     if (typeof proposalId === 'string' && PROPOSAL_ID.test(proposalId)) act.push(`phm inbox show ${proposalId}`);
@@ -7033,7 +7149,13 @@ function requestItems(read: typeof readCommsRequests, now: () => number, ttlOver
       // Until Mason answers or it expires, a sent request holds the question slot.
       blocking: sent,
       title: oneLine(r.text, TITLE_MAX) || `comms ${r.type} ${r.id.slice(0, 8)}`,
+      // A pending request the transport keeps rejecting is not merely queued:
+      // `noteSendFailure` counts each rejection and expires it at the dispatch
+      // budget, so the live count lists beside 'queued' — a 'sent' row's count
+      // is resolved history and never shows (pendingSendFailures gates on
+      // status 'pending').
       detail: cap(`${r.type} · ${r.kind} · ${sent ? 'awaiting reply' : 'queued'}` +
+        (sendFailures > 0 ? ` · send failed ${sendFailures} ${sendFailures === 1 ? 'time' : 'times'}` : '') +
         (r.options.length > 0 ? ` · ${r.options.length} option${r.options.length === 1 ? '' : 's'}` : '') +
         (timed ? ` · waiting ${plainAge(nowMs - start)}` : ''), DETAIL_MAX),
       since: timed ? new Date(start).toISOString() : null,
@@ -9815,13 +9937,13 @@ function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofix
 }
 
 
-/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+/** Display label and deep links per channel-health leg; telegram's diagnostic is the comms-health read — `phm fleet comms-health` on the fleet surface, `phm comms health` on the comms spelling — not `phm fleet channel-health`, which proves the Slack/iMessage bridge receipts. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
     ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
     : channel === 'imessage'
       ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
-      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+      : { label: 'Telegram', acts: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'] };
 
 /**
  * Owner-channel transport health — the slack and iMessage bridges through
@@ -10815,15 +10937,51 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
     options.busRoot === undefined ? undefined : join(options.busRoot, 'bus', 'hops.jsonl'));
 }
 
+/** The leader-reply ledger's size read for the store-capacity leg:
+ * 'missing' a verified-absent `leader-sent.jsonl` (no reply was ever
+ * recorded), 'available' the file's on-disk byte size — the same
+ * `stat.size` `readPrivateFileCapped` reports and `readClaimed`'s
+ * `truncated` verdict derives from — 'unavailable' a path that cannot be
+ * stat'ed as a regular non-link file. */
+export type LeaderRepliesLedgerSizeRead =
+  | { source: 'missing' }
+  | { source: 'available'; bytes: number }
+  | { source: 'unavailable' };
+
+/** Default leader-reply ledger size seam: `lstatSync` over
+ * `<imessageStateDir(runsDir)>/leader-sent.jsonl` — the same file
+ * `readLeaderReplies` folds and `sendLeaderReplies`' `readClaimed` bounds,
+ * so this leg and the sender's own dedupe read can never disagree about
+ * the store. A symlink or non-regular file reports 'unavailable' — the
+ * strict reader refuses it the same way. */
+function readLeaderRepliesLedgerSizeSource(options: { runsDir?: string }): LeaderRepliesLedgerSizeRead {
+  try {
+    const stat = lstatSync(join(imessageStateDir(options.runsDir), LEADER_REPLIES_LEDGER_FILE));
+    if (!stat.isFile() || stat.isSymbolicLink()) return { source: 'unavailable' };
+    return { source: 'available', bytes: stat.size };
+  } catch (error) {
+    return { source: (error as NodeJS.ErrnoException | null)?.code === 'ENOENT' ? 'missing' : 'unavailable' };
+  }
+}
+
 /**
  * Bounded comms-store capacity — the write walls every bus and channel verb
- * hits and no other surface itemizes. Nine durable stores refuse or throw
- * once they fill, and until now an agent polling this inbox saw a healthy
- * feed right up until `agents bus send`/`post` answered 'full', every claim
- * acquire failed, channel receives could not commit a dedupe receipt, peer
- * sends refused 'peer-store-full', context replies had nowhere to spool, the
- * forum stopped accepting posts, the hop audit stopped recording and the
- * shared task board stopped taking threads, deliveries and task claims:
+ * hits and no other surface itemizes. Sixteen durable stores refuse, throw or
+ * evict once they fill, and until now an agent polling this inbox saw a
+ * healthy feed right up until `agents bus send`/`post` answered 'full',
+ * every claim acquire failed, channel receives could not commit a dedupe
+ * receipt, peer sends refused 'peer-store-full', peer work conversions
+ * refused 'dispatch-full', context replies had
+ * nowhere to spool, the forum stopped accepting posts, the hop audit
+ * stopped recording, the statuses registry began evicting the oldest job
+ * statuses, the shared task board stopped taking threads, deliveries
+ * and task claims, PLAN-LOG reply sends answered 'Reply state is
+ * full', identity or channel registration answered 'full', leader
+ * replies to Mason stopped sending outright, teammate work requests
+ * threw 'Teammate work receipts full', new teammate texts starved
+ * silently behind a saturated reply ledger, the teammate task
+ * ledger stopped accepting tasks, and a bot-seat file past its bound
+ * made every seat read and write throw 'Unsafe seat file.':
  *
  * - the bus inbox snapshot (`bus-inbox/messages.json`): `appendBusInbox`
  *   prunes TTL-expired rows, serializes the live set and answers 'full'
@@ -10837,7 +10995,14 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   keeps only live claims, so the live count IS the row count the next
  *   mutation writes — one more live claim past `COORDINATION_MAX_ROWS`
  *   answers 'full'; the table's 512KB serialized bound applies too but no
- *   read exposes it, so it is named in detail, never measured;
+ *   read exposes it, so it is named in detail, never measured. The same
+ *   file's statuses registry carries its own `COORDINATION_STATUS_MAX_ROWS`
+ *   bound: `boundStatuses` keeps the newest `updatedAt` rows and silently
+ *   drops the oldest once a `work.status` post naming a new jobId pushes
+ *   the table over, so `agents bus work statuses` degrades to a
+ *   newest-first floor — never a refusal — while `work feed` still derives
+ *   each job's status from retained receipts; the byte share live claims
+ *   leave can evict statuses earlier and is named, not measured;
  * - the bus work-claim journal (`bus-work-claims/claims.json`): rows past
  *   their receipt TTL sweep before the capacity check, so the retained
  *   count — rows whose `(id, cursor, receivedAt)` receipt is still live in
@@ -10854,6 +11019,22 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   past the ledger's own capacity proves every `sendPeerMessage` refuses
  *   'peer-store-full' (each send debits at least one target row) until rows
  *   age out of the 24h window;
+ * - the peer work-dispatch journal (`agentnet/work-dispatch.json`):
+ *   `consumePeerWork` throws 'dispatch-full' once `journal.receipts`
+ *   reaches the 512-receipt bound `workDispatchJournalSchema` also
+ *   enforces — receipts never prune, so the first `work.post` proposal
+ *   mapping to a new queueId aborts the whole apply pass
+ *   'dispatch-unavailable-or-gated' while publishes of
+ *   already-journaled receipts still run and dry runs never reach the
+ *   check; the same file must also fit `readPeerJson`'s 512 KiB bound —
+ *   past it the gated read refuses before the schema parse, so every
+ *   `peers dispatch` call (dry run included) answers
+ *   'dispatch-unavailable-or-gated', and 512 large receipts can pass it
+ *   before the count bound — `bytes` is the same on-disk `stat.size`
+ *   both bound checks measure, kept even past the bound so the wall is
+ *   proven rather than only tripped, and `receipts` is the parsed
+ *   array's length, null when the byte wall already proves the journal
+ *   unreadable;
  * - the channel dedupe receipts (`<runsDir>/channel-receipts/receipts.json`):
  *   receipts never prune — at `CHANNEL_RECEIPT_LIMIT` the next commit
  *   throws and every inbound channel receive fails its dedupe commit; the
@@ -10878,7 +11059,74 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  *   claim answers full, so pending board mail stays visible right up until
  *   coordination itself stops. `inspect()`'s lock-free validated read is the
  *   same state read `agents bus status`'s board probe runs, so this leg and
- *   the status probe can never disagree about the store.
+ *   the status probe can never disagree about the store;
+ * - the PLAN-LOG reply ledger (`<runsDir>/leader/owner-reply.json`):
+ *   `sendOwnerPlanReply` answers 'Reply state is full' once the ledger
+ *   holds `OWNER_REPLY_LEDGER_MAX_KEYS` (10,000) reply-id keys and the
+ *   file never prunes — 'sent' dedupe keys accumulate forever — so at the
+ *   bound every new plan- reply id stays blocked until the file is
+ *   cleaned up by hand, while an already-'sent' id still answers
+ *   'duplicate' and a 'pending' id still blocks its resend;
+ * - the agent identity registry (`<busRoot>/agent-identities/registry.json`):
+ *   `registerAgentIdentity` answers 'full' "Identity limit reached." for a
+ *   new handle once the registry holds `AGENT_REGISTRY_MAX_IDENTITIES`
+ *   (256) identities — updates to registered identities still land —
+ *   `createAgentChannel` answers 'full' "Channel limit reached." past
+ *   `AGENT_REGISTRY_MAX_CHANNELS` (64) channels while joins and leaves on
+ *   existing channels still land, and every mutation whose result
+ *   serializes past `AGENT_REGISTRY_MAX_BYTES` (256 KiB) answers 'full'
+ *   "Agent identity registry is full." — the registry never prunes, so
+ *   identities, channels, aliases and runtimes only accumulate (the
+ *   per-record caps — `CHANNEL_MAX_MEMBERS` members per channel,
+ *   `AGENT_MAX_ALIASES` aliases per identity — refuse joins and new
+ *   aliases on those records alone and are named here, not itemized);
+ * - the leader-reply send ledger (`<imessageStateDir>/leader-sent.jsonl`):
+ *   `sendLeaderReplies`' `readClaimed` reads the FIRST
+ *   `LEADER_REPLIES_LEDGER_MAX_BYTES` via `readPrivateFileCapped` and
+ *   throws 'ledger unreadable' once the append-only journal passes it —
+ *   the pass returns state 'error' and NO leader reply to Mason is ever
+ *   attempted again, with no rotation and no other surface naming the
+ *   wall. `bytes` is the same on-disk size the writer's bound check
+ *   measures;
+ * - the teammate responder receipts (`<imessageStateDir>/teammate-replies.json`):
+ *   one store carries both bounds — `jobs[]` past
+ *   `TEAMMATE_RESPONDER_MAX_JOBS` (512) makes `queueTeammateWork` throw
+ *   'Teammate work receipts full' for every new teammate work request
+ *   (it filters 'queued' receipts older than
+ *   `TEAMMATE_JOB_QUEUED_TTL_MS` first, so the eligible count — never
+ *   the stored count — is the wall the writer checks), and `replies[]`
+ *   at `TEAMMATE_RESPONDER_MAX_REPLIES` (256) starves every new
+ *   teammate text silently once no settled receipt is evictable —
+ *   `reclaimSettled()` drops only 'sent'/'suppressed' rows whose
+ *   message closed in the unanswered-texts read, so the wedge proves
+ *   only when that read is clean and the live count (unsettled plus
+ *   settled-but-still-open rows) reaches the bound; a degraded texts
+ *   read leaves the wedge unproven and the leg warns. The 1 MiB
+ *   serialized bound can refuse earlier and is named, not measured —
+ *   the read surfaces parsed rows, not bytes;
+ * - the teammate task ledger (`<imessageStateDir>/teammate-tasks.json`):
+ *   `storeSchema`'s `TEAMMATE_TASK_LEDGER_MAX_TASKS` (1,024) bound —
+ *   `load()` parses the whole store on every operation, so the next
+ *   task past the bound makes `save()` throw and every ledger read and
+ *   enqueue fails until rows are removed by hand; settled and cancelled
+ *   rows still occupy the bound (the ledger never prunes). The 4 MiB
+ *   serialized bound can refuse earlier and is named, not measured —
+ *   the read surfaces the projected view rows, whose count is the
+ *   stored count;
+ * - the bot-seat store (`<home>/.phantom/bots/`): all four seat files —
+ *   `seats.json`, `seat-state.json`, `handoffs.jsonl` and
+ *   `handoff-notices.json` — share the `SEAT_FILE_MAX_BYTES` (4 MiB)
+ *   bound `safe()`/`inspectSeatFile` enforce on every seat read and
+ *   write, so a file past it makes the operation throw 'Unsafe seat
+ *   file.' and `inspectSeatStore` report the file's count null —
+ *   `planSeatHandoffs`, `listSeats`, `readSeatHandoffNotices` and
+ *   `applySeatHandoff` all fail until the file is truncated by hand,
+ *   and nothing prunes any of them. `bytes` is the same on-disk
+ *   `stat.size` the bound check measures, kept even past the bound so
+ *   the leg proves the wall rather than only tripping it — a file
+ *   `safe()` would refuse for another reason (non-regular, a symlink)
+ *   reports 'unavailable' and is the seat surfaces' verdict, not a
+ *   capacity one;
  *
  * Each leg reads through the same seams its sibling source uses, so this
  * source and `agents bus status`, `work mine`, the forum/read surfaces and
@@ -10887,10 +11135,12 @@ function readBusHoplogTailSource(options: { busRoot?: string }): BusHoplogTail {
  * degrades the source with the proven items as a floor — never an empty
  * capacity report passed off as fact; every leg failed is 'unavailable'.
  * Items are warn approaching the bound and high once the store's own
- * verdict proves writes refuse now — state snapshots, so `since` and
- * `expiresAt` stay null (the pressure has no recorded start and lifts
- * only when the store drains or a bound changes, never a guessed clock).
- * No item is Mason-blocking: capacity relief is agent or operator work.
+ * verdict proves the bound is armed — a write refusal for the refusing
+ * stores, a silent eviction for the statuses registry — state snapshots,
+ * so `since` and `expiresAt` stay null (the pressure has no recorded
+ * start and lifts only when the store drains or a bound changes, never a
+ * guessed clock). No item is Mason-blocking: capacity relief is agent or
+ * operator work.
  */
 function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] } {
   const now = (options.now ?? Date.now)();
@@ -10957,6 +11207,22 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
       push('coordination', 'warn', 'Coordination claim table nearing capacity',
         `${liveClaims} live claims of ${COORDINATION_MAX_ROWS} — persist() writes only live rows, so the next acquire answers 'full' once the count reaches the bound; the 512KB serialized bound applies too`,
         ['phm agents bus status --json', 'phm agents bus claim list --json']);
+    }
+    // The same store's statuses registry carries its own row bound —
+    // `statuses.length` is the exact count the next persist keeps before
+    // `boundStatuses` trims (no liveness filter ever drops a status row), so
+    // at the cap the next `work.status` post naming a new jobId provably
+    // evicts the oldest `updatedAt` row. Unlike the claims leg nothing
+    // refuses: the read surface silently narrows to a newest-first floor.
+    const statusRows = coordination.statuses.length;
+    if (statusRows >= COORDINATION_STATUS_MAX_ROWS) {
+      push('coordination-statuses', 'high', 'Coordination status registry full — oldest job statuses evict',
+        `${statusRows} status rows reach the ${COORDINATION_STATUS_MAX_ROWS}-row registry bound — the next accepted work.status post naming a new jobId pushes the table over and boundStatuses() keeps only the newest updatedAt rows, silently dropping the oldest, so agents bus work statuses loses those jobs' status rows while work feed still derives each job's status from retained receipts; the byte share live claims leave can evict statuses earlier and is not measured here`,
+        ['phm agents bus work statuses --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (statusRows >= warnFloor(COORDINATION_STATUS_MAX_ROWS)) {
+      push('coordination-statuses', 'warn', 'Coordination status registry nearing capacity',
+        `${statusRows} status rows of ${COORDINATION_STATUS_MAX_ROWS} — boundStatuses() evicts the oldest updatedAt rows once a work.status post for a new jobId crosses the bound, so the work statuses read becomes a newest-first floor rather than complete per-job history; the byte share live claims leave applies too`,
+        ['phm agents bus work statuses --json', 'phm comms inbox --source store-capacity --json']);
     }
   }
 
@@ -11027,6 +11293,51 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
       push('peer-ledger', 'warn', 'Peer admission ledger nearing capacity',
         `${ledger.liveRows} live rows of ${cap} — sendPeerMessage answers 'peer-store-full' once live rows plus the send's targets pass the bound; rows age out after 24h`,
         ['phm agentnet peers read --json', 'phm agents bus status --json']);
+    }
+  }
+
+  // Peer work-dispatch journal (<busRoot>/agentnet/work-dispatch.json):
+  // consumePeerWork throws 'dispatch-full' once journal.receipts reaches
+  // the 512-receipt bound workDispatchJournalSchema also enforces —
+  // receipts never prune, so the first work.post proposal mapping to a
+  // new queueId aborts the whole apply pass
+  // 'dispatch-unavailable-or-gated' while publishes of
+  // already-journaled receipts still run and dry runs never reach the
+  // check. The same file must also fit readPeerJson's 512 KiB bound —
+  // past it the gated read refuses before the schema parse, so every
+  // peers dispatch call (dry run included) answers
+  // 'dispatch-unavailable-or-gated', and 512 large receipts can pass it
+  // before the count bound. `receipts` is the parsed array's length —
+  // null when the byte wall already proves the journal unreadable —
+  // and `bytes` the same on-disk stat.size both bound checks measure;
+  // 'missing' a verified-absent journal (dispatch never ran) and
+  // 'unavailable' a file the custody gate or schema refuses for a
+  // non-capacity reason.
+  let peerDispatchCap: PeerDispatchCapacityRead;
+  try { peerDispatchCap = (options.readPeerDispatchCapacity ?? readPeerDispatchCapacitySource)({ busRoot: options.busRoot }); }
+  catch { peerDispatchCap = { source: 'unavailable' }; }
+  if (peerDispatchCap.source === 'unavailable') failed += 1;
+  else if (peerDispatchCap.source === 'missing') absent += 1;
+  else {
+    const receipts = peerDispatchCap.receipts;
+    const bytes = peerDispatchCap.bytes;
+    if (bytes > PEER_DISPATCH_MAX_BYTES) {
+      push('peer-dispatch-file', 'high', 'Peer dispatch journal past its read bound — dispatch refuses',
+        `${bytes} bytes pass the ${PEER_DISPATCH_MAX_BYTES}-byte readPeerJson bound — the gated journal read refuses before the schema parses, so every phm agentnet peers dispatch call answers 'dispatch-unavailable-or-gated' (dry runs included) and the journal never rotates; the receipt count is unmeasurable until the file is truncated`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (bytes >= warnFloor(PEER_DISPATCH_MAX_BYTES)) {
+      push('peer-dispatch-file', 'warn', 'Peer dispatch journal nearing its read bound',
+        `${bytes} of ${PEER_DISPATCH_MAX_BYTES} journal bytes — readPeerJson refuses the file past the bound and every peers dispatch call then answers 'dispatch-unavailable-or-gated'; the journal never prunes`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (receipts !== null && receipts >= PEER_DISPATCH_MAX_RECEIPTS) {
+      push('peer-dispatch', 'high', 'Peer dispatch journal full — new work conversions refuse',
+        `${receipts} receipts reach the ${PEER_DISPATCH_MAX_RECEIPTS}-receipt bound — consumePeerWork throws 'dispatch-full' on the first work.post proposal mapping to a new queueId and the whole apply pass answers 'dispatch-unavailable-or-gated' (publishes of already-journaled receipts still run and dry runs never reach the check); receipts never prune`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (receipts !== null && receipts >= warnFloor(PEER_DISPATCH_MAX_RECEIPTS)) {
+      push('peer-dispatch', 'warn', 'Peer dispatch journal nearing capacity',
+        `${receipts} receipts of ${PEER_DISPATCH_MAX_RECEIPTS} — consumePeerWork throws 'dispatch-full' for the next new work.post conversion at the bound and the journal never prunes; the ${PEER_DISPATCH_MAX_BYTES}-byte read bound can refuse earlier`,
+        ['phm agentnet peers dispatch --json', 'phm comms inbox --source store-capacity --json']);
     }
   }
 
@@ -11131,15 +11442,261 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     if (boardCap.bytes >= BUS_BOARD_MAX_BYTES || topCount >= BUS_BOARD_MAX_RECORDS) {
       push('bus-board', 'high', 'Shared task board at capacity — board writes answer full',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound and claimWriteCapacity refuses task claims at MAX_BYTES - WRITE_RESERVE_BYTES, so every phm bus board/bus thread/bus task write and fleet claim answers full while reads keep serving; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     } else if (boardCap.bytes >= warnFloor(BUS_BOARD_MAX_BYTES) || topCount >= warnFloor(BUS_BOARD_MAX_RECORDS)) {
       push('bus-board', 'warn', 'Shared task board nearing capacity',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound, so board writes and fleet task claims start refusing as the store fills; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     }
   }
 
-  const state: UnifiedInboxSourceState = failed === 9 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 9 ? 'missing' : 'healthy';
+  // Owner-reply ledger: sendOwnerPlanReply refuses 'Reply state is full'
+  // once the ledger holds OWNER_REPLY_LEDGER_MAX_KEYS reply-id keys and
+  // owner-reply.json never prunes — 'sent' dedupe keys accumulate forever —
+  // so at the bound every new plan- reply id answers blocked until the file
+  // is cleaned up by hand (a 'sent' id still answers 'duplicate' and a
+  // 'pending' id still blocks its resend, both ahead of the bound check).
+  // `keys` is the same Object.keys count the send path's bound check reads;
+  // 'missing' is a verified-absent ledger — no send ever recorded — and
+  // 'unavailable' a file that cannot be read, parsed or validated.
+  let ownerReply: OwnerReplyLedgerRead;
+  try { ownerReply = (options.readOwnerReply ?? ((o: { runsDir: string }) => readOwnerReplyLedger(o.runsDir)))({ runsDir }); }
+  catch { ownerReply = { status: 'unavailable' }; }
+  if (ownerReply.status === 'unavailable') failed += 1;
+  else if (ownerReply.status === 'missing') absent += 1;
+  else {
+    if (ownerReply.keys >= OWNER_REPLY_LEDGER_MAX_KEYS) {
+      push('owner-reply', 'high', 'Owner-reply ledger full — new PLAN-LOG replies refuse',
+        `${ownerReply.keys} ledger keys reach the ${OWNER_REPLY_LEDGER_MAX_KEYS}-key bound — sendOwnerPlanReply answers 'Reply state is full' for every new plan- reply id and owner-reply.json never prunes ('sent' dedupe keys accumulate), so plan replies stay blocked until the file is cleaned up by hand`,
+        ['phm owner reply --dry-run --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (ownerReply.keys >= warnFloor(OWNER_REPLY_LEDGER_MAX_KEYS)) {
+      push('owner-reply', 'warn', 'Owner-reply ledger nearing capacity',
+        `${ownerReply.keys} ledger keys of ${OWNER_REPLY_LEDGER_MAX_KEYS} — sendOwnerPlanReply answers 'Reply state is full' for new plan- reply ids past the bound and the ledger never prunes, so 'sent' dedupe keys fill it permanently`,
+        ['phm owner reply --dry-run --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  // Agent identity registry: registerAgentIdentity refuses 'full' "Identity
+  // limit reached." for a new handle once the registry holds
+  // AGENT_REGISTRY_MAX_IDENTITIES identities (updates to registered
+  // identities still land), createAgentChannel refuses 'full' "Channel
+  // limit reached." past AGENT_REGISTRY_MAX_CHANNELS channels, and every
+  // mutation whose result serializes past AGENT_REGISTRY_MAX_BYTES answers
+  // 'full' "Agent identity registry is full." — the registry never prunes,
+  // so identities, channels, aliases and runtimes only accumulate.
+  // Per-record caps (CHANNEL_MAX_MEMBERS members per channel,
+  // AGENT_MAX_ALIASES aliases per identity) refuse joins and new aliases on
+  // those records alone; this leg itemizes the store-level bounds they
+  // feed. `identities`/`channels` are the parsed arrays' lengths and
+  // `bytes` the same Buffer.byteLength(JSON.stringify(registry)) measure
+  // the write path's bound check applies to the zod-canonical
+  // serialization; 'missing' is a verified-absent registry — no identity
+  // ever registered — and 'unavailable' a file that cannot be read,
+  // parsed or validated.
+  let agentRegistry: RegistryRead;
+  try { agentRegistry = (options.readAgentRegistry ?? readAgentRegistry)({ root: options.busRoot }); }
+  catch { agentRegistry = { status: 'unavailable', reason: 'unreadable' }; }
+  if (agentRegistry.status === 'unavailable') failed += 1;
+  else if (agentRegistry.source === 'missing') absent += 1;
+  else {
+    const registry = agentRegistry.registry;
+    const identities = registry.identities.length;
+    const channels = registry.channels.length;
+    const bytes = Buffer.byteLength(JSON.stringify(registry));
+    if (identities >= AGENT_REGISTRY_MAX_IDENTITIES) {
+      push('agent-identities', 'high', 'Agent identity registry full — new identities refuse',
+        `${identities} identities reach the ${AGENT_REGISTRY_MAX_IDENTITIES}-identity bound — registerAgentIdentity answers 'full' "Identity limit reached." for every new handle while updates to registered identities still land; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (identities >= warnFloor(AGENT_REGISTRY_MAX_IDENTITIES)) {
+      push('agent-identities', 'warn', 'Agent identity registry nearing capacity',
+        `${identities} identities of ${AGENT_REGISTRY_MAX_IDENTITIES} — registerAgentIdentity answers 'full' for new handles at the bound while updates to registered identities still land; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (channels >= AGENT_REGISTRY_MAX_CHANNELS) {
+      push('agent-channels', 'high', 'Agent channel registry full — new channels refuse',
+        `${channels} channels reach the ${AGENT_REGISTRY_MAX_CHANNELS}-channel bound — createAgentChannel answers 'full' "Channel limit reached." for every new channel while joins and leaves on existing channels still land; the registry never prunes`,
+        ['phm agents bus channel list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (channels >= warnFloor(AGENT_REGISTRY_MAX_CHANNELS)) {
+      push('agent-channels', 'warn', 'Agent channel registry nearing capacity',
+        `${channels} channels of ${AGENT_REGISTRY_MAX_CHANNELS} — createAgentChannel answers 'full' for new channels at the bound while joins and leaves on existing channels still land; the registry never prunes`,
+        ['phm agents bus channel list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+    if (bytes >= AGENT_REGISTRY_MAX_BYTES) {
+      push('agent-registry', 'high', 'Agent identity registry at byte capacity — growing mutations refuse',
+        `the registry serializes to ${bytes} bytes, at the ${AGENT_REGISTRY_MAX_BYTES}-byte bound — every mutation whose result serializes larger answers 'full' "Agent identity registry is full." while one that shrinks or leaves it unchanged still writes; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm agents bus channel list --json']);
+    } else if (bytes >= warnFloor(AGENT_REGISTRY_MAX_BYTES)) {
+      push('agent-registry', 'warn', 'Agent identity registry nearing byte capacity',
+        `the registry serializes to ${bytes} of ${AGENT_REGISTRY_MAX_BYTES} bytes — mutate() answers 'full' "Agent identity registry is full." once a mutation's result passes the bound; the registry never prunes`,
+        ['phm agents bus id list --json', 'phm agents bus channel list --json']);
+    }
+  }
+
+  // Leader-reply send ledger: the append-only {at, hash, status} journal
+  // `sendLeaderReplies` appends on every live pass — 'pending' before the
+  // transport call, then 'sent'/'failed' — whose `readClaimed` dedupe read
+  // takes the FIRST LEADER_REPLIES_LEDGER_MAX_BYTES via
+  // readPrivateFileCapped and throws 'ledger unreadable' once the file
+  // passes it (`truncated` is `stat.size > maxBytes`, so the wall is a
+  // strictly-larger file). The pass then returns state 'error' before any
+  // append and no leader reply to Mason is ever attempted again; the
+  // journal never rotates, so only a manual truncate or rotate reopens
+  // it — and until now no surface itemized the wall (the leader-replies
+  // source only degrades on the same oversize tail read). `bytes` is the
+  // same on-disk size the writer's bound check measures; 'missing' is a
+  // verified-absent ledger — no reply was ever recorded — and
+  // 'unavailable' a path that cannot be stat'ed as a regular file.
+  let leaderReplies: LeaderRepliesLedgerSizeRead;
+  try { leaderReplies = (options.readLeaderRepliesLedgerSize ?? readLeaderRepliesLedgerSizeSource)({ runsDir }); }
+  catch { leaderReplies = { source: 'unavailable' }; }
+  if (leaderReplies.source === 'unavailable') failed += 1;
+  else if (leaderReplies.source === 'missing') absent += 1;
+  else if (leaderReplies.bytes > LEADER_REPLIES_LEDGER_MAX_BYTES) {
+    push('leader-replies', 'high', 'Leader-reply ledger full — reply sends fail closed',
+      `${leaderReplies.bytes} bytes pass the ${LEADER_REPLIES_LEDGER_MAX_BYTES}-byte read bound — readClaimed throws 'ledger unreadable', every phm imessage replies pass returns state 'error' and no leader reply to Mason is attempted again; the append-only journal never rotates, so only a manual truncate or rotate reopens it`,
+      ['phm imessage replies --json', 'phm comms inbox --source store-capacity --json']);
+  } else if (leaderReplies.bytes >= warnFloor(LEADER_REPLIES_LEDGER_MAX_BYTES)) {
+    push('leader-replies', 'warn', 'Leader-reply ledger nearing capacity',
+      `${leaderReplies.bytes} of ${LEADER_REPLIES_LEDGER_MAX_BYTES} ledger bytes — readClaimed fails closed once the append-only journal passes the bound and every leader reply send then answers state 'error' until the file is rotated by hand`,
+      ['phm imessage replies --json', 'phm comms inbox --source store-capacity --json']);
+  }
+
+  // Teammate responder receipts (<imessageStateDir>/teammate-replies.json):
+  // one store, two itemized bounds. `jobs[]` counts the same eligible set
+  // queueTeammateWork checks — 'queued' receipts older than
+  // TEAMMATE_JOB_QUEUED_TTL_MS are filtered before the bound, so stale
+  // queued rows never reach the wall. `replies[]` is different: the wall
+  // is a silent starvation, not a throw — reclaimSettled() frees room only
+  // from 'sent'/'suppressed' rows whose message closed in the
+  // unanswered-texts read, so the store wedges only when every retained
+  // row is unsettled or still open. That proof needs the same texts read
+  // the responder runs; a degraded read leaves the wedge unproven and
+  // the leg warns, matching the work-claims leg's unproven-scan rule.
+  let responder: TeammateResponderRead;
+  try { responder = (options.readTeammateResponder ?? readTeammateResponderReceipts)({ runsDir }); }
+  catch { responder = { state: 'unavailable', replies: [], jobs: [] }; }
+  if (responder.state === 'unavailable') failed += 1;
+  else if (responder.state === 'missing') absent += 1;
+  else {
+    const eligibleJobs = responder.jobs.filter(job =>
+      job.state !== 'queued' || now - job.at < TEAMMATE_JOB_QUEUED_TTL_MS).length;
+    if (eligibleJobs >= TEAMMATE_RESPONDER_MAX_JOBS) {
+      push('teammate-jobs', 'high', 'Teammate work receipts full — new work requests refuse',
+        `${eligibleJobs} eligible work receipts reach the ${TEAMMATE_RESPONDER_MAX_JOBS}-job bound — queueTeammateWork throws 'Teammate work receipts full' for every new teammate work request ('queued' receipts older than ${Math.round(TEAMMATE_JOB_QUEUED_TTL_MS / 86_400_000)} day are filtered first, so this is the same eligible set the writer checks); a 1 MiB serialized bound can refuse earlier`,
+        ['phm queue list', 'phm comms inbox --source store-capacity --json']);
+    } else if (eligibleJobs >= warnFloor(TEAMMATE_RESPONDER_MAX_JOBS)) {
+      push('teammate-jobs', 'warn', 'Teammate work receipts nearing capacity',
+        `${eligibleJobs} eligible work receipts of ${TEAMMATE_RESPONDER_MAX_JOBS} — queueTeammateWork throws 'Teammate work receipts full' for new teammate work requests at the bound; 'queued' receipts older than a day are filtered before the check and a 1 MiB serialized bound applies too`,
+        ['phm queue list', 'phm comms inbox --source store-capacity --json']);
+    }
+    const replyRows = responder.replies.length;
+    if (replyRows >= TEAMMATE_RESPONDER_MAX_REPLIES) {
+      let texts: ReturnType<typeof readTeammateTexts>;
+      try { texts = (options.readTexts ?? readTeammateTexts)({ runsDir, now: at }); }
+      catch { texts = { sourceState: 'degraded', texts: [] }; }
+      const open = new Set(texts.texts.map(text => text.rowid));
+      const evictable = responder.replies.filter(row =>
+        (row.state === 'sent' || row.state === 'suppressed') && !open.has(row.rowid)).length;
+      const live = replyRows - evictable;
+      if (texts.sourceState !== 'degraded' && live >= TEAMMATE_RESPONDER_MAX_REPLIES) {
+        push('teammate-replies', 'high', 'Teammate reply receipts full — new replies starve',
+          `${live} live reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound with none evictable — reclaimSettled() drops only settled rows whose message closed, so every new teammate text waits pending forever: a silent outage that never throws, while settled receipts whose messages stay open still count`,
+          ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+      } else {
+        push('teammate-replies', 'warn', 'Teammate reply receipts at capacity — eviction status unproven or keeping up',
+          texts.sourceState === 'degraded'
+            ? `${replyRows} reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound but the unanswered-texts read is degraded, so whether any settled row is evictable — and the store truly wedges — is unproven; the responder itself returns early on the same degraded read`
+            : `${replyRows} reply receipts reach the ${TEAMMATE_RESPONDER_MAX_REPLIES}-row bound but ${evictable} settled rows stay evictable — reclaimSettled() frees room each pass, so replies continue while the store stays saturated`,
+          ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+      }
+    } else if (replyRows >= warnFloor(TEAMMATE_RESPONDER_MAX_REPLIES)) {
+      push('teammate-replies', 'warn', 'Teammate reply receipts nearing capacity',
+        `${replyRows} reply receipts of ${TEAMMATE_RESPONDER_MAX_REPLIES} — reclaimSettled() evicts settled rows whose message closed to make room, but once the live count reaches the bound every new teammate text waits pending; a 1 MiB serialized bound can refuse earlier`,
+        ['phm fleet teammate-texts', 'phm imessage doctor --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  // Teammate task ledger (<imessageStateDir>/teammate-tasks.json):
+  // storeSchema's TEAMMATE_TASK_LEDGER_MAX_TASKS bound — load() parses the
+  // whole store on every operation, so the next task past the bound makes
+  // save() throw and every ledger read and enqueue fails until rows are
+  // removed by hand; settled and cancelled rows still occupy the bound
+  // (the ledger never prunes). `tasks.length` is the stored count — the
+  // read's view maps one row per stored task. The 4 MiB serialized bound
+  // can refuse earlier and is named, not measured.
+  let taskLedger: TeammateTaskLedgerRead;
+  try { taskLedger = (options.readTeammateTasks ?? readTeammateTaskLedger)({ runsDir }); }
+  catch { taskLedger = { state: 'unavailable', tasks: [] }; }
+  if (taskLedger.state === 'unavailable') failed += 1;
+  else if (taskLedger.state === 'missing') absent += 1;
+  else {
+    const tasks = taskLedger.tasks.length;
+    if (tasks >= TEAMMATE_TASK_LEDGER_MAX_TASKS) {
+      push('teammate-tasks', 'high', 'Teammate task ledger full — new tasks refuse',
+        `${tasks} tasks reach the ${TEAMMATE_TASK_LEDGER_MAX_TASKS}-row bound — the next enqueue's save() fails the store schema and every ledger operation stops until rows are removed by hand; settled and cancelled rows still occupy the bound and a 4 MiB serialized bound can refuse earlier`,
+        ['phm fleet imessage-tasks list --json', 'phm comms inbox --source store-capacity --json']);
+    } else if (tasks >= warnFloor(TEAMMATE_TASK_LEDGER_MAX_TASKS)) {
+      push('teammate-tasks', 'warn', 'Teammate task ledger nearing capacity',
+        `${tasks} tasks of ${TEAMMATE_TASK_LEDGER_MAX_TASKS} — save() fails the store schema for the next task at the bound and the ledger never prunes; a 4 MiB serialized bound applies too`,
+        ['phm fleet imessage-tasks list --json', 'phm comms inbox --source store-capacity --json']);
+    }
+  }
+
+  // Bot-seat store (<home>/.phantom/bots): all four files share the
+  // SEAT_FILE_MAX_BYTES bound safe()/inspectSeatFile enforce — a file past
+  // it makes every seat read and write touching it throw 'Unsafe seat
+  // file.' and inspectSeatStore report the file's count null, so the plan,
+  // roster, notice-debt and apply surfaces all fail until the file is
+  // truncated by hand. `bytes` is the same on-disk stat.size the bound
+  // check measures — kept even past the bound, which is what lets this leg
+  // prove the wall rather than only trip it. A file safe() would refuse
+  // for another reason (non-regular, a symlink, an unstat-able path)
+  // reports 'unavailable' for that file alone: its unsafe state is the
+  // seat surfaces' verdict, not a capacity one, so it is skipped here —
+  // unless NOTHING in the store is measurable, which leaves the leg's
+  // capacity state unproven and degrades the source like a failed read.
+  let seatStore: SeatStoreSizes;
+  try { seatStore = (options.readSeatStoreSizes ?? inspectSeatStoreSizes)(); }
+  catch {
+    seatStore = { source: 'unavailable',
+      seats: { source: 'unavailable' }, states: { source: 'unavailable' },
+      handoffs: { source: 'unavailable' }, notices: { source: 'unavailable' } };
+  }
+  if (seatStore.source === 'unavailable') failed += 1;
+  else if (seatStore.source === 'missing') absent += 1;
+  else {
+    const seatFiles: readonly { leg: string; name: string; view: SeatStoreFileSize;
+      consequence: string }[] = [
+      { leg: 'seat-roster', name: 'seats.json', view: seatStore.seats,
+        consequence: 'the roster read fails, so listSeats, planSeatHandoffs and every seat surface report the store unavailable' },
+      { leg: 'seat-state', name: 'seat-state.json', view: seatStore.states,
+        consequence: 'the state read fails, so seat lifecycle state and every seat surface reading it report unavailable' },
+      { leg: 'seat-handoffs', name: 'handoffs.jsonl', view: seatStore.handoffs,
+        consequence: 'the handoff journal read fails, so planSeatHandoffs, readSeatHandoffNotices and applySeatHandoff cannot plan, retry or journal seat handoffs' },
+      { leg: 'seat-notices', name: 'handoff-notices.json', view: seatStore.notices,
+        consequence: 'the notice-receipts read fails, so applySeatHandoff cannot index or rewrite its dedupe receipts' },
+    ];
+    let measured = 0, unmeasurable = 0;
+    for (const file of seatFiles) {
+      if (file.view.source === 'available') {
+        measured += 1;
+        const bytes = file.view.bytes;
+        const act = ['phm bots seats', 'phm bots handoffs', 'phm agents bus status --json'];
+        if (bytes > SEAT_FILE_MAX_BYTES) {
+          push(file.leg, 'high', `Bot seat ${file.name} full — seat operations refuse`,
+            `${bytes} bytes pass the ${SEAT_FILE_MAX_BYTES}-byte bound safe() enforces on every seat file — ${file.consequence}; inspectSeatStore reports the file unsafe and the store unavailable until it is truncated by hand, and nothing prunes it`,
+            act);
+        } else if (bytes >= warnFloor(SEAT_FILE_MAX_BYTES)) {
+          push(file.leg, 'warn', `Bot seat ${file.name} nearing capacity`,
+            `${bytes} of ${SEAT_FILE_MAX_BYTES} bytes — safe() throws 'Unsafe seat file.' once the file passes the bound and ${file.consequence}; nothing prunes the file`,
+            act);
+        }
+      } else if (file.view.source === 'unavailable') unmeasurable += 1;
+    }
+    if (measured === 0 && unmeasurable > 0) failed += 1;
+  }
+
+  const state: UnifiedInboxSourceState = failed === 16 ? 'unavailable' : failed > 0 ? 'degraded' : absent === 16 ? 'missing' : 'healthy';
   return { report: { state, pending: pendingCount(state, items.length) }, items };
 }
 
@@ -11725,7 +12282,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
       requested.contains !== undefined || requested.channel !== undefined ||
-      requested.topic !== undefined || requested.key !== undefined)
+      requested.topic !== undefined || requested.key !== undefined ||
+      requested.repo !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -11756,6 +12314,12 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // from the same feed read; an item with no job citation, a job the feed
     // does not project, or a feed that could not be read never matches.
     (filter.key === undefined || item.jobIds?.some(jobId => bus.keyJobs?.has(jobId)) === true) &&
+    // A repo filter keeps only items citing a feed job announced for that
+    // repo — the repoJobs set the bus source computed once from the same
+    // feed read under the shared busWorkFeedRepoKey normalization; an item
+    // with no job citation, a job the feed does not project, or a feed
+    // that could not be read never matches.
+    (filter.repo === undefined || item.jobIds?.some(jobId => bus.repoJobs?.has(jobId)) === true) &&
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A topic filter keeps only items whose recorded `group:<room>:<topic>`
     // recipient cites that topic — the same groupAddressTopicOf verdict every
@@ -11787,6 +12351,48 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   };
 }
 
+/** Human one-line description of an applied view filter, e.g. `source=bus severity=warn blocking job=RQ-1 since=2026-11-07T11:45:00.000Z`. */
+function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
+  return [
+    ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
+    ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
+    ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
+    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
+    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
+    ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
+    ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
+    ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
+    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
+    ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
+    ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
+    ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
+    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
+    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
+  ].join(' ');
+}
+
+/** The human view's lines: priority-ordered items, their deep links, degraded-source notes and the counts summary — the one rendering `phm comms inbox` and `ashlr fleet comms-inbox` share so the surfaces can never disagree. */
+export function unifiedViewLines(report: UnifiedInbox): string[] {
+  const lines: string[] = [];
+  const degraded = Object.entries(report.sources).filter(([, s]) => s.state === 'degraded' || s.state === 'unavailable');
+  for (const item of report.items) {
+    lines.push(`[${item.priority}] ${item.source}  ${item.title}`);
+    if (item.detail) lines.push(`         ${item.detail}`);
+    for (const act of item.act) lines.push(`         → ${act}`);
+  }
+  for (const [name, s] of degraded) lines.push(`note: ${name} source ${s.state}`);
+  const counts = Object.entries(report.sources).map(([name, s]) => `${name} ${s.pending === null ? 'unknown' : s.pending}`).join(' · ');
+  const filter = report.filter;
+  const match = filter === undefined ? '' : ` matching ${describeUnifiedFilter(filter)}`;
+  // Per-source counts are the unfiltered store reports; under a filter they
+  // are labelled so a narrowed total is never read against them directly.
+  const scope = filter === undefined ? '' : 'unfiltered: ';
+  lines.push(report.total === 0
+    ? filter === undefined ? 'Nothing pending.' : `Nothing pending${match}.`
+    : `${report.total} pending${match} (${scope}${counts})${report.omitted > 0 ? ` · ${report.omitted} omitted` : ''}`);
+  return lines;
+}
+
 // ---------------------------------------------------------------------------
 // Unified-inbox tool read — the argument contract and bounded page read the
 // MCP surfaces share: `fleet_comms_inbox` on the isolated fleet server and
@@ -11797,7 +12403,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
 
 /** The job-id rule every bus read surface shares: a printable label, 1-128 chars. */
 const INBOX_TOOL_JOB_ID = /^[\x21-\x7e]{1,128}$/;
-const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key']);
+const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key', 'repo']);
 
 export interface UnifiedInboxToolArgs {
   limit: number;
@@ -11876,6 +12482,13 @@ export function parseUnifiedInboxToolArgs(args: Record<string, unknown>): Unifie
     // a malformed key refuses the whole call rather than matching nothing.
     if (typeof args.key !== 'string' || parseClaimKey(args.key) === undefined) return null;
     filter.key = args.key;
+  }
+  if (args.repo !== undefined) {
+    // The same owner/name slug grammar every bus read's --repo validates
+    // under — busWorkFeedRepoKey owns the rule, so a malformed value
+    // refuses the whole call rather than matching nothing.
+    if (typeof args.repo !== 'string' || busWorkFeedRepoKey(args.repo) === undefined) return null;
+    filter.repo = args.repo;
   }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }

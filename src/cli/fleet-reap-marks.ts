@@ -49,12 +49,16 @@ export async function cmdFleetReapMarks(args: string[]): Promise<number> {
       if (apply) marker.status = 'blocked';
     }
   } catch {
+    // --json still answers with the report envelope — the same shape the
+    // unfed/lane-starve/dead-heads family uses — so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.reap-marks.v1', readOnly: true, error: 'unable to read reaping markers' }));
     console.error('Unable to read reaping markers.');
     return 1;
   }
   if (apply) console.error(applyBlocker);
   const report = {
-    schema: 'fleet.reap-marks.v1', minMinutes: min, applied: false, markers, total: markers.length,
+    schema: 'fleet.reap-marks.v1', readOnly: true, minMinutes: min, applied: false, markers, total: markers.length,
     ...(apply ? { applyRequested: true, blockedReason: 'ownership-and-fencing-unavailable' } : {}),
   };
   if (json) console.log(JSON.stringify(report));

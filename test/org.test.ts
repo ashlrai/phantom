@@ -69,6 +69,31 @@ describe('init', () => {
     // The refused second init left the first file untouched.
     expect(loadOrg(file).leader).toBe('ada');
   });
+  it('leaves a commented schema example in a bare init org.toml, and skips it once lanes or agents exist', () => {
+    // A bare init declares no lanes or agents, so the leader's next step is a
+    // hand edit — and the members.contributions/members.agents TOML shape is
+    // documented only in docs/AGENT-NETWORK.md#team-org. The generated file
+    // carries a commented, ready-to-uncomment example so the schema travels
+    // with the file; comments never parse, so loadOrg sees the same document.
+    const bare = join(tmp(), 'bare.toml');
+    initOrg({ member: 'ada', machine: 'ada-mac', lanes: [] }, bare);
+    const text = readFileSync(bare, 'utf8');
+    expect(text).toContain('# [[members.contributions]]');
+    expect(text).toContain('# [[members.agents]]');
+    expect(text).toContain('# machine = "ada-mac"');
+    expect(text).toContain('# reports_to = "ada"');
+    // The example is comments only: the parsed org still has no contributions
+    // or agents, exactly as a bare init declared.
+    const loaded = loadOrg(bare);
+    expect(loaded.members[0]!.contributions).toEqual([]);
+    expect(loaded.members[0]!.agents).toEqual([]);
+    // An init that declared lanes or agents writes real entries instead — the
+    // example would only repeat them, so it stays out of the file.
+    const full = join(tmp(), 'full.toml');
+    initOrg({ member: 'ada', machine: 'ada-mac', lanes: [{ lane: 'claude', share: 100 }],
+      agents: [{ id: 'ada-claude', lane: 'claude' }] }, full);
+    expect(readFileSync(full, 'utf8')).not.toContain('# [[members.contributions]]');
+  });
   it('validates ids, lanes and names before writing anything', () => {
     const dir = tmp();
     expect(() => initOrg({ member: 'Bad_ID', machine: 'm', lanes: [] }, join(dir, 'a.toml'))).toThrow(/Invalid org/);
@@ -503,6 +528,10 @@ describe('cmdOrg', () => {
       import('../src/core/fabric/resource-view-store.js'),
       import('../src/core/usage/resource-live/fleet-plan.js'),
       import('../src/core/metrics/loop-collect.js'),
+      // The not-configured guidance lazy-imports the contributor constants —
+      // pre-warm that graph too so the first not-configured call does not pay
+      // the node router's cold transform inside a test timeout.
+      import('../src/core/drive/nodes/contributor.js'),
     ]);
   }, 30_000);
   it('skips team planning without an org file and leaves the plan fields unknown', async () => {
@@ -515,19 +544,37 @@ describe('cmdOrg', () => {
       // `message` carries the same remediation text mode prints — a --json
       // consumer must not dead-end on nulls with no way to get an org.toml.
       const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // A machine with no org.toml may be an outside contributor with no org
+      // leader to copy one from, so the guidance also names the self-serve
+      // paths — the same CONTRIBUTOR_* command spellings every contributor
+      // surface carries, pinned here so a drifted pointer fails loudly.
+      const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+      // The same pointer set rides as fields — the spellings
+      // `phm fleet supply`'s unreadable-metrics report and the contributor
+      // surfaces emit — so a --json consumer acts on them without parsing
+      // `message` prose. Pinned literally like the prose above.
+      const selfServeFields = {
+        repo: 'ashlrai/phantom',
+        repoUrl: 'https://github.com/ashlrai/phantom',
+        workDiscovery: 'phm fleet supply --contributor --json',
+        readiness: 'phm node contributor status --json',
+        nodeJoin: 'phm node join --owner <scope> --watch',
+        guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md',
+      };
       expect(JSON.parse(log.mock.lastCall![0])).toEqual({
-        schema: 'org.plan.v1', state: 'not-configured', generatedAt: null, leader: null,
+        schema: 'org.plan.v1', readOnly: true, state: 'not-configured', generatedAt: null, leader: null,
         budgets: null, roles: null, assignments: null, unassigned: null, held: null, joinsDir: null,
-        file: orgToml, message: guidance,
+        file: orgToml, message: guidance + selfServe, ...selfServeFields,
       });
       expect(await cmdOrg(['plan'])).toBe(0);
-      expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`);
+      expect(log).toHaveBeenLastCalledWith(`Team org not configured; planning skipped. ${guidance}${selfServe}`);
       // --file names the probed path, not the default: the skip reports the
-      // override the caller actually passed.
+      // override the caller actually passed, with the same pointer fields.
       const override = join(home, 'elsewhere', 'org.toml');
       expect(await cmdOrg(['plan', '--file', override, '--json'])).toBe(0);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ state: 'not-configured', file: override,
-        message: expect.stringContaining(`No org file at ${override}`) });
+        message: expect.stringContaining(`No org file at ${override}`), ...selfServeFields });
       expect(await cmdOrg(['plan', '--queue', '--json'])).toBe(1);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1', error: { code: 'rejected' } });
     } finally { vi.unstubAllEnvs(); }
@@ -541,6 +588,25 @@ describe('cmdOrg', () => {
     try {
       const orgToml = join(home, 'org.toml');
       const guidance = `No org file at ${orgToml}. org.toml holds org ids and lane shares only, never credentials: get a copy from your org leader, or start a new org with phm org init --member <id> --machine <id>.`;
+      // The same self-serve suffix plan's not-configured answer carries —
+      // join/show append it to error.message so every not-configured surface
+      // names the works-today contributor paths.
+      const selfServe = ' Not part of a team org? This machine can still contribute without one: `phm fleet supply --contributor --json` lists the open starter work, `phm node contributor status --json` reports this machine\'s contributor readiness and `phm node join --owner <scope> --watch` offers its compute in a local scope it creates — credentials never pooled (docs/CONTRIBUTE-WITH-AN-AGENT.md).';
+      // The same structured pointer fields plan's not-configured answer
+      // carries ride the error envelope top level — the placement
+      // node-fleet's refused-join pointers use — so a --json consumer that
+      // lands on join/show first (the entry-point verbs a first run tries
+      // before plan) acts on the works-today paths without parsing
+      // error.message prose. Pinned literally like plan's.
+      const selfServeFields = {
+        repo: 'ashlrai/phantom',
+        repoUrl: 'https://github.com/ashlrai/phantom',
+        workDiscovery: 'phm fleet supply --contributor --json',
+        readiness: 'phm node contributor status --json',
+        nodeJoin: 'phm node join --owner <scope> --watch',
+        guide: 'docs/CONTRIBUTE-WITH-AN-AGENT.md',
+        guideUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/CONTRIBUTE-WITH-AN-AGENT.md',
+      };
       // A first run's entry points fail the same way plan skips: nothing was
       // refused — there is no org.toml to validate the request against — so
       // the code names the missing setup and `file` the probed path, the
@@ -549,23 +615,61 @@ describe('cmdOrg', () => {
       for (const args of [['join', '--member', 'm', '--machine', 'x', '--json'],
         ['show', '--json']] as const) {
         expect(await cmdOrg([...args])).toBe(1);
+        // show is a read-only report so its refusal carries readOnly; join
+        // mutates, so the same not-configured envelope omits the marker.
         expect(JSON.parse(log.mock.lastCall![0])).toEqual({ schema: 'org.error.v1',
-          command: args[0], error: { code: 'not-configured', message: guidance, file: orgToml } });
+          command: args[0], ...(args[0] === 'show' ? { readOnly: true } : {}),
+          ...selfServeFields,
+          error: { code: 'not-configured', message: guidance + selfServe, file: orgToml } });
       }
       // --file names the override actually probed, the same path plan reports.
       const override = join(home, 'elsewhere', 'org.toml');
       expect(await cmdOrg(['join', '--file', override, '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
-      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured',
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ ...selfServeFields,
+        error: { code: 'not-configured',
         file: override, message: expect.stringContaining(`No org file at ${override}`) } });
       // Text mode keeps the same remediation on stderr; only the JSON code
       // distinguishes missing setup from a refusal.
       expect(await cmdOrg(['show'])).toBe(1);
-      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}`);
+      expect(err).toHaveBeenLastCalledWith(`phm org: ${guidance}${selfServe}`);
       // A present-but-invalid file is still a refusal, not a missing setup.
       const invalid = join(home, 'bad.toml'); writeFileSync(invalid, 'version = [');
       expect(await cmdOrg(['show', '--file', invalid, '--json'])).toBe(1);
       expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1',
         error: { code: 'rejected', message: expect.stringContaining('not valid TOML') } });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it('refuses malformed show/join argv before probing a missing org.toml', async () => {
+    const home = tmp();
+    vi.stubEnv('ASHLR_HOME', home);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      // plan, init and leave validate their arguments before org.toml is
+      // touched, so a first run's typo is refused on argv alone; show and
+      // join keep the same order — a missing org file must not mask the
+      // usage error, and a clean invocation still reports not-configured.
+      for (const [args, readOnly] of [
+        [['show', '--bogus', '--json'], true],
+        [['show', 'stray', '--json'], true],
+        [['join', '--bogus', '--json'], false],
+        [['join', 'stray', '--json'], false],
+      ] as const) {
+        expect(await cmdOrg([...args])).toBe(1);
+        expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ schema: 'org.error.v1',
+          command: args[0], ...(readOnly ? { readOnly: true } : {}),
+          error: { code: 'rejected', message: expect.stringContaining('Run: phm org --help') } });
+      }
+      // --member with no value names the flag, not the missing org file.
+      expect(await cmdOrg(['join', '--member', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'rejected',
+        message: expect.stringContaining('--member needs a value') } });
+      // Clean argv still reaches the org file: the not-configured verdict is
+      // unchanged for invocations whose arguments are well-formed.
+      expect(await cmdOrg(['show', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured' } });
+      expect(await cmdOrg(['join', '--member', 'm', '--machine', 'x', '--json'])).toBe(1);
+      expect(JSON.parse(log.mock.lastCall![0])).toMatchObject({ error: { code: 'not-configured' } });
     } finally { vi.unstubAllEnvs(); }
   });
 
@@ -584,12 +688,20 @@ describe('cmdOrg', () => {
     const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
     const out: string[] = []; vi.spyOn(console, 'log').mockImplementation((s) => { out.push(String(s)); });
     expect(await cmdOrg(['show', '--file', 'docs/examples/org.toml', '--json'])).toBe(0);
-    expect(JSON.parse(out.pop()!).schema).toBe('org.show.v1');
+    const shown = JSON.parse(out.pop()!);
+    expect(shown.schema).toBe('org.show.v1');
+    // show and plan only read org.toml and the joins directory, so their
+    // --json reports carry readOnly like the node-fleet read verbs; join
+    // writes a join record and omits the marker.
+    expect(shown.readOnly).toBe(true);
     expect(await cmdOrg(['join', '--file', 'docs/examples/org.toml', '--member', 'mason-scofield', '--machine', 'sco-mac', '--lane', 'codex-personal=20', '--json'])).toBe(0);
-    expect(JSON.parse(out.pop()!).record.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    const joined = JSON.parse(out.pop()!);
+    expect(joined.record.lanes).toEqual([{ lane: 'codex-personal', share: 20 }]);
+    expect(joined.readOnly).toBeUndefined();
     expect(await cmdOrg(['plan', '--file', 'docs/examples/org.toml', '--json'])).toBe(0);
     const plan = JSON.parse(out.pop()!);
     expect(plan.schema).toBe('org.plan.v1');
+    expect(plan.readOnly).toBe(true);
     expect(plan.budgets.map((b: any) => b.member)).toEqual(['mason-scofield']);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdOrg(['bogus'])).toBe(2);

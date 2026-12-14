@@ -61,9 +61,9 @@
  * the sync read leaves `channelHealth`/`agentSessions`/`commsAgent`
  * absent rather than reporting sections it never ran — the same
  * optional-section contract `work mine`'s `seats`/`forum`/`peers`/
- * `peerDispatch`/`trail` reads keep. The `status` verb and both
- * bus-status MCP tools serve this composition, so the CLI and MCP
- * surfaces stay identical.
+ * `peerDispatch`/`trail` reads keep. The `status` verb, the
+ * `phm fleet bus-status` verb and both bus-status MCP tools serve this
+ * composition, so the CLI and MCP surfaces stay identical.
  *
  * Read-only: the probe takes no writer lock, writes nothing, sends
  * nothing and grants nothing; the health projection itself never reads
@@ -76,10 +76,10 @@
  */
 import { readChannelHealth, type ChannelHealthReport } from '../fleet/channel-health.js';
 import { inspectAgentSessions } from './session.js';
-import { commsStatus } from '../comms-agent/run.js';
+import { commsApprovals, commsStatus } from '../comms-agent/run.js';
 import { commsRunsRoot } from '../comms-agent/store.js';
 import { readUnifiedBusStatus, type UnifiedBusStatus, type UnifiedBusStatusOptions } from './bus-status.js';
-import type { CommsRunSummary, CommsStandingApprovals } from '../comms-agent/run.js';
+import type { CommsRunSummary } from '../comms-agent/run.js';
 
 export interface UnifiedBusStatusChannelHealthDeps {
   /** The shared owner-channel health projection; default `readChannelHealth`.
@@ -108,7 +108,7 @@ export interface UnifiedBusStatusChannelHealthDeps {
  * constants the probe does not repeat. */
 export type UnifiedBusCommsAgentRead = Pick<
   Awaited<ReturnType<typeof commsStatus>>,
-  'inbox' | 'drafts' | 'sendsLogged' | 'ownerNotices' | 'standingApprovals' | 'lastRun' | 'skipped'
+  'inbox' | 'drafts' | 'sendsLogged' | 'ownerNotices' | 'archived' | 'standingApprovals' | 'lastRun' | 'skipped'
 >;
 
 type AgentSessionsSection = NonNullable<UnifiedBusStatus['agentSessions']>;
@@ -120,9 +120,9 @@ const AGENT_SESSIONS_UNAVAILABLE: AgentSessionsSection = {
 
 const COMMS_AGENT_UNAVAILABLE: CommsAgentSection = {
   source: 'unavailable', inbox: null, drafts: null, sendsLogged: null,
-  ownerNotices: null, standingApprovals: null,
+  ownerNotices: null, archived: null, standingApprovals: null,
   lastRun: { source: 'unavailable', run: null },
-  skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null },
+  skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null, archive: null },
 };
 
 /**
@@ -159,21 +159,6 @@ async function probeAgentSessionsSection(
 
 const count = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
-
-/** Project one `commsStatus` standing-approvals verdict — `accepted`,
- * the fixed `reason` code and the two config counts — or null when the
- * verdict is not the shape the read contract guarantees (unknown stays
- * unknown, never an invented verdict). */
-function commsApprovals(value: unknown): CommsStandingApprovals | null {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
-  const verdict = value as Record<string, unknown>;
-  const approvalCount = count(verdict.approvalCount);
-  const ownerCount = count(verdict.ownerCount);
-  if (typeof verdict.accepted !== 'boolean' || typeof verdict.reason !== 'string'
-      || approvalCount === null || ownerCount === null) return null;
-  return { accepted: verdict.accepted, reason: verdict.reason as CommsStandingApprovals['reason'],
-    approvalCount, ownerCount };
-}
 
 /** Project one `CommsRunSummary` to the probe's run shape — the pass's
  * `at`, lane verdict, triage counts and send-outcome counts, minus the
@@ -247,6 +232,7 @@ async function probeCommsAgentSection(
       drafts: count(status.drafts),
       sendsLogged: count(status.sendsLogged),
       ownerNotices: count(status.ownerNotices),
+      archived: count(status.archived),
       standingApprovals: commsApprovals(status.standingApprovals),
       lastRun,
       skipped: {
@@ -254,6 +240,7 @@ async function probeCommsAgentSection(
         sendLog: count(skipped.sendLog),
         runJournal: count(skipped.runJournal),
         ownerNotices: count(skipped.ownerNotices),
+        archive: count(skipped.archive),
       },
     };
   } catch {

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { runSnapSyntaxCheck, selectChangedFiles } from '../scripts/verify-changed.mjs';
+import { runSnapSyntaxCheck, selectChangedFiles, snapSuitesOnDisk } from '../scripts/verify-changed.mjs';
 
 describe('selectChangedFiles snap coverage', () => {
   it('selects existing .snap files and skips deleted or near-miss paths', () => {
@@ -21,6 +21,86 @@ describe('selectChangedFiles snap coverage', () => {
       'src/web-ui/design/__snapshots__/high-contrast.test.ts.snap',
       'test/__snapshots__/cli-status-json.test.ts.snap',
     ]);
+  });
+});
+
+describe('selectChangedFiles snap suite selection', () => {
+  it('resolves a changed snapshot module to its owning unit-lane suite', () => {
+    const snap = 'test/__snapshots__/resource-view.test.ts.snap';
+    const suite = 'test/resource-view.test.ts';
+    // The suite need not be a changed path — selection is pure path math;
+    // snapSuitesOnDisk applies the on-disk verdict at the run sites.
+    const selection = selectChangedFiles([snap], [snap]);
+    expect(selection.snapUnitFiles).toEqual([suite]);
+    expect(selection.snapWebFiles).toEqual([]);
+  });
+
+  it('resolves web-ui and desktop snapshot modules to their web-lane suites', () => {
+    const snaps = [
+      'src/web-ui/design/__snapshots__/high-contrast.test.ts.snap',
+      'desktop/__snapshots__/board.test.tsx.snap',
+    ];
+    const selection = selectChangedFiles(snaps, snaps);
+    // snapSuites follows the sorted changed order: desktop sorts before src/.
+    expect(selection.snapWebFiles).toEqual([
+      'desktop/board.test.tsx',
+      'src/web-ui/design/high-contrast.test.ts',
+    ]);
+    expect(selection.snapUnitFiles).toEqual([]);
+  });
+
+  it('resolves a snap whose suite is gone — the disk check drops it later', () => {
+    const snap = 'test/__snapshots__/deleted-suite.test.ts.snap';
+    const selection = selectChangedFiles([snap], [snap]);
+    expect(selection.snapUnitFiles).toEqual(['test/deleted-suite.test.ts']);
+  });
+
+  it('keeps snaps outside the convention or lane globs out of suite selection', () => {
+    const selection = selectChangedFiles(
+      [
+        'test/__snapshots__/helper-utils.ts.snap',
+        'test/__snapshots__/orphan.test.tsx.snap',
+        'notes.snap',
+        'deep/nested.snap',
+      ],
+      [
+        'test/__snapshots__/helper-utils.ts.snap',
+        'test/__snapshots__/orphan.test.tsx.snap',
+        'notes.snap',
+        'deep/nested.snap',
+      ],
+    );
+    // helper-utils.ts is not a .test.ts suite, orphan.test.tsx matches no
+    // lane glob, and the last two snaps sit outside __snapshots__.
+    expect(selection.snapUnitFiles).toEqual([]);
+    expect(selection.snapWebFiles).toEqual([]);
+    expect(selection.snapFiles).toHaveLength(4);
+  });
+
+  it('excludes real-I/O and serial-CPU lane members from snap selection', () => {
+    const snap = 'test/__snapshots__/fleet-bundle-m2.test.ts.snap';
+    const serialSnap = 'test/__snapshots__/memory-evaluation-performance.test.ts.snap';
+    const selection = selectChangedFiles([snap, serialSnap], [snap, serialSnap]);
+    expect(selection.snapUnitFiles).toEqual([]);
+    expect(selection.snapWebFiles).toEqual([]);
+  });
+});
+
+describe('snapSuitesOnDisk', () => {
+  it('keeps candidates with a real file and drops missing or unreachable ones', () => {
+    const root = mkdtempSync(join(tmpdir(), 'verify-snapdisk-'));
+    try {
+      writeFileSync(join(root, 'live.test.ts'), '');
+      writeFileSync(join(root, 'blocker'), '');
+      expect(snapSuitesOnDisk(root, [
+        'live.test.ts',
+        'gone.test.ts',
+        'blocker/child.test.ts',
+      ])).toEqual(['live.test.ts']);
+      expect(snapSuitesOnDisk(root, [])).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

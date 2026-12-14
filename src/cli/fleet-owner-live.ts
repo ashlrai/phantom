@@ -14,7 +14,8 @@ import { loadConfigReadOnly } from '../core/config.js';
 import { isPaused } from '../core/comms/pause.js';
 import { killSwitchOn } from '../core/sandbox/policy.js';
 import { sendOwnerPlanReply } from '../core/comms/owner-reply.js';
-import { readOwnerLiveStatus } from '../core/comms/owner-live-status.js';
+import { readOwnerLiveStatus, ownerLiveReplyStatus } from '../core/comms/owner-live-status.js';
+import { readOwnerReplyLedger } from '../core/comms/owner-reply-ledger.js';
 import { ensureOwnerAdaptersFile, setImessageBridge } from '../core/comms/owner-adapters-file.js';
 import { fixedOwnerConfigDir } from '../core/comms/owner-channel.js';
 import { sendOwnerLiveNotices } from '../core/comms/owner-live-notice.js';
@@ -114,11 +115,15 @@ export async function cmdOwnerLiveStatus(args: string[], deps: FleetOwnerLiveDep
   // Injected test options never read the real owner home for the pairing line.
   const pairDir = deps.pair?.configDir ?? deps.configDir ?? (deps.options === undefined ? fixedOwnerConfigDir() : undefined);
   const report = readOwnerLiveStatus(options.settings, { halted: options.halted === true || killSwitchOn(), paused: options.paused === true || isPaused() },
-    pairDir === undefined ? undefined : readOwnerPairStatus(pairDir));
+    pairDir === undefined ? undefined : readOwnerPairStatus(pairDir),
+    ownerLiveReplyStatus(readOwnerReplyLedger(options.runsDir)));
   if (args[0] === '--json') { output(JSON.stringify(report)); return 0; }
   output(report.line);
   for (const c of report.channels) {
     output(`  ${c.channel}: ${c.state} — ${c.reason}${c.nextStep && !c.reason.includes(c.nextStep) ? ` Next: ${c.nextStep}` : ''}`);
   }
+  const replyPending = report.reply?.state === 'ok' ? report.reply.pending : null;
+  if (report.reply?.state === 'unavailable') output('  leader replies: reply ledger unreadable — pending sends unknown');
+  else if (replyPending !== null && replyPending > 0) output(`  leader replies: ${replyPending} send(s) unconfirmed — see phm comms inbox --source owner-reply`);
   return 0;
 }

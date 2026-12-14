@@ -185,7 +185,7 @@ describe('lessons state', () => {
     const state = await buildLessonsState(Date.parse(NOW));
     expect(state.retros).toHaveLength(3);
     expect(state.endKinds).toEqual({ 'gate-refused': 2, merged: 1 });
-    expect(state.causes).toEqual([{ code: 'gate:files-over-cap', label: 'Diff too large', count: 2, bySource: { fleet: 2, cloud: 0, leader: 0 } }]);
+    expect(state.causes).toEqual([{ code: 'gate:files-over-cap', label: 'Diff too large', count: 2, bySource: { fleet: 2, cloud: 0, leader: 0, 'outside-pr': 0 } }]);
     expect(recurringCauses([merged])).toEqual([]);
     expect(state.knowledge.capBytes).toBe(16 * 1024);
   });

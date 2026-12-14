@@ -33,6 +33,7 @@ export interface LaneStreak {
 }
 export interface LaneEmptyStreaksV1 {
   v: 1;
+  readOnly: true;
   generatedAt: string;
   source: 'ok' | 'unavailable';
   windowMinutes: number;
@@ -55,7 +56,7 @@ const EMPTY_KINDS = new Set(['EMPTY_DONE', 'EMPTY', 'SKIPPED-EMPTY', 'DONE-NOOP'
 const TRACKED = new Set(['LAUNCH', 'PUBLISHED', ...EMPTY_KINDS]);
 
 /** One LAUNCH line paired with its first terminal event (PUBLISHED or an empty kind). */
-export interface LaunchOutcome {
+interface LaunchOutcome {
   job: string;
   lane: string;
   ms: number;
@@ -180,6 +181,7 @@ export function laneEmptyStreaks(text: string, nowMs: number, windowMinutes = LA
 
   return {
     v: 1,
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     source: 'ok',
     windowMinutes: minutes,

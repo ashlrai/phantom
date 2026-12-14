@@ -10,13 +10,14 @@
  * every card that recorded `sourceJobIds` — today only the shadow
  * skill-nudge drafts src/core/fleet/skill-nudge.ts appends — gets a tally
  * of what became of the jobs it was distilled from: held merges, recorded
- * reverts, failed/empty/cancelled finishes, still-pending jobs and ids
- * the retained tail never saw.
+ * reverts, recorded master breakages, failed/empty/cancelled finishes,
+ * still-pending jobs and ids the retained tail never saw.
  *
  * Until now that tally only ever reached `phm skills list --jobs`, a
  * report someone had to run and read. A draft whose merge evidence has
  * collapsed — every recorded merge verdict among the jobs it cites came
- * back reverted and none still holds — is exactly the adverse verdict
+ * back reverted or broke the default branch and none still holds — is
+ * exactly the adverse verdict
  * the trajectory feed would queue for a verified card. No trajectory
  * selection ever happens for a candidate draft, though, so the collapse
  * stayed invisible to `phm improve discover`.
@@ -30,8 +31,9 @@
  *    readSkillCardCorpus performs; the jobs evidence is the same
  *    bounded readSkillJobsEvidence fold `phm skills list --jobs` uses —
  *    the jobs.jsonl tail plus the termination journals' synthesized
- *    outcome rows and the standing revert-key join, all under the runs
- *    dir. Nothing is written and no network is touched.
+ *    outcome rows, the standing revert-key join and the red-master
+ *    breakage join, all under the runs dir. Nothing is written and no
+ *    network is touched.
  *  - Healthy-only evidence bar. The corpus must read 'healthy' —
  *    'missing' is a clean empty source and 'degraded' withholds the
  *    whole source, the same bar skillOutcomeBacklogItems enforces. The
@@ -46,12 +48,12 @@
  *    empty and cancelled finishes are the drafting evidence itself —
  *    the pattern the card was distilled FROM — so they never count
  *    toward the bar. The emit condition is exactly `held === 0 &&
- *    reverted >= 1`: every recorded merge verdict among the cited jobs
- *    came back reverted and none still holds, so the draft's "this
- *    recovery works" proof has no surviving merge. Pending and unseen
- *    jobs are quoted in the prompt as coverage, never counted as
- *    adverse — a merge still inside its observation window has no
- *    verdict yet.
+ *    (reverted + brokeMaster) >= 1`: every recorded merge verdict among
+ *    the cited jobs came back reverted or was recorded as a red-master
+ *    culprit and none still holds, so the draft's "this recovery works"
+ *    proof has no surviving clean merge. Pending and unseen jobs are
+ *    quoted in the prompt as coverage, never counted as adverse — a
+ *    merge still inside its observation window has no verdict yet.
  *  - Fleet machinery only. Skill cards and the jobs ledger describe
  *    this install's learned memory, so items emit only for the fleet's
  *    own repository ('phantom' last-segment match, the same rule the
@@ -140,7 +142,15 @@ function latestCards(cards: readonly SkillCard[]) {
 const NO_CHANGE = 'If the card is already superseded or withdrawn, the retained jobs tail has since shown a held merge for it, the window has rolled the cited jobs out of coverage, or the right fix is withdrawing or rewriting the card itself (a host-signed ledger act only the owner can take) — report no-change and name the evidence.';
 
 function tallyText(tally: SkillJobsTally): string {
-  return `cited ${tally.cited}, resolved ${tally.resolved} (held ${tally.held}, reverted ${tally.reverted}, failed ${tally.failed}, empty ${tally.empty}, cancelled ${tally.cancelled}), pending ${tally.pending}, unseen ${tally.unseen}`;
+  return `cited ${tally.cited}, resolved ${tally.resolved} (held ${tally.held}, reverted ${tally.reverted}, broke-master ${tally.brokeMaster}, failed ${tally.failed}, empty ${tally.empty}, cancelled ${tally.cancelled}), pending ${tally.pending}, unseen ${tally.unseen}`;
+}
+
+/** Recorded adverse merge marks quoted verbatim in titles and prompts; both counts are zero only off the emit path. */
+function collapseText(tally: SkillJobsTally): string {
+  return [
+    ...(tally.reverted > 0 ? [`${tally.reverted} recorded merge revert${tally.reverted === 1 ? '' : 's'}`] : []),
+    ...(tally.brokeMaster > 0 ? [`${tally.brokeMaster} recorded master breakage${tally.brokeMaster === 1 ? '' : 's'}`] : []),
+  ].join(', ');
 }
 
 function skillJobsPrompt(card: SkillCard, tally: SkillJobsTally, revision: number, truncated: boolean): string {
@@ -150,20 +160,20 @@ function skillJobsPrompt(card: SkillCard, tally: SkillJobsTally, revision: numbe
     ? ` Trigger recorded on the card: '${fieldText(card.trigger)}'.`
     : '';
   return [
-    `Phantom's jobs-ledger evidence fold recorded that every merge verdict the learned skill '${name}' (${skillId} revision ${revision}, status ${card.status}, source ${card.source}) cites has come back reverted — none of its cited merges still holds, the self-improvement work this backlog exists for.`,
+    `Phantom's jobs-ledger evidence fold recorded that every merge verdict the learned skill '${name}' (${skillId} revision ${revision}, status ${card.status}, source ${card.source}) cites has come back reverted or broken the default branch (${collapseText(tally)}) — none of its cited merges still holds a clean ship, the self-improvement work this backlog exists for.`,
     '',
     `The card's newest revision recorded ${tallyText(tally)} source job(s)${truncated ? ' — the jobs.jsonl tail was truncated, so the fold covers only the retained newest bytes and unseen/pending counts are a recorded floor, not a total' : ''}.${trigger}`,
     '',
-    'The evidence is the per-card jobs tally `phm skills list --jobs` joins: readSkillJobsEvidence (src/core/fleet/skill-jobs-evidence.ts) folds the same bounded jobs.jsonl tail the daemon\'s skill-nudge off-tick job reads — plus the termination journals\' synthesized outcome rows and the standing revert-key join — through skillNudgeJobsFromLedger, and foldSkillCardJobs partitions each recorded sourceJobIds set into held merges, recorded reverts, failed/empty/cancelled finishes, pending and unseen ids. The cited jobs are the evidence the draft was distilled from (src/core/fleet/skill-nudge.ts): the failed jobs whose recurring class met the drafting bar plus the qualifying merge — they never ran under the card, so this is the pattern\'s recorded merge evidence collapsing, not proof the card steered anything. A held count of zero with at least one reverted merge means the "this recovery works" proof the draft rests on has no surviving merge.',
+    'The evidence is the per-card jobs tally `phm skills list --jobs` joins: readSkillJobsEvidence (src/core/fleet/skill-jobs-evidence.ts) folds the same bounded jobs.jsonl tail the daemon\'s skill-nudge off-tick job reads — plus the termination journals\' synthesized outcome rows, the standing revert-key join and the red-master breakage join — through skillNudgeJobsFromLedger, and foldSkillCardJobs partitions each recorded sourceJobIds set into held merges, recorded reverts, recorded master breakages, failed/empty/cancelled finishes, pending and unseen ids. The cited jobs are the evidence the draft was distilled from (src/core/fleet/skill-nudge.ts): the failed jobs whose recurring class met the drafting bar plus the qualifying merge — they never ran under the card, so this is the pattern\'s recorded merge evidence collapsing, not proof the card steered anything. A held count of zero with at least one recorded revert or master breakage means the "this recovery works" proof the draft rests on has no surviving clean merge.',
     '',
-    'Find out why the cited merges reverted: check whether the failure class or lane the draft teaches (its trigger, summary and steps under ~/.ashlr/skills/cards) keeps producing work that does not hold — the same jobs-ledger fold and the sibling outcome reports (`phm router outcomes`, `phm fleet router-weights`) carry the revert detail — and whether the nudge drafting rules in src/core/fleet/skill-nudge.ts should weight reverted qualifying merges differently when they recur. Promotion or withdrawal of the card itself is owner-only (host-signed ledger); if the right fix is a superseding revision or a ledger act, report no-change and name the evidence. Run the affected suite. ' + NO_CHANGE,
+    'Find out why the cited merges did not hold: check whether the failure class or lane the draft teaches (its trigger, summary and steps under ~/.ashlr/skills/cards) keeps producing work that reverts or breaks master — the same jobs-ledger fold, the red-master incident journal (metrics/red-master.jsonl) and the sibling outcome reports (`phm router outcomes`, `phm fleet router-weights`) carry the detail — and whether the nudge drafting rules in src/core/fleet/skill-nudge.ts should weight reverted or master-breaking qualifying merges differently when they recur. Promotion or withdrawal of the card itself is owner-only (host-signed ledger); if the right fix is a superseding revision or a ledger act, report no-change and name the evidence. Run the affected suite. ' + NO_CHANGE,
   ].join('\n');
 }
 
 function skillJobsItem(card: SkillCard, tally: SkillJobsTally, repo: string, truncated: boolean): CloudBacklogItem {
   const name = fieldText(card.name) || fieldText(card.skillId, 160);
   const displayName = name.length > 120 ? `${name.slice(0, 119)}…` : name;
-  const title = `Learned skill '${displayName}' rev ${card.revision} cites no held merges — ${tally.reverted} recorded merge revert${tally.reverted === 1 ? '' : 's'}`;
+  const title = `Learned skill '${displayName}' rev ${card.revision} cites no held merges — ${collapseText(tally)}`;
   const id = `skill-jobs-${createHash('sha256').update(`skill-jobs:${card.skillId}:${card.revision}`).digest('hex').slice(0, 16)}`;
   return {
     id,
@@ -182,10 +192,11 @@ interface LiveRow {
 
 /**
  * Backlog items for live learned-skill revisions whose recorded source-job
- * merge evidence has fully reverted: held === 0 with at least one recorded
- * revert. Total: another repository, an injected or real read failure, a
- * non-healthy corpus, a non-read jobs fold or no qualifying card yields no
- * items rather than throwing into discovery.
+ * merge evidence has fully collapsed: held === 0 with at least one recorded
+ * revert or red-master breakage among the cited jobs. Total: another
+ * repository, an injected or real read failure, a non-healthy corpus, a
+ * non-read jobs fold or no qualifying card yields no items rather than
+ * throwing into discovery.
  */
 export async function skillJobsBacklogItems(opts: SkillJobsItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -211,15 +222,18 @@ export async function skillJobsBacklogItems(opts: SkillJobsItemsOptions): Promis
       const tally = foldSkillCardJobs(card.sourceJobIds, jobsEvidence.jobsById);
       if (tally === undefined) continue;
       // The emit condition is exactly the collapsed merge evidence: no held
-      // merge among the cited jobs and at least one recorded revert. Failed,
-      // empty and cancelled finishes are the drafting evidence itself and
-      // never count toward the bar; pending and unseen stay quoted coverage.
-      if (tally.held !== 0 || tally.reverted < 1) continue;
+      // merge among the cited jobs and at least one recorded revert or
+      // master breakage — a merge the red-master journal names as the
+      // default-branch culprit is held-merge evidence that did not hold.
+      // Failed, empty and cancelled finishes are the drafting evidence
+      // itself and never count toward the bar; pending and unseen stay
+      // quoted coverage.
+      if (tally.held !== 0 || tally.reverted + tally.brokeMaster < 1) continue;
       candidates.push({ card, tally });
     }
     // Strongest recorded collapse first; identity fields last so the order is total.
     candidates.sort((a, b) =>
-      b.tally.reverted - a.tally.reverted
+      (b.tally.reverted + b.tally.brokeMaster) - (a.tally.reverted + a.tally.brokeMaster)
       || b.tally.resolved - a.tally.resolved
       || a.card.skillId.localeCompare(b.card.skillId)
       || a.card.revision - b.card.revision);

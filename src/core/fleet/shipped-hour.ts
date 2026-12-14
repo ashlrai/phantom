@@ -62,7 +62,7 @@ export function bucketOf(paths: string[], subject: string, repo: string): Shippe
   return 'other';
 }
 
-export function hourHeadline(buckets: HourBucket[], total: number): string {
+function hourHeadline(buckets: HourBucket[], total: number): string {
   if (total === 0) return 'Nothing shipped in the last hour.';
   const parts = buckets.filter(bucket => bucket.count > 0).map(bucket => `${bucket.count} ${bucket.label}`);
   return `Last hour: ${total} shipped (${parts.join(', ')})`;
@@ -104,7 +104,7 @@ const git = (root: string, args: string[]) => new Promise<string | null>(done =>
 });
 
 /** First-parent changes on origin's default branch (else master or main) since `sinceMs`, with their files. */
-export async function readCloneHistory(root: string, sinceMs: number): Promise<HourRepoRead> {
+async function readCloneHistory(root: string, sinceMs: number): Promise<HourRepoRead> {
   const url = (await git(root, ['remote', 'get-url', 'origin']))?.trim() ?? '';
   const repo = /(?:github\.com[:/]|example\.com[:/])([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?$/.exec(url)?.[1] ?? basename(root);
   if ((await git(root, ['rev-parse', '--is-shallow-repository']))?.trim() !== 'false') return null;

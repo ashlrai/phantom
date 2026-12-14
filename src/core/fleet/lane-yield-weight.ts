@@ -51,6 +51,7 @@ export interface LaneYieldRow {
 
 export interface LaneYieldReport {
   schema: typeof LANE_YIELD_SCHEMA;
+  readOnly: true;
   /** false when the ledger could not be read; rows is then empty. */
   known: boolean;
   windowJobs: number;
@@ -152,7 +153,7 @@ function yieldWeight(yieldRate: number | null): number {
 }
 
 export function computeLaneYield(ledger: string | null): LaneYieldReport {
-  const report: LaneYieldReport = { schema: LANE_YIELD_SCHEMA, known: ledger !== null, windowJobs: YIELD_WINDOW_JOBS, minJobs: YIELD_MIN_JOBS, highYield: YIELD_HIGH, rows: [] };
+  const report: LaneYieldReport = { schema: LANE_YIELD_SCHEMA, readOnly: true, known: ledger !== null, windowJobs: YIELD_WINDOW_JOBS, minJobs: YIELD_MIN_JOBS, highYield: YIELD_HIGH, rows: [] };
   if (ledger === null) return report;
   type Receipt = { at: number | null; seq: number };
   type Launch = Receipt & { lane: string; size: string; merged: boolean; reverted: boolean; empty: boolean };

@@ -14,13 +14,24 @@ export async function cmdFleetWindowPlan(
     console.log(usage);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) return 2;
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict. The
+  // refusal was previously silent in both modes; stderr now names the usage
+  // line like every sibling report.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.window-plan.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage);
+    return 2;
+  }
+  const json = args[0] === '--json';
   try {
     const resources = ledgerWindowPlan(await read(), now());
     const result = { schema: 'fleet.window-plan.v1', advisory: true, resources };
-    console.log(args[0] === '--json' ? JSON.stringify(result) : resources.map(row => `${row.resource}: ${row.verdict} — ${row.reason}`).join('\n'));
+    console.log(json ? JSON.stringify(result) : resources.map(row => `${row.resource}: ${row.verdict} — ${row.reason}`).join('\n'));
     return 0;
   } catch {
+    if (json) console.log(JSON.stringify({ schema: 'fleet.window-plan.v1', readOnly: true, error: 'fleet window-plan: resource evidence unavailable' }));
     console.error('fleet window-plan: resource evidence unavailable');
     return 1;
   }
