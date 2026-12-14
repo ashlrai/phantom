@@ -339,19 +339,19 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     usage: 'phm nodes [--json] [--discover] [--can-take <lane>]',
     description: 'One row per known computer: reachable or not, whether Phantom is running there, free memory and disk, load, heartbeat age, CPU headroom, lanes, the gh-login verdict live sessions last reported (auth: ok, missing or unknown), free slots, running jobs and a plain-words state; a computer silent for over 5 minutes is offline. Prints "Only this computer." when no other computer is known. --can-take lists ready computers and recommends a remote computer, falling back to this computer when ready. Unknown facts stay unknown with a reason. --discover also lists Tailscale computers that have not joined, each with the one command to join it (phm node join, run on that computer). Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-view.v1", schemaVersion:1, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
+    jsonShape: '{schema:"phantom.nodes-view.v1", schemaVersion:1, asOf, self, registry, nodes:[{name,isSelf,reachable,lastSeen,heartbeatAgeSeconds,phantom,freeMemoryBytes,freeMemoryPercent,diskFreeBytes,load,cpuHeadroomPercent,lanes,auth,jobsRunning,openJobs,fencedJobs:{jobs,caps,auth,declined,capsNeeded}|unknown,freeSlots,slotsUnbounded?,stateCode,state,joined,joinCommand,phmVersion?,drift?:behind|ahead,latency?:{samples,medianMs,windowMs}}], reasons, discovered?, canTake?, placement?:{lane,node,target,reason,explanation}}',
   },
   {
     usage: 'phm nodes pool [--json]',
     description: 'Your Macs as one pool, this Mac first: online, offline or unknown, free slots, running jobs, load, free memory and disk, whether offload is on, when it was last seen, and a total line such as "2 Macs, 11 free slots, 3 jobs running" that names any Macs not reporting their running count. Offload is known only for this Mac. The desktop and phone Home show the same as a Machines card. Unknown facts say unknown and stay out of the total. Read only. Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-pool.v1", schemaVersion:1, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state}], total:{macs,online,freeSlots,slotsUnknown,jobsRunning,line}, reasons}',
+    jsonShape: '{schema:"phantom.nodes-pool.v1", schemaVersion:1, asOf, nodes:[{name,isSelf,status:online|offline|unknown,freeSlots,jobsRunning,load,freeMemoryBytes,freeMemoryPercent,freeDiskGb,offload:on|off|unknown,lastSeen,state}], total:{macs,online,freeSlots,slotsUnknown,jobsRunning,jobsUnknown,line}, reasons}',
   },
   {
     usage: 'phm nodes plan [--json]',
     description: 'A plan for spreading queued jobs over your computers: for each one, online or not, free memory, load, lanes and how many more jobs it could take now (0 when offline or held, "unknown" when not measured), plus which queued job fits which computer. Says "Tailscale is not installed here." when the Tailscale CLI is missing. It only plans: it launches, moves and stops nothing. Exit 0, 2 bad usage.',
     safety: 'read',
-    jsonShape: '{schema:"phantom.nodes-plan.v1", as_of, nodes:[{name,online,free_mem_pct,load,lanes,suggested_slots,why}], assignable:[{job,node,why}], unassigned, unassigned_reasons:[{lane,jobs,why}], reasons}',
+    jsonShape: '{schema:"phantom.nodes-plan.v1", as_of, nodes:[{name,online,free_mem_pct,load,lanes,suggested_slots,why}], assignable:[{job,node,lane?,why}], unassigned, unassigned_reasons:[{lane,jobs,why}], reasons}',
   },
   {
     usage: 'phm nodes offload [--dry-run] [--json]',
