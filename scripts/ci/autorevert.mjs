@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global setTimeout */
 // Open a revert pull request when CI fails on a push to master.
 //
 // The job uses the built-in GITHUB_TOKEN only. A pull request opened by that

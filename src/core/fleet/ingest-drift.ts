@@ -49,7 +49,7 @@ function patternOf(text: string, name: string): string | null {
 /** `LANES = ('a', 'b')` (tuple, list or set): the quoted names, sorted. */
 function lanesOf(text: string): string[] | null {
   if (assignments(text, 'LANES') !== 1) return null;
-  const m = /^LANES[ \t]*=[ \t]*([(\[{])([^()[\]{}\r\n]*)([)\]}])[ \t]*(?:#.*)?$/m.exec(text);
+  const m = /^LANES[ \t]*=[ \t]*([([{])([^()[\]{}\r\n]*)([)\]}])[ \t]*(?:#.*)?$/m.exec(text);
   if (!m) return null;
   if (m[3] !== ({ '(': ')', '[': ']', '{': '}' }[m[1]!])) return null;
   const tokens = m[2]!.replace(/(['"])[a-z-]+\1/g, 'Q');

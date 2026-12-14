@@ -1,3 +1,4 @@
+/* global console */
 // RELEASE-GATE-SPLIT-1: full-suite result -> P0 fix-forward issue. Pure
 // planning functions are exported for tests; main() does the API calls.
 import assert from 'node:assert/strict';
