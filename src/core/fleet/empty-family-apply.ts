@@ -24,7 +24,7 @@ import { familyAutoStop, type FamilyAutoStop } from './family-auto-stop.js';
 import { parseStopFile } from './stop-file.js';
 
 export const EMPTY_APPLY_SCHEMA = 'jobs.empty.apply.v1';
-export const EMPTY_STOP_OFF_KEY = 'empty_stop.off';
+const EMPTY_STOP_OFF_KEY = 'empty_stop.off';
 export const EMPTY_STOP_TTL_HOURS = 48;
 const HOUR_MS = 3_600_000;
 
@@ -52,7 +52,7 @@ const paths = (runsDir: string) => {
 };
 
 /** Guardian and release work is never stopped. */
-export const guardedFamily = (name: string): boolean => name.startsWith('FIXUP-') || name.includes('RELEASE');
+const guardedFamily = (name: string): boolean => name.startsWith('FIXUP-') || name.includes('RELEASE');
 /** The bare name `leader` is not a glob: a row for it would block every leader job. */
 const bareFamily = (name: string): boolean => name === 'leader';
 

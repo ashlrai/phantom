@@ -156,11 +156,24 @@ describe('fleet work-mine', () => {
       ['--frame', 'gemini'], ['--unknown-flag'], ['--root', 'relative/path'],
       ['--json', '--json'], ['--diverged', '--diverged'],
     ]) {
+      const before = log.mock.calls.length;
       expect(await cmdFleetWorkMine(['--root', fleetRoot, ...args]), args.join(' ')).toBe(2);
+      // A --json usage refusal answers the typed command envelope on
+      // stdout; every other refusal stays stderr-only.
+      if (args.includes('--json')) {
+        expect(log.mock.calls.length).toBe(before + 1);
+        expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+          schemaVersion: 1, command: 'work-mine', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet work-mine --help' } });
+      } else {
+        expect(log.mock.calls.length).toBe(before);
+      }
     }
-    // No operand and no PHM_AGENT_ID: the digest has no subject.
+    // No operand and no PHM_AGENT_ID: the digest has no subject — and no
+    // --json on argv, so the refusal stays stderr-only.
+    const before = log.mock.calls.length;
     expect(await cmdFleetWorkMine(['--root', fleetRoot])).toBe(2);
-    expect(log.mock.calls).toHaveLength(0);
+    expect(log.mock.calls.length).toBe(before);
   });
 
   it('passes core-invalid filter values through as named invalid results', async () => {

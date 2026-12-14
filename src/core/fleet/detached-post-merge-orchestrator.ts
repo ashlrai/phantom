@@ -66,7 +66,7 @@ const TICKET_KEYS = new Set([
   'candidateSetDigest', 'candidateId', 'ticketDigest', 'attestation',
 ]);
 
-export type DetachedPostMergeOrchestratorReason =
+type DetachedPostMergeOrchestratorReason =
   | 'ticket-recorded'
   | 'ticket-replayed'
   | 'no-eligible-candidates'
@@ -84,7 +84,7 @@ export type DetachedPostMergeOrchestratorReason =
   | 'denominator-pointer-failed'
   | 'ticket-record-failed';
 
-export interface DetachedPostMergeDenominatorReceiptV1 {
+interface DetachedPostMergeDenominatorReceiptV1 {
   schemaVersion: 1;
   recordType: 'detached-post-merge-denominator';
   authority: 'observation-only';
@@ -120,7 +120,7 @@ interface DetachedPostMergeDenominatorPointerV1 {
   attestation: string;
 }
 
-export interface DetachedPostMergeWorkTicketV1 {
+interface DetachedPostMergeWorkTicketV1 {
   schemaVersion: 1;
   recordType: 'detached-post-merge-work-ticket';
   authority: 'observation-only';
@@ -145,7 +145,7 @@ export interface DetachedPostMergeWorkTicketReadResult extends
   tickets: DetachedPostMergeWorkTicketV1[];
 }
 
-export interface DetachedPostMergeCurrentDenominatorReadResult {
+interface DetachedPostMergeCurrentDenominatorReadResult {
   receipt: DetachedPostMergeDenominatorReceiptV1 | null;
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
@@ -156,7 +156,7 @@ export interface DetachedPostMergeCurrentDenominatorReadResult {
   invalidFiles: number;
 }
 
-export interface DetachedPostMergeDenominatorProjection {
+interface DetachedPostMergeDenominatorProjection {
   eligibleCandidates: number;
   observedCandidates: number;
   conclusiveCandidates: number;
@@ -169,7 +169,7 @@ export interface DetachedPostMergeDenominatorProjection {
   passRate: number | null;
 }
 
-export interface DetachedPostMergeOrchestratorResult {
+interface DetachedPostMergeOrchestratorResult {
   schemaVersion: 1;
   authority: 'observation-only';
   policyEligible: false;
@@ -227,13 +227,13 @@ interface OrchestratorDependencies extends CandidateSourceDependencies {
   onPhase?: (phase: 'after-first-source' | 'after-second-source' | 'before-ticket') => void;
 }
 
-export interface DetachedPostMergeOrchestratorOptions {
+interface DetachedPostMergeOrchestratorOptions {
   signal?: AbortSignal;
   /** Adversarial tests only; production callers leave dependency seams unset. */
   _dependencies?: Partial<OrchestratorDependencies>;
 }
 
-export interface DetachedPostMergeDenominatorReadOptions {
+interface DetachedPostMergeDenominatorReadOptions {
   maxAgeMs?: number;
   /** Adversarial tests only; production callers recompute from live stores. */
   _dependencies?: Partial<CandidateSourceDependencies>;
@@ -317,7 +317,7 @@ function storageHome(): string {
   return resolve(join(homedir(), '.ashlr'));
 }
 
-export function detachedPostMergeDenominatorStorePath(): string {
+function detachedPostMergeDenominatorStorePath(): string {
   return join(storageHome(), 'detached-post-merge-denominators');
 }
 

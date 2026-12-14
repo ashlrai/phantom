@@ -61,7 +61,16 @@ export async function cmdFleetIdentities(args: string[]): Promise<number> {
   // --help/-h anywhere prints usage on stdout and exits 0 — the same
   // pre-scan every fleet read runs.
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  const invalid = (): number => { console.error(usage); return 2; };
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'identities', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet identities --help' } }));
+    console.error(usage); return 2;
+  };
   const [op, ...rest] = args;
   if (op === undefined || !OPS.has(op)) return invalid();
   let json = false;

@@ -5309,7 +5309,12 @@ with no org.toml cannot proceed, so they still exit 1 — but the missing file
 is missing setup, not a refused request, so `org.error.v1` carries
 `error.code: "not-configured"` (not `"rejected"`) and `error.file` naming the
 org.toml path probed (the `--file` override when given), the same fields
-`org.plan.v1`'s `state: "not-configured"` answer exposes. A present but
+`org.plan.v1`'s `state: "not-configured"` answer exposes. The envelope also
+carries that answer's self-serve contributor pointer fields at top level —
+`repo`, `repoUrl`, `workDiscovery`, `readiness`, `nodeJoin`, `guide` and
+`guideUrl` — since join and show are the entry-point verbs a first run tries
+before plan, so a --json consumer acts on the works-today paths without
+parsing `error.message` prose. A present but
 invalid or unreadable file keeps `code: "rejected"`. Because a machine with
 no org.toml may be an outside contributor with no org leader to copy one
 from, the not-configured `message` — on `org.error.v1`, `org.plan.v1`'s
@@ -9287,7 +9292,9 @@ wire. Read-only local observation: routing labels are data, never
 authenticated identity.
 
 `src/core/agents/bus-cli-adapters.ts`: `listBusCliAdapters()`, `getBusCliAdapter(cli)`,
-`detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
+`busCliAdapterLines(adapters)` (the one padded human row per adapter both
+`agents bus adapters` and `fleet bus-adapters` print, so the spellings can
+never disagree), `detectBusCli(env)`, `attachBusCliSession(input, env, options?)`, `busSelfFromEnv(env, options?)`,
 `busAgentView(ref?, env, options?)` (the `agents bus id show [<ref>]` read — the
 registered identity one ref resolves to plus its `agent:<handle>` address and
 member-channel names, or the PHM_AGENT_ID self view that also reports the
@@ -9557,7 +9564,30 @@ store's own `outcome` status (`released`, `lost`, `expired`, `stale`,
 heal. An UNKNOWN verdict attempts nothing, a throwing heal reports
 `unavailable` for its row only, the whole call never throws, and claims
 still coordinate without granting execution authority — a released lease
-is simply claimable again. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
+is simply claimable again. `frameFleetClaimExecution(cli, lines)` renders
+the `phm fleet claim-execution --frame <cli>` evidence read — the
+read-only join answering which live advisory coordination claims have a
+matching worker process on this computer, the same
+`readClaimExecution`/`readFleetClaimExecution` projection
+`fleet_claim_execution`, `ashlr_fleet_claim_execution` and the Verse
+claim-execution API serve — through the same shared line renderer under
+BEGIN/END UNTRUSTED FLEET CLAIM EXECUTION markers, a pair kept distinct
+from the claim-drift, coordination-board, claims-list and bus-page
+markers so a claim-execution block can never pass for one of those
+reads. The input is the already-formatted `claimExecutionLines` output —
+the `claim execution as of …` head with its `ledger=`/`processes=` source
+states and `authority=none`, the `counts` line, one row per
+temporally-qualified live claim (cap 50, newest first) and the sanitized
+`reasons:` line when any fired — so the framed block and the plain read
+can never disagree: every row's `claim=`/`agent=`/`repo=`/`job=`/`lane=`/
+`tier=` label is whatever the claiming agent or the process table wrote,
+scrubbed to safe tokens and 'UNKNOWN' fallbacks inside the report but
+never authenticated, while the RUNNING/CLAIMED_NO_WORKER/UNKNOWN verdict
+stays observed process evidence — never dispatch, claim or merge
+authority — and a degraded read frames its own unavailable head and
+reasons rather than an invented staffed row; `--json` carries the block
+as `framed` beside the full `fleet.claim-execution.v1` report the same
+way, and the read keeps its exit code. `frameCommsBusPeers(cli, messages)` renders the Locus peers session
 snapshot (`phm comms bus peers --session-id <id> --frame <cli>` and the
 fleet twin `ashlr fleet bus-peers --session-id <id> --frame <cli>`, which
 serves the identical relay read) — the

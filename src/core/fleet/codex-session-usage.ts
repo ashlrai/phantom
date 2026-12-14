@@ -211,7 +211,7 @@ export interface CodexFleetPublishResult {
 export const CODEX_FLEET_USAGE_KEY = 'codexUsage';
 
 /** The resource document schema tag. */
-export const CODEX_RESOURCE_SCHEMA = 'resource.v1';
+const CODEX_RESOURCE_SCHEMA = 'resource.v1';
 
 /** Bounded read windows, mirroring observability/codex-source.ts. */
 const HEAD_BYTES = 256 * 1024;
@@ -219,13 +219,13 @@ const TAIL_BYTES = 2 * 1024 * 1024;
 const READ_CHUNK = 64 * 1024;
 
 /** Newest rollout files inspected per account home for rate-limit evidence. */
-export const CODEX_USAGE_MAX_FILES_PER_HOME = 4;
+const CODEX_USAGE_MAX_FILES_PER_HOME = 4;
 
 /** Rollout discovery bound per home. */
 const MAX_DISCOVERY_ENTRIES = 128;
 
 /** Stored sample bound inside the extension. */
-export const CODEX_USAGE_MAX_SAMPLES = 4_000;
+const CODEX_USAGE_MAX_SAMPLES = 4_000;
 
 /** fleet.json read/write bound. */
 const MAX_FLEET_BYTES = 2 * 1024 * 1024;
@@ -237,7 +237,7 @@ export const CODEX_USAGE_STALE_MS = 24 * 60 * 60_000;
 const SESSION_WINDOW_MAX_MS = 5 * 60 * 60_000 + 15 * 60_000;
 
 /** Minimum interval between publish attempts from the live path. */
-export const CODEX_USAGE_PUBLISH_MIN_INTERVAL_MS = 60_000;
+const CODEX_USAGE_PUBLISH_MIN_INTERVAL_MS = 60_000;
 
 /** Known provider plan ids; anything else is dropped (never free text). */
 const PLAN_TYPES = new Set([
