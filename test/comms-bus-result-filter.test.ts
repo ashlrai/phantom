@@ -27,7 +27,7 @@ async function read(options: BusInboxOptions, args: string[]): Promise<string[]>
   return page.messages.map((row: { envelope: { id: string } }) => row.envelope.id);
 }
 
-it('keeps only work.result bodies reporting the requested outcome', async () => {
+it('keeps only work.result bodies reporting the requested outcome [comms-bus-result-filter]', async () => {
   const { options } = setup();
   post(options, 'r-failed', { kind: 'work.result', jobId: 'RQ-1', outcome: 'failed', reason: 'tests-red' });
   post(options, 'r-complete', { kind: 'work.result', jobId: 'RQ-1', outcome: 'complete' });

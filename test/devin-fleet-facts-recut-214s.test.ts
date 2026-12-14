@@ -43,7 +43,7 @@ function deps(extra: Partial<DevinServiceDeps> = {}): DevinServiceDeps {
   };
 }
 
-describe('devinOverview fleetModel', () => {
+describe('devinOverview fleetModel [devin-fleet-facts-recut-214s]', () => {
   it('reports configured vs default origin', async () => {
     const configured = await devinOverview(deps({ config: () => ({ enabled: true, fleet: true, fleetModel: 'swe-2-max' }) }));
     expect(configured.fleetModel).toMatchObject({ configured: 'swe-2-max', source: 'config' });
