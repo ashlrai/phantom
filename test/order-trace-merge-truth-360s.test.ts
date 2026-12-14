@@ -130,16 +130,20 @@ it('producer merge spellings verify the order, including URL fallbacks', async (
   ]);
   const trace = await readOrderTrace({ runsDir: root });
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V1'))
-    .toEqual({ id: 'RQ-PHX-TRUTH-V1', lane: 'fake-lane', state: 'merged', url: PR(920011) });
+    .toEqual({ id: 'RQ-PHX-TRUTH-V1', lane: 'fake-lane', state: 'merged', url: PR(920011),
+      mergedAt: '2026-11-13T14:00:00.000Z' });
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V2').state).toBe('merged');
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V2').url).toBe(PR(920012));
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V3'))
-    .toEqual({ id: 'RQ-PHX-TRUTH-V3', lane: 'fake-lane', state: 'merged', url: PR(920013) });
+    .toEqual({ id: 'RQ-PHX-TRUTH-V3', lane: 'fake-lane', state: 'merged', url: PR(920013),
+      mergedAt: '2026-11-13T00:00:00.000Z' });
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V4').state).toBe('merged');
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V5'))
-    .toEqual({ id: 'RQ-PHX-TRUTH-V5', lane: 'fake-lane', state: 'merged', url: PR(920015) });
+    .toEqual({ id: 'RQ-PHX-TRUTH-V5', lane: 'fake-lane', state: 'merged', url: PR(920015),
+      mergedAt: '2026-11-13T14:15:00.000Z' });
   expect(jobOf(trace, ORDER_B_KEY, 'RQ-PHX-TRUTH-V6'))
-    .toEqual({ id: 'RQ-PHX-TRUTH-V6', lane: 'fake-lane', state: 'merged', url: PR(920016) });
+    .toEqual({ id: 'RQ-PHX-TRUTH-V6', lane: 'fake-lane', state: 'merged', url: PR(920016),
+      mergedAt: '2026-11-13T14:20:00.000Z' });
   expect(verdict(trace, ORDER_B_KEY)).toBe('VERIFIED');
 });
 
@@ -158,6 +162,7 @@ it('a later valid merge row recovers a job on the next read without restart', as
   ]);
   trace = await readOrderTrace({ runsDir: root });
   expect(jobOf(trace, ORDER_A_KEY, 'RQ-PHX-TRUTH-RECOVER'))
-    .toEqual({ id: 'RQ-PHX-TRUTH-RECOVER', lane: 'fake-lane', state: 'merged', url: PR(930011) });
+    .toEqual({ id: 'RQ-PHX-TRUTH-RECOVER', lane: 'fake-lane', state: 'merged', url: PR(930011),
+      mergedAt: '2026-11-13T11:00:00.000Z' });
   expect(verdict(trace, ORDER_A_KEY)).toBe('VERIFIED');
 });

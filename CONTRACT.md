@@ -5190,7 +5190,13 @@ takes an injectable `readOrders`. `OrderTraceV1` gains the optional key
 tail of MASON-INBOX.md): `sources.inbox` then reports `'degraded'` — bounded
 coverage, not a failed read — while the orders the window did observe still
 list, and consumers that can use partial data name the bound as "may be
-incomplete" rather than "could not be read".
+incomplete" rather than "could not be read". `OrderTraceJob` gains the
+optional key `mergedAt` (ISO time of the job's merge evidence — the
+earliest parseable stamp across its merge rows, never later than the
+read's clock; set only on merged jobs whose evidence carried a stamp,
+absent means unknown), so consumers that need a merge's age read it off
+the same fold that proved the merge instead of re-reading
+metrics/jobs.jsonl.
 Reply (additive): the document gains a last top-level key
 `reply: {to: 'leader' | 'job' | 'none', mention: string | null, hint: string}`,
 built by the pure `sessionReply(session | null)` that the new import-free

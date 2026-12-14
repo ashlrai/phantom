@@ -29,9 +29,9 @@ it('promotes merged jobs while preserving publish URLs and healthy evidence', as
   const trace = await readOrderTrace({ runsDir: root });
   expect(trace.sources.publishes).toBe('healthy');
   expect(trace.orders[0]?.jobs).toEqual(expect.arrayContaining([
-    { id: 'RQ-PHX-FAKEA', lane: 'fake-lane', state: 'merged', url },
+    { id: 'RQ-PHX-FAKEA', lane: 'fake-lane', state: 'merged', url, mergedAt: '2026-11-02T05:00:00.000Z' },
     { id: 'RQ-PHX-FAKEB', lane: null, state: 'published', url },
-    { id: 'RQ-PHX-FAKEC', lane: null, state: 'merged', url },
+    { id: 'RQ-PHX-FAKEC', lane: null, state: 'merged', url, mergedAt: '2026-11-02T00:00:00.000Z' },
   ]));
   const narrowed = narrowOrderTrace(trace);
   expect(narrowed).not.toBeNull();
