@@ -888,6 +888,7 @@
     "src/core/cloud/pr-actions.ts",
     "src/core/cloud/pr-preview.ts",
     "src/core/cloud/service.ts",
+    "src/core/cloud/skill-guidance.ts",
     "src/core/cloud/store.ts",
     "src/core/cloud/tracker.ts",
     "src/core/cloud/types.ts",
