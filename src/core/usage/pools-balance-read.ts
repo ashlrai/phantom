@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve, sep } from 'node:path';
+import { anthropicVersionHeaders } from '../run/model-catalog.js';
 import { readLatestClaudeRateLimitEvent, type ClaudeRateLimitEvent } from '../fabric/claude-rate-limit-event.js';
 import { readCodexUsage, type CodexUsageReading } from '../fabric/readers/codex-usage.js';
 import { readDevinUsage, type DevinUsageResult } from '../fabric/readers/devin-usage.js';
@@ -107,7 +108,7 @@ async function defaultGetJson(url: string, secret: string): Promise<unknown> {
   const host = new URL(url).host;
   if (host !== OPENAI_HOST && host !== ANTHROPIC_HOST) throw new Error('refused host');
   const headers: Record<string, string> = { Accept: 'application/json', Authorization: `Bearer ${secret}` };
-  if (host === ANTHROPIC_HOST) headers['anthropic-version'] = '2023-06-01';
+  if (host === ANTHROPIC_HOST) Object.assign(headers, anthropicVersionHeaders('anthropic'));
   try {
     const response = await fetch(url, { method: 'GET', redirect: 'error', headers, signal: AbortSignal.timeout(10_000) });
     const text = await response.text();
