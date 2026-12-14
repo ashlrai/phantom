@@ -165,6 +165,11 @@ footer a:hover{color:var(--ink)}
           <p class="src">Source: <a href="https://github.com/ashlrai/phantom/blob/master/docs/RESOURCE-POOLS.md">docs/RESOURCE-POOLS.md</a></p>
         </div>
         <div class="claim">
+          <h3>Every pool spent down before it resets</h3>
+          <p><code>phm pools</code> gives each connected pool a burn target (what is left over the hours to its reset), and <code>phm pools --watch</code> keeps it on screen with an alert for any pool that would leave over 10% unused. Metered credit is never spent past its included balance.</p>
+          <p class="src">Source: <a href="https://github.com/ashlrai/phantom/blob/master/docs/ZERO-WASTE.md">docs/ZERO-WASTE.md</a></p>
+        </div>
+        <div class="claim">
           <h3>The console stays on loopback</h3>
           <p><code>phm verse</code> binds to 127.0.0.1, prints a read token for the browser and asks for a separate mutation token before your first chat or other change.</p>
           <p class="src">Source: <a href="https://github.com/ashlrai/phantom/blob/master/docs/QUICKSTART.md#open-verse">docs/QUICKSTART.md</a></p>

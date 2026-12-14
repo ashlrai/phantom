@@ -17,7 +17,8 @@ import { PoolRunway } from './PoolRunway.js';
 import { poolRunway } from './pool-runway-model.js';
 import { poolWindowsQuery } from './pool-window-query.js';
 import { fleetPoolsQuery } from './pools-query.js';
-import { nextReset, poolCounts, poolGroup, poolsHeadline, span, type PoolFilter } from './pools-board-model.js';
+import { nextReset, poolCounts, poolGroup, poolsHeadline, poolWasteAlerts, span, type PoolFilter } from './pools-board-model.js';
+import { POOLS_WASTE_ALERT_PCT } from '../../../../core/fleet/pools-view.js';
 import styles from './fleet-pools.module.css';
 
 export { fleetPoolsQuery };
@@ -56,6 +57,7 @@ export function FleetPoolsPane({ visible }: PaneProps) {
   // A card the state switch has hidden is shown again before it takes the keyboard.
   const showCard = (pool: string) => { if (!shown.some(row => row.id === pool)) setFilter('all'); setChosen({ pool }); };
   const next = nextReset(view);
+  const alerts = poolWasteAlerts(view.pools);
   const stale = read.status === 'error';
   const readAt = Date.parse(history.data?.generated_at ?? '');
   const windows: PoolWindows = { read: history.data ? 'ready' : history.status === 'error' ? 'failed' : 'loading',
@@ -64,6 +66,11 @@ export function FleetPoolsPane({ visible }: PaneProps) {
     <p className={styles.headline}>{poolsHeadline(view.pools)}</p>
     {/* A failed refresh keeps the last reading on screen; it must not read as current. */}
     {stale ? <p className={styles.meta} data-stale role="alert">Could not refresh. Showing the reading from {localTime(view.generatedAt)}.</p> : null}
+    {/* Use it or lose it: a pool projected to leave over the alert share unused is named above every card. */}
+    {alerts.length > 0 ? <div className={styles.alerts} role="alert" aria-label="Waste alerts" data-waste-alerts>
+      <p>Over {POOLS_WASTE_ALERT_PCT}% would go unused at reset:</p>
+      <ul>{alerts.map(line => <li key={line}>{line}</li>)}</ul>
+    </div> : null}
     {view.pools.length > 0 ? <>
       <p className={styles.meta}>{next ? `Next reset: ${next.id} in ${span(next.hours)}.` : 'Next reset unknown.'}{stale ? '' : ` Read ${localTime(view.generatedAt)}.`}</p>
       {runway ? <PoolRunway runway={runway} onShow={showCard} /> : null}

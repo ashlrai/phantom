@@ -55,7 +55,7 @@ describe('buildPoolsView', () => {
   it('reports an on-pace pool with every field measured', () => {
     expect(one(FIXTURE[1]!)).toEqual({
       id: 'on-pace', kind: 'subscription', usedPct: 60, state: 'measured', resetAt: at(60), hoursLeft: 60, elapsedPct: 64.3, burnPctPerHour: 0.7,
-      burnBasis: 'reported', burn: { samples: 1, window_h: 0, method: 'reported' }, projectedUnusedPct: 0, projectedEmptyAt: at(60 + 0) === '' ? null : expect.any(String), verdict: 'on pace', wasteRisk: 'low', creditsRemaining: null, held: false,
+      burnBasis: 'reported', burn: { samples: 1, window_h: 0, method: 'reported' }, projectedUnusedPct: 0, burnTargetPctPerHour: 0.67, wasteAlert: false, projectedEmptyAt: at(60 + 0) === '' ? null : expect.any(String), verdict: 'on pace', wasteRisk: 'low', creditsRemaining: null, held: false,
       running: 1, target: 2, source: 'claude-native-usage', scopes: [], asOf: at(-0.1), reason: null, summary: 'On pace: on pace',
     });
   });
@@ -75,6 +75,27 @@ describe('buildPoolsView', () => {
 
   it('says how much a behind pool would leave unused', () => {
     expect(one(FIXTURE[5]!)).toMatchObject({ projectedUnusedPct: 68, wasteRisk: 'high', verdict: 'add work', summary: 'Behind sooner: 68% will go unused: add work', reason: null });
+  });
+
+  it('sets the burn target to what is left over the hours to reset, and alerts only above 10% projected unused', () => {
+    // 80% left over 24 h: spend 3.33%/h to end the window at about 100%.
+    expect(one(FIXTURE[5]!)).toMatchObject({ burnTargetPctPerHour: 3.33, wasteAlert: true });
+    // 90% used, 10 h left, burning 0.9%/h: exactly 1% unused, no alert. At 0.8%/h, 2% unused: still under the line.
+    expect(one(lane('close', { usedPct: 90, resetAt: at(10), burnPctPerHour: 0.9 }))).toMatchObject({ burnTargetPctPerHour: 1, projectedUnusedPct: 1, wasteAlert: false });
+    // 10% exactly is not over 10%; 10.5% is.
+    expect(one(lane('edge', { usedPct: 80, resetAt: at(10), burnPctPerHour: 1 }))).toMatchObject({ projectedUnusedPct: 10, wasteAlert: false });
+    expect(one(lane('over', { usedPct: 80, resetAt: at(10), burnPctPerHour: 0.95 }))).toMatchObject({ projectedUnusedPct: 10.5, wasteAlert: true });
+    // A held lane spends nothing, so its whole remainder is projected waste.
+    expect(one(lane('held', { held: true, usedPct: 30, burnPctPerHour: 2 }))).toMatchObject({ wasteAlert: true, burnTargetPctPerHour: 0.83 });
+    // No burn yet: the target is known, the projection and the alert are not.
+    expect(one(lane('fresh', { usedPct: 40, resetAt: at(84) }, 0))).toMatchObject({ burnTargetPctPerHour: 0.71, projectedUnusedPct: null, wasteAlert: false });
+    // Unknown usage or reset: no target, no alert.
+    expect(one(FIXTURE[0]!)).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    expect(one(lane('no-reset', { resetAt: null }))).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    expect(one(FIXTURE[2]!)).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    // Refilled: the whole window is left over the hours to the next weekly reset.
+    expect(buildPoolsView(ledger(lane('claude', { usedPct: 100, resetAt: at(-1) }, -2.5)), NOW).pools[0]).toMatchObject({ state: 'refilled', burnTargetPctPerHour: 0.6, wasteAlert: false });
+    expect(formatPoolsText(buildPoolsView(ledger(FIXTURE[5]!), NOW))).toContain('; target 3.33%/h; unused at reset 68%');
   });
 
   it('treats a held lane as spending nothing', () => {
@@ -159,9 +180,9 @@ describe('buildPoolsView', () => {
     const text = formatPoolsText(buildPoolsView(ledger(...FIXTURE), NOW)).split('\n');
     expect(text[0]).toBe(`Pools as of ${at(0)} (most at risk of waste first)`);
     expect(text[1]).toBe('Behind sooner: 68% will go unused: add work');
-    expect(text[2]).toBe(`  risk high; used 20%; resets ${at(24)} (24h left); burn 0.5%/h (reported); unused at reset 68%; empty not before reset; as of ${at(-0.1)}`);
+    expect(text[2]).toBe(`  risk high; used 20%; resets ${at(24)} (24h left); burn 0.5%/h (reported); target 3.33%/h; unused at reset 68%; empty not before reset; as of ${at(-0.1)}`);
     expect(text).toContain('Missing: unknown: no reading');
-    expect(text).toContain(`  risk unknown; used unknown; resets ${at(84)} (unknown left); burn unknown; unused at reset unknown; empty unknown; as of ${at(-0.1)}`);
+    expect(text).toContain(`  risk unknown; used unknown; resets ${at(84)} (unknown left); burn unknown; target unknown; unused at reset unknown; empty unknown; as of ${at(-0.1)}`);
     expect(formatPoolsText(buildPoolsView(ledger(), NOW))).toContain('No resources reported.');
   });
 });
@@ -203,8 +224,13 @@ describe('pools over a runs directory', () => {
     expect(String(out.mock.calls[1]![0])).toMatch(/^Pools as of 2026-11-17T12:00:00.000Z .*\nCodex cmp: 68% will go unused: add work/);
     expect(await cmdPools(['--help'])).toBe(0);
     expect(String(out.mock.calls[2]![0])).toContain('Usage: phm pools [--text]');
-    expect(await cmdPools(['--watch'])).toBe(2);
-    expect(err).toHaveBeenCalledTimes(1);
+    expect(await cmdPools(['--bogus'])).toBe(2);
+    // --watch is a mode, not a free flag: a bad interval or a stray flag is refused before any frame is read.
+    expect(await cmdPools(['--watch', '--interval', '1'])).toBe(2);
+    expect(await cmdPools(['--watch', '--interval'])).toBe(2);
+    expect(await cmdPools(['--watch', '--bogus'])).toBe(2);
+    expect(await cmdPools(['--interval', '30'])).toBe(2);
+    expect(err).toHaveBeenCalledTimes(5);
   });
 
   it('serves the same view over GET /api/app/pools and refuses writes', async () => {
