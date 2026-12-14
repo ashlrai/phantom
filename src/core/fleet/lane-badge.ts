@@ -5,9 +5,11 @@
  * drained, which was already visible as credit but not as a verdict).
  *
  * Pure and browser-safe. It reads only what the lanes read already carries.
- * Precedence when two apply: drained > held > starved > wasteful > ok.
+ * Precedence when two apply: drained > held > starved > wasteful > ok, with
+ * 'unknown' standing in for 'ok' when no lane activity was measured at all —
+ * a verdict the missing sources cannot support never reads as a green ok.
  */
-export const LANE_HEALTH_STATES = ['ok', 'held', 'starved', 'wasteful', 'drained'] as const;
+export const LANE_HEALTH_STATES = ['ok', 'held', 'starved', 'wasteful', 'drained', 'unknown'] as const;
 export type LaneHealthState = (typeof LANE_HEALTH_STATES)[number];
 
 /** Wasteful = at least this many starts in the merge window with fewer than 1 merged PR per this many starts. */
@@ -35,6 +37,8 @@ export interface LaneHealthInput {
   merged: number | null;
   windowMinutes: number;
   liveJobs: number | null;
+  /** READY rows queued for the lane; null when the queue read was absent or degraded. */
+  queueDepth: number | null;
 }
 
 export interface LaneHealth {
@@ -68,9 +72,13 @@ export function laneHealthFor(input: LaneHealthInput, nowMs: number): LaneHealth
     return { state: 'drained', reason: 'drained: credit is spent, nothing launched here would run', number: 0 };
   }
   if (input.held) {
-    const slots = input.slotTarget ?? 0;
     const why = input.heldReason ? ` (${input.heldReason.slice(0, 80)})` : '';
-    return { state: 'held', reason: `held: keeps ${plural(slots, 'launch slot', 'launch slots')} and refuses to run${why}`, number: slots };
+    // slotTarget is null when no target source reported one — "keeps 0 launch
+    // slots" would invent a bound the lane never advertised, so the count and
+    // the number stay unknown instead.
+    return input.slotTarget === null
+      ? { state: 'held', reason: `held: keeps its launch slots and refuses to run${why}`, number: null }
+      : { state: 'held', reason: `held: keeps ${plural(input.slotTarget, 'launch slot', 'launch slots')} and refuses to run${why}`, number: input.slotTarget };
   }
   if (input.starved) {
     const since = input.starvedSince === null ? NaN : Date.parse(input.starvedSince);
@@ -82,8 +90,18 @@ export function laneHealthFor(input: LaneHealthInput, nowMs: number): LaneHealth
     const starts = input.starts ?? 0;
     return { state: 'wasteful', reason: `wasteful: ${plural(starts, 'start', 'starts')}, ${plural(input.merged ?? 0, 'merged PR', 'merged PRs')} in ${input.windowMinutes} min`, number: starts };
   }
+  // 'ok' is earned by measured activity: when the queue position, live jobs,
+  // launches and merges all read absent, no detector had evidence to run on,
+  // so the verdict is unknown — the same honest-null rule every other lane
+  // field follows, never a green ok the missing sources cannot support.
+  if (input.liveJobs === null && input.queueDepth === null && input.starts === null && input.merged === null) {
+    return { state: 'unknown', reason: 'unknown: no queue, live-job, launch or merge evidence for this lane', number: null };
+  }
   const live = input.liveJobs;
-  return { state: 'ok', reason: live === null ? 'ok: no problem seen' : `ok: ${live} running, ${input.readyRows ?? 0} ready`, number: live };
+  // readyRows is null when the ready-row read was absent or degraded — printing
+  // ", 0 ready" there would fabricate an empty queue the read never proved.
+  const ready = input.readyRows === null ? '' : `, ${input.readyRows} ready`;
+  return { state: 'ok', reason: live === null ? 'ok: no problem seen' : `ok: ${live} running${ready}`, number: live };
 }
 
 /** Browser-side guard for a verdict read off the wire: anything malformed reads as "no verdict", never as ok. */

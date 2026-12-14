@@ -659,6 +659,27 @@ when the page shows the whole observed window. The plain and framed output
 print the same coverage as a `(windowed: …)` note and a `matched=N omitted=M`
 line, only when they hide something.
 
+`ashlr fleet leader-thread` is the fleet-CLI spelling of the same merged
+read — the identical `parseLeaderThreadArgs` grammar, `readLeaderThread`
+projection, human lines and frame block, so the surfaces can never
+disagree: MASON-INBOX, MASON-OUTBOX and PLAN-LOG "Reply for Mason"
+entries merged oldest-first. The runs dir and plan-log path stay
+server-owned — the same `ASHLR_RUNS_DIR`/`~/.ashlr-runs` and
+`PHANTOM_PLAN_LOG` resolution `phm leader thread` applies — and
+`--legacy`/`--follow` stay on the `phm leader thread` spelling, which
+reads the Leader's own session thread this verb does not claim.
+
+`ashlr fleet leader-replies` is the fleet-CLI spelling of the ranked
+`leader.replies.v1` digest — the identical `parseCommsLeaderRepliesArgs`
+grammar and `readCommsLeaderReplies` projection the
+`fleet_leader_replies`/`ashlr_comms_leader_replies` MCP tools serve, so
+the surfaces can never disagree: `--limit`/`--contains`/`--since`/
+`--before` narrow both projections before the slice with the honest
+`filtered` pair, `--frame <cli>` prints the same entry lines under the
+shared OWNER THREAD markers, and the plan-log path stays server-owned —
+no `--file`, `--root` or clock retarget — while `replies sync` stays a
+CLI-only write on `phm leader replies`.
+
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
 chat and `phm leader replies` each print the same lines as one bounded block

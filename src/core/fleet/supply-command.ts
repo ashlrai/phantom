@@ -3,8 +3,9 @@ import { join } from 'node:path';
 import { defaultRunsDir } from './landed-closes-read.js';
 import { checkoutRemoteRepos as readCheckoutRemoteRepos } from './repo-identity.js';
 import { readSource } from './runs-parked-queue.js';
-import { ISSUES_REPO, SUPPLY_REPO_URL, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
+import { ISSUES_REPO, SUPPLY_REPO_URL, SUPPLY_SPARSE_EXCLUDED, contributorItemFlagged, isGoodFirstIssueItem, phantomCheckoutRoot, planSupply, probeCheckoutElsewhere, probeGhPresence, readIssueMergedRefs, readIssues, readOpenPrIssueRefs, readRoadmap, readTodos, supplyContributorItems, supplyIssueNumber, supplyVettingMarks, vettingMarksSummary, type IssueMergedRefs, type SupplyCandidate, type SupplyContributorItem, type SupplyGhPresence, type SupplyIssueScanDeps, type SupplySource, type SupplyVettingMarks } from './supply.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND } from '../drive/nodes/contributor.js';
+import { FLEET_SUPPLY_DESCRIPTION } from './supply-help.js';
 
 const usage = 'Usage: phm fleet supply --lane <lane> --n <1-100> [--json]\n'
   + '       phm fleet supply --contributor [--n <1-100>] [--skip <n>] [--json]';
@@ -41,7 +42,11 @@ function defaultMergedRefsReader(): (issue: number) => Promise<IssueMergedRefs |
  *  checkout they never ran at all (the fix is to run inside the clone),
  *  inside one a failed read is a file problem, not a location problem.
  *  Sources outside both sets — the queue file in --lane mode — keep no fix:
- *  their unknown already names a local read the operator can inspect. */
+ *  their unknown already names a local read the operator can inspect.
+ *  A sparse-coded reader rejection arrives with its fix already set —
+ *  gatherSupplyCandidates stamps SPARSE_SOURCE_FIX because the cause is
+ *  proven, not guessed — and the ??= below leaves it alone rather than
+ *  overwriting it with the generic wording. */
 function applySourceFixes(sources: Record<string, SupplySource>, checkout: string | null, elsewhere: string | null, deps: SupplyWorkDeps): void {
   const githubUnknown = [...GITHUB_SOURCES].some(name => sources[name]?.status === 'unknown');
   let githubFix = GITHUB_SOURCE_FIX;
@@ -59,8 +64,9 @@ function applySourceFixes(sources: Record<string, SupplySource>, checkout: strin
       // or above the working directory — but the elsewhere probe may still
       // have found a conventional-location clone, and naming it beats a
       // generic "run from the clone" that sends the reader hunting (or
-      // cloning a second copy) for a tree the machine already has.
-      source.fix = checkout === null
+      // cloning a second copy) for a tree the machine already has. A
+      // pre-set fix — the sparse-coded rejection's proven cause — wins.
+      source.fix ??= checkout === null
         ? elsewhere !== null
           ? `reads ${what} inside the phantom checkout — a clone exists at ${elsewhere}; run the command from inside it`
           : `reads ${what} inside the phantom checkout — run the command from the clone`
@@ -105,6 +111,18 @@ const GITHUB_SOURCE_FIX = 'the GitHub scan could not be read — it uses the ano
 // no gh, and its rate-limit window still resets.
 const GITHUB_SOURCE_FIX_GH_ABSENT = 'the GitHub scan could not be read — it uses the anonymous REST read or `gh api` under `gh auth login`; gh is not installed on this machine — install gh from https://cli.github.com and run `gh auth login`, or retry once an anonymous rate-limit window resets';
 const GITHUB_SOURCES = new Set(['issues', 'prs', 'timelines']);
+// The remediation a checkout-local source names when its reader rejected
+// with SUPPLY_SPARSE_EXCLUDED: git's index marks the scanned files
+// skip-worktree, so they exist in the repo but sparse-checkout (or a
+// manual `git update-index --skip-worktree`) never wrote them to this
+// disk — "check it is readable" would misdiagnose, since nothing is
+// unreadable, the files are absent. `git sparse-checkout disable` is the
+// materialize fix the contributor tree verdict already names; re-cloning
+// without --sparse covers a stale index or manual bits the same way.
+const SPARSE_SOURCE_FIX: Record<string, string> = {
+  roadmap: 'the roadmap files (ROADMAP.md or docs/ROADMAP*.md) are marked skip-worktree in this checkout\'s index — sparse-checkout or a manual exclusion keeps them off disk, so the scan cannot verify them; run `git sparse-checkout disable` inside the checkout or re-clone without --sparse, then re-run',
+  todos: 'the src/ files carrying TODO markers are marked skip-worktree in this checkout\'s index — sparse-checkout or a manual exclusion keeps them off disk, so the scan cannot verify them; run `git sparse-checkout disable` inside the checkout or re-clone without --sparse, then re-run',
+};
 // The remediation a checkout whose remotes prove no upstream tracking needs
 // named once on the report: the same divergence that withholds
 // checkout-local blob URLs also means this checkout cannot be the
@@ -176,11 +194,19 @@ async function gatherSupplyCandidates(deps: SupplyWorkDeps): Promise<{ sources: 
   ]);
   for (const [i, name] of ['issues', 'roadmap', 'todos'].entries()) {
     const scan = scans[i]!;
+    // A reader that rejected with SUPPLY_SPARSE_EXCLUDED proved its cause —
+    // the scanned files are skip-worktree, present in the repo but never
+    // materialized on this disk — so the source carries the sparse fix
+    // now; applySourceFixes' ??= leaves it in place. Every other rejection
+    // keeps no fix here and takes the generic wording there.
+    const sparseFix = scan.status === 'rejected' &&
+      (scan.reason as NodeJS.ErrnoException | null)?.code === SUPPLY_SPARSE_EXCLUDED
+      ? SPARSE_SOURCE_FIX[name] : undefined;
     sources[name] = scan.status === 'fulfilled'
       ? { status: 'ok', count: scan.value.length,
           ...(name === 'issues' && issuesTotal.value !== null ? { total: issuesTotal.value } : {}),
           ...(name === 'issues' && issuesIncomplete.value ? { partial: true as const } : {}) }
-      : { status: 'unknown', count: null };
+      : { status: 'unknown', count: null, ...(sparseFix === undefined ? {} : { fix: sparseFix }) };
     if (scan.status === 'fulfilled') candidates.push(...scan.value);
   }
   return { sources, candidates, checkout, checkoutElsewhere };
@@ -215,8 +241,11 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // flag can never be a legitimate value: lane ids and --n spellings both
   // reject it, so an exact-token match wins in any position, before or
   // after the mode flags. A valued spelling (--help=x) stays an argument
-  // error in the loop below.
-  if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
+  // error in the loop below. The work usage leads, then the same full
+  // description `phm fleet supply --help` prints — a bare two-line skeleton
+  // left the contributor's agent guessing what --contributor, --skip and the
+  // report fields mean, so the shared reference answers it instead.
+  if (args.includes('--help') || args.includes('-h')) { console.log(`${usage}\n${FLEET_SUPPLY_DESCRIPTION}`); return 0; }
   let lane = '', n = 0, json = false, contributor = false, laneSeen = false, skip = -1;
   // The --json request is read off raw argv, not the loop's `json`: a bad
   // --n/--skip value or an unknown flag fails validation before a later
@@ -464,6 +493,26 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
     const landedByIssue = new Map(mergedRefs.map(entry => [entry.issue, entry]));
     const unmergedByIssue = new Map(unmergedRefs.map(entry => [entry.issue, entry]));
     const unknownByIssue = new Set(mergedUnknownSorted);
+    // The whole-supply verdict the per-item marks cannot state: when every
+    // ranked candidate sits in a doubt set — possibly-landed, tracker-
+    // flagged, or carrying an unfinished merged-reference check — no
+    // verified-clean item exists anywhere in the supply, so the page reads
+    // as exhausted clean work rather than a list of equal options. Doubt
+    // matches the tier partition exactly: contributorItemFlagged is the
+    // flagged verdict supplyContributorItems applied, a mergedRefs entry
+    // holding at least one positive PR number is the landed verdict (the
+    // same filter landedPrs applies to candidate.landedRefs), and an issue
+    // under mergedRefsUnknown has no finished landed-work check, so its
+    // clean-tier slot is unverified rather than verified-clean. A
+    // checkout-local item carries no issue row and reads clean-tier, so
+    // local supply keeps the verdict off whenever it exists.
+    const noCleanSupply = ranked.length > 0 && ranked.every(item => {
+      const issue = supplyIssueNumber(item.ref);
+      if (issue === null) return false;
+      if (contributorItemFlagged(item) || unknownByIssue.has(issue)) return true;
+      const landed = landedByIssue.get(issue);
+      return landed !== undefined && landed.prs.some(pr => Number.isInteger(pr) && pr > 0);
+    });
     const markedItems: SupplyContributorItem[] = items.map(item => {
       const issue = supplyIssueNumber(item.ref);
       if (issue === null) return item;
@@ -804,6 +853,19 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
         : 'file a bug or feature request and ask for the agent-ready label';
       console.log(`No pickable items — ${scope}. To put work on this list, ${route} once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.`);
     }
+    // The all-doubtful verdict, named once the way the empty-supply note
+    // names its own: when the whole ranked supply sits in a doubt set the
+    // scan found no verified-clean candidate, so every listed item is
+    // verify-first work — possibly-landed, tracker-flagged or unfinished-
+    // check — rather than untouched supply. The per-item marks and the
+    // landed/flagged/unknown notices above name which doubt each item
+    // carries; this line names the aggregate so an all-doubtful page does
+    // not read as five equally-good options. The route to cleaner work is
+    // the same triage path the empty note names: well-scoped issues that
+    // verify cleanly.
+    if (noCleanSupply) {
+      console.log('No verified-clean supply — every candidate the scan found is possibly-landed, tracker-flagged or carries an unfinished merged-reference check, so each listed item is verify-first work. To put cleaner work on this list, file a well-scoped bug or feature request and ask for the agent-ready label once the expected outcome and a way to verify it are clear; triage details: docs/COMMUNITY.md#how-feedback-gets-triaged.');
+    }
     // The footer names the tracker, the flow doc's fetchable URL, the
     // readiness command and the compute join, not only the repo-relative
     // path: this command is the work-discovery surface a contributor runs
@@ -824,6 +886,14 @@ export async function cmdFleetSupplyWork(args: string[], deps: SupplyWorkDeps = 
   // same fail-loud contract --contributor applies to --lane.
   if (skip !== -1) {
     return supplyUsageFail(jsonAsked, `${usage}\n--skip pages the --contributor work list; it takes no meaning without --contributor.`);
+  }
+  // --n bounds a mode's page — the --lane suggestion count or the
+  // --contributor ranked window. The --contributor branch already returned,
+  // so a surviving --n with no --lane has nothing to bound: name the missing
+  // mode flag rather than letting the lane-id check read a --lane the
+  // caller never typed as malformed.
+  if (n > 0 && !laneSeen) {
+    return supplyUsageFail(jsonAsked, `${usage}\n--n bounds the --lane suggestion count or the --contributor page; it needs --lane <lane> or --contributor.`);
   }
   // The lane id is the work market's: a leading letter, then letters, digits
   // and hyphens. Embedded digits are fine — planSupply emits those as

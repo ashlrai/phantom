@@ -79,7 +79,15 @@ function line(row: DecisionRow): string {
 export async function cmdFleetLaneAutohold(args: string[], deps: Dependencies = {}): Promise<number> {
   const output = deps.output ?? ((text: string) => console.log(text));
   const error = deps.error ?? ((text: string) => console.error(text));
-  const invalid = (): number => { error(`Invalid arguments. ${usage.split('\n')[0]}`); return 2; };
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet verbs follow. --apply
+  // writes holds, so the envelope is not marked read-only.
+  const invalid = (): number => {
+    const message = `Invalid arguments. ${usage.split('\n')[0]}`;
+    if (args.includes('--json')) output(JSON.stringify({ schemaVersion: 1, command: 'lane-autohold',
+      error: { code: 'usage', message, fix: 'Run: phm fleet lane-autohold --help' } }));
+    error(message); return 2;
+  };
   if (args.includes('--help') || args.includes('-h')) { output(usage); return 0; }
   let json = false, apply = false;
   let minutesArg: string | undefined, holdArg: string | undefined, minArg: string | undefined, runsDir: string | undefined;

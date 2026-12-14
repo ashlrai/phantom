@@ -104,4 +104,70 @@ describe('phm node pull --json next', () => {
       expect(pulled.next).toContain('--watch');
     } finally { vi.restoreAllMocks(); }
   });
+
+  it('names the restoring beat --watch as next on a heartbeat-stale empty pull', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: version, cliBinaryDeps: none };
+      // claim j1 then renew it past the heartbeat freshness window
+      lines.length = 0;
+      expect(await cmdNodeFleet('join', ['--node', 'n', '--owner', 'acme', '--caps', 'build', '--json'], deps)).toBe(0);
+      const session = lastJson(lines).session as number;
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--json'], deps)).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session), '--json'], deps)).toBe(0);
+      const claim = lastJson(lines).claim as { token: number; leaderToken: number };
+      const lease = ['--job', 'j1', '--node', 'n', '--session', String(session),
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        lines.length = 0;
+        expect(await cmdNodeFleet('renew', [...lease, '--json'], deps)).toBe(0);
+      }
+      // ~325 s since the join heartbeat: session and claim live, heartbeat stale.
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'n', '--session', String(session), '--json'], deps)).toBe(0);
+      const empty = lastJson(lines);
+      expect(empty.pulled).toBe(false);
+      expect(empty.heartbeatStale).toBe(true);
+      // The one reply that names the problem now hands over its fix: the same
+      // beat --watch join prints and status/list's staleBeats name.
+      expect(empty.next).toBe(`phm node beat --node n --session ${session} --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('carries --probe-auth on the heartbeat-stale next for a gh-advertising node', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      let now = 1_000_000;
+      const deps = { store, now: () => now, phmVersion: version, cliBinaryDeps: none };
+      lines.length = 0;
+      expect(await cmdNodeFleet('join', ['--node', 'ghbox', '--owner', 'acme', '--caps', 'build,gh', '--json'], deps)).toBe(0);
+      const session = lastJson(lines).session as number;
+      lines.length = 0;
+      expect(await cmdNodeFleet('enqueue', ['--job', 'j1', '--owner', 'acme', '--json'], deps)).toBe(0);
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'ghbox', '--session', String(session), '--json'], deps)).toBe(0);
+      const claim = lastJson(lines).claim as { token: number; leaderToken: number };
+      const lease = ['--job', 'j1', '--node', 'ghbox', '--session', String(session),
+        '--token', String(claim.token), '--leader-token', String(claim.leaderToken)];
+      for (let i = 0; i < 13; i++) {
+        now += 25_000;
+        lines.length = 0;
+        expect(await cmdNodeFleet('renew', [...lease, '--json'], deps)).toBe(0);
+      }
+      lines.length = 0;
+      expect(await cmdNodeFleet('pull', ['--node', 'ghbox', '--session', String(session), '--json'], deps)).toBe(0);
+      const empty = lastJson(lines);
+      expect(empty.pulled).toBe(false);
+      expect(empty.heartbeatStale).toBe(true);
+      // A gh node's restoring beat must re-check the login verdict every pass —
+      // a bare beat --watch would leave gh jobs fenced on a stale auth verdict.
+      expect(empty.next).toBe(`phm node beat --node ghbox --session ${session} --probe-auth --watch`);
+    } finally { vi.restoreAllMocks(); }
+  });
 });

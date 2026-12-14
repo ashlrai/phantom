@@ -20,9 +20,9 @@ import { injectedSlackCredentialResolver } from '../core/agents/slack-credential
  * run the bounded existing-bus transport without accepting token arguments.
  * Exit codes: 0 report printed, 1 input error, 2 bad usage.
  */
-import { buildSlackBridgeStatus, buildSlackMapReport, slackFleetAsOf, slackWorkStatusLine, type SlackBridgeStatus } from '../core/agents/slack-status.js';
+import { buildSlackBridgeStatus, buildSlackMapReport, readSlackAudienceSnapshotFile, slackBridgeStatusLines, slackMapReportLines } from '../core/agents/slack-status.js';
+import { frameSlackStatus, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { SlackAudienceSnapshot } from '../core/agents/slack-audience.js';
-import { readPrivateFileCapped } from '../core/verse/preferences.js';
 import { rejectUnknownOptions } from './args.js';
 import { createSlackApi, deliverSlackEnvelope, openSlackSocket, verifySlackIdentity, type SlackSocketSession } from '../core/agents/slack-transport.js';
 import { loadAgentNetworkConfig, loadCommsConfirmation } from '../core/agents/slack-network.js';
@@ -41,12 +41,10 @@ import { createSlackNoticeHealth } from './slack-notice-health.js';
 const dotEvidenceReply = async (now: Date): Promise<string> =>
   formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
 
-const SLACK_USAGE = `usage: phm channels slack status [--json]
+const SLACK_USAGE = `usage: phm channels slack status [--json] [--frame <cli>]
        phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]
        phm channels slack probe [--json]
        phm channels slack run --seconds <1-300> [--json]`;
-
-const SNAPSHOT_MAX_BYTES = 1024 * 1024;
 
 function badUsage(message?: string): number {
   if (message) console.error(message);
@@ -65,68 +63,32 @@ function refuseRead(args: string[], message: string): number {
   return badUsage(message);
 }
 
-function cell(value: string | number | boolean | null): string {
-  if (value === null) return '-';
-  if (value === true) return 'yes';
-  if (value === false) return 'no';
-  return String(value);
-}
-
-function printStatus(status: SlackBridgeStatus): void {
-  console.log(`config: ${status.config.state} (${status.config.path})`);
-  console.log(`slack section: ${status.slackSection}`);
-  if (status.bridge !== null) {
-    console.log(`bridge: ${status.bridge.id}  team: ${status.bridge.teamId}`);
-    console.log(`self ids: user=${cell(status.bridge.ownUserId)} bot=${cell(status.bridge.ownBotId)}`);
-  }
-  console.log(`credentials: phantom-secrets refs bot=${cell(status.credentials.botTokenRef)} app=${cell(status.credentials.appTokenRef)}`);
-  console.log(`mappings: ${status.mappings.length === 0 ? '(none)' : ''}`);
-  for (const entry of status.mappings) console.log(`  ${entry.topic} -> ${entry.channel}`);
-  console.log(`team identities: slack=${status.teamIdentities.slack} total=${status.teamIdentities.total}`);
-  console.log(`comms confirmedByMason: ${cell(status.comms.confirmedByMason)}`);
-  console.log(`journal: ${status.journal.state} ingested=${status.journal.ingested} ignored=${status.journal.ignored} last=${cell(status.journal.lastAt)}` +
-    `${status.journal.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
-    `${status.journal.skipped !== undefined ? ` skipped=${status.journal.skipped} (damaged rows skipped)` : ''}`);
-  const ignoredReasons = status.journal.ignoredReasons ?? [];
-  console.log(`ignored reasons: ${ignoredReasons.length === 0 ? 'none' : ignoredReasons.map((row) => `${row.reason}=${row.count}`).join(', ')}`);
-  const r = status.replies;
-  console.log(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${cell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
-    `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);
-  console.log(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
-  for (const item of status.work.items) console.log(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
-  console.log(`ready: ${cell(status.ready)}`);
-  // Configuration readiness is not transport evidence: only an authenticated
-  // probe/run observes health, so status reports the honest unknown triple.
-  console.log(`transport: health=${status.transport.health} observedAt=${status.transport.observedAt ?? 'unknown'} probe=${status.transport.probeCommand}`);
-  if (status.next) console.log(`next: ${status.next}`);
-}
-
 async function cmdSlackStatus(args: string[]): Promise<number> {
-  const bad = rejectUnknownOptions(args, { flags: ['--json'] });
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--frame'] });
   if (bad) return refuseRead(args, bad.message);
+  let frame: string | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--frame') frame = args[++i];
+  }
+  const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
+  if (frame !== undefined && adapter === undefined) return refuseRead(args, `unknown --frame cli: ${frame}`);
   const status = buildSlackBridgeStatus();
+  const lines = slackBridgeStatusLines(status);
+  if (adapter !== undefined) {
+    const framed = frameSlackStatus(adapter.cli, lines);
+    if (args.includes('--json')) {
+      console.log(JSON.stringify({ ...status, framed }));
+    } else {
+      console.log(framed);
+    }
+    return 0;
+  }
   if (args.includes('--json')) {
     console.log(JSON.stringify(status, null, 2));
     return 0;
   }
-  printStatus(status);
+  for (const line of lines) console.log(line);
   return 0;
-}
-
-function readSnapshot(path: string): SlackAudienceSnapshot | null {
-  const read = readPrivateFileCapped(path, SNAPSHOT_MAX_BYTES);
-  if (read === null || read.truncated) return null;
-  try {
-    const parsed: unknown = JSON.parse(read.text);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null;
-    const conversation = (parsed as Record<string, unknown>)['conversation'];
-    const members = (parsed as Record<string, unknown>)['members'];
-    if (typeof conversation !== 'object' || conversation === null || Array.isArray(conversation)) return null;
-    if (!Array.isArray(members) || members.some((member) => typeof member !== 'object' || member === null || Array.isArray(member))) return null;
-    return { conversation: conversation as SlackAudienceSnapshot['conversation'], members: members as SlackAudienceSnapshot['members'] };
-  } catch {
-    return null;
-  }
 }
 
 async function cmdSlackMap(args: string[]): Promise<number> {
@@ -149,7 +111,7 @@ async function cmdSlackMap(args: string[]): Promise<number> {
 
   let snapshot: SlackAudienceSnapshot | undefined;
   if (snapshotPath !== undefined) {
-    const parsed = readSnapshot(snapshotPath);
+    const parsed = readSlackAudienceSnapshotFile(snapshotPath);
     if (parsed === null) {
       const error = { ok: false, error: `snapshot is not readable or not a {conversation, members} JSON object: ${snapshotPath}` };
       if (json) console.log(JSON.stringify(error, null, 2));
@@ -167,24 +129,7 @@ async function cmdSlackMap(args: string[]): Promise<number> {
     console.log(JSON.stringify(report, null, 2));
     return 0;
   }
-  console.log(`config: ${report.config.state} (${report.config.path})`);
-  if (report.bridge !== null) console.log(`bridge: ${report.bridge.id}  team: ${report.bridge.teamId}`);
-  console.log('mappings:');
-  for (const entry of report.mappings) console.log(`  ${entry.topic} <-> ${entry.channel}   thread: ${entry.threadRefExample}`);
-  if (report.mappings.length === 0) console.log('  (none)');
-  if (report.route !== undefined) {
-    console.log(report.route.ok
-      ? `route: ${report.route.topic} -> ${report.route.channel}`
-      : `route: ${report.route.topic} -> refused (${report.route.reason ?? 'unmapped-topic'})`);
-  }
-  if (report.audience !== undefined) {
-    const audience = report.audience;
-    console.log(`audience: ${audience.status}${audience.reason ? ` (${audience.reason})` : ''} members=${audience.memberCount}`);
-    if (audience.refusedMembers !== undefined) console.log(`  refused members: ${audience.refusedMembers.join(', ')}`);
-  }
-  if (report.sendPolicy !== undefined) console.log(`send policy: ${report.sendPolicy.status} (${report.sendPolicy.reason})`);
-  console.log(`comms confirmedByMason: ${cell(report.comms.confirmedByMason)}`);
-  console.log(report.note);
+  for (const line of slackMapReportLines(report)) console.log(line);
   return 0;
 }
 

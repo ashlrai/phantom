@@ -216,7 +216,11 @@ export async function readRunsHistory(opts: ReadRunsHistoryOptions = {}): Promis
       // serve only the newest tail rather than slurping it.
       const handle = await open(file, 'r');
       try {
-        const size = Math.min(info.size, READ_TAIL_BYTES);
+        // Read one byte before the window: a '\n' proof byte means the
+        // window opens on a line boundary and the first retained line is
+        // complete. This branch only runs past READ_MAX_BYTES, so the
+        // window always truncates.
+        const size = Math.min(info.size, READ_TAIL_BYTES + 1);
         const buf = Buffer.alloc(size);
         const { bytesRead } = await handle.read(buf, 0, size, info.size - size);
         const tail = buf.subarray(0, bytesRead).toString('utf8');

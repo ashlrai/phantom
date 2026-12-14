@@ -133,9 +133,11 @@ const TRAIL_WRITE_OK: Record<AgentBusTrailWriteOp, ReadonlySet<string>> = {
  * reason where the result records one (`bad-token`, `expired`,
  * `lost-race`, `invalid-lease`, `unavailable`, `unknown-claim`) or the
  * status itself (`conflict`) — so MCP clients flag the refused or
- * failed step.
+ * failed step. Exported so `ashlr fleet trail-write` prints the
+ * identical receipt document the MCP tool returns — the surfaces can
+ * never disagree on a verdict's shape.
  */
-function trailWriteResult(
+export function trailWriteResult(
   op: AgentBusTrailWriteOp,
   result: TrailAcquireResult | TrailMutateResult | TrailReleaseResult,
 ): Record<string, unknown> {

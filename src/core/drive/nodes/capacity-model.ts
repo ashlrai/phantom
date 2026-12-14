@@ -58,7 +58,7 @@ export interface HarnessFootprint {
   learned_at: string | null;
 }
 
-export type Limiter = 'memory' | 'cpu' | 'pressure' | 'swap-growth' | 'unmeasured';
+type Limiter = 'memory' | 'cpu' | 'pressure' | 'swap-growth' | 'unmeasured';
 
 export interface NodeCapacityDoc {
   schema: typeof NODE_CAPACITY_SCHEMA;

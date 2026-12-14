@@ -17,9 +17,9 @@ import { localTimestamp, readSource } from './runs-parked-queue.js';
 import { parseGuardianState } from './main-red-age.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export const FRICTION_WINDOW_MS = 7 * 24 * 3_600_000;
+const FRICTION_WINDOW_MS = 7 * 24 * 3_600_000;
 /** READY rows older than this without a newer launch are unclaimed, not queued. */
-export const FRICTION_STALE_READY_MS = 6 * 3_600_000;
+const FRICTION_STALE_READY_MS = 6 * 3_600_000;
 const TIERS = new Set(['frontier', 'work', 'mid', 'fast']);
 const QUOTA_ERRORS = new Set(['credits_exhausted', 'usage_limit', 'model_capacity', 'rate_limit']);
 const AUTH_RX = /auth|401|token|login|credential|expired|unauthor/i;

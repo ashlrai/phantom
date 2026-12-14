@@ -33,7 +33,6 @@ export const grantSchema = z.object({
   limits: z.object({ maxMessagesPerHour: z.number().int().nonnegative().safe(), spend: z.literal('none'), egress: z.literal('none') }).strict(),
 }).strict().refine(value => value.nbf < value.exp && value.issuedAt <= value.exp, 'Invalid grant validity window')
   .refine(value => value.aud === value.grantee.owner && value.kid === value.signature.kid, 'Inconsistent grant metadata');
-export type FleetGrant = z.infer<typeof grantSchema>;
 
 /** Revocation data is carried for inspection only; it cannot activate grants. */
 export const revocationSchema = z.object({
@@ -47,7 +46,6 @@ export const revocationSchema = z.object({
   }).strict(),
 }).strict().refine(value => value.nbf < value.exp && value.nextUpdate > value.issuedAt &&
   value.nextUpdate <= value.issuedAt + 900 && value.kid === value.signature.kid, 'Invalid revocation metadata');
-export type FleetRevocation = z.infer<typeof revocationSchema>;
 
 /** Intentionally unconditional. Labels, valid metadata and configuration grant no authority in M2. */
 export function checkGrant(_input: unknown): { decision: 'deny'; reason: 'cross-owner-disabled-m2' } {

@@ -92,4 +92,18 @@ describe('fleet window-plan', () => {
     expect(await cmdFleetWindowPlan(['--apply'], read)).toBe(2);
     expect(read).not.toHaveBeenCalled();
   });
+  it('answers a --json usage failure with the report envelope, not bare stderr', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read = vi.fn();
+    expect(await cmdFleetWindowPlan(['--bogus', '--json'], read)).toBe(2);
+    expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.window-plan.v1', readOnly: true, error: 'ashlr fleet window-plan [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    out.mockClear();
+    expect(await cmdFleetWindowPlan(['--json', '--json'], read)).toBe(2);
+    expect(JSON.parse(String(out.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.window-plan.v1', readOnly: true });
+    expect(read).not.toHaveBeenCalled();
+  });
 });

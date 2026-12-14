@@ -93,3 +93,16 @@ it('rejects extra arguments and survives unreadable files', async () => {
   });
   expect(err).toHaveBeenCalledTimes(3);
 });
+
+it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  expect(await cmdFleetBets(['--wat', '--json'], readers)).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+    schema: 'fleet.bets.v1', readOnly: true, error: 'Usage: ashlr fleet bets [--json]',
+  });
+  expect(err).toHaveBeenCalledOnce();
+  log.mockClear();
+  expect(await cmdFleetBets(['--json', '--json'], readers)).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.bets.v1', readOnly: true });
+});

@@ -329,9 +329,13 @@
  * carried for the lane that actually ran the job, joined as
  * `market_view`: yield_rate, empty_rate and the derived
  * running/target utilization on fixed ladders, latency_s on the
- * fleet's canonical seconds ladder, cost_class and posture as the
- * recorded bounded labels — jobs, resolved, held and reverted
- * merges, the held-merge rate, CI first-pass rate, mean cost, mean
+ * fleet's canonical seconds ladder, the derived advisory-target
+ * utilization on the same ladder, the derived deadline lead on its
+ * own quota-window ladder and the recorded spend-down
+ * projected-unused percentage on a quartile ladder, and
+ * cost_class/posture as the recorded bounded labels — jobs,
+ * resolved, held and reverted merges, the held-merge rate, CI
+ * first-pass rate, mean cost, mean
  * wall, the recorded empty-finish rate, the count of recorded
  * figures for the signal and the exact in-band mean of that
  * figure — the market-calibration verdict the per-job
@@ -1643,13 +1647,15 @@ export interface RouterOutcomesReport {
    * the lane-quality and capacity readings the market sorted on at
    * decision time predict the realized merge, CI and empty
    * outcomes of the jobs that lane ran. An outcome joins once per
-   * recorded view field — up to six cells per job; outcomes with
+   * recorded view field — up to nine cells per job; outcomes with
    * `market_view` null (no resolved decision, no standing lane, a
    * lane the decision never named, or a decision without
    * ranking_inputs) and outcomes whose field stayed null for a
    * given signal join no cell for that signal. Cells present
    * signal by signal in declaration order — yield_rate,
-   * empty_rate, latency_s, utilization, cost_class, posture —
+   * empty_rate, latency_s, utilization, advisory_utilization,
+   * deadline_lead_s, spend_down_projected_unused_pct, cost_class,
+   * posture —
    * numeric ladders running low to steep and label cells
    * alphabetically, capped at MARKET_VIEW_OUTCOMES_MAX_CELLS.
    * Empty when no retained outcome's standing decision recorded a
@@ -2999,6 +3005,9 @@ function marketViewText(v: MarketViewEvidence | null): string {
   if (v.empty_rate !== null) parts.push(`empty_rate=${v.empty_rate}`);
   if (v.latency_s !== null) parts.push(`latency_s=${v.latency_s}`);
   if (v.utilization !== null) parts.push(`utilization=${v.utilization}`);
+  if (v.advisory_utilization !== null) parts.push(`advisory_utilization=${v.advisory_utilization}`);
+  if (v.deadline_lead_s !== null) parts.push(`deadline_lead_s=${v.deadline_lead_s}`);
+  if (v.spend_down_projected_unused_pct !== null) parts.push(`spend_down_projected_unused_pct=${v.spend_down_projected_unused_pct}`);
   if (v.cost_class !== null) parts.push(`cost_class=${v.cost_class}`);
   if (v.posture !== null) parts.push(`posture=${v.posture}`);
   return `${v.lane}@${parts.length === 0 ? 'unmeasured' : parts.join(',')}`;

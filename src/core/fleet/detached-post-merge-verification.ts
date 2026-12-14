@@ -48,9 +48,9 @@ const COHORT_KEYS = new Set([
   'members', 'cohortDigest', 'attestation',
 ]);
 
-export type DetachedPostMergeTerminal = 'pass' | 'fail' | 'unknown';
-export type DetachedPostMergeSourceState = 'healthy' | 'missing' | 'degraded' | 'stale';
-export type DetachedPostMergeUnknownReason =
+type DetachedPostMergeTerminal = 'pass' | 'fail' | 'unknown';
+type DetachedPostMergeSourceState = 'healthy' | 'missing' | 'degraded' | 'stale';
+type DetachedPostMergeUnknownReason =
   | 'missing-evidence'
   | 'stale-evidence'
   | 'degraded-source'
@@ -58,7 +58,7 @@ export type DetachedPostMergeUnknownReason =
   | 'isolation-unproven'
   | 'verification-infrastructure';
 
-export interface DetachedPostMergeVerificationMember {
+interface DetachedPostMergeVerificationMember {
   memberId: string;
   /** HMAC of the canonical absolute repository path; the path is never persisted. */
   repoDigest: string;
@@ -86,7 +86,7 @@ export interface DetachedPostMergeVerificationMember {
   memberDigest: string;
 }
 
-export interface DetachedPostMergeVerificationCohort {
+interface DetachedPostMergeVerificationCohort {
   schemaVersion: 1;
   recordType: 'detached-post-merge-verification-cohort';
   authority: 'observation-only';
@@ -128,7 +128,7 @@ export interface DetachedPostMergeVerificationMemberInput {
   workItemId?: string;
 }
 
-export interface DetachedPostMergeCandidateIdentityInput {
+interface DetachedPostMergeCandidateIdentityInput {
   repo: string;
   proposalId: string;
   baseBranch: string;
@@ -136,7 +136,7 @@ export interface DetachedPostMergeCandidateIdentityInput {
   mergeCommit: string;
 }
 
-export interface DetachedPostMergeCandidateIdentity {
+interface DetachedPostMergeCandidateIdentity {
   candidateId: string;
   repoDigest: string;
   proposalDigest: string;

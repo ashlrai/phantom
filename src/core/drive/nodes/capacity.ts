@@ -15,7 +15,7 @@ export interface NodeCapacity {
     'cpu-unmeasured' | 'cpu-pressure' | 'host-slots-unmeasured' | 'host-slots-exhausted' | null;
 }
 
-export type PackResourceHint = 'memory-bound' | 'cpu-bound';
+type PackResourceHint = 'memory-bound' | 'cpu-bound';
 export interface CapacityOptions {
   pack?: string;
   resourceHint?: PackResourceHint;
@@ -107,7 +107,7 @@ export function shareNodeCapacity(capacity: NodeCapacity, options: CapacityOptio
 }
 
 /** Reader seams for host-stat sampling; tests inject fakes. */
-export interface HostStatsDeps {
+interface HostStatsDeps {
   readCommand?: (file: string, args: string[]) => string;
   readFile?: (path: string) => string | null;
 }

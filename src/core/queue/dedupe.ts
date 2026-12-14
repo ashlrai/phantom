@@ -1,5 +1,7 @@
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { semanticDedupe } from './semantic-dedupe.js';
 
@@ -61,10 +63,46 @@ with open(lockpath, 'a') as lock:
  finally:
   if os.path.exists(tmp): os.unlink(tmp)
 `;
-/** Swap the queue text under the dispatcher's lock. Throws when the file changed since `before` was read. */
+/** Swap the queue text under the dispatcher's lock. Throws when the file changed since `before` was read.
+ * POSIX shares ready.lock (fcntl.flock) with the dispatcher; Windows has no dispatcher and no fcntl, so it
+ * takes the portable exclusive-lockfile path below. */
 export function replaceQueueText(path: string, before: string, after: string): void {
+  if (process.platform === 'win32') { replaceQueueTextPortable(path, before, after); return; }
   const result = spawnSync('python3', ['-c', writer, path, `${dirname(path)}/ready.lock`], { input: JSON.stringify({ before, after }), encoding: 'utf8', timeout: 10000 });
   if (result.status !== 0) throw new Error('Could not update queue; it may be locked or have changed');
+}
+
+const PORTABLE_LOCK_WAIT_MS = 5000;
+const PORTABLE_LOCK_STALE_MS = 30000;
+function pause(ms: number): void { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+
+/** Cross-platform compare-and-swap: an O_EXCL lockfile (a stale one is broken after 30s), a lstat regular-file
+ * check, a byte-exact compare against `before`, then a same-directory temp file renamed over the queue. */
+export function replaceQueueTextPortable(path: string, before: string, after: string): void {
+  const lockPath = `${path}.writer-lock`;
+  const deadline = Date.now() + PORTABLE_LOCK_WAIT_MS;
+  let lockFd: number | undefined;
+  for (;;) {
+    try { lockFd = openSync(lockPath, 'wx', 0o600); break; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw new Error('Could not update queue; it may be locked or have changed');
+      try { if (Date.now() - statSync(lockPath).mtimeMs > PORTABLE_LOCK_STALE_MS) { unlinkSync(lockPath); continue; } } catch { continue; }
+      if (Date.now() >= deadline) throw new Error('Could not update queue; it may be locked or have changed');
+      pause(25);
+    }
+  }
+  const temp = `${path}.${randomUUID()}.tmp`;
+  try {
+    if (!lstatSync(path).isFile()) throw new Error('Queue must be a regular file');
+    if (readFileSync(path, 'utf8') !== before) throw new Error('Queue changed; run dedupe again');
+    const fd = openSync(temp, 'wx', 0o600);
+    try { writeSync(fd, after); fsyncSync(fd); } finally { closeSync(fd); }
+    renameSync(temp, path);
+  } finally {
+    try { unlinkSync(temp); } catch { /* renamed or never created */ }
+    closeSync(lockFd);
+    try { unlinkSync(lockPath); } catch { /* already broken as stale */ }
+  }
 }
 export async function dedupeQueueFile(path: string, apply = false): Promise<DedupeReport> {
   const before = await readFile(path, 'utf8');

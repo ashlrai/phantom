@@ -72,9 +72,9 @@ const MARKET_JOBS_TAIL_BYTES = 32 * 1024 * 1024;
 
 export const FLEET_AUTOPILOT_SCHEMA = 'fleet.autopilot.v1';
 /** A lane is over-deep (holdable at the cap) when its READY depth exceeds target × this factor. */
-export const AUTOPILOT_OVER_DEEP_FACTOR = 3;
+const AUTOPILOT_OVER_DEEP_FACTOR = 3;
 /** Proposed rebase jobs per cycle are capped so a huge backlog stays reviewable. */
-export const AUTOPILOT_MAX_PROPOSED = 20;
+const AUTOPILOT_MAX_PROPOSED = 20;
 
 export type RebaseSource = 'unconfigured' | 'ok' | 'partial' | 'degraded';
 export interface AutopilotSources { status: Source; queue: Source; slots: Source; rebase: RebaseSource }
