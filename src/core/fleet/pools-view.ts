@@ -22,6 +22,12 @@ const WEEK_HOURS = 168;
 const HOUR_MS = 3_600_000;
 /** A pool that would be empty this many hours before its reset is spending too fast. */
 export const POOLS_EMPTY_EARLY_HOURS = 6;
+/**
+ * A measured pool projected to leave more than this share unused at its reset raises `wasteAlert`: the line
+ * `phm pools --watch` and the desktop Pools pane put above every row. Lower than the 25% of `phm pools waste`
+ * (which pages the phone) on purpose: the watch is for spending down, so it speaks up early.
+ */
+export const POOLS_WASTE_ALERT_PCT = 10;
 
 /** One stored usage reading of a pool (the rows of metrics/usage-history.json). */
 export interface PoolSample { pool: string; used_pct: number; observed_at: string; reset_at: string | null }
@@ -61,6 +67,13 @@ export interface PoolRow {
   /** How the burn was measured: reading count, span and method. */
   burn: PoolBurn;
   projectedUnusedPct: number | null;
+  /**
+   * Use-it-or-lose-it pace: what is left divided by the hours to the reset, in percent of the window per hour.
+   * Spending at this rate ends the window at about 100%. Null when usage or the reset is unknown.
+   */
+  burnTargetPctPerHour: number | null;
+  /** True when a current reading projects more than POOLS_WASTE_ALERT_PCT unused at the reset. */
+  wasteAlert: boolean;
   /** When the pool runs empty at this burn; null when it lasts past the reset or the burn is unknown. */
   projectedEmptyAt: string | null;
   verdict: PoolVerdict;
@@ -144,9 +157,15 @@ function refilledRow(row: PoolRow, name: string, resetAt: string, now: number): 
   const refilled = new Date(resetMs).toLocaleString('en-US', { hour: 'numeric', minute: '2-digit' });
   return { ...row, state: 'refilled', usedPct: 0, resetAt: row.kind === 'subscription' ? new Date(nextMs).toISOString() : row.resetAt,
     hoursLeft: row.kind === 'subscription' ? round1(hoursLeft) : null,
+    burnTargetPctPerHour: row.kind === 'subscription' ? burnTarget(0, hoursLeft) : null,
     elapsedPct: row.kind === 'subscription' ? round1(clampPct((WEEK_HOURS - hoursLeft) / WEEK_HOURS * 100)) : null,
     reason: 'reset passed; treating as refilled until the next sensor reading', verdict: 'add work',
     summary: `${name}: refilled at ${refilled}, waiting for first reading` };
+}
+
+/** Remaining percent over the hours to the reset; null once the reset is not ahead. Hundredths, like the burn. */
+function burnTarget(usedPct: number, hoursLeft: number): number | null {
+  return hoursLeft > 0 ? Math.round((100 - usedPct) / hoursLeft * 100) / 100 : null;
 }
 
 function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSample[]): PoolRow {
@@ -156,7 +175,8 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   const row: PoolRow = {
     id: lane.lane, kind: lane.window === 'weekly' ? 'subscription' : lane.window === 'credits' ? 'credits' : 'unmetered',
     usedPct: null, state: 'unknown', resetAt: lane.resetAt, hoursLeft: null, elapsedPct: null, burnPctPerHour: null, burnBasis: null,
-    burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, projectedEmptyAt: null, verdict: 'unknown',
+    burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, burnTargetPctPerHour: null, wasteAlert: false,
+    projectedEmptyAt: null, verdict: 'unknown',
     wasteRisk: 'unknown', creditsRemaining: lane.creditsRemaining, ...(lane.creditUnit ? { creditUnit: lane.creditUnit, creditAsOf: lane.creditAsOf ?? null, creditClosed: lane.creditClosed === true } : {}), held: lane.held,
     running: lane.running, target: lane.target, source: lane.observation?.source ?? lane.source, scopes: [], asOf,
     reason: null, summary: '',
@@ -201,6 +221,7 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   const hoursLeft = (resetMs - now) / HOUR_MS;
   const elapsedHours = Math.max(0, WEEK_HOURS - hoursLeft);
   row.hoursLeft = round1(hoursLeft);
+  row.burnTargetPctPerHour = burnTarget(usedPct, hoursLeft);
   row.elapsedPct = round1(clampPct(elapsedHours / WEEK_HOURS * 100));
 
   // Burn: a held lane spends nothing; otherwise the slope of the pool's own recent readings (the current reading is the
@@ -228,6 +249,7 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   const unusedPct = clampPct(left - burn * hoursLeft);
   row.projectedUnusedPct = round1(unusedPct);
   row.wasteRisk = wasteLevel(unusedPct);
+  row.wasteAlert = unusedPct > POOLS_WASTE_ALERT_PCT;
   const emptyHours = burn > 0 ? left / burn : null;
   const earlyHours = emptyHours === null ? 0 : hoursLeft - emptyHours;
   if (emptyHours !== null && earlyHours > 0) row.projectedEmptyAt = new Date(now + emptyHours * HOUR_MS).toISOString();
@@ -284,7 +306,7 @@ export function formatPoolsText(view: PoolsViewV1): string {
   for (const row of view.pools) {
     lines.push(row.summary);
     lines.push(`  risk ${row.wasteRisk}; used ${cell(row.usedPct, '%')}; resets ${row.resetAt ?? 'unknown'} (${cell(row.hoursLeft, 'h')} left); `
-      + `burn ${cell(row.burnPctPerHour, '%/h')}${row.burnBasis ? ` (${row.burnBasis === 'least-squares' ? `${row.burnBasis}, ${row.burn.samples} readings over ${row.burn.window_h} h` : row.burnBasis})` : ''}; unused at reset ${cell(row.projectedUnusedPct, '%')}; empty ${row.projectedEmptyAt ?? (row.burnPctPerHour === null ? 'unknown' : 'not before reset')}; as of ${row.asOf ?? 'unknown'}`);
+      + `burn ${cell(row.burnPctPerHour, '%/h')}${row.burnBasis ? ` (${row.burnBasis === 'least-squares' ? `${row.burnBasis}, ${row.burn.samples} readings over ${row.burn.window_h} h` : row.burnBasis})` : ''}; target ${cell(row.burnTargetPctPerHour, '%/h')}; unused at reset ${cell(row.projectedUnusedPct, '%')}; empty ${row.projectedEmptyAt ?? (row.burnPctPerHour === null ? 'unknown' : 'not before reset')}; as of ${row.asOf ?? 'unknown'}`);
     for (const cap of row.cappedModels ?? []) lines.push(`  ${describeCap({ model: cap.model, capped_at: cap.cappedAt }, row.usedPct)}; resets ${cap.resetAt ?? 'unknown'}`);
     for (const scope of row.scopes) lines.push(`  ${scope.id}: used ${cell(scope.usedPct, '%')}; resets ${scope.resetAt ?? 'unknown'} (${cell(scope.hoursLeft, 'h')} left)`);
   }

@@ -23,6 +23,17 @@ export function poolsHeadline(pools: readonly PoolRow[]): string {
   return `${flagged || 'Nothing is behind'}${unknown ? `, ${unknown} unknown` : ''}.`;
 }
 
+/**
+ * The waste alerts above the cards: one line per pool whose current reading projects more than POOLS_WASTE_ALERT_PCT
+ * unused at its reset (`wasteAlert`), largest first. The same lines `phm pools --watch` prints, in board words.
+ */
+export function poolWasteAlerts(pools: readonly PoolRow[]): string[] {
+  return pools.filter(row => row.wasteAlert && row.projectedUnusedPct !== null)
+    .sort((a, b) => b.projectedUnusedPct! - a.projectedUnusedPct! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    .map(row => `${row.id}: ${Math.round(row.projectedUnusedPct!)}% will go unused at reset${row.hoursLeft === null ? '' : ` in ${span(row.hoursLeft)}`}. `
+      + `Burn ${row.burnPctPerHour === null ? 'unknown' : `${row.burnPctPerHour}%/h`}, needs ${row.burnTargetPctPerHour === null ? 'unknown' : `${row.burnTargetPctPerHour}%/h`}${row.held === true ? '; lane is held' : ''}.`);
+}
+
 /** A length of time in the two largest units that matter: "2 d 12 h", "5 h 30 min", "40 min". */
 export function span(hours: number): string {
   const minutes = Math.max(1, Math.round(hours * 60));
@@ -99,6 +110,7 @@ export function poolFacts(row: PoolRow, view: Pick<PoolsViewV1, 'generatedAt'>, 
     { label: 'Left', value: pct(row.usedPct === null ? null : Math.round((100 - row.usedPct) * 10) / 10) },
     { label: 'Resets', value: until === null ? null : until > 0 ? `in ${span(until)}` : 'passed', note: row.resetAt === null || until === null ? undefined : localTime(row.resetAt) },
     { label: 'Burn', value: row.burnPctPerHour === null ? null : `${row.burnPctPerHour}%/h`, note: row.burnBasis ? `${BASIS_WORD[row.burnBasis]}${row.burnBasis === 'least-squares' ? `, ${row.burn.samples} readings over ${row.burn.window_h} h` : ''}` : undefined },
+    { label: 'Needs', value: row.burnTargetPctPerHour === null ? null : `${row.burnTargetPctPerHour}%/h`, note: 'what is left over the hours to reset' },
     { label: 'Unused at reset', value: pct(row.projectedUnusedPct) },
     { label: 'Empty', value: row.projectedEmptyAt !== null ? localTime(row.projectedEmptyAt) : row.burnPctPerHour === null ? null : 'not before reset' },
     jobs,

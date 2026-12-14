@@ -51,8 +51,12 @@ it('draws one card per resource, most at risk first, with its bar, projection an
   expect(drawn(rows[0]!)).toEqual([['used', '20%'], ['more', '12%'], ['unused', '68%'], ['elapsed', '85.7%']]);
   expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('data-ending', 'unused');
   expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('aria-valuenow', '20');
-  expect(['Used', 'Left', 'Resets', 'Burn', 'Unused at reset', 'Empty', 'Jobs', 'Read'].map(label => fact(rows[0]!, label)))
-    .toEqual(['20%', '80%', 'in 1 d', '0.5%/h', '68%', 'not before reset', '3 of 4 running', '6 min ago']);
+  expect(['Used', 'Left', 'Resets', 'Burn', 'Needs', 'Unused at reset', 'Empty', 'Jobs', 'Read'].map(label => fact(rows[0]!, label)))
+    .toEqual(['20%', '80%', 'in 1 d', '0.5%/h', '3.33%/h', '68%', 'not before reset', '3 of 4 running', '6 min ago']);
+  // Over 10% would go unused: named above every card, with the burn it has and the burn it needs.
+  const alerts = screen.getByRole('alert', { name: 'Waste alerts' });
+  expect(within(alerts).getByText('Over 10% would go unused at reset:')).toBeInTheDocument();
+  expect(within(alerts).getAllByRole('listitem').map(item => item.textContent)).toEqual(['codex-personal: 68% will go unused at reset in 1 d. Burn 0.5%/h, needs 3.33%/h.']);
   expect(within(rows[0]!).getByText('reported')).toBeInTheDocument();
   expect(within(rows[0]!).getByText('claude-native-usage')).toBeInTheDocument();
   expect(within(rows[1]!).getByText('Claude: on pace')).toBeInTheDocument();
@@ -132,14 +136,26 @@ it('says so when every reading is unknown, and never draws a zero bar or a zero 
   expect(screen.getByText(/^Next reset unknown\./)).toBeInTheDocument();
   expect(screen.queryByText(/^0(\.0)?%/)).toBeNull();
   expect(screen.queryByText(/on pace$/)).toBeNull();
+  // Unknown waste is not an alert, and not a reassurance either.
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
+});
+
+it('raises no waste alert when every measured pool is on pace', async () => {
+  serve(view(MIXED[0]!));
+  render(<FleetPoolsPane {...props} />);
+  await pools();
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
 });
 
 it('reads rows from an older server without the newer fields as unknown jobs and no per-model windows', async () => {
   const built = view(MIXED[0]!);
-  serve({ ...built, pools: built.pools.map(({ running: _running, target: _target, source: _source, scopes: _scopes, ...row }) => row) });
+  serve({ ...built, pools: built.pools.map(({ running: _running, target: _target, source: _source, scopes: _scopes,
+    burnTargetPctPerHour: _target2, wasteAlert: _alert, ...row }) => row) });
   render(<FleetPoolsPane {...props} />);
   const [claude] = await pools();
   expect(fact(claude!, 'Jobs')).toBe('unknown');
+  expect(fact(claude!, 'Needs')).toBe('unknown');
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
   expect(fact(claude!, 'Used')).toBe('60%');
   expect(within(claude!).queryByRole('list')).toBeNull();
 });

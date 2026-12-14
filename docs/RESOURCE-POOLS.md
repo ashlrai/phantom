@@ -45,6 +45,19 @@ prove that no provider work occurred. Native Windows workers report
 `worker-kill-cancellation-unsupported` before launch because owned cancellation
 is not implemented there; the local HTTP worker remains supported.
 
+### Spend each pool down before it resets
+
+`phm pools` gives every connected pool a burn target: what is left divided by
+the hours to its reset, so a pool spent at that pace ends its window at about
+100%. `phm pools --watch` re-reads the view every 30 seconds (`--interval` sets
+5 to 3600) and opens each frame with an `ALERT` line for any pool whose current
+reading projects over 10% unused at its reset. The desktop Pools pane shows the
+same alerts above its cards. Both are read-only: they say which pool needs work,
+and the scheduler's burn-down plan decides the spend order (pools that would
+waste soonest first, metered credit only up to its included balance). Pools you
+connect beyond the built-in ones go in [custom resources](#custom-resources).
+`phm pools --help` lists every view.
+
 ## Live resource inventory and evidence
 
 `phm usage resource-live --json` collects readings into

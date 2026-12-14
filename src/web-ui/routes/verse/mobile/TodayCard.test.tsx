@@ -16,7 +16,7 @@ const home: HomeSummary = {
 };
 const pools = { schema: 'pools.v1', generatedAt: '2026-11-21T14:00:00.000Z', staleAfterMinutes: 60, gaps: [], pools: [{
   id: 'codex-personal', kind: 'subscription', usedPct: 100, state: 'measured', resetAt: '2026-11-21T15:30:00Z', hoursLeft: 1.5, elapsedPct: null, burnPctPerHour: null,
-  burnBasis: null, burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, projectedEmptyAt: null, verdict: 'fully used', wasteRisk: 'low',
+  burnBasis: null, burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, burnTargetPctPerHour: null, wasteAlert: false, projectedEmptyAt: null, verdict: 'fully used', wasteRisk: 'low',
   creditsRemaining: null, held: null, running: null, target: null, source: null, scopes: [], asOf: null, reason: null, summary: '' }] };
 const asks = buildAskBatch([{ id: 'nm-credit', question: 'Use the gifted API credit before it ends?', kind: 'yes-no', askedAt: '2026-11-20T00:00:00.000Z', hardLimit: 'money' }]);
 

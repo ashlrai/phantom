@@ -4091,6 +4091,19 @@ with `creditUnit: "usd"`.
 An unknown `creditAsOf` or `daysLeft` is `null`. `creditClosed` is never `null`: it is
 `false` unless the lane is known to be closed.
 
+## Pools burn target, waste alert and watch
+
+Every `pools.v1` row also carries `burnTargetPctPerHour` (remaining percent over the hours
+to the reset; `null` when usage or the reset is unknown) and `wasteAlert` (`true` when a
+current reading projects more than `POOLS_WASTE_ALERT_PCT` = 10% unused at the reset). A
+reader of an older server treats an absent `burnTargetPctPerHour` as `null` and an absent
+`wasteAlert` as `false`.
+
+[`pools-watch.ts`](src/core/fleet/pools-watch.ts) exports `runPoolsWatch(options): Promise<number>`
+(frames written), `formatPoolsWatchFrame(view, intervalS)`, `poolsWatchAlerts(view)`,
+`parsePoolsWatchInterval(raw)` and the `POOLS_WATCH_{DEFAULT,MIN,MAX}_INTERVAL_S` bounds
+(30, 5, 3600 seconds). `phm pools --watch` is the CLI over it; it never writes.
+
 ---
 
 ## Build / run
