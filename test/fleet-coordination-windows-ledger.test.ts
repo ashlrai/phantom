@@ -77,15 +77,17 @@ describe('coordination ledger privacy on Windows', () => {
       const claimed = claimFleetWork(WORK, { path, now: 1_000 });
       expect(claimed.ok).toBe(true);
       expect(seenFileModes).toContain(0o666);
-      expect(modes[0]).toBe('file:secure-created');
+      expect(modes[0]).toBe('directory:inspect-existing');
+      expect(modes).toContain('file:secure-created');
       expect(readFleetBoard({ path, now: 1_000 })).toMatchObject({ state: 'known', claims: [{ agent: 'alice' }] });
       expect(modes).toContain('file:inspect-existing');
     });
   });
 
-  it('adopts a pre-created empty win32 ledger by applying the private DACL before append', () => {
+  it('replaces a pre-created empty win32 ledger instead of appending to that inode', () => {
     const path = fixture();
     fs.writeFileSync(path, '', { mode: 0o600 });
+    const before = fs.statSync(path).ino;
     const modes: string[] = [];
     vi.spyOn(privateStorage, 'assurePrivateStoragePath').mockImplementation((_path, _kind, mode) => {
       modes.push(mode);
@@ -94,6 +96,7 @@ describe('coordination ledger privacy on Windows', () => {
     withWin32(() => {
       installMode666();
       expect(claimFleetWork({ ...WORK, task: 'adopt empty ledger' }, { path, now: 1_000 }).ok).toBe(true);
+      expect(fs.statSync(path).ino).not.toBe(before);
       expect(modes).toContain('secure-created');
       expect(readFleetBoard({ path, now: 1_000 })).toMatchObject({ state: 'known', claims: [{ task: 'adopt empty ledger' }] });
     });
@@ -107,8 +110,8 @@ describe('coordination ledger privacy on Windows', () => {
     withWin32(() => {
       installMode666();
       expect(claimFleetWork(WORK, { path, now: 1_000 })).toEqual({ ok: false, error: 'unavailable' });
-      expect(check.mock.calls.some((call) => call[1] === 'file' && call[2] === 'secure-created')).toBe(true);
-      expect(fs.readFileSync(path, 'utf8')).toBe('');
+      expect(check.mock.calls.some((call) => call[1] === 'directory' && call[2] === 'secure-created')).toBe(true);
+      expect(fs.existsSync(path)).toBe(false);
       expect(readFleetBoard({ path, now: 1_000 })).toMatchObject({ state: 'known', claims: [], messages: [], proposals: [] });
       fs.writeFileSync(path, 'not-a-ledger\n', { mode: 0o600 });
       expect(readFleetBoard({ path, now: 1_000 }).state).toBe('unknown');
