@@ -225,7 +225,11 @@ describe('steerQueue', () => {
     expect(await read('ready.tsv')).toBe(START.replace(`${row('RQ-ONE', 'claude')}\n`, ''));
     expect(await read('dropped.tsv')).toBe(`${row('RQ-ONE', 'claude')}\n`);
     expect(await read('ready.tsv.bak')).toBe(START);
-    expect(await read('router-queue.md')).toContain('- DROPPED 09:15 dispatchd RQ-ONE (P1, repo=phantom): one.\n- READY RQ-LATER');
+    // markDropped swaps router-queue.md through replaceQueueText (python3 + fcntl.flock,
+    // src/core/queue/dedupe.ts): POSIX only, best effort, a silent no-op on Windows.
+    if (process.platform !== 'win32') {
+      expect(await read('router-queue.md')).toContain('- DROPPED 09:15 dispatchd RQ-ONE (P1, repo=phantom): one.\n- READY RQ-LATER');
+    }
     expect(await read('dispatch-events.log')).toContain('QUEUE_DROPPED RQ-ONE src=phm-queue by=cli');
   });
   it.each([{ action: 'top', id: 'RQ-TWO' }, { action: 'lane', id: 'RQ-ONE', lane: 'devin' }, { action: 'drop', id: 'RQ-ONE' }] as const)('--dry-run $action leaves every file unchanged', async request => {
