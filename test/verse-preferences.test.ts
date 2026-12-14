@@ -15,7 +15,7 @@
  *
  * Every test uses its own tmp root; HOME is relocated by test/setup/home.ts.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   existsSync,
   mkdirSync,
@@ -130,7 +130,7 @@ describe('updateVersePreferences', () => {
     const alias = join(tmp, 'alias');
     symlinkSync(project, alias);
     const stored = updateVersePreferences({ projectPath: alias, memoryEnabled: false }, root);
-    expect(stored.memory.disabledProjects).toEqual([realpathSync(project)]);
+    expect(stored.memory.disabledProjects).toEqual([realpathSync.native(project)]);
 
     const prefs = loadVersePreferences(root);
     // Every spelling of the same directory is opted out.
@@ -323,5 +323,74 @@ describe('readPrivateFileTailCapped', () => {
     writeFileSync(path(), '');
     const read = readPrivateFileTailCapped(path(), 1024);
     expect(read).toMatchObject({ text: '', bytes: 0, truncated: false });
+  });
+});
+
+describe('capped readers where the platform has no O_NOFOLLOW', () => {
+  // Windows has no O_NOFOLLOW, so the readers check the name with lstat and
+  // then confirm the descriptor is that same file. Dropping the flag from
+  // node:fs runs that branch on every OS.
+  type Fs = typeof import('node:fs');
+  async function loadWithoutNoFollow(overrides: (actual: Fs) => Partial<Fs> = () => ({})) {
+    vi.resetModules();
+    vi.doMock('node:fs', async (importOriginal) => {
+      const actual = await importOriginal<Fs>();
+      const { O_NOFOLLOW: _dropped, ...constants } = actual.constants;
+      return { ...actual, constants, ...overrides(actual) };
+    });
+    return import('../src/core/verse/preferences.js');
+  }
+
+  afterEach(() => {
+    vi.doUnmock('node:fs');
+    vi.resetModules();
+  });
+
+  it('still reads a regular file, head and tail', async () => {
+    const file = join(tmp, 'journal.jsonl');
+    writeFileSync(file, 'old\nnew\n');
+    const prefs = await loadWithoutNoFollow();
+    expect(prefs.readPrivateFileCapped(file, 1024)).toMatchObject({ text: 'old\nnew\n', bytes: 8, truncated: false });
+    expect(prefs.readPrivateFileTailCapped(file, 4)).toMatchObject({ text: 'new\n', bytes: 8, truncated: true });
+  });
+
+  it('refuses an absent name and a directory without opening them', async () => {
+    const opened: string[] = [];
+    const prefs = await loadWithoutNoFollow((actual) => ({
+      openSync: ((...args: Parameters<Fs['openSync']>) => {
+        opened.push(String(args[0]));
+        return actual.openSync(...args);
+      }) as Fs['openSync'],
+    }));
+    for (const name of [join(tmp, 'missing'), project]) {
+      expect(prefs.readPrivateFileCapped(name, 1024)).toBeNull();
+      expect(prefs.readPrivateFileTailCapped(name, 1024)).toBeNull();
+    }
+    expect(opened).toEqual([]);
+  });
+
+  it('refuses, and closes, a descriptor that is not the file the name was checked as', async () => {
+    const file = join(tmp, 'journal.jsonl');
+    writeFileSync(file, 'real\n');
+    const closed: number[] = [];
+    let fd = -1;
+    const prefs = await loadWithoutNoFollow((actual) => ({
+      openSync: ((...args: Parameters<Fs['openSync']>) => (fd = actual.openSync(...args))) as Fs['openSync'],
+      closeSync: ((descriptor: number) => {
+        closed.push(descriptor);
+        actual.closeSync(descriptor);
+      }) as Fs['closeSync'],
+      // Report another file id for the open descriptor, as fstat would if the
+      // name had been repointed after the lstat check.
+      fstatSync: ((descriptor: number, options?: { bigint?: boolean }) => {
+        const stat = actual.fstatSync(descriptor, { bigint: true });
+        if (options?.bigint !== true) return actual.fstatSync(descriptor);
+        return Object.assign(Object.create(Object.getPrototypeOf(stat)), stat, { ino: stat.ino + 1n });
+      }) as Fs['fstatSync'],
+    }));
+    expect(prefs.readPrivateFileCapped(file, 1024)).toBeNull();
+    expect(closed).toEqual([fd]);
+    expect(prefs.readPrivateFileTailCapped(file, 1024)).toBeNull();
+    expect(closed).toEqual([closed[0], fd]);
   });
 });

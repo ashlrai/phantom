@@ -50,9 +50,9 @@ export const ASK_REPLIES: Record<AskKind, readonly string[]> = {
   password: ['done', 'later'], '2fa': ['done', 'later'], device: ['done', 'later'],
   payment: ['yes', 'no'], outreach: ['yes', 'no'], usage: [], approval: ['yes', 'no'],
 };
-export const USAGE_HINT = 'Reply with a number from 0 to 100, like 40.';
-export const ASK_REFUSAL = 'the fleet decides this itself';
-export const ASK_REQUEST_MAX = 200;
+const USAGE_HINT = 'Reply with a number from 0 to 100, like 40.';
+const ASK_REFUSAL = 'the fleet decides this itself';
+const ASK_REQUEST_MAX = 200;
 const SHORT_MIN = 4;
 
 export interface Ask {
@@ -133,7 +133,7 @@ const WORDING: Array<[AskKind, RegExp]> = [
 export const runsDirOf = (options: AsksOptions): string =>
   options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 const isKind = (value: unknown): value is AskKind => typeof value === 'string' && (ASK_KINDS as readonly string[]).includes(value);
-export const isAskAnswer = (value: unknown): value is AskAnswer => typeof value === 'string' && (ASK_ANSWERS as readonly string[]).includes(value);
+const isAskAnswer = (value: unknown): value is AskAnswer => typeof value === 'string' && (ASK_ANSWERS as readonly string[]).includes(value);
 
 /** The ask a ledger line describes, or null when it is not one of the kinds. Outreach is only ever tagged, never guessed from wording. */
 export function askOfLine(text: string): { kind: AskKind; request: string; created: string | null; unblocks: string | null; subject: string | null; expires: string | null } | null {
@@ -260,7 +260,7 @@ const PERCENT = /^(\d{1,3}(?:\.\d{1,2})?)\s*%?$/;
  * The reply a kind accepts, in plain words when it does not. A usage reply is a
  * percent (40, 40%, 12.5); anything else is refused with a hint, never guessed.
  */
-export function parseAnswerFor(kind: AskKind, raw: unknown): { ok: true; value: string } | { ok: false; hint: string } {
+function parseAnswerFor(kind: AskKind, raw: unknown): { ok: true; value: string } | { ok: false; hint: string } {
   const text = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
   if (kind === 'usage') {
     const match = PERCENT.exec(text);

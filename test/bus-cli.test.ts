@@ -407,6 +407,31 @@ describe('phm bus inbox read filters', () => {
     expect(matched.value.matched).toBe(2);
   });
 
+  it('keeps only mail whose body provably scopes to --repo', async () => {
+    bus.send(envelope({ id: 'post-own', body: { kind: 'work.post', repo: 'AshlrAI/Phantom', jobId: 'j1' } }));
+    bus.send(envelope({ id: 'post-claim', body: { kind: 'work.post', jobId: 'j2', claimKeys: ['repo:ashlrai/phantom', 'path:ashlrai/phantom:src/**'] } }));
+    bus.send(envelope({ id: 'claim-path', body: { kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/cli/bus.ts' } }));
+    bus.send(envelope({ id: 'result-pr', body: { kind: 'work.result', claimKey: 'pr:ashlrai/phantom#7', outcome: 'complete' } }));
+    bus.send(envelope({ id: 'release-queue', body: { kind: 'work.release', claimKey: 'queue:deploy-fleet' } }));
+    bus.send(envelope({ id: 'post-other', body: { kind: 'work.post', repo: 'other/repo' } }));
+    bus.send(envelope({ id: 'note', body: { kind: 'note', text: 'no repo here' } }));
+    // The same busBodyRepoMatch verdict every other bus read's --repo
+    // shares: a work.post body's own repo slug equal case-insensitively,
+    // or any declared claim key repo-scoped to it (repo:/path:/pr: — a
+    // queue: key names no repo); bodies naming no repo never match.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--repo', 'ashlrai/phantom'])).value).sort())
+      .toEqual(['claim-path', 'post-claim', 'post-own', 'result-pr']);
+    // Mixed case normalizes to the same lowercase key.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--repo', 'AshlrAI/Phantom'])).value).sort())
+      .toEqual(['claim-path', 'post-claim', 'post-own', 'result-pr']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--repo', 'other/repo'])).value)).toEqual(['post-other']);
+    expect(ids((await json(['inbox', '--to', 'fleet', '--repo', 'missing/repo'])).value)).toEqual([]);
+    // --repo ANDs with the other filters and --matched counts the filtered set.
+    expect(ids((await json(['inbox', '--to', 'fleet', '--repo', 'ashlrai/phantom', '--priority', 'P0'])).value)).toEqual([]);
+    const matched = await json(['inbox', '--to', 'fleet', '--repo', 'ashlrai/phantom', '--matched']);
+    expect(matched.value.matched).toBe(4);
+  });
+
   it('ANDs every supplied filter and keeps hasMore honest about the filtered set', async () => {
     bus.send(envelope({ id: 'hit', from: 'alice', priority: 'P0', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
     bus.send(envelope({ id: 'miss-priority', from: 'alice', priority: 'P2', body: { kind: 'note', thread: 'job:RQ-9', text: 'needle here' } }));
@@ -506,6 +531,15 @@ describe('phm bus inbox read filters', () => {
       ['inbox', '--to', 'fleet', '--key'],
       ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--key', 'repo:a/b'],
       ['ack', 'a', '--to', 'fleet', '--key', 'repo:a/b'],
+      // --repo takes the owner/name slug grammar busWorkFeedRepoKey owns.
+      ['inbox', '--to', 'fleet', '--repo', 'bogus'],
+      ['inbox', '--to', 'fleet', '--repo', ''],
+      ['inbox', '--to', 'fleet', '--repo', 'has space'],
+      ['inbox', '--to', 'fleet', '--repo', 'a/b/c'],
+      ['inbox', '--to', 'fleet', '--repo='],
+      ['inbox', '--to', 'fleet', '--repo'],
+      ['send', '--from', 'a', '--to', 'b', '--body', '{}', '--repo', 'a/b'],
+      ['ack', 'a', '--to', 'fleet', '--repo', 'a/b'],
       ['inbox', '--to', 'fleet', '--frame', 'bogus'],
       ['inbox', '--to', 'fleet', '--frame='],
       ['inbox', '--to', 'fleet', '--matched', '--matched'],

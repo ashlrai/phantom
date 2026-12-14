@@ -1,8 +1,9 @@
+/** `ashlr fleet attachments` — list the inbox attachment files with type, size, age and resolved path. */
 import { resolve } from 'node:path';
 import { leaderAttachmentDir } from '../core/verse/leader-attachment-api.js';
 import { listLeaderAttachments } from '../core/verse/leader-attachment-list.js';
 
-export const FLEET_ATTACHMENTS_USAGE = 'Usage: ashlr fleet attachments [--json] [--limit N]';
+export const usage = 'Usage: ashlr fleet attachments [--json] [--limit N]';
 
 export async function cmdFleetAttachments(args: string[]): Promise<number> {
   let json = false;
@@ -10,7 +11,7 @@ export async function cmdFleetAttachments(args: string[]): Promise<number> {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json') json = true;
     else if (args[i] === '--limit' && /^\d+$/.test(args[i + 1] ?? '')) limit = Number(args[++i]);
-    else { console.error('Usage: ashlr fleet attachments [--json] [--limit N]'); return 2; }
+    else { console.error(usage); return 2; }
   }
   const result = await listLeaderAttachments({ limit });
   const items = result.items.map(item => ({ ...item, path: resolve(leaderAttachmentDir(), item.name) }));

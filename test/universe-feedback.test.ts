@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { artifactDigest, canonical, digest } from '../src/core/universe/artifacts.js';
@@ -36,6 +37,14 @@ function fixture(): { summary: UniverseSummary; variant: UniverseVariant; artifa
       durationMs: 900, delta: null, selected: false, error: 'PRIVATE RAW STDERR',
       diagnostics: [{ code: 'wrong-value', message: 'Expected a value of two.', path: 'value.mjs', line: 1 }] }] }] };
   return { summary, variant, artifact, root };
+}
+
+/** POSIX mode bits have no effect on a Windows DACL; grant Everyone modify natively there. */
+function publishDirectory(path: string): void {
+  if (process.platform !== 'win32') { chmodSync(path, 0o755); return; }
+  const grant = spawnSync('icacls.exe', [path, '/grant', '*S-1-1-0:(OI)(CI)M'],
+    { windowsHide: true, shell: false, timeout: 10_000, encoding: 'utf8' });
+  expect(grant.status, grant.stderr).toBe(0);
 }
 
 function buildUniverseFeedback(summary: UniverseSummary, variant: UniverseVariant): UniverseFeedback | undefined {
@@ -134,12 +143,40 @@ describe('verified previous-outcome feedback', () => {
       if (kind === 'invalid-utf8') writeFileSync(join(artifact, 'value.mjs'), Buffer.from([0xff]));
       if (kind === 'nul') writeFileSync(join(artifact, 'value.mjs'), '\0');
       if (kind === 'missing') rmSync(join(artifact, 'value.mjs'));
-      if (kind === 'public-directory') chmodSync(join(artifact, '../../..'), 0o755);
+      if (kind === 'public-directory') publishDirectory(join(artifact, '../../..'));
       if (!['symlink', 'hardlink'].includes(kind)) summary.runs[0]!.trials[0]!.artifact!.digest = artifactDigest(artifact);
       if (kind === 'symlink') { symlinkSync(join(artifact, 'value.mjs'), join(artifact, 'linked')); variant.generation!.files = ['linked']; }
       if (kind === 'hardlink') { linkSync(join(artifact, 'value.mjs'), join(artifact, 'linked')); variant.generation!.files = ['linked']; }
       expect(() => buildUniverseFeedback(summary, variant)).toThrow();
     });
+
+  // POSIX hosts prove the mode refusal in the public-directory case above; icacls exists only on Windows.
+  it.runIf(process.platform === 'win32')('refuses an Everyone-writable universe directory through the native Windows DACL', () => {
+    const { summary, variant, artifact } = fixture();
+    expect(buildUniverseFeedback(summary, variant)?.previousAttemptFiles).toHaveLength(1);
+    publishDirectory(join(artifact, '../../..'));
+    expect(() => buildUniverseFeedback(summary, variant))
+      .toThrow(/Universe feedback artifact slot is not private: untrusted-(item-write|ancestor-delete)/);
+  }, 45_000);
+
+  it('asks the native adapter about the exact artifact slot anchored at the configured directory', async () => {
+    const { summary, variant, artifact, root } = fixture();
+    const calls: unknown[][] = [];
+    vi.resetModules();
+    vi.doMock('../src/core/util/private-storage.js', async (original) => ({
+      ...await original<typeof import('../src/core/util/private-storage.js')>(),
+      assurePrivateStoragePath: (...args: unknown[]) => { calls.push(args); return { ok: false, reason: 'untrusted-item-write' }; },
+    }));
+    try {
+      const { buildUniverseFeedback: build } = await import('../src/core/universe/feedback.js');
+      const directory = join(root, 'universes', summary.manifest.id);
+      expect(() => build(summary, variant, directory)).toThrow('Universe feedback artifact slot is not private: untrusted-item-write');
+      expect(calls).toEqual([[artifact, 'directory', 'inspect-owned', { anchorPath: directory }]]);
+    } finally {
+      vi.doUnmock('../src/core/util/private-storage.js');
+      vi.resetModules();
+    }
+  });
 
   it('validates feedback digests, declared paths and protocol fields again at the model boundary', () => {
     const { summary, variant } = fixture();

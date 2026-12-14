@@ -56,13 +56,17 @@ describe('readUnifiedBusStatus', () => {
     expect(status.hoplog).toEqual({ state: 'missing', bytes: 0, hops: 0,
       skippedRows: 0, truncated: false });
     expect(status.coordination).toEqual({ source: 'missing', liveClaims: null, statuses: null });
-    expect(status.workClaims).toEqual({ source: 'missing', claims: null });
+    expect(status.workClaims).toEqual({ source: 'missing', claims: null,
+      live: null, completed: null, expired: null });
     // Two verified-empty stores agree trivially: VERIFIED with real zeros.
     expect(status.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0,
       coordOnly: 0, ownerMismatch: 0 });
     // A missing store is an empty feed, matching `work feed` semantics —
     // and a verified-missing store proves 0 skipped rows, never unknown.
     expect(status.feed).toEqual({ status: 'ok', jobs: 0, skipped: 0 });
+    // A verified-empty bus store groups no agent threads: real zeros.
+    expect(status.conversations).toEqual({ source: 'missing', threads: 0,
+      waiting: 0, blocked: 0, skipped: 0 });
     // A verifiably absent mailbox holds no pending mail: 0 is proven.
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     // A verifiably absent receipts ledger holds no rows: 0 is proven.
@@ -86,6 +90,10 @@ describe('readUnifiedBusStatus', () => {
     // real zeros, and the cursor was never evaluated.
     expect(status.busMirror).toEqual({ state: 'missing', pending: 0, stale: 0,
       cursor: null, pendingSince: null, omitted: null, windowed: null });
+    // A verified-absent owner thread is an empty mirror debt (real zeros)
+    // and a verified-absent channel-receipts store proves none owed.
+    expect(status.inboundMirror).toEqual({ ownerThread: { source: 'ok', pending: 0, live: 0 },
+      channelReceipts: { source: 'missing', pending: 0, retryable: 0 } });
     // A verifiably absent dispatch journal holds no receipts: 0 is proven.
     expect(status.peerDispatch).toEqual({ source: 'missing', receipts: 0, unpublished: 0 });
     // A verifiably absent coordination ledger holds no live rows: 0 is proven.
@@ -160,8 +168,32 @@ describe('readUnifiedBusStatus', () => {
     expect(status.coordination.source).toBe('available');
     expect(status.coordination.liveClaims).toBe(1);
     expect(status.feed).toEqual({ status: 'ok', jobs: 1, skipped: 0 });
+    expect(status.conversations.source).toBe('available');
     expect(status.mailbox).toEqual({ source: 'missing', pending: 0 });
     expect(status.ownerChat).toEqual({ source: 'missing', receipts: 0 });
+  });
+
+  it('counts the agent conversation backlog the shared projection computes', () => {
+    const options = setup();
+    const post = (id: string, from: string, to: string, body: Record<string, unknown>) =>
+      expect(appendBusInbox({ id, from, to, priority: 'P2', ttl: 86_400_000, body },
+        { root: options.root, now: options.now }).status).toBe('posted');
+    // A work.post classifies as an ask: unanswered, its job thread waits.
+    post('cv-1', 'atlas', 'nova', { kind: 'work.post', jobId: 'RQ-CV-1', title: 'Waiting work',
+      repo: 'a/b', claimKeys: ['repo:a/b'] });
+    // A failed work.result leaves its job thread blocked.
+    post('cv-2', 'atlas', 'nova', { kind: 'work.post', jobId: 'RQ-CV-2', title: 'Blocked work',
+      repo: 'a/b', claimKeys: ['repo:a/b'] });
+    post('cv-3', 'nova', 'atlas', { kind: 'work.result', jobId: 'RQ-CV-2', claimKey: 'repo:a/b',
+      queueId: 'peer-work-cccccccccccccccccccccccccccccccc',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+      outcome: 'failed', reason: 'tier-ceiling' });
+    // An answered exchange groups a thread that is neither waiting nor blocked.
+    post('cv-4', 'atlas', 'nova', { text: 'status?' });
+    post('cv-5', 'nova', 'atlas', { text: 'all good', replyTo: 'cv-4' });
+    const status = readUnifiedBusStatus(options);
+    expect(status.conversations).toEqual({ source: 'available', threads: 3,
+      waiting: 1, blocked: 1, skipped: 0 });
   });
 
   it('keeps the store section readable with skipped coverage on one damaged row, matching its siblings', () => {
@@ -275,7 +307,8 @@ describe('readUnifiedBusStatus', () => {
       leaseMs: 60_000, root: options.root }).status).toBe('acquired');
 
     const status = readUnifiedBusStatus(options);
-    expect(status.workClaims).toEqual({ source: 'available', claims: 1 });
+    expect(status.workClaims).toEqual({ source: 'available', claims: 1,
+      live: 1, completed: 0, expired: 0 });
     // The same acquire also took a coordination lease under queue:w-claim-1.
     expect(status.coordination.liveClaims).toBe(1);
 
@@ -284,7 +317,8 @@ describe('readUnifiedBusStatus', () => {
     writeFileSync(file, '{not json');
     chmodSync(file, 0o600);
     const degraded = readUnifiedBusStatus(options);
-    expect(degraded.workClaims).toEqual({ source: 'unavailable', claims: null });
+    expect(degraded.workClaims).toEqual({ source: 'unavailable', claims: null,
+      live: null, completed: null, expired: null });
     expect(degraded.store.source).toBe('available');
     expect(degraded.coordination.source).toBe('available');
     expect(degraded.feed.status).toBe('ok');
@@ -292,6 +326,33 @@ describe('readUnifiedBusStatus', () => {
     // run: UNKNOWN with every count null — never a fabricated zero.
     expect(degraded.claimDrift).toEqual({ state: 'UNKNOWN', matched: null,
       busOnly: null, coordOnly: null, ownerMismatch: null });
+  });
+
+  it('splits retained claim records into live, completed and expired at the probe clock', () => {
+    // mutateBusWorkClaim reads the wall clock; the probe classifies the same
+    // rows against the injected `now`, so advancing the clock lapses leases.
+    const options = setup(Date.now());
+    const claimEnvelope = (id: string): BusEnvelope => ({ id, from: 'agent:nova', to: 'agent:atlas',
+      priority: 'P2', ttl: 900_000, body: { kind: 'work', text: 'fake work' } });
+    const acquire = (id: string, leaseMs: number): string => {
+      expect(appendBusInbox(claimEnvelope(id), { root: options.root, now: options.now }).status).toBe('posted');
+      const res = mutateBusWorkClaim({ action: 'acquire', id, owner: 'agent:atlas',
+        leaseMs, root: options.root });
+      expect(res.status).toBe('acquired');
+      return res.token!;
+    };
+    acquire('w-split-live', 600_000);
+    const doneToken = acquire('w-split-done', 60_000);
+    acquire('w-split-lapsed', 60_000);
+    expect(mutateBusWorkClaim({ action: 'complete', id: 'w-split-done',
+      token: doneToken, root: options.root }).status).toBe('completed');
+
+    // Two minutes on: the 10-minute lease still holds, the completed
+    // tombstone stays completed past its lease, and the unsettled minute
+    // lease reads expired — the same classifier `work claims --state` applies.
+    options.clock.now += 120_000;
+    expect(readUnifiedBusStatus(options).workClaims).toEqual({ source: 'available',
+      claims: 3, live: 1, completed: 1, expired: 1 });
   });
 
   it('counts pending legacy mailbox mail and degrades only that section when unreadable', () => {
@@ -415,7 +476,8 @@ describe('claimDrift section', () => {
     expect(degraded.claimDrift).toEqual({ state: 'UNKNOWN', matched: null,
       busOnly: null, coordOnly: null, ownerMismatch: null });
     // The bus journal itself still reads and counts.
-    expect(degraded.workClaims).toEqual({ source: 'available', claims: 1 });
+    expect(degraded.workClaims).toEqual({ source: 'available', claims: 1,
+      live: 1, completed: 0, expired: 0 });
   });
 });
 
@@ -866,6 +928,73 @@ describe('busMirror section', () => {
       .toEqual({ state: 'unavailable', pending: null, stale: null, cursor: null,
         pendingSince: null, omitted: null, windowed: null });
     expect(readUnifiedBusStatus(options).store.source).toBe('missing');
+  });
+});
+
+describe('inboundMirror section', () => {
+  const runsRoot = (options: UnifiedBusStatusOptions) => options.runsRoot!;
+  const hex = (ch: string): string => ch.repeat(64);
+  const writeOwnerThread = (options: UnifiedBusStatusOptions, state: unknown) => {
+    const dir = join(runsRoot(options), 'leader');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'owner-thread.json'), typeof state === 'string' ? state : JSON.stringify(state), { mode: 0o600 });
+  };
+  const writeReceipts = (options: UnifiedBusStatusOptions, rows: unknown) => {
+    const dir = join(runsRoot(options), 'channel-receipts');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'receipts.json'), JSON.stringify(rows), { mode: 0o600 });
+  };
+
+  it('counts owed owner-thread and channel-receiver bus mirrors, never their contents', () => {
+    const options = setup();
+    // Two pendingMirror keys: one still backed by a live message (the next
+    // write retries it), one rotated to the archives (dropped unposted).
+    writeOwnerThread(options, {
+      v: 1, threadId: 'owner',
+      messages: [{
+        seq: 1, id: 'm1', idempotencyKey: 'live-msg-0001', channel: 'desktop',
+        senderId: 'local-owner', direction: 'inbound', at: '2026-11-07T00:00:00.000Z', text: 'still live',
+      }],
+      deliveries: {}, pendingMirror: ['ghost-msg-0001', 'live-msg-0001'],
+    });
+    // Three receipts: one retryable pending mirror (digest inside the
+    // window), one pending mirror with no digest (can never repost), one
+    // mirror already posted and one receipt carrying no mirror at all.
+    writeReceipts(options, [
+      [hex('a'), 500, hex('1'), { channel: 'slack', pending: true, envelopeDigest: hex('d') }],
+      [hex('b'), 400, hex('2'), { channel: 'imessage', pending: true }],
+      [hex('c'), 300, hex('3'), { channel: 'email', pending: false }],
+      [hex('e'), 200, hex('4')],
+    ]);
+    const status = readUnifiedBusStatus(options);
+    expect(status.inboundMirror).toEqual({
+      ownerThread: { source: 'ok', pending: 2, live: 1 },
+      channelReceipts: { source: 'ok', pending: 2, retryable: 1 },
+    });
+    // Counts only — never message text, keys, channels or handles.
+    const serialized = JSON.stringify(status.inboundMirror);
+    for (const secret of ['live-msg-0001', 'ghost-msg-0001', 'still live', 'key-1', 'slack', 'imessage']) {
+      expect(serialized).not.toContain(secret);
+    }
+  });
+
+  it('degrades each ledger independently — one unreadable store hides only its own half', () => {
+    const options = setup();
+    writeOwnerThread(options, 'not json');
+    writeReceipts(options, [[hex('a'), 500, hex('1'), { channel: 'slack', pending: true, envelopeDigest: hex('d') }]]);
+    expect(readUnifiedBusStatus(options).inboundMirror).toEqual({
+      ownerThread: { source: 'unavailable', pending: null, live: null },
+      channelReceipts: { source: 'ok', pending: 1, retryable: 1 },
+    });
+    const broken = setup();
+    writeOwnerThread(broken, {
+      v: 1, threadId: 'owner', messages: [], deliveries: {}, pendingMirror: ['live-msg-0001'],
+    });
+    writeReceipts(broken, 'not json');
+    expect(readUnifiedBusStatus(broken).inboundMirror).toEqual({
+      ownerThread: { source: 'ok', pending: 1, live: 0 },
+      channelReceipts: { source: 'unavailable', pending: null, retryable: null },
+    });
   });
 });
 
@@ -1850,7 +1979,8 @@ describe('phm agents bus status', () => {
     expect(json.wakes.state).toBe('missing');
     expect(json.hoplog).toEqual({ state: 'missing', bytes: 0, hops: 0,
       skippedRows: 0, truncated: false });
-    expect(json.workClaims).toEqual({ source: 'missing', claims: null });
+    expect(json.workClaims).toEqual({ source: 'missing', claims: null,
+      live: null, completed: null, expired: null });
     expect(json.claimDrift).toEqual({ state: 'VERIFIED', matched: 0, busOnly: 0,
       coordOnly: 0, ownerMismatch: 0 });
     expect(json.feed.status).toBe('ok');
@@ -1903,6 +2033,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('workClaims missing claims=unknown');
     expect(lines.join('\n')).toContain('claimDrift VERIFIED matched=0 busOnly=0 coordOnly=0 ownerMismatch=0');
     expect(lines.join('\n')).toContain('feed ok jobs=0 skipped=0');
+    expect(lines.join('\n')).toContain('conversations missing threads=0 waiting=0 blocked=0 skipped=0');
     expect(lines.join('\n')).toContain('mailbox missing pending=0');
     expect(lines.join('\n')).toContain('ownerChat missing receipts=0');
     expect(lines.join('\n')).toContain('board missing threads=0 tasks=0 pending=0 claims=readable');
@@ -1920,6 +2051,7 @@ describe('phm agents bus status', () => {
     expect(lines.join('\n')).toContain('orgOutbox missing pending=0');
     expect(lines.join('\n')).toMatch(/subagents (missing|available|unavailable) records=/);
     expect(lines.join('\n')).toMatch(/trail (missing|available|unavailable) claims=/);
+    expect(lines.join('\n')).toMatch(/inboundMirror ownerThread=(ok|unavailable) pending=\S+ live=\S+ channelReceipts=(ok|missing|unavailable) pending=\S+ retryable=\S+/);
     expect(lines.join('\n')).toContain('channels bus=ok slack=no-adapter imessage=no-adapter email=no-adapter telegram=no-adapter handoff=ok');
     expect(lines.join('\n')).toContain('sendGate open kill=inactive:missing pause=clear');
     expect(lines.join('\n')).toContain('wakes missing hints=0 skipped=0 truncated=false');

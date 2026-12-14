@@ -48,7 +48,7 @@ import { resetSpendingParkDelay } from './reset-spending-park-delay.js';
 import { startLocalWorkObservation, beginLocalWorkObservation, endLocalWorkObservation, closeLocalWorkObservation } from './local-work-observation.js';
 import { countForInventory, noteResidentTickOutcome, resolveDaemonCountPreferences } from './count-preferences.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { DEFAULT_DIAGNOSTIC_RESLICE_DRAIN_LIMIT } from '../types.js';
 import type {
@@ -171,7 +171,7 @@ import type { DaemonCapabilityKind } from '../authority/types.js';
 // Pure (routing + local-only policy only): which fleet lane a backend is.
 import { supportsRoleExecution } from '../run/role-invocation.js';
 import { grantEngineOfLane } from '../fleet/fleet-types.js';
-import { fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
+import { countOf, fleetLaneOf, routingRequestFor } from '../fleet/dispatch-router.js';
 import { routeSeat } from '../routing/router.js';
 import { readCapacitySnapshot } from '../routing/budget-store.js';
 import { engineOfSeatId } from '../routing/policy.js';
@@ -240,10 +240,13 @@ import {
   TICK_PHASE_SCORECARD_SNAPSHOT_MS,
   TICK_PHASE_EVAL_PRS_EXPORT_MS,
   TICK_PHASE_EXPERIMENT_STAMP_MS,
+  TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS,
   TICK_PHASE_MODEL_RACE_MS,
   TICK_PHASE_WEIGHT_REPLAY_SYNC_MS,
+  TICK_PHASE_TUNE_WEIGHTS_SYNC_MS,
   TICK_PHASE_PROMPT_EVAL_SYNC_MS,
   TICK_PHASE_RETRO_SWEEP_SYNC_MS,
+  TICK_PHASE_TEST_SUPPLY_PROBE_MS,
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot, settleOffTickSyncState } from './off-tick-jobs.js';
@@ -461,6 +464,7 @@ import {
 } from './resolution-observer-scheduler.js';
 import {
   CUTOFF_CAPTURE_DEADLINE_MS,
+  cutoffCaptureChildEnvironment,
   scheduleCutoffCheckpointCapture,
   type ScheduledCutoffCapture,
 } from './cutoff-checkpoint-scheduler.js';
@@ -1456,6 +1460,125 @@ function runNodeBridgeChild(signal: AbortSignal): Promise<Record<string, unknown
       resolveChild(typeof inert === 'string' ? skipTickPhase(inert) : summary as Record<string, unknown>);
     });
   });
+}
+
+/**
+ * One `test-supply-probe` pass in a child spawned by path
+ * (test-supply-probe-child.ts, the ready-bridge-child pattern) — the
+ * fleet checkout's inventoryTestCases
+ * scan is a synchronous multi-second parse that must never block the
+ * tick loop (measured ~7s over this checkout's ~8.8k test files). The
+ * pass self-throttles against the pass journal's newest scanned row to
+ * one scan per TEST_SUPPLY_PROBE_MIN_INTERVAL_MS; cadence passes inside
+ * the interval journal a 'fresh' heartbeat without spawning. The child
+ * prints one JSON TestSupplyProbeResult line; a spawn failure, non-zero
+ * exit or unparseable output journals pass-error and throws so the
+ * phase settles degraded. Journaling is best-effort: a journal problem
+ * never surfaces as a pass failure.
+ */
+async function runTestSupplyProbeTick(signal: AbortSignal, opts: { apply?: boolean } = {}): Promise<unknown> {
+  const { TEST_SUPPLY_PROBE_MIN_INTERVAL_MS, appendTestSupplyProbePass, appendTestSupplyProbePassError, latestTestSupplyProbeScanMs } =
+    await import('../improve/test-supply-probe-pass-journal.js');
+  const journalError = (detail: string): void => {
+    try { appendTestSupplyProbePassError(detail); } catch { /* pass journal is observability only */ }
+  };
+  const lastScanMs = await latestTestSupplyProbeScanMs().catch(() => null);
+  if (signal.aborted) return skipTickPhase('test-supply-probe: aborted');
+  if (lastScanMs !== null && Date.now() - lastScanMs < TEST_SUPPLY_PROBE_MIN_INTERVAL_MS) {
+    try { appendTestSupplyProbePass({ state: 'fresh', root: null, supply: null }); } catch { /* pass journal is observability only */ }
+    return skipTickPhase('test-supply-probe: fresh');
+  }
+  // No fleet checkout ⇒ the probe's designed 'missing' answer needs no
+  // child: journal it directly. This also keeps test processes (fixture
+  // HOME has no ~/Projects/ashlrai/phantom) from spawning a child whose
+  // .ts entry cannot resolve under vitest's module runner — the same
+  // reason node-bridge gates its spawn on node-bridge.json. The path
+  // mirrors defaultTestSupplyCasesRoot (~/Projects/ashlrai/phantom)
+  // inline so the driver cluster stays out of this module's import
+  // closure; a convention drift only costs an extra spawn — the child
+  // still classifies the real answer. Any other stat outcome still
+  // spawns so the child classifies it ('error' on a non-directory
+  // root, 'probed'/'queue-dark' on a real checkout).
+  const checkoutRoot = join(homedir(), 'Projects', 'ashlrai', 'phantom');
+  let checkoutAbsent = false;
+  try {
+    statSync(checkoutRoot);
+  } catch (err) {
+    checkoutAbsent = (err as NodeJS.ErrnoException)?.code === 'ENOENT';
+  }
+  if (checkoutAbsent) {
+    try { appendTestSupplyProbePass({ state: 'missing', root: null, supply: null }); } catch { /* pass journal is observability only */ }
+    return skipTickPhase('test-supply-probe: missing');
+  }
+  // Spawn the child by path — the same pattern runNodeBridgeChild uses —
+  // so the synchronous multi-second scan runs out of process and the
+  // driver scan stays out of this module's import closure.
+  const entry = fileURLToPath(new URL(import.meta.url.endsWith('.ts')
+    ? '../driver/test-supply-probe-child.ts' : '../driver/test-supply-probe-child.js', import.meta.url));
+  // The child's env is the cutoff-capture allowlist plus ASHLR_RUNS_DIR —
+  // the queue path resolves through it, so a custom runs dir must reach
+  // the child or the plan reads the wrong router-queue.md.
+  const childEnv = cutoffCaptureChildEnvironment();
+  const runsDirEnv = process.env['ASHLR_RUNS_DIR'];
+  if (runsDirEnv !== undefined && runsDirEnv.startsWith('/') && !runsDirEnv.includes('\0')) {
+    childEnv['ASHLR_RUNS_DIR'] = runsDirEnv;
+  }
+  // foundry.testSupplyApply arms the probe's write half for this spawn
+  // only: the same pass that dry-runs the plan persists its minted lines
+  // under the queue lock. Default off — queue writes spend dispatch
+  // capacity, so unattended apply stays an explicit owner arming.
+  if (opts.apply === true) childEnv['ASHLR_TEST_SUPPLY_APPLY'] = '1';
+  let text: string;
+  try {
+    text = await new Promise<string>((resolveChild, rejectChild) => {
+    const child = spawnChildProcess(process.execPath, [...childRuntimeArgs(), entry], {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: childEnv,
+      windowsHide: true,
+    });
+    let out = '';
+    let hardKill: ReturnType<typeof setTimeout> | undefined;
+    child.stdout?.setEncoding('utf8').on('data', (chunk: string) => { if (out.length < 65_536) out += chunk; });
+    const abort = () => {
+      child.kill('SIGTERM');
+      hardKill = setTimeout(() => child.kill('SIGKILL'), 2_000);
+      hardKill.unref();
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    const done = () => { signal.removeEventListener('abort', abort); if (hardKill) clearTimeout(hardKill); };
+    child.once('error', (error) => { done(); rejectChild(error); });
+    child.once('close', (code) => {
+      done();
+      if (signal.aborted) return rejectChild(signal.reason);
+      if (code !== 0) return rejectChild(new Error(`test-supply-probe child exited ${code}`));
+      resolveChild(out);
+    });
+    });
+  } catch (error) {
+    // The child never reported — journal the failure before the phase
+    // wrapper settles it, so a dead spawn leaves a durable trace.
+    journalError(`test-supply-probe child failed: ${String(error instanceof Error ? error.message : error).slice(0, 160)}`);
+    throw error;
+  }
+  let result: unknown;
+  try { result = JSON.parse(text); } catch { /* reported below */ }
+  const state = (result as Record<string, unknown> | null)?.['state'];
+  if (result === null || typeof result !== 'object' || typeof state !== 'string') {
+    const detail = 'test-supply-probe child printed no result';
+    journalError(detail);
+    throw new Error(detail);
+  }
+  // The child reports its own state:'error' inside a well-formed result;
+  // the journal records whatever it reported before the phase verdict.
+  try { appendTestSupplyProbePass(result as Parameters<typeof appendTestSupplyProbePass>[0]); } catch { /* pass journal is observability only */ }
+  if (state === 'missing' || state === 'fresh') return skipTickPhase(`test-supply-probe: ${state}`);
+  if (state === 'queue-dark') {
+    const queueState = (result as { supply?: { queueState?: string } | null }).supply?.queueState;
+    if (queueState === 'missing') return skipTickPhase('test-supply-probe: queue-missing');
+    throw new Error(`test-supply-probe queue read ${queueState ?? 'unknown'}`);
+  }
+  if (state === 'error') throw new Error(`test-supply-probe: ${(result as { error?: string }).error ?? 'probe failed'}`);
+  return null;
 }
 
 function shadowSeatRouteBeside(cfg: AshlrConfig, item: WorkItem, backend: string): void {
@@ -4880,14 +5003,36 @@ export async function tick(
         (!lastCiLaunch || Date.now() - Date.parse(lastCiLaunch.since) >= Math.max(1, ci.intervalMinutes ?? 10) * 60_000)) {
       launchOffTickJob('ci-rerun', async signal => {
         const { runCiRerunMaintenance } = await import('../fleet/ci-rerun.js');
-        const status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        const { appendCiRerunPass, appendCiRerunPassError } = await import('../improve/ci-rerun-pass-journal.js');
+        let status;
+        try {
+          status = await runCiRerunMaintenance({ repos: ci.repos!, maxPerHour: ci.maxPerHour, signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead maintenance pass leaves
+          // a durable trace instead of only the tick ledger's error
+          // bit.
+          try {
+            appendCiRerunPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
         if (signal.aborted) return skipTickPhase('ci-rerun: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a pass whose
+        // analyzer kept reading degraded evidence (report.errors) or
+        // whose per-repo maintenance kept throwing while sibling repos
+        // stayed healthy stops looking identical to a healthy quiet
+        // interval: status.json keeps only the LAST pass, so the
+        // tick ledger kept only the newest error and the ci-rerun
+        // journal feed only sees rows a completed pass wrote. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendCiRerunPass(status);
+        } catch { /* pass journal is observability only */ }
         // The pass isolates per-repo failures instead of throwing: a repo
         // whose maintenance threw records passError (report.errors stays the
-        // analyzer's own partial-input markers, never a pass failure). The
-        // status used to be discarded whole, so a repo whose analyzer kept
-        // failing recorded 'ok' every pass — and the ci-rerun journal feed
-        // only sees rows a completed pass wrote.
+        // analyzer's own partial-input markers, never a pass failure).
         const failed = Object.entries(status.repos).flatMap(([repo, s]) =>
           s.passError === undefined ? [] : [`${repo}: ${s.passError}`]);
         if (failed.length > 0) throw new Error(`ci-rerun: ${failed.join('; ')}`);
@@ -5605,7 +5750,29 @@ export async function tick(
       launchOffTickJob('scorecard-snapshot', async signal => {
         if (signal.aborted) return;
         const { snapshotScorecardIfDue } = await import('../fleet/scorecard.js');
-        const result = snapshotScorecardIfDue();
+        const { appendScorecardSnapshotPass, appendScorecardSnapshotPassError } = await import('../improve/scorecard-snapshot-pass-journal.js');
+        let result;
+        try {
+          result = snapshotScorecardIfDue();
+        } catch (err) {
+          // snapshotScorecardIfDue is contracted never to throw — a throw
+          // here is a module load or contract failure; journal it before
+          // the tick wrapper settles the pass so a dead pass leaves a
+          // durable trace instead of only the tick ledger's error bit.
+          try {
+            appendScorecardSnapshotPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('scorecard-snapshot: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a refused append
+        // or a thrown-inside pass stops looking identical to a healthy
+        // throttle check. A journal problem must never surface as a
+        // pass failure.
+        try {
+          appendScorecardSnapshotPass(result);
+        } catch { /* pass journal is observability only */ }
         // 'fresh' (both windows already inside the 24h interval) and
         // 'unsupported' (win32 withholds persistence by design) are
         // designed absences; 'append-failed'/'error' mean a due snapshot
@@ -5659,6 +5826,55 @@ export async function tick(
         const detail = result.state === 'unavailable' ? `weight-replay-sync: jobs ledger ${result.ledgerState}` : undefined;
         return settleOffTickSyncState('weight-replay-sync', state, detail);
       }, { deadlineMs: TICK_PHASE_WEIGHT_REPLAY_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Learned-weight proposal producer: fold the same outcome ledgers
+      // into bounded router.weights.v1 proposals and append the
+      // deduplicated rows `phm router tune --apply` writes by hand to
+      // metrics/router-weights.jsonl — the journal the route-shadow
+      // tune-weights policy replays on live traffic, so recorded
+      // proposals accrue the prospective matched evidence its promotion
+      // gate requires instead of waiting for a manual run. The sync
+      // gates the write on the journal's own dedup read: an unreadable
+      // or non-file journal computes but does not append unverifiable
+      // duplicates. The journal is advisory — no router routes on it.
+      // Best-effort; launchOffTickJob keeps it single-flight.
+      launchOffTickJob('tune-weights-sync', async signal => {
+        const { syncTuneWeights } = await import('../router/tune-weights-sync.js');
+        const { appendTuneWeightsPass, appendTuneWeightsPassError } = await import('../improve/tune-weights-pass-journal.js');
+        let result;
+        try {
+          result = await syncTuneWeights({ signal });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead fold leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendTuneWeightsPassError(err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('tune-weights-sync: aborted');
+        // Journal every completed pass — healthy and designed-absence
+        // rows included, so the journal doubles as the pass's heartbeat
+        // and a dark outcome fold, an unverifiable weights journal or a
+        // starved cohort fold stops looking identical to a healthy pass
+        // over an unchanged evidence window. A journal problem must
+        // never surface as a pass failure.
+        try {
+          appendTuneWeightsPass(result);
+        } catch { /* pass journal is observability only */ }
+        // 'unavailable' collapses every unreadable-jobs-ledger state; only
+        // a genuinely absent ledger is a designed absence — an unreadable
+        // or oversized one is degraded evidence, named by ledgerState.
+        const state = result.state === 'unavailable' && result.ledgerState === 'missing' ? 'missing' : result.state;
+        const detail = result.state === 'unavailable'
+          ? `tune-weights-sync: jobs ledger ${result.ledgerState}`
+          : result.state === 'ledger-blocked'
+            ? `tune-weights-sync: weights journal ${result.journalState}`
+            : result.state === 'error'
+              ? `tune-weights-sync: ${result.error ?? 'failed'}`
+              : undefined;
+        return settleOffTickSyncState('tune-weights-sync', state, detail);
+      }, { deadlineMs: TICK_PHASE_TUNE_WEIGHTS_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
       // Prompt-variant eval refresh: fold stamped trajectory records into a
       // prompt-arm router-eval dataset, replay the shipped experiment and
       // merge the gate verdicts into the promotions registry dispatchPrompt-
@@ -5753,12 +5969,33 @@ export async function tick(
       // nothing. Best-effort; launchOffTickJob keeps it single-flight.
       launchOffTickJob('experiment-stamp', async signal => {
         const { syncExperimentStamps } = await import('../improve/experiment-stamp.js');
-        const result = await syncExperimentStamps({ signal, apply: true });
+        const { appendExperimentStampPass, appendExperimentPassError } = await import('../improve/experiment-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentStamps({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentPassError('experiment-stamp', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing jobs ledger emptying the executed-set, an
+        // unverifiable experiment journal, a degraded queue read) stops
+        // looking identical to a healthy pass over a quiet window. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendExperimentStampPass(result);
+        } catch { /* pass journal is observability only */ }
         // The sync reports per-source states instead of throwing; derive the
         // phase verdict the same way the ledger-fold syncs settle: an
         // unverifiable journal/queue/jobs read or an exhausted apply is
         // degraded, an absent journal or queue is a designed absence.
-        if (signal.aborted) return skipTickPhase('experiment-stamp: aborted');
         if (result.error !== undefined) throw new Error(`experiment-stamp: ${result.error}`);
         const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
         if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState)) {
@@ -5768,6 +6005,50 @@ export async function tick(
           return skipTickPhase(`experiment-stamp: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
         }
       }, { deadlineMs: TICK_PHASE_EXPERIMENT_STAMP_MS, parentSignal: opts.signal, log: phaseLog });
+      // Experiment policy application: the per-job consumer the stamp
+      // labels were missing. For every live-exposure 'prompt'-kind
+      // experiment, resolve each stamped job's arm policyDigest through
+      // the policy-document store and append the arm's prompt fragment
+      // to the job's prompts/<job>.md before dispatch commits it — so
+      // completedPerArm measures a real policy delta instead of
+      // identical-policy task-mix noise. Best-effort; overlay writes
+      // are idempotent and independent. launchOffTickJob keeps it
+      // single-flight.
+      launchOffTickJob('experiment-policy-apply', async signal => {
+        const { syncExperimentPolicyApply } = await import('../improve/experiment-policy-apply.js');
+        const { appendExperimentPolicyApplyPass, appendExperimentPassError } = await import('../improve/experiment-pass-journal.js');
+        let result;
+        try {
+          result = await syncExperimentPolicyApply({ signal, apply: true });
+        } catch (err) {
+          // The pass never reported — journal the throw before the
+          // tick wrapper settles it, so a dead pass leaves a durable
+          // trace instead of only the tick ledger's error bit.
+          try {
+            appendExperimentPassError('experiment-policy-apply', err instanceof Error ? err.message : String(err));
+          } catch { /* pass journal is observability only */ }
+          throw err;
+        }
+        if (signal.aborted) return skipTickPhase('experiment-policy-apply: aborted');
+        // Journal every completed pass — healthy rows included, so the
+        // journal doubles as the pass's heartbeat and a dark evidence
+        // pipeline (a missing policy-document store leaving every live
+        // 'prompt' experiment's arm resolution 'unknown', an unverifiable
+        // experiment journal, a degraded queue or jobs read) stops
+        // looking identical to a healthy pass over a quiet window. A
+        // journal problem must never surface as a pass failure.
+        try {
+          appendExperimentPolicyApplyPass(result);
+        } catch { /* pass journal is observability only */ }
+        if (result.error !== undefined) throw new Error(`experiment-policy-apply: ${result.error}`);
+        const degraded = ['corrupt', 'unreadable', 'not-file', 'too-large', 'error'];
+        if (degraded.includes(result.journalState) || degraded.includes(result.queueState) || degraded.includes(result.jobsState) || degraded.includes(result.storeState)) {
+          throw new Error(`experiment-policy-apply: journal=${result.journalState} queue=${result.queueState} jobs=${result.jobsState} store=${result.storeState}`);
+        }
+        if (result.journalState === 'missing' || result.queueState === 'missing') {
+          return skipTickPhase(`experiment-policy-apply: ${result.journalState === 'missing' ? 'journal' : 'queue'} missing`);
+        }
+      }, { deadlineMs: TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS, parentSignal: opts.signal, log: phaseLog });
       // Agent-quality telemetry producer: fold the same jobs-ledger tail into
       // events.jsonl session/usage/pr.* rows — the kinds scoring, metrics
       // recommend and the telemetry-quality backlog read but nothing wrote.
@@ -5887,6 +6168,21 @@ export async function tick(
           result.state === 'swept' ? 'ok' : result.state === 'error' ? 'error' : 'skipped',
           `retro-sweep-sync: ${result.state}`);
       }, { deadlineMs: TICK_PHASE_RETRO_SWEEP_SYNC_MS, parentSignal: opts.signal, log: phaseLog });
+      // Scheduled consumer for the test-supply gate: run the supply
+      // probe (checkout inventory + bounded queue read + planTestSupply)
+      // on the self-improvement cadence, in a child process because the
+      // synchronous scan is multi-second. Self-throttles to one scan per
+      // day against its own pass journal; every pass journals a row —
+      // 'fresh' heartbeats included — so recurring scan/queue failures
+      // become backlog evidence via testSupplyProbePassBacklogItems.
+      // foundry.testSupplyApply (default off) arms the apply half: the
+      // same pass persists its minted RQ-TESTSUPPLY- lines under the
+      // queue lock — queue writes spend dispatch capacity, so unattended
+      // apply stays an explicit owner arming, never a silent spend.
+      const testSupplyApplyArmed = liveCfg.foundry?.testSupplyApply === true;
+      launchOffTickJob('test-supply-probe', async signal => {
+        return runTestSupplyProbeTick(signal, { apply: testSupplyApplyArmed });
+      }, { deadlineMs: TICK_PHASE_TEST_SUPPLY_PROBE_MS, parentSignal: opts.signal, log: phaseLog });
     } else {
       await runPhase('reflection', TICK_PHASE_REFLECTION_MS, run);
     }
@@ -5937,10 +6233,34 @@ export async function tick(
         await budget.run('outcome-watcher', async (controls) => {
           try {
             const { scanRealWorldOutcomes } = await import('../fleet/outcome-watcher.js');
-            await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+            const scan = await scanRealWorldOutcomes(liveCfg, { enrolledRepos: enrolled, ...controls });
+            // Journal every completed outcome-watch scan — healthy
+            // passes included, throttled deferrals marked throttled=1,
+            // so the journal doubles as the pass's heartbeat. Until
+            // now the whole OutcomeScan was awaited and dropped: a
+            // degraded source base, a starved inspection backlog or a
+            // budget-cut pass looked identical to a healthy quiet
+            // scan while the observation stream feeding judge
+            // calibration and router weights silently thinned.
+            // Best-effort: a journal problem must never surface as a
+            // pass failure.
+            try {
+              const { appendOutcomeWatcherPass } = await import('../improve/outcome-watcher-pass-journal.js');
+              appendOutcomeWatcherPass(scan, { repos: enrolled.length });
+            } catch { /* pass journal is observability only */ }
           } catch (err) {
             noteAncillaryFailure('outcome-watcher', err);
             console.warn('[ashlr] daemon:tick outcomeWatcher failed:', (err as Error)?.message ?? err);
+            // A pass that threw before scanRealWorldOutcomes could
+            // report still heartbeats the journal as 'pass-error' —
+            // the scan's own catch converts internal failures into
+            // sourceComplete:false, so reaching this catch means the
+            // pass never measured anything. Best-effort like the
+            // success-path append.
+            try {
+              const { appendOutcomeWatcherPassError } = await import('../improve/outcome-watcher-pass-journal.js');
+              appendOutcomeWatcherPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
           }
         });
       }
@@ -6043,6 +6363,19 @@ export async function tick(
               { repoDigest, candidateAfter: observation.candidateAfter },
             ].sort((left, right) => left.repoDigest.localeCompare(right.repoDigest));
           }
+          // Journal every completed stability observation — healthy
+          // passes included, so the journal doubles as the pass's
+          // heartbeat. Until now the result's whole outcome tally was
+          // dropped except for the cursor advance above: a degraded
+          // source base, a starved inspection backlog or a failed
+          // witness write looked identical to a healthy pass that
+          // found nothing to certify, while post-merge credit release
+          // failed closed on the missing witness. Best-effort: a
+          // journal problem must never surface as a pass failure.
+          try {
+            const { appendPostMergeStabilityPass } = await import('../improve/post-merge-stability-pass-journal.js');
+            appendPostMergeStabilityPass(observation, { repo: monitoredRepo });
+          } catch { /* pass journal is observability only */ }
         }
         if (r.regressed && !stopRequested()) {
           const bisect = await bisectAndRevert(liveCfg, monitoredRepo, { authority: retainedAuthority });
@@ -9993,7 +10326,7 @@ export async function tick(
           limiter: 'config',
           reason:
             `concurrent dispatch is on and foundry.fabric.maxSlotsPerBackend=${maxSlotsPerBackend} ` +
-            `is below the runtime's ${fleetConcurrency.slots} slot(s)`,
+            `is below the runtime's ${countOf(fleetConcurrency.slots, 'slot')}`,
         };
         fleetMonitor.setConcurrency(fleetConcurrency);
         fleetMonitor.publish();

@@ -204,9 +204,13 @@ recorded agent attribution ('unknown' when none matched) and, when the
 journal's declared "Agent used:" line recorded a consistent model
 label, that declared model — author-declared evidence, never a
 gh-verified claim — gh's merge stamp, the recorded diff size and
-`deployedToProduction` under the same fleet-repo convention — gh's
-merged list does not record the base ref, so a merge into a non-default
-base would over-credit, the recorded limitation of this evidence class.
+`deployedToProduction` only when the journal's `baseIsDefault` verdict
+is a recorded `true`: the sync resolves gh's recorded `baseRefName`
+against the repo's `gh api`-recorded default branch — the production
+ref the fleet convention names — so a merge into the default branch
+stamps the flag while a merge into any other recorded base (a stacked
+PR's feature branch) or unreadable base evidence stays unstamped,
+missing deployment evidence earning no shipment credit.
 The journal's `areas` — surface labels the sync derives from gh's
 recorded per-PR file paths through the same directory-prefix rule the
 fleet's batch `area` label uses (`src/core/metrics/pr-areas.ts` for the

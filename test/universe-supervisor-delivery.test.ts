@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { canonical, digest } from '../src/core/universe/artifacts.js';
 import { validateUniverseCampaignDeliveryPlan } from '../src/core/universe/campaign-delivery.js';
@@ -15,7 +16,7 @@ vi.mock('../src/core/universe/campaign-delivery.js', async (original) => ({
 }));
 const row = (campaignId = 'first') => ({ campaignId, branch: `codex/${campaignId}`, baseCommit: 'a'.repeat(40) });
 const plan = (ids = ['first']) => ({ schemaVersion: 1 as const, deliveries: ids.map((id) => row(id)) });
-const options = () => ({ root: '/private/fixture', maxDurationMs: 5_000, pollIntervalMs: 50 });
+const options = () => ({ root: resolve('/private/fixture'), maxDurationMs: 5_000, pollIntervalMs: 50 });
 
 function fixture(ids = ['first']) {
   const summaries = new Map(ids.map((id) => [id, { definition: { id, universeId: `universe-${id}` },

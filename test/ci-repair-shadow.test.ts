@@ -15,6 +15,7 @@ const CAPS_BUNDLE = 'test/caps-registry.test.ts > adapter generator > the commit
 const CAPS_CHECK = 'test/caps-registry.test.ts > phm caps CLI > generate --check against the committed adapters passes (read-only)';
 const LLMS = 'docs/llms.txt > (generated)';
 const LAUNCHER_DIGESTS = 'scripts/canonical-launcher-digests.json > (generated)';
+const VERSION_SYNC = 'scripts/sync-candidate-version.mjs > (version-sync)';
 const makeRun = (pr: number, head = pr.toString(16).padStart(40, '0'), runId = pr) => ({ pr, head, runId });
 const makeGroup = (testId = CLI, prs = [12, 2]): Group => ({
   testId, classification: 'shared-baseline', master: 'fail',
@@ -116,6 +117,22 @@ describe('CI repair shadow projection', () => {
       repairClass: 'refresh-generated-manifest', surfaces: ['launcher-digests'], affectedPrs: 2,
       examples: [3, 7].map(pr => ({ pr, head: makeRun(pr).head })),
     });
+  });
+
+  it('covers the version-sync gate identity under its own deterministic repair class', () => {
+    const candidate = projectCiRepairShadow(makeReport(makeGroup(VERSION_SYNC, [12, 2]))).candidates[0]!;
+    expect(candidate).toMatchObject({
+      repairClass: 'sync-candidate-version', masterHead: HEAD,
+      surfaces: ['version-sync'], affectedPrs: 2,
+      examples: [2, 12].map(pr => ({ pr, head: makeRun(pr).head })),
+    });
+    // The version-sync drift emits its own candidate beside the generated
+    // classes when several drift at once — it is not a docs regen.
+    const both = projectCiRepairShadow(makeReport(makeGroup(VERSION_SYNC, [12, 2]), makeGroup(CLI, [7, 3])));
+    expect(both.candidates.map(({ repairClass }) => repairClass)).toEqual([
+      'refresh-generated-docs', 'sync-candidate-version',
+    ]);
+    expect(both.candidates[1]).toMatchObject({ surfaces: ['version-sync'], affectedPrs: 2 });
   });
 
   it('folds the clean-tree llms identity into the same docs candidate as the vitest guards', () => {

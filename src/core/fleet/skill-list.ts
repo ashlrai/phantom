@@ -232,7 +232,7 @@ export function formatSkillList(report: SkillListReport): string {
     }
     if (s.jobs) {
       const j = s.jobs;
-      lines.push(`           jobs: ${j.cited} cited, ${j.resolved} resolved (held ${j.held}, reverted ${j.reverted}, failed ${j.failed}, empty ${j.empty}, cancelled ${j.cancelled}), ${j.pending} pending, ${j.unseen} unseen`);
+      lines.push(`           jobs: ${j.cited} cited, ${j.resolved} resolved (held ${j.held}, reverted ${j.reverted}, broke-master ${j.brokeMaster}, failed ${j.failed}, empty ${j.empty}, cancelled ${j.cancelled}), ${j.pending} pending, ${j.unseen} unseen`);
     }
   }
   if (report.outcomeState === 'withheld') lines.push('Skill outcomes withheld (sample gate or degraded ledger).');

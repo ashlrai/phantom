@@ -22,7 +22,7 @@ export interface Bet {
   url?: string;
   ttm_s?: number;
 }
-export interface FleetBetsReport { schema: 'fleet.bets.v1'; merged: number; total: number; rerouted: number; bets: Bet[] }
+export interface FleetBetsReport { schema: 'fleet.bets.v1'; readOnly: true; merged: number; total: number; rerouted: number; bets: Bet[] }
 
 const usage = 'Usage: ashlr fleet bets [--json]';
 const TAIL = 3000;
@@ -96,7 +96,7 @@ export function readBets(vision: string | null, jobs: string | null): FleetBetsR
     }
     return bet;
   });
-  return { schema: 'fleet.bets.v1', merged: bets.filter(b => b.status === 'merged').length, total: bets.length, rerouted: bets.filter(b => b.rerouted).length, bets };
+  return { schema: 'fleet.bets.v1', readOnly: true, merged: bets.filter(b => b.status === 'merged').length, total: bets.length, rerouted: bets.filter(b => b.rerouted).length, bets };
 }
 
 const describe = (b: Bet): string => {
@@ -132,12 +132,22 @@ export async function cmdFleetBets(args: string[], readers: FleetBetsReaders = d
     console.log(`${usage}\nFor each "- READY RQ-" bet in leader/VISION.md, show where it got to: not seen, launched (lane, model), skipped (precheck code), PR open (url), merged (seconds to merge), empty or closed. Rerouted bets show the launch lane followed by (asked pool). JSON includes asked_pool, rerouted and a rerouted count. First line: merged n of m. Reads the last ${TAIL} lines of metrics/jobs.jsonl. Read-only.`);
     return 0;
   }
-  if (args.length > 1 || args.some(arg => arg !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || args.some(arg => arg !== '--json')) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.bets.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   try {
     const report = readBets(await readers.vision(), await readers.jobs(TAIL));
     console.log(args.length ? JSON.stringify(report) : formatBets(report));
     return 0;
   } catch {
+    // --json still answers with the report envelope: no bets key, an error
+    // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+    // uses, so a script never parses prose on stderr for the failure verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.bets.v1', readOnly: true, error: 'unable to read the leader vision or jobs ledger' }));
     console.error('Unable to read the leader vision or jobs ledger.');
     return 1;
   }

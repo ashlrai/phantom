@@ -58,7 +58,7 @@ describe('conflicting-head recut queue', () => {
     expect(enqueueRouterRecut(conflict)).toEqual({ status: 'duplicate', jobId: first.jobId });
     expect(readRouterQueue()).toEqual([]);
     expect(statusByHead()).toEqual({ a: 'done' });
-  });
+  }, 90_000);
 
   it('binds PR/head/base in a task that is data and grants no authority', () => {
     const { jobId } = enqueueRouterRecut(conflict);

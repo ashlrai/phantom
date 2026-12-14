@@ -51,10 +51,10 @@ import { imessageStateDir } from '../integrations/imessage.js';
 import { ensurePrivateDirectory, readPrivateFileCapped } from '../verse/preferences.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { readTeammateTexts, senderIdFor, type TeammateText } from './imessage-teammate-inbox.js';
+import { readTeammateTexts, senderIdFor, type TeammateSourceState, type TeammateText } from './imessage-teammate-inbox.js';
 import { realHome } from '../real-home.js';
 import { readAgentRegistry, resolveAgent, agentHandleSchema } from '../agents/bus-identity.js';
-import { isPatchFrameText, readPatchReceipts, type PatchReceipt } from './imessage-patch-transfer.js';
+import { isPatchFrameText, PATCH_RECEIPT_SCAN_MAX, readPatchReceipts, type PatchReceipt } from './imessage-patch-transfer.js';
 
 /** Bus address every teammate finding is posted to. */
 export const TEAMMATE_FINDINGS_TOPIC = 'teammate.findings';
@@ -114,24 +114,27 @@ const empty = (state: FindingsBridgeReport['state'], lastRowid = 0): FindingsBri
   ({ schema: 'imessage.findings-bridge.v1', state, examined: 0, posted: 0, priorityPosted: 0, duplicate: 0, refused: 0, protocol: 0, announced: 0, pending: 0, lastRowid });
 
 interface Watermark { lastRowid: number; announcedPatchIds: string[] }
+/** A watermark read plus the pass timestamp the file carries; `at` stays null when the field is absent or not a string — unknown stays unknown. */
+interface WatermarkRead extends Watermark { at: string | null }
 
 /** Highest handled rowid plus the announced-patch ring, or 0/[] when unwritten. `null` means corrupt, never a silent reset. */
-function readWatermark(dir: string): Watermark | null {
+function readWatermark(dir: string): WatermarkRead | null {
   const path = join(dir, WATERMARK_FILE);
   const read = readPrivateFileCapped(path, 64 * 1024);
   // Absent (or a planted non-regular file) starts at 0; an unreadable or
   // oversized file is corrupt — refusing keeps the watermark from resetting.
   if (read === null) {
-    try { return statSync(path).isFile() ? null : { lastRowid: 0, announcedPatchIds: [] }; } catch { return { lastRowid: 0, announcedPatchIds: [] }; }
+    try { return statSync(path).isFile() ? null : { lastRowid: 0, announcedPatchIds: [], at: null }; } catch { return { lastRowid: 0, announcedPatchIds: [], at: null }; }
   }
   if (read.truncated) return null;
   try {
-    const parsed = JSON.parse(read.text) as { v?: unknown; lastRowid?: unknown; announcedPatchIds?: unknown };
+    const parsed = JSON.parse(read.text) as { v?: unknown; lastRowid?: unknown; announcedPatchIds?: unknown; at?: unknown };
     const lastRowid = parsed.lastRowid;
     const ids = parsed.announcedPatchIds;
     return parsed.v === 1 && Number.isSafeInteger(lastRowid) && (lastRowid as number) >= 0 &&
       (ids === undefined || (Array.isArray(ids) && ids.length <= ANNOUNCED_MAX && ids.every((id) => typeof id === 'string' && id.length <= 128)))
-      ? { lastRowid: lastRowid as number, announcedPatchIds: Array.isArray(ids) ? ids as string[] : [] } : null;
+      ? { lastRowid: lastRowid as number, announcedPatchIds: Array.isArray(ids) ? ids as string[] : [],
+        at: typeof parsed.at === 'string' ? parsed.at : null } : null;
   } catch {
     return null;
   }
@@ -399,4 +402,110 @@ export function bridgeTeammateFindings(options: FindingsBridgeOptions = {}): Fin
   } finally {
     if (held?.state === 'acquired') releaseLocalStoreLock(held.lock);
   }
+}
+
+/** One recorded teammate row the findings mirror still owes the bus. */
+export interface FindingsBridgeOwedRow {
+  rowid: number;
+  senderId: string;
+  at: string;
+  text: string;
+}
+
+/** One verified patch receipt whose `teammate.findings` announcement the mirror has not recorded yet. */
+export interface FindingsBridgeOwedPatch {
+  id: string;
+  senderId: string;
+  completedAt: string;
+  sha256?: string;
+  parts?: number;
+}
+
+export interface FindingsBridgePendingRead {
+  /** 'ok' — the watermark read; 'corrupt' — the file exists but fails the bridge's own validation, so every pass reports 'unavailable' until it is repaired or removed; 'unavailable' — the read itself failed. */
+  state: 'ok' | 'corrupt' | 'unavailable';
+  /** Durable watermark rowid after the last completed pass; null when the watermark could not be read. An absent file reads as 0 — the same first-pass semantics `bridgeTeammateFindings` applies. */
+  lastRowid: number | null;
+  /** ISO time the watermark was last written; null when no pass has completed or the field is absent/unparseable. */
+  watermarkAt: string | null;
+  /** Rows past the watermark that would still post — PATCH frames, TTL-expired rows and rows that can never envelope are excluded by the same checks the pass applies, so this is the set the next pass owes, bounded by the teammate inbox's own 8 MiB tail window. */
+  owed: FindingsBridgeOwedRow[];
+  /** Verified patch receipts inside the freshness window the announced ring does not cover — the announcement half of what the pass owes `teammate.findings`, from the same newest-64 `readPatchReceipts` scan. */
+  owedPatches: FindingsBridgeOwedPatch[];
+  /** The teammate-inbox read's own source state, passed through. */
+  inboxState: TeammateSourceState;
+  /** The patch-receipt read's own state, passed through. */
+  receiptsState: 'healthy' | 'missing' | 'degraded';
+  /** True when the newest-64 receipt scan was full — older receipts may sit unobserved. */
+  receiptsFull: boolean;
+  /** True when the teammate-inbox read was tail-windowed — owed rows older than the window are unobserved. */
+  windowed: boolean;
+  /** The bridge's own coverage rule: a tail-windowed inbox read whose oldest observed row is newer than the watermark may have skipped recorded rows still past it — unobserved, so never candidates; the owed set is then a proven floor, not a total. */
+  coverageGap: boolean;
+}
+
+/**
+ * Lock-free observation of what `bridgeTeammateFindings` still owes the
+ * `teammate.findings` topic: the durable watermark's `lastRowid` and
+ * `announcedPatchIds` against the same bounded reads the pass itself uses —
+ * `readTeammateTexts({ includeAnswered: true })` and `readPatchReceipts` —
+ * filtered by the pass's own postable checks. A missing watermark reads as
+ * rowid 0 with an empty announced ring, exactly the first-pass semantics;
+ * a corrupt one reports 'corrupt' rather than the silent reset the writer
+ * refuses. Never creates, locks, chmods or repairs anything; a read taken
+ * mid-pass can see a watermark one pass stale, which only ever over-counts
+ * owed rows transiently — the next pass's store dedupe makes the repost a
+ * 'duplicate', never a double finding.
+ */
+export function readFindingsBridgePending(options: {
+  runsDir?: string;
+  now?: () => number;
+  readTexts?: typeof readTeammateTexts;
+  readReceipts?: typeof readPatchReceipts;
+} = {}): FindingsBridgePendingRead {
+  const now = options.now ?? (() => Date.now());
+  let inbox: ReturnType<typeof readTeammateTexts>;
+  try {
+    inbox = (options.readTexts ?? readTeammateTexts)({ runsDir: options.runsDir, includeAnswered: true, now });
+  } catch {
+    inbox = { sourceState: 'degraded', texts: [] };
+  }
+  let receipts: ReturnType<typeof readPatchReceipts>;
+  try {
+    receipts = (options.readReceipts ?? readPatchReceipts)({ runsDir: options.runsDir });
+  } catch {
+    receipts = { state: 'degraded', receipts: [] };
+  }
+  const base = {
+    owed: [] as FindingsBridgeOwedRow[], owedPatches: [] as FindingsBridgeOwedPatch[],
+    inboxState: inbox.sourceState, receiptsState: receipts.state,
+    receiptsFull: receipts.receipts.length >= PATCH_RECEIPT_SCAN_MAX,
+    windowed: inbox.windowed === true, coverageGap: false,
+  };
+  let watermark: WatermarkRead | null | undefined;
+  try { watermark = readWatermark(imessageStateDir(options.runsDir)); } catch { watermark = undefined; }
+  if (watermark === undefined) return { ...base, state: 'unavailable', lastRowid: null, watermarkAt: null };
+  if (watermark === null) return { ...base, state: 'corrupt', lastRowid: null, watermarkAt: null };
+  const watermarkAt = watermark.at !== null && Number.isFinite(Date.parse(watermark.at)) ? watermark.at : null;
+  const nowMs = now();
+  const announced = new Set(watermark.announcedPatchIds);
+  // The same coverage bound the pass applies: a tail-windowed read that
+  // observed nothing below the watermark may have skipped owed rows.
+  const oldestObserved = inbox.texts.reduce((min, row) => Math.min(min, row.rowid), Number.POSITIVE_INFINITY);
+  const coverageGap = inbox.windowed === true && watermark.lastRowid + 1 < oldestObserved;
+  const owed = inbox.texts
+    .filter((row) => row.rowid > watermark.lastRowid)
+    .filter((row) => !isPatchFrameText(row.text))
+    .filter((row) => nowMs - Date.parse(row.at) <= CHANNEL_BUS_TTL_MS)
+    .filter((row) => teammateFindingEnvelope(row) !== null)
+    .map((row) => ({ rowid: row.rowid, senderId: row.senderId, at: row.at, text: row.text }));
+  const owedPatches = receipts.receipts
+    .filter((receipt) => receipt.outcome === 'verified' && !announced.has(receipt.id))
+    .filter((receipt) => nowMs - Date.parse(receipt.completedAt) <= CHANNEL_BUS_TTL_MS)
+    .map((receipt) => ({
+      id: receipt.id, senderId: receipt.senderId, completedAt: receipt.completedAt,
+      ...(receipt.sha256 !== undefined ? { sha256: receipt.sha256 } : {}),
+      ...(receipt.parts !== undefined ? { parts: receipt.parts } : {}),
+    }));
+  return { ...base, state: 'ok', lastRowid: watermark.lastRowid, watermarkAt, owed, owedPatches, coverageGap };
 }

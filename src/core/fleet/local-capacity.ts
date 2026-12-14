@@ -92,7 +92,7 @@ export function computeLocalCapacity(input: LocalCapacityInput): LocalCapacityRe
 }
 
 /** Local workers' resident GB: process rows under the worktree root, attributed per job, for jobs on the local lane. */
-export async function readWorkerSamplesGb(deps: { root?: string; ps?: () => Promise<string>; workers?: () => Promise<{ job: string; lane: string }[]> } = {}): Promise<number[]> {
+async function readWorkerSamplesGb(deps: { root?: string; ps?: () => Promise<string>; workers?: () => Promise<{ job: string; lane: string }[]> } = {}): Promise<number[]> {
   try {
     const [{ listLiveWorkers }, procs, { homedir }, { join }] = await Promise.all([
       import('./runs-live-workers.js'), import('../../cli/fleet-procs.js'), import('node:os'), import('node:path')]);

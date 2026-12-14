@@ -229,7 +229,9 @@ describe('session controls', () => {
     h.engine.setControlDefaults!({ seatId: 'claude-a', effort: 'max' });
     const id = create();
     expect(h.engine.getSession(id)!.controls).toEqual({ effort: 'max', permissionMode: 'plan' });
-    expect(statSync(join(h.root, 'control-defaults.json')).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(join(h.root, 'control-defaults.json')).mode & 0o777).toBe(0o600);
+    }
     // Grok takes plan but not "max".
     const grok = create('grok');
     expect(h.engine.getSession(grok)!.controls).toEqual({ permissionMode: 'plan' });
@@ -419,8 +421,10 @@ describe('attachments', () => {
     const id = create();
     const item = h.engine.saveAttachment!(id, { name: 'spec.md', mime: 'text/markdown', dataBase64: b64('# spec') });
     const dir = join(h.root, 'attachments', id);
-    expect(statSync(dir).mode & 0o777).toBe(0o700);
-    expect(statSync(item.ref.slice(1)).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') {
+      expect(statSync(dir).mode & 0o777).toBe(0o700);
+      expect(statSync(item.ref.slice(1)).mode & 0o777).toBe(0o600);
+    }
 
     h.engine.sendTurn(id, 'no files here');
     expect(h.children[0]!.argv).not.toContain('--add-dir');

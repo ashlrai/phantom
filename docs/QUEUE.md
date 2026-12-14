@@ -1354,6 +1354,17 @@ retry, promotion of HOLD/PROPOSED, dispatch, or merge.
 missing operands fail before mutation. All commands support `--json`, including
 errors; failures return exit code 1. `list` and JSON export do not create files.
 
+Under `--json`, a failure prints the standard command envelope
+`{schemaVersion:1, command, error:{code, message, fix}}` on stdout — the same
+shape the node, fleet and org verbs answer — for the job commands and every
+other `phm queue` verb (`stuck`, `supply`, `stats`, `report`, `yield`, `wait`,
+`batches`, `autofill`, `visits-sync`, `dedupe`, `dupcheck`, `coalesce`,
+`supersede`, `top`, `lane`, `drop`). Argument refusals carry `code: "usage"`;
+the steering verbs keep their refusal vocabulary (`job-not-found`,
+`lane-closed`, `queue-missing`, `queue-busy`, `queue-too-large`) as
+`error.code`. Text mode is unchanged: the message on stderr, the same exit
+code.
+
 ## Contract and interoperability
 
 The canonical TypeScript contract and runtime validator are in
@@ -1835,7 +1846,18 @@ holds take effect before the next dispatcher tick. A missing `HOLD` file
 means no operator holds. An unreadable file produces an error and exit 2.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
-still reported. Legacy snapshots without usable fleet admission evidence
+still reported. The report names the recorded stop so the empty lane list
+never reads as an evaluated all-clear: `fleet_stop`/`fleet_stop_why` carry
+the same verdict `phm fleet unfed` reports as `fleetStop`/`fleetStopWhy`
+(`admission_stopped` for a pause or tripped launch gate, `global_admission`
+for a spent fleet cap, launch budget, explicit stop or declined admission,
+with the reason assembled only from status.json's own fields), and
+`admission_closed` marks the ticks whose pause or admission evidence
+actually suppressed the verdicts — a spent launch budget records
+`global_admission` while leaving the lanes evaluated, so `lanes: []` is the
+stop's verdict only when `admission_closed` is true. Text mode prints the
+stop line in place of `No starved lanes.` whenever verdicts were
+suppressed. Legacy snapshots without usable fleet admission evidence
 retain lane-local verdicts. If admission publishes a timestamp, it must
 match `last_tick` to affect the verdict.
 `lane-starve` requires a readable `last_tick` at most 60 seconds old and no
@@ -1995,8 +2017,13 @@ dispatcher is not admitting — load gate tripped or paused), blocked by the glo
 cap, or ok. `global.closed` is the fleet verdict (cap, gate or pause) and
 `global.non_cap_closed` marks a block the cap cannot explain. It does not probe
 the host or launch work. It exits 1 when any lane is admission closed or blocked
-by the global cap with 5 or more jobs queued. Other waits are
-`ashlr fleet lane-idle`, which explains each under-target lane from the same verdict as held, nothing queued, admission closed, blocked by the global cap, or queued work not launching.
+by the global cap with 5 or more jobs queued. Its verdict needs a fresh
+`status.json`: `last_tick` must parse, not be in the future, and be within two
+minutes of now — the same freshness rule `fleet unfed` applies. `--json` carries
+`statusAsOf` and `statusFresh`; a stale or untimestamped snapshot is still listed
+as the last published state, flagged never live, and the command exits 2.
+Other waits are
+`ashlr fleet lane-idle`, which explains each under-target lane from the same verdict as held, nothing queued, admission closed, blocked by the global cap, or queued work not launching. Its verdict needs a fresh `status.json`: `last_tick` must parse, not be in the future, and be within two minutes of now — the same freshness rule `fleet unfed` applies. `--json` carries `statusAsOf` and `statusFresh`; a stale or untimestamped snapshot is still listed as the last published state, flagged never live, and the command exits 2.
 
 These lane reports count availability against the **launch target**: the lane's
 configured `target` tightened by the `effective_target` the fleet controller
@@ -2060,7 +2087,8 @@ a held or drained lane has an unknown READY count — the total is unknown
 whether or not a lane is starved; with no starved lane and a known total it
 reports zero.
 The command exits 1 when a lane is starved. The same data is the `starved` object of the
-`fleet.lanes.v1` read (`phm fleet lanes --json`, `GET /api/fleet/lanes`): per lane
+`fleet.lanes.v1` read (`phm fleet lanes --json`, `GET /api/fleet/lanes`), whose envelope
+carries `readOnly: true` — the projection writes nothing: per lane
 `free_slots` (slot target minus running, 0 when held or drained), `ready_rows` and `starved_since`,
 plus read-level `open_rows` — the lane-open READY rows (no lane hint) the market
 may place on eligible executors that accept open work. Open supply keeps a free
@@ -2098,7 +2126,10 @@ reports zero free slots even when lane occupancy or the configured target is
 unknown. The missing lane measurements stay null. Without usable fleet admission
 evidence, the starvation view uses lane-local headroom.
 `phm fleet lane-supply` and the Fleet lane-supply API use the same free-slot
-measurement for their idle alarms. A confirmed fleet stop clears the alarm,
+measurement for their idle alarms. The report carries `readOnly: true` beside
+`fleet.lane-supply.v1` — the marker the sibling fleet read reports set on
+their `--json` envelopes, since it only reads the lane console snapshot and
+the self-tick record and writes nothing. A confirmed fleet stop clears the alarm,
 and limited shared capacity bounds the reported free slots. The lane's target
 and running count remain visible separately.
 An idle alarm also requires a known zero lane-open READY count. If shared
@@ -2120,10 +2151,15 @@ unknown unless another source supplies a current reading, so it cannot keep a
 lane marked drained after reset.
 
 Each lane in the `fleet.lanes.v1` read also carries one `health` verdict:
-`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`
-or `drained` and a one-line reason that starts with the state, for example
-`starved: 5 free slots, 0 ready rows for 40 min`. When two apply the order is
-drained, held, starved, wasteful. A lane is drained when its credit is spent —
+`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`,
+`drained` or `unknown` and a one-line reason that starts with the state, for
+example `starved: 5 free slots, 0 ready rows for 40 min`. When two apply the
+order is drained, held, starved, wasteful. `ok` is earned by measured activity —
+a lane whose queue depth, live jobs, launches and merges all read absent has no
+evidence any detector could run on, so its verdict is `unknown` rather than a
+green ok the missing sources cannot support; any one measured signal is enough
+to earn `ok`, and the evidence-backed verdicts above still win on partial
+reads. A lane is drained when its credit is spent —
 the display percent at zero, or the launch gate's own quota verdict: the
 `status.budget` entry's `weekly_used_pct` remainder or `credits_remaining` at
 zero, the same minimum the market applies without a freshness gate of its own,
@@ -2134,6 +2170,17 @@ window and fewer than 1 PR per 5 starts merged. The schema id stays `fleet.lanes
 same `health`, which the 2D map, the 3D map and the desktop lane card show as a
 colored badge with the reason as its tooltip; `phm fleet lanes` prints a line for
 each lane that is not ok.
+
+`ashlr fleet lane-stall [--min-minutes N] [--json]` lists unfinished jobs older
+than N minutes (default 45) on lanes whose status.json reports running 0,
+grouped by lane; age is the `.line` marker's modification time under
+`queue/run`. It exits 1 when it finds stalls or cannot read the markers, 0 when
+none, and 2 on bad usage or a missing, unreadable, invalid or stale
+status.json. The verdict needs a fresh `status.json`: `last_tick` must parse,
+not be in the future, and be within two minutes of now — the same freshness
+rule `fleet unfed` applies. `--json` carries `statusAsOf` and `statusFresh`; a
+stale or untimestamped snapshot still lists the last published state, flagged
+never live, and the command exits 2.
 
 Locks are never stolen on age or PID heuristics. If a writer crashes, an operator
 must confirm that no writer is running before removing its orphaned
@@ -2325,7 +2372,7 @@ project's community agent-pickable labels (`good first issue` and
 `help wanted` — the maintainer-applied starter-queue marks CONTRIBUTING.md
 names for new contributors — or `agent-ready`, the triage lane's mark that
 the expected outcome and a way to verify it are clear),
-unchecked root `ROADMAP.md` items and `// TODO(owner)` source comments. The
+unchecked `ROADMAP.md` and `docs/ROADMAP*.md` items and `// TODO(owner)` source comments. The
 checkout-local sources resolve the `@ashlr/phantom` checkout containing the
 working directory — a subdirectory of the checkout works the same — and report
 `unknown` outside one, so a foreign repository's files are never emitted as
@@ -2344,9 +2391,8 @@ the in-flight skips described below. An
 unavailable source is `unknown` and carries a `fix` naming what would let it
 read — the same remediation `--contributor` prints, `checkoutElsewhere`
 field included when the elsewhere probe finds a conventional-location
-clone — though an absent root
-`ROADMAP.md` is not
-unavailable: it is a positive read of zero unchecked items (`ok`, count 0),
+clone — though absent roadmap files are not
+unavailable: they are a positive read of zero unchecked items (`ok`, count 0),
 the same missing-file split an absent `router-queue.md` gets below; if the
 queue file exists but cannot be read — unreadable or over the 32 MiB
 read bound — no lines are emitted because deduplication cannot
@@ -2452,7 +2498,10 @@ ranking once when an emitted line in the leading tier carries the mark —
 a starter that only reached the landed or flagged tiers still counts
 under `promoted` but never leads, so it makes no first-place claim — and
 the JSON report counts the starter lines under `promoted` (zero when
-every marked candidate was already queued or deduped away). Checkout-local suggestions
+every marked candidate was already queued or deduped away) and the
+leading-tier starters under `promotedLeading` — the count behind the
+text notice's first-place claim, which `promoted` alone cannot express
+since READY lines carry no per-line starter mark. Checkout-local suggestions
 (ROADMAP items, TODO comments) stay unclassified
 and keep their `file:line` source as the path evidence: their privacy
 depends on which checkout they were read from.
@@ -2460,9 +2509,9 @@ Without `--lane` and `--n`, `fleet supply` retains its batch activity report,
 which reads `metrics/jobs.jsonl` under the same resolved runs dir.
 
 `--contributor` is the same scan aimed at an outside contributor's agent
-instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--json]`
+instead of an idle lane: `phm fleet supply --contributor [--n <n>] [--skip <n>] [--json]`
 lists the deduplicated candidates as items — `kind` (`issue`, `roadmap` or
-`todo`), `ref` (the issue number, `ROADMAP.md` line or `file:line`), `title`,
+`todo`), `ref` (the issue number, a `ROADMAP*.md` file:line or `file:line`), `title`,
 the producing scan's `guidance` when it attached one, a fetchable `url`
 (the issue's page for issue items, the file's `blob/master` URL `#L<n>`
 anchored to the ref's line for checkout-local `file:line` refs — absent when
@@ -2528,7 +2577,9 @@ a validated 0 reports verbatim in the JSON while text mode prints the
 count only when positive, since zero reactions is the unremarkable
 default) —
 under
-schema `fleet.supply-contributor.v1`, whose `guide`
+schema `fleet.supply-contributor.v1` — `readOnly: true`, the marker the
+sibling fleet read reports carry, since the listing only reads and writes
+nothing — whose `guide`
 field names `docs/CONTRIBUTE-WITH-AN-AGENT.md`, whose `guideUrl` field
 carries that doc's fetchable `blob/master` URL, whose `readiness` field
 names the `phm node contributor status --json` command that reports this
@@ -2576,7 +2627,11 @@ reached the landed or flagged tier lists last, so it makes no first-place
 claim. It takes no `--lane` (there is
 no fleet lane to hint) and never reads `queue/router-queue.md`, so a missing
 or oversized queue file cannot degrade it; `--n` bounds the page and defaults
-to 20. The report also carries `inFlight`: the open pull requests whose title
+to 20, and `--skip <n>` reads the next window of the same ranked list past
+the first page — the report's `skip` field echoes the offset and `nextSkip`
+names the `--skip` that reaches the following window while supply remains,
+so items ranked past `--n` stay reachable instead of `available` counting
+work no flag could emit. The report also carries `inFlight`: the open pull requests whose title
 or body closes one of the listed issues (`Fixes #N`, `Closes: #N`,
 `Resolves https://github.com/ashlrai/phantom/issues/N` — the same closing
 keywords GitHub itself honors, with the optional colon separator and the
@@ -2725,6 +2780,10 @@ Run `phm queue yield --since 24h --json` to compare generators from the local
 `metrics/jobs.jsonl` ledger. The Metrics screen shows the same 24-hour report.
 Events in the window are joined by job ID. Job lifecycle evidence comes from
 `jobs.jsonl` and draft or rejection decisions come from `generation.jsonl`.
+Each journal is read only through its newest bounded tail — 32 MiB of
+`jobs.jsonl`, 4 MiB of `generation.jsonl` — and when older rows were cut the
+report sets `jobsTruncated`/`generationTruncated` and the text view says so,
+so window counts are a disclosed lower bound rather than silently partial.
 Decision rows use their own timestamps even if they carry outcome fields.
 An observed `src` takes precedence
 over the job ID pattern. A missing or case-insensitive `unknown` source
@@ -2823,7 +2882,9 @@ case-insensitive `unknown` values withhold the share and cannot establish
 a recurring refusal. Attributed decisions can still establish recurrence.
 
 Run `phm fleet lane-reward --json` to see reward and measured token usage by
-lane. The report attributes a PR outcome that carries only a URL when exactly
+lane. The report carries `readOnly: true` beside `fleet.lane-reward.v1` —
+the marker the sibling fleet read reports set on their `--json` envelopes,
+since it only reads the jobs ledger and writes nothing. The report attributes a PR outcome that carries only a URL when exactly
 one distinct job in the retained jobs ledger claims that PR. GitHub PR URLs
 match across repository casing and a trailing slash. Other URL forms require
 an exact match. Each job receipt contributes claims from all populated URL
@@ -3139,7 +3200,10 @@ least two matching records; it does not prove
 a job is still blocked. `phm fleet ready-supply` reports the same lane-open
 rows as `unhinted` (`total`, `phantom`, `filler` split by the `RQ-PHX-` id
 rule): supply the market can place on any lane that accepts open work, which the planner counts
-toward its supply floor. The plain-text command shows the same repeat counts.
+toward its supply floor. The field is `null` when the count cannot be proven —
+a missing or over-bound `ready.tsv`, a parse the row bound cut short, or a
+dropped row no market-invalid verdict explains can each hide open rows — never
+a fabricated zero; a healthy empty queue still reports a measured zero. The plain-text command shows the same repeat counts.
 Counts cover the bounded readable queue and log snapshot, before display
 limits; check `sources` for missing or degraded evidence. Unavailable health
 counts are `null`; a readable empty source counts as zero. Lane filters omit

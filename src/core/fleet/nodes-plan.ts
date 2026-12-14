@@ -54,6 +54,7 @@ interface PlanAssignment { job: string; node: string; lane?: string; why: string
 interface PlanUnassigned { lane: string; jobs: number; why: string }
 export interface NodesPlan {
   schema: typeof NODES_PLAN_SCHEMA;
+  readOnly: true;
   as_of: string;
   nodes: PlanNode[];
   assignable: PlanAssignment[];
@@ -223,7 +224,7 @@ export function buildNodesPlan(view: NodesView, queue: QueueOrderV1 | null, extr
     }
     if (alreadyRunning > 0) reasons.push(`${alreadyRunning} ${alreadyRunning === 1 ? 'job is' : 'jobs are'} already running on a computer and ${alreadyRunning === 1 ? 'is' : 'are'} not replanned`);
   }
-  return { schema: NODES_PLAN_SCHEMA, as_of: view.asOf, nodes, assignable, unassigned, unassigned_reasons: [...starved.values()], reasons };
+  return { schema: NODES_PLAN_SCHEMA, readOnly: true, as_of: view.asOf, nodes, assignable, unassigned, unassigned_reasons: [...starved.values()], reasons };
 }
 
 interface NodesPlanDeps { view: NodesViewDeps; readQueue(): Promise<QueueOrderV1> }

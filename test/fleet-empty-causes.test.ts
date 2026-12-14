@@ -220,6 +220,21 @@ describe('phm fleet empty-causes', () => {
     expect(out[1]).toBe('0 empty runs classified (newest 40), jobs ledger unavailable');
   });
 
+  it('discloses a cut jobs ledger as ledgerTruncated in JSON and a note in text', async () => {
+    const { runs, wt } = await fixture();
+    // Over the 8 MiB ledger bound: one torn pad line, then the finish row the
+    // retained tail still classifies.
+    await writeFile(join(runs, 'metrics', 'jobs.jsonl'),
+      `${'x'.repeat(8 * 1024 * 1024)}\n` +
+      JSON.stringify({ event: 'finish', job: 'RQ-AUTH', lane: LANE, empty: true, exit_code: 1, tokens_total: null, ts: '2026-11-10T10:12:00Z' }) + '\n');
+    const { code, out } = await run(['--lane', LANE, '--json'], runs, wt);
+    expect(code).toBe(0);
+    expect(JSON.parse(out[0]!)).toMatchObject({ ledgerTruncated: true, total: 3 });
+    const text = await run(['--lane', LANE], runs, wt);
+    expect(text.out[0]).toMatch(/^Job history covered only the newest 8 MiB of metrics\/jobs\.jsonl; older rows were not counted\.$/);
+    expect(text.out[1]).toBe(`${LANE}: empty rate 0.75 (3 of 4 ended launches, window 20)`);
+  });
+
   it('rejects bad flags and requires a lane', async () => {
     const root = await mkdtemp(join(tmpdir(), 'empty-causes-args-'));
     dirs.push(root);

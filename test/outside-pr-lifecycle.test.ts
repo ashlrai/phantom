@@ -30,6 +30,8 @@ const outcome = (over: Record<string, unknown> = {}) => line({
   reviews: { decision: 'APPROVED', latest: 1 },
   ci: 'success',
   diff: { additions: 12, deletions: 3, changedFiles: 2 },
+  baseRefName: 'master',
+  baseIsDefault: true,
   reverted: 'no',
   ...over,
 });
@@ -116,6 +118,36 @@ describe('foldOutsidePrOutcomeJournal', () => {
     // The open cannot know merge-time facts: no diff fields, no deployment.
     expect(candidates[0]!.pr).not.toHaveProperty('deployedToProduction');
     expect(candidates[0]!.pr).not.toHaveProperty('additions');
+  });
+
+  it('stamps deployedToProduction only on a recorded default-base verdict', () => {
+    const onDefault = foldOutsidePrOutcomeJournal(outcome(), NOW_MS);
+    expect(onDefault.candidates.find((c) => c.kind === 'pr.merged')!.pr.deployedToProduction).toBe(true);
+
+    // A merge into a recorded non-default base (a stacked PR), an
+    // unrecorded verdict, a malformed verdict and a pre-fields row all
+    // stay unstamped — missing deployment evidence earns no credit.
+    for (const over of [
+      { baseRefName: 'feature/parent', baseIsDefault: false },
+      { baseRefName: 'master', baseIsDefault: null },
+      { baseRefName: null, baseIsDefault: null },
+      { baseIsDefault: 'yes' },
+      { baseRefName: undefined, baseIsDefault: undefined },
+    ] as const) {
+      const { candidates } = foldOutsidePrOutcomeJournal(outcome(over), NOW_MS);
+      const merged = candidates.find((c) => c.kind === 'pr.merged')!;
+      expect(merged.pr).not.toHaveProperty('deployedToProduction');
+    }
+    // The pre-fields row — neither field present at all — parses the
+    // same honest unknown.
+    const preFields = foldOutsidePrOutcomeJournal(line({
+      v: 1, kind: 'fleet.outside-pr-outcome.v1', at: RECORDED_AT,
+      repo: 'ashlrai/phantom', number: 42, title: 't', author: null,
+      agent: null, model: null, mergedAt: MERGED_AT, createdAt: null,
+      reviews: null, diff: null, reverted: 'no',
+    }), NOW_MS);
+    expect(preFields.candidates.find((c) => c.kind === 'pr.merged')!.pr)
+      .not.toHaveProperty('deployedToProduction');
   });
 
   it('reports unknown agent and omits diff fields the journal never recorded', () => {

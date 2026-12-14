@@ -52,6 +52,10 @@ export async function cmdFleetKeptLanded(args: string[], deps: FleetKeptLandedDe
     console.log(json ? JSON.stringify(report) : [...report.worktrees.map(keptLandedLine), report.summary].join('\n'));
     return 0;
   } catch {
+    // --json still answers with the report envelope — the same shape the
+    // unfed/lane-starve/dead-heads family uses — so a script never parses
+    // prose on stderr for the failure verdict.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.kept-landed.v1', readOnly: true, error: 'unable to scan kept worktrees' }));
     console.error('fleet kept-landed: unable to scan kept worktrees');
     return 1;
   }

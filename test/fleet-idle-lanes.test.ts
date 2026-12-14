@@ -144,12 +144,49 @@ it('handles help and rejects unknown or duplicate flags without reading status',
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   const reader = vi.fn();
   expect(await cmdFleetIdleLanes(['--help'], reader)).toBe(0);
+  expect(await cmdFleetIdleLanes(['--json', '--help'], reader)).toBe(0);
+  expect(await cmdFleetIdleLanes(['--help', '--json'], reader)).toBe(0);
   expect(await cmdFleetIdleLanes(['--bad'], reader)).toBe(2);
   expect(await cmdFleetIdleLanes(['--json', '--json'], reader)).toBe(2);
   expect(reader).not.toHaveBeenCalled();
 });
 
+it('marks both the lane report and the status-failure envelope readOnly like the sibling lane reports', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const reader = await fixture(statusDoc({ codex: { running: 0, target: 2, queued: 3, held: false } }));
+  expect(await cmdFleetIdleLanes(['--json'], reader)).toBe(1);
+  expect(JSON.parse(output.mock.calls[0]![0]).readOnly).toBe(true);
+  const enoent = Object.assign(new Error('missing'), { code: 'ENOENT' });
+  expect(await cmdFleetIdleLanes(['--json'], async () => { throw enoent; })).toBe(2);
+  const body = JSON.parse(output.mock.calls.at(-1)![0]);
+  expect(body.readOnly).toBe(true);
+  expect(body.error).toContain('No dispatcher status at ');
+});
+
 it('loads idle-lanes through the generated fleet registry', async () => {
   const module = await FLEET_SUBCOMMAND_LOADERS['idle-lanes']!();
   expect(module.cmdFleetIdleLanes).toBe(cmdFleetIdleLanes);
+});
+
+it('answers --json usage refusals with the report envelope on stdout', async () => {
+  const output = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  const reader = vi.fn(async () => { throw new Error('must not read'); });
+  // --json can sit after the flag that fails, so the envelope reads it off
+  // raw argv — the same rule fleet supply's work mode follows.
+  for (const args of [['--stuck-after', 'abc', '--json'], ['--json', '--bogus'], ['--json', '--json']]) {
+    output.mockClear();
+    expect(await cmdFleetIdleLanes(args, reader)).toBe(2);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({
+      schema: 'fleet.idle-lanes.v1', readOnly: true, error: expect.stringContaining('Usage: ashlr fleet idle-lanes'),
+    });
+    expect(error).toHaveBeenCalled();
+  }
+  expect(reader).not.toHaveBeenCalled();
+  // Text mode keeps the refusal on stderr and prints nothing to stdout.
+  output.mockClear();
+  error.mockClear();
+  expect(await cmdFleetIdleLanes(['--bogus'], reader)).toBe(2);
+  expect(output).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalled();
 });

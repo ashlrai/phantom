@@ -344,8 +344,10 @@ function escapeRe(value: string): string {
  */
 export function resolveAttachmentRefs(text: string, dir: string, home: string = homedir()): ResolvedAttachments {
   const spellings = [dir];
-  if (home && dir.startsWith(`${home}/`)) spellings.push(`~${dir.slice(home.length)}`);
-  const pattern = new RegExp(`@(${spellings.map(escapeRe).join('|')})/([0-9a-f]{8}-[A-Za-z0-9._-]{1,140})`, 'g');
+  if (home && (dir.startsWith(`${home}/`) || dir.startsWith(`${home}\\`))) {
+    spellings.push(`~${dir.slice(home.length)}`);
+  }
+  const pattern = new RegExp(`@(${spellings.map(escapeRe).join('|')})[/\\\\]([0-9a-f]{8}-[A-Za-z0-9._-]{1,140})`, 'g');
   const files: string[] = [];
   const out = text.replace(pattern, (whole, _prefix: string, stored: string) => {
     // A trailing sentence period is punctuation, not part of the name.

@@ -34,7 +34,7 @@ function org(sessions: object[], receipts?: ReturnType<typeof receipt>[]) {
 const computer = (name: string, extra: Partial<NodeRow> = {}): NodeRow => ({ name, isSelf: false, reachable: true, lastSeen: AT, phantom: 'running',
   heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 8e9, freeMemoryPercent: 'unknown', diskFreeBytes: 'unknown', load: 'unknown', cpuHeadroomPercent: 50, lanes: ['claude'], auth: 'unknown', jobsRunning: [], openJobs: 'unknown', fencedJobs: 'unknown',
   freeSlots: 1, stateCode: 'ready', state: 'ready for work', joined: true, joinCommand: null, ...extra });
-const computers = (nodes: NodeRow[], reasons: string[] = []): NodesView => ({ schema: NODES_SCHEMA, schemaVersion: 1, asOf: AT, self: 'node-a', registry: 'local', nodes, reasons });
+const computers = (nodes: NodeRow[], reasons: string[] = []): NodesView => ({ schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf: AT, self: 'node-a', registry: 'local', nodes, reasons });
 const usage = { v: 1, generatedAt: AT, asOf: AT, sources: { status: 'healthy', apiSpend: 'missing', jobs: 'missing' }, apiSpend: null, jobsMalformedRows: null, lanes: [
   { lane: 'claude', window: 'weekly', usedPct: 41.6, creditsRemaining: null, deadSignal: null },
   { lane: 'devin', window: 'credits', usedPct: null, creditsRemaining: 12, deadSignal: null },

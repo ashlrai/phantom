@@ -112,6 +112,7 @@ export function communitySeatLines(report: CommunitySeatsReportFields): string[]
     lines.push(`  community-seat coverage: ${report.community_seats_ignored} journal lines failed validation and were not joined`);
   }
   if (coverage !== null) {
+    lines.push(`  community-seat coverage: newest outside-PR scan ${coverage.scan_at}`);
     if (coverage.source_state !== 'healthy') {
       lines.push(`  community-seat coverage: newest scan row reports sourceState '${coverage.source_state}'`);
     }

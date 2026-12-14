@@ -5,6 +5,7 @@
  * clone fetches them directly instead of guessing the tracker. Text mode
  * prints the same repository line over the plan.
  */
+import { existsSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodeContributor } from '../src/cli/node-contributor.js';
 import {
@@ -55,6 +56,20 @@ describe('contributor plan names its repository', () => {
     expect(plan.broker.specUrl).toBe(`${plan.repoUrl}/blob/master/${CONTRIBUTOR_SPEC}`);
   });
 
+  it('every advertised repo-relative path exists in the checkout', () => {
+    // The plan's today/spec/guide paths become blob URLs an outside
+    // contributor's agent fetches verbatim — a renamed or moved doc would
+    // 404 every onboarding surface while the URL-shape tests above still
+    // pass, so the paths themselves are pinned against the tree.
+    const plan = contributorPlan();
+    const advertised = [...new Set([...plan.today.map(p => p.path), plan.guide, plan.broker.spec])];
+    for (const path of advertised) {
+      expect(path.startsWith('/') || path.split('/').includes('..')).toBe(false);
+      expect(existsSync(new URL(`../${path}`, import.meta.url)),
+        `${path} is advertised but missing from the checkout`).toBe(true);
+    }
+  });
+
   it('every verb answer names the repo its repo-relative paths resolve against', () => {
     for (const v of CONTRIBUTOR_VERBS) {
       const answer = contributorVerbAnswer(v);
@@ -76,7 +91,7 @@ describe('contributor CLI surfaces the repository', () => {
     expect(log).toHaveBeenCalledTimes(1);
     const plan = JSON.parse(log.mock.calls[0]![0] as string);
     expect(plan).toMatchObject({
-      command: 'contributor', repo: 'ashlrai/phantom',
+      command: 'contributor', readOnly: true, repo: 'ashlrai/phantom',
       repoUrl: 'https://github.com/ashlrai/phantom',
       broker: { specUrl: 'https://github.com/ashlrai/phantom/blob/master/docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md' },
     });
@@ -107,7 +122,7 @@ describe('contributor CLI surfaces the repository', () => {
       { localNodes, ghAuth: () => 'ok', ghScopes: () => 'unknown', fork: () => 'unknown', providerSignIn: () => ({}), npmRegistry: () => 'ok', githubGit: () => 'ok', githubApi: () => 'ok' })).toBe(0);
     const out = JSON.parse(log.mock.calls[0]![0] as string);
     expect(out).toMatchObject({
-      verb: 'status', enrolled: false, repo: 'ashlrai/phantom',
+      verb: 'status', readOnly: true, enrolled: false, repo: 'ashlrai/phantom',
       repoUrl: 'https://github.com/ashlrai/phantom', localNodes: [],
     });
     expect(out.today[0].url).toContain('https://github.com/ashlrai/phantom/blob/master/');

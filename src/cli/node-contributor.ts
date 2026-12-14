@@ -1,13 +1,13 @@
-/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine and free disk space on the home filesystem. */
+/** `phm node contributor [join|status|leave] [--json]`: planned public compute enrollment. Thin: core/drive/nodes/contributor.ts holds the plan; status and leave read this machine's Node.js runtime verdict, this build's phm version and its drift against the checkout — or, when no checkout version exists to compare, against the latest published release — local-registry nodes and the node-pool configuration that decides whether that registry is this machine's authority, installed agent CLIs, the local-model lane state (local-lanes.json's plan and, when it advertises caps, the loopback oMLX endpoint verdict — the join reply's own localLanes/localLaneInit pair), git presence, author-identity and commit-signing verdicts, npm verdict, the advisory pnpm verdict and its pinned-version read the parallel-worktree install needs, npm-registry route verdict, github.com git-route verdict and api.github.com route verdict, gh verdict (sign-in state or absent), the gh credential's repo-scope verdict, the signed-in account's fork verdict, provider sign-in verdicts, phantom-checkout presence — plus, when the working directory sits outside one, a conventional-location clone the elsewhere probe finds — that checkout's dependency state, whether git can run repository commands inside it, whether its working tree carries the source-tree entries the documented commands run from, whether its `origin` remote fetches the canonical repository, whether a configured remote pushes to a GitHub fork of it, whether git can authenticate a push to that fork remote, whether the checkout's `origin/master` tracking ref matches the head `git fetch origin` would write, memory headroom on this machine, free disk space on the home filesystem and the compute-capacity offer those readings feed (slots or the admission hold). */
 import { spawnSync } from 'node:child_process';
 import { statfsSync, statSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { homedir, totalmem } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
+import { CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_PLAN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_SPEC, CONTRIBUTOR_VERBS, CONTRIBUTOR_WORK_COMMAND, contributorAutoCapsHint, contributorBlockers, contributorCapsHint, contributorCheckout, contributorDisk, contributorForkPushUrl, contributorForkRemote, contributorForkRepo, contributorGitSigningVerdict, contributorGitVersion, contributorLeaveCommand, contributorLocalLaneEndpoint, contributorLocalLaneStaleness, contributorLocalNodes, contributorMemory, contributorNextStep, contributorNodeDrift, contributorOriginSync, contributorPhm, contributorPlan, contributorPnpmVersion, contributorProviderSignIn, contributorPushTransport, contributorRuntime, contributorSignedOutLanes, contributorUpstreamRemote, contributorVerbAnswer, type ContributorBlocker, type ContributorCheckout, type ContributorDepsVerdict, type ContributorDisk, type ContributorForkRemoteVerdict, type ContributorForkVerdict, type ContributorGhScopesVerdict, type ContributorGitIdentityVerdict, type ContributorGitRepoVerdict, type ContributorGitSigningRead, type ContributorGitSigningVerdict, type ContributorGitVerdict, type ContributorGitVersion, type ContributorGithubApiVerdict, type ContributorGithubGitVerdict, type ContributorLocalNode, type ContributorMemory, type ContributorNpmRegistryVerdict, type ContributorNpmVerdict, type ContributorOriginSyncVerdict, type ContributorPhm, type ContributorPnpmVerdict, type ContributorPnpmVersion, type ContributorProviderVerdict, type ContributorPushAuthVerdict, type ContributorReadiness, type ContributorRuntime, type ContributorTreeVerdict, type ContributorUpstreamRemoteVerdict, type ContributorVerb } from '../core/drive/nodes/contributor.js';
 import type { OmlxLanePlan } from '../core/local-runtime/omlx/models.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
-import { allocatableMemoryHeadroom } from '../core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, assessNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
 import { NODE_RUNTIME_MIN } from '../core/util/node-runtime.js';
 import { localPhmVersion } from '../core/drive/nodes/phm-version.js';
 import { NODE_PROVIDERS, PROVIDER_LOGIN_COMMANDS, binaryCandidates, executableFile, installedAgentClis, type NodeProvider, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
@@ -56,8 +56,9 @@ deployed yet, so the surface is a plan, not a service:
                 GitHub fork of it, whether git can authenticate a push to
                 that fork remote, whether the checkout's origin/master
                 tracking ref matches the head git fetch origin would
-                write, memory headroom on this machine and free disk space on the
-                home filesystem — and nextStep,
+                write, memory headroom on this machine, free disk space on the
+                home filesystem and the compute-capacity offer those readings
+                feed — and nextStep,
                 the single
                 highest-priority missing prerequisite those verdicts imply
                 (exit 0).
@@ -70,8 +71,25 @@ this machine as a local node (docs/add-a-computer.md), the team pool by invitati
 
 const VERB_SET = new Set<string>(CONTRIBUTOR_VERBS);
 
-function usageError(json: boolean, message: string): number {
+/** The contributor invocations that only read — the bare plan and `status` —
+ *  mark their --json envelopes `readOnly: true` like the sibling node
+ *  status/list/plan/result reports, so a usage failure on the same
+ *  invocation carries the marker too: a --json consumer tells a report from
+ *  an actionable reply without re-running the command to learn which it
+ *  almost got. `join` enrolls and `leave` revokes — action verbs whose
+ *  envelopes stay unmarked — and an unknown verb proves nothing about what
+ *  would have run, so those failures stay unmarked as well. The first
+ *  non-flag token is the would-be verb: stray flags ahead of it change
+ *  nothing (`--bogus status` still fails as status), and no positional at
+ *  all means the bare plan. */
+function usageReadOnly(rest: readonly string[]): boolean {
+  const first = rest.find(a => !a.startsWith('-'));
+  return first === undefined || first === 'status';
+}
+
+function usageError(json: boolean, message: string, readOnly = false): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor',
+    ...(readOnly ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm node contributor --help' } }));
   else console.error(`${message}\n${CONTRIBUTOR_USAGE}`);
   return 2;
@@ -107,6 +125,14 @@ const READINESS_POINTER = `Machine readiness: \`${CONTRIBUTOR_READINESS_COMMAND}
 // first run from dead-ending on "not deployed" without ever learning the
 // works-today join exists; --json carries the same command as `nodeJoin`.
 const NODE_JOIN_POINTER = `Offer this machine's compute: \`${CONTRIBUTOR_NODE_JOIN_COMMAND}\` joins it as a node in a local owner scope it creates itself and keeps the session live — single-host registry, credentials never pooled (docs/add-a-computer.md); the team pool stays by invitation (docs/NODES.md).`;
+// status's pool footer pointer: on a pool-configured Mac the works-today
+// compute offer is the pool path itself — the same verbs the `join --watch`
+// refusal names — never the standalone keep-alive join NODE_JOIN_POINTER
+// spells, which this machine's dispatcher refuses. It swaps in for
+// NODE_JOIN_POINTER only on the confirmed pool read; every other surface
+// keeps the plan-level pointer since the plan names the self-serve path a
+// non-pool machine takes.
+const NODE_POOL_POINTER = 'Offer this machine\'s compute through the team pool it is configured into: `phm node join --json` re-enrolls it and `phm node worker --runner <path>` holds the batch sessions (docs/NODES.md); the standalone `phm node join --owner <scope> --watch` keep-alive is refused on a pool Mac.';
 const PLAN_POINTER = `The full plan: ${CONTRIBUTOR_PLAN_COMMAND}`;
 // The pointer sentences JOIN_FIX joins for the one-line error fixes; text
 // reports print them one per line instead, the same footer planText lays out.
@@ -431,6 +457,17 @@ export interface ContributorDeps {
    *  allocatableMemoryHeadroom, the allocatable-share reading `phm node
    *  capacity` publishes. Status-only: join and leave never run it. */
   memory?: () => HostHeadroom | null;
+  /** Test seam for status's capacity read — the {slots, ramBytes, held}
+   *  offer assessNodeCapacity computes from this machine's RAM, the same
+   *  memory-headroom and free-disk readings the memory/disk verdicts already
+   *  pay for, so the field costs no third probe. Default: that assessment
+   *  over totalmem() and the resolved readings — the pre-lease offer a join
+   *  starts from (shareNodeCapacity's host-slot registry is runtime lease
+   *  state a readiness check neither reads nor mints), never the
+   *  lease-adjusted figure `phm node pool status` reports. A null return
+   *  leaves the field unreported, the same "check never ran" an absent
+   *  probe keeps. Status-only: join and leave never run it. */
+  capacity?: () => NodeCapacity | null;
 }
 
 /** The live file-presence verdict `phm node status` prints as
@@ -456,14 +493,31 @@ function withUnverifiedCaps(
   });
 }
 
+/** Why the local node registry could not be read — the classification
+ *  `phm node contributor status` reports as `localNodesStore` so a broken
+ *  ~/.ashlr/nodes store is named instead of reading as the same silent null
+ *  a pool witness produces. Kept to the store's own operator-facing
+ *  messages; anything else is 'unreadable', never a guessed cause. */
+type LocalNodesStoreReason = 'corrupt' | 'unsafe' | 'capacity' | 'invalid' | 'unreadable';
+
+function localNodesStoreReason(error: unknown): LocalNodesStoreReason {
+  const message = error instanceof Error ? error.message : '';
+  if (message === 'Drive nodes state file is corrupt') return 'corrupt';
+  if (message === 'Drive nodes state capacity exceeded') return 'capacity';
+  if (message === 'Invalid drive nodes state') return 'invalid';
+  if (/^(?:Unsafe drive nodes state|Private storage must be|Cannot create filesystem root)/.test(message)) return 'unsafe';
+  return 'unreadable';
+}
+
 /** status and leave's real read: the node records this machine holds in the standalone
  *  registry — the compute it already contributes through the path that works
  *  today. Mirrors `phm node lanes`' registry check: a pool Mac's nodes live on
  *  the primary's witness (null — this store is not their authority), a missing
  *  nodes.json is a positive "never joined" (`[]`, and the existsSync guard
  *  keeps the probe from creating the store since every transaction writes it
- *  back), and any read failure degrades to null — unknown stays unknown. */
-async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<readonly ContributorLocalNode[] | null> {
+ *  back), and any read failure degrades to null — unknown stays unknown, with
+ *  the store's own reason carried on `storeReason` so status can name it. */
+async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<{ nodes: readonly ContributorLocalNode[] | null; storeReason?: LocalNodesStoreReason }> {
   try {
     const [{ hasNodePool }, { DriveNodes, LocalNodesStore }, { ashlrHome },
       { canonicalPath, privateDirectory }, { join }, { existsSync },
@@ -471,14 +525,20 @@ async function readLocalNodes(binaryDeps: ProviderBinaryDeps = {}): Promise<read
       import('./node-pool.js'), import('../core/drive/nodes/index.js'), import('../core/cloud/store.js'),
       import('../core/universe/artifacts.js'), import('node:path'), import('node:fs'),
       import('../core/drive/nodes/provider-binary.js')]);
-    if (hasNodePool()) return null;
-    if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return [];
+    // A pool-configured Mac's nodes live on the primary's witness: nodePool
+    // already reports that known state, so the null carries no storeReason.
+    if (hasNodePool()) return { nodes: null };
+    if (!existsSync(join(ashlrHome(), 'nodes', 'nodes.json'))) return { nodes: [] };
     const store = new LocalNodesStore(privateDirectory(canonicalPath(join(ashlrHome(), 'nodes'))));
     const state = new DriveNodes(store).snapshot();
     // A pool witness store's nodes are remote workers, not this machine's joins.
-    if (state.pool !== undefined) return null;
-    return withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps);
-  } catch { return null; }
+    if (state.pool !== undefined) return { nodes: null };
+    return { nodes: withUnverifiedCaps(contributorLocalNodes(state), binaryDeps, unverifiedCliCaps) };
+  } catch (error) {
+    // The read failed — name the store's own reason so status can report the
+    // broken registry the fleet verbs would refuse on, not a silent null.
+    return { nodes: null, storeReason: localNodesStoreReason(error) };
+  }
 }
 
 /** status's provider sign-in read: the same exit-code-only probe a bare
@@ -1943,8 +2003,16 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
       f.caps > 0 ? 'caps' : null, f.auth > 0 ? 'auth' : null, f.declined > 0 ? 'declined' : null,
     ].filter((c): c is string => c !== null);
     const fencedNeeded = f !== undefined && f.capsNeeded.length > 0 ? ` needs ${f.capsNeeded.join(',')}` : '';
+    // capsLanePlan names the local-model caps capsNeeded excludes — the lane
+    // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
+    const fencedLanePlan = f !== undefined && f.capsLanePlan !== undefined && f.capsLanePlan.length > 0
+      ? `; local-model caps ${f.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const fencedVersion = f !== undefined && f.capsVersion !== undefined && f.capsVersion.length > 0
+      ? `; build caps ${f.capsVersion.join(',')} — \`phm node self-update\`` : '';
     const fenced = f !== undefined && f.jobs > 0
-      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}`
+      ? `, ${f.jobs} fenced${fencedKinds.length ? ` (${fencedKinds.join(', ')})` : ''}${fencedNeeded}${fencedLanePlan}${fencedVersion}`
       : '';
     const running = n.running > 0 ? `, ${n.running} ${n.running === 1 ? 'job' : 'jobs'} running` : '';
     // The node's self-reported load (permille) is the base term of the
@@ -1961,6 +2029,15 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // would otherwise read as a ready lane here too.
     const unverified = n.unverifiedCaps !== undefined && n.unverifiedCaps.length > 0
       ? `, unverified-caps=${n.unverifiedCaps.join(',')}` : '';
+    // The same cap-spelling verdict node status prints as cap-suggest= and the
+    // join reply as capSuggestions: an advertised name that near-misses a
+    // known lane claims a capability no job requires, and caps are frozen at
+    // join — without the clause the typo'd lane reads ready here forever.
+    // The projection derives it from the advertised names alone (no probe),
+    // so it marks live and expired records alike; --json carries the same
+    // map under capSuggestions.
+    const capSuggest = n.capSuggestions !== undefined && Object.keys(n.capSuggestions).length > 0
+      ? `, cap-suggest=${Object.entries(n.capSuggestions).map(([typed, fix]) => `${typed}->${fix}`).join(',')}` : '';
     // The same local-lane staleness verdict `phm node lanes` prints per node:
     // caps are join-time state, so a node that advertised omlx lanes before
     // local-lanes.json changed or the plan backed off still claims them. The
@@ -1998,7 +2075,12 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
     // the rejoin for an expired session, the keep-alive beat for a stale
     // heartbeat — so the status line hands over the fix, not just the state.
     const recovery = n.recovery === undefined ? '' : ` — run: ${n.recovery}`;
-    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}`;
+    // The claim command the projection names only when the router's plan
+    // routes this node a job on this read — the exact `phm node pull` that
+    // returns work, beside recovery's fix command, so a node with work
+    // waiting hands over the claim rather than just the open count.
+    const pull = n.pull === undefined ? '' : ` — pull: ${n.pull}`;
+    return `${n.nodeId} (owner ${n.owners.join(', ') || 'none'}, lanes ${lanes}) ${session}${held}${slots}${open}${fenced}${running}${load}${auth}${unverified}${capSuggest}${localLane}${laneEndpoint}${signedOut}${phmDrift}${recovery}${pull}`;
   });
   // Only a node advertising an OLDER build is self-update's rejoin case —
   // 'ahead' is newer, not stale, and unreported/unknown attach no drift —
@@ -2010,6 +2092,45 @@ function localNodesLine(localNodes: readonly ContributorLocalNode[] | null): str
   const driftNote = drifted.length === 0 ? ''
     : ` Some nodes run a different phm build than this machine: phm node self-update --owner ${driftOwners.size === 1 ? [...driftOwners][0]! : '<scope>'} reports the per-node update plan.`;
   return ` This machine's local registry holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`}: ${nodes.join('; ')} — the compute path that works today: \`phm node plan --owner <scope>\` lists the jobs routed to them and \`phm node pull --node <nodeId> --session <n>\` claims one; docs/add-a-computer.md has the keep-alive and rejoin.${driftNote}`;
+}
+
+/** status's pool clause: a pool-configured Mac keeps its nodes on the
+ *  primary's witness, so localNodes' null there is a known state — this
+ *  store is not the authority — not the unreadable-store unknown the same
+ *  null otherwise reads. The clause names that state so the silent localNodes
+ *  line stops reading as a broken registry, and points at docs/NODES.md for
+ *  the pool path; the runnable verbs ride the footer's swapped compute
+ *  pointer. Emitted only on the confirmed config — an absent or failed pool
+ *  read prints nothing, the same "check never ran" silence every optional
+ *  verdict keeps, and a non-pool machine's status is byte-identical to
+ *  before. */
+function nodePoolLine(configured: boolean): string {
+  if (!configured) return '';
+  return ' This machine is configured into the team node pool — its nodes live on the primary\'s witness, not this store, so localNodes stays unreported (docs/NODES.md).';
+}
+
+/** status's broken-store clause: the one localNodes null that is a failed
+ *  read rather than the known pool-witness answer. Every `phm node` verb
+ *  refuses on the same store, so the clause names the reason and the repair
+ *  the fleet verbs print — a silent null would leave a contributor whose
+ *  registry is damaged reading "no nodes" with no signal the compute path is
+ *  down. `nodesDir` is the store directory's operator-facing spelling — the
+ *  same home-contracted path the fleet verbs' store failures print, so a
+ *  relocated $ASHLR_HOME names its real store instead of the default
+ *  ~/.ashlr one. Absent on a healthy read, a never-joined machine and a pool
+ *  Mac — the same "check never ran / known state" silence every optional
+ *  clause keeps. */
+function localNodesStoreLine(reason: LocalNodesStoreReason | undefined, nodesDir: string): string {
+  if (reason === undefined) return '';
+  const detail = reason === 'corrupt' ? 'nodes.json is damaged'
+    : reason === 'capacity' ? 'nodes.json is over the 16 MiB bound'
+    : reason === 'invalid' ? 'nodes.json holds an invalid state'
+    : reason === 'unsafe' ? 'the nodes directory fails its privacy checks'
+    : 'the store could not be read';
+  const fix = reason === 'unsafe'
+    ? `${nodesDir} must be a private (0700) directory you own with no symlinks`
+    : `inspect ${nodesDir}/nodes.json — if it cannot be repaired, move it aside and rejoin (the store never resets its records on its own)`;
+  return ` This machine's local node registry could not be read (${detail}) — every \`phm node\` verb fails until it is repaired: ${fix}.`;
 }
 
 /** status's installed-CLI clause: the community agent CLIs on this machine
@@ -2248,8 +2369,8 @@ function githubApiLine(githubApi: ContributorGithubApiVerdict | undefined): stri
 function ghAuthLine(ghAuth: GhAuthVerdict): string {
   if (ghAuth === 'ok') return ' GitHub CLI (gh) is signed in on this machine — the fork pull-request path\'s GitHub setup is done.';
   if (ghAuth === 'missing') return ' GitHub CLI (gh) is installed but not signed in — run `gh auth login` once on this machine to unlock `gh pr create` and the supply scan\'s authenticated reads.';
-  if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
-  return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+  if (ghAuth === 'absent') return ' GitHub CLI (gh) is not installed on this machine — install it from https://cli.github.com, then run `gh auth login` once; the fork pull-request path and the supply scan\'s authenticated fallback need it.';
+  return ' GitHub CLI (gh) could not be checked — a signed-in gh lands here too when its api.github.com read fails on the network, proxy, SSL-inspection or DNS; install gh from https://cli.github.com if it is missing and run `gh auth login` — the fork pull-request path and the supply scan\'s authenticated fallback need it.';
 }
 
 /** status's gh-scope clause: rides only a working gh sign-in — the same
@@ -2319,6 +2440,14 @@ function providerSignInLine(signIn: Record<string, ContributorProviderVerdict> |
   return sentences.length === 0 ? '' : ` ${sentences.join(' ')}`;
 }
 
+/** POSIX single-quote one shell word — a checkout path with spaces or
+ *  metacharacters would otherwise split the `cd` and `safe.directory`
+ *  commands the status clauses print into pieces the shell cannot run.
+ *  Plainly-safe paths pass through bare so the common case stays readable. */
+function shellQuote(word: string): string {
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`;
+}
+
 /** status's checkout clause: the clone every "works today" code path runs
  *  inside — the documented fork pull-request flow branches and pushes there,
  *  and `phm fleet supply --contributor`'s checkout-local sources (ROADMAP.md,
@@ -2355,7 +2484,7 @@ function checkoutLine(checkout: ContributorCheckout | null | undefined): string 
   }
   const elsewhere = checkout.foundElsewhere;
   if (typeof elsewhere === 'string' && elsewhere.length > 0) {
-    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${elsewhere}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
+    return ` No phantom checkout at or above the current directory, but one exists at ${elsewhere} — run commands from inside it (\`cd ${shellQuote(elsewhere)}\`); supply's checkout-local sources and the fork pull-request path resolve only under it.`;
   }
   return ` No phantom checkout at or above the current directory — \`git clone ${CONTRIBUTOR_REPO_URL}.git\` and work from inside it; supply's checkout-local sources and the fork pull-request path need the clone.`;
 }
@@ -2380,7 +2509,7 @@ function gitRepoLine(gitRepo: ContributorGitRepoVerdict | undefined, checkout: C
   const root = checkout !== null && checkout !== undefined && checkout.present === true && checkout.root !== null ? checkout.root : null;
   const at = root === null ? '' : ` at ${root}`;
   if (gitRepo === 'ok') return ` Git can run repository commands inside the checkout${at} — branch, commit and push are ready.`;
-  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root ?? '<checkout-path>'}\`, or clone into a directory this user owns, then re-run status.`;
+  if (gitRepo === 'unsafe') return ` Git refuses repository commands inside the checkout${at} — "detected dubious ownership", the refusal container and multi-user filesystems raise for a checkout owned by another uid; mark it safe once with \`git config --global --add safe.directory ${root === null ? '<checkout-path>' : shellQuote(root)}\`, or clone into a directory this user owns, then re-run status.`;
   if (gitRepo === 'no-repo') return ` The checkout${at} is not a git repository — there is no .git for branch, commit and push to work in; clone fresh with \`git clone ${CONTRIBUTOR_REPO_URL}.git\` (a tarball or copied directory is not a checkout).`;
   if (gitRepo === 'blocked') return ` Git could not complete a repository command inside the checkout${at} — run \`git status\` there to see the refusal before branch, commit or push.`;
   return ` Git's access to repository commands inside the checkout${at} could not be checked — if \`git status\` fails there, check ownership (\`safe.directory\`) and re-run status.`;
@@ -2534,6 +2663,35 @@ function memoryLine(memory: ContributorMemory | undefined): string {
   return ' Memory headroom on this machine could not be measured — if `npm ci`, a test run or verify-changed.mjs is killed or thrashes, close memory-heavy apps and re-run status.';
 }
 
+/** Plain words for every hold the capacity read can report — the same
+ *  codes pool-readiness's join note and beat --watch name; an unknown code
+ *  (a newer writer) falls back to the code itself rather than a guess. */
+const CAPACITY_HELD_WORDS: Record<Exclude<NodeCapacity['held'], null>, string> = {
+  'memory-unmeasured': 'memory not measured',
+  'memory-pressure': 'memory pressure',
+  'disk-unmeasured': 'disk not measured',
+  'disk-pressure': 'disk pressure',
+  'cpu-unmeasured': 'cpu not measured',
+  'cpu-pressure': 'cpu pressure',
+  'host-slots-unmeasured': 'host slots not measured',
+  'host-slots-exhausted': 'host slots exhausted',
+};
+
+/** status's capacity clause: the compute offer the same memory and disk
+ *  readings feed through assessNodeCapacity — the pre-lease admission read
+ *  a join starts from — so the readiness report names what this machine
+ *  could offer compute work before `phm node join` ever runs. `held` names
+ *  why it offers nothing yet; absent (join/leave, or a probe that never
+ *  ran) prints nothing, the same silence the other optional clauses keep. */
+function capacityLine(capacity: NodeCapacity | null | undefined): string {
+  if (capacity === undefined || capacity === null) return '';
+  if (capacity.held === null) {
+    return ` Compute capacity on this machine offers ${capacity.slots} slot${capacity.slots === 1 ? '' : 's'} — the same admission read a joined node's beats apply, so this machine could take compute work today.`;
+  }
+  const held = CAPACITY_HELD_WORDS[capacity.held] ?? capacity.held;
+  return ` Compute capacity on this machine is held (${held}) — it offers no slots until the hold clears; a joined node would hold the same way on its next capacity sample.`;
+}
+
 /** status's next-step clause: the single highest-priority missing prerequisite
  *  contributorNextStep names from the same verdicts the clauses above report —
  *  the "fix this first" a first-time contributor's agent would otherwise have
@@ -2567,14 +2725,18 @@ function blockersLine(blockers: readonly ContributorBlocker[] | undefined): stri
  *  separate enrollments, so the clause names the nodes this command does not
  *  touch and the `phm node leave` that retires them. Unlike status it speaks
  *  only when nodes exist: an empty or unreported registry adds nothing to a
- *  leave answer. A single node gets its exact retire command; several get
- *  the flag form since each record's session number differs. */
+ *  leave answer. Each node's session number differs, so every record gets
+ *  its own exact retire command — the same spelling the row's `leave` field
+ *  carries in --json — rather than a template the reader must fill in. */
 function leaveLocalNodesClause(localNodes: readonly ContributorLocalNode[] | null): string {
   if (localNodes === null || localNodes.length === 0) return '';
   const nodes = localNodes.map(n => `${n.nodeId} (session ${n.session} ${n.sessionLive ? 'live' : 'expired'})`);
+  // A seam row may carry its own `leave` spelling; the real read's rows and
+  // bare fixtures fall back to the shared command builder.
+  const leaveOf = (n: ContributorLocalNode) => n.leave ?? contributorLeaveCommand(n.nodeId, n.session);
   const retire = localNodes.length === 1
-    ? `retire it with \`phm node leave --node ${localNodes[0]!.nodeId} --session ${localNodes[0]!.session}\``
-    : 'retire one with `phm node leave --node <id> --session <n>`';
+    ? `retire it with \`${leaveOf(localNodes[0]!)}\``
+    : `retire them: ${localNodes.map(n => `\`${leaveOf(n)}\``).join('; ')}`;
   return ` This machine's local registry still holds ${localNodes.length === 1 ? 'a node' : `${localNodes.length} nodes`} this leave does not touch: ${nodes.join('; ')} — ${retire} (docs/add-a-computer.md).`;
 }
 
@@ -2600,10 +2762,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
       : first !== undefined && !first.startsWith('-') && !VERB_SET.has(first) ? `unknown verb '${first}'`
       : first !== undefined && VERB_SET.has(first) ? `'${first}' takes no arguments — only --json is accepted`
       : 'unexpected arguments — only a verb and --json are accepted';
-    return usageError(json, `Invalid contributor arguments: ${detail}.`);
+    return usageError(json, `Invalid contributor arguments: ${detail}.`, usageReadOnly(rest));
   }
   if (verb === undefined) {
-    if (json) console.log(JSON.stringify({ command: 'contributor', ...contributorPlan() }));
+    // The bare plan is a read-only report like status: it prints the not-yet-
+    // deployed broker plan and the readiness pointers without enrolling,
+    // joining or writing any node state, so its --json reply carries the same
+    // readOnly marker the sibling node-fleet reports use.
+    if (json) console.log(JSON.stringify({ command: 'contributor', readOnly: true, ...contributorPlan() }));
     else console.log(planText());
     return 0;
   }
@@ -2693,7 +2859,26 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // probes still run inline in the same order, and the gated probes
   // (ghFork, ghScopes, the checkout-repo chain, phm) stay lazy — they
   // invoke only when their gate resolves. join and leave start nothing.
-  const localNodesP = v === 'status' || v === 'leave' ? Promise.resolve((deps.localNodes ?? (() => readLocalNodes(deps.cliBinaryDeps ?? {})))()) : undefined;
+  // deps.localNodes is the nodes-only seam: an injected answer owns the whole
+  // registry read, so it carries no storeReason — the broken-store verdict is
+  // the real read's to report, never a guess layered over a stub.
+  const localNodesReadP = v === 'status' || v === 'leave'
+    ? Promise.resolve(deps.localNodes !== undefined
+        ? deps.localNodes().then((nodes): { nodes: readonly ContributorLocalNode[] | null; storeReason?: LocalNodesStoreReason } => ({ nodes }))
+        : readLocalNodes(deps.cliBinaryDeps ?? {}))
+    : undefined;
+  // status's pool read: hasNodePool is the same existsSync check
+  // node-fleet delegates on — a pool-configured Mac keeps its nodes on the
+  // primary's witness, so localNodes' null there is a known state (this
+  // store is not the authority), not the unreadable-store unknown the same
+  // null otherwise reads. Resolved beside localNodes so --json and the text
+  // clause see the same answer; a module that cannot load leaves the field
+  // unreported, the same "check never ran" silence every optional verdict
+  // keeps. Status-only: join exits before this and leave answers revocation,
+  // not this machine's compute readiness.
+  const nodePoolP = v === 'status'
+    ? import('./node-pool.js').then(m => m.hasNodePool()).catch(() => undefined)
+    : undefined;
   const githubGitP = v === 'status' ? Promise.resolve((deps.githubGit ?? (async () => { try { return await probeGithubGit(); } catch { return 'unknown' as ContributorGithubGitVerdict; } }))()) : undefined;
   const githubApiP = v === 'status' ? Promise.resolve((deps.githubApi ?? (async () => { try { return await probeGithubApi(); } catch { return 'unknown' as ContributorGithubApiVerdict; } }))()) : undefined;
   const checkoutP = v === 'status' ? Promise.resolve((deps.checkout ?? readCheckout)()) : undefined;
@@ -2718,7 +2903,14 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
         };
       })()
     : undefined;
-  const localNodes = localNodesP === undefined ? undefined : await localNodesP;
+  const localNodesRead = localNodesReadP === undefined ? undefined : await localNodesReadP;
+  const localNodes = localNodesRead?.nodes;
+  // The store's own failure reason, set only when the real read could not open
+  // ~/.ashlr/nodes on a non-pool machine — the one null that is a broken
+  // registry rather than the known pool-witness answer. Status reports it;
+  // leave ignores it (revocation, not this machine's compute readiness).
+  const localNodesStore = v === 'status' ? localNodesRead?.storeReason : undefined;
+  const nodePool = nodePoolP === undefined ? undefined : await nodePoolP;
   const installedClis = v === 'status'
     ? (deps.installedClis ?? (() => installedAgentClis(deps.cliBinaryDeps ?? {})))()
     : undefined;
@@ -2898,6 +3090,30 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const providerSignIn = v === 'status'
     ? deps.providerSignIn !== undefined ? deps.providerSignIn() : await readProviderSignIn(deps.cliBinaryDeps ?? {})
     : undefined;
+  // providerLogin is providerSignIn's action half for --json consumers: the
+  // same login command providerSignInLine's text clause names inline, keyed
+  // per reported provider so a scripted contributor fixes a 'signed-out' or
+  // 'unknown' verdict without re-deriving the command (claude's is
+  // `claude auth login`, not the `claude login` a guess would try). Emitted
+  // only beside providerSignIn and only for the verdicts a login answers —
+  // 'signed-out' (installed, refused) and 'unknown' (the check could not
+  // complete) — since 'ok' needs none and 'absent' needs the install first.
+  // Advisory like providerSignIn: it reports the fix, never gates nextStep.
+  const providerLoginEntries = providerSignIn === undefined ? []
+    : Object.entries(providerSignIn)
+        .filter(([, verdict]) => verdict === 'signed-out' || verdict === 'unknown')
+        .map(([provider]) => [provider, PROVIDER_LOGIN_COMMANDS[provider as NodeProvider] ?? `${provider} login`] as const);
+  const providerLogin = providerLoginEntries.length === 0 ? undefined : Object.fromEntries(providerLoginEntries);
+  // ghLogin is ghAuth's action half — the same `gh auth login` the join
+  // reply's ghLogin field and ghAuthLine's text clause name — so a --json
+  // consumer fixes a 'missing' or 'unknown' verdict without re-deriving the
+  // command or scanning blockers for it, the same convenience providerLogin
+  // gives each provider lane. 'absent' needs the gh install first and 'ok'
+  // needs none, so neither carries it — the same verdicts a login answers
+  // that providerLogin applies. Advisory like ghAuth: it reports the fix,
+  // never gates nextStep. ghAuth is probed only for status, so the field
+  // can only appear there.
+  const ghLogin = ghAuth === 'missing' || ghAuth === 'unknown' ? 'gh auth login' : undefined;
   // status alone also pays the local-model lane probe a bare join runs to
   // merge omlx caps: local-lanes.json's plan — config parse, RAM class and
   // live headroom — plus, only when the plan advertises caps, the same
@@ -3123,9 +3339,8 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // cannot spawn-fail the way the tool probes can; a filesystem that
   // refuses the call degrades to null — the field's unknown state,
   // never a guessed verdict. join and leave never run it.
-  const disk = v === 'status'
-    ? contributorDisk((deps.disk ?? probeDiskFree)())
-    : undefined;
+  const diskFreeBytes = v === 'status' ? (deps.disk ?? probeDiskFree)() : null;
+  const disk = v === 'status' ? contributorDisk(diskFreeBytes) : undefined;
   // status alone also pays the memory probe: RAM headroom is the other
   // resource every "works today" path consumes — `npm ci`, the test
   // suites and verify-changed.mjs all allocate against it — yet every
@@ -3136,8 +3351,23 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   // the tool probes can; a platform with no reader or telemetry that
   // cannot be read degrades to null — the field's unknown state, never a
   // guessed verdict. join and leave never run it.
-  const memory = v === 'status'
-    ? contributorMemory((deps.memory ?? probeMemoryHeadroom)())
+  const memoryRead = v === 'status' ? (deps.memory ?? probeMemoryHeadroom)() : null;
+  const memory = v === 'status' ? contributorMemory(memoryRead) : undefined;
+  // status alone also reports the compute offer: assessNodeCapacity folds
+  // this machine's RAM, the same memory-headroom and free-disk readings the
+  // verdicts above already paid for and the same admission floors a joined
+  // node's beats apply, into the {slots, ramBytes, held} a join starts
+  // from — the "can this machine offer compute" answer the readiness read
+  // otherwise leaves to `phm node measure`. It is the pre-lease offer:
+  // shareNodeCapacity's host-slot registry is runtime lease state (and a
+  // real-home write a read-only status must not mint), so `slots` never
+  // subtracts slots a running worker holds — `phm node measure` reports
+  // that lease-adjusted figure instead. Advisory like
+  // gitVersion: offering compute is optional, so it stays out of
+  // ContributorReadiness and never gates nextStep. join and leave never
+  // run it.
+  const capacity = v === 'status'
+    ? (deps.capacity ?? (() => assessNodeCapacity(totalmem(), memoryRead, diskFreeBytes)))()
     : undefined;
   // status alone also derives the next step and the full blocker list:
   // contributorNextStep/contributorBlockers name from the same verdicts the
@@ -3203,8 +3433,29 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
   const autoCapsHint = v === 'status' && capsHint === undefined
     ? contributorAutoCapsHint(providerSignIn, ghAuth, installedClis ?? [])
     : undefined;
+  // status is the contributor readiness report — a pure read of this machine's
+  // probes, local registry and checkout that enrolls, joins or writes nothing —
+  // so its --json reply carries readOnly like the sibling node-fleet reports.
+  // leave shares this envelope but mutates (it revokes the session), so the
+  // marker is status-only.
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'contributor', ...answer,
+    ...(v === 'status' ? { readOnly: true } : {}),
     ...(localNodesFinal === undefined ? {} : { localNodes: localNodesFinal === null ? null : [...localNodesFinal] }),
+    // nodePool disambiguates localNodes' null: true means this machine is
+    // configured into the team node pool — its nodes live on the primary's
+    // witness, so the standalone registry correctly reports none — while an
+    // absent field keeps null's other meaning (the store could not be
+    // read). Emitted only on the confirmed config: existsSync is definitive
+    // for "no pool", so absence is a verified negative, never an unmeasured
+    // one, and a failed pool-module load reports nothing rather than guess.
+    ...(nodePool === true ? { nodePool: true } : {}),
+    // localNodesStore names the one localNodes null that is a failed read —
+    // the store's own reason — where nodePool's true already names the pool
+    // case and an absent field on a healthy read needs no verdict. Emitted
+    // only on the confirmed failure: a missing store reads [] and a pool
+    // witness reads the known null, so the field's presence is always a real
+    // broken registry, never an unmeasured one.
+    ...(localNodesStore === undefined ? {} : { localNodesStore }),
     ...(installedClis === undefined ? {} : { installedClis: [...installedClis] }),
     ...(capsHint === undefined ? {} : { capsHint }),
     ...(autoCapsHint === undefined ? {} : { autoCapsHint }),
@@ -3223,7 +3474,9 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(ghAuth === undefined ? {} : { ghAuth }),
     ...(ghScopes === undefined ? {} : { ghScopes }),
     ...(fork === undefined ? {} : { ghFork: fork }),
+    ...(ghLogin === undefined ? {} : { ghLogin }),
     ...(providerSignIn === undefined ? {} : { providerSignIn }),
+    ...(providerLogin === undefined ? {} : { providerLogin }),
     ...(runtime === undefined ? {} : { runtime }),
     ...(phm === undefined ? {} : { phm }),
     ...(checkout === undefined ? {} : { checkout }),
@@ -3235,6 +3488,12 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     ...(originSync === undefined ? {} : { originSync }),
     ...(memory === undefined ? {} : { memory }),
     ...(disk === undefined ? {} : { disk }),
+    // `capacity` is the compute offer — advisory like gitVersion, so it
+    // rides --json beside the verdicts but never enters `readiness` or
+    // gates nextStep: offering compute is optional, and a held offer must
+    // not read as a code-contribution blocker. A null probe leaves the
+    // field unreported, the same "check never ran" an absent verdict keeps.
+    ...(capacity === undefined || capacity === null ? {} : { capacity }),
     ...(nextStep === undefined ? {} : { nextStep }),
     // `blockers` is nextStep's full ordered set — every reported verdict that
     // blocks the documented path, not only the first — so a --json consumer
@@ -3250,17 +3509,35 @@ export async function cmdNodeContributor(args: string[], deps: ContributorDeps =
     // module is already loaded by the probe above, so this import is a
     // cache hit, not a new load on the status path.
     const { omlxEndpointFix } = await import('../core/drive/nodes/local-model-caps.js');
+    // The broken-store clause names the store's real path — the same
+    // home-contracted spelling the fleet verbs' store failures print — so
+    // a relocated $ASHLR_HOME never sends the repair at ~/.ashlr. Resolved
+    // only when a store failure was reported; a home that cannot resolve
+    // keeps the default spelling rather than failing the report.
+    let nodesDirLabel = '~/.ashlr/nodes';
+    if (localNodesStore !== undefined) {
+      try { nodesDirLabel = (await import('../core/cloud/store.js')).ashlrHomePath('nodes'); }
+      catch { /* keep the default spelling */ }
+    }
     console.log([
     'No contributor enrollment: the public broker is not deployed (enrolled:false).',
-    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
+    runtimeLine(runtime), phmLine(phm), localNodesLine(localNodesFinal ?? null), nodePoolLine(nodePool === true), localNodesStoreLine(localNodesStore, nodesDirLabel), installedClisLine(installedClis, capsHint, autoCapsHint, (localNodesFinal?.length ?? 0) > 0), localLaneLine(laneReply, omlxEndpointFix),
     gitLine(git ?? 'unknown', gitVersion), gitIdentityLine(gitIdentity ?? 'unknown'), gitSigningLine(gitSigning ?? 'unknown'),
     npmLine(npm), pnpmLine(pnpm, pnpmVersion), npmRegistryLine(npmRegistry),
     githubGitLine(githubGit), githubApiLine(githubApi), ghAuthLine(ghAuth ?? 'unknown'), ghScopesLine(ghScopes),
     forkLine(fork), providerSignInLine(providerSignIn),
     checkoutLine(checkout), gitRepoLine(gitRepo, checkout), treeLine(tree, checkout), upstreamRemoteLine(upstreamRemote),
     forkRemoteLine(forkRemote), pushAuthLine(pushAuth), originSyncLine(originSync),
-    memoryLine(memory), diskLine(disk), blockersLine(blockers), nextStepLine(nextStep),
-  ].map(clause => clause.trim()).filter(clause => clause.length > 0).concat(JOIN_POINTERS).join('\n'));
+    memoryLine(memory), diskLine(disk), capacityLine(capacity), blockersLine(blockers), nextStepLine(nextStep),
+  ].map(clause => clause.trim()).filter(clause => clause.length > 0)
+    // A pool-configured Mac's compute offer is the pool path, not the
+    // standalone keep-alive join the plan-level pointer spells — that
+    // command is refused here, so the footer swaps in the pool verbs the
+    // refusal itself names. Every other pointer stays: the code path,
+    // readiness read and plan are unchanged by pool membership.
+    .concat(nodePool === true
+      ? JOIN_POINTERS.map(p => (p === NODE_JOIN_POINTER ? NODE_POOL_POINTER : p))
+      : JOIN_POINTERS).join('\n'));
   }
   else console.log([`Nothing to revoke: no contributor session exists and the public broker is not deployed.${leaveLocalNodesClause(localNodes ?? null)}`, ...JOIN_POINTERS].join('\n'));
   return 0;

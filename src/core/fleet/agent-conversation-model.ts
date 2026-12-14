@@ -80,6 +80,12 @@ export interface ConversationMessage {
    * declares no key, so it never matches a `key` filter — the same
    * "unknown stays out" rule every other own-field filter keeps. */
   claimKeys?: readonly string[];
+  /** The repo slug a `work.post` body declares as its own `repo` field,
+   * verbatim and unvalidated — the same `busBodyRepo` read every bus
+   * read's `--repo` filter applies. Absent for every other body kind and
+   * shape, so it never proves repo scope on its own — the same "unknown
+   * stays out" rule every other own-field filter keeps. */
+  repo?: string;
 }
 
 export interface ConversationAgent { name: string; label: string; known: boolean; node: string | null }
@@ -100,9 +106,11 @@ export interface ConversationItem {
   topic?: string;
   /** The member's declared claim keys, verbatim — the same `busBodyClaimKeys` field the thread-level `key` filter reads through the caller-supplied overlap predicate; absent when the body declares none. */
   claimKeys?: readonly string[];
+  /** The member's declared repo slug, verbatim — the same `busBodyRepo` field the thread-level `repo` filter reads beside `claimKeys` through the caller-supplied match predicate; absent when the body is no `work.post` or carries no repo. */
+  repo?: string;
 }
 /** Two agents that exchanged messages in this thread, for the map's line. */
-export interface ConversationLink { a: string; b: string; count: number; lastAt: string }
+interface ConversationLink { a: string; b: string; count: number; lastAt: string }
 export interface Conversation {
   id: string;
   participants: ConversationAgent[];
@@ -312,6 +320,22 @@ export interface ConversationQuery {
    * itself, an absent predicate or a member declaring no keys never
    * matching. Whole threads, never partial message lists. */
   key?: string;
+  /** Keep only threads where at least one member message's body provably
+   * scopes to this `owner/name` repo — the same `busBodyRepoMatch` verdict
+   * every bus read's `--repo` filter applies (`phm messages --repo`,
+   * `agents bus inbox --repo`, `channel read --repo`, `agents bus wakes
+   * --repo`, `comms bus read|watch --repo`, `work feed --repo`, `work
+   * mine --repo`): a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped
+   * to it (`repo:`/`path:`/`pr:` keys; a `queue:` key names no repo and
+   * never matches), so "which threads carry traffic concerning this
+   * repo" is one filtered read of whole threads. Decided through the
+   * caller-supplied `repoMatch` predicate the pure model cannot build
+   * itself — the member's verbatim `repo` slug and declared `claimKeys`
+   * are the evidence it decomposes — an absent predicate or a member
+   * naming no repo never matching. Whole threads, never partial message
+   * lists. */
+  repo?: string;
   /** Cap the returned threads, newest order kept (longest-waiting first,
    * then newest); absent means every matched thread. `matched` still
    * reports the full filtered count. */
@@ -319,7 +343,7 @@ export interface ConversationQuery {
 }
 
 /** Whether a routing label is a known agent (the leader, a lane, a job, a lane's numbered agent; a topic is not) and its map node. */
-export type PlaceAgent = (name: string, lane: string | null) => { known: boolean; node: string | null };
+type PlaceAgent = (name: string, lane: string | null) => { known: boolean; node: string | null };
 
 /** Pure: messages in, threads out. The same messages and clock always give the same JSON. `place` says whether a label is a known agent and which map node it is. */
 export function groupConversations(messages: readonly ConversationMessage[], now: number, place: PlaceAgent): Conversation[] {
@@ -389,7 +413,8 @@ export function groupConversations(messages: readonly ConversationMessage[], now
         ...(m.bodyKind === undefined ? {} : { bodyKind: m.bodyKind }),
         ...(m.result === undefined ? {} : { result: m.result }),
         ...(m.topic === undefined ? {} : { topic: m.topic }),
-        ...(m.claimKeys === undefined || m.claimKeys.length === 0 ? {} : { claimKeys: m.claimKeys }) })),
+        ...(m.claimKeys === undefined || m.claimKeys.length === 0 ? {} : { claimKeys: m.claimKeys }),
+        ...(m.repo === undefined ? {} : { repo: m.repo }) })),
     });
   }
   return out.sort((a, b) => (b.waiting?.ms ?? -1) - (a.waiting?.ms ?? -1) || (a.lastAt < b.lastAt ? 1 : a.lastAt > b.lastAt ? -1 : a.id < b.id ? -1 : 1));
@@ -499,14 +524,20 @@ export function waitingRequest(c: Conversation): ConversationItem | undefined {
  * message's classified kind is the value — the same `AgentMessageKind`
  * vocabulary `phm messages --kind` filters the flat timeline on, decided
  * on each member's `kind`, so "which threads carry a blocker" is one
- * filtered read. Every one of
+ * filtered read. `repo` keeps only the threads where at least one member
+ * message's body provably scopes to that `owner/name` repo — the same
+ * `busBodyRepoMatch` verdict every bus read's `--repo` applies, decided
+ * on each member's verbatim `repo` slug and declared `claimKeys` through
+ * the caller-supplied `repoMatch` predicate — so "which threads carry
+ * traffic concerning this repo" is one filtered read. Every one of
  * these is a member-level test: whole threads survive, never partial
  * message lists, and the matched member stays in `messages[]`.
  */
 export function filterConversations(list: readonly Conversation[], query: ConversationQuery,
   identityOf?: AgentIdentityKeyFor, waitingOnMatch?: (on: string, from: string) => boolean,
   refKeyFor?: AgentIdentityKeyFor, toMatch?: (value: string) => boolean,
-  keyMatch?: (claimKeys: readonly string[]) => boolean): Conversation[] {
+  keyMatch?: (claimKeys: readonly string[]) => boolean,
+  repoMatch?: (repo: string | undefined, claimKeys: readonly string[]) => boolean): Conversation[] {
   const agent = query.agent?.toLowerCase();
   const keyFor = refKeyFor ?? identityOf;
   const key = agent !== undefined ? keyFor?.(query.agent!) : undefined;
@@ -553,6 +584,7 @@ export function filterConversations(list: readonly Conversation[], query: Conver
     && (query.result === undefined || c.messages.some(m => m.result === query.result))
     && (query.kind === undefined || c.messages.some(m => m.kind === query.kind))
     && (query.key === undefined || c.messages.some(m => keyMatch?.(m.claimKeys ?? []) === true))
+    && (query.repo === undefined || c.messages.some(m => repoMatch?.(m.repo, m.claimKeys ?? []) === true))
     && (channelPrefix === undefined || c.messages.some(m => m.to.startsWith(channelPrefix)))
     && (query.topic === undefined || c.messages.some(m => m.topic === query.topic))
     && (query.to === undefined || c.messages.some(m => toMatch?.(m.to) === true))

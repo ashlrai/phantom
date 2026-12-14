@@ -32,6 +32,11 @@ phm lanes pool
 phm fleet lane-auth --json
 ```
 
+Every `phm lanes` verb only reads, so each `--json` report carries
+`readOnly: true` beside its schema — the marker the sibling fleet read
+reports set — and a consumer tells a report from an actionable reply
+without a verb table.
+
 `phm fleet lane-auth` reports `ok`, `missing_signin`, `expired` or `unknown`
 from sign-in presence and job outcomes over the last 24 hours, without reading
 credential values. Blocked lanes include a fix; when at least 25% of their plan
@@ -75,7 +80,10 @@ for remaps and free capacity ("skipped zai: 92 of 99 recent jobs ended empty") u
 job names that lane. `phm lanes held` lists lanes whose own wrapper held launches in the
 last 60 minutes (`lanes.held.v1`). A lane with 3 or more held launches and no finished job
 is self-held: the router skips it, with the reason "lane <x> holds every launch (N in 60
-min)", until a launch there finishes or 60 minutes pass. `phm doctor supply` shows the same
+min)", until a launch there finishes or 60 minutes pass. The report reads a bounded tail of
+the dispatch journal; when that tail cuts older lines it says so (`logTruncated` in JSON, a
+closing note in text) because a launch older than the retained tail cannot be matched to its
+lane, so held and finish counts may undercount. `phm doctor supply` shows the same
 lanes. All four only read.
 
 ## Related

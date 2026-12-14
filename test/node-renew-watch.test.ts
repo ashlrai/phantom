@@ -81,6 +81,32 @@ describe('phm node renew --watch', () => {
     }
   });
 
+  it('refuses --watch=<value> as a valued switch, never an unknown flag', async () => {
+    for (const spelling of ['--watch=false', '--watch=0', '--watch=']) {
+      const lines = capture();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      expect(await cmdNodeRenewWatch([...LEASE, spelling, '--json'], baseDeps(ac, { run }))).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'renew',
+        error: { code: 'usage', message: expect.stringContaining('takes no value'),
+          fix: 'Run: phm node renew --help' } });
+    }
+  });
+
+  it('refuses a repeated --watch like every other doubled flag', async () => {
+    for (const args of [['--watch'], ['--watch', '--watch', '--watch']]) {
+      const lines = capture();
+      const ac = new AbortController();
+      const run = vi.fn(async () => 0);
+      expect(await cmdNodeRenewWatch([...LEASE, '--watch', ...args, '--json'], baseDeps(ac, { run }))).toBe(2);
+      expect(run).not.toHaveBeenCalled();
+      expect(lastJson(lines)).toMatchObject({ schemaVersion: 1, command: 'renew',
+        error: { code: 'usage', message: '--watch was given more than once.',
+          fix: 'Run: phm node renew --help' } });
+    }
+  });
+
   it('accepts --every=N and fractional seconds inside the bound', async () => {
     const ac = new AbortController();
     const { seen, run } = recorder(1, ac);
@@ -116,5 +142,23 @@ describe('phm node renew --watch', () => {
     const out = lastJson(lines);
     expect(out.error).toMatchObject({ code: 'usage' });
     expect(out.error.message).toContain('at most 25');
+  });
+
+  it('is reachable through the node dispatcher: --watch=<value> is a watch usage error, not an unknown flag', async () => {
+    const lines = capture();
+    expect(await cmdNode(['renew', ...LEASE, '--watch=false', '--json'])).toBe(2);
+    const out = lastJson(lines);
+    expect(out.error).toMatchObject({ code: 'usage' });
+    expect(out.error.message).toContain('takes no value');
+  });
+
+  it('is reachable through the node dispatcher: a stray --every names the missing --watch, not an unknown flag', async () => {
+    for (const every of [['--every', '5'], ['--every=5']]) {
+      const lines = capture();
+      expect(await cmdNode(['renew', ...LEASE, ...every, '--json'])).toBe(2);
+      const out = lastJson(lines);
+      expect(out.error).toMatchObject({ code: 'usage' });
+      expect(out.error.message).toContain('--watch');
+    }
   });
 });

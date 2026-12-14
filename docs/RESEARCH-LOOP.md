@@ -123,6 +123,33 @@ operator points it. It installs no timer and dispatches nothing: a scheduler
 (the driver restock seam or a daemon tick outside this repo) invokes it on a
 cadence, the same way [TOPICS.md](research/TOPICS.md) feeds DRIVER-3.
 
+## Research restock gate
+
+The other intake stage — minting daily `RQ-RESEARCH-` queue lines from
+TOPICS.md's declared topics — has the same reviewed-gate shape.
+`phm fleet research-restock` is the production caller for the DRIVER-3
+seam (`src/core/driver/restock.ts` `restockQueue` +
+`src/core/driver/research-restock.ts` `generateResearchLines`, contract in
+[TOPICS.md](research/TOPICS.md)):
+
+```sh
+phm fleet research-restock --topics docs/research/TOPICS.md --json
+phm fleet research-restock --topics docs/research/TOPICS.md \
+  --hold SOURCE-FRESHNESS --daily-target 3 --apply
+```
+
+Dry-run is the default: it prints the `RQ-RESEARCH-<yyyymmdd>-<topic>` P2
+lines the seam would append for the current UTC day, with the declared
+topic-id count, today's already-queued id count and hold count. `--apply`
+re-reads the queue under the shared `<queue>.research-digest.lock`, runs
+the same pure seam on that fresh snapshot and persists the returned queue
+once — atomic, and a rerun the same day adds nothing because the minted
+ids already count toward the daily quota. `--hold` is a
+case-insensitive literal phrase or topic/queue id the seam must not
+schedule; repeat it, omit it for the explicit empty hold list. Topics and
+holds are caller-supplied evidence, never invented. Like the digest gate
+it installs no timer: a scheduler or operator runs it on a cadence.
+
 Until a consumer exists, `phm improve discover` watches the intake for
 starvation: `src/core/improve/research-intake-backlog.ts` reads the fleet
 mirror's `docs/research` corpus against the retained

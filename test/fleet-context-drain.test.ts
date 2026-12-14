@@ -1,7 +1,9 @@
 import * as childProcess from 'node:child_process';
+import fs from 'node:fs';
 import { mkdtemp, mkdir, writeFile, rm, symlink, readdir, lstat } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { Writable } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cmdFleetContextDrain } from '../src/cli/fleet-context-drain.js';
@@ -9,6 +11,8 @@ import { contextReplyRecordPath, savePendingContextReply } from '../src/core/fle
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { listBusInboxAfter } from '../src/core/fleet/bus-inbox.js';
 import { validateBusEnvelope, type BusEnvelope } from '../src/core/fleet/bus-envelope.js';
+import * as privateStorage from '../src/core/util/private-storage.js';
+import { createSemanticPrivateStorageHarness } from './helpers/semantic-private-storage.js';
 
 // Wrap (not replace) the child-runner surfaces: drain may never launch one,
 // while spawnSync-based ACL checks keep working untouched.
@@ -35,9 +39,11 @@ beforeEach(async () => {
   vi.stubEnv('HOME', root); vi.stubEnv('ASHLR_HOME', join(root, '.ashlr')); vi.stubEnv('ASHLR_RUNS_DIR', join(root, '.ashlr-runs'));
   spoolDir = join(root, 'spool'); busRoot = join(root, 'bus'); out = ''; err = '';
 });
-afterEach(async () => { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { vi.restoreAllMocks(); syncBuiltinESMExports(); vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); });
 
 it('previews pending records without publishing or creating anything', async () => {
+  // Keep this ordinary fresh-spool proof on the native Windows ACL adapter.
+  await expect(lstat(spoolDir)).rejects.toMatchObject({ code: 'ENOENT' });
   for (const id of ['a', 'b', 'c']) expect(spool(reply(`reply-${id}`))).toBe('saved');
   const before = await readdir(spoolDir);
   expect(await cmdFleetContextDrain(drainArgs(), io(), { root: busRoot })).toBe(0);
@@ -46,6 +52,43 @@ it('previews pending records without publishing or creating anything', async () 
   expect(await readdir(spoolDir)).toEqual(before);
   expect(inboxCount()).toBe(0);
   await expect(lstat(busRoot)).rejects.toMatchObject({ code: 'ENOENT' });
+}, 30000);
+
+it.each([false, true])('preserves ACL refusal and only secures its own creation (existing=%s)', async existing => {
+  if (existing) await mkdir(spoolDir, { mode: 0o700 });
+  const assurance = vi.spyOn(privateStorage, 'assurePrivateStoragePath')
+    .mockReturnValue({ ok: false, reason: 'untrusted-ancestor-delete' });
+  expect(spool(reply('reply-refused'))).toBe('unavailable');
+  expect(assurance).toHaveBeenCalledExactlyOnceWith(spoolDir, 'directory',
+    existing ? 'inspect-existing' : 'secure-created', { anchorPath: root });
+  expect(await readdir(spoolDir)).toEqual([]);
+});
+
+it('does not secure a leaf created by another writer after parent creation', async () => {
+  spoolDir = join(root, 'new-parent', 'spool');
+  const mkdirSync = fs.mkdirSync;
+  vi.spyOn(fs, 'mkdirSync').mockImplementation(((...args: Parameters<typeof fs.mkdirSync>) => {
+    const result = mkdirSync(...args);
+    if (args[0] === dirname(spoolDir)) mkdirSync(spoolDir, { mode: 0o700 });
+    return result;
+  }) as typeof fs.mkdirSync);
+  const assurance = vi.spyOn(privateStorage, 'assurePrivateStoragePath')
+    .mockReturnValue({ ok: false, reason: 'dacl-not-protected' });
+  syncBuiltinESMExports();
+  expect(spool(reply('reply-raced'))).toBe('unavailable');
+  expect(assurance).toHaveBeenCalledExactlyOnceWith(spoolDir, 'directory', 'inspect-existing', { anchorPath: dirname(spoolDir) });
+  expect(await readdir(spoolDir)).toEqual([]);
+});
+
+it('models a Windows spool anchored at itself without excusing missing ancestors', () => {
+  const { runner } = createSemanticPrivateStorageHarness({ systemRoot: 'C:\\Windows',
+    pathInspector: path => ({ inspectable: true, exists: path !== 'C:\\t\\gone', kind: 'directory', reparse: false }) });
+  const judge = (path: string, anchorPath: string) => privateStorage.assurePrivateStoragePath(path, 'directory', 'inspect-existing',
+    { platform: 'win32', systemRoot: 'C:\\Windows', anchorPath, runner }).ok;
+  expect(judge('C:\\t\\spool', 'C:\\t')).toBe(true);
+  expect(judge('C:\\t\\spool', 'C:\\t\\spool')).toBe(true);
+  expect(judge('C:\\t\\spool\\', 'c:\\T\\SPOOL')).toBe(true);
+  expect(judge('C:\\t\\gone\\spool', 'C:\\t')).toBe(false);
 });
 
 it('applies delivery to each record; a repeat neither republishes nor spawns a worker', async () => {
@@ -133,13 +176,18 @@ it('refuses symlinked, missing or non-private spool directories', async () => {
   expect(report().status).toBe('unsafe');
   await expect(lstat(spoolDir)).rejects.toMatchObject({ code: 'ENOENT' });
   await mkdir(spoolDir, { mode: 0o755 });
+  const before = await lstat(spoolDir);
   out = '';
   expect(await cmdFleetContextDrain(drainArgs(), io(), { root: busRoot })).toBe(2);
   expect(report().status).toBe('unsafe');
+  expect(spool(reply('reply-refused'))).toBe('unavailable');
+  expect(await readdir(spoolDir)).toEqual([]);
+  expect(await lstat(spoolDir)).toMatchObject({ ino: before.ino, mode: before.mode, uid: before.uid, ctimeMs: before.ctimeMs });
 });
 
 it('bounds enumeration when the directory overflows with unexpected entries', async () => {
   await mkdir(spoolDir, { mode: 0o700 });
+  expect(privateStorage.assurePrivateStoragePath(spoolDir, 'directory', 'secure-created', { anchorPath: root }).ok).toBe(true);
   await Promise.all(Array.from({ length: 2100 }, (_, i) => writeFile(join(spoolDir, `junk-${i}`), 'x', { mode: 0o600 })));
   expect(await cmdFleetContextDrain(drainArgs(), io(), { root: busRoot })).toBe(0);
   expect(report()).toMatchObject({ status: 'ok', scanned: 2048, overflow: true });

@@ -8,16 +8,24 @@
  * source into contract rows:
  *
  *   - jobs.jsonl merges the fleet jobs ledger tail (`<runs>/metrics/jobs.jsonl`)
- *     with terminal cloud and Devin task records, so priors and lessons cover
- *     every lane that reports a durable outcome, not only fleet dispatches.
- *   - review-blocks.jsonl is produced from cloud task outcomes: the tracker
- *     records GitHub's review verdict (reviewDecision / changesRequested) at
- *     the terminal transition, and that recorded verdict — never review prose —
- *     becomes a review-block row whose body is a bounded factual summary. An
- *     empty file is written when no local source recorded a review block, so
- *     the file's existence means "the producer looked", not "reviews are
- *     impossible". External producers can still merge rows in; nothing is
- *     clobbered.
+ *     — plus the synthesized `job_terminated` rows the runs directory's
+ *     termination journals carry for jobs killed outside the dispatch
+ *     pipeline (watchdog REAP kills, stray-stop kills, ghost closes),
+ *     kept only for jobs the tail never resolved to a terminal verdict —
+ *     with terminal cloud and Devin task records and the outside-PR outcome
+ *     journal (`<runs>/metrics/outside-pr-outcomes.jsonl` — community
+ *     contributions' own merge/close/revert verdicts), so priors and lessons
+ *     cover every lane that reports a durable outcome, not only fleet
+ *     dispatches.
+ *   - review-blocks.jsonl is produced from recorded GitHub review verdicts:
+ *     the cloud tracker stores reviewDecision / changesRequested on each
+ *     task at its terminal transition, and the outside-PR journal stores
+ *     gh's computed reviewDecision per community PR — recorded verdicts,
+ *     never review prose, become review-block rows whose bodies are bounded
+ *     factual summaries. An empty file is written when no local source
+ *     recorded a review block, so the file's existence means "the producer
+ *     looked", not "reviews are impossible". External producers can still
+ *     merge rows in; nothing is clobbered.
  *
  * THE RULES, and why:
  *   - BEST-EFFORT, NEVER FATAL. ensureNightlyInputs() swallows every error;
@@ -41,15 +49,20 @@
  *     success fields on the same row. Ledger-recorded reverts never
  *     appear as row fields, though: the fleet's own revert record lives
  *     in the standing revert set (`improve/reverted.ts revertedPrKeys` —
- *     outcome-ledger, cloud-task and `phm fleet reverts --record`
- *     detections), which jobs.jsonl rows never carry. When the caller
+ *     outcome-ledger, cloud-task, `phm fleet reverts --record`,
+ *     post-merge-observation and authority-ledger detections), which
+ *     jobs.jsonl rows never carry. When the caller
  *     supplies that set, a fleet merge verdict whose own unambiguous PR
  *     claim stands in it counts `failed` too — the same join the router
  *     outcome fold, reward feed and skill nudge apply — stamped at feed
  *     time so the correction wins the latest-observation merge over the
  *     stale `succeeded` row a same-timestamp rewrite would lose. A PR
  *     claim contested by another job, or one the set does not name,
- *     changes nothing — unknown stays unknown. Non-terminal rows
+ *     changes nothing — unknown stays unknown. A synthesized
+ *     `job_terminated` row resolves `failed` on its TIMEOUT/FAILED state
+ *     the same way, and only reaches the fold for a job the retained tail
+ *     never resolved — recorded jobs.jsonl verdicts stay authoritative.
+ *     Non-terminal rows
  *     (launch, publish,
  *     running) contribute identity fields but never a status. A
  *     `task_outcome` row's `outcome` is the batch member's session word
@@ -60,9 +73,15 @@
  *     merged-then-reverted task is `failed` like a reverted fleet merge.
  *     Tasks superseded by a fleet PR are skipped: the carrying PR
  *     reports its own outcome (the hourly sweep's scope rule).
+ *     Outside PRs follow the journal's own standing verdict on the
+ *     evidence clock: a kept merge is `succeeded`, a reverted one
+ *     `failed`, an unknown standing emits nothing, and a
+ *     closed-unmerged row is `failed` — the same CLOSED-unmerged rule.
  *   - ATTRIBUTION MUST BE REAL. A job is emitted only with a qualified
  *     `owner/repo` and a routing arm (fleet lane/pool/arm, `model:<model>`,
- *     `cloud:<seat>` or `devin:<mode>` for task lanes). Rows that cannot prove
+ *     `cloud:<seat>` or `devin:<mode>` for task lanes; outside PRs carry
+ *     `agent:<product>` or `model:<model>` from the journal's recorded
+ *     attribution). Rows that cannot prove
  *     either are skipped — unknown stays unknown, never fabricated.
  *   - BOUNDED. The ledger tail read, the task scan, the merged row counts and
  *     the output byte sizes all stay inside the nightly input bounds;
@@ -77,10 +96,18 @@ import { listCloudTasks } from '../../cloud/store.js';
 import type { CloudTaskOutcome, CloudTaskV1 } from '../../cloud/types.js';
 import { listDevinTasks } from '../../devin/store.js';
 import type { DevinTaskV1 } from '../../devin/types.js';
+import {
+  outsidePrJournalKey,
+  outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
+  parseOutsidePrOutcomeJournal,
+  type OutsidePrClosedJournalRow,
+  type OutsidePrOutcomeJournalRow,
+} from '../../fleet/outside-pr-outcome-ledger.js';
 import { hasRevertEvidence } from '../../fleet/slot-yield.js';
 import { revertedPrKeys as resolveRevertedPrKeys } from '../../improve/reverted.js';
 import { parseLedgerTs } from '../../metrics/loop.js';
-import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
+import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../../router/outcomes.js';
 import { writePrivateFileAtomicallyAsync } from '../../util/private-file-write.js';
 import { extractNightlyJob, extractNightlyReview } from './extract.js';
 import type { NightlyJob, NightlyReview } from './nightly-types.js';
@@ -435,6 +462,129 @@ export function foldDevinTasks(tasks: readonly DevinTaskV1[], nowMs: number): Ni
   return jobs.sort(byId);
 }
 
+// ---------------------------------------------------------------------------
+// Outside-PR outcome journal — community contributions' durable outcomes.
+// ---------------------------------------------------------------------------
+
+type OutsidePrReviewEvidenceT = OutsidePrOutcomeJournalRow['reviews'];
+
+/** The latest recorded evidence for one outside PR, resolved across both journal kinds. */
+interface OutsidePrEvidence {
+  repo: string;
+  number: number;
+  agent: string | null;
+  model: string | null;
+  reviews: OutsidePrReviewEvidenceT;
+  /** Terminal nightly status; null when a merged row's standing verdict is unknown — never guessed. */
+  status: NightlyJob['status'] | null;
+  atMs: number;
+  iso: string;
+}
+
+/**
+ * The routing arm an outside PR can prove: the recorded agent product as
+ * `agent:<slug>` first — the journal's strongest attribution, matching the
+ * per-agent community tallies — then the declared model label as
+ * `model:<model>` when no product was recorded. Both stay inside namespaced
+ * prefixes so they never conflate with fleet lane/pool/arm values; a PR
+ * with neither recorded contributes no arm and is skipped.
+ */
+function outsidePrArm(agent: string | null, model: string | null): string | null {
+  if (agent !== null) {
+    const arm = `agent:${agent}`;
+    if (RETRO_ID_PATTERN.test(arm)) return arm;
+  }
+  if (model !== null) {
+    const arm = `model:${model}`;
+    if (RETRO_ID_PATTERN.test(arm)) return arm;
+  }
+  return null;
+}
+
+/**
+ * The review-block body for a recorded outside-PR changes-requested verdict —
+ * a bounded factual summary of the journaled fields, worded to classify as
+ * the `review` cause (no trigger vocabulary). `latest` counts the reviewers
+ * whose latest review stands; it is not a change-request count.
+ */
+function outsidePrReviewBody(repo: string, number: number, latest: number): string {
+  const reviews = latest === 1 ? '1 standing review' : `${latest} standing reviews`;
+  return `Recorded GitHub review verdict CHANGES_REQUESTED on ${repo}#${number} with ${reviews}.`.slice(0, REVIEW_BODY_MAX);
+}
+
+/**
+ * The outside-PR outcome journal's newest row per PR, folded into nightly
+ * jobs plus one review-block per recorded changes-requested verdict — the
+ * same terminal-evidence and attribution rules the task folds apply, on the
+ * community contributions' own recorded verdicts.
+ *
+ * Resolution is per `repo#number` across BOTH kinds on the evidence clock
+ * (gh's `mergedAt`/`closedAt`, never the sync's `at` receipt): a
+ * close→reopen→merge lifecycle resolves to the merge, and an outcome row
+ * whose standing revert verdict is 'unknown' suppresses an older closure's
+ * 'failed' rather than falling back to it — the merge is the latest
+ * recorded fact and its durability is honestly unproven, so no job is
+ * emitted. A merged row maps through the journal's own
+ * `outsidePrStandingVerdict`: 'reverted' → `failed`, 'kept' → `succeeded`,
+ * 'unknown' → no job. A closed-unmerged row is `failed`, the same
+ * CLOSED-unmerged verdict the fleet fold applies. Rows with unparseable or
+ * future evidence stamps, an unqualified repo, or no recorded agent/model
+ * are skipped — unknown stays unknown.
+ *
+ * A review row is emitted only alongside its job (jobId `outside-pr:<n>`
+ * joins on the same [repo,id] key every other review uses), so every
+ * emitted review can join; a suppressed job suppresses its review too.
+ */
+export function foldOutsidePrOutcomes(
+  outcomes: readonly OutsidePrOutcomeJournalRow[],
+  closures: readonly OutsidePrClosedJournalRow[],
+  nowMs: number,
+): { jobs: NightlyJob[]; reviews: NightlyReviewInput[] } {
+  const evidence = new Map<string, OutsidePrEvidence>();
+  const consider = (key: string, candidate: OutsidePrEvidence): void => {
+    const prior = evidence.get(key);
+    if (prior === undefined || candidate.atMs >= prior.atMs) evidence.set(key, candidate);
+  };
+  // Closures first so a same-instant merge wins the tie (`>=` keeps the later consider).
+  for (const row of closures) {
+    const atMs = Date.parse(row.closedAt);
+    if (!Number.isFinite(atMs) || atMs > nowMs) continue;
+    consider(outsidePrJournalKey(row.repo, row.number), {
+      repo: row.repo, number: row.number, agent: row.agent, model: row.model,
+      reviews: row.reviews, status: 'failed', atMs, iso: new Date(atMs).toISOString(),
+    });
+  }
+  for (const row of outcomes) {
+    const atMs = Date.parse(row.mergedAt);
+    if (!Number.isFinite(atMs) || atMs > nowMs) continue;
+    const standing = outsidePrStandingVerdict(row);
+    consider(outsidePrJournalKey(row.repo, row.number), {
+      repo: row.repo, number: row.number, agent: row.agent, model: row.model,
+      reviews: row.reviews,
+      status: standing === 'reverted' ? 'failed' : standing === 'kept' ? 'succeeded' : null,
+      atMs, iso: new Date(atMs).toISOString(),
+    });
+  }
+  const jobs: NightlyJob[] = [];
+  const reviews: NightlyReviewInput[] = [];
+  for (const ev of evidence.values()) {
+    if (ev.status === null || !RETRO_REPO_PATTERN.test(ev.repo)) continue;
+    const arm = outsidePrArm(ev.agent, ev.model);
+    if (arm === null) continue;
+    const id = `outside-pr:${ev.number}`;
+    if (!RETRO_ID_PATTERN.test(id)) continue;
+    jobs.push({ v: 1, id, repo: ev.repo, arm, playbook: null, status: ev.status, updatedAt: ev.iso });
+    if (ev.reviews?.decision === 'CHANGES_REQUESTED') {
+      reviews.push({
+        v: 1, id: `outside-pr-review:${ev.number}`, jobId: id, repo: ev.repo,
+        kind: 'review-block', updatedAt: ev.iso,
+        body: outsidePrReviewBody(ev.repo, ev.number, ev.reviews.latest),
+      });
+    }
+  }
+  return { jobs: jobs.sort(byId), reviews: reviews.sort(byId) };
+}
+
 type NightlyObservation = { repo: string; id: string; updatedAt: string };
 
 /** Latest observation per (repo,id); ties keep the existing row so inputs stay stable. */
@@ -542,7 +692,8 @@ export interface NightlyFeedOptions {
   /**
    * Standing reverted-PR keys for the fleet-jobs fold — the same set
    * `improve/reverted.ts revertedPrKeys` resolves (outcome ledger, cloud
-   * task `revertedBy`, `phm fleet reverts --record` detections). Defaults
+   * task `revertedBy`, `phm fleet reverts --record`, post-merge
+   * observation and authority-ledger detections). Defaults
    * to that resolver; injectable for tests. A throwing or absent resolver
    * means no join — unknown stays unknown and merge rows keep their
    * recorded verdict.
@@ -583,6 +734,87 @@ function collectRevertedPrKeys(opts: NightlyFeedOptions): ReadonlySet<string> | 
   }
 }
 
+/**
+ * The outside-PR outcome journal as feed rows. `looked` is true only when
+ * the journal tail read 'read' — a missing file means the outside-PR sync
+ * never recorded evidence (not "no outcomes"), and any other state is
+ * unknown, so neither counts as the producer having looked. Jobs join the
+ * same jobs.jsonl feed as the fleet ledger and task stores; reviews join
+ * review-blocks.jsonl under the same looked-rule the task half applies.
+ * Never throws.
+ */
+async function collectOutsidePrEvidence(
+  runsDir: string, nowMs: number,
+): Promise<{ looked: boolean; jobs: NightlyJob[]; reviews: NightlyReviewInput[] }> {
+  const empty = { looked: false, jobs: [] as NightlyJob[], reviews: [] as NightlyReviewInput[] };
+  try {
+    const tail = await readLedgerTail(outsidePrOutcomeJournalPath(runsDir), NIGHTLY_MAX_BYTES);
+    if (tail.state !== 'read') return empty;
+    const parsed = parseOutsidePrOutcomeJournal(tail.text, nowMs);
+    const folded = foldOutsidePrOutcomes(parsed.outcomes, parsed.closures, nowMs);
+    return { looked: true, jobs: folded.jobs, reviews: folded.reviews };
+  } catch {
+    return empty;
+  }
+}
+
+/**
+ * Job ids the retained jobs-ledger tail already resolves to a terminal
+ * verdict — the same row gate foldFleetJobs applies (contract id shape,
+ * parseable stamp at or before `nowMs`) over the same terminalStatus
+ * dialect. The termination-row join uses it to keep recorded jobs.jsonl
+ * outcomes authoritative: a synthesized `job_terminated` row may close a
+ * job the tail left unresolved, never supersede one it resolved.
+ */
+function recordedVerdictJobIds(text: string, nowMs: number): Set<string> {
+  const ids = new Set<string>();
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue;
+    let row: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(line);
+      if (!isRecord(parsed)) continue;
+      row = parsed;
+    } catch { continue; }
+    const id = firstString(row, JOB_ID_KEYS);
+    if (id === null || !RETRO_ID_PATTERN.test(id)) continue;
+    const at = ledgerTs(row);
+    if (at === null || at > nowMs) continue;
+    if (terminalStatus(row) !== null) ids.add(id);
+  }
+  return ids;
+}
+
+/**
+ * The jobs-ledger text the nightly fold reads: the retained tail plus the
+ * synthesized `job_terminated` rows the runs directory's termination
+ * journals carry — the watchdog's REAP kills, the stray-stop reaper's
+ * kills and ghost closes, deaths that never reach a terminal jobs.jsonl
+ * row. Every sibling outcome consumer joins the same evidence; this
+ * fold's newest-stamp rule has no merge-final protection, so synthesized
+ * rows are kept only for jobs the tail never resolved to a terminal
+ * verdict — a recorded jobs.jsonl outcome stays authoritative, the same
+ * never-override rule learnFleetOutcomes' post-pass applies. The tail
+ * passes through unchanged when no journal produced a row.
+ */
+async function withTerminationRows(runsDir: string, jobsText: string, nowMs: number): Promise<string> {
+  const synthesized = await readTerminationOutcomeRows(runsDir, jobsText, nowMs);
+  if (synthesized === null) return jobsText;
+  const resolved = recordedVerdictJobIds(jobsText, nowMs);
+  const kept = synthesized.split('\n').filter((line) => {
+    if (!line.trim()) return false;
+    try {
+      const row: unknown = JSON.parse(line);
+      if (!isRecord(row)) return false;
+      const id = firstString(row, JOB_ID_KEYS);
+      return id !== null && !resolved.has(id);
+    } catch {
+      return false;
+    }
+  });
+  return kept.length === 0 ? jobsText : `${kept.join('\n')}\n${jobsText}`;
+}
+
 /** Refresh retro-input/jobs.jsonl. Runs inside the nightly state lock, once per due night. */
 async function feedJobsInput(
   dir: string, runsDir: string, taskJobs: readonly NightlyJob[], nowMs: number,
@@ -590,7 +822,8 @@ async function feedJobsInput(
 ): Promise<void> {
   const tail = await readLedgerTail(join(runsDir, ROUTER_OUTCOME_LEDGER_RELATIVE), NIGHTLY_MAX_BYTES);
   if (tail.state !== 'read') return;
-  const incoming = [...foldFleetJobs(tail.text, nowMs, revertedKeys), ...taskJobs];
+  const jobsText = await withTerminationRows(runsDir, tail.text, nowMs);
+  const incoming = [...foldFleetJobs(jobsText, nowMs, revertedKeys), ...taskJobs];
   await writeMergedNightlyInput(join(dir, 'jobs.jsonl'), incoming, extractNightlyJob, 'nightly job feed');
 }
 
@@ -618,15 +851,20 @@ export async function ensureNightlyInputs(opts: NightlyFeedOptions = {}): Promis
   const dir = join(learnHome(), 'retro-input');
   const runsDir = opts.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   const revertedKeys = collectRevertedPrKeys(opts);
+  const outside = await collectOutsidePrEvidence(runsDir, nowMs);
   try {
     await inspectNightlyDirectory(true, true);
-    await feedJobsInput(dir, runsDir, tasks?.jobs ?? [], nowMs, revertedKeys);
+    await feedJobsInput(dir, runsDir, [...(tasks?.jobs ?? []), ...outside.jobs], nowMs, revertedKeys);
   } catch {
     // Best-effort producer: readNightlyInputs() remains the availability gate.
   }
   try {
     await inspectNightlyDirectory(true, true);
-    await feedReviewsInput(dir, tasks === null ? null : tasks.reviews);
+    // The review file is written when at least one source proved its
+    // evidence set: readable task stores or a read outside-PR journal.
+    const reviews = tasks === null && !outside.looked ? null
+      : [...(tasks?.reviews ?? []), ...outside.reviews];
+    await feedReviewsInput(dir, reviews);
   } catch {
     // Same: an unwritable review file leaves the run unavailable, never fatal.
   }

@@ -41,8 +41,28 @@ describe('phm nodes --discover', () => {
     expect(code).toBe(0);
     expect(out).toContain('Not joined (on your Tailscale network):');
     expect(out).toContain(`studio-mac (online): not joined. On studio-mac, run: ${JOIN}`);
-    expect(out).toContain(`old-mini (offline): not joined. On old-mini, run: ${JOIN}`);
+    // An offline peer keeps its last-sighting words ("offline since 10:42",
+    // LastSeen 10:42Z vs NOW 12:00Z, UTC) instead of a bare "(offline)" that
+    // reads as a fresh drop.
+    expect(out).toContain(`old-mini (offline since 10:42): not joined. On old-mini, run: ${JOIN}`);
     expect(out).not.toContain('laptop-two (online): not joined');
+  });
+
+  it('text keeps unjoined computers out of the fleet rows — the Not joined section already names them', async () => {
+    const { code, out } = await run(['--discover'], TWO_ONLINE_ONE_OFF);
+    expect(code).toBe(0);
+    const rows = out.split('\n');
+    // A fleet row starts "<name>:" (or "<name> (this computer):"); the Not
+    // joined lines start "<name> (online|offline|unknown):". An unjoined peer
+    // must not also print as a fleet row — that would be the same machine
+    // twice, once as a wall of unknowns and once as the join command.
+    expect(rows.some(l => /^studio-mac:/.test(l))).toBe(false);
+    expect(rows.some(l => /^old-mini:/.test(l))).toBe(false);
+    expect(rows.some(l => /^laptop-two:/.test(l))).toBe(true);
+    expect(rows.some(l => /^desk-mac \(this computer\):/.test(l))).toBe(true);
+    // Without --discover there is no dedicated section, so the peers stay fleet rows.
+    const plain = await run([], TWO_ONLINE_ONE_OFF);
+    expect(plain.out.split('\n').some(l => /^studio-mac:/.test(l))).toBe(true);
   });
 
   it('json adds discovered with the same rows', async () => {

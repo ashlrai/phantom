@@ -12,6 +12,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { loadOrCreateKey } from '../src/core/foundry/provenance.js';
+import {
+  assurePrivateStoragePath,
+  clearPrivateStorageVerdictCache,
+} from '../src/core/util/private-storage.js';
 import type { ProposalsReadResult } from '../src/core/inbox/store.js';
 import type { AshlrConfig, Proposal, RealizedMergeEvidence } from '../src/core/types.js';
 import {
@@ -230,9 +234,25 @@ describe('M472 data-only detached post-merge scheduler', () => {
       deployPermitted: false,
       candidateId: outcome.selectedCandidateId,
     });
-    const bytes = readFileSync(ticketRecordPath(), 'utf8');
-    expect(statSync(ticketRecordPath()).mode & 0o777).toBe(0o600);
-    expect(statSync(detachedPostMergeWorkTicketStorePath()).mode & 0o777).toBe(0o700);
+    const recordPath = ticketRecordPath();
+    const storePath = detachedPostMergeWorkTicketStorePath();
+    const bytes = readFileSync(recordPath, 'utf8');
+    if (process.platform === 'win32') {
+      // Read the native DACLs afresh; Windows mode bits do not prove privacy.
+      clearPrivateStorageVerdictCache();
+      for (const [path, kind] of [
+        [recordPath, 'file'],
+        [storePath, 'directory'],
+        [join(storePath, 'records'), 'directory'],
+      ] as const) {
+        expect(assurePrivateStoragePath(path, kind, 'inspect-existing', {
+          anchorPath: join(home, '.ashlr'),
+        })).toEqual({ ok: true, reason: 'exact-private-dacl' });
+      }
+    } else {
+      expect(statSync(recordPath).mode & 0o777).toBe(0o600);
+      expect(statSync(storePath).mode & 0o777).toBe(0o700);
+    }
     expect(bytes).not.toContain(first.repo!);
     expect(bytes).not.toContain(first.id);
     expect(bytes).not.toContain(second.repo!);

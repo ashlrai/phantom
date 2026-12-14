@@ -21,7 +21,10 @@
  * Honesty rules, same as the sibling syncs:
  *  - Total. An unreadable ledger yields no writes; a failed score cycle
  *    returns reason 'score-failed' and never throws into the scheduler.
- *    scoreCycle appends every decision in one write before the share
+ *    scoreCycle itself can decline the cycle — 'jobs-ledger-unreadable'
+ *    when metrics/jobs.jsonl cannot be read and every bet observation
+ *    would fold fabricated zeros — and the reason passes through
+ *    verbatim. scoreCycle appends every decision in one write before the share
  *    file, so a mid-cycle failure can leave score events landed with the
  *    share stale — the next pass re-reads the ledger and continues, and
  *    appended stays 0 because this pass confirmed no complete write.
@@ -70,7 +73,7 @@ export interface SyncBetScoring {
   killed: number;
   hold: number;
   /** Why no cycle ran, or that it failed; absent after a completed cycle. */
-  reason?: 'ledger-unavailable' | 'no-launched-bets' | 'score-failed';
+  reason?: 'ledger-unavailable' | 'no-launched-bets' | 'score-failed' | NonNullable<ScoreCycle['reason']>;
 }
 
 /**
@@ -107,6 +110,10 @@ export async function syncBetScoring(deps: SyncBetScoringDeps = {}): Promise<Syn
   } catch {
     return { ...out, reason: 'score-failed' };
   }
+  // The cycle itself declined to score — its observation ledger could not
+  // be read honestly. The reason rides the pass result so the scheduled-sync
+  // journal records it as an adverse signal instead of a silent zero-decision pass.
+  if (result.reason !== undefined) return { ...out, reason: result.reason };
   out.decisions = result.decisions.length;
   // scoreCycle appends every decision in one write before the share file;
   // written=false only under dryRun, which this pass never requests.

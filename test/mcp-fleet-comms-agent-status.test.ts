@@ -2,8 +2,9 @@
  * fleet_comms_agent_status: the Comms role's status read over the isolated
  * fleet MCP server — the same commsStatus projection `phm comms-agent
  * status --json` and the native `ashlr_comms_agent_status` tool serve:
- * kill/pause verdicts, pending inbox/draft/send/notice depths, registered
- * channel adapters, the standing-approvals trust verdict (counts only —
+ * kill/pause verdicts, pending inbox/draft/send/notice/archive depths,
+ * registered channel adapters, the standing-approvals trust verdict
+ * (counts only —
  * handles never leave the file), the last completed pass and per-store
  * skipped coverage. fleet_comms_status reports the owner-thread reply
  * path, fleet_comms_health the transport poller and fleet_comms_inbox's
@@ -97,10 +98,11 @@ describe('fleet_comms_agent_status reader', () => {
       drafts: 1,
       sendsLogged: 2,
       ownerNotices: 1,
+      archived: 4,
       adapters: ['bus'],
       standingApprovals: { accepted: true, reason: 'ok' as const, approvalCount: 1, ownerCount: 1 },
       lastRun: { source: 'missing' as const, run: null },
-      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0 },
+      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0, archive: 0 },
     };
     const seen: string[] = [];
     const result = await readFleetCommsAgentStatus({
@@ -145,6 +147,10 @@ describe('fleet_comms_agent_status reader', () => {
     writeStore(root, 'owner-thread.jsonl', [
       JSON.stringify({ at: '2026-11-22T12:05:00.000Z', kind: 'draft', draftId: 'd-1', transport: 'email', recipient: 'person@example.com' }),
     ]);
+    writeStore(root, 'archive.jsonl', [
+      JSON.stringify({ id: 'm-archived', transport: 'email', from: 'bot@example.com', subject: 'Resolved notice', body: 'Filed away.' }),
+      '{"torn":',
+    ]);
 
     const result = await readFleetCommsAgentStatus({
       runsDir: () => root,
@@ -154,9 +160,9 @@ describe('fleet_comms_agent_status reader', () => {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       ok: true, schema: 'comms-agent.status.v1',
       kill: 'inactive', paused: false,
-      inbox: 2, drafts: 1, sendsLogged: 1, ownerNotices: 1,
+      inbox: 2, drafts: 1, sendsLogged: 1, ownerNotices: 1, archived: 1,
       standingApprovals: { accepted: true, reason: 'ok', approvalCount: 1, ownerCount: 1 },
-      skipped: { drafts: 1, sendLog: 1, runJournal: 0, ownerNotices: 0 },
+      skipped: { drafts: 1, sendLog: 1, runJournal: 0, ownerNotices: 0, archive: 1 },
     });
     if (!('ok' in result)) throw new Error('status read reported unavailable');
     expect(result.lastRun).toMatchObject({
@@ -181,9 +187,9 @@ describe('fleet_comms_agent_status reader', () => {
       status: dir => commsStatus(dir, { readApprovals: async () => APPROVALS }),
     });
     expect(result).toMatchObject({
-      inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0,
+      inbox: 0, drafts: 0, sendsLogged: 0, ownerNotices: 0, archived: 0,
       lastRun: { source: 'missing', run: null },
-      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0 },
+      skipped: { drafts: 0, sendLog: 0, runJournal: 0, ownerNotices: 0, archive: 0 },
     });
   });
 
@@ -223,10 +229,11 @@ describe('fleet_comms_agent_status over MCP', () => {
       drafts: 0,
       sendsLogged: 0,
       ownerNotices: 0,
+      archived: 0,
       adapters: null,
       standingApprovals: null,
       lastRun: { source: 'missing' as const, run: null },
-      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null },
+      skipped: { drafts: null, sendLog: null, runJournal: null, ownerNotices: null, archive: null },
     };
     const client = await connect({ commsAgentStatus: () => readFleetCommsAgentStatus({ status: () => Promise.resolve(status as never) }) });
     const tools = (await client.listTools()).tools;

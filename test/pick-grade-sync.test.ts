@@ -7,7 +7,7 @@ import {
   foldPickGradeEvidence, selectorPickRecords, syncPickGrades,
 } from '../src/core/fleet/pick-grade-sync.js';
 import { pickGraderPaths, realizedScore } from '../src/core/fleet/pick-grader.js';
-import { frictionLedgerPath, readFrictionLedger, upsertFrictionItems, type FrictionItem } from '../src/core/fleet/friction-ledger.js';
+import { frictionLedgerPath, readFrictionLedger, upsertFrictionItems, type FrictionInput } from '../src/core/fleet/friction-ledger.js';
 import { cmdSelect } from '../src/cli/select.js';
 
 const H = 3_600_000;
@@ -104,8 +104,8 @@ describe('syncPickGrades', () => {
     mkdirSync(join(home, '.ashlr'), { recursive: true });
     upsertFrictionItems(frictionPath, [{
       id: 'needs-you:x', title: 'Fix it', detail: 'd', score: 5, repo: 'phantom',
-      source: 'test', status: 'open', openedAt: iso(NOW - 30 * DAY),
-    } satisfies FrictionItem], iso(NOW - 30 * DAY));
+      source: 'test',
+    } satisfies FrictionInput], iso(NOW - 30 * DAY));
     seed(runs, [
       ledgerRow({ event: 'launch', job: 'RQ-OLD', ts: iso(PICKED - DAY) }),
       ...mergeEvidence('RQ-P1', PICKED + 3 * H),
@@ -165,6 +165,57 @@ describe('syncPickGrades', () => {
     expect(run.state).toBe('read');
     expect(run.newGrades).toBe(0);
     expect(run.line).toBe('picks: no graded picks yet');
+  });
+
+  it('escalates to a wider jobs bound when the shared tail cannot prove an ungraded pick, then stops', async () => {
+    const home = tmp(); const runs = join(tmp(), 'runs');
+    // Old coverage row + the pick's merge evidence sit early in the file;
+    // recent filler rows fill the tail so a tiny base bound cuts them off.
+    const filler = Array.from({ length: 8 }, (_, i) =>
+      ledgerRow({ event: 'launch', job: `RQ-F${i}`, ts: iso(NOW - (i + 1) * H) }));
+    seed(runs, [
+      ledgerRow({ event: 'launch', job: 'RQ-OLD', ts: iso(PICKED - DAY) }),
+      ...mergeEvidence('RQ-P1', PICKED + 3 * H),
+      ...filler,
+    ]);
+    const baseBound = 400;
+    // The tiny base bound keeps only the recent filler rows: coverage starts
+    // after the pick, so the pass escalates to the first wider step, reads
+    // the whole file and grades both windows.
+    const run = await syncPickGrades({ runsDir: runs, home, jobsTailBytes: baseBound, now: () => new Date(NOW) });
+    expect(run.state).toBe('read');
+    expect(run.jobsTruncated).toBe(false);
+    expect(run.jobsTailBytes).toBe(64 * 1024 * 1024);
+    expect(run.newGrades).toBe(2);
+    const grades = readFileSync(join(home, '.ashlr', 'picks', 'grades.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    expect(grades.map((g: { window: string }) => g.window).sort()).toEqual(['24h', '7d']);
+    // The pick is now graded, so the next pass finds no coverage-blocked
+    // needs-grade pick and stays on the cheap base bound.
+    const again = await syncPickGrades({ runsDir: runs, home, jobsTailBytes: baseBound, now: () => new Date(NOW) });
+    expect(again.jobsTailBytes).toBe(baseBound);
+    expect(again.newGrades).toBe(0);
+  });
+
+  it('does not escalate for a pick whose windows are already graded', async () => {
+    const home = tmp(); const runs = join(tmp(), 'runs');
+    // RQ-P1 is ancient and coverage-blocked under the tiny bound, but both
+    // its windows already carry grades — the done-set keeps it from forcing
+    // a wider read on every pass.
+    mkdirSync(join(home, '.ashlr', 'picks'), { recursive: true });
+    writeFileSync(join(home, '.ashlr', 'picks', 'grades.jsonl'), ['24h', '7d'].map((w) => JSON.stringify({
+      pickId: 'RQ-P1', window: w, gradedAt: NOW - H, predicted: 0.5, realized: 0.5, hit: true, features: { mergeRate: 0.5 },
+    })).join('\n') + '\n');
+    const filler = Array.from({ length: 8 }, (_, i) =>
+      ledgerRow({ event: 'launch', job: `RQ-F${i}`, ts: iso(NOW - (i + 1) * H) }));
+    seed(runs, [
+      ledgerRow({ event: 'launch', job: 'RQ-OLD', ts: iso(PICKED - DAY) }),
+      ...mergeEvidence('RQ-P1', PICKED + 3 * H),
+      ...filler,
+    ]);
+    const baseBound = 400;
+    const run = await syncPickGrades({ runsDir: runs, home, jobsTailBytes: baseBound, now: () => new Date(NOW) });
+    expect(run.jobsTailBytes).toBe(baseBound);
+    expect(run.newGrades).toBe(0);
   });
 
   it('reports missing journals without throwing and grades nothing', async () => {

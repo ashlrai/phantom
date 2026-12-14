@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,8 @@ import { localHumanActor, ownerConfigPath } from '../src/core/teams/index.js';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { callNativeTool } from '../src/core/mcp-native.js';
+import * as privateStorage from '../src/core/util/private-storage.js';
+import { ensurePrivateDirectory } from '../src/core/verse/preferences.js';
 
 const mason: TeamActor = { kind: 'human', id: 'human:mason' };
 const evan: TeamActor = { kind: 'human', id: 'human:evan' };
@@ -116,6 +118,8 @@ describe('team protocol', () => {
   it('claims prevent collisions and release', () => {
     const a = acquireClaim(T, codex, { repo: 'ashlrai/phantom', branch: 'feat/x' }, 'feature');
     expect(a.ok).toBe(true);
+    expect(privateStorage.assurePrivateStoragePath(join(home, 'fleet', 'coordination'), 'directory',
+      'inspect-existing', { anchorPath: join(home, 'fleet') }).ok).toBe(true);
     const b = acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'feat/x', path: 'src' }, 'docs');
     expect(b.ok).toBe(false);
     expect(acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'feat/y' }, 'other').ok).toBe(true);
@@ -124,6 +128,23 @@ describe('team protocol', () => {
       released: (a as { claimId: string }).claimId,
     });
     expect(acquireClaim(T, grok, { repo: 'ashlrai/phantom', branch: 'feat/x' }, 'docs').ok).toBe(true);
+  });
+
+  it.each(['secure-created', 'inspect-existing'] as const)('fails closed on coordination %s refusal', mode => {
+    const root = join(home, 'fleet');
+    const directory = join(root, 'coordination');
+    ensurePrivateDirectory(root);
+    if (mode === 'inspect-existing') mkdirSync(directory, { mode: 0o700 });
+    const assure = privateStorage.assurePrivateStoragePath;
+    const check = vi.spyOn(privateStorage, 'assurePrivateStoragePath').mockImplementation((...args) =>
+      args[0] === directory && args[2] === mode ? { ok: false, reason: 'dacl-not-protected' } : assure(...args));
+    try {
+      expect(() => acquireClaim(T, codex, { repo: 'ashlrai/phantom' }, 'refused')).toThrow('Claim store unavailable.');
+      expect(check.mock.calls.filter(([path]) => path === directory).map(([, , operation]) => operation)).toEqual([mode]);
+      expect(teamState(T).claims).toEqual([]);
+      expect(readEvents(T).map(event => event.type)).toEqual(['claim.acquired', 'claim.released']);
+      expect(existsSync(join(directory, 'claims.json'))).toBe(false);
+    } finally { check.mockRestore(); }
   });
 
   it('wildcard team claim paths conflict through glob scope, not just literal prefix', () => {

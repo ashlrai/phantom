@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readDispatchEventsLog } from '../core/fleet/dispatch-events-read.js';
+import { readDispatchEventsLogWindow } from '../core/fleet/dispatch-events-read.js';
 import { computeLanesHeld, lanesHeldLines } from '../core/fleet/lane-held.js';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { jobsTailNote, readJobsTail } from '../core/fleet/report-ledger.js';
 import { inferRequiredCapabilities, laneCanRun, laneCapabilities, LANE_CAPABILITIES } from '../core/fleet/lane-capabilities.js';
 import { ORG_LANES } from '../core/fleet/org-map.js';
 import { computeLaneFit } from '../core/fleet/lane-fit.js';
@@ -80,7 +80,7 @@ async function lanesCaps(flags: string[]): Promise<number> {
   }
   const table = ORG_LANES.map(lane => ({ lane, ...laneCapabilities(lane) }));
   if (file === undefined) {
-    if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.v1', capabilities: LANE_CAPABILITIES, lanes: table })));
+    if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.v1', readOnly: true, capabilities: LANE_CAPABILITIES, lanes: table })));
     else for (const row of table) console.log(`${row.lane}: ${LANE_CAPABILITIES.map(c => `${c} ${capWord(row[c])}`).join(', ')}`);
     return 0;
   }
@@ -91,7 +91,7 @@ async function lanesCaps(flags: string[]): Promise<number> {
     const { ok, missing } = laneCanRun(lane, needs);
     return { lane, ok, missing, reason: ok ? null : `${lane} lacks ${missing.join(', ')}` };
   });
-  if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.check.v1', needs, lanes })));
+  if (json) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.caps.check.v1', readOnly: true, needs, lanes })));
   else {
     console.log(needs.length ? `This job needs: ${[...new Set(needs.map(n => n.capability))].join(', ')}.` : 'This job needs no special capability.');
     for (const l of lanes) console.log(l.ok ? `${l.lane}: can run` : `${l.lane}: skipped, ${l.reason}`);
@@ -113,12 +113,7 @@ async function readLanesLedger(runsDir: string, maxBytes: number): Promise<{ tex
 }
 
 /** One text-mode line naming the retained-tail bound when the ledger was cut. */
-function ledgerTailNote(truncated: boolean, maxBytes: number): string | null {
-  if (!truncated) return null;
-  const mib = maxBytes / (1024 * 1024);
-  const bound = Number.isInteger(mib) ? `${mib} MiB` : `${Math.ceil(maxBytes / 1024)} KiB`;
-  return `Job history covered only the newest ${bound} of metrics/jobs.jsonl; older rows were not counted.`;
-}
+const ledgerTailNote = jobsTailNote;
 
 /** `phm lanes route [--size <size>] [--lane <name>] [--since <dur>] [--json]`: which lane may take the next job. */
 async function lanesRoute(flags: string[], runsDir: string, jobsBytes: number): Promise<number> {
@@ -151,7 +146,7 @@ async function lanesRoute(flags: string[], runsDir: string, jobsBytes: number): 
   }
   if (json) {
     console.log(JSON.stringify(sanitizePublicJson({
-      schema: 'lanes.route.v1', lane: decision.lane, testOnly: decision.testOnly, skipped: decision.skipped,
+      schema: 'lanes.route.v1', readOnly: true, lane: decision.lane, testOnly: decision.testOnly, skipped: decision.skipped,
       targetsState: targets.sourceState, statusState: state.sources.status, ledgerKnown: ledger !== null,
       ledgerTruncated: ledgerRead.truncated,
       size: size ?? null, named: named ?? null, since: new Date(since).toISOString(),
@@ -176,6 +171,10 @@ export interface LanesDeps extends PausePaths {
    * fit verbs fold; defaults to LANES_JOBS_TAIL_BYTES. Tests inject a small
    * bound to exercise the truncated-ledger path without a 32 MiB fixture. */
   jobsLedgerBytes?: number;
+  /** Newest-bytes bound for the dispatch-events.log tail the held verb folds;
+   * defaults to the reader's own bound. Tests inject a small bound to exercise
+   * the truncated-log disclosure without an 8 MiB fixture. */
+  dispatchEventsTailBytes?: number;
 }
 
 export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<number> {
@@ -190,7 +189,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
   if (args.length === 1 && args[0] === '--json') {
     const state = await readFleetRunsDirState({ runsDir });
     const pause = await readPauseState(deps, runsDir);
-    console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.dispatchd.v1', lastTick: state.lastTick,
+    console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.dispatchd.v1', readOnly: true, lastTick: state.lastTick,
       sourceState: state.sources.status, pause, pauseLine: pauseLine(pause), lanes: state.lanes.map(l => ({ ...l, poolWait: laneWait(l, Date.now()) })) })));
     return 0;
   }
@@ -200,7 +199,7 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
     const state = await readFleetRunsDirState({ runsDir });
     const now = Date.now();
     const lanes = state.lanes.map(l => ({ lane: l.lane, ...laneWait(l, now) }));
-    if (flags.length) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.pool.v1', lastTick: state.lastTick, lanes })));
+    if (flags.length) console.log(JSON.stringify(sanitizePublicJson({ schema: 'lanes.pool.v1', readOnly: true, lastTick: state.lastTick, lanes })));
     else if (!lanes.length) console.log('No lane readings. Pool state is unknown.');
     else for (const l of lanes) console.log(`${l.lane}: ${l.words}`);
     return 0;
@@ -212,7 +211,13 @@ export async function cmdLanes(args: string[], deps: LanesDeps = {}): Promise<nu
   if (args[0] === 'held') {
     const flags = args.slice(1);
     if (flags.some(x => x !== '--json') || flags.length > 1) { console.error(USAGE); return 2; }
-    const report = computeLanesHeld(await readDispatchEventsLog(runsDir).catch(() => null), Date.now());
+    // The window read keeps the tail's cut flag: launches older than the
+    // retained tail cannot be matched to their lane, so a severed join is
+    // disclosed (logTruncated + a closing note) rather than read as whole
+    // history — the same discipline the jobs-ledger verbs apply.
+    const events = await readDispatchEventsLogWindow(runsDir, deps.dispatchEventsTailBytes)
+      .catch(() => ({ text: null as string | null, truncated: false }));
+    const report = computeLanesHeld(events.text, Date.now(), events.truncated);
     if (flags.length) console.log(JSON.stringify(sanitizePublicJson(report)));
     else for (const line of lanesHeldLines(report)) console.log(line);
     return 0;

@@ -14,7 +14,7 @@
  * steer operationally (operationalSteering) or only observe.
  *
  * Until now that verdict reached exactly one surface: `phm fleet status`,
- * a point-in-time report nobody folds into backlog work. Three recorded
+ * a point-in-time report nobody folds into backlog work. Four recorded
  * states of the channel were invisible to `phm improve discover`:
  *
  *  - A DEGRADED store read. The reader is fail-closed: unreadable or
@@ -41,7 +41,31 @@
  *    'assignment-source-missing' — a fully silent capture outage. The
  *    'missing' cell therefore requires BOTH the armed config AND recorded
  *    dispatch-production events in the window: dispatches provably ran,
- *    so the mint path provably executed and provably wrote nothing.
+ *    so the mint path provably executed and provably wrote nothing. The
+ *    cell also folds the durable provenance key's read-only verdict —
+ *    loadExistingProvenanceKeyReadOnly reports 'present', 'absent' or
+ *    'unsafe' — into its prompt, so the dominant pre-write suspect is
+ *    recorded evidence rather than a manual check the agent must run.
+ *
+ *  - A HEALTHY store holding ZERO receipts. The same silent capture
+ *    outage one directory level deeper: recordPolicyAssignmentReceipt
+ *    creates the store root in prepareDirectories — which runs only
+ *    AFTER the provenance key loads, the receipt input validates and
+ *    createWithKey builds the receipt — so a present-but-empty root
+ *    proves at least one mint attempt got that far, then failed or was
+ *    interrupted before publishReceiptWithoutClobber could hard-link a
+ *    receipt into place. Lock acquisition, verifyDirectories,
+ *    interrupted-publication recovery and the stage/hard-link/fsync
+ *    publication each return 'failed'/'conflicted'/'invalid' without
+ *    throwing, and residue-free failures (a lock timeout, a refused
+ *    hard-link, an oversized-serialized 'invalid') leave the directory
+ *    clean enough to keep reading 'healthy'. inspectRoutingLearningAuthority
+ *    records observedSamples=0 — 'sample-floor-unmet' — on every route
+ *    evaluation while operationalSteering stays 'inactive'. The
+ *    'receipts-empty' cell applies the same armed-config +
+ *    in-window-dispatch evidence bar as 'receipts-missing' and folds
+ *    the same key verdict, since a key removed or made unsafe after the
+ *    root was created fails every later mint at the first gate again.
  *
  *  - A HEALTHY store whose every receipt is structurally inadmissible.
  *    PolicyAssignmentReceiptV1 hardcodes causalIdentifiability:
@@ -65,23 +89,27 @@
  *    inspectRoutingLearningAuthority performs (requireComplete,
  *    snapshot-verified, fail-closed); the dispatch-evidence read is the
  *    same bounded windowed read dispatchProductionBacklogItems applies,
- *    inspection-only. Nothing is written and no network is touched; any
+ *    inspection-only. The durable-key probe is the same strictly
+ *    read-only path — it can never create, repair or mutate the key it
+ *    reports on. Nothing is written and no network is touched; any
  *    read failure degrades inside its own contract rather than throwing
  *    here.
  *  - Recorded verdicts only. 'degraded' emits on the read's own
  *    sourceState and quotes only its recorded counters and bounded stop
  *    reasons. 'missing' is the clean empty state of a fresh install and
  *    emits only with the armed-config + in-window-dispatch evidence
- *    described above. The dormancy cell emits only on a healthy read
- *    with recorded receipts while the channel is armed; an empty healthy
- *    store records no assignments and never emits, and the cell
- *    disappears on its own once the store goes missing or degraded.
+ *    described above; a healthy read holding zero receipts applies the
+ *    same evidence bar for the 'receipts-empty' cell. The dormancy cell
+ *    emits only on a healthy read with recorded receipts while the
+ *    channel is armed, and the cell disappears on its own once the
+ *    store goes missing or degraded.
  *  - Fleet machinery only. The receipt store describes this install's
  *    learned-routing memory, so items emit only for the fleet's own
  *    repository (ashlrai/phantom or its bare phantom shorthand).
  *  - Dedup is downstream. The item id hashes only the cell identity
- *    (receipts-degraded / receipts-missing / causal-dormant — never the
- *    counters or timestamps), so a refresh re-derives the same id and
+ *    (receipts-degraded / receipts-missing / receipts-empty /
+ *    causal-dormant — never the counters or timestamps), so a refresh
+ *    re-derives the same id and
  *    appendUserBacklogItems adds only what is new; shifted counts do not
  *    spawn twin items, and a store that recovers simply stops re-adding.
  *  - Every emitted prompt keeps the evidence framing: counters are
@@ -99,18 +127,19 @@ import {
   readDispatchProductionEventsDetailed,
   type DispatchProductionEventsReadResult,
 } from '../fleet/dispatch-production-ledger.js';
+import { loadExistingProvenanceKeyReadOnly } from '../foundry/provenance.js';
 import {
   readPolicyAssignmentReceipts,
   type PolicyAssignmentReceiptReadResult,
 } from '../learning/policy-assignment-receipts.js';
 
-/** Items one call may emit; the cell set is bounded at three. */
+/** Items one call may emit; the cell set is bounded at four. */
 export const LEARNED_ROUTING_MAX_ITEMS = 4;
 const LEARNED_ROUTING_ITEM_HARD_MAX = 25;
 /**
- * Dispatch-evidence window for the missing-store cell: seven days, the
- * same recurrence window the sibling feeds anchor on — long enough that
- * a quiet week of dispatches still proves the mint path ran.
+ * Dispatch-evidence window for the capture-outage cells: seven days,
+ * the same recurrence window the sibling feeds anchor on — long enough
+ * that a quiet week of dispatches still proves the mint path ran.
  */
 export const LEARNED_ROUTING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -134,8 +163,9 @@ export interface LearnedRoutingItemsOptions {
   receipts?: PolicyAssignmentReceiptReadResult;
   /**
    * Injected dispatch-production read (tests); consulted only when the
-   * receipt store reports 'missing' while learned routing is armed.
-   * Same contract as readDispatchProductionEventsDetailed.
+   * receipt store reports 'missing' or reads healthy-but-empty while
+   * learned routing is armed. Same contract as
+   * readDispatchProductionEventsDetailed.
    */
   dispatches?: DispatchProductionEventsReadResult;
   /**
@@ -146,6 +176,47 @@ export interface LearnedRoutingItemsOptions {
    * makes; a config read failure counts as not armed (fail-closed).
    */
   armed?: boolean;
+  /**
+   * Injected durable-key probe (tests); consulted only when a
+   * capture-outage cell (missing or empty) emits. Same verdict contract
+   * as probeProvenanceKey — the default runs
+   * loadExistingProvenanceKeyReadOnly, strictly read-only.
+   */
+  provenanceKey?: () => ProvenanceKeyProbe;
+}
+
+/**
+ * The durable provenance key's read-only verdict for the capture-outage
+ * cells:
+ * 'present' when loadExistingProvenanceKeyReadOnly returns the 32-byte
+ * key, 'absent' when it returns null (no file — the mint's first gate
+ * fails 'failed'), 'unsafe' when it throws (unsafe storage — the mint's
+ * own read hits the same wall). The probe never creates or repairs: it
+ * is the same strictly read-only path observation callers use, so a
+ * feed read can never mint or mutate the key it reports on.
+ */
+export type ProvenanceKeyProbe = 'present' | 'absent' | 'unsafe';
+
+function probeProvenanceKey(): ProvenanceKeyProbe {
+  try {
+    return loadExistingProvenanceKeyReadOnly() === null ? 'absent' : 'present';
+  } catch {
+    return 'unsafe';
+  }
+}
+
+/**
+ * Resolve a capture-outage cell's key verdict. An injected probe that
+ * throws reads as 'unsafe' — the same verdict the real probe reports
+ * when the key file cannot be validated — so a broken seam can never
+ * drop the cell or fabricate a healthy key.
+ */
+function provenanceKeyVerdict(probe: (() => ProvenanceKeyProbe) | undefined): ProvenanceKeyProbe {
+  try {
+    return (probe ?? probeProvenanceKey)();
+  } catch {
+    return 'unsafe';
+  }
 }
 
 const NO_CHANGE = 'If the window has rolled forward, the store read has since returned healthy or missing-clean, the degraded verdict traces to deliberate operator state or an owner-only cause (host-local key or store repair under ~/.ashlr), or this checkout is not the fleet repository the receipts describe — report no-change and name the evidence.';
@@ -191,7 +262,13 @@ function degradedCell(receipts: PolicyAssignmentReceiptReadResult): Cell {
   };
 }
 
-function missingCell(dispatchEvents: number, windowDays: number): Cell {
+const KEY_VERDICT_TEXT: Record<ProvenanceKeyProbe, string> = {
+  absent: `The durable-key probe — loadExistingProvenanceKeyReadOnly (src/core/foundry/provenance.ts), the strictly read-only variant observation callers use so a read can never unlink or fsync — reports NO valid key at ~/.ashlr/foundry/provenance.key: mintRoutingAssignmentReceipt returns 'failed' at its first gate on exactly this state, which alone is sufficient to explain zero receipts. The key's only creation path is loadOrCreateKey on the proposal-signing lane — the mint deliberately never creates it — so an armed install whose authority setup never provisioned the key reproduces this cell exactly.`,
+  present: `The durable-key probe reports a valid key at ~/.ashlr/foundry/provenance.key, so the mint's first gate is NOT the blocker — the failure sits in the remaining pre-write gates (an unresolvable item repo, a missing objective hash, a degenerate candidate set) or in the receipt-store write itself (~/.ashlr/fleet must exist and be writable by the daemon).`,
+  unsafe: `The durable-key probe threw on ~/.ashlr/foundry/provenance.key — unsafe permissions, ownership or link state — and mintRoutingAssignmentReceipt hits the same wall: loadExistingProvenanceKey throws, the outer catch returns 'failed', and zero receipts is the recorded result. Repairing the key file itself is owner-only host state.`,
+};
+
+function missingCell(dispatchEvents: number, windowDays: number, keyProbe: ProvenanceKeyProbe): Cell {
   return {
     key: 'receipts-missing',
     title: 'Learned routing armed but assignment receipt store missing',
@@ -200,7 +277,27 @@ function missingCell(dispatchEvents: number, windowDays: number): Cell {
       '',
       `The mint is deliberately best-effort and silent: loop.ts wraps it in try/catch and ignores the returned disposition, and mintRoutingAssignmentReceipt (src/core/learning/routing-assignment-receipt.ts) returns 'failed'/'invalid' without throwing for every pre-write failure — a missing provenance key (loadExistingProvenanceKey reads ~/.ashlr/foundry/provenance.key and never creates it; only the proposal-signing path's loadOrCreateKey does), an unresolvable item repo, a degenerate candidate set, or unsafe store storage all fail invisibly. inspectRoutingLearningAuthority records 'assignment-source-missing' on every route evaluation; the causal admission channel has zero evidence and operationalSteering can never leave 'inactive'.`,
       '',
-      `Find out which pre-write gate is failing: check whether ~/.ashlr/foundry/provenance.key exists and is readable (owner-only host state whose creation path lives in src/core/foundry/provenance.ts), whether the daemon's dispatched items carry resolvable repos and objective hashes, and whether ~/.ashlr/fleet is writable; fix the provisioning or mint-input cause in this repository's src/. If the learned-routing channel should stay off, removing foundry.intelligence is the honest fix — report no-change and name the evidence. ` + NO_CHANGE,
+      KEY_VERDICT_TEXT[keyProbe],
+      '',
+      `With the key verdict recorded above, the remaining pre-write gates to check are the daemon's dispatched items' resolvable repos and objective hashes and ~/.ashlr/fleet's writability; fix the provisioning or mint-input cause in this repository's src/. If the learned-routing channel should stay off, removing foundry.intelligence is the honest fix — report no-change and name the evidence. ` + NO_CHANGE,
+    ].join('\n'),
+  };
+}
+
+const EMPTY_NO_CHANGE = 'If the window has rolled forward, the store has since recorded receipts (the causal-dormant cell then owns the verdict), the empty read traces to deliberate operator state or an owner-only cause (host-local key or store repair under ~/.ashlr), or this checkout is not the fleet repository the receipts describe — report no-change and name the evidence.';
+
+function emptyCell(dispatchEvents: number, windowDays: number, keyProbe: ProvenanceKeyProbe): Cell {
+  return {
+    key: 'receipts-empty',
+    title: 'Learned routing armed but assignment receipt store holds zero receipts',
+    prompt: [
+      `foundry.intelligence is configured, so src/core/daemon/loop.ts sets learnedRoutingActive and calls mintRoutingAssignmentReceipt before every daemon dispatch — yet the complete bounded read of ~/.ashlr/fleet/policy-assignment-receipts reports sourceState 'healthy': the store root exists, passes every directory, permission and snapshot check, and holds ZERO receipt files, while ${dispatchEvents} dispatch-production event(s) in the last ${windowDays} day(s) prove dispatches ran.`,
+      '',
+      `recordPolicyAssignmentReceipt (src/core/learning/policy-assignment-receipts.ts) creates the store root in prepareDirectories — which runs only AFTER the provenance key loads, the receipt input validates and createWithKey builds the receipt — so an existing empty root proves at least one mint attempt got that far, then failed or was interrupted before publishReceiptWithoutClobber could hard-link a receipt into place. Every step after prepareDirectories fails just as silently: lock acquisition on .policy-assignment-receipts.lock, verifyDirectories, interrupted-publication recovery and the stage-write / hard-link / fsync publication each return 'failed'/'conflicted'/'invalid' without throwing, and loop.ts swallows both the throw and the disposition — a persistent post-prepare failure reproduces this cell exactly while leftover stage files would instead surface as the degraded cell's invalid-file stop reason. inspectRoutingLearningAuthority records observedSamples=0 ('sample-floor-unmet') on every route evaluation; the causal admission channel has zero evidence and operationalSteering can never leave 'inactive'.`,
+      '',
+      `The durable-key probe reports the key's CURRENT state — the root's existence proves an earlier mint passed that gate, but a key removed or made unsafe since then fails every later mint at the first gate again. ${KEY_VERDICT_TEXT[keyProbe]}`,
+      '',
+      `With the key verdict recorded above, the remaining suspects are the post-prepare write path itself: whether another process holds the store lock past lockWaitMs, whether the stage and target files' permissions, ownership or link counts fail the privateFile checks, and whether the filesystem refuses the no-clobber hard-link publication (a filesystem without hard-link support fails every publish while leaving the store clean). The store and key are host-local owner state — repairing them is owner-only; if the learned-routing channel should stay off, removing foundry.intelligence is the honest fix. ` + EMPTY_NO_CHANGE,
     ].join('\n'),
   };
 }
@@ -234,10 +331,11 @@ function cellItem(cell: Cell, repo: string): CloudBacklogItem {
 
 /**
  * Backlog items for learned-routing assignment-receipt verdicts: the
- * store's degraded bounded read, the armed-but-missing capture outage,
- * and the healthy-store V1 dormancy verdict. Total: another repository,
- * an injected or real read failure, or a clean unarmed install yields no
- * items rather than throwing into discovery.
+ * store's degraded bounded read, the armed-but-missing and
+ * armed-but-empty capture outages, and the healthy-store V1 dormancy
+ * verdict. Total: another repository, an injected or real read failure,
+ * or a clean unarmed install yields no items rather than throwing into
+ * discovery.
  */
 export async function learnedRoutingBacklogItems(opts: LearnedRoutingItemsOptions): Promise<CloudBacklogItem[]> {
   try {
@@ -252,8 +350,11 @@ export async function learnedRoutingBacklogItems(opts: LearnedRoutingItemsOption
     const cells: Cell[] = [];
     if (receipts.sourceState === 'degraded') {
       cells.push(degradedCell(receipts));
-    } else if (receipts.sourceState === 'missing') {
-      if (armed) {
+    } else if (armed) {
+      // 'missing' and a healthy-but-empty store are the same capture
+      // outage one directory level apart: armed dispatches provably ran
+      // the mint and provably zero receipts persist.
+      if (receipts.sourceState === 'missing' || receipts.receipts.length === 0) {
         const dispatches = opts.dispatches ?? readDispatchProductionEventsDetailed({
           sinceMs: asOfMs - windowMs,
           asOfMs,
@@ -265,10 +366,16 @@ export async function learnedRoutingBacklogItems(opts: LearnedRoutingItemsOption
           const atMs = Date.parse(event.ts);
           return Number.isFinite(atMs) && atMs >= windowStart && atMs <= asOfMs + LEARNED_ROUTING_FUTURE_SKEW_MS;
         }).length;
-        if (inWindow > 0) cells.push(missingCell(inWindow, Math.round(windowMs / (24 * 60 * 60 * 1000))));
+        if (inWindow > 0) {
+          const windowDays = Math.round(windowMs / (24 * 60 * 60 * 1000));
+          const keyProbe = provenanceKeyVerdict(opts.provenanceKey);
+          cells.push(receipts.sourceState === 'missing'
+            ? missingCell(inWindow, windowDays, keyProbe)
+            : emptyCell(inWindow, windowDays, keyProbe));
+        }
+      } else {
+        cells.push(dormantCell(receipts));
       }
-    } else if (armed && receipts.receipts.length > 0) {
-      cells.push(dormantCell(receipts));
     }
 
     const limit = Math.max(1, Math.min(opts.limit ?? LEARNED_ROUTING_MAX_ITEMS, LEARNED_ROUTING_ITEM_HARD_MAX));

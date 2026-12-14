@@ -12,7 +12,7 @@
  */
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { readJobsTail } from '../core/fleet/report-ledger.js';
+import { jobsLedgerTail, jobsTailNote, readJobsTail, type JobsLedgerRead } from '../core/fleet/report-ledger.js';
 
 const usage = 'Usage: ashlr fleet red-merges [--root <dir>] [--hours <1..168>] [--json]';
 const MAX_JOBS_BYTES = 32 * 1024 * 1024;
@@ -76,22 +76,27 @@ export interface RedMergesReport {
   /** These checks describe the PR, not default-branch health. */
   checksScope: 'pr';
   source: RedMergesSource; malformed: number;
+  /** True when the jobs-ledger read kept only its newest tail; the window
+   * counts are a lower bound on the period, not whole history. */
+  ledgerTruncated: boolean;
   merges: number | 'unknown';
   window: RedMergesHour[];
 }
 export interface FleetRedMergesDeps {
-  /** jobs.jsonl text for a runs root; null when the ledger is absent. */
-  readJobs?: (root: string) => Promise<string | null>;
+  /** jobs.jsonl text for a runs root; null when the ledger is absent. A bare
+   * string is a complete read; { text, truncated } carries the retained-tail cut. */
+  readJobs?: (root: string) => Promise<JobsLedgerRead | null>;
   now?: () => number;
 }
 
 /** An absent metrics file reports as missing; other read failures propagate.
- * The ledger is append-only, so the read keeps its newest MAX_JOBS_BYTES tail. */
-export async function readRedMergesJobs(root: string): Promise<string | null> {
+ * The ledger is append-only, so the read keeps its newest MAX_JOBS_BYTES tail;
+ * `truncated` marks that cut so the report can disclose it. */
+export async function readRedMergesJobs(root: string): Promise<{ text: string; truncated: boolean } | null> {
   const read = await readJobsTail(join(root, 'metrics', 'jobs.jsonl'), MAX_JOBS_BYTES);
   if (read.missing) return null;
   if (read.text === null) throw new Error('unavailable');
-  return read.text;
+  return { text: read.text, truncated: read.truncated };
 }
 
 /** Fold the ledger into per-hour, per-lane merges split by the checks value. */
@@ -164,8 +169,9 @@ export async function cmdFleetRedMerges(args: string[], deps: FleetRedMergesDeps
     console.log(`${usage}\n` +
       'Per hour in the last --hours: merges with red PR checks, green PR checks\n' +
       'or anything else, per lane, from metrics/jobs.jsonl outcome rows joined\n' +
-      'to launch rows by job id. A ledger that cannot be read prints unknown,\n' +
-      'never zero. Read-only; never dispatches or mutates.');
+      'to launch rows by job id. Only the newest 32 MiB of the ledger is read;\n' +
+      'ledgerTruncated reports when older rows were cut. A ledger that cannot\n' +
+      'be read prints unknown, never zero. Read-only; never dispatches or mutates.');
     return 0;
   }
   let root = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
@@ -202,13 +208,16 @@ export async function cmdFleetRedMerges(args: string[], deps: FleetRedMergesDeps
     console.error('fleet red-merges: metrics unavailable');
     return 1;
   }
-  let text: string | null = null;
+  let ledgerRead: { text: string; truncated: boolean } | null = null;
   let unreadable = false;
   try {
-    text = await (deps.readJobs ?? readRedMergesJobs)(root);
+    const read = await (deps.readJobs ?? readRedMergesJobs)(root);
+    ledgerRead = read === null ? null : jobsLedgerTail(read);
   } catch {
     unreadable = true;
   }
+  const text = ledgerRead?.text ?? null;
+  const truncated = ledgerRead?.truncated ?? false;
   const folded = text === null ? null : foldRedMerges(text, hours, nowMs);
   const cutoff = nowMs - hours * HOUR_MS;
   const window: RedMergesHour[] = folded?.window ?? Array.from({ length: hours }, (_, i) => ({
@@ -221,12 +230,15 @@ export async function cmdFleetRedMerges(args: string[], deps: FleetRedMergesDeps
     hours,
     source: text === null ? (unreadable ? 'unreadable' : 'missing') : folded!.malformed > 0 ? 'degraded' : 'healthy',
     malformed: folded?.malformed ?? 0,
+    ledgerTruncated: truncated,
     merges: folded === null ? 'unknown' : window.reduce((sum, hour) => sum + (hour.merges as number), 0),
     window,
   };
   if (json) {
     console.log(JSON.stringify(report));
   } else {
+    const tailNote = jobsTailNote(truncated, MAX_JOBS_BYTES);
+    if (tailNote !== null) console.log(tailNote);
     for (const hour of report.window) console.log(hourLine(hour));
     if (report.malformed > 0) console.log(`malformed rows: ${report.malformed}`);
   }

@@ -41,7 +41,7 @@ view slice, off the one shared adapter `fleet_owner_history` re-exports),
 `ashlr_comms_mason_thread` (read; the merged cross-channel thread
 `phm mason thread` prints — Mason's requests deduplicated across every
 channel with each item's reply state — narrowed by `since`/`before`/
-`channel`/`direction`/`contains`, off the one shared adapter
+`channel`/`direction`/`contains`/`job`, off the one shared adapter
 `fleet_mason_thread` re-exports),
 `ashlr_comms_leader_thread` (read; the merged Leader↔Mason conversation
 `phm leader thread` prints — inbox, outbox and plan-log journals joined
@@ -67,7 +67,12 @@ cannot see, with `before`/`limit` plus the same view slice),
 includes the same adapter rollup as `phm comms status --json`, and
 `fleet_comms_status` (the identical status read `ashlr_comms_status`
 runs)/`fleet_comms_inbox` serve the status and pending-item
-projections of this thread.
+projections of this thread. `ashlr fleet comms-status` is the
+fleet-CLI spelling of the same `readOwnerCommsStatus` rollup —
+`--json` prints the `comms.owner-thread.status.v1` object
+byte-identical to `phm comms status --json` and the default prints
+the same `ownerCommsStatusLines` the comms spelling's owner-status
+view shares.
 
 The thread read takes `--channel <desktop|telegram|email|imessage|slack>`,
 `--direction <inbound|outbound>` (only what the owner sent, or only what we
@@ -102,17 +107,28 @@ reports, sliced into the view itself, so "which replies still have not
 landed on every channel" is one filtered read composing with every other
 dimension; it is inherently outbound-only and live-window-only, disjoint
 with `--awaiting`, and an archived-history page answers it honestly empty)
+and `--mirror-pending` (keep only the live messages whose bus-mirror post
+is still owed — the same set `readOwnerMirrorPending` itemizes and the
+view's `mirrorPending` mark reports, sliced into the view itself, so "which
+owner traffic the fleet's bus reads cannot see" is one filtered read
+composing with every other dimension; it is inherently live-window-only —
+a `pendingMirror` key whose message already rotated resolves `message:
+null` and is dropped unposted by the next write — so an archived-history
+page answers it honestly empty)
 to
 keep one channel's slice, one
 direction's
 lines, only messages inside the time window, only messages that carry the
-text, only one reply exchange, only what still needs an answer, or only the
-replies still waiting on a channel. `contains` is the only text search the thread offers:
+text, only one reply exchange, only what still needs an answer, only the
+replies still waiting on a channel, or only the messages still owed a bus
+mirror. `contains` is the only text search the thread offers:
 iMessage bodies are redacted on the bus mirror, so this private read is the
 one place they can be found. The receipt join and the `awaitingReply` /
-`undeliveredReplies` marks follow the same slice, so a filtered view never
+`undeliveredReplies` / `mirrorPending` marks follow the same slice, so a
+filtered view never
 reports marks for rows it hid; an unreadable thread still answers
-`unavailable` with `awaitingReply: null`, `undeliveredReplies: null` and
+`unavailable` with `awaitingReply: null`, `undeliveredReplies: null`,
+`mirrorPending: null` and
 `receiptsCoverage: null` whatever the filter. `matched` reports the filtered total before the
 `--limit` cap and `omitted` the matched messages the cap left out —
 `matched` minus the shown page, the same honest-truncation pair
@@ -130,7 +146,8 @@ receipt the window never saw can leave a mark or a receipt state resting
 on partial evidence. The desktop
 owner-thread API accepts the same
 `channel`, `direction`, `since`, `beforeAt`, `contains`, `replyTo`,
-`awaiting` and `undelivered` (`true`/`false`) query parameters.
+`awaiting`, `undelivered` and `mirrorPending` (`true`/`false`) query
+parameters.
 
 `--frame <cli>` (`claude`, `codex`, `devin`, `cursor` or `grok`) prints the
 same rows as one bounded block marked `BEGIN/END UNTRUSTED OWNER THREAD` —
@@ -164,7 +181,8 @@ additions to the visible page, never a delivery cursor; under it
 `messages` is the newly-appeared subset while `matched` still reports
 the whole filtered view and `omitted` every matched message the sample
 did not show (`matched` minus the fresh rows, so `matched` always equals
-shown plus omitted), the receipt join and the awaiting/undelivered
+shown plus omitted), the receipt join and the
+awaiting/undelivered/mirrorPending
 marks cover only the shown rows, and each sample adds `observation`
 {bounded, selectionReduced, recovered}: bounded is always true — the
 live window rotates to archives and `--limit` caps the page —
@@ -178,6 +196,34 @@ invented conversation, a stream whose last sample was unavailable exits
 durable delivery, and SIGINT/SIGTERM stop the stream;
 `--new-only`, `--interval-ms` and `--max-samples` are refused without
 `--watch`.
+
+`phm fleet owner-thread` is the fleet-CLI spelling of the same live read —
+the identical `readOwnerThread` projection, flag grammar, watch stream and
+frame block, rendered by the one shared `ownerThreadViewLines` core helper
+`phm comms thread` also prints, so an agent that lives on `ashlr fleet`
+answers "what did the owner last say and what did we reply" in one read
+without shelling out to `comms`; `phm fleet owner-history` stays the
+archived-window page, `phm fleet send-owner` is the fleet-CLI spelling of
+the same `sendOwnerReply` reply `phm comms send-owner` and
+`ashlr_comms_send_owner` dispatch to, and an unreadable thread answers
+`unavailable` with every count null, never an invented empty conversation.
+
+`ashlr fleet mason-thread` is the fleet-CLI spelling of the merged
+cross-channel read `phm mason thread` prints — the identical
+`readMasonThread` projection, flag grammar (`--since`/`--before`/
+`--channel`/`--direction`/`--contains`/`--job`/`--frame`/`--json`), human
+lines and frame block, so the surfaces can never disagree: Mason's
+requests deduplicated across every channel into one item per request,
+each inbound item tagged with its reply state and its order-trace job
+ids. Where `phm fleet owner-thread` reads only the live owner thread's
+message window with per-channel delivery receipts, this read merges what
+the owner sent on every channel with the shared MASON-INBOX entries, so
+an agent confined to `ashlr fleet` answers "what did Mason ask for across
+every channel and where does each stand" in one call; the owner runs
+dir, the fleet bus root and the owner config stay server-owned
+fixed-home roots, an unreadable source is named in `gaps` — never an
+invented empty or complete thread — and the read writes nothing and
+sends nothing.
 
 The thread read joins the per-channel delivery receipts written at send time:
 `receipts` maps each outbound message id to `{ channel: { state, reason? } }`
@@ -207,7 +253,14 @@ recorded key resolved to its live message (channel, direction, recorded
 time and scrubbed text) or `null` when the message already rotated — the
 residue the next write drops unposted — so the entry count always equals
 the `pendingMirrors` count and an unreadable thread reports `unavailable`,
-never an empty debt list passed off as fact. `phm comms inbox` lists each
+never an empty debt list passed off as fact. The thread view carries the
+same set as a mark: `mirrorPending` lists the owed live message ids
+(`m<n>`), `null` when the thread is unreadable, the human `phm comms
+thread` output appends `[mirror pending]` to those lines, and
+`--mirror-pending` keeps only them — the itemized answer `phm comms
+diagnose`'s `owner-mirror-debt` leg points at, so a blocked leg resolves
+to the messages owing a post without leaving the thread read.
+`phm comms inbox` lists each
 entry as an `owner-mirror` item (kind `owner-mirror-pending`): a warn for
 a live message — the `ot-<key>` envelope the fleet's bus reads cannot see
 until the next write retries — and info for a rotated residue, deep-linking
@@ -274,12 +327,34 @@ and `phm comms status` reports it as `receiptsCoverage` (`null` when the
 thread is unreadable), so a count or list folded from a truncated or
 damaged receipt tail never passes as the whole journal's verdict.
 
+The same status read also counts the PLAN-LOG reply sends the owner-reply
+ledger still records 'pending': `phm comms status` reports the count as
+`pendingPlanReplies` (`null` when the ledger cannot be read — unknown stays
+unknown, never `0`; a verified-absent ledger is a real `0`). `phm owner
+reply` and the owner-live tick's plan-reply leg mark each `plan-<16 hex>`
+reply id 'pending' before `transport.deliver` and only a 'refused' verdict
+deletes the key, so a crash or thrown deliver between the two writes leaves
+'pending' forever — every later pass answers 'Previous send is unconfirmed;
+not sending twice.' The count reads the same `readOwnerReplyLedger` leaf the
+unified inbox's `owner-reply` source itemizes as `owner-reply-unconfirmed`,
+in its own try so an unreadable ledger degrades only this count and never
+the thread's; `phm comms diagnose` flags a nonzero count as the
+`owner-plan-reply-unconfirmed` blocked leg pointing at `phm owner reply
+--dry-run --json`. The ledger keeps no timestamps and no reply text, so the
+count is the pending-id total alone.
+
 ## Rotation, history and pulling
 
 When the live thread passes its message or byte cap it archives the oldest
 half to `owner-thread-archive-<first>-<last>.json` beside it in the leader
 runs directory. Sequence numbers keep counting, and archived idempotency keys
-still dedupe replays.
+still dedupe replays. Archived inbound channel references still resolve:
+`send-owner` finds its reply target — and the channel ref that threads the
+answer — through the archives, and the hourly phone update
+(`phm fleet owner-live --apply`) threads each channel under the newest
+archived inbound the owner sent on it, so a Slack DM ref or Telegram reply
+id survives rotation instead of dropping the send to unthreaded — or, for
+Slack, to a refused delivery.
 
 ```sh
 phm fleet owner-history --limit 50 --json   # read-only; page back with --before <seq>
@@ -431,10 +506,11 @@ set. `replies sync` writes, so it takes none of the filters.
 
 The same `leader.replies.v1` read is on both MCP surfaces —
 `ashlr_comms_leader_replies` on the native gateway and
-`fleet_leader_replies` on the isolated fleet server, off the one shared
-adapter — narrowed by `limit`/`contains`/`since`/`before` under the same
-rules; no caller file or path is accepted and `replies sync` stays a
-CLI-only write.
+`fleet_leader_replies` on the isolated fleet server — and on the fleet
+CLI as `ashlr fleet leader-replies`, all off the one shared adapter —
+narrowed by `limit`/`contains`/`since`/`before` under the same rules;
+no caller file or path is accepted and `replies sync` stays a CLI-only
+write.
 
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.

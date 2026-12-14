@@ -12,11 +12,14 @@
  * block (src/core/vision/strategist.ts — strategy deltas plus the only
  * curate('strategy') call, both gated on foundry.acePlaybook === true)
  * and leader-apply's vetoPlaybook (src/core/vision/leader-apply.ts —
- * 'strategy' deltas recording Mason's Leader vetoes, UNGATED). Every
- * reader is gated the other way: renderPlaybook('strategy') feeds the
+ * 'strategy' deltas recording Mason's Leader vetoes, UNGATED on
+ * purpose: they are the producer for leaderLessons' flag-off
+ * 'MASON'S VETOES' read-back in the Leader's own evidence,
+ * src/core/learn/retro/inject.ts). The renderPlaybook readers are
+ * gated the other way: renderPlaybook('strategy') feeds the
  * strategist prompt and renderPlaybook('judge') feeds the fleet
- * manager's JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only
- * when the same flag is on. addDelta('judge', ...) gained its producer
+ * manager's JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each
+ * only when the same flag is on. addDelta('judge', ...) gained its producer
  * in judge-playbook-sync (src/core/fleet/judge-playbook-sync.ts — the
  * daemon off-tick job distilling qualified judge-trace verdict/outcome
  * evidence into lessons on the selfImprove cadence, gated on the same
@@ -35,17 +38,20 @@
  *    judge entries means the sync has not yet accumulated qualifying
  *    judge-trace evidence or is not running.
  *  - unread-store: with the flag off, vetoPlaybook still appends
- *    strategy deltas on every Mason veto while every render and the
- *    only curate call sit behind the same flag — the store is
- *    write-only and nothing compacts it.
+ *    strategy deltas on every Mason veto. Veto rows are not
+ *    write-only — leaderLessons reads them back ungated — but every
+ *    renderPlaybook reader and both curate calls sit behind the
+ *    flag, so non-veto rows accumulate with no reader and nothing
+ *    compacts the store.
  *  - dead-majority / oversized: curate marks entries retired:true and
- *    deliberately keeps them "so the audit trail is preserved", but
- *    nothing ever deletes a row and readEntries() parses the WHOLE
- *    file — unbounded — on every addDelta dedupe scan, every curate
- *    and every renderPlaybook. Once retired rows pass the live
- *    capacity (2 sections × the 50-entry curate cap) the majority of
- *    every parse is dead weight; past the bounded-read byte cap the
- *    fold itself can no longer prove the state cells at all.
+ *    keeps them as audit for PLAYBOOK_RETIRED_RETENTION_DAYS, then
+ *    physically drops them — but rows inside the horizon still pile
+ *    up, and readEntries() parses the WHOLE file on every addDelta
+ *    dedupe scan, every curate and every renderPlaybook. Once retired
+ *    rows pass the live capacity (2 sections × the 50-entry curate
+ *    cap) the majority of every parse is dead weight; past the
+ *    bounded-read byte cap the fold itself can no longer prove the
+ *    state cells at all.
  *
  * visionPlaybookBacklogItems carries the journal into discoverBacklog,
  * so `phm improve discover` and the scheduler's autoDiscover queue it
@@ -108,6 +114,7 @@ import { join } from 'node:path';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import { loadConfigReadOnly } from '../config.js';
+import { PLAYBOOK_RETIRED_RETENTION_DAYS } from '../vision/playbook.js';
 import { readPrivateFileTailCapped } from '../verse/preferences.js';
 
 /**
@@ -122,8 +129,9 @@ export const VISION_PLAYBOOK_TAIL_BYTES = 4 * 1024 * 1024;
 /**
  * The dead-majority floor: the curate cap is 50 active entries per
  * section and the contract defines exactly two sections, so 100 live
- * rows is the whole designed capacity. Retired rows are kept forever
- * by contract, so once they alone reach that count the audit trail
+ * rows is the whole designed capacity. Retired rows are audit for
+ * PLAYBOOK_RETIRED_RETENTION_DAYS and then dropped, so once they
+ * alone reach that count inside the horizon the audit trail
  * outweighs everything the store can ever render.
  */
 export const VISION_PLAYBOOK_DEAD_FLOOR = 100;
@@ -313,7 +321,7 @@ export function foldVisionPlaybookCells(input: VisionPlaybookFoldInput): VisionP
 const NO_CHANGE = 'If the flag state changed deliberately since the evidence was recorded (acePlaybook enabled or disabled on purpose), the playbook entries are genuine one-off lessons rather than the structural patterns the cells describe, the retired rows are deliberate audit retention the owner wants kept, the oversized file reflects a deliberate retention choice, or the cause is owner-only (editing ~/.ashlr/vision/playbook.jsonl itself, host permissions) — report no-change and name the evidence.';
 
 /** The evidence pointers every prompt shares; the journal path and call sites are named so the session can reproduce the fold. */
-const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and a curate call, both gated on foundry.acePlaybook === true) and leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated). Production readers: renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), each only when the same flag is on. addDelta(\'judge\', ...) has one production caller: the judge-playbook-sync off-tick job (src/core/fleet/judge-playbook-sync.ts), which folds the judge-trace ledger\'s qualified verdict/outcome record into judge lessons on the selfImprove cadence and runs the only curate(\'judge\') call — both gated on the same flag.';
+const EVIDENCE = 'The evidence is ~/.ashlr/vision/playbook.jsonl (playbookPath in src/core/vision/playbook.ts — resolved under the user\'s home directly, not $ASHLR_HOME): addDelta is the only append API, curate the only compaction, renderPlaybook the only renderer, and readEntries parses the whole file on every call. Production writers: the strategist\'s acePlaybook block (src/core/vision/strategist.ts — strategy deltas and a curate call, both gated on foundry.acePlaybook === true) and leader-apply\'s vetoPlaybook (src/core/vision/leader-apply.ts — strategy deltas on every Mason veto, ungated on purpose: they feed the Leader\'s veto-lessons read-back). Production readers: leaderLessons (src/core/learn/retro/inject.ts — active veto-prefixed strategy rows via getEntries, ungated, into the Leader\'s LESSONS evidence block), renderPlaybook(\'strategy\') into the strategist prompt (strategist.ts) and renderPlaybook(\'judge\') into the fleet manager\'s JUDGE_SYSTEM rubric (src/core/fleet/manager.ts), the renderPlaybook pair only when the same flag is on. addDelta(\'judge\', ...) has one production caller: the judge-playbook-sync off-tick job (src/core/fleet/judge-playbook-sync.ts), which folds the judge-trace ledger\'s qualified verdict/outcome record into judge lessons on the selfImprove cadence and runs the only curate(\'judge\') call — both gated on the same flag.';
 
 const sectionSummary = (cell: VisionPlaybookCell): string =>
   `${cell.validRows} valid row(s) — strategy ${cell.strategyActive} active / ${cell.strategyRetired} retired, judge ${cell.judgeActive} active / ${cell.judgeRetired} retired${cell.otherRows > 0 ? `, other sections ${cell.otherRows}` : ''}${cell.skippedRows > 0 ? `, ${cell.skippedRows} malformed line(s) skipped` : ''}`;
@@ -335,13 +343,13 @@ function judgeStarvedPrompt(cell: VisionPlaybookCell): string {
 
 function unreadStorePrompt(cell: VisionPlaybookCell): string {
   return [
-    `Phantom's ACE playbook store is write-only — foundry.acePlaybook is not enabled, yet ~/.ashlr/vision/playbook.jsonl holds ${cell.validRows} valid ${cell.validRows === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
+    `Phantom's ACE playbook store holds rows its gated readers cannot see — foundry.acePlaybook is not enabled, yet ~/.ashlr/vision/playbook.jsonl holds ${cell.validRows} valid ${cell.validRows === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
     '',
-    `vetoPlaybook (src/core/vision/leader-apply.ts) calls addPlaybookDelta → playbook.addDelta('strategy', ...) on EVERY Mason veto of a Leader action — scheduled or applied — with no acePlaybook gate, so veto lessons keep appending while the flag is off. But every reader sits behind the same flag: renderPlaybook('strategy') feeds the strategist prompt and renderPlaybook('judge') feeds the JUDGE_SYSTEM rubric only when acePlaybook === true, and the only curate call lives inside the strategist's gated block. Flag off therefore means the store accumulates lessons nothing renders, nothing scores and nothing compacts — each addDelta still pays the full-file dedupe scan, and retired rows are never even produced because curate never runs.${boundText(cell)}`,
+    `vetoPlaybook (src/core/vision/leader-apply.ts) calls addPlaybookDelta → playbook.addDelta('strategy', ...) on EVERY Mason veto of a Leader action — scheduled or applied — with no acePlaybook gate, and that ungated write is deliberate: the veto-prefixed rows are the producer for leaderLessons' flag-off read-back (src/core/learn/retro/inject.ts → the Leader's LESSONS evidence block). What has no flag-off reader is everything else — non-veto strategy rows written while the flag was on, every judge row, and any other-section row — while every renderPlaybook reader and both curate calls sit behind the same flag, so those rows accumulate unrendered, unscored and uncompacted; each addDelta still pays the full-file dedupe scan.${boundText(cell)}`,
     '',
     EVIDENCE,
     '',
-    `Decide the honest fix in this repository's src/: gate vetoPlaybook (or the addPlaybookDelta port) on the same foundry.acePlaybook flag so a disabled feature stops writing, give the store a flag-off consumer (e.g., surface accumulated veto lessons in the leader review path that already exists), or document the write-only accumulation as deliberate if the lessons are meant to be harvested when the flag is later enabled. If the entries predate a deliberate flag-off decision and the owner wants them kept for that day, report no-change and name the evidence. ` + NO_CHANGE,
+    `Decide the honest fix in this repository's src/: veto rows already have their flag-off consumer (leaderLessons), so the open question is the rest — give non-veto rows a flag-off consumer or retire path, stop their writers while the flag is off, or document the dormant accumulation as deliberate if the lessons are meant to be harvested when the flag is later enabled. Do NOT gate vetoPlaybook on acePlaybook: the veto deltas are the producer for leaderLessons' ungated read-back, and gating them would silently disable Mason's-vetoes evidence. If the entries predate a deliberate flag-off decision and the owner wants them kept for that day, report no-change and name the evidence. ` + NO_CHANGE,
   ].join('\n');
 }
 
@@ -351,11 +359,11 @@ function deadMajorityPrompt(cell: VisionPlaybookCell): string {
   return [
     `Phantom's ACE playbook journal is mostly dead rows — ${deadTotal} retired or reader-less ${deadTotal === 1 ? 'entry' : 'entries'} against ${liveTotal} live ${liveTotal === 1 ? 'entry' : 'entries'} (${sectionSummary(cell)}).`,
     '',
-    `curate marks entries retired:true and deliberately keeps them "so the audit trail is preserved" — but nothing ever deletes a row: readEntries() parses the WHOLE file on every addDelta dedupe scan, every curate and every renderPlaybook, with no size cap and no retired-row horizon. The designed live capacity is ${VISION_PLAYBOOK_DEAD_FLOOR} rows (the 50-entry curate cap across the two contract sections), so once the audit trail alone reaches that floor the majority of every parse is dead weight, and the cost grows monotonically forever. renderPlaybook and getEntries have no bound either — the dead rows are parsed on every prompt render the flag enables.`,
+    `curate marks entries retired:true and keeps them as audit — inside PLAYBOOK_RETIRED_RETENTION_DAYS (${PLAYBOOK_RETIRED_RETENTION_DAYS} days by default, measured on lastUsedAt) they are retained, and past the horizon curate physically drops them on the next pass, so the audit trail is bounded by design rather than forever. What remains is the horizon itself: rows retired recently still pile up, and readEntries() parses the WHOLE file on every addDelta dedupe scan, every curate and every renderPlaybook — the dead weight is bounded in time but not in count. The designed live capacity is ${VISION_PLAYBOOK_DEAD_FLOOR} rows (the 50-entry curate cap across the two contract sections), so while the audit tail sits past that floor the majority of every parse is still dead weight, and renderPlaybook and getEntries have no bound either — the dead rows are parsed on every prompt render the flag enables.`,
     '',
     EVIDENCE,
     '',
-    `Decide the honest fix in this repository's src/core/vision/playbook.ts: compact or drop retired rows past a retention horizon inside curate (the audit argument has a natural bound — a retired row older than any plausible review window), bound readEntries/getEntries/renderPlaybook to the live set plus a capped retired tail, or make writeEntries atomic (it currently writeFileSyncs the whole file — a crash mid-curate can tear it) while touching the same code. Rewriting ~/.ashlr/vision/playbook.jsonl by hand is owner-only — the store is the module's own. If the retired accumulation is deliberate audit retention the owner wants unbounded, report no-change and name the evidence. ` + NO_CHANGE,
+    `Decide the honest fix in this repository's src/core/vision/playbook.ts: the retention horizon now drops retired rows past PLAYBOOK_RETIRED_RETENTION_DAYS on each curate, so the remaining levers are a tighter horizon or a count cap on the retired tail, and/or bounding readEntries/getEntries/renderPlaybook to the live set plus a capped retired tail (writeEntries is already atomic — sibling temp file + rename). Rewriting ~/.ashlr/vision/playbook.jsonl by hand is owner-only — the store is the module's own. If the retired accumulation inside the horizon is deliberate audit retention the owner wants, report no-change and name the evidence. ` + NO_CHANGE,
   ].join('\n');
 }
 
@@ -364,11 +372,11 @@ function oversizedPrompt(cell: VisionPlaybookCell): string {
   return [
     `Phantom's ACE playbook journal is ${mib} bytes — past the ${Math.round(VISION_PLAYBOOK_TAIL_BYTES / 1048576)} MiB bounded read, on a store with no size cap of its own.`,
     '',
-    `playbook.jsonl has no retention bound anywhere in its contract: addDelta appends (or full-rewrites on a dedupe hit), curate marks retired and keeps every row "so the audit trail is preserved", and writeEntries rewrites the whole file with a plain writeFileSync — non-atomic, so a crash mid-curate can tear it. Every operation — the addDelta near-duplicate scan, curate's merge pass, renderPlaybook's scoring, getEntries — parses the entire file unbounded. Past the bounded-read cap the state cells above can no longer prove their verdicts: they go silent not because the evidence cleared but because the reads truncated, which is itself the recorded symptom.`,
+    `playbook.jsonl's retired audit tail is now bounded — curate drops retired rows past PLAYBOOK_RETIRED_RETENTION_DAYS — but the file still has no size cap of its own: addDelta appends (or full-rewrites on a dedupe hit), active rows are kept by design, and writeEntries rewrites the whole file atomically (sibling temp file + rename) on every curate that changes anything. Every operation — the addDelta near-duplicate scan, curate's merge pass, renderPlaybook's scoring, getEntries — still parses the entire file unbounded. Past the bounded-read cap the state cells above can no longer prove their verdicts: they go silent not because the evidence cleared but because the reads truncated, which is itself the recorded symptom.`,
     '',
     EVIDENCE,
     '',
-    `Decide the honest fix in this repository's src/core/vision/playbook.ts: add a size cap or retired-row retention horizon so the store stays bounded by design, make writeEntries atomic (temp file + rename) since it already rewrites the whole file, and/or bound the read paths the way sibling journals bound theirs. Check \`phm vision\` surfaces and the playbook module's own tests for the recorded row counts first. Rewriting ~/.ashlr/vision/playbook.jsonl by hand is owner-only. If the size reflects deliberate unbounded retention, report no-change and name the evidence. ` + NO_CHANGE,
+    `Decide the honest fix in this repository's src/core/vision/playbook.ts: the retired-row retention horizon is in place (PLAYBOOK_RETIRED_RETENTION_DAYS), so the remaining levers are a tighter horizon, a count cap on the retired tail, a size cap on the file itself, and/or bounding the read paths the way sibling journals bound theirs (writeEntries is already atomic). Check \`phm vision\` surfaces and the playbook module's own tests for the recorded row counts first. Rewriting ~/.ashlr/vision/playbook.jsonl by hand is owner-only. If the size reflects deliberate retention the owner wants, report no-change and name the evidence. ` + NO_CHANGE,
   ].join('\n');
 }
 

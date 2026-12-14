@@ -118,6 +118,11 @@ export function trustedWindowsSystemRootForTest(): string {
   return localWindowsPath(configured);
 }
 
+/** The script's item/anchor identity: case-insensitive, trailing separators trimmed. */
+function itemKey(path: string): string {
+  return path.replace(/\\+$/u, '').toLowerCase();
+}
+
 function validateNestedPath(anchorPath: string, path: string): void {
   const relative = win32.relative(anchorPath.toLowerCase(), path.toLowerCase());
   if (relative === '..' || relative.startsWith(`..${win32.sep}`) || win32.isAbsolute(relative)) {
@@ -227,7 +232,12 @@ function validateRequest(
     const path = localWindowsPath(request.path);
     validateNestedPath(anchorPath, path);
     inspectPath(path, request.kind, inspector, 'target');
-    inspectAncestors(anchorPath, path, inspector);
+    // As in the production script, a directory that IS the anchor has no
+    // ancestor inside the trusted tree (lock directories and bus roots anchor
+    // at themselves); walking up from it would leave the anchor.
+    if (request.kind !== 'directory' || itemKey(path) !== itemKey(anchorPath)) {
+      inspectAncestors(anchorPath, path, inspector);
+    }
     return Object.freeze({
       operation: request.operation,
       anchorPath,

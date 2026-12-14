@@ -61,9 +61,16 @@ export interface ContextDeliverRetryResult {
 /** The spool directory is explicit, private, owner-only, and ACL-clean. */
 function assertSpoolDirectory(dir: string, create: boolean): void {
   if (!isAbsolute(dir) || dir.includes('\0')) throw new Error('unsafe spool directory');
-  if (create) mkdirSync(dir, { recursive: true, mode: 0o700 });
+  let created = false;
+  if (create) {
+    mkdirSync(dirname(dir), { recursive: true, mode: 0o700 });
+    // Only an exclusive leaf mkdir proves we created this directory. A
+    // recursive mkdir may create a parent while another writer creates the leaf.
+    try { mkdirSync(dir, { mode: 0o700 }); created = true; }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; }
+  }
   if (!safeDirectoryStat(lstatSync(dir)) ||
-    !assurePrivateStoragePath(dir, 'directory', 'inspect-existing', { anchorPath: dirname(dir) }).ok) {
+    !assurePrivateStoragePath(dir, 'directory', created ? 'secure-created' : 'inspect-existing', { anchorPath: dirname(dir) }).ok) {
     throw new Error('unsafe spool directory');
   }
 }

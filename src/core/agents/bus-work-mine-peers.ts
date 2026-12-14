@@ -41,7 +41,7 @@ import {
   busBodyFallbackSummary, busBodyInReplyToMatch, busBodyJobIds, busBodyJobMatch, busBodySummary,
   busReadContainsMatch,
 } from './bus-unified.js';
-import { busBodyKind, busBodyClaimKeyMatch, busBodyResultOutcome } from './bus-v2-schema.js';
+import { busBodyKind, busBodyClaimKeyMatch, busBodyRepoMatch, busBodyResultOutcome } from './bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { isClaimableWork } from '../fleet/bus-envelope.js';
 import { isWorkerHandoffBody } from '../fleet/handoff-body.js';
@@ -53,7 +53,7 @@ import { readWorkDispatchJournal, workDispatchResultBody } from '../agentnet/wor
 import {
   buildPeerInboxAdmission, peerInboxAdmittedCallsigns, peerInboxLiveCallsigns,
 } from './peer-inbox-admission.js';
-import type { BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Peer mail items a digest shows, newest receipt first; `matched` keeps the true total. */
 const WORK_MINE_PEERS_MAX = 20;
@@ -184,6 +184,7 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
 
   const containsNeedle = options.contains === undefined ? undefined
     : options.contains.toLowerCase().replace(/\s+/g, ' ').trim();
+  const repoKey = busWorkMineRepoKey(options);
   const admitted: BusWorkMinePeerItem[] = [];
   for (const row of scan.rows) {
     const original = row.envelope;
@@ -203,6 +204,11 @@ export function readBusWorkMinePeers(agent: string, options: BusWorkMineOptions 
     // every bus read's `--key` applies; `note`/`context`/`peer.message`
     // bodies declare none and never match.
     if (options.key !== undefined && !busBodyClaimKeyMatch(body, options.key)) continue;
+    // `--repo` keeps only admitted envelopes whose body provably scopes to
+    // the repo — the same `busBodyRepoMatch` verdict every bus read's
+    // `--repo` applies; `note`/`context`/`peer.message` bodies name no
+    // repo and never match.
+    if (repoKey !== undefined && !busBodyRepoMatch(body, repoKey)) continue;
     // `--thread` matches the peer-aware label `peers read --thread` applies —
     // a note/context body's v2 `thread` or a peer.message payload's
     // `threadId` — never the bus-only `busBodyThread`, which would miss the

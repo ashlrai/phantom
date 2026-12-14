@@ -7,7 +7,7 @@ import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic }
 import { killSwitchOn } from '../sandbox/policy.js';
 import { isPaused } from './pause.js';
 import { readOwnerLiveStatus } from './owner-live-status.js';
-import { isOwnerReplyLedger } from './owner-reply-ledger.js';
+import { OWNER_REPLY_LEDGER_MAX_KEYS, isOwnerReplyLedger } from './owner-reply-ledger.js';
 import { postOwnerNotice, type OwnerThreadOptions } from './owner-thread.js';
 export async function sendOwnerPlanReply(options: OwnerThreadOptions, input: { dryRun?: boolean; planLog?: string } = {}) {
   const result = (status: 'sent' | 'duplicate' | 'dry-run' | 'blocked' | 'no-reply', reason: string, text?: string) => ({ schema: 'owner.reply.v1' as const, status, reason, ...(text ? { text, destination: 'paired owner on iMessage' } : {}) });
@@ -47,7 +47,7 @@ export async function sendOwnerPlanReply(options: OwnerThreadOptions, input: { d
     if (input.dryRun) return result('dry-run', 'Would send to the paired owner on iMessage.', reply.text);
     const transport = options.transports?.imessage;
     if (!transport) return result('blocked', 'No iMessage transport is attached.');
-    if (Object.keys(keys).length >= 10000) return result('blocked', 'Reply state is full.');
+    if (Object.keys(keys).length >= OWNER_REPLY_LEDGER_MAX_KEYS) return result('blocked', 'Reply state is full.');
     if (options.settings.owners.imessage !== owner || !options.settings.team.some(t => t.channel === 'imessage' && t.id === owner)) return result('blocked', 'no paired owner handle; run phm owner pair');
     const currentGate = readOwnerLiveStatus(options.settings, { halted: options.halted === true || killSwitchOn(), paused: options.paused === true || isPaused() }).channels.find(c => c.channel === 'imessage')!;
     if (currentGate.state !== 'on') return result('blocked', currentGate.reason);

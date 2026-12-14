@@ -105,6 +105,7 @@ describe('ashlr_comms_mason_inbox registration', () => {
         priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'], description: expect.any(String) },
         after: { type: 'string', description: expect.any(String) },
         before: { type: 'string', description: expect.any(String) },
+        id: { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$', description: expect.any(String) },
       },
       additionalProperties: false,
     });
@@ -312,6 +313,14 @@ describe('ashlr_comms_mason_inbox read', () => {
     expect(capped).toMatchObject({ matched: 4, omitted: 2, limit: 2 });
     expect((capped.entries as Array<Record<string, unknown>>).map(row => row.text))
       .toEqual(['gamma urgent cli note', 'delta imessage note']);
+    // --id resolves exactly the channel entry whose stable id was cited —
+    // the same exact-id match every bus read applies; the legacy heading
+    // entries carry no id and an unmatched id is an honest empty page.
+    const byId = payload(await callNativeTool(TOOL_NAME, { id: 'tg-aaa111' }));
+    expect((byId.entries as Array<Record<string, unknown>>).map(row => row.text))
+      .toEqual(['beta telegram note']);
+    const noId = payload(await callNativeTool(TOOL_NAME, { id: 'desk-none' }));
+    expect(noId.entries).toEqual([]);
   });
 
   it('drops path-shaped entry content and counts it in dropped, never serving it', async () => {
@@ -327,6 +336,27 @@ describe('ashlr_comms_mason_inbox read', () => {
     mkdirSync(join(runsDir, 'leader', 'MASON-INBOX.md'), { recursive: true });
     const page = payload(await callNativeTool(TOOL_NAME, {}));
     expect(page).toMatchObject({ sourceState: 'degraded', entries: [] });
+  });
+
+  it('reports an opened non-file as degraded without reading it, as a zero-sized Windows directory opens', async () => {
+    // POSIX raises EISDIR on the read; Windows reports the directory as zero
+    // bytes, so the descriptor's own kind is the only signal on every host.
+    const read = vi.fn();
+    const close = vi.fn(async () => undefined);
+    vi.resetModules();
+    vi.doMock('node:fs/promises', async (importOriginal) => ({
+      ...await importOriginal<typeof import('node:fs/promises')>(),
+      open: async () => ({ stat: async () => ({ size: 0, isFile: () => false }), read, close }),
+    }));
+    try {
+      const fresh = await import('../src/core/fleet/mason-inbox.js');
+      await expect(fresh.readInboxEntries({ runsDir })).resolves.toEqual({ sourceState: 'degraded', entries: [] });
+      expect(read).not.toHaveBeenCalled();
+      expect(close).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock('node:fs/promises');
+      vi.resetModules();
+    }
   });
 });
 

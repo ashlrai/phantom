@@ -37,7 +37,7 @@ export interface OutboxFromLogDeps {
 }
 
 /** Body hashes of every "## " entry already in the outbox; a headingless file counts as one body. */
-export function outboxBodyHashes(markdown: string): Set<string> {
+function outboxBodyHashes(markdown: string): Set<string> {
   const hashes = new Set<string>();
   const parts = markdown.replace(/\r\n/g, '\n').split(/^## .*$/m);
   for (const body of parts) {
@@ -48,7 +48,7 @@ export function outboxBodyHashes(markdown: string): Set<string> {
   return hashes;
 }
 
-export function outboxEntry(at: Date, text: string): string {
+function outboxEntry(at: Date, text: string): string {
   return `## ${at.toISOString()} (leader)\n\n${text.trim()}\n`;
 }
 

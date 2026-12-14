@@ -106,6 +106,13 @@ describe('measured pool readings', () => {
     await writeFile(join(root, 'queue'), 'fixture invalid directory');
     await expect(showPoolReadings(undefined, root)).rejects.toMatchObject({ code: 'ENOTDIR' });
     expect(await cmdFleetPoolReadings(['--json'], reader)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+      schema: 'fleet.pool-readings.v1', readOnly: true, error: 'pool readings unavailable',
+    });
+    expect(error).toHaveBeenLastCalledWith('error: pool readings unavailable');
+    const calls = log.mock.calls.length;
+    expect(await cmdFleetPoolReadings([], reader)).toBe(1);
+    expect(log.mock.calls.length).toBe(calls);
     expect(error).toHaveBeenLastCalledWith('error: pool readings unavailable');
   });
 
@@ -115,5 +122,35 @@ describe('measured pool readings', () => {
       expect(await cmdFleetPoolReadings(args, reader)).toBe(2);
     }
     expect(reader).not.toHaveBeenCalled();
+  });
+
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const reader = vi.fn();
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    const cases: Array<[string[], string]> = [
+      [['--json', '--bogus'], 'unknown option --bogus'],
+      [['--bogus', '--json'], 'unknown option --bogus'],
+      [['--json', '--json'], 'duplicate --json'],
+      [['--json', 'Bad'], 'pool name must be'],
+      [['--json', 'a', 'b'], 'expected at most one pool'],
+    ];
+    for (const [args, reason] of cases) {
+      log.mockClear();
+      expect(await cmdFleetPoolReadings(args, reader)).toBe(2);
+      const body = JSON.parse(String(log.mock.calls[0]![0]));
+      expect(body).toMatchObject({ schema: 'fleet.pool-readings.v1', readOnly: true });
+      expect(body.error).toContain(reason);
+      expect(error).toHaveBeenCalled();
+    }
+    expect(reader).not.toHaveBeenCalled();
+    // Text mode keeps the refusal on stderr and prints nothing to stdout.
+    log.mockClear();
+    error.mockClear();
+    expect(await cmdFleetPoolReadings(['--bogus'], reader)).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalled();
   });
 });

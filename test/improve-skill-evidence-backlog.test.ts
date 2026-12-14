@@ -1,6 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SkillCard, SkillUseEvent } from '../src/core/types.js';
 import { attestSkillCard } from '../src/core/fleet/skill-attestation.js';
+import { hasReleasedPostMergeCredit } from '../src/core/fleet/post-merge-credit.js';
 import {
   readSkillUseEventsWithDiagnostics,
   type SkillCardCorpusReadResult,
@@ -18,6 +19,13 @@ vi.mock('../src/core/improve/skill-evidence-backlog.js', async (importOriginal) 
 });
 
 const feedMock = vi.mocked(skillEvidenceBacklogItems);
+
+vi.mock('../src/core/fleet/post-merge-credit.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/fleet/post-merge-credit.js')>();
+  return { ...actual, hasReleasedPostMergeCredit: vi.fn(actual.hasReleasedPostMergeCredit) };
+});
+
+const releasedCheck = vi.mocked(hasReleasedPostMergeCredit);
 
 vi.mock('../src/core/fleet/skill-records.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/core/fleet/skill-records.js')>();
@@ -91,6 +99,13 @@ const conflictedCorpus = (): SkillCardCorpusReadResult => corpus({
 });
 
 describe('skillEvidenceBacklogItems', () => {
+  afterEach(() => {
+    // POST_MERGE_CREDIT_OPERATIONAL_RELEASE is `false as const`, so the
+    // real verifier can only ever answer false — restoring that answer
+    // keeps every fixture on the ops gate's real side between tests.
+    releasedCheck.mockReturnValue(false);
+  });
+
   it('bounds the skill-use diagnostics read to the discovery window', async () => {
     const now = new Date('2026-07-10T12:00:00.000Z');
     const readUses = vi.mocked(readSkillUseEventsWithDiagnostics);
@@ -266,6 +281,83 @@ describe('skillEvidenceBacklogItems', () => {
       corpus: corpus({ cards: [card()] }),
       useEvents: useEvents(),
     })).toEqual([]);
+  });
+
+  it('emits the unobserved cell when eligible cards record zero use events in the window', async () => {
+    // The post-release verdict: attest the card while the verifier still
+    // answers false (attestSkillCard refuses already-released labelBasis
+    // values by design), then flip the verifier for the fold — the same
+    // order the real pipeline sees when the ops gate opens.
+    releasedCheck.mockReturnValue(false);
+    const eligible = card({ labelBasis: 'test-released-label-basis' });
+    releasedCheck.mockReturnValue(true);
+    const items = await skillEvidenceBacklogItems({
+      repo: REPO,
+      corpus: corpus({ cards: [eligible] }),
+      useEvents: useEvents(),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toMatch(/^skill-evidence-[0-9a-f]{16}$/);
+    expect(items[0]!.title).toContain('unobserved');
+    expect(items[0]!.title).toContain('1 eligible card(s)');
+    expect(items[0]!.title).not.toContain('dormant');
+    expect(items[0]!.area).toBe('skill-evidence');
+    expect(items[0]!.priority).toBe(3);
+    expect(items[0]!.repo).toBe(REPO);
+    expect(items[0]!.prompt).toContain('eligible=1');
+    expect(items[0]!.prompt).toContain('observeShadowSkills');
+    expect(items[0]!.prompt).toContain('verifiedSkillReleaseProofs');
+    expect(items[0]!.prompt).toContain('POST_MERGE_CREDIT_OPERATIONAL_RELEASE');
+    expect(items[0]!.prompt).toContain(String(SKILL_EVIDENCE_WINDOW_HOURS));
+    expect(items[0]!.prompt).toContain('owner-only');
+  });
+
+  it('stays quiet when eligible cards recorded use events in the window', async () => {
+    releasedCheck.mockReturnValue(false);
+    const eligible = card({ labelBasis: 'test-released-label-basis' });
+    releasedCheck.mockReturnValue(true);
+    expect(await skillEvidenceBacklogItems({
+      repo: REPO,
+      corpus: corpus({ cards: [eligible] }),
+      useEvents: useEvents({ eventState: 'present', events: [{ eventId: 'e1' } as SkillUseEvent] }),
+    })).toEqual([]);
+  });
+
+  it('lets the uses cell own a degraded use read even with eligible cards', async () => {
+    releasedCheck.mockReturnValue(false);
+    const eligible = card({ labelBasis: 'test-released-label-basis' });
+    releasedCheck.mockReturnValue(true);
+    const items = await skillEvidenceBacklogItems({
+      repo: REPO,
+      corpus: corpus({ cards: [eligible] }),
+      useEvents: degradedUses(),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('Skill-use ledger');
+    expect(items[0]!.title).not.toContain('unobserved');
+  });
+
+  it('keeps the unobserved id stable across shifted eligible counts', async () => {
+    releasedCheck.mockReturnValue(false);
+    const one = card({ labelBasis: 'test-released-label-basis' });
+    const two = card({ skillId: 'skill.verify-shell', name: 'Verify shell changes', labelBasis: 'test-released-label-basis' });
+    releasedCheck.mockReturnValue(true);
+    const first = await skillEvidenceBacklogItems({
+      repo: REPO,
+      corpus: corpus({ cards: [one] }),
+      useEvents: useEvents(),
+    });
+    const shifted = await skillEvidenceBacklogItems({
+      repo: REPO,
+      corpus: corpus({ cards: [one, two] }),
+      useEvents: useEvents(),
+    });
+    expect(first).toHaveLength(1);
+    expect(shifted).toHaveLength(1);
+    expect(first[0]!.id).toBe(shifted[0]!.id);
+    expect(first[0]!.title).not.toBe(shifted[0]!.title);
+    expect(first[0]!.title).toContain('1 eligible card(s)');
+    expect(shifted[0]!.title).toContain('2 eligible card(s)');
   });
 
   it('emits the uses cell on a degraded use-event read', async () => {

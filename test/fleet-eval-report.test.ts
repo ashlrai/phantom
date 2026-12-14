@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
@@ -30,9 +30,9 @@ const observations = (rows: EvalObservationRow[]): NonNullable<Parameters<typeof
   ({ sourceState: 'healthy', rows });
 
 const SEAT: CommunitySeatOutcome = {
-  agent: 'cursor', model: null, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
+  agent: 'cursor', model: null, model_known: 1, repos: 2, prs: 2, reverted: 1, kept: 1, unknown: 0,
   durability: { resolved: 2, rate: 0.5, ci95: wilsonInterval(1, 2) },
-  closed: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
+  closed: 1, closed_model_known: 1, closed_ttc_known: 1, closed_ttc_minutes_mean: 45,
   closed_reviews_known: 1, closed_reviewed: 1, closed_unreviewed: 0,
   closed_approved: 0, closed_changes_requested: 1, closed_review_required: 0,
   closed_ci_known: 1, closed_ci_passed: 0, closed_ci_failed: 1, closed_ci_pending: 0, closed_ci_none: 0,
@@ -55,7 +55,7 @@ const seatsRead = (over: Partial<OutsidePrCommunitySeatsRead> = {}): OutsidePrCo
     cells: [{ area: 'src/core', agents: 1, prs: 2, kept: 1, reverted: 1, unknown: 0, closed: 1 }],
     unknown: 1, empty: 0,
   },
-  coverage: { source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
+  coverage: { scan_at: '2026-11-06T01:00:00.000Z', source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] },
   ...over,
 });
 
@@ -83,6 +83,7 @@ const repo = (report: FleetEvalReport, name: string) => report.byRepo.find((g) =
 const author = (report: FleetEvalReport, name: string) => report.byAuthor.find((g) => g.name === name);
 const model = (report: FleetEvalReport, name: string) => report.byModel.find((g) => g.name === name);
 const workClass = (report: FleetEvalReport, name: string) => report.byWorkClass.find((g) => g.name === name);
+const area = (report: FleetEvalReport, name: string) => report.byArea.find((g) => g.name === name);
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); });
 
@@ -159,6 +160,46 @@ describe('foldJobsLedger', () => {
     expect(fold.activity.filter((a) => a.kind === 'publish')).toHaveLength(1);
     expect(fold.activity.filter((a) => a.kind === 'merged')).toHaveLength(1);
     expect(fold.outcomes.get('https://github.com/ashlrai/phantom/pull/200')).toMatchObject({ state: 'MERGED' });
+  });
+
+  it('folds batch_claim area labels onto members and propagates them to the session fold', () => {
+    const since = NOW - 7 * 86_400_000;
+    const text = [
+      { event: 'batch_claim', job: 'RQ-M1', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:00Z' },
+      { event: 'batch_claim', job: 'RQ-M2', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:01Z' },
+      // A malformed label is not area evidence: the member records null.
+      { event: 'batch_claim', job: 'RQ-M3', batch: 'RQ-BATCH-B', repo: 'phantom', lane: 'devin', tier: 'work', area: 'not a label!', ts: '2026-11-05T01:00:00Z' },
+      { event: 'claim', job: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T00:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-A', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T00:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-A', lane: 'devin', exit_code: 0, ts: '2026-11-05T03:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', ts: '2026-11-05T03:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', ts: '2026-11-04T10:00:00Z' },
+      // A later solo claim supersedes the member's batch claim: no area.
+      { event: 'batch_claim', job: 'RQ-M4', batch: 'RQ-BATCH-C', repo: 'phantom', lane: 'devin', tier: 'work', area: 'docs', ts: '2026-11-05T02:00:00Z' },
+      { event: 'claim', job: 'RQ-M4', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:30:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+
+    const fold = foldJobsLedger(text, since, NOW);
+    expect(fold.counts.events).toBe(10);
+    expect(fold.jobs.get('RQ-M1')?.area).toBe('src/core');
+    expect(fold.jobs.get('RQ-M2')?.area).toBe('src/core');
+    // The session id carries no area of its own; its members' label lands on it.
+    expect(fold.jobs.get('RQ-BATCH-A')?.area).toBe('src/core');
+    // A malformed label and an empty batch id record nothing to propagate.
+    expect(fold.jobs.get('RQ-M3')?.area).toBeNull();
+    expect(fold.jobs.get('RQ-BATCH-B')?.area).toBeUndefined();
+    // Solo work keeps no label: the standing claim cleared the batch one.
+    expect(fold.jobs.get('RQ-M4')?.area).toBeNull();
+    // Activity events resolve the producing job's standing label — the
+    // session-keyed launch/finish/publish all read the propagated area.
+    expect(fold.activity.filter((a) => a.kind !== 'merged')).toMatchObject([
+      { kind: 'launch', jobId: 'RQ-BATCH-A', area: 'src/core' },
+      { kind: 'finish', jobId: 'RQ-BATCH-A', area: 'src/core' },
+      { kind: 'publish', jobId: 'RQ-BATCH-A', area: 'src/core' },
+    ]);
+    expect(fold.activity.find((a) => a.kind === 'merged')).toMatchObject({ jobId: 'RQ-BATCH-A', area: 'src/core' });
+    // The url→job join lands member merges on the session fold's label.
+    expect(fold.jobByUrl.get('https://github.com/ashlrai/phantom/pull/600')).toBe('RQ-BATCH-A');
   });
 });
 
@@ -546,6 +587,142 @@ describe('buildFleetEvalReport', () => {
     expect(tail.sources.market).toEqual({ state: 'healthy', truncated: true, classifiedJobs: 6 });
     expect(formatFleetEvalReport(tail)).toContain('market healthy (truncated)');
   });
+
+  it('rolls post-merge durability up by the recorded batch source-area label', async () => {
+    const jobsText = [
+      // Batch A: two members claimed under area 'src/core'; the shared
+      // session's publish/outcome rows key on RQ-BATCH-A and inherit it.
+      { event: 'batch_claim', job: 'RQ-M1', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:00Z' },
+      { event: 'batch_claim', job: 'RQ-M2', batch: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', area: 'src/core', model: 'swe-2', ts: '2026-11-05T00:00:01Z' },
+      { event: 'claim', job: 'RQ-BATCH-A', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T00:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-A', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T00:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-A', lane: 'devin', exit_code: 0, ts: '2026-11-05T03:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', ts: '2026-11-05T03:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-A', url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', ts: '2026-11-04T10:00:00Z' },
+      // Batch B: one member under area 'docs', session merges pull/601.
+      { event: 'batch_claim', job: 'RQ-M3', batch: 'RQ-BATCH-B', repo: 'phantom', lane: 'codex', tier: 'fast', area: 'docs', model: 'gpt-x', ts: '2026-11-05T01:00:00Z' },
+      { event: 'claim', job: 'RQ-BATCH-B', repo: 'phantom', lane: 'codex', tier: 'fast', ts: '2026-11-05T01:02:00Z' },
+      { event: 'launch', job: 'RQ-BATCH-B', lane: 'codex', tier: 'fast', model: 'gpt-x', ts: '2026-11-05T01:03:00Z' },
+      { event: 'finish', job: 'RQ-BATCH-B', lane: 'codex', exit_code: 0, ts: '2026-11-05T04:00:00Z' },
+      { event: 'publish', job: 'RQ-BATCH-B', url: 'https://github.com/ashlrai/phantom/pull/601', ts: '2026-11-05T04:10:00Z' },
+      { event: 'outcome', job: 'RQ-BATCH-B', url: 'https://github.com/ashlrai/phantom/pull/601', state: 'MERGED', mergedAt: '2026-11-04T11:00:00Z', ts: '2026-11-04T11:00:00Z' },
+      // A solo job carries no batch area: its merge lands 'unattributed'.
+      { event: 'enqueue', job: 'RQ-SOLO', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:00:00Z' },
+      { event: 'claim', job: 'RQ-SOLO', repo: 'phantom', lane: 'devin', tier: 'work', ts: '2026-11-05T02:01:00Z' },
+      { event: 'launch', job: 'RQ-SOLO', lane: 'devin', tier: 'work', model: 'swe-2', ts: '2026-11-05T02:02:00Z' },
+      { event: 'finish', job: 'RQ-SOLO', lane: 'devin', exit_code: 0, ts: '2026-11-05T05:00:00Z' },
+      { event: 'publish', job: 'RQ-SOLO', url: 'https://github.com/ashlrai/phantom/pull/602', ts: '2026-11-05T05:10:00Z' },
+      { event: 'outcome', job: 'RQ-SOLO', url: 'https://github.com/ashlrai/phantom/pull/602', state: 'MERGED', mergedAt: '2026-11-04T12:00:00Z', ts: '2026-11-04T12:00:00Z' },
+    ].map((row) => JSON.stringify(row)).join('\n');
+    const prsTexts = [JSON.stringify([
+      { url: 'https://github.com/ashlrai/phantom/pull/600', state: 'MERGED', mergedAt: '2026-11-04T10:00:00Z', title: 'core batch work', files: ['src/core/x.ts'] },
+      { url: 'https://github.com/ashlrai/phantom/pull/601', state: 'MERGED', mergedAt: '2026-11-04T11:00:00Z', title: 'docs batch work', files: ['docs/x.md'] },
+      { url: 'https://github.com/ashlrai/phantom/pull/602', state: 'MERGED', mergedAt: '2026-11-04T12:00:00Z', title: 'solo work', files: ['src/cli/y.ts'] },
+      // A gh-only community merge: no producing job, so it never enters
+      // the fleet-machinery dimensions including area.
+      { url: 'https://github.com/ashlrai/phantom/pull/700', state: 'MERGED', mergedAt: '2026-11-04T09:00:00Z', title: 'outside work', files: ['src/core/z.ts'], author: { login: 'community-dev' } },
+    ])];
+    const report = await build({
+      jobsText,
+      prsTexts,
+      observations: null,
+      revertJoin: { keys: new Set(['ashlrai/phantom#600']), ledgerState: 'read' },
+    });
+    expect(report.merges).toMatchObject({ total: 4, attributed: 3, unattributed: 1 });
+    // Per-PR rows expose the standing label; the gh-only merge stays null.
+    expect(pr(report, '/pull/600')).toMatchObject({ jobId: 'RQ-BATCH-A', area: 'src/core', durability: 'reverted' });
+    expect(pr(report, '/pull/601')).toMatchObject({ jobId: 'RQ-BATCH-B', area: 'docs', durability: 'stable' });
+    expect(pr(report, '/pull/602')).toMatchObject({ jobId: 'RQ-SOLO', area: null, durability: 'stable' });
+    expect(pr(report, '/pull/700')).toMatchObject({ jobId: null, area: null, durability: 'stable' });
+    expect(report.byArea.map((g) => g.name)).toEqual(['docs', 'src/core', 'unattributed']);
+    expect(area(report, 'src/core')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, reverted: 1, stable: 0,
+    });
+    expect(area(report, 'src/core')!.durability).toMatchObject({ resolved: 1, rate: 0 });
+    expect(area(report, 'docs')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, stable: 1,
+    });
+    expect(area(report, 'docs')!.durability).toMatchObject({ resolved: 1, rate: 1 });
+    // Solo work and the community merge's absence: unattributed holds only
+    // the solo job's flow and merge — the gh-only row never enters.
+    expect(area(report, 'unattributed')).toMatchObject({
+      launched: 1, finished: 1, published: 1, merged: 1, stable: 1,
+    });
+    expect(report.ranked.filter((r) => r.kind === 'area').map((r) => r.name).sort()).toEqual(['docs', 'src/core', 'unattributed']);
+    const text = formatFleetEvalReport(report);
+    expect(text).toContain('By area:');
+    expect(text).toContain('src/core: 1 merged');
+    expect(text).toContain('docs: 1 merged');
+  });
+
+  it('joins the standing revert set and red-master breakage journal into durability', async () => {
+    const report = await build({
+      revertJoin: {
+        keys: new Set(['ashlrai/phantom#106', 'ashlrai/lexicon#9', 'ashlrai/locus#50']),
+        ledgerState: 'read',
+      },
+      breakageJoin: {
+        keys: new Set(['ashlrai/phantom#104']),
+        state: 'read',
+        truncated: false,
+      },
+    });
+    // Recorded evidence flips verdicts the gh export alone left stable,
+    // pending or unobserved — including #50 still inside the 72h window:
+    // a landed revert is a landed revert, window or not.
+    expect(pr(report, '/pull/106')).toMatchObject({
+      durability: 'reverted', durabilityBasis: 'revert-ledger', durabilityConfidence: 'deterministic',
+    });
+    expect(pr(report, '/pull/104')).toMatchObject({
+      durability: 'regressed', durabilityBasis: 'red-master', durabilityConfidence: 'deterministic',
+    });
+    expect(pr(report, '/pull/50')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    // #9 has no gh row and its repo sits outside the export's coverage —
+    // the standing set still marks it where the gh heuristics cannot.
+    expect(pr(report, '/pull/9')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    expect(report.sources.revertLedger).toEqual({ state: 'read' });
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    // The flips move the resolved tallies: no stable or pending merges
+    // remain and the formerly-unobserved ledger merge resolved adverse.
+    expect(report.merges).toMatchObject({
+      stable: 0, reverted: 5, regressed: 2, followedUp: 1, pending: 0, unobserved: 0,
+      resolved: 8, fleetIQ: 0,
+    });
+    expect(repo(report, 'ashlrai/phantom')).toMatchObject({ merged: 6, stable: 0, reverted: 3, regressed: 2, followedUp: 1 });
+    expect(author(report, 'unknown')).toMatchObject({ merged: 2, stable: 0, reverted: 2, unobserved: 0 });
+  });
+
+  it('keeps the strongest evidence channel basis when standing sets agree', async () => {
+    const report = await build({
+      revertJoin: { keys: new Set(['ashlrai/phantom#100', 'ashlrai/phantom#105']), ledgerState: 'read' },
+      breakageJoin: { keys: new Set(['ashlrai/phantom#101', 'ashlrai/phantom#103']), state: 'read', truncated: false },
+    });
+    // The signed observation ledger's mergeCommit-keyed verdict keeps its
+    // basis on an equal-rank tie; the recorded revert set outranks the gh
+    // title convention on the same tie.
+    expect(pr(report, '/pull/105')).toMatchObject({ durability: 'reverted', durabilityBasis: 'observation-ledger' });
+    expect(pr(report, '/pull/100')).toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    // A deterministic red-master culprit outranks the gh follow-up
+    // heuristic and the heuristic observation row alike.
+    expect(pr(report, '/pull/101')).toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    expect(pr(report, '/pull/103')).toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+  });
+
+  it('reports the standing-evidence sources honestly without or with empty joins', async () => {
+    const bare = await build();
+    expect(bare.sources.revertLedger).toEqual({ state: 'unreported' });
+    expect(bare.sources.redMaster).toEqual({ state: 'unreported', truncated: false });
+    // A degraded read state propagates while empty key sets change
+    // nothing — merges identical to the no-join baseline.
+    const degraded = await build({
+      revertJoin: { keys: new Set<string>(), ledgerState: 'unreadable' },
+      breakageJoin: { keys: new Set<string>(), state: 'missing', truncated: false },
+    });
+    expect(degraded.sources.revertLedger).toEqual({ state: 'unreadable' });
+    expect(degraded.sources.redMaster).toEqual({ state: 'missing', truncated: false });
+    expect(degraded.pullRequests).toEqual(bare.pullRequests);
+    expect(degraded.merges).toEqual(bare.merges);
+  });
 });
 
 describe('formatFleetEvalReport', () => {
@@ -564,7 +741,7 @@ describe('formatFleetEvalReport', () => {
     const text = formatFleetEvalReport(await build({
       communitySeats: seatsRead({
         truncated: true, ignored_rows: 3,
-        coverage: { source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['ashlrai/other'] },
+        coverage: { scan_at: '2026-11-06T01:00:00.000Z', source_state: 'degraded', revert_ledger: 'unreadable', degraded_repos: ['ashlrai/other'] },
       }),
     }));
     expect(text).toContain('Community seats (outside-PR outcome journal, 7d');
@@ -639,6 +816,25 @@ describe('cmdFleetEvalReport', () => {
     expect(await cmdFleetEvalReport(['--prs', 'missing.json'], deps)).toBe(0);
     expect(String(err.mock.lastCall![0])).toContain('1 --prs file(s) unreadable');
     expect(out).toHaveBeenCalled();
+  });
+
+  it('answers a --json run with no inputs as the report envelope', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // Every input unreadable: the same failure as the text-mode case above,
+    // but --json still gets a typed verdict on stdout — the schema the
+    // success path emits, readOnly and a fixed error reason that names no
+    // path or ledger content.
+    const deps = { read: async () => null, now: () => NOW };
+    expect(await cmdFleetEvalReport(['--json', '--no-observations'], deps)).toBe(1);
+    expect(JSON.parse(String(out.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.eval-report.v1', readOnly: true, error: 'no eval-report inputs available',
+    });
+    expect(String(err.mock.lastCall![0])).toContain('no eval-report inputs available');
+    // Text mode keeps the stderr sentence and writes nothing to stdout.
+    out.mockClear();
+    expect(await cmdFleetEvalReport(['--no-observations'], deps)).toBe(1);
+    expect(out).not.toHaveBeenCalled();
   });
 
   it('wires --community/--days/--until into the seats read and --no-community skips it', async () => {
@@ -725,7 +921,7 @@ describe('cmdFleetEvalReport', () => {
     const report = JSON.parse(String(out.mock.calls[1]![0])) as FleetEvalReport;
     expect(report.sources.communitySeats).toMatchObject({ state: 'read', ignored: 1 });
     expect(report.communitySeats?.windowDays).toBe(30);
-    expect(report.communitySeats?.coverage).toEqual({ source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] });
+    expect(report.communitySeats?.coverage).toEqual({ scan_at: '2026-11-06T01:00:00Z', source_state: 'healthy', revert_ledger: 'read', degraded_repos: [] });
     const byAgent = new Map((report.communitySeats?.seats ?? []).map((s) => [s.agent, s]));
     expect(byAgent.get('cursor')).toMatchObject({ prs: 1, kept: 1, reverted: 0, unknown: 0, ci_passed: 1 });
     expect(byAgent.get('devin')).toMatchObject({ prs: 1, kept: 0, reverted: 1 });
@@ -808,5 +1004,73 @@ describe('cmdFleetEvalReport', () => {
     expect(seen).toContain('/tmp/queue/work-market.jsonl');
     const sibling = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
     expect(sibling.sources.market.state).toBe('healthy');
+  });
+
+  it('wires the standing revert and red-master joins through deps', async () => {
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    const seen: string[] = [];
+    const deps = {
+      ...(await depsFor()),
+      revertJoin: () => ({ keys: new Set(['ashlrai/phantom#106']), ledgerState: 'read' as const }),
+      breakageJoin: async (path: string) => {
+        seen.push(path);
+        return { keys: new Set(['ashlrai/phantom#104']), state: 'read' as const, truncated: false };
+      },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--prs', 'prs.json'], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.revertLedger).toEqual({ state: 'read' });
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/106')))
+      .toMatchObject({ durability: 'reverted', durabilityBasis: 'revert-ledger' });
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/104')))
+      .toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    // The breakage read resolves red-master.jsonl beside the jobs ledger.
+    expect(seen).toEqual([join(homedir(), '.ashlr-runs', 'metrics', 'red-master.jsonl')]);
+
+    // A throwing join read degrades its sources state, never the command.
+    const throwing = {
+      ...(await depsFor()),
+      revertJoin: () => { throw new Error('boom'); },
+      breakageJoin: async () => { throw new Error('boom'); },
+    };
+    expect(await cmdFleetEvalReport(['--json', '--prs', 'prs.json'], throwing)).toBe(0);
+    const degraded = JSON.parse(String(out.mock.lastCall![0])) as FleetEvalReport;
+    expect(degraded.sources.revertLedger.state).toBe('unreadable');
+    expect(degraded.sources.redMaster.state).toBe('unreadable');
+    expect(degraded.pullRequests.find((p) => p.url.endsWith('/pull/104'))!.durability).toBe('stable');
+  });
+
+  it('reads red-master.jsonl beside --jobs through the default breakage join', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'eval-red-master-'));
+    const metrics = join(dir, 'metrics');
+    mkdirSync(metrics, { recursive: true });
+    writeFileSync(join(metrics, 'jobs.jsonl'), await jobsFixture());
+    const prsPath = join(dir, 'prs.json');
+    writeFileSync(prsPath, await prsFixture());
+    writeFileSync(join(metrics, 'red-master.jsonl'), JSON.stringify({
+      detected_et: '2026-11-05 01:00:00 EST', culprit_sha: null, culprit_pr: 104,
+      fix_pr: null, fixed_et: null, minutes_to_fix: null,
+    }) + '\n');
+    const out = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // No join deps and no read override: the default file reads run —
+    // jobs.jsonl and red-master.jsonl resolve beside each other while
+    // the scan journal is absent in the hermetic home ('missing', no
+    // keys).
+    const deps = {
+      observations: () => ({ sourceState: 'healthy', observations: [] }) as unknown as PostMergeObservationReadResult,
+      communitySeats: async () => seatsRead(),
+      now: () => NOW,
+    };
+    expect(await cmdFleetEvalReport(['--json', '--jobs', join(metrics, 'jobs.jsonl'), '--prs', prsPath], deps)).toBe(0);
+    const report = JSON.parse(String(out.mock.calls[0]![0])) as FleetEvalReport;
+    expect(report.sources.redMaster).toEqual({ state: 'read', truncated: false });
+    expect(report.sources.revertLedger.state).toBe('missing');
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/104')))
+      .toMatchObject({ durability: 'regressed', durabilityBasis: 'red-master' });
+    // Untouched merges keep their gh/observation verdicts.
+    expect(report.pullRequests.find((p) => p.url.endsWith('/pull/106'))!.durability).toBe('stable');
   });
 });

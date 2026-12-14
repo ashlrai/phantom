@@ -12,7 +12,7 @@ import { readFleetResourcesView } from '../../cli/fleet-resources.js';
 import { ledgerRows, readText } from './empty-cause.js';
 import { buildRelaunches, type JobRelaunches, type RelaunchJob } from './relaunches.js';
 
-export const LAUNCH_RATE_SCHEMA = 'fleet.launches.v1';
+const LAUNCH_RATE_SCHEMA = 'fleet.launches.v1';
 export const LAUNCH_RATE_MAX_HOURS = 168;
 /** A lane whose merged per start over the last 24 hours is under this is wasting its starts... */
 export const WASTE_RATE = 0.1;

@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AshlrConfig, DaemonTick } from '../src/core/types.js';
 import type { PrRatingSyncResult } from '../src/core/metrics/pr-rating-sync.js';
+import type { TuneWeightsSyncResult } from '../src/core/router/tune-weights-sync.js';
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
 import { metricsProducerPassJournalPath } from '../src/core/improve/metrics-producer-pass-journal.js';
 import { evalPrsExportPassJournalPath } from '../src/core/improve/eval-prs-export-pass-journal.js';
@@ -12,6 +13,8 @@ import { judgePlaybookPassJournalPath } from '../src/core/improve/judge-playbook
 import { retroSweepPassJournalPath } from '../src/core/improve/retro-sweep-pass-journal.js';
 import { routeShadowEvalPassJournalPath } from '../src/core/improve/route-shadow-eval-pass-journal.js';
 import { promptEvalPassJournalPath } from '../src/core/improve/prompt-eval-pass-journal.js';
+import { experimentPassJournalPath } from '../src/core/improve/experiment-pass-journal.js';
+import { scorecardSnapshotPassJournalPath } from '../src/core/improve/scorecard-snapshot-pass-journal.js';
 
 const healthyReflection = () => ({
   report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
@@ -31,9 +34,11 @@ const mocks = vi.hoisted(() => ({
   visitSync: vi.fn(async () => ({ state: 'read', journalState: 'read', queueState: 'read', mergeEventsState: 'read' })),
   ciBoundarySync: vi.fn(async () => ({ state: 'ok' })),
   weightReplaySync: vi.fn(async () => ({ state: 'ok', ledgerState: 'read' })),
+  tuneWeightsSync: vi.fn(async (): Promise<TuneWeightsSyncResult> => ({ state: 'ok', ledgerState: 'read', journalState: 'read', cohorts: 2, weightsProposed: 2, appended: 0, deduplicated: 2 })),
   promptEvalSync: vi.fn(async () => ({ state: 'ok' })),
   judgePlaybookSync: vi.fn(async () => ({ state: 'read' })),
   experimentStamp: vi.fn(async () => ({ journalState: 'read', queueState: 'read', jobsState: 'read' })),
+  experimentPolicyApply: vi.fn(async () => ({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read' })),
   routeShadowSync: vi.fn(async () => ({ state: 'read' })),
   retroSweepSync: vi.fn(async () => ({ state: 'swept' })),
   evalPrsExport: vi.fn(async (): Promise<{ state: string; detail?: string }> => ({ state: 'written' })),
@@ -61,9 +66,11 @@ vi.mock('../src/core/fleet/swapout-sync.js', async (importOriginal) => ({ ...(aw
 vi.mock('../src/core/queue/visit-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/queue/visit-sync.js')>()), syncQueueVisits: mocks.visitSync }));
 vi.mock('../src/core/fleet/ci-boundary-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/ci-boundary-sync.js')>()), syncCiBoundaries: mocks.ciBoundarySync }));
 vi.mock('../src/core/router/weight-replay-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/weight-replay-sync.js')>()), syncWeightReplay: mocks.weightReplaySync }));
+vi.mock('../src/core/router/tune-weights-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/tune-weights-sync.js')>()), syncTuneWeights: mocks.tuneWeightsSync }));
 vi.mock('../src/core/eval/prompt-eval-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/eval/prompt-eval-sync.js')>()), syncPromptArmEval: mocks.promptEvalSync }));
 vi.mock('../src/core/fleet/judge-playbook-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/judge-playbook-sync.js')>()), syncJudgePlaybookLessons: mocks.judgePlaybookSync }));
 vi.mock('../src/core/improve/experiment-stamp.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/improve/experiment-stamp.js')>()), syncExperimentStamps: mocks.experimentStamp }));
+vi.mock('../src/core/improve/experiment-policy-apply.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/improve/experiment-policy-apply.js')>()), syncExperimentPolicyApply: mocks.experimentPolicyApply }));
 vi.mock('../src/core/router/shadow-request-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/router/shadow-request-sync.js')>()), syncRouteShadowEvaluations: mocks.routeShadowSync }));
 vi.mock('../src/core/learn/retro/sweep-sync.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/learn/retro/sweep-sync.js')>()), runRetroSweepSync: mocks.retroSweepSync }));
 vi.mock('../src/core/fleet/eval-prs-export.js', async (importOriginal) => ({ ...(await importOriginal<typeof import('../src/core/fleet/eval-prs-export.js')>()), exportEvalPrs: mocks.evalPrsExport }));
@@ -96,9 +103,11 @@ beforeEach(() => {
   mocks.visitSync.mockResolvedValue({ state: 'read', journalState: 'read', queueState: 'read', mergeEventsState: 'read' });
   mocks.ciBoundarySync.mockResolvedValue({ state: 'ok' });
   mocks.weightReplaySync.mockResolvedValue({ state: 'ok', ledgerState: 'read' });
+  mocks.tuneWeightsSync.mockResolvedValue({ state: 'ok', ledgerState: 'read', journalState: 'read', cohorts: 2, weightsProposed: 2, appended: 0, deduplicated: 2 });
   mocks.promptEvalSync.mockResolvedValue({ state: 'ok' });
   mocks.judgePlaybookSync.mockResolvedValue({ state: 'read' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'read', queueState: 'read', jobsState: 'read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'read', queueState: 'read', jobsState: 'read' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'read' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'swept' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'written' });
@@ -170,6 +179,7 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(await settled('visit-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('ci-boundary-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'ok' });
+  expect(await settled('tune-weights-sync')).toMatchObject({ lastStatus: 'ok' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   // ...and the completed pass journaled its heartbeat row — the pass
   // verdict is recorded evidence, not silence.
@@ -178,6 +188,17 @@ it('keeps a healthy reported state settling ok', async () => {
   const promptEvalRows = (await readFile(promptEvalJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(promptEvalRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const stampJournal = experimentPassJournalPath('experiment-stamp');
+  expect(existsSync(stampJournal)).toBe(true);
+  const stampRows = (await readFile(stampJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(stampRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(await settled('experiment-policy-apply')).toMatchObject({ lastStatus: 'ok' });
+  const applyJournal = experimentPassJournalPath('experiment-policy-apply');
+  expect(existsSync(applyJournal)).toBe(true);
+  const applyRows = (await readFile(applyJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(applyRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'ok' });
   // ...and the completed pass journaled its heartbeat row — the pass
   // verdict is recorded evidence, not silence.
@@ -209,6 +230,13 @@ it('keeps a healthy reported state settling ok', async () => {
   expect(reflectionRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(reflectionRows.at(-1)!.detail).toContain('swarms=4');
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'ok' });
+  // ...and the completed pass journaled its heartbeat row — the pass
+  // verdict is recorded evidence, not silence.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  expect(existsSync(scorecardJournal)).toBe(true);
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(scorecardRows.at(-1)!.detail).toContain('result=wrote');
   // ...and the pr-rating pass journaled its heartbeat row with the
   // producer's own tallies — the rating verdict is recorded evidence.
   expect(await settled('pr-rating-sync')).toMatchObject({ lastStatus: 'ok' });
@@ -250,10 +278,12 @@ it('records degraded when the remaining syncs report failure states', async () =
   mocks.ciBoundarySync.mockResolvedValue({ state: 'ledger-blocked' });
   mocks.proposeSync.mockResolvedValue({ state: 'error', error: 'proposal fold failed', jobs: 0, failed: 0, merged: 0, clusters: 0, proposed: 0, recorded: 0, refused: 0 });
   mocks.weightReplaySync.mockResolvedValue({ state: 'unavailable', ledgerState: 'unreadable' });
+  mocks.tuneWeightsSync.mockResolvedValue({ state: 'unavailable', ledgerState: 'unreadable', journalState: 'missing', cohorts: null, weightsProposed: null, appended: null, deduplicated: null });
   mocks.promptEvalSync.mockResolvedValue({ state: 'error' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'deferred' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'error' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'corrupt', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'read', storeState: 'unreadable', queueState: 'read', jobsState: 'read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'degraded', detail: 'one or more repo reads failed' });
   mocks.scorecard.mockReturnValue({ wrote: false, state: 'append-failed', failedWindows: ['30d'] });
 
@@ -268,6 +298,7 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(await settled('learn-propose')).toMatchObject({ lastStatus: 'degraded', lastError: 'proposal fold failed' });
   // 'unavailable' only skips on a genuinely absent ledger; unreadable degrades.
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'weight-replay-sync: jobs ledger unreadable' });
+  expect(await settled('tune-weights-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'tune-weights-sync: jobs ledger unreadable' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'degraded', lastError: 'prompt-eval-sync: error' });
   // ...and the journaled pass row carries the pass-error signal.
   const promptEvalJournal = promptEvalPassJournalPath();
@@ -284,6 +315,14 @@ it('records degraded when the remaining syncs report failure states', async () =
   const retroRows = (await readFile(retroJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(retroRows.at(-1)).toMatchObject({ state: 'error', signals: ['pass-error'] });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-stamp: journal=corrupt queue=not-read jobs=not-read' });
+  // ...and the journaled pass row carries the degraded source signal.
+  const stampJournal = experimentPassJournalPath('experiment-stamp');
+  const stampRows = (await readFile(stampJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(stampRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['src-journal-corrupt'] });
+  expect(await settled('experiment-policy-apply')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-policy-apply: journal=read queue=read jobs=read store=unreadable' });
+  const applyJournal = experimentPassJournalPath('experiment-policy-apply');
+  const applyRows = (await readFile(applyJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(applyRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['src-store-unreadable'] });
   // 'degraded'/'error' export reports are failures, not designed absences.
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'degraded', lastError: 'one or more repo reads failed' });
   // ...and the journaled pass row carries the export-degraded signal.
@@ -292,6 +331,11 @@ it('records degraded when the remaining syncs report failure states', async () =
   expect(evalPrsRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['export-degraded'] });
   // A due snapshot whose append was refused degrades, naming the window.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'degraded', lastError: 'scorecard-snapshot: append-failed (30d)' });
+  // ...and the journaled pass row carries the append-failed signal.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['append-failed'] });
+  expect(scorecardRows.at(-1)!.detail).toContain('failed=30d');
 }, 20_000);
 
 it('records skipped when the remaining syncs report designed absences', async () => {
@@ -299,10 +343,12 @@ it('records skipped when the remaining syncs report designed absences', async ()
   mocks.swapoutSync.mockResolvedValue({ state: 'no-sample', memstatState: 'missing' });
   mocks.visitSync.mockResolvedValue({ state: 'missing', journalState: 'not-read', queueState: 'not-read', mergeEventsState: 'not-read' });
   mocks.weightReplaySync.mockResolvedValue({ state: 'unavailable', ledgerState: 'missing' });
+  mocks.tuneWeightsSync.mockResolvedValue({ state: 'unavailable', ledgerState: 'missing', journalState: 'missing', cohorts: 0, weightsProposed: 0, appended: 0, deduplicated: 0 });
   mocks.promptEvalSync.mockResolvedValue({ state: 'empty' });
   mocks.routeShadowSync.mockResolvedValue({ state: 'missing' });
   mocks.retroSweepSync.mockResolvedValue({ state: 'fresh' });
   mocks.experimentStamp.mockResolvedValue({ journalState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
+  mocks.experimentPolicyApply.mockResolvedValue({ journalState: 'missing', storeState: 'missing', queueState: 'not-read', jobsState: 'not-read' });
   mocks.evalPrsExport.mockResolvedValue({ state: 'missing', detail: 'gh not available' });
 
   const result = await tickWithLedger();
@@ -311,6 +357,7 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('swapout-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'swapout-sync: no-sample (memstat missing)' });
   expect(await settled('visit-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'visit-sync: missing' });
   expect(await settled('weight-replay-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'weight-replay-sync: jobs ledger missing' });
+  expect(await settled('tune-weights-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'tune-weights-sync: jobs ledger missing' });
   expect(await settled('prompt-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'prompt-eval-sync: empty' });
   // ...and the designed absence still journaled its heartbeat row —
   // 'empty' on an unstamped fleet is recorded evidence, not silence.
@@ -321,9 +368,23 @@ it('records skipped when the remaining syncs report designed absences', async ()
   expect(await settled('route-shadow-eval-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'route-shadow-eval-sync: missing' });
   expect(await settled('retro-sweep-sync')).toMatchObject({ lastStatus: 'skipped', lastError: 'retro-sweep-sync: fresh' });
   expect(await settled('experiment-stamp')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-stamp: journal missing' });
+  // ...and the designed absence still journaled its heartbeat row.
+  const stampJournal = experimentPassJournalPath('experiment-stamp');
+  const stampRows = (await readFile(stampJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(stampRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(stampRows.at(-1)!.detail).toContain('journal:missing');
+  expect(await settled('experiment-policy-apply')).toMatchObject({ lastStatus: 'skipped', lastError: 'experiment-policy-apply: journal missing' });
+  const applyJournal = experimentPassJournalPath('experiment-policy-apply');
+  const applyRows = (await readFile(applyJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(applyRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
   expect(await settled('eval-prs-export')).toMatchObject({ lastStatus: 'skipped', lastError: 'gh not available' });
   // 'fresh' (both windows inside the 24h interval) is a designed absence.
   expect(await settled('scorecard-snapshot')).toMatchObject({ lastStatus: 'skipped', lastError: 'scorecard-snapshot: fresh' });
+  // ...and the designed absence still journaled its heartbeat row.
+  const scorecardJournal = scorecardSnapshotPassJournalPath();
+  const scorecardRows = (await readFile(scorecardJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
+  expect(scorecardRows.at(-1)).toMatchObject({ state: 'ok', signals: [] });
+  expect(scorecardRows.at(-1)!.detail).toContain('result=fresh');
 }, 20_000);
 
 it('settles reflection degraded on the stage failures the cycle swallows', async () => {
@@ -508,6 +569,29 @@ it('settles model-race degraded when the journal or the race runner fails', asyn
   const second = await tickModelRace();
   expect(second.reason).toBe('ok');
   expect(await settled('model-race')).toMatchObject({ lastStatus: 'degraded', lastError: 'model-race: race-error' });
+}, 30_000);
+
+it('settles tune-weights-sync degraded on an unverifiable weights journal, skipped on a missing jobs ledger', async () => {
+  clearCadence();
+  // 'ledger-blocked' means the fold computed but the dedup gate could not
+  // read router-weights.jsonl — degraded evidence, never a silent skip.
+  mocks.tuneWeightsSync.mockResolvedValue({ state: 'ledger-blocked', ledgerState: 'read', journalState: 'not-file', cohorts: 2, weightsProposed: 2, appended: null, deduplicated: null });
+  const first = await tickWithLedger();
+  expect(first.reason).toBe('ok');
+  expect(await settled('tune-weights-sync')).toMatchObject({
+    lastStatus: 'degraded',
+    lastError: 'tune-weights-sync: weights journal not-file',
+  });
+
+  resetOffTickJobsForTests();
+  clearCadence();
+  mocks.tuneWeightsSync.mockResolvedValue({ state: 'unavailable', ledgerState: 'missing', journalState: 'missing', cohorts: 0, weightsProposed: 0, appended: 0, deduplicated: 0 });
+  const second = await tickWithLedger();
+  expect(second.reason).toBe('ok');
+  expect(await settled('tune-weights-sync')).toMatchObject({
+    lastStatus: 'skipped',
+    lastError: 'tune-weights-sync: jobs ledger missing',
+  });
 }, 30_000);
 
 it('journals a pass-error row when the prompt-eval pass throws before reporting', async () => {

@@ -56,7 +56,8 @@ describe('wait interjection workflow', () => {
     const content = Buffer.from('## 2026-01-02 00:13 ET (Mason, fake channel) PRIORITY P0\nfake message\n');
     const close = vi.fn(async () => {});
     filesystem.open.mockResolvedValueOnce({
-      stat: async () => ({ size: content.length }),
+      // An opened regular file: the reader may check the descriptor's type before trusting its size.
+      stat: async () => ({ size: content.length, isFile: () => true }),
       read: async (buffer: Buffer, offset: number, length: number, position: number) => ({
         bytesRead: content.copy(buffer, offset, position, position + length),
       }),

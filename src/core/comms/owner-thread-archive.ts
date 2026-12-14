@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { OWNER_THREAD_ID, isOwnerChannel } from './leader-mailbox.js';
+import { OWNER_THREAD_ID, isOwnerChannel, type OwnerChannel } from './leader-mailbox.js';
 import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
 import type { OwnerThreadMessage } from './owner-thread.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -182,6 +182,35 @@ export function latestArchivedOwnerInbound(options: { runsDir: string }): OwnerT
 }
 
 /**
+ * The newest archived inbound message on one channel from one sender that
+ * carries a channel reference — the per-channel fallback the hourly
+ * owner-live reply needs once rotation moves the live window's newest
+ * inbound into the archives (Slack's DM ref is required for delivery and
+ * Telegram's threading degrades without it). Same newest-first scan and
+ * `exhaustive` contract as `latestArchivedOwnerInbound`; a hit is always
+ * proven, a miss under `exhaustive: false` is a maybe.
+ */
+export function latestArchivedOwnerInboundFor(options: { runsDir: string }, channel: OwnerChannel, senderId: string): OwnerThreadArchiveLookup {
+  const archives = listOwnerThreadArchives(options);
+  const dir = join(options.runsDir, 'leader');
+  let remainingBytes = TOTAL_BYTES;
+  let skipped = 0;
+  for (let i = archives.length - 1; i >= 0; i--) {
+    const read = readArchiveMessages(dir, archives[i]!, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (let j = read.messages.length - 1; j >= 0; j--) {
+      const message = read.messages[j]!;
+      if (message.direction === 'inbound' && message.channel === channel &&
+          message.senderId === senderId && message.channelRef) {
+        return { message: { ...message, text: scrubSecrets(message.text) }, exhaustive: true };
+      }
+    }
+  }
+  return { message: null, exhaustive: skipped === 0 };
+}
+
+/**
  * The page `readOwnerThreadHistory` serves: seq paging (`before`, `limit`)
  * plus the same `channel`/`direction`/`since`/`beforeAt`/`contains` slice
  * `readOwnerThread` applies — one `OwnerThreadReadFilter` vocabulary, so
@@ -203,15 +232,17 @@ export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
 }
 
 export function readOwnerThreadHistory(options: { runsDir: string }, page: OwnerThreadHistoryPage = {}) {
-  // `awaiting` and `undelivered` are thread-state marks, not row properties:
-  // the awaiting fold needs citations from the live window too (a reply
-  // recorded after rotation can still cite an archived inbound), which this
-  // archive-only read cannot see, and an archived reply's sent-marks leave
-  // with the live state they were folded from. `readOwnerAwaitingReplies`
-  // and `readOwnerCommsStatus` own the whole-thread awaiting mark; this
-  // page answers either slice honestly empty — never archived rows passed
-  // off as still waiting or still unconfirmed.
-  if (page.awaiting === true || page.undelivered === true) {
+  // `awaiting`, `undelivered` and `mirrorPending` are thread-state marks,
+  // not row properties: the awaiting fold needs citations from the live
+  // window too (a reply recorded after rotation can still cite an archived
+  // inbound), which this archive-only read cannot see, an archived reply's
+  // sent-marks leave with the live state they were folded from, and a
+  // `pendingMirror` key whose message rotated resolves `message: null` —
+  // dropped unposted by the next thread write, never still owed. The
+  // whole-thread reads own those marks; this page answers any of the
+  // three slices honestly empty — never archived rows passed off as
+  // still waiting, still unconfirmed or still owed a mirror.
+  if (page.awaiting === true || page.undelivered === true || page.mirrorPending === true) {
     return { schema: 'comms.owner-thread-history.v1' as const, messages: [], archives: listOwnerThreadArchives(options).length, skipped: 0, matched: 0, omitted: 0 };
   }
   const inView = ownerThreadViewPredicate(page);

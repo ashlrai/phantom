@@ -64,8 +64,12 @@ function corpus(
   };
 }
 
-function job(id: string, outcome: SkillNudgeJob['outcome'], reverted?: boolean): SkillNudgeJob {
-  return { id, lane: 'codex-local', outcome, reverted };
+function job(
+  id: string,
+  outcome: SkillNudgeJob['outcome'],
+  marks: { reverted?: boolean; brokeMaster?: boolean } = {},
+): SkillNudgeJob {
+  return { id, lane: 'codex-local', outcome, ...marks };
 }
 
 function jobsEvidence(
@@ -85,7 +89,7 @@ function collapsedJobs(): SkillNudgeJob[] {
   return [
     job('job-fail-1', 'failed'),
     job('job-fail-2', 'failed'),
-    job('job-merge-1', 'merged', true),
+    job('job-merge-1', 'merged', { reverted: true }),
   ];
 }
 
@@ -133,6 +137,28 @@ describe('skillJobsBacklogItems', () => {
     expect(item.prompt).toContain('phm skills list --jobs');
   });
 
+  it('emits when every cited merge broke master with no recorded revert', async () => {
+    const items = await skillJobsBacklogItems({
+      repo: REPO,
+      corpus: corpus([card()]),
+      jobsEvidence: jobsEvidence([
+        job('job-fail-1', 'failed'),
+        job('job-fail-2', 'failed'),
+        job('job-merge-1', 'merged', { brokeMaster: true }),
+      ]),
+    });
+    expect(items).toHaveLength(1);
+    const [item] = items;
+    expect(item.title).toContain('Draft recovery workflow');
+    expect(item.title).toContain('rev 1');
+    expect(item.title).toContain('master breakage');
+    expect(item.title).not.toContain('revert');
+    expect(item.prompt).toContain('held 0, reverted 0, broke-master 1');
+    expect(item.prompt).toContain('recorded master breakage');
+    expect(item.prompt).toContain('red-master');
+    expect(validBacklogItem(item)).not.toBeNull();
+  });
+
   it('stays quiet while any cited merge still holds', async () => {
     const items = await skillJobsBacklogItems({
       repo: REPO,
@@ -141,7 +167,7 @@ describe('skillJobsBacklogItems', () => {
       })]),
       jobsEvidence: jobsEvidence([
         job('job-fail-1', 'failed'),
-        job('job-merge-1', 'merged', true),
+        job('job-merge-1', 'merged', { reverted: true }),
         job('job-merge-2', 'merged'),
       ]),
     });
@@ -155,8 +181,8 @@ describe('skillJobsBacklogItems', () => {
         sourceJobIds: ['job-merge-1', 'job-merge-2', 'job-merge-3'],
       })]),
       jobsEvidence: jobsEvidence([
-        job('job-merge-1', 'merged', true),
-        job('job-merge-2', 'merged', true),
+        job('job-merge-1', 'merged', { reverted: true }),
+        job('job-merge-2', 'merged', { reverted: true }),
         job('job-merge-3', 'merged'),
       ]),
     });
@@ -186,7 +212,7 @@ describe('skillJobsBacklogItems', () => {
         sourceJobIds: ['job-merge-1', 'job-merge-pending', 'job-aged-out'],
       })]),
       jobsEvidence: jobsEvidence([
-        job('job-merge-1', 'merged', true),
+        job('job-merge-1', 'merged', { reverted: true }),
         job('job-merge-pending', undefined),
       ]),
     });
@@ -263,11 +289,11 @@ describe('skillJobsBacklogItems', () => {
       card({ skillId: 'skill.nudge.three', name: 'Three', sourceJobIds: ['m5'], revision: 1 }),
     ];
     const evidence = jobsEvidence([
-      job('m1', 'merged', true),
-      job('m2', 'merged', true),
-      job('m3', 'merged', true),
-      job('m4', 'merged', true),
-      job('m5', 'merged', true),
+      job('m1', 'merged', { reverted: true }),
+      job('m2', 'merged', { reverted: true }),
+      job('m3', 'merged', { reverted: true }),
+      job('m4', 'merged', { reverted: true }),
+      job('m5', 'merged', { reverted: true }),
     ]);
     const items = await skillJobsBacklogItems({ repo: REPO, corpus: corpus(cards), jobsEvidence: evidence });
     expect(items).toHaveLength(3);
@@ -332,7 +358,7 @@ describe('skillJobsBacklogItems', () => {
       card({ skillId: 'skill.old', revision: 1, name: 'Old draft' }),
     ]);
     const evidence = jobsEvidence([
-      job('job-merge-1', 'merged', true),
+      job('job-merge-1', 'merged', { reverted: true }),
       job('job-fail-1', 'failed'),
       job('job-fail-2', 'failed'),
     ]);

@@ -22,7 +22,7 @@ import { readClaimThreadBindings } from './claim-notice-send.js';
 import { ensurePrivateDirectory, readPrivateFileCapped } from '../verse/preferences.js';
 
 /** Must match `BINDINGS_MAX_BYTES` / `SNAPSHOT_MAX_ROWS` in claim-notice-send.ts. */
-export const CLAIM_THREAD_BINDINGS_MAX_BYTES = 4 * 1024 * 1024;
+const CLAIM_THREAD_BINDINGS_MAX_BYTES = 4 * 1024 * 1024;
 export const CLAIM_THREAD_BINDINGS_MAX_PAIRS = 5000;
 
 const PRINTABLE_ID = /^[\x21-\x7e]{1,128}$/;
@@ -39,7 +39,7 @@ export function validateClaimThreadKey(ref: string): boolean {
 }
 
 /** First validation failure as a stable reason, or null when the binding is writable. */
-export function claimThreadBindingProblem(binding: ClaimThreadBinding): string | null {
+function claimThreadBindingProblem(binding: ClaimThreadBinding): string | null {
   if (typeof binding.claimId !== 'string' || !PRINTABLE_ID.test(binding.claimId)) return 'invalid-claim-id';
   if (typeof binding.repo !== 'string' || !REPO.test(binding.repo)) return 'invalid-repo';
   if (!validateClaimThreadKey(binding.threadKey)) return 'invalid-thread';

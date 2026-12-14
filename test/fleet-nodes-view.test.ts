@@ -45,7 +45,7 @@ describe('readNodesView', () => {
   it('local only: one row for this computer, measured here, told how to join', () => {
     const view = readNodesView(deps(tailnet([]), NO_POOL));
     expect(view).toEqual({
-      schema: 'phantom.nodes-view.v1', schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
+      schema: 'phantom.nodes-view.v1', readOnly: true, schemaVersion: 1, asOf: '2026-11-17T12:00:00.000Z', self: 'node-a', registry: 'none',
       nodes: [{
         name: 'node-a', isSelf: true, reachable: true, lastSeen: '2026-11-17T12:00:00.000Z', phantom: 'not-running',
         heartbeatAgeSeconds: 'unknown', freeMemoryBytes: 12 * GIB, freeMemoryPercent: 38, diskFreeBytes: 'unknown', load: 2, cpuHeadroomPercent: 75, lanes: 'unknown', auth: 'unknown', jobsRunning: 'unknown', openJobs: 'unknown', fencedJobs: 'unknown', freeSlots: 'unknown',
@@ -220,17 +220,17 @@ describe('readNodesView', () => {
     // node-a's only session lacks gemini, gh and the phm-9.9.9 build cap, and
     // its gh auth is missing: all three fence it — caps:gemini, caps:gh+auth
     // and caps:phm-9.9.9 (a version cap a rejoin cannot advertise, so it
-    // never joins capsNeeded). open-1 is its only open work; other-scope is
-    // outside its owners.
+    // never joins capsNeeded — capsVersion names the build instead).
+    // open-1 is its only open work; other-scope is outside its owners.
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
       openJobs: 1,
-      fencedJobs: { jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['gemini', 'gh'] },
+      fencedJobs: { jobs: 3, caps: 3, auth: 1, declined: 0, capsNeeded: ['gemini', 'gh'], capsVersion: ['phm-9.9.9'] },
     });
     // node-b advertises gh with auth ok, so fenced-gh is open to it; only
     // fenced-both and versioned fence it — caps:gemini and caps:phm-9.9.9.
     expect(view.nodes.find(row => row.name === 'node-b')).toMatchObject({
       openJobs: 2,
-      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'], capsVersion: ['phm-9.9.9'] },
     });
   });
 
@@ -244,9 +244,10 @@ describe('readNodesView', () => {
     )));
     // Both jobs fence node-a on caps; capsNeeded names only gemini — omlx is
     // join-managed lane-plan state no --caps rejoin can honestly advertise,
-    // the same rule the version-report cap follows.
+    // the same rule the version-report cap follows. capsLanePlan names the
+    // plan-owned half so the fence never reads unexplained.
     expect(view.nodes.find(row => row.name === 'node-a')).toMatchObject({
-      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'] },
+      fencedJobs: { jobs: 2, caps: 2, auth: 0, declined: 0, capsNeeded: ['gemini'], capsLanePlan: ['omlx'] },
     });
   });
 
@@ -418,6 +419,66 @@ describe('readNodesView', () => {
     expect(nodesThatCanTake(measured, 'build').map(row => row.name)).toEqual(['node-a']);
   });
 
+  it('a session-live node whose heartbeat is stale cannot take new work', () => {
+    // renewClaim extends expiresAt without refreshing heartbeatAt, so a node
+    // working one claim under `renew --watch` alone stays session-live while
+    // planRoutes offers it nothing — the same heartbeatStale verdict `phm
+    // node status` prints as `live (heartbeat stale)`. The row must not read
+    // 'ready for work', and --can-take/placement must not name it: the
+    // router would never assign it the job.
+    const stale = node('node-b', { heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000, slots: 1 });
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
+      [node('node-a'), stale],
+      [{ id: 'job-1', state: 'running', claim: { jobId: 'job-1', nodeId: 'node-b', session: 1, token: 2, leaderToken: 1, expiresAt: NOW + 5_000 } }],
+    )));
+    const row = view.nodes.find(r => r.name === 'node-b')!;
+    // The claim is real: jobsRunning and freeSlots keep reporting it — one
+    // advertised slot is spoken for, so the row reads busy, not ready.
+    expect(row).toMatchObject({ phantom: 'running', heartbeatStale: true, jobsRunning: ['job-1'], freeSlots: 0,
+      stateCode: 'busy', state: 'busy: 1 job running, no free slots; heartbeat stale' });
+    expect(nodesThatCanTake(view, 'codex').map(r => r.name)).toEqual(['node-a']);
+    expect(chooseNodeForLane(view, 'codex')).toMatchObject({ node: 'node-a' });
+    // With no claim holding its only slot the same stale node would
+    // otherwise read 'ready for work' — the demoted verdict names why.
+    const idle = readNodesView(deps(tailnet([peer('node-b', true)]), registry(
+      [node('node-a'), { ...stale, slots: 2 }])));
+    expect(idle.nodes.find(r => r.name === 'node-b')).toMatchObject({ phantom: 'running', heartbeatStale: true,
+      stateCode: 'unknown', state: 'Phantom running; heartbeat stale — the router offers it no new work until it beats again' });
+  });
+
+  it('one fresh session on a machine clears the stale verdict for all of them', () => {
+    // heartbeatStale needs EVERY live record stale: a sibling session still
+    // beating means the router can offer the machine work, so the row keeps
+    // its ordinary ready verdict — the same any-live-session rule `auth`
+    // already follows.
+    const view = readNodesView(deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a'),
+      node('node-b', { session: 1, heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000, slots: 1 }),
+      node('node-b', { session: 2, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, slots: 1 }),
+    ])));
+    const row = view.nodes.find(r => r.name === 'node-b')!;
+    expect(row).not.toHaveProperty('heartbeatStale');
+    expect(row.stateCode).toBe('ready');
+    expect(nodesThatCanTake(view, 'codex').map(r => r.name)).toEqual(['node-a', 'node-b']);
+  });
+
+  it('standalone unbounded routing does not admit a stale heartbeat either', () => {
+    // slotsUnbounded says the router's slot check treats the node as
+    // eligible — but only while its heartbeat is fresh. A stale beat makes
+    // the same node routing-dead, so the unbounded exception must not
+    // resurrect it in --can-take: this is the first-run contributor case —
+    // joined --watch, then only renew --watch ran.
+    const local: NodesRegistry = { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [node('laptop', { caps: ['build'], slots: undefined, heartbeatAt: NOW - 400_000 })], leader: null, jobs: [] } };
+    const view = readNodesView(deps(tailnet([]), local));
+    const self = view.nodes.find(row => row.isSelf)!;
+    expect(self).toMatchObject({ phantom: 'running', heartbeatStale: true, slotsUnbounded: true, freeSlots: 'unknown',
+      stateCode: 'unknown', state: 'Phantom running; free slots unknown; heartbeat stale' });
+    expect(nodesThatCanTake(view, 'build')).toEqual([]);
+    expect(chooseNodeForLane(view, 'build')).toMatchObject({ node: null, reason: 'no-ready-node' });
+  });
+
   it('chooseNodeForLane ranks a measured ready node ahead of a slot-unbounded one', () => {
     // A slotsUnbounded row's freeSlots is 'unknown', so the throughput score
     // has no number to rank it by — the sort must stay total and honest:
@@ -433,7 +494,7 @@ describe('readNodesView', () => {
       ...extra,
     });
     const unbounded = { freeSlots: 'unknown' as const, slotsUnbounded: true as const, stateCode: 'unknown' as const, state: 'Phantom running; free slots unknown' };
-    const view = (nodes: NodeRow[]): NodesView => ({ schema: NODES_SCHEMA, schemaVersion: 1, asOf: 'now', self: 'self', registry: 'local', nodes, reasons: [] });
+    const view = (nodes: NodeRow[]): NodesView => ({ schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf: 'now', self: 'self', registry: 'local', nodes, reasons: [] });
     // Input order puts the unbounded row first on purpose: the measured
     // candidate must still win the remote pick.
     const mixed = view([row('aaa', unbounded), row('zzz', {})]);
@@ -510,6 +571,35 @@ describe('readNodesView', () => {
       nodes: [node('laptop', { expiresAt: NOW - 1, owners: undefined, caps: undefined, slots: undefined })], leader: null, jobs: [] } }));
     expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
       state: 'reachable but Phantom not running: run `phm node join --node laptop --owner <scope> --watch` here' });
+  });
+
+  it('standalone registry: every expired record\'s rejoin is named, not just the newest', () => {
+    // The standalone store is single-host: a machine that joined under several
+    // node ids carries one advertised profile per record, and the row's lanes
+    // union covers them all. Naming only the newest record's rejoin would
+    // silently drop the other records' owners, caps and slot bounds — the same
+    // per-record restore `phm node status` already prints, newest first.
+    const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000,
+      nodes: [
+        node('old-node', { expiresAt: NOW - 1, heartbeatAt: NOW - 9_000, owners: ['acme'], caps: ['gkemini'], slotsBound: 2 }),
+        node('new-node', { expiresAt: NOW - 1, heartbeatAt: NOW - 2_000, owners: ['acme'], caps: ['cursor', 'gemini'] }),
+      ], leader: null, jobs: [] } }));
+    expect(view.nodes).toHaveLength(1);
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
+      state: 'reachable but Phantom not running: run `phm node join --node new-node --owner acme --caps cursor,gemini --watch`, `phm node join --node old-node --owner acme --caps gkemini --slots 2 --watch` here' });
+  });
+
+  it('standalone registry: rejoins past the shown count point at phm node status', () => {
+    // Past a few records the state words would become a script, so the row
+    // names the newest few and counts the rest — `phm node status` prints
+    // every node's rejoin on its own line.
+    const records = ['n1', 'n2', 'n3', 'n4'].map((id, i) =>
+      node(id, { expiresAt: NOW - 1, heartbeatAt: NOW - (i + 1) * 1_000, owners: ['acme'], caps: [] }));
+    const view = readNodesView(deps(tailnet([]), { source: 'local', selfNode: null, pool: null, state: {
+      version: 'drive.nodes.v1', sequence: 3, observedAt: NOW - 1_000, nodes: records, leader: null, jobs: [] } }));
+    expect(view.nodes[0]).toMatchObject({ isSelf: true, stateCode: 'not-running',
+      state: 'reachable but Phantom not running: run `phm node join --node n1 --owner acme --watch`, `phm node join --node n2 --owner acme --watch`, `phm node join --node n3 --owner acme --watch` +1 more here — `phm node status` names each node\'s rejoin' });
   });
 
   it('missing tailscale: reachability is unknown with the reason, registry facts still shown', () => {
@@ -797,7 +887,7 @@ describe('phm nodes', () => {
     vi.restoreAllMocks();
     expect((await run(['--json'])).out).toBe(first.out);
     const view = JSON.parse(first.out);
-    expect(Object.keys(view)).toEqual(['schema', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
+    expect(Object.keys(view)).toEqual(['schema', 'readOnly', 'schemaVersion', 'asOf', 'self', 'registry', 'nodes', 'reasons']);
     expect(Object.keys(view.nodes[0])).toEqual(['name', 'isSelf', 'reachable', 'lastSeen', 'heartbeatAgeSeconds', 'phantom', 'freeMemoryBytes', 'freeMemoryPercent',
       'diskFreeBytes', 'load', 'cpuHeadroomPercent', 'lanes', 'auth', 'jobsRunning', 'openJobs', 'fencedJobs', 'freeSlots', 'stateCode', 'state', 'joined', 'joinCommand']);
   });
@@ -847,6 +937,16 @@ describe('phm nodes', () => {
     expect(JSON.parse((await run(['--json'], deps(tailnet([]), NO_POOL))).out).schema).toBe('phantom.nodes-view.v1');
   });
 
+  it('the overview always lists this computer — no lane-less empty state exists', async () => {
+    // buildNodesView seeds self into every view, so `phm nodes` without a
+    // --can-take filter can never render an empty list; only the lane filter
+    // leaves `nodes` empty. Pin that invariant: the self row is always
+    // present and the removed "No computers known." line never prints.
+    const solo = await run([], deps(tailnet([]), NO_POOL));
+    expect(solo.out).not.toContain('No computers known.');
+    expect(solo.out).toContain('(this computer)');
+  });
+
   it('prints one plain row per computer and refuses bad flags', async () => {
     expect((await run([])).out).toBe([
       'node-a (this computer): ready for work | memory free 12.0 GB | disk free unknown | CPU free 75% | lanes claude,codex | free slots 2 | jobs 0 | open 0',
@@ -886,6 +986,27 @@ describe('phm nodes', () => {
     expect(self).toContain('lanes aider,build,gemini | unverified caps aider,gemini');
     expect(peerRow).toContain('lanes aider,build,gemini');
     expect(peerRow).not.toContain('unverified caps');
+  });
+
+  it('tags advertised caps that look like misspellings — on peer rows too', async () => {
+    // The join's capSuggestions warning is a one-shot reply and caps are
+    // frozen at join, so the fleet overview re-runs the same pure vocabulary
+    // check on every row's advertised lanes. It reads only the advertised
+    // names — no machine probe — so unlike the self-only checks it is exact
+    // for peers: node-b's `gkemini` claims a lane no job requires on THAT
+    // computer, evidence this machine's binary probes could never see.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['claudee', 'build'] }),
+      node('node-b', { caps: ['gkemini', 'codex'] }),
+    ])) };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes build,claudee | cap suggestions claudee->claude');
+    expect(peerRow).toContain('lanes codex,gkemini | cap suggestions gkemini->gemini');
+    vi.restoreAllMocks();
+    // --json stays the pure projection: the tag is a text annotation.
+    const json = await run(['--json'], d);
+    expect(json.out).not.toContain('cap suggestions');
   });
 
   it('carries the tag into --can-take rows and keeps --json the pure projection', async () => {
@@ -964,6 +1085,29 @@ describe('phm nodes', () => {
     const drifted = body.nodes.find(row => row.name === 'node-b')!;
     expect(drifted).toMatchObject({ phmVersion: '3.30.40', drift: 'behind' });
     expect(body.nodes.find(row => row.name === 'node-a')).not.toHaveProperty('phmVersion');
+  });
+
+  it('a join that advertises only the phm build marker reports lanes [] — "none", never "unknown"', async () => {
+    // A fresh `phm node join` with no provider sign-in and no --caps stores
+    // only the phm-<version> build stamp; laneCaps filters it out as build
+    // metadata, so the row reports an empty lane list — a real "no work
+    // lanes" verdict, distinct from 'unknown' (no record at all). The text
+    // row reads "lanes none", the same honesty `phm node status` gives as
+    // "no work lanes: only jobs with no --requires route here" — never a
+    // leaked version cap and never a blank field.
+    const d: NodesCliDeps = { ...deps(tailnet([peer('node-b', true)]), registry([
+      node('node-a', { caps: ['phm-3.30.42'] }), node('node-b', { caps: ['codex'] }),
+    ])) };
+    const { out } = await run([], d);
+    const [self, peerRow] = out.split('\n');
+    expect(self).toContain('lanes none');
+    expect(self).not.toContain('phm-3.30.42');
+    expect(peerRow).toContain('lanes codex');
+    vi.restoreAllMocks();
+    const { out: json } = await run(['--json'], d);
+    const body = JSON.parse(json) as { nodes: { name: string; lanes: string[] | 'unknown'; phmVersion?: string }[] };
+    expect(body.nodes.find(row => row.name === 'node-a')).toMatchObject({ lanes: [], phmVersion: '3.30.42' });
+    expect(body.nodes.find(row => row.name === 'node-b')).toMatchObject({ lanes: ['codex'] });
   });
 });
 

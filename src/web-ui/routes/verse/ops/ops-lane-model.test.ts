@@ -20,7 +20,7 @@ const lane = (over: Partial<FleetLaneView> = {}): FleetLaneView =>
   ({ hold: null, lane: 'codex-personal', queueDepth: 3, liveJobs: 2, mergesPerHour: 1.25, credit: credit(), ...over });
 
 const snapshot = (): FleetLaneSnapshot => ({
-  holdSource: 'healthy', notes: [], schema: 'fleet.lanes.v1', generatedAt: '2026-10-31T11:59:48Z', mergeWindowMinutes: 60,
+  holdSource: 'healthy', notes: [], schema: 'fleet.lanes.v1', readOnly: true, generatedAt: '2026-10-31T11:59:48Z', mergeWindowMinutes: 60,
   mergesInWindow: null,
   sources: {
     queue: { state: 'healthy', file: 'ready.tsv', rows: 4, dropped: 0, invalid: 0, unhinted: 0, truncated: false }, queueState: { state: 'healthy', file: 'queue.v1.json', jobs: 3 },

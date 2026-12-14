@@ -178,6 +178,22 @@ describe('phm node enqueue --task-file', () => {
     const out = JSON.parse(lines.at(-1)!);
     expect(out.error.code).toBe('bad-pack');
     expect(out.error.message).toContain('requires --pack codex-file');
+    // --task-file rewrites to the pair before the store validates, so the fix
+    // must name the spelling the caller actually typed — never only the pair.
+    expect(out.error.fix).toContain('--task-file');
+    expect(store.state.jobs).toEqual([]);
+  });
+
+  it('names --task-file as a way to give codex-file its required task', async () => {
+    const lines = capture();
+    const store = new MemoryStore();
+    expect(await cmdNodeFleet('enqueue', [
+      '--job', 'notask-1', '--owner', 'acme', '--pack', 'codex-file', '--json',
+    ], deps(store))).toBe(2);
+    const out = JSON.parse(lines.at(-1)!);
+    expect(out.error.code).toBe('bad-pack');
+    expect(out.error.fix).toContain('--task-file');
+    expect(out.error.fix).toContain('--task-part');
     expect(store.state.jobs).toEqual([]);
   });
 

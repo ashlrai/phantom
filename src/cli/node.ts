@@ -1,5 +1,6 @@
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS, nodeFleetVerbUsage, nodeReplicaUsage } from './node-fleet-usage.js';
 import type { NodeFleetDeps } from './node-fleet.js';
+import { hasNodeWatchFlag } from './node-watch.js';
 
 /** `bootstrap` is planning only: no provisioning, host inspection, credentials, or registry I/O.
  * The other verbs (see node-fleet.ts) are the local node registry, router and job leases.
@@ -46,7 +47,7 @@ phm node rpc --json (SSH stdin endpoint)
 phm node lanes [--init] [--json] (local oMLX lane plan: model pick, caps, backoff; --init writes the starter local-lanes.json)
 phm node capacity [--node <id>] [--out <file>] [--previous <file>] [--json] (measured agents runnable now per harness)
 phm node measure [--json] (print the measured --capacity sample for phm node beat)
-phm node task-digest --task-part <text> [--task-part <text>...] [--json] (print the --task-sha256 digest for embedded task text)
+phm node task-digest --task-part <text> [--task-part <text>...] | --task-file <path>|- [--json] (print the --task-sha256 digest for embedded task text)
 phm node route (--capacity <file> | --capacity-dir <dir>)... --costs <file> --jobs <file> [--outcomes <file>] [--outcomes-ledger] [--runs-dir <dir>] [--nodes <file>] [--exhausted <p,p>] [--json] (node, provider, model scoring; --outcomes-ledger derives lane merge tallies from metrics/jobs.jsonl)
 phm node self-update [--owner <scope>] [--target <x.y.z>] [--json] (plan only: per-node phm version drift)
 phm node bridge [--owner <scope>] [--apply] [--json] (ready.tsv rows that would offload to nodes and why; dry run by default)
@@ -158,16 +159,25 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   }
   if (args[0] === 'lanes' && !args.includes('--help') && !args.includes('-h')) {
     const flags = args.slice(1);
+    // `node lanes` reads the lane plan — the config, the loopback endpoint
+    // and cli probes, the node records — and writes nothing; `--init` alone
+    // mutates (it writes local-lanes.json). The read-only invocation carries
+    // the sibling verbs' `readOnly: true` marker on both envelopes so a
+    // --json consumer tells a report from an actionable reply without a verb
+    // table; --init stays unmarked, the same boundary `light restock --apply`
+    // draws — a doubled --init is still a write-intent invocation.
+    const readOnly = !flags.includes('--init');
     const count = (flag: string) => flags.filter(a => a === flag).length;
     if (flags.some(a => a !== '--json' && a !== '--init') || count('--json') > 1 || count('--init') > 1) {
       const lanesUsage = 'Usage: phm node lanes [--init] [--json]';
       if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lanes',
+        ...(readOnly ? { readOnly: true } : {}),
         error: { code: 'usage', message: lanesUsage, fix: 'Run: phm node --help' } }));
       else console.error(lanesUsage);
       return 2;
     }
     const doInit = count('--init') === 1;
-    const { initLocalLaneConfig, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
+    const { initLocalLaneConfig, localLaneInitCommand, localLaneInitHint, localLanePlan, localLaneConfigPath, probeOmlxCli, probeOmlxEndpoint, omlxEndpointFix, OMLX_ENDPOINT_URL } = await import('../core/drive/nodes/local-model-caps.js');
     const { localLaneNodeReports } = await import('./node-fleet.js');
     const laneDeps = deps.localLanes;
     // --init writes the starter config first, then the same probe reports the
@@ -197,7 +207,17 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
     // — the join that would carry them; a pool machine reports nothing.
     const laneReport = await localLaneNodeReports(probe.plan, deps);
     const laneNodes = laneReport.nodes;
-    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', configPath, ...(init ? { init } : {}),
+    // `localLaneInit` names the `--init` this verb itself runs when the plan
+    // is held only by an absent local-lanes.json — the same field the join
+    // reply and contributor status carry for the identical state, so a
+    // --json consumer reads the runnable remediation off the report instead
+    // of parsing the backoffReason prose or knowing the verb table. Text mode
+    // already prints it through localLaneInitHint on the caps line; --init
+    // itself leaves the field absent because the written config no longer
+    // reads as absent (and a failed write still names the retry).
+    const laneInit = localLaneInitCommand(probe);
+    const out: Record<string, unknown> = { schemaVersion: 1, command: 'lanes', ...(readOnly ? { readOnly: true } : {}), configPath, ...(init ? { init } : {}),
+      ...(laneInit === null ? {} : { localLaneInit: laneInit }),
       ...(endpoint === null ? {} : { endpoint, ...(cli === undefined ? {} : { cli }) }), ...probe,
       ...(laneNodes.length > 0 ? { nodes: laneNodes } : {}),
       ...(laneReport.joins.length > 0 ? { joins: laneReport.joins } : {}) };
@@ -270,10 +290,10 @@ export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise
   // `beat --watch` / `renew --watch` are dispatcher-level keep-alives, not
   // fleet flags: each loops the ordinary verb (pool-aware through the same
   // dispatch) until stopped.
-  if (fleetVerb === 'beat' && args.slice(1).includes('--watch')) {
+  if (fleetVerb === 'beat' && hasNodeWatchFlag(args.slice(1))) {
     return (await import('./node-beat-watch.js')).cmdNodeBeatWatch(args.slice(1));
   }
-  if (fleetVerb === 'renew' && args.slice(1).includes('--watch')) {
+  if (fleetVerb === 'renew' && hasNodeWatchFlag(args.slice(1))) {
     return (await import('./node-renew-watch.js')).cmdNodeRenewWatch(args.slice(1));
   }
   if (args[0] === 'bridge') return (await import('./node-bridge.js')).cmdNodeBridge(args.slice(1));

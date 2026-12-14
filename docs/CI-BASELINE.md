@@ -23,7 +23,12 @@ the `caps-adapters` surface (the repair there is `phm caps generate`, not a docs
 regen); a third class, `refresh-generated-manifest`, covers the clean-tree job's
 `scripts/canonical-launcher-digests.json > (generated)` identity as the
 `launcher-digests` surface (the repair is
-`canonical-launcher-digests.mjs --write`, not a docs regen). The `docs-llms`
+`canonical-launcher-digests.mjs --write`, not a docs regen); and a fourth
+class, `sync-candidate-version`, covers the build step's
+`scripts/sync-candidate-version.mjs > (version-sync)` identity as the
+`version-sync` surface (the check derives the expected version from
+`package.json`, so the repair is the same script's write mode with that
+version — a deterministic metadata sync, not a docs regen). The `docs-llms`
 surface is the same `docs/llms.txt` drift seen through the clean-tree job's own
 `(generated)` group identity rather than the docs-sync vitest assertion, and it
 folds into the same `refresh-generated-docs` candidate. Each class emits its own
@@ -41,8 +46,19 @@ and per-class `shadow-<class>` signal keys, and the `--queue`/`--apply` counts
 memory — `phm improve discover` folds signals that recur across days into
 backlog items, so a master failure group or repair-shadow prediction that
 keeps appearing becomes work instead of being re-derived from scratch. The
-append is best-effort: a journal write failure never changes the command's
-result.
+fold also derives one signal the writer never records: `master-unproven`
+fires on completed rows whose `masterKnown` tally is 0 — analyses that
+finished without being able to prove the master tip's checks — so a chronic
+evidence gap (unreadable or incomplete job logs, runs that never complete at
+the tip, or a failure shape the parsers do not recognize) becomes work
+instead of silently degrading every master verdict. The writer records one
+more signal the tallies cannot show: `pr-evidence-blind` fires when the
+analyzer's open-PR list read fails outright (`open PRs unreadable` or
+`invalid PR list` in the report's `errors`), leaving `prs` empty so every
+PR-side tally reads empty while the pass still completes — recurring blind
+analyses become work instead of a permanently clean-looking report. The
+append is
+best-effort: a journal write failure never changes the command's result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
 Master evidence queries GitHub Actions by both branch and current commit SHA,
@@ -1486,6 +1502,22 @@ The off-tick job settles `skipped` on an aborted pass and `degraded` naming
 each `passError` repository, so a repo whose analyzer or maintenance keeps
 failing reaches the tick-health backlog feed instead of recording `ok` on
 every pass — the journal feed only sees rows a completed pass wrote.
+Every completed pass also journals one bounded `{v:1, at, state, signals[],
+detail}` row to `metrics/improve-ci-rerun.jsonl` under the runs dir
+(`src/core/improve/ci-rerun-pass-journal.ts`) — healthy passes included, so
+the journal doubles as the pass's heartbeat — carrying the summed per-repo
+tallies and the pass's own signals: `repo-pass-error` when one or more
+repos' whole maintenance threw into `passError`, `repo-errors` when a
+repo whose pass completed recorded analyzer `errors[]` degraded-evidence
+markers (gh API read failures, invalid metadata, incomplete pages,
+unreadable or capped PR lists) — a throwing repo's `errors[]` also holds
+its passError message, so it stays the `repo-pass-error` cell — while
+every pass still reported ok, and `pass-error` when the pass
+threw before reporting. `ci-rerun-pass-backlog.ts` folds recurring adverse
+rows — across two UTC days, still inside the last day, no clean pass since —
+into `improve discover`; there is no stall item, since the job launches only
+while off-tick maintenance is enabled with `ciRerun.repos` configured and
+the interval elapsed, so silence is a designed absence.
 
 Master pass evidence is also withheld when a
 checkout-verified master job fails without a parseable failure identity.

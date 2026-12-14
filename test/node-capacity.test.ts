@@ -257,6 +257,20 @@ describe('allocatable memory share for contributor reporting', () => {
     expect(allocatableMemoryPercent('darwin', 8 * GIB, { readCommand })).toBeCloseTo(49, 5);
     expect(readCommand).toHaveBeenCalledWith('/usr/bin/memory_pressure', ['-Q']);
   });
+  it('reports the source percent without byte round-trip float noise', () => {
+    // memory_pressure reports an integer percent; the bytes it becomes and
+    // the percent they derive back carry float noise (53.0000000028...) that
+    // `phm node contributor status --json` would publish verbatim. The
+    // figure reports at the capacity document's 0.1 precision — the same
+    // mem_free.free_percent `phm node capacity` writes.
+    const total = 17_179_869_184; // 16 GiB
+    const readCommand = vi.fn(() => 'System-wide memory free percentage: 53%\n');
+    expect(allocatableMemoryPercent('darwin', total, { readCommand })).toBe(53);
+  });
+  it('keeps a fractional Linux MemAvailable share at the same 0.1 precision', () => {
+    const meminfo = 'MemTotal:        8388608 kB\nMemAvailable:   1234567 kB\nSwapTotal:        1048576 kB\nSwapFree:          524288 kB\n';
+    expect(allocatableMemoryPercent('linux', 8 * GIB, { readFile: () => meminfo })).toBe(14.7);
+  });
   it('reads the Linux MemAvailable share and stays unknown without a reader', () => {
     const meminfo = 'MemTotal:        8388608 kB\nMemAvailable:   4194304 kB\nSwapTotal:        1048576 kB\nSwapFree:          524288 kB\n';
     expect(allocatableMemoryPercent('linux', 8 * GIB, { readFile: () => meminfo })).toBeCloseTo(50, 5);

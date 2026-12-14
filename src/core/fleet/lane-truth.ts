@@ -125,7 +125,7 @@ function analyzeLaneTruth(lanes: readonly LaneState[], meters: readonly MeterSam
 
 export async function readLaneTruth(readers: LaneTruthReaders, now = Date.now()) {
   const [lanes, meters] = await Promise.all([readers.lanes(), readers.meters().catch(() => [] as MeterSample[])]);
-  return { schema: 'fleet.lane-truth.v1', lanes: analyzeLaneTruth(lanes, meters, now).map(analysis => analysis.row) };
+  return { schema: 'fleet.lane-truth.v1', readOnly: true, lanes: analyzeLaneTruth(lanes, meters, now).map(analysis => analysis.row) };
 }
 
 interface LaneTruthMeterWire {

@@ -300,6 +300,49 @@ describe('readBusDeadLetters', () => {
     }
   });
 
+  it('filters by repo scope on the retained ORIGINAL envelope body', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova');
+    // A work.post body's own repo slug — the match is case-insensitive.
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-1', repo: 'Acme/App', text: 'lost announcement' } }));
+    // Repo-scoped claim keys on claim bodies name the same repo — a
+    // repo: key and a path: key both scope to it.
+    postLetter(options, 'dl-repo-key', deadLetterBody({ id: 'orig-repo-key',
+      envelopeBody: { kind: 'work.claim', claimKey: 'repo:acme/app', text: 'lost claim' } }));
+    postLetter(options, 'dl-path-key', deadLetterBody({ id: 'orig-path-key',
+      envelopeBody: { kind: 'work.claim', claimKey: 'path:acme/app:src/**', text: 'lost path claim' } }));
+    // A queue: key names no repo and never matches.
+    postLetter(options, 'dl-queue', deadLetterBody({ id: 'orig-queue',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9', text: 'lost queue claim' } }));
+    // A work.post announced for a different repo never matches.
+    postLetter(options, 'dl-other', deadLetterBody({ id: 'orig-other',
+      envelopeBody: { kind: 'work.post', repo: 'other/repo', text: 'lost other post' } }));
+    // No repo evidence — a keyless body, a dropped payload and an
+    // unparseable report all stay out of the repo match.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    const ids = (repo: string) => ok(readBusDeadLetters({ ...base, repo })).letters.map(i => i.id);
+    // The work.post's own repo slug matches case-insensitively, and the
+    // repo:/path: claim keys scope to the same repo — claim order is
+    // cursor order inside one band.
+    expect(ids('acme/app')).toEqual(['dl-post', 'dl-repo-key', 'dl-path-key']);
+    expect(ids('ACME/APP')).toEqual(['dl-post', 'dl-repo-key', 'dl-path-key']);
+    expect(ids('other/repo')).toEqual(['dl-other']);
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect(ids('missing/repo')).toEqual([]);
+    // Filters compose: --to still narrows inside the repo match.
+    expect(ok(readBusDeadLetters({ ...base, repo: 'acme/app', to: 'atlas' })).matched).toBe(3);
+    // Malformed values are invalid reads, never widened or empty pages.
+    for (const bad of ['bogus', 'repo:', 'has space', '', 'a/b/c', 'repo:bad key/name']) {
+      expect(readBusDeadLetters({ ...base, repo: bad }), bad).toMatchObject({ status: 'invalid' });
+    }
+  });
+
   it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
     const options = setup();
     register(options.root, 'atlas', 'nova', 'ghost');
@@ -569,6 +612,37 @@ describe('agents bus dead-letters (cli)', () => {
       expect(bad.code, args.join(' ')).toBe(2);
       expect(bad.json).toMatchObject({ status: 'invalid' });
     }
+  });
+
+  it('filters by --repo on the retained original body and refuses a malformed repo', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', repo: 'Acme/App', text: 'lost announcement' } }));
+    postLetter(options, 'dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'path:acme/app:src/**' } }));
+    postLetter(options, 'dl-queue', deadLetterBody({ id: 'orig-queue',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9' } }));
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+
+    // The work.post's own repo slug matches case-insensitively and the
+    // path: claim key scopes to the same repo; the queue: key and the
+    // keyless body never match.
+    const byRepo = await run(['dead-letters', '--repo', 'acme/app'], options.root);
+    expect(byRepo.code).toBe(0);
+    expect(byRepo.json).toMatchObject({ matched: 2 });
+    expect(byRepo.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-post', 'dl-claim']);
+    const upper = await run(['dead-letters', '--repo', 'ACME/APP'], options.root);
+    expect(upper.json).toMatchObject({ matched: 2 });
+
+    // A well-formed slug nothing scopes to is an honest empty match, and
+    // a value outside the owner/name grammar is an invalid read.
+    const none = await run(['dead-letters', '--repo', 'missing/repo'], options.root);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ matched: 0, letters: [] });
+    const bad = await run(['dead-letters', '--repo', 'bogus'], options.root);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ status: 'invalid' });
   });
 
   it('filters to the --to/--with exchange and refuses --with without --to', async () => {
