@@ -94,6 +94,9 @@ function privateFile(fd: number, path: string, windowsMode: PrivateStorageMode):
   // secure-created applies the DACL when this process creates the file, and
   // inspect-existing requires that same DACL on every later open.
   if (process.platform === 'win32') {
+    // An empty file holds no ledger bytes. A writer applies the private DACL
+    // before it appends; a reader of nothing does not need that DACL yet.
+    if (stat.size === 0 && windowsMode === 'inspect-existing') return stat;
     const absolute = resolve(path);
     if (!assurePrivateStoragePath(absolute, 'file', windowsMode, { anchorPath: dirname(absolute) }).ok) throw new Error('Unsafe ledger');
     return fstatSync(fd);
@@ -284,7 +287,7 @@ function mutate<T>(options: FleetCoordinationOptions, operation: (state: State, 
     }
     if (ledger.events.length + pending.length > MAX_ROWS) return { ok: false, error: 'unavailable' };
     fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-    const stat = privateFile(fd, path, ledger.stat ? 'inspect-existing' : 'secure-created');
+    const stat = privateFile(fd, path, !ledger.stat || ledger.stat.size === 0 ? 'secure-created' : 'inspect-existing');
     if (ledger.stat) {
       requireUnchangedLedger(path, ledger.stat);
       if (stat.ino !== ledger.stat.ino || stat.dev !== ledger.stat.dev) throw new Error('Changing ledger');

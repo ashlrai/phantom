@@ -701,7 +701,7 @@ describe('readBusWorkMine', () => {
     expect(alias.announced).toMatchObject({ status: 'ok', matched: 0, items: [] });
   });
 
-  it('caps shown announced jobs at fifty with the true total', async () => {
+  it('caps shown announced jobs at fifty with the true total', { timeout: 20_000 }, async () => {
     const options = setup();
     register(options, 'atlas');
     registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);

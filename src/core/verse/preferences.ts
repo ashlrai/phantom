@@ -172,8 +172,17 @@ function securePrivateDirectoryOnWindows(path: string, created: boolean): void {
   }
   const options = { anchorPath: trustAnchorFor(path) };
   const seen = assurePrivateStoragePath(path, 'directory', 'inspect-existing', options);
-  const secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
+  let secured = seen.ok || (REPAIRABLE_WINDOWS_DACL.has(seen.reason)
     && assurePrivateStoragePath(path, 'directory', 'secure-created', options).ok);
+  // A directory this process just created under a temp parent cannot use the
+  // profile as its anchor: the ancestor walk crosses Temp, which is not a
+  // private directory. The parent is the trust root for that fresh directory.
+  if (!secured && created) {
+    const parent = dirname(path);
+    if (parent !== path) {
+      secured = assurePrivateStoragePath(path, 'directory', 'secure-created', { anchorPath: parent }).ok;
+    }
+  }
   if (secured) securedWindowsDirectories.add(path);
 }
 

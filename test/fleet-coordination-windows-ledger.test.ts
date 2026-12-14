@@ -83,6 +83,22 @@ describe('coordination ledger privacy on Windows', () => {
     });
   });
 
+  it('adopts a pre-created empty win32 ledger by applying the private DACL before append', () => {
+    const path = fixture();
+    fs.writeFileSync(path, '', { mode: 0o600 });
+    const modes: string[] = [];
+    vi.spyOn(privateStorage, 'assurePrivateStoragePath').mockImplementation((_path, _kind, mode) => {
+      modes.push(mode);
+      return { ok: true, reason: 'exact-private-dacl' };
+    });
+    withWin32(() => {
+      installMode666();
+      expect(claimFleetWork({ ...WORK, task: 'adopt empty ledger' }, { path, now: 1_000 }).ok).toBe(true);
+      expect(modes).toContain('secure-created');
+      expect(readFleetBoard({ path, now: 1_000 })).toMatchObject({ state: 'known', claims: [{ task: 'adopt empty ledger' }] });
+    });
+  });
+
   it('refuses a win32 ledger when the ACL helper rejects it', () => {
     const path = fixture();
     const check = vi.spyOn(privateStorage, 'assurePrivateStoragePath').mockReturnValue({
@@ -92,6 +108,9 @@ describe('coordination ledger privacy on Windows', () => {
       installMode666();
       expect(claimFleetWork(WORK, { path, now: 1_000 })).toEqual({ ok: false, error: 'unavailable' });
       expect(check.mock.calls.some((call) => call[1] === 'file' && call[2] === 'secure-created')).toBe(true);
+      expect(fs.readFileSync(path, 'utf8')).toBe('');
+      expect(readFleetBoard({ path, now: 1_000 })).toMatchObject({ state: 'known', claims: [], messages: [], proposals: [] });
+      fs.writeFileSync(path, 'not-a-ledger\n', { mode: 0o600 });
       expect(readFleetBoard({ path, now: 1_000 }).state).toBe('unknown');
     });
   });
