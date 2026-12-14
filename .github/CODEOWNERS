@@ -610,7 +610,6 @@
 /test/harness-dispatch-api-model-311.test.ts @masonwyatt23
 /test/harness-dispatch-threading-311.test.ts @masonwyatt23
 /test/harness-store-hardening-310.test.ts @masonwyatt23
-/test/health-api-recut-loop.test.ts @masonwyatt23
 /test/health-api.recut-loop.test.ts @masonwyatt23
 /test/helpers/authority-310b.ts @masonwyatt23
 /test/helpers/fixture-custody.ts @masonwyatt23
