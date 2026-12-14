@@ -698,6 +698,7 @@
 /test/improve-coordination-backlog.test.ts @masonwyatt23
 /test/improve-cos-reconcile-backlog.test.ts @masonwyatt23
 /test/improve-counterfactual-calibration-backlog.test.ts @masonwyatt23
+/test/improve-counterfactual-replay-pass-backlog.test.ts @masonwyatt23
 /test/improve-cover-outcome-backlog.test.ts @masonwyatt23
 /test/improve-credit-release-backlog.test.ts @masonwyatt23
 /test/improve-cruise-actions-backlog.test.ts @masonwyatt23
@@ -743,6 +744,7 @@
 /test/improve-experiment-observe.test.ts @masonwyatt23
 /test/improve-experiment-pass-journal.test.ts @masonwyatt23
 /test/improve-experiment-policy-apply.test.ts @masonwyatt23
+/test/improve-experiment-report.test.ts @masonwyatt23
 /test/improve-experiment-stamp.test.ts @masonwyatt23
 /test/improve-experiments.test.ts @masonwyatt23
 /test/improve-failure-class-backlog.test.ts @masonwyatt23
@@ -813,6 +815,7 @@
 /test/improve-learn-propose-pass-journal.test.ts @masonwyatt23
 /test/improve-learn-prune-backlog.test.ts @masonwyatt23
 /test/improve-learned-routing-backlog.test.ts @masonwyatt23
+/test/improve-learning.test.ts @masonwyatt23
 /test/improve-lesson-trial-backlog.test.ts @masonwyatt23
 /test/improve-lesson-trial.test.ts @masonwyatt23
 /test/improve-live-config-backlog.test.ts @masonwyatt23
@@ -899,6 +902,7 @@
 /test/improve-proposal-outcome-backlog.test.ts @masonwyatt23
 /test/improve-proposal-pr-backlog.test.ts @masonwyatt23
 /test/improve-proposal-pr-states.test.ts @masonwyatt23
+/test/improve-proposal-prs.test.ts @masonwyatt23
 /test/improve-publish-drip-backlog.test.ts @masonwyatt23
 /test/improve-publish-judge-backlog.test.ts @masonwyatt23
 /test/improve-pulse-sync-backlog.test.ts @masonwyatt23
@@ -1728,6 +1732,7 @@
 /test/router-gateway.test.ts @masonwyatt23
 /test/router-handoff-outcomes.test.ts @masonwyatt23
 /test/router-hint-block-outcomes.test.ts @masonwyatt23
+/test/router-job-cost-outcomes.test.ts @masonwyatt23
 /test/router-lane-auto-decisions.test.ts @masonwyatt23
 /test/router-lane-outcomes.test.ts @masonwyatt23
 /test/router-lane-override-outcomes.test.ts @masonwyatt23
@@ -1756,6 +1761,7 @@
 /test/router-queue-conflict-recovery-198s.test.ts @masonwyatt23
 /test/router-queue-events.test.ts @masonwyatt23
 /test/router-queue-recut.test.ts @masonwyatt23
+/test/router-queue-reroute-outcomes.test.ts @masonwyatt23
 /test/router-queue-utf8-input-31k7.test.ts @masonwyatt23
 /test/router-queue.test.ts @masonwyatt23
 /test/router-recovery-outcomes.test.ts @masonwyatt23
