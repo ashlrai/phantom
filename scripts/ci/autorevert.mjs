@@ -13,8 +13,12 @@
 //
 // Loop guard: a commit that is already an auto-revert is skipped. A master
 // tip that has moved on, with a completed green push run, is skipped too.
+// Culprit guard: only a commit whose first parent has a completed green push
+// Merge Gate run is reverted, and only one revert/ pull request is open at a time.
+// A gap in the push runs flags the range in an issue instead of guessing.
 
 import { execFile } from 'node:child_process';
+import { appendFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -512,6 +516,241 @@ function defaultSleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// ---- Revert guard -----------------------------------------------------------
+// A revert is only safe when the failing commit itself turned master from green
+// to red. That is proven from the first parent's own push run: its Merge Gate job
+// (workflow CI, event push, not the merge_group run that shares the sha) must be
+// a completed success. Anything else, red, missing, cancelled or pending, skips.
+// When a commit between the last green push run and the failing one has no
+// completed push run, the culprit is unclear: skip and flag instead of guessing.
+
+export const GATE_JOB = 'Merge Gate';
+export const GATE_WORKFLOW = 'CI';
+export const GUARD_WINDOW = 25;
+export const FLAG_TITLE = 'auto-revert: master red, culprit unclear';
+
+const CHAIN_QUERY = 'query($owner:String!,$name:String!,$sha:GitObjectID!,$n:Int!){repository(owner:$owner,name:$name){object(oid:$sha){... on Commit{history(first:$n){nodes{oid parents(first:2){nodes{oid}}}}}}}}';
+const GATE_FIELDS = 'oid checkSuites(first:50){nodes{workflowRun{event workflow{name resourcePath}} checkRuns(first:3,filterBy:{checkName:"' + GATE_JOB + '"}){nodes{name status conclusion}}}}';
+// Gate states are read a few commits at a time: the parent alone settles the usual case.
+const GATE_BATCH = 5;
+const REVERT_REFS_QUERY = 'query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){refs(refPrefix:"refs/heads/revert/",first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{name associatedPullRequests(first:5,states:OPEN){nodes{number headRefName}}}}}}';
+const OPEN_ISSUES_QUERY = 'query($owner:String!,$name:String!){repository(owner:$owner,name:$name){issues(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:DESC}){nodes{number title}}}}';
+
+export function gateChainArgs(repo, sha) {
+  assertSha(sha, 'failed sha');
+  const [owner, name] = assertRepo(repo).split('/');
+  return ['api', 'graphql', '--raw-field', 'query=' + CHAIN_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name, '--raw-field', 'sha=' + sha, '--field', 'n=' + (GUARD_WINDOW + 1)];
+}
+
+export function gateStatesArgs(repo, shas) {
+  const [owner, name] = assertRepo(repo).split('/');
+  if (!Array.isArray(shas) || shas.length < 1 || shas.length > GATE_BATCH) throw new Error('gate state batch must hold 1 to ' + GATE_BATCH + ' shas');
+  const fields = shas.map((sha, i) => 'c' + i + ':object(oid:"' + assertSha(sha, 'commit sha') + '"){... on Commit{' + GATE_FIELDS + '}}').join(' ');
+  return ['api', 'graphql', '--raw-field', 'query=query($owner:String!,$name:String!){repository(owner:$owner,name:$name){' + fields + '}}', '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name];
+}
+
+export function openRevertRefsArgs(repo, after = null) {
+  const [owner, name] = assertRepo(repo).split('/');
+  const args = ['api', 'graphql', '--raw-field', 'query=' + REVERT_REFS_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name];
+  if (after) args.push('--raw-field', 'after=' + after);
+  return args;
+}
+
+export function openIssuesArgs(repo) {
+  const [owner, name] = assertRepo(repo).split('/');
+  return ['api', 'graphql', '--raw-field', 'query=' + OPEN_ISSUES_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name];
+}
+
+/**
+ * State of one commit's own push run of the Merge Gate job: success, failure,
+ * pending, cancelled (skipped and neutral too) or missing (no push run at all).
+ * checkSuites carry the event, so the merge_group and dispatch runs on the same
+ * sha never count.
+ */
+export function pushGateState(commit) {
+  const runs = [];
+  for (const suite of commit?.checkSuites?.nodes ?? []) {
+    const run = suite?.workflowRun;
+    if (run?.event !== 'push' || run?.workflow?.name !== GATE_WORKFLOW) continue;
+    if (!String(run?.workflow?.resourcePath ?? '').endsWith('/ci.yml')) continue;
+    for (const check of suite?.checkRuns?.nodes ?? []) if (check?.name === GATE_JOB) runs.push(check);
+  }
+  if (runs.length === 0) return 'missing';
+  const done = runs.filter((check) => check.status === 'COMPLETED');
+  if (done.some((check) => check.conclusion === 'SUCCESS')) return 'success';
+  if (done.length < runs.length) return 'pending';
+  if (done.some((check) => ['FAILURE', 'TIMED_OUT', 'STARTUP_FAILURE'].includes(check.conclusion))) return 'failure';
+  return 'cancelled';
+}
+
+/** First-parent chain, newest first: [{ sha, parent }], or null when unreadable. */
+export function parseGateChain(payload) {
+  const nodes = payload?.data?.repository?.object?.history?.nodes;
+  if (!Array.isArray(nodes)) return null;
+  return nodes
+    .filter((node) => SHA.test(node?.oid ?? ''))
+    .map((node) => ({ sha: node.oid, parent: node.parents?.nodes?.[0]?.oid ?? null }));
+}
+
+/** Map of sha to push gate state from a gateStatesArgs payload. */
+export function parseGateStates(payload) {
+  const repository = payload?.data?.repository;
+  const states = new Map();
+  for (const commit of repository && typeof repository === 'object' ? Object.values(repository) : []) {
+    if (SHA.test(commit?.oid ?? '')) states.set(commit.oid, pushGateState(commit));
+  }
+  return states;
+}
+
+/**
+ * Rows for assessParentGate, newest first: the failing commit, then its first
+ * parents until the first green push gate or the end of the window. The failing
+ * commit's own state is not read. Null when any read is unusable.
+ */
+export async function collectGateHistory({ repo, failedSha, run }) {
+  const chain = parseGateChain(JSON.parse(await run('gh', gateChainArgs(repo, failedSha))));
+  const byParent = new Map((chain ?? []).map((commit) => [commit.sha, commit.parent]));
+  if (!byParent.has(failedSha)) return null;
+  const rows = [{ sha: failedSha, parent: byParent.get(failedSha), state: 'failure' }];
+  let next = byParent.get(failedSha);
+  while (next && byParent.has(next)) {
+    const shas = [];
+    for (let sha = next; sha && byParent.has(sha) && shas.length < GATE_BATCH; sha = byParent.get(sha)) shas.push(sha);
+    const states = parseGateStates(JSON.parse(await run('gh', gateStatesArgs(repo, shas))));
+    for (const sha of shas) {
+      const state = states.get(sha);
+      if (!state) return null;
+      rows.push({ sha, parent: byParent.get(sha), state });
+      if (state === 'success') return rows;
+    }
+    next = byParent.get(shas.at(-1));
+  }
+  return rows;
+}
+
+/**
+ * Walk the first-parent chain from the failing commit back to the last commit
+ * whose push Merge Gate completed green. The failing commit may be reverted only
+ * when that commit is its immediate parent. A missing or cancelled push run
+ * between them makes the culprit unclear: skip with a flag.
+ */
+export function assessParentGate({ failedSha, history }) {
+  assertSha(failedSha, 'failed sha');
+  if (!Array.isArray(history)) return { ok: false, reason: 'gate-history-unreadable' };
+  const bySha = new Map(history.map((commit) => [commit.sha, commit]));
+  const failed = bySha.get(failedSha);
+  if (!failed) return { ok: false, reason: 'gate-history-unreadable' };
+  if (!failed.parent) return { ok: false, reason: 'no-parent-commit' };
+  const chain = [];
+  let lastGreen = null;
+  for (let sha = failed.parent; sha; ) {
+    const commit = bySha.get(sha);
+    if (!commit) break;
+    chain.push(commit);
+    if (commit.state === 'success') {
+      lastGreen = commit.sha;
+      break;
+    }
+    sha = commit.parent;
+  }
+  const parent = chain[0];
+  if (!parent) return { ok: false, reason: 'gate-history-unreadable' };
+  if (parent.state === 'success') return { ok: true, lastGreen: parent.sha };
+  const suspects = (lastGreen ? chain.slice(0, -1) : chain).map(({ sha, state }) => ({ sha, state }));
+  suspects.push({ sha: failedSha, state: 'failed-here' });
+  const unclear = suspects.some((commit) => commit.state === 'missing' || commit.state === 'cancelled');
+  if (unclear && lastGreen) {
+    return { ok: false, reason: 'culprit-unclear', flag: { lastGreen, sha: failedSha, suspects } };
+  }
+  const label = { failure: 'red', pending: 'pending', missing: 'missing', cancelled: 'cancelled' }[parent.state] ?? parent.state;
+  return { ok: false, reason: 'parent-gate-' + label, lastGreen };
+}
+
+/** Open revert/* pull requests from the revert refs pages: [{ number, headRefName }]. */
+export function openRevertPulls(payloads) {
+  const out = [];
+  for (const payload of Array.isArray(payloads) ? payloads : [payloads]) {
+    for (const ref of payload?.data?.repository?.refs?.nodes ?? []) {
+      for (const pull of ref?.associatedPullRequests?.nodes ?? []) {
+        if (Number.isInteger(pull?.number) && String(pull?.headRefName ?? '').startsWith('revert/')) {
+          out.push({ number: pull.number, headRefName: pull.headRefName });
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The whole guard as one pure decision: the parent gate first (it can flag),
+ * then the cap of one open revert pull request per repo. An open pull request on
+ * this commit's own revert branch is the reuse case and does not count.
+ */
+export function decideRevertGuard({ failedSha, history, openReverts }) {
+  const gate = assessParentGate({ failedSha, history });
+  if (!gate.ok) return { action: 'skip', reason: gate.reason, ...(gate.flag ? { flag: gate.flag } : {}) };
+  if (!Array.isArray(openReverts)) return { action: 'skip', reason: 'open-reverts-unreadable' };
+  const others = openReverts.filter((pull) => pull.headRefName !== 'revert/' + failedSha);
+  if (others.length > 0) return { action: 'skip', reason: 'revert-pr-open', openNumbers: others.map((pull) => pull.number) };
+  return { action: 'revert', lastGreen: gate.lastGreen };
+}
+
+const short = (sha) => String(sha).slice(0, 12);
+
+export function flagTitle({ lastGreen, sha }) {
+  return FLAG_TITLE + ' (' + short(lastGreen) + '..' + short(sha) + ')';
+}
+
+/** An open issue for the same window: the last green sha pins the range, the tip moves. */
+export function findFlagIssue(issues, { lastGreen }) {
+  const prefix = FLAG_TITLE + ' (' + short(lastGreen) + '..';
+  const hit = (Array.isArray(issues) ? issues : []).filter((issue) => String(issue?.title ?? '').startsWith(prefix));
+  return hit.length === 0 ? null : hit.reduce((a, b) => (b.number < a.number ? b : a));
+}
+
+export function flagAnnotation(flag) {
+  return '::error::auto-revert skipped, culprit unclear: last green push Merge Gate is ' + flag.lastGreen +
+    ', suspect range ' + short(flag.lastGreen) + '..' + short(flag.sha) + ' (' + flag.suspects.length + ' commits)';
+}
+
+export function flagBody(flag, runUrl) {
+  const rows = flag.suspects.map((commit) => '- ' + commit.sha + (commit.state === 'failed-here' ? ' failed in this run' : ' push Merge Gate: ' + commit.state));
+  return [
+    'Master is red and auto-revert did not revert anything: a commit between the last green push run and the failing one has no completed push Merge Gate run, so the culprit cannot be told from the history.',
+    '',
+    'Last green push Merge Gate: ' + flag.lastGreen,
+    'Failing commit: ' + flag.sha,
+    'Suspect range: ' + short(flag.lastGreen) + '..' + short(flag.sha) + ' (newest first)',
+    ...rows,
+    '',
+    'Failed run: ' + runUrl,
+    '',
+    'Find the commit that broke master (start with the ones marked missing or cancelled), then fix forward or open one revert pull request by hand. Auto-revert will not open another while a revert/ pull request is open.',
+  ].join('\n');
+}
+
+/** Pure: open the deduped issue, or point at the open one for this window. */
+export function planFlag(flag, issues, runUrl) {
+  const existing = findFlagIssue(issues, flag);
+  if (existing) return { action: 'exists', number: existing.number };
+  const title = flagTitle(flag);
+  const body = flagBody(flag, runUrl);
+  return { action: 'open', title, body, args: ['issue', 'create', '--title', title, '--body', body] };
+}
+
+export function flagSummary(flag, outcome) {
+  const issue = outcome.action === 'exists' ? 'issue #' + outcome.number + ' already open for this range' : 'issue opened for this range';
+  return [
+    '### Auto-revert skipped: culprit unclear',
+    '',
+    'Last green push Merge Gate: ' + flag.lastGreen,
+    'Suspect range: ' + short(flag.lastGreen) + '..' + short(flag.sha),
+    ...flag.suspects.map((commit) => '- ' + commit.sha + ' ' + (commit.state === 'failed-here' ? 'failed in this run' : commit.state)),
+    '',
+    'No revert was opened. ' + issue + '.',
+  ].join('\n');
+}
+
 export function newerConclusionFromRuns(masterSha, runs) {
   assertSha(masterSha, 'master sha');
   const push = (Array.isArray(runs) ? runs : []).filter((run) => run?.event === 'push' && run?.headSha === masterSha);
@@ -596,6 +835,11 @@ export function planAutorevert(input) {
   });
   if (decision.action === 'skip') {
     return { action: 'skip', reason: decision.reason, prepare: [], pullArgs: null, afterPull: () => [], fix: { action: 'none' } };
+  }
+  const guard = decideRevertGuard({ failedSha, history: input.gateHistory ?? null, openReverts: input.openReverts ?? null });
+  if (guard.action === 'skip') {
+    const { action, reason, ...extra } = guard;
+    return { action, reason, ...extra, prepare: [], pullArgs: null, afterPull: () => [], fix: { action: 'none' } };
   }
   const branch = assertPushBranch(`revert/${failedSha}`);
   const fix = planFixFollowUp(input.originalPull ?? null, { sha: failedSha, runUrl });
@@ -759,6 +1003,8 @@ async function main() {
       originalTitle: original?.title || message.split('\n', 1)[0],
       originalPull: original ? { ...original, branchExists } : null,
       newerConclusion,
+      gateHistory: await readGateHistory(repo, failedSha),
+      openReverts: await readOpenReverts(repo),
       existingPullNumber: await openPullNumber(repo, branch),
       secretLeak: secretScanFailed(await runJobs(repo, runId)),
     };
@@ -767,6 +1013,7 @@ async function main() {
   const plan = planAutorevert(input);
   if (plan.action === 'skip') {
     console.log(`skip: ${plan.reason}`);
+    await reportSkip(plan, repo, runUrl);
     return;
   }
   const done = await executePlan(plan, runCommand, {
@@ -776,6 +1023,82 @@ async function main() {
   if (done.settled?.failed) {
     console.error('::error::revert pull request ' + done.number + ' did not merge through the queue (' + done.settled.result + ')');
     process.exitCode = 1;
+  }
+}
+
+// Reads fail closed: null makes the guard skip with an unreadable reason.
+async function readGateHistory(repo, failedSha) {
+  try {
+    return await collectGateHistory({ repo, failedSha, run: runCommand });
+  } catch (error) {
+    console.log('gate history read failed: ' + error.message);
+    return null;
+  }
+}
+
+async function readOpenReverts(repo) {
+  try {
+    const pages = [];
+    let after = null;
+    for (let page = 0; page < 5; page += 1) {
+      const payload = JSON.parse(await runCommand('gh', openRevertRefsArgs(repo, after)));
+      pages.push(payload);
+      const info = payload?.data?.repository?.refs?.pageInfo;
+      if (!info?.hasNextPage) return openRevertPulls(pages);
+      after = info.endCursor;
+    }
+    return null;
+  } catch (error) {
+    console.log('open revert read failed: ' + error.message);
+    return null;
+  }
+}
+
+async function appendSummary(text) {
+  const file = process.env.GITHUB_STEP_SUMMARY;
+  if (file) await appendFile(file, text + '\n');
+}
+
+// Step summary for every skip. A flagged skip also writes the ::error:: line and
+// opens one issue per window; a second job for the same window finds it and stops.
+async function reportSkip(plan, repo, runUrl) {
+  if (!plan.flag) {
+    await appendSummary('### Auto-revert skipped\n\nReason: ' + plan.reason);
+    return;
+  }
+  console.log(flagAnnotation(plan.flag));
+  let outcome;
+  try {
+    outcome = planFlag(plan.flag, JSON.parse(await runCommand('gh', openIssuesArgs(repo))).data.repository.issues.nodes, runUrl);
+    if (outcome.action === 'open') {
+      const args = [...outcome.args.slice(0, 2), '--repo', repo, ...outcome.args.slice(2)];
+      assertSafeCommand('gh', args);
+      const url = (await runCommand('gh', args)).trim();
+      console.log('opened ' + url);
+      outcome = { ...outcome, number: Number(url.match(/\/issues\/(\d+)/)?.[1]) };
+      await closeIfDuplicate(repo, plan.flag, outcome.number);
+    } else {
+      console.log('issue #' + outcome.number + ' is already open for this range');
+    }
+  } catch (error) {
+    console.log('::error::could not open the flag issue: ' + error.message);
+    outcome = { action: 'open' };
+  }
+  await appendSummary(flagSummary(plan.flag, outcome));
+}
+
+// Two jobs for one window can race past the listing: the higher number closes itself.
+async function closeIfDuplicate(repo, flag, ours) {
+  if (!Number.isInteger(ours)) return;
+  try {
+    const issues = JSON.parse(await runCommand('gh', openIssuesArgs(repo))).data.repository.issues.nodes;
+    const keep = findFlagIssue(issues, flag);
+    if (keep && keep.number !== ours) {
+      await runCommand('gh', ['issue', 'close', String(ours), '--repo', repo, '--reason', 'not planned', '--comment', 'Duplicate of #' + keep.number + ': same last green sha.']);
+      console.log('closed duplicate issue #' + ours + ' in favor of #' + keep.number);
+    }
+  } catch (error) {
+    console.log('duplicate check failed: ' + error.message);
   }
 }
 

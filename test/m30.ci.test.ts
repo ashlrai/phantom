@@ -312,7 +312,7 @@ describe('M30 CI workflow', () => {
       ['release-build', { contents: 'read', actions: 'read' }],
       ['release-suites', { contents: 'read' }],
       ['release-gate-autotag', { actions: 'write' }],
-      ['autorevert', { contents: 'write', 'pull-requests': 'write', actions: 'write' }],
+      ['autorevert', { contents: 'write', 'pull-requests': 'write', actions: 'write', issues: 'write' }],
       ['autorevert-selftest', { contents: 'write', 'pull-requests': 'write', actions: 'write' }],
     ]);
     // Release-gate dispatches share one group per tag so a second train queues
