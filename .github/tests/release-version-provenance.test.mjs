@@ -81,15 +81,26 @@ test('git checkout: compares the merge base with the PR head and rejects bad ide
   } finally { rmSync(cwd, { recursive: true, force: true }); }
 });
 
-test('CI runs the provenance check on pull requests with untrusted values passed through env', () => {
+test('CI runs the provenance check on pull requests and merge groups with untrusted values passed through env', () => {
   const ci = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   const step = ci.slice(ci.indexOf('- name: Require release-please provenance for version bumps'));
   assert.ok(step.length > 0 && ci.includes('- name: Require release-please provenance for version bumps'));
   const block = step.slice(0, step.indexOf('\n      - name:', 10) === -1 ? undefined : step.indexOf('\n      - name:', 10));
-  assert.match(block, /if: github\.event_name == 'pull_request'/);
+  assert.match(block, /if: github\.event_name == 'pull_request' \|\| github\.event_name == 'merge_group'/);
+  // pull_request SHAs stay first. merge_group fills them when the pull_request
+  // payload is empty. Push is not this step and github.event.before is not a base.
+  assert.match(block, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha \}\}/);
+  assert.match(block, /HEAD_SHA: \$\{\{ github\.event\.pull_request\.head\.sha \|\| github\.event\.merge_group\.head_sha \}\}/);
+  assert.doesNotMatch(block, /github\.event\.before/);
+  assert.doesNotMatch(block, /github\.sha/);
+  assert.doesNotMatch(block, /github\.event_name == 'push'/);
   assert.match(block, /HEAD_REF: \$\{\{ github\.event\.pull_request\.head\.ref \}\}/);
   assert.match(block, /HEAD_REPOSITORY: \$\{\{ github\.event\.pull_request\.head\.repo\.full_name \}\}/);
   assert.match(block, /node \.github\/scripts\/release-version-provenance\.mjs/);
+  // The shallow checkout's base is fetched by the step immediately above.
+  const fetchStep = ci.slice(ci.indexOf('- name: Fetch the candidate range'), ci.indexOf('- name: Require release-please provenance'));
+  assert.match(fetchStep, /BASE_SHA: \$\{\{ github\.event\.pull_request\.base\.sha \|\| github\.event\.merge_group\.base_sha \}\}/);
+  assert.match(fetchStep, /fetch-depth: 1|node \.github\/scripts\/ci-fetch-range\.mjs/);
   // Branch names are attacker-controlled: never interpolate them into the script body.
   assert.doesNotMatch(block.slice(block.indexOf('run:')), /\$\{\{/);
 });

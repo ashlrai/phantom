@@ -278,11 +278,15 @@ describe('release workflow', () => {
     expect(ciSteps.find((step) => step.name === 'Lint')?.if)
       .toBe(`matrix.label == '${sharedChecksLabel}'`);
     expect(ciSteps.find((step) => step.name === 'Build')?.run).toBe('npm run build');
-    expect(ciSteps.find((step) => step.name === 'Build')?.if).toBeUndefined();
+    // #13847 skips Build on Windows when the restored dist cache hit; every other runner still builds.
+    expect(ciSteps.find((step) => step.name === 'Build')?.if)
+      .toBe("runner.os != 'Windows' || steps.win_dist.outputs.cache-hit != 'true'");
     const snapshot = ciSteps.find((step) => step.name === 'Capture pack smoke build snapshot');
     const packSmoke = ciSteps.find((step) => step.name === 'Pack smoke (exports map)');
     expect(snapshot?.if).toBe("matrix.label == 'ubuntu, authority 1/3'");
-    expect(ciSteps.indexOf(snapshot!)).toBe(ciSteps.findIndex((step) => step.name === 'Build') + 1);
+    // #13847 saves the Windows build right after Build, so the snapshot follows that save step.
+    expect(ciSteps[ciSteps.findIndex((step) => step.name === 'Build') + 1]?.name).toBe('Save Windows build');
+    expect(ciSteps.indexOf(snapshot!)).toBe(ciSteps.findIndex((step) => step.name === 'Build') + 2);
     expect(ciSteps.indexOf(snapshot!)).toBeLessThan(ciSteps.findIndex((step) => step.name === 'Test (hermetic)'));
     const releaseScripts = pkg['scripts'] as Record<string, string>;
     expect(releaseScripts['check:pack-contracts']).toBe([

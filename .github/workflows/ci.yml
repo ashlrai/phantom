@@ -53,6 +53,10 @@ on:
         description: Run the Windows Fast Gate regression suites and print their full diagnostics
         type: boolean
         default: false
+      autorevert_selftest:
+        description: Open an empty-commit auto-revert self-test pull request from master
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -135,7 +139,7 @@ jobs:
     # its own deferred-quick behavior, so the fast path is keyed on the master
     # branch ref exactly.
     name: Quick typecheck
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -172,12 +176,16 @@ jobs:
       # Only the release-please PR may change the release version. A hand bump
       # still gets a tag and draft from auto-tag, but the release train refuses
       # it (release_message_mismatch) and it is never published (#4098, #4735).
-      # PR-only: the merge queue admits a PR after its PR checks pass.
+      # pull_request keeps its own SHAs. merge_group has no pull_request payload,
+      # so those expressions are empty and the check dies before git runs
+      # (run 49210292824). Push does not run this step and does not use
+      # github.event.before. The checkout is fetch-depth 1; the preceding
+      # "Fetch the candidate range" step already fetches this same base SHA.
       - name: Require release-please provenance for version bumps
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
@@ -321,7 +329,7 @@ jobs:
     # is a hard Merge Gate requirement while Quick stays advisory. The stable
     # check name is also read by Auto-tag on the exact tagged sha.
     name: Check generated files
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -399,7 +407,7 @@ jobs:
     # gate. It must still run and report on every fast event so Auto-tag and
     # the release gate can require it green on the exact sha.
     name: Check authority drift (hermetic)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -471,7 +479,7 @@ jobs:
     # same selection and unions the bounded fallback sample, so a red the PR
     # gate would see is visible on that commit.
     name: Fast gate (typecheck + affected tests)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -503,6 +511,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: node .github/scripts/ci-fetch-range.mjs
+      - name: Pin workflow_dispatch diff base to the parent commit
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "ASHLR_CI_BASE_SHA=$(git rev-parse 'HEAD^')" >> "$GITHUB_ENV"
       # Keyed by the checked-out head, not the run id: an exact hit skips the
       # reparse, and restore-keys picks up the graph a master push published.
       # Save is best-effort. Fork pull requests have a read-only cache token,
@@ -1384,7 +1395,7 @@ jobs:
   site:
     name: Site PR (ecosystem)
     needs: classify
-    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1421,7 +1432,7 @@ jobs:
     # leaves them for the full lane, which builds first. The Merge Gate still reports.
     name: Docs PR (docs-only)
     needs: classify
-    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1456,7 +1467,7 @@ jobs:
     needs: classify
     # Direct master pushes take the seconds-fast gate only; a push event whose
     # ref is a tag is the reusable M33 verify call and keeps the full matrix.
-    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     # Node 22.15 is the hard minimum — install.sh and CONTRIBUTING.md both enforce it.
     # Ubuntu is the exhaustive authority, partitioned by Vitest's deterministic
     # file sharding so the full suite has margin below the hermetic hard cap.
@@ -1834,7 +1845,7 @@ jobs:
     # general Mac matrix, so waiting on mac-isolated only added a second Mac
     # queue wait to every PR.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     name: CI (Node 22, ${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -1878,7 +1889,7 @@ jobs:
     # partition runs on every master push, reusable workflow_call runs and any PR
     # labelled `ci:full-mac`. Merge-queue commits defer it like PRs: the master
     # push that follows the queue still runs it.
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     name: Mac exhaustive (${{ matrix.shard }}/4)
     runs-on: macos-15
     # Complete single-worker partitions measured 60–65 minutes. Match the
@@ -1967,7 +1978,7 @@ jobs:
 
   mac-isolated:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     name: Mac exhaustive (isolated)
     runs-on: macos-15
     timeout-minutes: 30
@@ -2053,7 +2064,7 @@ jobs:
     # Own checkout and fixtures remain independent evidence. Queues with the
     # isolated lane rather than after it, so a PR waits on one Mac queue, not two.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     runs-on: macos-latest
     timeout-minutes: 20
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
@@ -2254,7 +2265,7 @@ jobs:
 
   windows-service-authority:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')
     name: Windows service authority (Server 2022)
     runs-on: windows-2022
     timeout-minutes: 15
@@ -2453,8 +2464,9 @@ jobs:
           // Direct master pushes take the same seconds-fast gate as PRs; a push
           // event carrying a TAG ref is the reusable M33 verify call and keeps
           // its full-lane requirement.
+          const revertDispatch = process.env.EVENT_NAME === 'workflow_dispatch' && (process.env.REF ?? '').startsWith('refs/heads/revert/');
           const masterPush = process.env.EVENT_NAME === 'push' && process.env.REF === 'refs/heads/master';
-          const fast = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
+          const fast = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush || revertDispatch;
           const release = jobs.classify.outputs?.release_gate === 'true';
           const masterRef = process.env.REF === 'refs/heads/master';
           const taggedRef = /^refs\/tags\/v\d+\.\d+\.\d+$/.test(process.env.REF ?? '');
@@ -2480,10 +2492,11 @@ jobs:
           // deliberately off Merge Gate needs; Auto-tag and the release gate
           // read it from the exact sha instead.
           // RQ-CI-FASTGATE-2: fast-gate (typecheck plus affected tests) is a
-          // hard requirement on pull_request, merge_group, and a direct master
-          // push. Tag pushes, the schedule, and dispatch skip it. It does not
-          // replace clean-tree, secret-shape or secret-scan.
-          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
+          // hard requirement on pull_request, merge_group, a direct master
+          // push, and a workflow_dispatch of refs/heads/revert/ so a
+          // GITHUB_TOKEN revert pull request gets the same check names.
+          // Tag pushes, the schedule, and any other dispatch skip it.
+          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush || revertDispatch;
           const chosen = release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
           const advisory = fast && !release ? ['quick'] : [];
           const excluded = ['quick', 'clean-tree', 'fast-gate', ...lanes].filter((name) => !chosen.includes(name) && !advisory.includes(name));
@@ -2815,3 +2828,57 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/auto-tag.yml/dispatches" --input - <<EOF
           {"ref":"master","inputs":{"sha":"${GITHUB_SHA}"}}
           EOF
+
+  # Final job of this workflow. It runs only after Merge Gate fails on a
+  # push to master. The built-in GITHUB_TOKEN opens the revert pull request.
+  # That push does not fire pull_request, so the job dispatches ci.yml on
+  # revert/<sha>. The dispatch reports the same required check names, then
+  # auto-merge enters the merge queue. No admin merge, force-push, or push
+  # to master.
+  autorevert:
+    name: Auto-revert red master
+    needs: [merge-gate]
+    if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.merge-gate.result == 'failure' }}
+    concurrency:
+      group: autorevert-${{ github.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Revert the failed master commit
+        env:
+          AUTOREVERT_MODE: revert
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/autorevert.mjs
+
+  # Manual proof of the same pipeline. An empty commit is pushed to
+  # revert/selftest-<run_id>. The dispatched ci.yml run leaves this input false.
+  autorevert-selftest:
+    name: Auto-revert selftest
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.autorevert_selftest == true && github.ref == 'refs/heads/master' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open the empty-commit self-test pull request
+        env:
+          AUTOREVERT_MODE: selftest
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/autorevert.mjs

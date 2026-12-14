@@ -13,12 +13,13 @@ describe('phm_agent_roster', () => {
     vi.mocked(collectAgentRoster).mockClear();
   });
 
-  it('is a read-only tool with only principal and allOwners selectors', () => {
+  it('is a read-only tool with only principal, allOwners and provider selectors', () => {
     expect(nativeToolSafety('phm_agent_roster')).toBe('read');
     expect(listNativeTools().find((tool) => tool.name === 'phm_agent_roster')?.inputSchema).toEqual({
       type: 'object', properties: {
         principal: { type: 'string', pattern: '^(local|own_[a-f0-9]{32})$' },
         allOwners: { type: 'boolean' },
+        provider: { type: 'string', enum: ['phantom', 'devin-cloud', 'devin-desktop', 'codex', 'claude', 'cursor', 'grok', 'ollama', 'omlx'] },
       }, additionalProperties: false,
     });
   });

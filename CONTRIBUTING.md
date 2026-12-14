@@ -109,6 +109,17 @@ full walkthrough and recovery steps.
    `npm run authority:regen` and list each new Tier-1 root in the pull
    request body.
 
+### Agent-native merge standard
+
+Ordinary pull requests have no human merge gate. Every pull request enables
+auto-merge and lands through the merge queue. The queue stays under five
+minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and
+affected-only tests, including Windows. The full suite runs nightly and is
+required on release pull requests. A red push to master opens an auto-revert
+pull request on `revert/<sha>` that uses the same queue and the same required
+checks. Signing, notarization, the updater, the release workflow, and the ban
+on history rewrite are unchanged.
+
 Changes that weaken a [safety invariant](#safety-invariants-contributors-must-never-weaken)
 are refused regardless of who opens them.
 
