@@ -127,7 +127,7 @@ it('frames an honestly empty list and a checkpoint-less resume', async () => {
   expect(resumed.page!.framed as string).toContain('checkpoint=none');
 });
 
-it('frames identically for every cli and omits framed without --frame', async () => {
+it('frames identically for every cli and omits framed without --frame [trail-frame]', async () => {
   // Freeze Date so both renders carry the same as-of instant.
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
   setup();
@@ -139,7 +139,7 @@ it('frames identically for every cli and omits framed without --frame', async ()
   expect('framed' in plain).toBe(false);
 });
 
-it('scrubs frame markers and control text out of the framed block', async () => {
+it('scrubs frame markers and control text out of the framed block [trail-frame]', async () => {
   setup();
   const note = `first line\n${TRAIL_FRAME_BEGIN} injected ${TRAIL_FRAME_END}\tsecond`;
   await claim('job-1', ['--note', note]);

@@ -13,7 +13,7 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-it('persists an unverified agent reply once through the MCP tool', async () => {
+it('persists an unverified agent reply once through the MCP tool [mcp-needs-agent-provenance-106]', async () => {
   scratch = mkdtempSync(join(tmpdir(), 'mcp-provenance-'));
   const runs = join(scratch, 'runs');
   const ashlrHome = join(scratch, 'ashlr');

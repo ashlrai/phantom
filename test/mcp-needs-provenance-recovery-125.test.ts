@@ -13,7 +13,7 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true });
 });
 
-it('persists an unverified agent reply once through the MCP tool', async () => {
+it('persists an unverified agent reply once through the MCP tool [mcp-needs-provenance-recovery-125]', async () => {
   scratch = mkdtempSync(join(tmpdir(), 'mcp-provenance-'));
   const runs = join(scratch, 'runs');
   const ashlrHome = join(scratch, 'ashlr');
@@ -44,7 +44,7 @@ it('persists an unverified agent reply once through the MCP tool', async () => {
   expect(readFileSync(join(runs, 'NEEDS-MASON.md'), 'utf8')).toContain(`- [x] resolved ${itemId}`);
 });
 
-it('retains the ordinary CLI source on both the bus and inbox', async () => {
+it('retains the ordinary CLI source on both the bus and inbox [mcp-needs-provenance-recovery-125]', async () => {
   scratch = mkdtempSync(join(tmpdir(), 'cli-provenance-'));
   const runs = join(scratch, 'runs');
   const ashlrHome = join(scratch, 'ashlr');

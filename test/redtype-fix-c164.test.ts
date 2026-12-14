@@ -15,7 +15,7 @@ const entry = (id: string): ThreadEntry => ({
   message: { id, at: '2026-11-09T12:00:00.000Z', from: 'mason', channel: 'imessage', kind: 'message', text: 'hi' },
 });
 
-describe('OwnerThreadRead.replyGap', () => {
+describe('OwnerThreadRead.replyGap [redtype-fix-c164]', () => {
   it('stays optional: a paused read built without replyGap typechecks and merges to a no-op', () => {
     // This literal shape is exactly what leader-owner-model.test.ts builds;
     // it broke the web typecheck while replyGap was required.

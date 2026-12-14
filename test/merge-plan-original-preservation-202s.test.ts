@@ -61,7 +61,7 @@ async function run(args: string[], deps: Parameters<typeof cmdFleetMergePlan>[1]
 
 afterEach(() => vi.restoreAllMocks());
 
-it('parses a gh pr list page into open/merged/closed partitions', () => {
+it('parses a gh pr list page into open/merged/closed partitions [merge-plan-original-preservation-202s]', () => {
   const parsed = parseMergePlanPrs(rows([
     ghRow({ number: 1 }),
     ghRow({ number: 2, state: 'MERGED', mergedAt: at(2) }),
@@ -75,7 +75,7 @@ it('parses a gh pr list page into open/merged/closed partitions', () => {
   expect(parsed.unreadable).toBe(1);
 });
 
-it('reports merges and closes per hour plus ttm inside the window only', () => {
+it('reports merges and closes per hour plus ttm inside the window only [merge-plan-original-preservation-202s]', () => {
   const parsed = parseMergePlanPrs(rows([
     ghRow({ number: 1 }),
     ghRow({ number: 2, state: 'MERGED', createdAt: at(3), mergedAt: at(1) }),
@@ -92,7 +92,7 @@ it('reports merges and closes per hour plus ttm inside the window only', () => {
   expect(report.throughput?.oldest_merge_observed).toBe('2026-10-01T01:00:00Z');
 });
 
-it('leaves throughput null on an open-only page and states unknown without merge-state evidence', () => {
+it('leaves throughput null on an open-only page and states unknown without merge-state evidence [merge-plan-original-preservation-202s]', () => {
   const parsed = parseMergePlanPrs(rows([ghRow({ number: 1, mergeStateStatus: undefined }), ghRow({ number: 2, mergeStateStatus: undefined })]));
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
@@ -103,7 +103,7 @@ it('leaves throughput null on an open-only page and states unknown without merge
   expect(report.actions.rebase_candidates.state).toBe('unknown');
 });
 
-it('ranks failure causes and names failing checks', () => {
+it('ranks failure causes and names failing checks [merge-plan-original-preservation-202s]', () => {
   const prs = [
     { ...ghRow({ number: 1, mergeable: 'CONFLICTING', mergeStateStatus: 'DIRTY' }), state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false, checks: [], autoMerge: null, headSha: null },
     { ...ghRow({ number: 2, mergeStateStatus: 'BEHIND' }), state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false, checks: [{ name: 'Merge Gate', conclusion: 'FAILURE' }], autoMerge: null, headSha: null },
@@ -117,7 +117,7 @@ it('ranks failure causes and names failing checks', () => {
   expect(checks[0]).toMatchObject({ cause: 'check-failure:Merge Gate', prs: 2 });
 });
 
-it('detects open-vs-open superseded duplicates from every evidence grammar', () => {
+it('detects open-vs-open superseded duplicates from every evidence grammar [merge-plan-original-preservation-202s]', () => {
   const mk = (number: number, over: Partial<MergePlanPr> = {}): MergePlanPr => ({
     ...ghRow({ number, title: `bridge: X-${number}` }),
     state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false,
@@ -151,7 +151,7 @@ it('detects open-vs-open superseded duplicates from every evidence grammar', () 
   expect(byNumber.get(100)!.reason).toContain('#104');
 });
 
-it('keeps closed-origin references out of proposals', () => {
+it('keeps closed-origin references out of proposals [merge-plan-original-preservation-202s]', () => {
   const mk = (number: number, over: Partial<MergePlanPr> = {}): MergePlanPr => ({
     ...ghRow({ number }), state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false,
     checks: [], autoMerge: null, headSha: null, files: [], url: null, ...over,
@@ -161,7 +161,7 @@ it('keeps closed-origin references out of proposals', () => {
   expect(supersededOpenPrs([mk(200, { title: 'bridge: RQ-FIX-PHANTOM-199' })], 'ashlrai/phantom').proposals).toEqual([]);
 });
 
-it('CLI emits the scoreboard from a piped snapshot and honours --previous', async () => {
+it('CLI emits the scoreboard from a piped snapshot and honours --previous [merge-plan-original-preservation-202s]', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'merge-plan-'));
   try {
     const snapshot = join(dir, 'prs.json');
@@ -190,7 +190,7 @@ it('CLI emits the scoreboard from a piped snapshot and honours --previous', asyn
   }
 });
 
-it('CLI fails honestly on missing and malformed input', async () => {
+it('CLI fails honestly on missing and malformed input [merge-plan-original-preservation-202s]', async () => {
   const missing = await run(['--input', '/nonexistent/prs.json', '--json']);
   expect(missing.code).toBe(1);
   expect(JSON.parse(missing.out).error).toContain('cannot read');
@@ -211,7 +211,7 @@ it('CLI fails honestly on missing and malformed input', async () => {
   expect((await run(['--help'])).code).toBe(0);
 });
 
-it('diffMergePlans reports before/after deltas and ignores foreign schemas', () => {
+it('diffMergePlans reports before/after deltas and ignores foreign schemas [merge-plan-original-preservation-202s]', () => {
   const parsed = parseMergePlanPrs(rows([ghRow({ number: 1 })]));
   expect(parsed.ok).toBe(true);
   if (!parsed.ok) return;
@@ -221,6 +221,6 @@ it('diffMergePlans reports before/after deltas and ignores foreign schemas', () 
   expect(delta).toMatchObject({ open: -8, merges_per_hour: null });
 });
 
-it('is registered as a fleet subcommand', async () => {
+it('is registered as a fleet subcommand [merge-plan-original-preservation-202s]', async () => {
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['merge-plan']!()).cmdFleetMergePlan).toBe('function');
 });

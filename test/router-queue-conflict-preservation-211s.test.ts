@@ -45,7 +45,7 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-describe('conflicting-head recut queue', () => {
+describe('conflicting-head recut queue [router-queue-conflict-preservation-211s]', () => {
   it('records one job per (PR, head) and dedupes replays, even after completion', () => {
     const first = enqueueRouterRecut(conflict);
     expect(first).toEqual({ status: 'enqueued', jobId: expect.stringMatching(/^rq-[a-f0-9]{64}$/) });
