@@ -159,6 +159,7 @@ const meta = new Float64Array(workerData.meta);
 const pathBytes = new Uint8Array(workerData.paths);
 const errorBytes = new Uint8Array(workerData.errors);
 const { TextEncoder, TextDecoder } = require('node:util');
+const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const noFollow = typeof fs.constants.O_NOFOLLOW === 'number' ? fs.constants.O_NOFOLLOW : 0;
 const same = (a, b) => a.dev === b.dev && a.ino === b.ino && a.mode === b.mode &&
@@ -380,9 +381,16 @@ function scanPoolDrain() {
   // about to be removed, and drop queued reads.
   scanPool.queue.length = 0;
   for (const slot of scanPool.workers) {
+    const drainDeadline = process.hrtime.bigint() + BigInt(MAX_NPM_RUNTIME_SCAN_MS) * 1_000_000n;
     while (slot.task !== null && !slot.broken) {
       const state = Atomics.load(slot.control, 0);
       if (state === 2 || state === -1) break;
+      if (process.hrtime.bigint() > drainDeadline) {
+        // A worker that neither finishes nor exits must not hang the caller.
+        slot.broken = true;
+        void slot.worker.terminate();
+        break;
+      }
       Atomics.wait(slot.control, 0, state, 1000);
     }
     if (slot.task !== null) scanPoolCollect(slot);
