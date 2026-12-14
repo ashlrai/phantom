@@ -96,12 +96,13 @@
  *    usual no-change escape.
  */
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { HUB_REPOSITORY_IDENTITY } from '../authority/repository-binding.js';
 import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
-import { readLedgerTail } from '../router/outcomes.js';
+import { readLedgerTail, readLedgerTailSync } from '../router/outcomes.js';
 
 /** Items one call may emit: recurring + unresolved red-master, slow + regressed gate times. */
 export const MERGE_BISECT_BACKLOG_MAX_ITEMS = 4;
@@ -291,6 +292,48 @@ export function redMasterBreakageKeys(contents: string): ReadonlySet<string> {
     keys.add(`${HUB_REPOSITORY_IDENTITY.legacyName}#${row.culpritPr}`);
   }
   return keys;
+}
+
+export interface RedMasterBreakageIndex {
+  /** 'missing' = no journal file; 'read' = tail parsed; 'unreadable' = the file exists but cannot be trusted. */
+  state: 'missing' | 'read' | 'unreadable';
+  /**
+   * `owner/repo#n` prKey → the recorded culprit commit, under BOTH hub
+   * repository labels — the same dual-key rule redMasterBreakageKeys
+   * applies, so a proposal PR recorded under either spelling joins.
+   * Only contract-valid rows carrying a culprit_pr AND an exact
+   * lowercase 40-hex culprit_sha contribute: the outcome ledger's
+   * observed-event contract needs that commit, so a culprit the journal
+   * named without one is absent evidence here, never a fabricated sha.
+   * The newest qualifying row per PR wins, matching the journal's
+   * append order.
+   */
+  byPr: ReadonlyMap<string, string>;
+}
+
+const CULPRIT_SHA40 = /^[0-9a-f]{40}$/;
+
+/**
+ * Synchronous red-master breakage index for the checkout-free outcome
+ * observation pass (observe-sync.ts): the same bounded tail
+ * mergeBisectBacklogItems reads, folded to the per-PR culprit commits
+ * `phm improve observe`-family consumers join on. A missing journal is
+ * a clean empty index; an existing-but-unreadable one reports
+ * 'unreadable' and contributes nothing — recorded incidents are never
+ * guessed.
+ */
+export function readRedMasterBreakageIndex(path: string, maxBytes = MERGE_BISECT_TAIL_BYTES): RedMasterBreakageIndex {
+  const text = readLedgerTailSync(path, maxBytes);
+  if (text === null) {
+    return { state: existsSync(path) ? 'unreadable' : 'missing', byPr: new Map() };
+  }
+  const byPr = new Map<string, string>();
+  for (const row of parseRedMasterText(text).rows) {
+    if (row.culpritPr === null || row.culpritSha === null || !CULPRIT_SHA40.test(row.culpritSha)) continue;
+    byPr.set(`${HUB_REPOSITORY_IDENTITY.renamedName}#${row.culpritPr}`, row.culpritSha);
+    byPr.set(`${HUB_REPOSITORY_IDENTITY.legacyName}#${row.culpritPr}`, row.culpritSha);
+  }
+  return { state: 'read', byPr };
 }
 
 // ---------------------------------------------------------------------------

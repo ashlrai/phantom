@@ -296,6 +296,13 @@ describe('cmdFleetActivity', () => {
     expect(JSON.parse(log.mock.calls[1]![0] as string)).toMatchObject({ v: 1, sourceState: 'healthy', windowMs: 12 * 3_600_000 });
     expect(await cmdFleetActivity(['--bogus'])).toBe(2);
     expect(await cmdFleetActivity(['--hours', '999'])).toBe(2);
+    // A --json usage failure answers with the typed report envelope on
+    // stdout, keeping the usage text on stderr.
+    expect(await cmdFleetActivity(['--bogus', '--json'], readAgentActivity, () => now)).toBe(2);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toEqual({
+      schema: 'fleet.agent-activity.v1', readOnly: true,
+      error: 'Usage: ashlr fleet activity [--json] [--hours <1..168>] [--limit <1..500>] [--jobs <path>]',
+    });
     expect(await cmdFleetActivity(['--help'])).toBe(0);
     expect(err).toHaveBeenCalled();
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS['activity']!()).cmdFleetActivity).toBe('function');

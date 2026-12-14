@@ -56,7 +56,7 @@ const EMPTY_KINDS = new Set(['EMPTY_DONE', 'EMPTY', 'SKIPPED-EMPTY', 'DONE-NOOP'
 const TRACKED = new Set(['LAUNCH', 'PUBLISHED', ...EMPTY_KINDS]);
 
 /** One LAUNCH line paired with its first terminal event (PUBLISHED or an empty kind). */
-export interface LaunchOutcome {
+interface LaunchOutcome {
   job: string;
   lane: string;
   ms: number;

@@ -211,7 +211,7 @@ export interface CodexFleetPublishResult {
 export const CODEX_FLEET_USAGE_KEY = 'codexUsage';
 
 /** The resource document schema tag. */
-export const CODEX_RESOURCE_SCHEMA = 'resource.v1';
+const CODEX_RESOURCE_SCHEMA = 'resource.v1';
 
 /** Bounded read windows, mirroring observability/codex-source.ts. */
 const HEAD_BYTES = 256 * 1024;
@@ -219,13 +219,13 @@ const TAIL_BYTES = 2 * 1024 * 1024;
 const READ_CHUNK = 64 * 1024;
 
 /** Newest rollout files inspected per account home for rate-limit evidence. */
-export const CODEX_USAGE_MAX_FILES_PER_HOME = 4;
+const CODEX_USAGE_MAX_FILES_PER_HOME = 4;
 
 /** Rollout discovery bound per home. */
 const MAX_DISCOVERY_ENTRIES = 128;
 
 /** Stored sample bound inside the extension. */
-export const CODEX_USAGE_MAX_SAMPLES = 4_000;
+const CODEX_USAGE_MAX_SAMPLES = 4_000;
 
 /** fleet.json read/write bound. */
 const MAX_FLEET_BYTES = 2 * 1024 * 1024;
@@ -237,7 +237,7 @@ export const CODEX_USAGE_STALE_MS = 24 * 60 * 60_000;
 const SESSION_WINDOW_MAX_MS = 5 * 60 * 60_000 + 15 * 60_000;
 
 /** Minimum interval between publish attempts from the live path. */
-export const CODEX_USAGE_PUBLISH_MIN_INTERVAL_MS = 60_000;
+const CODEX_USAGE_PUBLISH_MIN_INTERVAL_MS = 60_000;
 
 /** Known provider plan ids; anything else is dropped (never free text). */
 const PLAN_TYPES = new Set([
@@ -396,7 +396,7 @@ export interface CodexSessionParseState {
 }
 
 /** Extract the allowlisted fields of one rollout line into `state`. */
-export function parseCodexSessionLine(line: string, state: CodexSessionParseState): void {
+function parseCodexSessionLine(line: string, state: CodexSessionParseState): void {
   let obj: unknown;
   try {
     obj = JSON.parse(line);
@@ -874,7 +874,7 @@ export function buildCodexResourceReport(
 }
 
 /** Samples harvested from one collection pass, for persistence. */
-export function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUsageSample[] {
+function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUsageSample[] {
   const samples: CodexUsageSample[] = [];
   for (const usage of usages) {
     const accountId = typeof usage.accountId === 'string' && ID.test(usage.accountId)
@@ -904,7 +904,7 @@ export function codexUsageSamples(usages: readonly CodexSessionUsage[]): CodexUs
  * The shared fleet document path: PHANTOM_FLEET_PATH first, then the older
  * PHANTOM_FLEET_FILE, then `$ASHLR_HOME/fleet/fleet.json`.
  */
-export function codexFleetUsagePath(env: NodeJS.ProcessEnv = process.env): string {
+function codexFleetUsagePath(env: NodeJS.ProcessEnv = process.env): string {
   const explicit = env['PHANTOM_FLEET_PATH'] ?? env['PHANTOM_FLEET_FILE'];
   if (typeof explicit === 'string' && explicit.trim() !== '' && isAbsolute(explicit.trim())) {
     return resolve(explicit.trim());

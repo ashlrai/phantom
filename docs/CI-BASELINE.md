@@ -51,7 +51,13 @@ fires on completed rows whose `masterKnown` tally is 0 — analyses that
 finished without being able to prove the master tip's checks — so a chronic
 evidence gap (unreadable or incomplete job logs, runs that never complete at
 the tip, or a failure shape the parsers do not recognize) becomes work
-instead of silently degrading every master verdict. The append is
+instead of silently degrading every master verdict. The writer records one
+more signal the tallies cannot show: `pr-evidence-blind` fires when the
+analyzer's open-PR list read fails outright (`open PRs unreadable` or
+`invalid PR list` in the report's `errors`), leaving `prs` empty so every
+PR-side tally reads empty while the pass still completes — recurring blind
+analyses become work instead of a permanently clean-looking report. The
+append is
 best-effort: a journal write failure never changes the command's result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.

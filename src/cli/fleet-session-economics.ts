@@ -14,12 +14,20 @@ export async function cmdFleetSessionEconomics(args: string[]): Promise<number> 
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(USAGE); return 0; }
   let input: string | null = null;
   let json = false;
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.session-economics.v1', readOnly: true, error: USAGE.split('\n')[0] }));
+    console.error(USAGE);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--json' && !json) json = true;
     else if (args[i] === '--input' && input === null && args[i + 1] && !args[i + 1]!.startsWith('--')) input = args[++i]!;
-    else { console.error(USAGE); return 2; }
+    else return usageFail();
   }
-  if (input === null) { console.error(USAGE); return 2; }
+  if (input === null) return usageFail();
   let result;
   try {
     const info = await stat(input);

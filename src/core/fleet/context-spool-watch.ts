@@ -18,11 +18,11 @@ import type { BusInboxOptions } from './bus-inbox.js';
 import { drainContextReplySpool, DRAIN_MAX_LIMIT } from './context-spool-drain.js';
 import type { ContextDeliveryStatus } from './context-reply-spool.js';
 
-export const WATCH_MAX_DURATION_MS = 3_600_000;
-export const WATCH_MIN_INTERVAL_MS = 100;
-export const WATCH_MAX_INTERVAL_MS = 60_000;
+const WATCH_MAX_DURATION_MS = 3_600_000;
+const WATCH_MIN_INTERVAL_MS = 100;
+const WATCH_MAX_INTERVAL_MS = 60_000;
 /** Same per-batch bound the drain accepts. */
-export const WATCH_MAX_LIMIT = DRAIN_MAX_LIMIT;
+const WATCH_MAX_LIMIT = DRAIN_MAX_LIMIT;
 
 export interface ContextSpoolWatchOptions {
   spoolDir: string;

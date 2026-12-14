@@ -69,7 +69,7 @@ export async function readSlots(): Promise<LaneSlotRead[] | null> {
 }
 
 /** Read every input once. Read-only; a reader that fails leaves its numbers unknown. */
-export async function readPulseLanesInputs(runsDir: string, now: number, readSlotRows: () => Promise<LaneSlotRead[] | null> = readSlots): Promise<PulseLanesInputs> {
+async function readPulseLanesInputs(runsDir: string, now: number, readSlotRows: () => Promise<LaneSlotRead[] | null> = readSlots): Promise<PulseLanesInputs> {
   const quiet = <T>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
   const [throughput, slots] = await Promise.all([
     quiet(readThroughput({ runsDir, now, hours: PULSE_WINDOW_H, by: 'lane', metricsPath: join(runsDir, 'metrics', 'jobs.jsonl') })),

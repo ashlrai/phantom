@@ -1,8 +1,8 @@
 /**
  * `phm comms-agent status|run|drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..200>] [--json]`.
  * `phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
- * `phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--json]`.
- * `phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--json]`.
+ * `phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <n>] [--frame <cli>] [--json]`.
+ * `phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--frame <cli>] [--json]`.
  * `phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..200>] [--dir <runs>] [--json]`.
  * `phm comms-agent intake --file <path|-> [--dir <runs>] [--json]`.
  * Thin handler. The role, triage, intake and send policy live in src/core/comms-agent/.
@@ -21,23 +21,24 @@ import { COMMS_INTAKE_MAX_FILE_BYTES, intakeCommsInbox } from '../core/comms-age
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { readStableRegularFile } from '../core/util/stable-file-read.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
-import { frameCommsDrafts, frameCommsInbox } from '../core/agents/bus-cli-adapters.js';
+import { frameCommsArchive, frameCommsDrafts, frameCommsInbox, frameCommsRuns } from '../core/agents/bus-cli-adapters.js';
 
 const USAGE = `phm comms-agent status [--dir <runs>] [--json]
 phm comms-agent run [--lanes <lane,lane>] [--dir <runs>] [--json]
 phm comms-agent drafts [--status pending|sent|all] [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--id <draft-id>] [--message-id <inbox-message-id>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent inbox [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
-phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--dir <runs>] [--json]
-phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--dir <runs>] [--json]
+phm comms-agent archive [--transport <transport>] [--class <class>] [--from <sender>] [--id <message-id>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_DRAFTS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
+phm comms-agent runs [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_RUNS_LIMIT_MAX}>] [--frame <cli>] [--dir <runs>] [--json]
 phm comms-agent sends [--transport <transport>] [--to <recipient>] [--contains <text>] [--since <15m|2h|1d|ISO|epoch>] [--before <when>] [--limit <1..${COMMS_SENDS_LIMIT_MAX}>] [--dir <runs>] [--json]
 phm comms-agent intake --file <path|-> [--dir <runs>] [--json]
 The Comms role is under the Leader. The router picks the lane; none is hard-coded.
 Sends require an owner standing approval. See docs/COMMS-AGENT.md.
---frame <cli> (${BUS_CLIS.join(', ')}) prints the drafts or inbox page as one bounded
-block marked untrusted under BEGIN/END UNTRUSTED COMMS AGENT DRAFTS or BEGIN/END
-UNTRUSTED COMMS AGENT INBOX markers — data only, never execution authority — with
---json carrying it as framed beside the full read; it applies to the drafts and
-inbox verbs only.`;
+--frame <cli> (${BUS_CLIS.join(', ')}) prints the drafts, inbox, archive or runs page as one
+bounded block marked untrusted under BEGIN/END UNTRUSTED COMMS AGENT DRAFTS,
+BEGIN/END UNTRUSTED COMMS AGENT INBOX, BEGIN/END UNTRUSTED COMMS AGENT ARCHIVE or
+BEGIN/END UNTRUSTED COMMS AGENT RUNS markers — data only, never execution
+authority — with --json carrying it as framed beside the full read; it applies
+to those four read verbs only.`;
 
 const VERBS = ['status', 'run', 'drafts', 'inbox', 'archive', 'runs', 'sends', 'intake'] as const;
 
@@ -136,16 +137,17 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   // identity — while --message-id is drafts-only; --since/--before window
   // the drafts, inbox, archive, runs and sends reads — drafts on createdAt,
   // inbox and archive on the feeder's receivedAt stamp, runs on the pass's
-  // completion `at`, sends on the send's own `at`. --frame marks either
-  // read's page untrusted, so it stays on drafts and inbox — archive is a
-  // journal read like runs and sends and takes no frame. Runs narrows the
-  // run journal on the fields a pass record keeps — --contains over the
-  // laneReason and per-message triage summary text, the at window and
-  // --limit — and refuses every record-shaped selector (status,
-  // message-id, class, from, id, transport) and --frame, none of which a
-  // run record carries. Sends narrows the send-log ledger on the fields a
-  // send record keeps — transport, recipient (--to exact, --contains
-  // partial), the at window and --limit — and refuses the
+  // completion `at`, sends on the send's own `at`. --frame marks a read's
+  // page untrusted, so it stays on the four reads whose rows carry
+  // mail-derived or agent-authored text — drafts, inbox, archive and runs —
+  // and off sends, whose rows are routing metadata only, and off the write
+  // verbs. Runs narrows the run journal on the fields a pass record keeps —
+  // --contains over the laneReason and per-message triage summary text, the
+  // at window and --limit — and refuses every record-shaped selector
+  // (status, message-id, class, from, id, transport), none of which a run
+  // record carries. Sends narrows the send-log ledger on the fields a send
+  // record keeps — transport, recipient (--to exact, --contains partial),
+  // the at window and --limit — and refuses the
   // drafts/inbox/archive-only selectors (status, message-id, class, from,
   // id) and --frame, none of which a send record carries.
   const draftsOnlyFlags = [statusFlag, toFlag, messageIdFlag];
@@ -160,7 +162,7 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
     return usageFail();
   }
   if (verb === 'runs'
-      && [...draftsOnlyFlags, frameFlag, transportFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
+      && [...draftsOnlyFlags, transportFlag, idFlag, classFlag, fromFlag].some(flag => flag.value !== undefined)) {
     return usageFail();
   }
   if (verb === 'sends'
@@ -169,14 +171,14 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
   }
   if (verb === 'drafts' && (classFlag.value !== undefined || fromFlag.value !== undefined)) return usageFail();
   if ((verb === 'inbox' || verb === 'archive') && draftsOnlyFlags.some(flag => flag.value !== undefined)) return usageFail();
-  if (verb === 'archive' && frameFlag.value !== undefined) return usageFail();
   // --file feeds intake only, and intake cannot run without it: on the
   // other verbs it is a usage error rather than silently ignored input.
   if (verb !== 'intake' && fileIndex >= 0) return usageFail();
   if (verb === 'intake' && intakeFile === undefined) return usageFail();
-  // --frame is a read-verb flag on drafts and inbox: one of the five session
-  // CLIs, never a flag-looking or missing value — the same rule every bus read applies.
-  if ((verb === 'drafts' || verb === 'inbox') && frameFlag.value !== undefined
+  // --frame is a read-verb flag on drafts, inbox, archive and runs: one of
+  // the five session CLIs, never a flag-looking or missing value — the same
+  // rule every bus read applies.
+  if (['drafts', 'inbox', 'archive', 'runs'].includes(verb) && frameFlag.value !== undefined
       && !(BUS_CLIS as readonly string[]).includes(frameFlag.value)) return usageFail();
   if (verb === 'drafts') {
     if (statusFlag.value !== undefined) {
@@ -346,11 +348,25 @@ export async function cmdCommsAgent(args: string[], options: { stdin?: Readable 
       return 0;
     }
     if (verb === 'archive') {
-      emit(json, await commsArchive(runsDir, {}, inboxFilter));
+      const result = await commsArchive(runsDir, {}, inboxFilter);
+      if (frameFlag.value !== undefined) {
+        const framed = frameCommsArchive(frameFlag.value as BusCli, result);
+        if (json) emit(true, { ...result, framed });
+        else console.log(framed);
+        return 0;
+      }
+      emit(json, result);
       return 0;
     }
     if (verb === 'runs') {
-      emit(json, await commsRuns(runsDir, runsFilter));
+      const result = await commsRuns(runsDir, runsFilter);
+      if (frameFlag.value !== undefined) {
+        const framed = frameCommsRuns(frameFlag.value as BusCli, result);
+        if (json) emit(true, { ...result, framed });
+        else console.log(framed);
+        return 0;
+      }
+      emit(json, result);
       return 0;
     }
     if (verb === 'sends') {

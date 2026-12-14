@@ -122,7 +122,7 @@ export function readReleases(repos: string[], now: number, run?: ReleaseRunner):
 }
 
 /** Read every input once. Read-only; a reader that fails leaves its numbers unknown. */
-export async function readPulseInputs(runsDir: string, now: number, run?: ReleaseRunner): Promise<PulseInputs> {
+async function readPulseInputs(runsDir: string, now: number, run?: ReleaseRunner): Promise<PulseInputs> {
   const quiet = <T>(read: Promise<T>): Promise<T | null> => read.catch(() => null);
   const metricsPath = join(runsDir, 'metrics', 'jobs.jsonl');
   // One window at a time keeps at most one ledger tail in memory.

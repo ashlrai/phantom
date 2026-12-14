@@ -352,3 +352,34 @@ export async function readClaimExecution(deps: ClaimExecutionDeps = {}): Promise
   } catch { /* an unreadable ledger is reported, never thrown */ }
   return joinClaimExecution(board, workers, now);
 }
+
+/**
+ * The human-readable lines `phm fleet claim-execution` prints — one head
+ * naming the as-of stamp, the two source states and `authority=none`, a
+ * `counts` line, then one row per report row and the fixed sanitized
+ * `reasons` when any fired. Every field the report carries is already
+ * gated before it reaches a row: identity labels pass the surface-owner
+ * safe-token rule or read 'UNKNOWN', `jobId` is null or a validated
+ * `RQ-…` token, `state` is the closed union, `worker` fields satisfy the
+ * process reader's contract and `expiresInSeconds` is a computed integer
+ * — so no interpolated value can carry a line break, control or format
+ * character and the lines need no second flattening. The `note`
+ * authority line stays on the `--json` document; the head's
+ * `authority=none` carries the same verdict in one token, and an
+ * `UNKNOWN` job or worker age prints the word, never a guessed value.
+ */
+export function claimExecutionLines(report: ClaimExecutionReport): string[] {
+  const lines = [
+    `claim execution as of ${report.asOf} ledger=${report.ledger} processes=${report.processes} authority=${report.authority}`,
+    `counts running=${report.counts.running} claimed-no-worker=${report.counts.claimedNoWorker} unknown=${report.counts.unknown}`,
+  ];
+  for (const row of report.rows) {
+    const worker = row.worker === null ? ''
+      : ` worker pid=${row.worker.pid} lane=${row.worker.lane} tier=${row.worker.tier}` +
+        ` age=${row.worker.ageSeconds === null ? 'unknown' : `${row.worker.ageSeconds}s`}`;
+    lines.push(`claim=${row.claimId} agent=${row.agent} repo=${row.repo}` +
+      ` job=${row.jobId ?? 'none'} state=${row.state} expiresIn=${row.expiresInSeconds}s${worker}`);
+  }
+  if (report.reasons.length > 0) lines.push(`reasons: ${report.reasons.join('; ')}`);
+  return lines;
+}

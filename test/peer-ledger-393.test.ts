@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetPeerLedger } from '../src/cli/fleet-peer-ledger.js';
-import { readPeerLedger, type PeerLedgerReport } from '../src/core/agentnet/peer-ledger.js';
+import { readPeerLedger, type PeerLedgerReport, type PeerPairSelector } from '../src/core/agentnet/peer-ledger.js';
 
 const UUID = '123e4567-e89b-12d3-a456-426614174000';
 const NOW = 1_800_000_000_000, HOUR = 3_600_000;
@@ -80,6 +80,39 @@ describe('cmdFleetPeerLedger', () => {
   });
   it('rejects unknown arguments with 2', async () => {
     expect(await cmdFleetPeerLedger(['--bogus'])).toBe(2);
+  });
+  it('frames the read for a session CLI', async () => {
+    write([row('agent0', 'agent1', NOW - 1000)]);
+    expect(await cmdFleetPeerLedger(['--frame', 'claude'], { read })).toBe(0);
+    expect(out).toContain('BEGIN UNTRUSTED AGENT BUS PEER LEDGER');
+    expect(out).toContain('END UNTRUSTED AGENT BUS PEER LEDGER');
+    expect(out).toContain('agent0 -> agent1  1/6  remaining 5');
+    // The framed block is the only output — the same lines the plain read
+    // prints, never a second unframed copy beside it.
+    expect(out.trim().startsWith('BEGIN UNTRUSTED AGENT BUS PEER LEDGER')).toBe(true);
+    expect(out.trim().endsWith('END UNTRUSTED AGENT BUS PEER LEDGER')).toBe(true);
+  });
+  it('accepts --frame=<cli> and carries framed beside the JSON report', async () => {
+    write([row('agent0', 'agent1', NOW - 1000)]);
+    expect(await cmdFleetPeerLedger(['--frame=codex', '--json'], { read })).toBe(0);
+    const report = JSON.parse(out);
+    expect(report.status).toBe('ok');
+    expect(report.framed).toContain('BEGIN UNTRUSTED AGENT BUS PEER LEDGER');
+    expect(report.framed).toContain('agent0 -> agent1');
+  });
+  it('frames a pair lookup the same way', async () => {
+    write([row('agent0', 'agent1', NOW - 1000)]);
+    const pairRead = (pair?: PeerPairSelector) =>
+      readPeerLedger({ busRoot: root, now: () => NOW, pair });
+    expect(await cmdFleetPeerLedger(['--frame', 'devin', '--from-agent', 'agent0', '--target', 'agent1'], { read: pairRead })).toBe(0);
+    expect(out).toContain('pair lookup: agent0 -> agent1 (matched)');
+    expect(out).toContain('BEGIN UNTRUSTED AGENT BUS PEER LEDGER');
+  });
+  it('rejects a bad or repeated --frame with 2', async () => {
+    expect(await cmdFleetPeerLedger(['--frame', 'bogus'])).toBe(2);
+    expect(await cmdFleetPeerLedger(['--frame'])).toBe(2);
+    expect(await cmdFleetPeerLedger(['--frame', 'claude', '--frame', 'codex'])).toBe(2);
+    expect(await cmdFleetPeerLedger(['--frame='])).toBe(2);
   });
   it('exits 1 when the reader throws', async () => {
     const throwing = (): PeerLedgerReport => { throw new Error('boom secret'); };

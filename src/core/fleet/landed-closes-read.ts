@@ -34,12 +34,14 @@ export async function readLandedCloses(runsDir: string = defaultRunsDir(), now: 
     const handle = await open(join(runsDir, 'queue', 'landed-closes.jsonl'), 'r');
     try {
       const { size } = await handle.stat();
-      const start = Math.max(0, size - MAX_BYTES);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, size - MAX_BYTES - 1);
       const buf = Buffer.alloc(size - start);
       const { bytesRead } = await handle.read(buf, 0, buf.length, start);
       text = buf.toString('utf8', 0, bytesRead);
       // A tail read can begin mid-line; that fragment is never a valid row.
-      if (start > 0) text = text.slice(text.indexOf('\n') + 1);
+      if (start > 0) text = text.slice(text.indexOf('\n') < 0 ? text.length : text.indexOf('\n') + 1);
     } finally {
       await handle.close();
     }

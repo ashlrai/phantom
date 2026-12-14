@@ -70,7 +70,34 @@
  * "which of my claims leased P0 mail, a reply to envelope X, or a
  * failed result receipt" is one filtered journal read; a row whose
  * message cannot be resolved, or whose body carries no such field,
- * names no provable value and never matches either.
+ * names no provable value and never matches either. The resolved
+ * message's `job` feed annotation feeds the same reconciliation verdict
+ * every sibling work read's `--diverged` applies —
+ * `busWorkJobDivergedResult` over the feed job the leased body's primary
+ * job citation resolves to — so "which of my claimed envelopes concern
+ * work that reported a terminal outcome but was never reconciled" is
+ * one filtered journal read; a row whose message cannot be resolved,
+ * names no primary job citation, or whose feed state cannot prove the
+ * verdict never matches — unknown stays out, never a widened match. The
+ * same annotation feeds the cited job's own attribute filters every
+ * sibling work read carries — `--provider` the feed job's provider,
+ * `--status` its newest accepted `work.status` state and `--tier` the
+ * dispatch tier its `work.post` announcement declared — so "which of my
+ * claimed envelopes concern jobs announced for provider X, currently
+ * blocked, or dispatched at frontier tier" is one filtered journal read;
+ * a row whose message cannot be resolved, names no primary job citation,
+ * or whose feed state cannot prove the attribute never matches either.
+ * The same annotation's `owner` — the `work.post` announcement's sender,
+ * the job's announcer — feeds the `--announcer`/`--exclude-announcer`
+ * pair under the same `busWorkFeedOwnerMatcher` identity-label resolution
+ * `claim list --announcer`, `work claim-next --announcer` and the feed
+ * `--owner`/`--exclude-owner` filters apply, named `announcer` because
+ * `owner`/`excludeOwner` already name the claim holder on this read, so
+ * "which of my claimed envelopes concern jobs announced by agent X, or
+ * by anyone but X" is one filtered journal read; a row whose message
+ * cannot be resolved, names no primary job citation, or whose feed state
+ * cannot prove the announcer satisfies neither verdict and never
+ * matches either — unknown stays out, never a widened match.
  *
  * Rows sort newest `receivedAt` first (the claimed envelope's arrival, id
  * then cursor breaking ties), the recency order a claim-journal read
@@ -86,9 +113,11 @@ import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentRegistry } from './bus-identity.js';
 import { busBodyFallbackSummary, busBodyInReplyTo, busBodyJobId, busBodyJobIds, busBodySummary, busReadContains,
   busReadContainsMatch, jobAnnotationFromFeed, type BusEnvelopeLookupJob } from './bus-unified.js';
-import { WORK_RESULT_OUTCOMES, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyResultOutcome, busBodyThread,
-  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, type WorkResultOutcome } from './bus-v2-schema.js';
-import { busWorkFeedRepoKey, readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, busBodyClaimKeys, busBodyKind, busBodyRepo,
+  busBodyResultOutcome, busBodyThread, claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema,
+  type Participant, type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
+import { busWorkFeedOwnerMatcher, busWorkFeedRepoKey, busWorkJobDivergedResult, readBusWorkFeed,
+  type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The lifecycle state one journal row reports, computed against the read clock. */
@@ -358,6 +387,98 @@ export interface BusWorkClaimsListOptions {
    */
   result?: WorkResultOutcome;
   /**
+   * When true, keep only rows whose leased envelope's resolved `job`
+   * annotation — the live feed state of the body's primary job citation,
+   * the same `BusEnvelopeLookupJob` `agents bus show` resolves — reports
+   * `feed:'ok'` with a job `busWorkJobDivergedResult` flags diverged: the
+   * job's newest retained terminal `work.result` citation postdates its
+   * last status move while it still reads open, the same reconciliation
+   * verdict `work feed --diverged`, `work statuses --diverged`,
+   * `claim list --diverged`, `work claim-next --diverged` and
+   * `work mine --diverged` apply. "Which of my claimed envelopes concern
+   * work that reported an outcome but was never reconciled" is one
+   * filtered journal read instead of a `work feed --diverged` page
+   * cross-referenced against this list by hand. The verdict reads only
+   * the annotation the row already carries, so it costs no extra store
+   * read; a row whose message cannot be resolved, names no primary job
+   * citation, or whose feed state is refused/unavailable/absent names no
+   * provable divergence and never matches — unknown stays out of the
+   * verdict, the same rule every sibling `--diverged` read keeps.
+   */
+  diverged?: boolean;
+  /**
+   * When set, keep only rows whose leased envelope's resolved `job`
+   * annotation reports `feed:'ok'` with a job whose provider is this
+   * PROVIDERS member — the provider the `work.post` announcement resolved
+   * to, the same verdict `work feed --provider`, `work statuses
+   * --provider` and `work claim-next --provider` apply, decided over the
+   * primary job citation's live feed state the row already carries. "Which
+   * of my claimed envelopes concern jobs announced for provider X" is one
+   * filtered journal read; a row whose message cannot be resolved, names
+   * no primary job citation, or whose feed state cannot prove the
+   * provider never matches — unknown stays out, never a widened match.
+   */
+  provider?: Participant['provider'];
+  /**
+   * When set, keep only rows whose leased envelope's resolved `job`
+   * annotation reports `feed:'ok'` with a job whose status is this
+   * WORK_STATUSES member — the job's newest accepted `work.status`
+   * receipt's state, the same verdict `work feed --status` and `work
+   * statuses --status` apply, decided over the primary job citation's
+   * live feed state the row already carries. "Which of my claimed
+   * envelopes concern jobs currently blocked, failed or still queued" is
+   * one filtered journal read; a row whose message cannot be resolved,
+   * names no primary job citation, or whose feed state cannot prove the
+   * status never matches — unknown stays out, never a widened match.
+   */
+  status?: WorkJob['status'];
+  /**
+   * When set, keep only rows whose leased envelope's resolved `job`
+   * annotation reports `feed:'ok'` with a job whose announcement declared
+   * this dispatch tier — the `work.post` body's own `dispatch.tier`, the
+   * same verdict `work feed --tier`, `work statuses --tier` and `work
+   * claim-next --tier` apply, decided over the primary job citation's
+   * live feed state the row already carries. A job announcing no dispatch
+   * spec declares no tier and never matches, the same "unknown stays
+   * out" rule the feed keeps; a row whose message cannot be resolved,
+   * names no primary job citation, or whose feed state cannot prove the
+   * tier never matches either.
+   */
+  tier?: WorkDispatch['tier'];
+  /**
+   * When set, keep only rows whose leased envelope's resolved `job`
+   * annotation reports `feed:'ok'` with a job whose `owner` — the
+   * `work.post` announcement's sender, the job's announcer — matches
+   * this routing ref under the same `busWorkFeedOwnerMatcher`
+   * identity-label resolution `claim list --announcer`, `work
+   * claim-next --announcer` and the feed `--owner` filter apply,
+   * decided over the primary job citation's live feed state the row
+   * already carries. Named `announcer`, not `owner`, because
+   * `owner`/`excludeOwner` already name the claim holder on this read.
+   * "Which of my claimed envelopes concern jobs announced by agent X"
+   * is one filtered journal read; a row whose message cannot be
+   * resolved, names no primary job citation, or whose feed state cannot
+   * prove the announcer never matches — unknown stays out, never a
+   * widened match.
+   */
+  announcer?: string;
+  /**
+   * When set, keep only rows whose leased envelope's resolved `job`
+   * annotation reports `feed:'ok'` with a job whose `owner` announcer
+   * label does NOT match this routing ref under the same
+   * `busWorkFeedOwnerMatcher` identity-label resolution `announcer`
+   * applies, applied inverted — the `claim list --exclude-announcer`,
+   * `work claim-next --exclude-announcer` and feed `--exclude-owner`
+   * counterpart. It composes conjunctively with `announcer` and every
+   * other filter; a row whose message cannot be resolved, names no
+   * primary job citation, or whose feed state cannot prove the
+   * announcer satisfies neither verdict and never matches — the same
+   * "unknown stays out" rule `announcer` keeps, since a row naming no
+   * provable job cannot prove its announcer is anyone but the excluded
+   * ref either.
+   */
+  excludeAnnouncer?: string;
+  /**
    * When set, only rows whose `receivedAt` — the claimed envelope's arrival
    * stamp — lands at or after this epoch-ms cutoff: the inclusive lower
    * bound every bus read's `--since` applies.
@@ -575,6 +696,74 @@ function busWorkClaimRowResult(row: BusWorkClaimRow, result: WorkResultOutcome):
   return row.message.status === 'resolved' && row.message.resultOutcome === result;
 }
 
+/**
+ * The `--diverged` verdict: only a resolved message's `job` feed
+ * annotation can prove the reconciliation divergence — `feed:'ok'` with
+ * a live feed job `busWorkJobDivergedResult` flags. An unresolved row,
+ * a body naming no primary job citation (`job` absent), a feed that
+ * projects no such job (`job:null`) and a refused/unavailable feed state
+ * all name no provable divergence, so they never match — the same
+ * "unknown stays out" rule `--job`'s citation match keeps.
+ */
+function busWorkClaimRowDiverged(row: BusWorkClaimRow): boolean {
+  const job = row.message.status === 'resolved' ? row.message.job : undefined;
+  return job !== undefined && job.feed === 'ok' && job.job !== null &&
+    busWorkJobDivergedResult(job.job) !== undefined;
+}
+
+/**
+ * The feed-job verdict the `--provider`/`--status`/`--tier` filters share:
+ * only a resolved message's primary job citation projecting `feed:'ok'`
+ * with a live job can prove the cited job's attribute — an unresolved
+ * row, a body naming no primary job citation (`job` absent), a feed that
+ * projects no such job (`job:null`) and a refused/unavailable feed state
+ * all name no provable job, so they never match — the same "unknown
+ * stays out" rule `--diverged` and `--job`'s citation match keep.
+ */
+function busWorkClaimRowFeedJob(row: BusWorkClaimRow): BusWorkFeedJob | undefined {
+  const job = row.message.status === 'resolved' ? row.message.job : undefined;
+  return job !== undefined && job.feed === 'ok' ? job.job ?? undefined : undefined;
+}
+
+/** The `--provider` verdict: only the resolved primary job citation's own provider can prove the match. */
+function busWorkClaimRowProvider(row: BusWorkClaimRow, provider: Participant['provider']): boolean {
+  return busWorkClaimRowFeedJob(row)?.provider === provider;
+}
+
+/** The `--status` verdict: only the resolved primary job citation's own feed status can prove the match. */
+function busWorkClaimRowJobStatus(row: BusWorkClaimRow, status: WorkJob['status']): boolean {
+  return busWorkClaimRowFeedJob(row)?.status === status;
+}
+
+/** The `--tier` verdict: only the resolved primary job citation's declared dispatch tier can prove the match — a job announcing no dispatch spec declares none and never matches, the same rule `work feed --tier` keeps. */
+function busWorkClaimRowTier(row: BusWorkClaimRow, tier: WorkDispatch['tier']): boolean {
+  return busWorkClaimRowFeedJob(row)?.dispatch?.tier === tier;
+}
+
+/**
+ * The `--announcer` verdict: only the resolved primary job citation's own
+ * `owner` — the `work.post` announcement's sender, the job's announcer —
+ * can prove the match under the `busWorkFeedOwnerMatcher` identity-label
+ * resolution `claim list --announcer` applies. A row naming no provable
+ * job satisfies neither verdict.
+ */
+function busWorkClaimRowAnnouncer(row: BusWorkClaimRow, match: (owner: string) => boolean): boolean {
+  const job = busWorkClaimRowFeedJob(row);
+  return job !== undefined && match(job.owner);
+}
+
+/**
+ * The `--exclude-announcer` verdict: the same resolved primary job
+ * citation's `owner` announcer label under the matcher applied inverted —
+ * a row naming no provable job cannot prove its announcer is anyone but
+ * the excluded ref, so it satisfies neither verdict, the same "unknown
+ * stays out" rule `--announcer` keeps.
+ */
+function busWorkClaimRowExcludeAnnouncer(row: BusWorkClaimRow, match: (owner: string) => boolean): boolean {
+  const job = busWorkClaimRowFeedJob(row);
+  return job !== undefined && !match(job.owner);
+}
+
 /** The matchers the leased-envelope routing filters share, built once per read. */
 interface BusWorkClaimRouteMatch {
   from?: (value: string) => boolean;
@@ -659,6 +848,28 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (result !== undefined && !(WORK_RESULT_OUTCOMES as readonly string[]).includes(result)) {
     return { status: 'invalid', asOf };
   }
+  // `provider`/`status`/`tier` take the closed enums every sibling work
+  // read's feed-job filters validate — PROVIDERS, WORK_STATUSES and
+  // WORK_TIERS — a bad value is invalid before any store read.
+  const provider = options.provider;
+  if (provider !== undefined && !providerSchema.safeParse(provider).success) {
+    return { status: 'invalid', asOf };
+  }
+  const jobStatus = options.status;
+  if (jobStatus !== undefined && !(WORK_STATUSES as readonly string[]).includes(jobStatus)) {
+    return { status: 'invalid', asOf };
+  }
+  const tier = options.tier;
+  if (tier !== undefined && !(WORK_TIERS as readonly string[]).includes(tier)) {
+    return { status: 'invalid', asOf };
+  }
+  // `announcer`/`excludeAnnouncer` take the same printable routing-label
+  // bound `id`/`job` validate under — the feed-job announcer refs resolve
+  // through `busWorkFeedOwnerMatcher`, never a closed enum.
+  const announcer = options.announcer;
+  if (announcer !== undefined && !ID_LABEL.test(announcer)) return { status: 'invalid', asOf };
+  const excludeAnnouncer = options.excludeAnnouncer;
+  if (excludeAnnouncer !== undefined && !ID_LABEL.test(excludeAnnouncer)) return { status: 'invalid', asOf };
   // The leased-envelope routing refs take the same printable routing-label
   // bound `id`/`job` validate under; `channel`/`topic` the strict
   // channel-name grammar every bus read's room filters share, and `with`
@@ -740,6 +951,16 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   }
   const routeFiltered = route.from !== undefined || route.excludeFrom !== undefined || route.to !== undefined ||
     route.exchange !== undefined || route.channelPrefix !== undefined || route.topic !== undefined;
+  // The announcer filters decide on each cited feed job's `owner` label
+  // through the same `busWorkFeedOwnerMatcher` identity-label resolution
+  // `claim list --announcer`/`--exclude-announcer`, `work claim-next
+  // --announcer`/`--exclude-announcer` and the feed `--owner`/
+  // `--exclude-owner` apply — a ref resolving through the registry
+  // matches every label of that identity and an unresolvable ref or
+  // unreadable registry keeps exact-label matching, so unknown identity
+  // state never widens the filter.
+  const announcerMatch = announcer === undefined ? undefined : busWorkFeedOwnerMatcher(announcer, { root: options.root });
+  const excludeAnnouncerMatch = excludeAnnouncer === undefined ? undefined : busWorkFeedOwnerMatcher(excludeAnnouncer, { root: options.root });
   if (owner !== undefined) {
     const identity = identityOf(owner);
     ownerMatch = { ref: owner, identity: identity ?? null, registry: registryState };
@@ -760,6 +981,12 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
   if (thread !== undefined) rows = rows.filter(row => busWorkClaimRowThread(row, thread));
   if (inReplyTo !== undefined) rows = rows.filter(row => busWorkClaimRowInReplyTo(row, inReplyTo));
   if (result !== undefined) rows = rows.filter(row => busWorkClaimRowResult(row, result));
+  if (options.diverged === true) rows = rows.filter(busWorkClaimRowDiverged);
+  if (provider !== undefined) rows = rows.filter(row => busWorkClaimRowProvider(row, provider));
+  if (jobStatus !== undefined) rows = rows.filter(row => busWorkClaimRowJobStatus(row, jobStatus));
+  if (tier !== undefined) rows = rows.filter(row => busWorkClaimRowTier(row, tier));
+  if (announcerMatch !== undefined) rows = rows.filter(row => busWorkClaimRowAnnouncer(row, announcerMatch));
+  if (excludeAnnouncerMatch !== undefined) rows = rows.filter(row => busWorkClaimRowExcludeAnnouncer(row, excludeAnnouncerMatch));
   if (routeFiltered) rows = rows.filter(row => busWorkClaimRowRoute(row, route));
   if (containsNeedle !== undefined) rows = rows.filter(row => busWorkClaimRowContains(row, containsNeedle));
   if (since !== undefined || before !== undefined) {
@@ -780,4 +1007,22 @@ export function listBusWorkClaims(options: BusWorkClaimsListOptions = {}): BusWo
     ...(page.matched === undefined ? {} : { matched: page.matched, omitted: page.omitted }),
     ...(ownerMatch === undefined ? {} : { owner: ownerMatch }),
     ...(excludeOwnerMatch === undefined ? {} : { excludeOwner: excludeOwnerMatch }) };
+}
+
+/** Human-readable work-claim journal lines shared by `phm agents bus work claims` and `ashlr fleet work-claims`: one line per row — envelope id, claim owner, computed lifecycle state, journal cursor, the claimed envelope's received/lease-until stamps and the completed stamp when a `completedAt` tombstone settles it — then the `claims=… source=…` summary carrying the owner/excludeOwner resolution reports, the matched/omitted page counts and the as-of stamp, so every surface renders the same journal identically. A non-ok result prints its own state line — `invalid` callers print their flag-specific usage message instead, the same split the agents bus dispatcher keeps. */
+export function formatBusWorkClaims(result: BusWorkClaimsListResult): string[] {
+  if (result.status !== 'ok') {
+    return [`${result.status} claims=unknown as-of=${result.asOf}`];
+  }
+  const lines = result.claims.map(row =>
+    `${row.id} owner=${row.owner} state=${row.state} cursor=${row.cursor}` +
+    ` received=${new Date(row.receivedAt).toISOString()} leaseUntil=${new Date(row.leaseUntil).toISOString()}` +
+    `${row.completedAt === null ? '' : ` completed=${new Date(row.completedAt).toISOString()}`}`);
+  const ownerNote = result.owner === undefined ? '' :
+    ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
+  const excludeNote = result.excludeOwner === undefined ? '' :
+    ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
+  const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
+  lines.push(`claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`);
+  return lines;
 }

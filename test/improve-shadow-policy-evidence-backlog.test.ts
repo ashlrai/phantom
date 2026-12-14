@@ -12,6 +12,7 @@ import {
 } from '../src/core/improve/shadow-policy-evidence-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { appendUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
+import { SHADOW_POLICY_NAMES } from '../src/core/router/shadow-policy.js';
 
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
@@ -223,7 +224,9 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
   it('emits one item per policy whose resolved pairs clear both bars', async () => {
     // tune-weights, class-failure-avoidance, ci-first-pass,
     // wall-time-per-merge, review-acceptance, merge-latency,
-    // empty-finish-rate and merge-queue-friction:
+    // empty-finish-rate, merge-queue-friction, review-load,
+    // launch-failure-rate, provider-wall-rate, empty-error-rate and
+    // pool-throttle-rate:
     // MIN_PAIRS resolved pairs each, enough disagreed to clear
     // MIN_DISAGREED — over both bars.
     const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
@@ -236,11 +239,16 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
       ...evidenceRun('merge-latency', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 5, 'RQ-M'),
       ...evidenceRun('empty-finish-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 6, 'RQ-E'),
       ...evidenceRun('merge-queue-friction', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 7, 'RQ-Q'),
+      ...evidenceRun('review-load', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 8, 'RQ-L'),
+      ...evidenceRun('launch-failure-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 9, 'RQ-F'),
+      ...evidenceRun('provider-wall-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 10, 'RQ-P'),
+      ...evidenceRun('empty-error-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 11, 'RQ-X'),
+      ...evidenceRun('pool-throttle-rate', pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED + 12, 'RQ-Y'),
     ];
-    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W'), ...allGood(pairs, 'RQ-R'), ...allGood(pairs, 'RQ-M'), ...allGood(pairs, 'RQ-E'), ...allGood(pairs, 'RQ-Q') };
+    const jobs = { ...allGood(pairs, 'RQ-T'), ...allGood(pairs, 'RQ-C'), ...allGood(pairs, 'RQ-I'), ...allGood(pairs, 'RQ-W'), ...allGood(pairs, 'RQ-R'), ...allGood(pairs, 'RQ-M'), ...allGood(pairs, 'RQ-E'), ...allGood(pairs, 'RQ-Q'), ...allGood(pairs, 'RQ-L'), ...allGood(pairs, 'RQ-F'), ...allGood(pairs, 'RQ-P'), ...allGood(pairs, 'RQ-X'), ...allGood(pairs, 'RQ-Y') };
     const dir = await runsDir('runs-both', { shadow, jobs: outcomeRows(jobs) });
     const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
-    expect(items).toHaveLength(8);
+    expect(items).toHaveLength(13);
     for (const item of items) {
       expect(validBacklogItem(item)).not.toBeNull();
       expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'route-shadow' });
@@ -258,6 +266,11 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     const ml = items.find((i) => i.title.includes("'merge-latency'"))!;
     const ef = items.find((i) => i.title.includes("'empty-finish-rate'"))!;
     const mq = items.find((i) => i.title.includes("'merge-queue-friction'"))!;
+    const rl = items.find((i) => i.title.includes("'review-load'"))!;
+    const lf = items.find((i) => i.title.includes("'launch-failure-rate'"))!;
+    const pw = items.find((i) => i.title.includes("'provider-wall-rate'"))!;
+    const ee = items.find((i) => i.title.includes("'empty-error-rate'"))!;
+    const pt = items.find((i) => i.title.includes("'pool-throttle-rate'"))!;
     expect(tw.prompt).toContain('8 resolved record');
     expect(tw.prompt).toContain('6 disagreed');
     expect(cfa.prompt).toContain('3 disagreed');
@@ -267,9 +280,41 @@ describe('shadowPolicyEvidenceBacklogItems', () => {
     expect(ml.prompt).toContain('opened-to-merged latency');
     expect(ef.prompt).toContain('empty-finish rate');
     expect(mq.prompt).toContain('merge-queue friction rate');
+    expect(rl.prompt).toContain('review-gate findings count');
+    expect(lf.prompt).toContain('launch-failure rate');
+    expect(pw.prompt).toContain('provider-wall rate');
+    expect(ee.prompt).toContain('empty-error rate');
+    expect(pt.prompt).toContain('slot-throttle rate');
     // Stable ids: a refresh re-derives the same item, never a twin.
     const again = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
+  });
+
+  it('emits for every registered policy past the bars — the registry, not a lagging literal, bounds the feed', async () => {
+    // The retired fixed cap (14) predated most of the registry: policies
+    // ranked below it by resolved pairs could never surface a promotion
+    // item. Every registered policy crossing both bars must emit — the
+    // feed's bound derives from SHADOW_POLICY_NAMES itself.
+    expect(SHADOW_POLICY_NAMES.length).toBeGreaterThan(14);
+    const pairs = SHADOW_POLICY_EVIDENCE_MIN_PAIRS;
+    const shadow: string[] = [];
+    const jobs: Record<string, 'good'> = {};
+    SHADOW_POLICY_NAMES.forEach((policy, i) => {
+      const prefix = `RQ-V${String(i).padStart(2, '0')}`;
+      shadow.push(...evidenceRun(policy, pairs, SHADOW_POLICY_EVIDENCE_MIN_DISAGREED, prefix));
+      Object.assign(jobs, allGood(pairs, prefix));
+    });
+    const dir = await runsDir('runs-registry', { shadow, jobs: outcomeRows(jobs) });
+    const items = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    expect(items).toHaveLength(SHADOW_POLICY_NAMES.length);
+    for (const item of items) {
+      expect(validBacklogItem(item)).not.toBeNull();
+      expect(item).toMatchObject({ priority: 3, area: 'route-shadow' });
+      expect(item.id).toMatch(/^shadow-policy-evidence-[0-9a-f]{16}$/);
+    }
+    // An explicit limit still bounds the call below the registry size.
+    const capped = await shadowPolicyEvidenceBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS), limit: 3 });
+    expect(capped).toHaveLength(3);
   });
 
   it('emits nothing below the pairs bar, below the disagreed bar, or with unresolved outcomes', async () => {

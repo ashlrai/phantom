@@ -216,3 +216,26 @@ it('loads through the fleet subcommand registry', async () => {
   expect(typeof mod['cmdFleetQueueShape']).toBe('function');
   expect(mod['queueShape']).toBe(queueShape);
 });
+
+it('answers --json usage refusals with the report envelope on stdout', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  // --json can sit after the flag that fails, so the envelope reads it off
+  // raw argv — the same rule fleet supply's work mode follows. A usage
+  // refusal is not queue evidence, so it answers with the envelope rather
+  // than fabricating a degraded queue reading.
+  for (const args of [['--json', '--factor', 'abc'], ['--factor', '0', '--json'], ['--json', '--bogus'], ['--json', '--json']]) {
+    log.mockClear();
+    expect(await cmdFleetQueueShape(args)).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({
+      schema: 'fleet.queue-shape.v1', readOnly: true, error: expect.stringContaining('Usage: phm fleet queue-shape'),
+    });
+    expect(err).toHaveBeenCalled();
+  }
+  // Text mode keeps the refusal on stderr and prints nothing to stdout.
+  log.mockClear();
+  err.mockClear();
+  expect(await cmdFleetQueueShape(['--bogus'])).toBe(2);
+  expect(log).not.toHaveBeenCalled();
+  expect(err).toHaveBeenCalled();
+});

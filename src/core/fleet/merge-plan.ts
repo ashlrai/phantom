@@ -68,9 +68,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 // Rows
 // ---------------------------------------------------------------------------
 
-export type MergePlanState = 'OPEN' | 'MERGED' | 'CLOSED';
+type MergePlanState = 'OPEN' | 'MERGED' | 'CLOSED';
 
-export interface MergePlanCheck {
+interface MergePlanCheck {
   name: string;
   /** Check conclusion/state, upper-cased (SUCCESS, FAILURE, QUEUED, NEUTRAL, …). */
   conclusion: string;
@@ -95,7 +95,7 @@ export interface MergePlanPr extends MergeBatchPr {
   autoMerge: boolean | null;
 }
 
-export interface MergePlanParseOk {
+interface MergePlanParseOk {
   ok: true;
   kind: 'gh-pr-list' | 'merge-backlog' | 'pr-hygiene';
   repo: string | null;
@@ -110,7 +110,7 @@ export interface MergePlanParseOk {
   /** True when at least one row carried a body column. */
   hasBodyEvidence: boolean;
 }
-export type MergePlanParse = MergePlanParseOk | { ok: false; reason: string };
+type MergePlanParse = MergePlanParseOk | { ok: false; reason: string };
 
 const CHECK_FAILURE = new Set(['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE']);
 
@@ -137,7 +137,7 @@ const autoMergeOf = (value: unknown): boolean | null => {
 };
 
 export type OpenPrRecoveryAction = 'update-branch' | 'arm-auto-merge' | 'needs-recut' | 'needs-fix' | 'leave';
-export interface OpenPrRecoveryDecision { action: OpenPrRecoveryAction; reason: string }
+interface OpenPrRecoveryDecision { action: OpenPrRecoveryAction; reason: string }
 
 /**
  * Classify an already-selected open PR from the four requested gh pr view
@@ -303,7 +303,7 @@ export function parseMergePlanPrs(raw: unknown): MergePlanParse {
 // Scoreboard
 // ---------------------------------------------------------------------------
 
-export interface MergePlanStats { n: number; p50: number; p90: number; max: number }
+interface MergePlanStats { n: number; p50: number; p90: number; max: number }
 
 const percentile = (sorted: number[], p: number): number =>
   sorted[Math.max(0, Math.ceil((p / 100) * sorted.length) - 1)]!;
@@ -360,7 +360,7 @@ export function failureCauses(prs: readonly MergePlanPr[]): { causes: FailureCau
   return { causes: rank(byCause), checks: rank(byCheck, 'check-failure:') };
 }
 
-export interface MergePlanOptions {
+interface MergePlanOptions {
   /** Owner/name hint when the snapshot itself carries none. */
   repo?: string | null;
   /** Window for merges/closes rates; default 24. */
@@ -539,7 +539,7 @@ export function planMergePlan(parsed: MergePlanParseOk, opts: MergePlanOptions =
 // Before/after
 // ---------------------------------------------------------------------------
 
-export interface MergePlanDelta {
+interface MergePlanDelta {
   previous_generatedAt: string;
   open: number | null;
   merged_rows: number | null;

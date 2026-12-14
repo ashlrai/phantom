@@ -9,7 +9,7 @@ export const LANE_BACKENDS: Readonly<Record<BudgetPool, EngineId | null>> = {
 export type LaneSlots = Partial<Record<BudgetPool, number | null>>;
 /** Advisory measured quality from the pass^k suite (eval.lane-scores.v1); a
  * pool without a measured row stays unknown — null, never defaulted. */
-export interface LaneEvalScore { pass1: number; passPowK: number | null; trials: number }
+interface LaneEvalScore { pass1: number; passPowK: number | null; trials: number }
 export type LaneEvalScores = Partial<Record<BudgetPool, LaneEvalScore>>;
 export interface LaneResourceSnapshot {
   budgets: PoolBudgetSnapshot;

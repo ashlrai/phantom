@@ -26,6 +26,12 @@ it('lets a convention verb handle its own help', async () => {
   expect(log).not.toHaveBeenCalledWith(expect.stringContaining('fleet control plane'));
 });
 
+it('answers --help alongside other flags on the lane utilization reports', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await cmdFleet(['dead-heads', '--json', '--help'])).toBe(0);
+  expect(log).toHaveBeenCalledWith(expect.stringContaining('fleet dead-heads'));
+});
+
 it('keeps new convention verbs out of the central dispatcher', () => {
   const source = readFileSync(new URL('../src/cli/fleet.ts', import.meta.url), 'utf8');
   expect(source.match(/if \(args\[0\] === '/g)?.length ?? 0,

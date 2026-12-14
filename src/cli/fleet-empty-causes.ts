@@ -38,12 +38,15 @@ async function readTailInner(path: string, size: number): Promise<{ text: string
     file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const info = await file.stat();
     if (!info.isFile()) return null;
-    const length = Math.min(info.size, size);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, info.size - size - 1);
+    const length = info.size - start;
     const bytes = Buffer.alloc(length);
-    const { bytesRead } = await file.read(bytes, 0, length, info.size - length);
+    const { bytesRead } = await file.read(bytes, 0, length, start);
     const text = bytes.subarray(0, bytesRead).toString('utf8');
     // A cut tail starts mid-line; drop the torn first line.
-    return { text: info.size > size ? text.slice(text.indexOf('\n') + 1) : text, truncated: info.size > size };
+    return { text: start > 0 ? text.slice(text.indexOf('\n') + 1) : text, truncated: start > 0 };
   } catch { return null; } finally { await file?.close(); }
 }
 

@@ -28,12 +28,12 @@ import { laneYieldFor, YIELD_HIGH, type LaneYieldRow } from './lane-yield-weight
 import { lowYieldReason, type LaneYieldStats } from './lane-yield-verdict.js';
 import type { LaneTargetRow, LaneTargetsV1 } from './runs-lane-targets.js';
 
-export type LaneSkipKind = 'snapshot' | 'held' | 'no-target' | 'full' | 'paid-unproven' | 'excluded' | 'lacks-capability' | 'low-yield';
+type LaneSkipKind = 'snapshot' | 'held' | 'no-target' | 'full' | 'paid-unproven' | 'excluded' | 'lacks-capability' | 'low-yield';
 
 /** `code` is set only for `lacks-capability`, e.g. "route_skip: lane lacks gh". */
 export interface LaneSkip { lane: string; kind: LaneSkipKind; reason: string; code?: RouteSkipCode }
 
-export interface LaneRouteInput {
+interface LaneRouteInput {
   targets: LaneTargetsV1;
   /** Running jobs per lane. Missing means 0. */
   live?: Readonly<Record<string, number>>;

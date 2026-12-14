@@ -87,7 +87,7 @@ function buildSummary(runId: string, from: string, to: string, outcome: GraphRun
  * so transport dedupe recognizes a retried post as a duplicate. Returns null
  * when the outcome is not terminal or cannot fit the wire contract.
  */
-export function terminalSummaryEnvelope(runId: string, from: string, to: string, outcome: GraphRunOutcome): BusEnvelope | null {
+function terminalSummaryEnvelope(runId: string, from: string, to: string, outcome: GraphRunOutcome): BusEnvelope | null {
   return TERMINAL_STATUSES.includes(outcome?.status) ? buildSummary(runId, from, to, outcome) : null;
 }
 
