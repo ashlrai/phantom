@@ -25,6 +25,7 @@ export const WINDOWS_FAST_TESTS = Object.freeze([
   'test/pool-pace-stops.test.ts',
   'test/queue-order.test.ts',
   'test/queue-replace-text.test.ts',
+  'test/recut-loop.test.ts',
 ]);
 
 // Narrow OS-dependent source and regression suites (symlinks/O_NOFOLLOW,
