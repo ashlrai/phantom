@@ -102,8 +102,11 @@ export interface NodeRow {
    * `capsLanePlan` names the local-model half `capsNeeded` excludes: the
    * sorted union of required local-model caps the lane plan owns, so a
    * fenced count with an empty `capsNeeded` still says which caps a
-   * `phm node lanes` re-derivation — not a `--caps` paste — would serve. */
-  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[] } | Unknown;
+   * `phm node lanes` re-derivation — not a `--caps` paste — would serve.
+   * `capsVersion` names the other join-managed half `capsNeeded` excludes:
+   * the sorted union of required `phm-<version>` build caps, so the same
+   * fenced count still says which build the node must run. */
+  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | Unknown;
   freeSlots: number | Unknown;
   /** Every live session on this computer joined without a `--slots` bound and
    * no measured beat has written one since — the standalone registry's
@@ -448,6 +451,7 @@ function buildNodesView(
       const fencedBy = { caps: 0, auth: 0, declined: 0 };
       const capsNeeded = new Set<string>();
       const capsLanePlan = new Set<string>();
+      const capsVersion = new Set<string>();
       for (const job of state.jobs) {
         const owner = job.owner;
         if (owner === undefined || !routable(job, nowMs)) continue;
@@ -472,7 +476,8 @@ function buildNodesView(
             if (b.startsWith('caps:')) {
               for (const cap of b.slice(5).split(',')) {
                 if (isLocalModelCap(cap)) capsLanePlan.add(cap);
-                else if (!isVersionCap(cap)) capsNeeded.add(cap);
+                else if (isVersionCap(cap)) capsVersion.add(cap);
+                else capsNeeded.add(cap);
               }
             }
           } else if (kind === 'auth') fencedBy.auth++;
@@ -481,7 +486,8 @@ function buildNodesView(
       }
       return { open, fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
         declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort(),
-        ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}) } };
+        ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}),
+        ...(capsVersion.size ? { capsVersion: [...capsVersion].sort() } : {}) } };
     })();
     const openJobs = jobCounts === null ? UNKNOWN : jobCounts.open;
     const fencedJobs = jobCounts === null ? UNKNOWN : jobCounts.fenced;

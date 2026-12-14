@@ -46,7 +46,7 @@ const runHelper: SafariImportExec = async (file, argv, options) => {
  * ancestor containing package.json and reports absence instead of adopting a
  * script that merely shares the path somewhere above the install root.
  */
-export function findSafariImportScript(from: string = fileURLToPath(import.meta.url)): string | null {
+function findSafariImportScript(from: string = fileURLToPath(import.meta.url)): string | null {
   for (let dir = dirname(from); ; dir = dirname(dir)) {
     const candidate = join(dir, 'scripts', 'mac-bridge', 'safari_import.py');
     if (existsSync(candidate)) return candidate;
@@ -66,7 +66,7 @@ const str = (value: unknown): string | undefined => typeof value === 'string' ? 
  * An open dialog is never a finished import: importConfirmed/websitesSignedIn
  * are only reported when the helper itself asserts them.
  */
-export function formatSafariImportResult(mode: string, result: Record<string, unknown>, code: number): string {
+function formatSafariImportResult(mode: string, result: Record<string, unknown>, code: number): string {
   const blocked = obj(result['blocked']);
   const next = str(result['nextAction']);
   if (blocked) {

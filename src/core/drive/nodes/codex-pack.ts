@@ -11,11 +11,11 @@ const MAX_TASK = 64 * 1024;
 /** Review output kept in the result artifact: the last 48 KiB of stdout. */
 export const CODEX_OUTPUT_LIMIT = 48 * 1024;
 
-export type CodexFileReply = { resultRef: string; codex: 'ok' } | { codex: 'error'; packError: CodexPackError };
-export type CodexPackError = 'invalid-request' | 'binary-unavailable' | 'receipt-mismatch' | 'scratch-unavailable' |
+type CodexFileReply = { resultRef: string; codex: 'ok' } | { codex: 'error'; packError: CodexPackError };
+type CodexPackError = 'invalid-request' | 'binary-unavailable' | 'receipt-mismatch' | 'scratch-unavailable' |
   'codex-spawn-failed' | 'codex-timeout' | 'codex-exit-nonzero' | 'result-write-failed';
 
-export interface CodexFileDeps {
+interface CodexFileDeps {
   home?: string;
   resolveBinary?: typeof resolveProviderBinary;
   spawn?: typeof spawn;

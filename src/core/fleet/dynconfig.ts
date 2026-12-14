@@ -390,7 +390,9 @@ export async function readConfigAudit(opts: ConfigOptions & { limit?: number } =
     if (!st.isFile()) throw new Error('not a file');
     const h = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
-      const len = Math.min(st.size, MAX_AUDIT_TAIL);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const len = Math.min(st.size, MAX_AUDIT_TAIL + 1);
       const buf = Buffer.alloc(len);
       await h.read(buf, 0, len, st.size - len);
       const lines = buf.toString('utf8').split('\n');

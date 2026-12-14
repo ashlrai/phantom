@@ -8,6 +8,7 @@
 import { parseLedgerTs } from '../metrics/loop.js';
 import { foldRouterOutcomes } from '../router/outcomes.js';
 import { diskGateFromPublished, diskGateReading, publishedDiskFreeGb, type RunsDiskGate } from './disk-gate.js';
+import { countOf } from './dispatch-router.js';
 import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
 import { DRAIN_IN_FLIGHT, FIX_MAIN_IN_FLIGHT } from './ready-target-inflight.js';
@@ -1272,13 +1273,13 @@ export function renderUnfed(report: UnfedReport): string[] {
     // the reuse-only threshold; stale marks record ordinary market codes.
     const liveMarks = report.diskGate?.reuseOnly !== false &&
       report.diskGuardedRows !== null && report.diskGuardedRows > 0;
-    let unfedLine = `Up to ${report.unfedSlots} unfed slot(s) across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
+    let unfedLine = `Up to ${countOf(report.unfedSlots, 'unfed slot')} across ${report.unfedLanes.join(', ')}; ${report.waiting ?? 'unknown'} rows waiting.`;
     if (report.feedableSlots === 0 && report.fleetStop === null) {
       unfedLine += liveMarks
         ? ' Every row waiting elsewhere is lane-rejected or disk-guarded.'
         : ' Unfed lanes reject every row waiting elsewhere.';
     } else if (report.feedableSlots !== null && report.feedableSlots > 0) {
-      unfedLine += ` Up to ${report.feedableSlots} feedable slot(s) across ${report.feedableLanes.join(', ')}.`;
+      unfedLine += ` Up to ${countOf(report.feedableSlots, 'feedable slot')} across ${report.feedableLanes.join(', ')}.`;
     }
     lines.push(unfedLine);
   }

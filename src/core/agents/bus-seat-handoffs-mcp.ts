@@ -14,7 +14,7 @@
  * same optional filters the CLI flags apply. The result also carries
  * `notices`, the journaled notice-debt ledger the plan read joins —
  * every handoff whose bus or owner notice never confirmed, the set the
- * next eligible apply retries — narrowed by the same `seat`/`job`/`key`/
+ * next apply retries — narrowed by the same `seat`/`job`/`key`/
  * `repo`/`contains` filters plus the `since`/`before` journaled-`createdAt`
  * window while `state`/`pending`/`eligible` leave it whole,
  * with `missing`/`unavailable` reporting the ledger's own honest status.
@@ -31,7 +31,7 @@
  * seats with pending records into ranked items — but no native read
  * answered the fleet-wide planning question an MCP-connected agent
  * actually asks: "which seats are draining or idle with work still to
- * hand off, which seats would apply accept, and what held work would
+ * hand off, which seats a work handoff would accept, and what held work would
  * move" — so it had to shell out to `phm bots handoffs` or reach for
  * the isolated fleet server's `fleet_seat_handoffs`.
  *
@@ -91,7 +91,7 @@ export interface AgentBusSeatHandoffsArgs {
   state?: SeatState['state'];
   /** Keep only seats still carrying pending handoff records — the `--pending` flag; false keeps only seats carrying none. */
   pending?: boolean;
-  /** Keep only seats with this eligibility verdict — true the seats apply would accept, false the seats it would refuse; the `--eligible`/`--ineligible` pair as one JSON boolean. */
+  /** Keep only seats with this work-handoff eligibility verdict — true the seats a work handoff would accept, false the seats it would refuse (notice-debt retries aside); the `--eligible`/`--ineligible` pair as one JSON boolean. */
   eligible?: boolean;
   /** Keep only records whose held work is this job — a `node-job` ref equal to the id or a `bus-claim` key the work feed proves blocks it, the `--job` rule. */
   job?: string;

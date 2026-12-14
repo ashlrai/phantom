@@ -10,7 +10,7 @@ export const VERSE_FLEET_RUNS_CONTROL_PATH = '/api/verse/fleet/runs/control';
 export const JOB_CONTROL_FILE = 'queue/job-control.jsonl';
 export const JOB_CONTROL_SCHEMA = 'fleet.job.control.v1';
 
-export const JOB_CONTROL_ACTIONS = ['pause', 'resume', 'stop', 'move'] as const;
+const JOB_CONTROL_ACTIONS = ['pause', 'resume', 'stop', 'move'] as const;
 export type JobControlAction = (typeof JOB_CONTROL_ACTIONS)[number];
 
 /**

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,8 +10,8 @@ import {
   standingRevertKeys,
   validateRevertOutcomeRecord,
 } from '../src/core/improve/revert-ledger.js';
-import { revertedPrKeys, type RevertOutcomeRecord } from '../src/core/improve/reverted.js';
-import type { LedgerEvent, LedgerRecord, MetricSpec } from '../src/core/improve/outcomes.js';
+import { revertedPrKeys, standingRevertedPrKeys, type RevertOutcomeRecord } from '../src/core/improve/reverted.js';
+import { appendLedger, type LedgerEvent, type LedgerRecord, type MetricSpec } from '../src/core/improve/outcomes.js';
 import type { PostMergeObservation, PostMergeObservationReadResult } from '../src/core/fleet/post-merge-observations.js';
 import type { RouterOutcomeEvidenceRow } from '../src/core/router/outcomes.js';
 import { cmdFleetReverts } from '../src/cli/fleet-reverts.js';
@@ -291,6 +291,64 @@ describe('revertedPrKeys authority-ledger evidence', () => {
 
   it('reads the live authority ledger as no evidence under an empty home', () => {
     expect(revertedPrKeys([], [], emptyScan, noPostMerge).size).toBe(0);
+  });
+});
+
+describe('standingRevertedPrKeys', () => {
+  const metric: MetricSpec = { name: 'gate-ms', direction: 'decrease', runner: { kind: 'npm', script: 'bench:gate' } };
+  const improveFile = (name: string) => join(process.env.ASHLR_HOME!, 'improve', name);
+  // Live fixtures land under the suite's relocated ASHLR_HOME; drop them so
+  // one test's standing keys never leak into the next read.
+  afterEach(() => {
+    rmSync(improveFile('outcomes.jsonl'), { recursive: true, force: true });
+    rmSync(improveFile('revert-outcomes.jsonl'), { recursive: true, force: true });
+  });
+
+  const creditRevertedProposal = (proposalId: string, pr: number) => {
+    appendLedger({ type: 'registered', proposalId, title: `Proposal ${proposalId}`, proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null });
+    appendLedger({ type: 'pr', proposalId, repository: 'ashlrai/phantom', number: pr });
+    appendLedger({ type: 'observed', proposalId, observation: 'merged', sha: MERGE });
+    appendLedger({ type: 'observed', proposalId, observation: 'reverted', sha: REVERT });
+  };
+
+  it('resolves the full union from the live stores, not the scan journal alone', () => {
+    // The gap this helper closes: a merge reverted through the outcome
+    // ledger — evidence the git-history scan never records — must join
+    // the standing set the fleet outcome folds consume.
+    creditRevertedProposal('a1b2c3d4e5', 6);
+    recordRevertOutcomes([rec()], { now: new Date(MERGED_AT) });
+    const keys = standingRevertedPrKeys();
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#6')).toBe(true);
+  });
+
+  it('keeps the surviving sources when one store read throws', () => {
+    creditRevertedProposal('a1b2c3d4e5', 6);
+    recordRevertOutcomes([rec()], { now: new Date(MERGED_AT) });
+    // A directory where the outcome ledger belongs makes readLedger throw —
+    // the guarded read contributes nothing while the scan journal still joins.
+    rmSync(improveFile('outcomes.jsonl'));
+    mkdirSync(improveFile('outcomes.jsonl'));
+    const keys = standingRevertedPrKeys();
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#6')).toBe(false);
+  });
+
+  it('passes every injected source through to the union fold', () => {
+    const scan = { records: [rec()], intact: true, reasons: [], state: 'read' as const };
+    const ledgerRec = (e: LedgerEvent): LedgerRecord =>
+      ({ v: 1, at: '2026-11-01T00:00:00.000Z', prev: '', digest: '', ...e }) as LedgerRecord;
+    const records = [
+      ledgerRec({ type: 'registered', proposalId: 'a1b2c3d4e5', title: 'Proposal', proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null }),
+      ledgerRec({ type: 'pr', proposalId: 'a1b2c3d4e5', repository: 'ashlrai/phantom', number: 7 }),
+      ledgerRec({ type: 'observed', proposalId: 'a1b2c3d4e5', observation: 'merged', sha: MERGE }),
+      ledgerRec({ type: 'observed', proposalId: 'a1b2c3d4e5', observation: 'reverted', sha: REVERT }),
+    ];
+    // A throwing post-merge read and an empty authority read change nothing,
+    // matching the guards revertedPrKeys already applies inside the fold.
+    const keys = standingRevertedPrKeys([], records, scan, () => { throw new Error('io'); }, () => []);
+    expect(keys.has('ashlrai/phantom#5')).toBe(true);
+    expect(keys.has('ashlrai/phantom#7')).toBe(true);
   });
 });
 

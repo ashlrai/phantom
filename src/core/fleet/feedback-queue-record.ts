@@ -29,7 +29,7 @@
 import { appendFile, lstat, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export const FEEDBACK_QUEUED_JOURNAL = 'feedback-queued.jsonl';
+const FEEDBACK_QUEUED_JOURNAL = 'feedback-queued.jsonl';
 /** Bounded tail read; one row is ~200 bytes, so 1 MiB covers thousands of admissions. */
 const JOURNAL_TAIL_BYTES = 1024 * 1024;
 /** Queue job id shape: RQ-PHX-FB plus the dedupe hash inside the ingest's [A-Z0-9]{3,40} bound. */
@@ -56,7 +56,7 @@ export type FeedbackQueuedRead =
   | { state: 'missing' }
   | { state: 'unavailable' };
 
-export const feedbackQueuedPath = (runsDir: string): string =>
+const feedbackQueuedPath = (runsDir: string): string =>
   join(runsDir, 'feedback', FEEDBACK_QUEUED_JOURNAL);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

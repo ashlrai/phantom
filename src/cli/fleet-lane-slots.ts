@@ -9,7 +9,7 @@ Read current standing lane slots, even during mirror prep. Unobserved capacity i
 
 /** The Fleet screen's slot observation, through the same API projection. */
 export async function cmdFleetLaneSlots(args: string[]): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return 0;
   }

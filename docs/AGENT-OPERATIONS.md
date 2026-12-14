@@ -1379,6 +1379,15 @@ agent product whose outside merges recurently revert across repos — too
 spread out for any single repo cell to reach the bar — becomes a
 fleet-repo backlog item; see
 [core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `model` field — the parenthesized label the body's declared
+"Agent used:" line records, resolved only when exactly one product and
+one label parse — is folded per declared label as well, so a model
+label whose outside merges keep being reverted across repos and agent
+products — too spread out for any per-repo or per-agent cell to reach
+the bar — becomes a fleet-repo backlog item; undeclared rows form no
+cell and the label is quoted as author-declared evidence, never a
+gh-verified claim. See
+[core/improve/outside-pr-model-backlog.ts](../src/core/improve/outside-pr-model-backlog.ts).
 Each row's `ci` field — the bounded per-PR check-rollup verdict — is
 folded per repository too, so outside merges that keep landing without a
 completed green check verdict (failed checks, checks still incomplete, or

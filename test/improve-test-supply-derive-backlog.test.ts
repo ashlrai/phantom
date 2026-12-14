@@ -7,6 +7,7 @@ import {
   testSupplyDeriveBacklogItems,
   testSupplyDeriveBucket,
   TEST_SUPPLY_DERIVE_MAX_AREAS,
+  TEST_SUPPLY_DERIVE_MAX_EXAMPLES,
   TEST_SUPPLY_DERIVE_MIN_ADVERSE,
   TEST_SUPPLY_DERIVE_UNLABELED_MIN,
   type TestSupplyDeriveBacklogOptions,
@@ -65,7 +66,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
     session_pool_outcome: null, session_pool_id: null,
     recovery_parent: null, recovery_reason: null,
     spawned_recovery: null, spawned_recovery_child: null,
-    merge_queue: null, cross_review: null, review_load: null,
+    merge_queue: null, cross_review: null, review_load: null, red_master: null,
     launch_cost_status: null, launch_peak_processes: null, launch_mean_cpu_pct: null, launch_peak_cpu_pct: null,
     modeled_cost_usd: null,
     task_hash: null, prompt_hash: null, base_sha: null, rebase_hash: null,
@@ -76,7 +77,7 @@ function outcome(job_id: string, over: Partial<RouterOutcome> = {}): RouterOutco
 }
 
 describe('testSupplyDeriveBucket', () => {
-  it('buckets reverted, task_failed and unmerged failure_class; excludes the rest', () => {
+  it('buckets reverted, broke_master, task_failed and unmerged failure_class; excludes the rest', () => {
     expect(testSupplyDeriveBucket(outcome('A', { reverted: true, merged: true }))).toBe('reverted');
     expect(testSupplyDeriveBucket(outcome('B', { task_outcome: 'failed' }))).toBe('task_failed');
     expect(testSupplyDeriveBucket(outcome('C', { failure_class: 'spawn_error', merged: null }))).toBe('failure_class');
@@ -93,6 +94,112 @@ describe('testSupplyDeriveBucket', () => {
     expect(testSupplyDeriveBucket(outcome('J', { ci_first_pass: false, merged: true }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('K', { task_outcome: 'done', merged: true }))).toBeNull();
     expect(testSupplyDeriveBucket(outcome('L', {}))).toBeNull();
+  });
+
+  it('buckets a recorded red-master culprit as broke_master — a held merge that broke main is adverse', () => {
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    // The canonical case: merged, held (not reverted), task word 'done' —
+    // every other signal reads healthy, but the pipeline recorded the
+    // merge as the red-default-branch culprit.
+    expect(testSupplyDeriveBucket(outcome('M', {
+      merged: true, task_outcome: 'done', red_master: culprit,
+    }))).toBe('broke_master');
+    // The culprit verdict needs no merge-verdict gate: even an outcome
+    // whose jobs-ledger merge word is unrecorded still carries the
+    // recorded breakage.
+    expect(testSupplyDeriveBucket(outcome('N', { red_master: culprit }))).toBe('broke_master');
+    // reverted keeps precedence — the undo is the recorded end state.
+    expect(testSupplyDeriveBucket(outcome('O', {
+      reverted: true, merged: true, red_master: culprit,
+    }))).toBe('reverted');
+    // broke_master outranks the member's end word and the unmerged
+    // failure class — merge-pipeline proof beats recorded words.
+    expect(testSupplyDeriveBucket(outcome('P', {
+      merged: true, task_outcome: 'failed', red_master: culprit,
+    }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(outcome('Q', {
+      failure_class: 'x', merged: null, red_master: culprit,
+    }))).toBe('broke_master');
+    // null stays non-adverse; an off-contract undefined literal is
+    // absent evidence, never a guessed breakage.
+    expect(testSupplyDeriveBucket(outcome('R', { red_master: null, merged: true }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('S', { merged: true, red_master: undefined }))).toBeNull();
+  });
+
+  it('buckets a cross-review reject citing a coverage reason as review_gap — the recorded coverage verdict', () => {
+    const reject = (reasons: string[] | null, over: Partial<RouterOutcome> = {}) =>
+      outcome('T', { cross_review: { outcome: 'reject', at: '2026-01-02T00:00:00.000Z', reasons }, ...over });
+    // missing-tests and weakens-tests are the two coverage codes.
+    expect(testSupplyDeriveBucket(reject(['missing-tests']))).toBe('review_gap');
+    expect(testSupplyDeriveBucket(reject(['weakens-tests']))).toBe('review_gap');
+    // A held merge still carries the recorded coverage gap — the change
+    // is in main untested, exactly where a regression test belongs.
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, task_outcome: 'done' }))).toBe('review_gap');
+    // Non-coverage, non-defect rejects, non-reject verdicts and
+    // unrecorded reasons contribute nothing.
+    expect(testSupplyDeriveBucket(reject(['out-of-scope', 'incomplete']))).toBeNull();
+    expect(testSupplyDeriveBucket(reject(['unreadable-diff', 'other']))).toBeNull();
+    expect(testSupplyDeriveBucket(reject(null))).toBeNull();
+    expect(testSupplyDeriveBucket(reject([]))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('U', { cross_review: { outcome: 'approve', at: null, reasons: ['tests-adequate'] } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('V', { cross_review: { outcome: 'failed', at: null, reasons: [] } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('W', { cross_review: { outcome: 'skipped', at: null, reasons: null } }))).toBeNull();
+    expect(testSupplyDeriveBucket(outcome('X', { cross_review: null }))).toBeNull();
+    // reverted and broke_master keep precedence — recorded end-state
+    // harm outranks the review word; the review buckets outrank the
+    // member's own failure word and failure class.
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { reverted: true, merged: true }))).toBe('reverted');
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { merged: true, red_master: culprit }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { task_outcome: 'failed' }))).toBe('review_gap');
+    expect(testSupplyDeriveBucket(reject(['missing-tests'], { failure_class: 'x', merged: null }))).toBe('review_gap');
+  });
+
+  it('buckets a cross-review reject citing a defect reason as review_defect — the recorded wrong-change verdict', () => {
+    const reject = (reasons: string[] | null, over: Partial<RouterOutcome> = {}) =>
+      outcome('T', { cross_review: { outcome: 'reject', at: '2026-01-02T00:00:00.000Z', reasons }, ...over });
+    // Each defect code alone is adverse: the reviewer recorded the
+    // change itself as wrong or dangerous — the finding a regression
+    // test exists to catch before review has to.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['weakens-security']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['unsafe-side-effects']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['suspicious-instructions']))).toBe('review_defect');
+    // A defect code among other recorded reasons still counts, and a
+    // held merge carries it — the defective change is in main, exactly
+    // where a regression test belongs.
+    expect(testSupplyDeriveBucket(reject(['out-of-scope', 'incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { merged: true, task_outcome: 'done' }))).toBe('review_defect');
+    // A reject citing both a defect and a coverage reason lands
+    // review_defect — the change-is-wrong verdict is the stronger
+    // recorded finding.
+    expect(testSupplyDeriveBucket(reject(['weakens-tests', 'incorrect-logic']))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['missing-tests', 'weakens-security']))).toBe('review_defect');
+    // reverted and broke_master keep precedence; review_defect outranks
+    // the member's own failure word and failure class like review_gap.
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { reverted: true, merged: true }))).toBe('reverted');
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { merged: true, red_master: culprit }))).toBe('broke_master');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { task_outcome: 'failed' }))).toBe('review_defect');
+    expect(testSupplyDeriveBucket(reject(['incorrect-logic'], { failure_class: 'x', merged: null }))).toBe('review_defect');
   });
 });
 
@@ -113,25 +220,54 @@ describe('foldTestSupplyDeriveAreas', () => {
     ]);
     expect(fold.totalAdverse).toBe(5);
     expect(fold.unlabeledAdverse).toBe(2);
+    expect(fold.unlabeledExamples).toEqual(['U1', 'U2']);
     expect(fold.labeledJobs).toBe(5);
     // src/core/improve: adverse 2 (both reverted) of 3 jobs → qualifies.
     const improve = fold.areas.find((a) => a.area === 'src/core/improve')!;
-    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, taskFailed: 0, failureClass: 0 });
+    expect(improve).toMatchObject({ jobs: 3, adverse: 2, reverted: 2, reviewDefect: 0, reviewGap: 0, taskFailed: 0, failureClass: 0 });
+    // examples carry the adverse job ids only — the healthy A3 never becomes a pointer.
+    expect(improve.examples).toEqual(['A1', 'A2']);
     // test/fixtures: adverse 1 < MIN_ADVERSE → filtered out.
     expect(fold.areas.some((a) => a.area === 'test/fixtures')).toBe(false);
     expect(fold.areas.some((a) => a.area === 'docs/guide')).toBe(false);
   });
 
+  it('caps example pointers at MAX_EXAMPLES while adverse keeps counting', () => {
+    const outcomes: RouterOutcome[] = [];
+    for (let i = 0; i < TEST_SUPPLY_DERIVE_MAX_EXAMPLES + 2; i++) {
+      outcomes.push(outcome(`J${i}`, { area: 'src/x', reverted: true, merged: true }));
+    }
+    const fold = foldTestSupplyDeriveAreas(outcomes);
+    const cell = fold.areas[0]!;
+    expect(cell.adverse).toBe(TEST_SUPPLY_DERIVE_MAX_EXAMPLES + 2);
+    expect(cell.examples).toHaveLength(TEST_SUPPLY_DERIVE_MAX_EXAMPLES);
+    expect(cell.examples).toEqual(['J0', 'J1', 'J2']);
+  });
+
   it('keeps buckets non-overlapping so adverse equals the bucket sum', () => {
+    const culprit = {
+      detected_at: '2026-01-02T03:04:05.000Z',
+      culprit_sha: 'a'.repeat(40),
+      fix_pr: null,
+      fixed_at: null,
+      minutes_to_fix: null,
+    };
+    const coverageReject = { outcome: 'reject' as const, at: '2026-01-02T00:00:00.000Z', reasons: ['missing-tests'] };
     const fold = foldTestSupplyDeriveAreas([
-      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true }),
-      outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null }),
+      outcome('A1', { area: 'x', reverted: true, task_outcome: 'failed', failure_class: 'f', merged: true, red_master: culprit, cross_review: coverageReject }),
+      outcome('A2', { area: 'x', task_outcome: 'failed', failure_class: 'f', merged: null, cross_review: coverageReject }),
       outcome('A3', { area: 'x', failure_class: 'f', merged: null }),
+      outcome('A4', { area: 'x', merged: true, task_outcome: 'done', red_master: culprit }),
+      outcome('A5', { area: 'x', merged: true, task_outcome: 'done', cross_review: coverageReject }),
     ]);
     const cell = fold.areas[0]!;
-    expect(cell.adverse).toBe(3);
-    expect(cell.reverted + cell.taskFailed + cell.failureClass).toBe(3);
-    expect(cell).toMatchObject({ reverted: 1, taskFailed: 1, failureClass: 1 });
+    expect(cell.adverse).toBe(5);
+    expect(cell.reverted + cell.brokeMaster + cell.reviewDefect + cell.reviewGap + cell.taskFailed + cell.failureClass).toBe(5);
+    expect(cell).toMatchObject({ reverted: 1, brokeMaster: 1, reviewDefect: 0, reviewGap: 2, taskFailed: 0, failureClass: 1 });
+    // The adverse jobs become example pointers (capped at MAX_EXAMPLES
+    // like every other adverse job): A1's multi-signal outcome lands in
+    // 'reverted', A2's in 'review_gap', A5's held merge in 'review_gap'.
+    expect(cell.examples).toEqual(['A1', 'A2', 'A3']);
   });
 
   it('sorts qualifying areas by adverse desc then area and caps at MAX_AREAS', () => {
@@ -228,12 +364,100 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(item.prompt).toContain('test-supply-candidates.jsonl');
     expect(item.prompt).toContain('appendTestSupplyCandidate');
     expect(item.prompt).toContain('no-change');
+    // Each qualifying area quotes its recorded adverse job ids as ledger pointers.
+    expect(item.prompt).toContain('adverse jobs R1, R2, R3');
+    expect(item.prompt).toContain('adverse jobs F1, F2');
+    // The brief states the pointer journals cannot supply {file,title} themselves.
+    expect(item.prompt).toContain('never bodies or paths');
     // The healthy area and the unlabeled cohort are reported honestly.
     expect(item.prompt).not.toContain('docs/guide:');
     expect(item.prompt).toContain('no source-area label');
   });
 
-  it('retires permanently once the journal holds a valid agent-derived row', async () => {
+  it('counts merges the pipeline recorded as red-master culprits as adverse end-to-end', async () => {
+    // Two held merges (merged, not reverted, task word 'done') whose PRs
+    // red-master.jsonl names as red-default-branch culprits — every
+    // jobs-ledger signal reads healthy, the pipeline verdict does not.
+    const dir = await runsDir('runs-redmaster', [
+      batchClaim('B1', 'src/core/improve'), finish('B1'), taskOutcome('B1', 'done'),
+      merged('B1', { pr_url: 'https://github.com/ashlrai/phantom/pull/501' }),
+      batchClaim('B2', 'src/core/improve'), finish('B2'), taskOutcome('B2', 'done'),
+      merged('B2', { pr_url: 'https://github.com/ashlrai/phantom/pull/502' }),
+      // A third held merge in the same area the journal never named —
+      // healthy, counted in jobs but never adverse.
+      batchClaim('B3', 'src/core/improve'), finish('B3'), taskOutcome('B3', 'done'),
+      merged('B3', { pr_url: 'https://github.com/ashlrai/phantom/pull/503' }),
+    ]);
+    await writeFile(join(dir, 'metrics', 'red-master.jsonl'), [
+      JSON.stringify({ detected_et: '2026-11-01 05:30:00 EST', culprit_sha: null, culprit_pr: 501, fix_pr: null, fixed_et: null, minutes_to_fix: null }),
+      JSON.stringify({ detected_et: '2026-11-01 05:45:00 EST', culprit_sha: null, culprit_pr: 502, fix_pr: 504, fixed_et: '2026-11-01 06:45:00 EST', minutes_to_fix: 60 }),
+    ].join('\n') + '\n');
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('src/core/improve');
+    expect(items[0]!.prompt).toContain('broke_master=2');
+    expect(items[0]!.prompt).toContain('reverted=0');
+    // The culprit jobs become the area's recorded adverse pointers.
+    expect(items[0]!.prompt).toContain('adverse jobs');
+  });
+
+  it('counts cross-review rejects as review_gap and review_defect adverse evidence end-to-end', async () => {
+    // Two held merges whose standing PRs drew cross-model review rejects,
+    // plus a third whose newest verdict approves — every jobs-ledger
+    // signal reads healthy, the review verdict does not. PR 601's reject
+    // cites a coverage reason (review_gap); PR 602's cites a defect code
+    // alongside a coverage one, so the stronger wrong-change verdict
+    // lands it in review_defect.
+    const dir = await runsDir('runs-xreview', [
+      batchClaim('B1', 'src/core/improve'), finish('B1'), taskOutcome('B1', 'done'),
+      merged('B1', { pr_url: 'https://github.com/ashlrai/phantom/pull/601' }),
+      batchClaim('B2', 'src/core/improve'), finish('B2'), taskOutcome('B2', 'done'),
+      merged('B2', { pr_url: 'https://github.com/ashlrai/phantom/pull/602' }),
+      batchClaim('B3', 'src/core/improve'), finish('B3'), taskOutcome('B3', 'done'),
+      merged('B3', { pr_url: 'https://github.com/ashlrai/phantom/pull/603' }),
+    ]);
+    // The cross-review ledger lives under the ASHLR home root
+    // (<ashlr>/fleet/cross-review.jsonl), which opts() points at `home/ashlr`.
+    const fleetDir = join(home, 'ashlr', 'fleet');
+    await mkdir(fleetDir, { recursive: true });
+    const reviewRow = (pr: number, outcome: string, reasons: string[]): string => JSON.stringify({
+      schemaVersion: 1, kind: 'review', at: '2026-01-02T00:00:00.000Z',
+      repo: 'ashlrai/phantom', pr, prUrl: `https://github.com/ashlrai/phantom/pull/${pr}`,
+      reviewedHeadSha: 'a'.repeat(40), diffSha256: 'b'.repeat(64),
+      producerPool: 'codex', producerFamily: 'openai', reviewerPool: 'claude', reviewerFamily: 'anthropic',
+      outcome, reasons, failure: null, skippedFor: [],
+    });
+    await writeFile(join(fleetDir, 'cross-review.jsonl'), [
+      reviewRow(601, 'reject', ['missing-tests']),
+      reviewRow(602, 'reject', ['weakens-tests', 'incorrect-logic']),
+      reviewRow(603, 'approve', ['tests-adequate']),
+    ].join('\n') + '\n');
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('src/core/improve');
+    expect(items[0]!.prompt).toContain('review_defect=1');
+    expect(items[0]!.prompt).toContain('review_gap=1');
+    expect(items[0]!.prompt).toContain('reverted=0');
+    // The review-rejected jobs become the area's recorded adverse pointers.
+    expect(items[0]!.prompt).toContain('adverse jobs B1, B2');
+    // The ledger read landed, so no absent-coverage caveat prints.
+    expect(items[0]!.prompt).not.toContain('cross-review ledger state');
+  });
+
+  it('notes absent cross-review coverage when the ledger never joined', async () => {
+    // The standard adverse ledger with no cross-review.jsonl under the
+    // ASHLR root: review_gap stays 0 and the prompt says the evidence
+    // is absent coverage, never a recorded zero.
+    const dir = await runsDir('runs-noxreview', adverseLedger());
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.prompt).toContain('review_gap=0');
+    expect(items[0]!.prompt).toContain("cross-review ledger state is 'missing'");
+  });
+
+  it('stays quiet once the journal holds a valid row without measured exhaustion evidence', async () => {
+    // Valid rows present but no probe pass journal exists — supply state
+    // is unknown, never a guessed exhaustion.
     const journal = JSON.stringify({ v: 1, repo: 'phantom', file: 'src/x.test.ts', title: 'handles y', at: '2026-01-01T00:00:00.000Z', source: 'review-finding' }) + '\n';
     const dir = await runsDir('runs-fed', adverseLedger(), journal);
     expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
@@ -270,6 +494,8 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(items).toHaveLength(1);
     expect(items[0]!.title).toContain('unlabeled');
     expect(items[0]!.prompt).toContain('no source-area label');
+    // The unlabeled cohort quotes its recorded adverse job ids as ledger pointers too.
+    expect(items[0]!.prompt).toContain('(recorded jobs U1, U2, U3)');
     expect(validBacklogItem(items[0]!)).not.toBeNull();
   });
 
@@ -307,5 +533,116 @@ describe('testSupplyDeriveBacklogItems', () => {
     expect(other).toHaveLength(1);
     expect(other[0]!.id).not.toBe(first[0]!.id);
     expect(other[0]!.prompt).toContain('src/other');
+  });
+
+  // ------------------------------------------------------------------
+  // Phase two — measured exhaustion of the agent-derived journal
+  // ------------------------------------------------------------------
+
+  const candidateRow = (title: string, file = 'src/agent.test.ts'): string =>
+    JSON.stringify({ v: 1, repo: 'phantom', file, title, at: '2026-01-01T00:00:00.000Z', source: 'review-signals' });
+
+  /** A scanned probe-pass row whose supply block carries the journal-drop tallies. */
+  async function seedProbePass(dir: string, supply: Record<string, unknown>): Promise<void> {
+    const row = {
+      v: 1, at: '2026-01-02T00:00:00.000Z', state: 'ok', scanned: true,
+      signals: [], detail: '',
+      supply: {
+        filesScanned: 10, filesSkipped: 0, cases: 20, todos: 5, todoFiles: 1,
+        truncatedFiles: false, truncatedBytes: false, queueState: 'read',
+        journalState: 'read', journalIgnored: 0,
+        ...supply,
+      },
+    };
+    await writeFile(join(dir, 'metrics', 'improve-test-supply-probe.jsonl'), JSON.stringify(row) + '\n');
+  }
+
+  it('emits a refill item when the probe measured every journal row dead and adverse areas recur', async () => {
+    const journal = [candidateRow('case one'), candidateRow('case two'), candidateRow('case three')].join('\n') + '\n';
+    const dir = await runsDir('runs-exhausted', adverseLedger(), journal);
+    await seedProbePass(dir, {
+      journalCandidates: 3,
+      journalDroppedAlreadyKnown: 2, journalDroppedInvalidInput: 1, journalDroppedFileBusy: 0,
+    });
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(item.id).toMatch(/^test-supply-exhausted-[0-9a-f]{16}$/);
+    expect(item.id).not.toMatch(/^test-supply-derive-/);
+    expect(item).toMatchObject({ priority: 3, repo: 'ashlrai/phantom', area: 'test-supply' });
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('Refill');
+    expect(item.prompt).toContain('measured exhausted');
+    expect(item.prompt).toContain('3 valid test-supply-candidate.v1 row(s)');
+    expect(item.prompt).toContain("2 as 'already-known'");
+    expect(item.prompt).toContain("1 as 'invalid-input'");
+    expect(item.prompt).toContain('2026-01-02T00:00:00.000Z');
+    expect(item.prompt).toContain('src/core/improve');
+    expect(item.prompt).toContain('test/fixtures');
+    expect(item.prompt).toContain('NEVER re-append a consumed triple');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('stays quiet while any journal row is live supply', async () => {
+    const journal = [candidateRow('case one'), candidateRow('case two'), candidateRow('case three'), candidateRow('case four')].join('\n') + '\n';
+    const dir = await runsDir('runs-live', adverseLedger(), journal);
+    // 4 rows measured, only 3 dead — one still names missing cases.
+    await seedProbePass(dir, {
+      journalCandidates: 4,
+      journalDroppedAlreadyKnown: 2, journalDroppedInvalidInput: 1, journalDroppedFileBusy: 1,
+    });
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+  });
+
+  it('stays quiet when valid rows were appended after the probe measured the plan', async () => {
+    // The probe measured 3 dead rows; a 4th valid row landed since —
+    // unmeasured supply exists, so exhaustion is unproven.
+    const journal = [candidateRow('case one'), candidateRow('case two'), candidateRow('case three'), candidateRow('case four')].join('\n') + '\n';
+    const dir = await runsDir('runs-unmeasured', adverseLedger(), journal);
+    await seedProbePass(dir, {
+      journalCandidates: 3,
+      journalDroppedAlreadyKnown: 2, journalDroppedInvalidInput: 1, journalDroppedFileBusy: 0,
+    });
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+  });
+
+  it('stays quiet on supply blocks without the journal-drop tallies — unknown, never zero', async () => {
+    const journal = [candidateRow('case one'), candidateRow('case two')].join('\n') + '\n';
+    const dir = await runsDir('runs-prefield', adverseLedger(), journal);
+    // A queue-dark or pre-field row carries journalCandidates but no drop tallies.
+    await seedProbePass(dir, { journalCandidates: 2 });
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+    // And no probe row at all is the same unknown.
+    const dir2 = await runsDir('runs-noprobe', adverseLedger(), journal);
+    expect(await testSupplyDeriveBacklogItems(opts(dir2))).toEqual([]);
+  });
+
+  it('does not count file-busy journal drops toward exhaustion', async () => {
+    const journal = [candidateRow('case one'), candidateRow('case two'), candidateRow('case three')].join('\n') + '\n';
+    const dir = await runsDir('runs-busy', adverseLedger(), journal);
+    // 3 rows: 1 dead + 2 busy — busy is transient, so dead(1) != candidates(3).
+    await seedProbePass(dir, {
+      journalCandidates: 3,
+      journalDroppedAlreadyKnown: 1, journalDroppedInvalidInput: 0, journalDroppedFileBusy: 2,
+    });
+    expect(await testSupplyDeriveBacklogItems(opts(dir))).toEqual([]);
+  });
+
+  it('emits the exhaustion item for the unlabeled cohort and reports malformed lines', async () => {
+    const ledger = [1, 2, 3].flatMap((i) => [
+      soloClaim(`U${i}`), finish(`U${i}`, { exit_code: 1, failure_class: 'spawn_error' }),
+    ]);
+    const journal = candidateRow('case one') + '\n' + '{"v":2,"bad":true}\n';
+    const dir = await runsDir('runs-exh-unlabeled', ledger, journal);
+    await seedProbePass(dir, {
+      journalCandidates: 1,
+      journalDroppedAlreadyKnown: 1, journalDroppedInvalidInput: 0, journalDroppedFileBusy: 0,
+      journalIgnored: 1,
+    });
+    const items = await testSupplyDeriveBacklogItems(opts(dir));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('unlabeled');
+    expect(items[0]!.prompt).toContain('malformed');
+    expect(items[0]!.prompt).toContain('no source-area label');
   });
 });

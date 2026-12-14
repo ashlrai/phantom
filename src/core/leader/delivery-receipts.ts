@@ -55,7 +55,9 @@ function tailLines(file: string): { lines: string[]; truncated: boolean } {
   try { fd = openSync(file, 'r'); } catch { return { lines: [], truncated: false }; }
   try {
     const size = fstatSync(fd).size;
-    const length = Math.min(size, MAX_READ_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const length = Math.min(size, MAX_READ_BYTES + 1);
     const buffer = Buffer.alloc(length);
     readSync(fd, buffer, 0, length, size - length);
     const lines = buffer.toString('utf8').split('\n');

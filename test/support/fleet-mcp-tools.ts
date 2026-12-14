@@ -24,6 +24,7 @@ export const FLEET_MCP_TOOL_NAMES: readonly string[] = Object.freeze([
   'fleet_agent_identities',
   'fleet_agent_conversations',
   'fleet_agent_edges',
+  'fleet_message_graph',
   'fleet_agent_roster',
   'fleet_agent_mesh',
   'fleet_agent_chat',

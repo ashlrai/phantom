@@ -803,6 +803,32 @@ describe('getFleetLaneSnapshot (fixture)', () => {
     }
   });
 
+  it('reports unknown health for a lane only budget evidence can name', async () => {
+    // The budget ledger alone puts 'devin' on the lane list: its quota is
+    // observed, but no queue, live-job, launch or merge read exists, so the
+    // health verdict is unknown — never a green 'ok' the missing sources
+    // cannot support.
+    const budgetsDir = join(scratch, 'budgets');
+    await mkdir(budgetsDir, { recursive: true });
+    await writeFile(join(budgetsDir, '11111111-2222-4333-8444-555555555555.json'), JSON.stringify([
+      { pool: 'devin', bucket: 'acus', remaining: 12.5, resetAt: null, timestamp: '2026-10-28T01:55:00Z', source: 'manual' },
+    ]));
+    const snapshot = await getFleetLaneSnapshot({
+      queueDir: join(scratch, 'no-such-queue'),
+      budgetsDir,
+      usageLogPaths: [join(scratch, 'no-such-log')],
+      now: () => ANCHOR,
+      starvedStateDir: scratch,
+    });
+    const devin = snapshot.lanes.find(lane => lane.lane === 'devin');
+    expect(devin).toBeDefined();
+    expect(devin!.queueDepth).toBeNull();
+    expect(devin!.liveJobs).toBeNull();
+    expect(devin!.credit.state).toBe('observed');
+    expect(devin!.health).toMatchObject({ state: 'unknown', number: null });
+    expect(devin!.health.reason).toMatch(/^unknown: /);
+  });
+
   it('falls back to queue.v1 READY counts when ready.tsv is absent', async () => {
     const dir = join(scratch, 'queue');
     await mkdir(dir, { recursive: true });
