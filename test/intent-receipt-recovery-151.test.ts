@@ -16,7 +16,7 @@ function item(id: string, status: IntentItem['status'], rq: string[] = ['RQ-TEST
   };
 }
 
-it('advances only queued and in-progress items while still receipting evidence on held statuses', async () => {
+it('advances only queued and in-progress items while still receipting evidence on held statuses [intent-receipt-recovery-151]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'intent-snapshot-s151-'));
   try {
     const ledger = emptyLedger();
@@ -33,7 +33,7 @@ it('advances only queued and in-progress items while still receipting evidence o
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('replays a snapshot without rewriting an unchanged private ledger', async () => {
+it('replays a snapshot without rewriting an unchanged private ledger [intent-receipt-recovery-151]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'intent-snapshot-s151-'));
   try {
     const ledger = emptyLedger();
@@ -50,7 +50,7 @@ it('replays a snapshot without rewriting an unchanged private ledger', async () 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-it('skips malformed pull observations instead of throwing', async () => {
+it('skips malformed pull observations instead of throwing [intent-receipt-recovery-151]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'intent-snapshot-s151-'));
   try {
     const ledger = emptyLedger();

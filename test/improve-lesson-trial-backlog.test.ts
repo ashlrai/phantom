@@ -234,7 +234,7 @@ describe('lessonTrialBacklogItems constants', () => {
   });
 });
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-lesson-trial-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

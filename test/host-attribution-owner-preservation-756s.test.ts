@@ -49,7 +49,7 @@ it('preserves owner attribution through the real reader, CLI and compact brief',
 });
 
 it.each(['missing', 'stale', 'disabled', 'unspecified', 'fleet-dominant', 'unavailable'])(
-  'withholds warnings for %s evidence', async mode => {
+  'withholds warnings for %s evidence [host-attribution-owner-preservation-756s]', async mode => {
     if (mode !== 'missing') await writeFile(join(dir, 'queue/status.json'), JSON.stringify({
       last_tick: new Date(now - (mode === 'stale' ? 120_000 : 0)).toISOString(),
       admission: { load1: 45, load_max: 36, ...(mode === 'unspecified' ? {} : { disabled: mode === 'disabled' }) },

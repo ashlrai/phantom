@@ -159,7 +159,7 @@ describe('appendOutcomeSyncPassError', () => {
   });
 });
 
-describe('journal path and file handling', () => {
+describe('journal path and file handling [improve-outcome-sync-pass-journal]', () => {
   it('resolves the default journal path under the runs dir metrics/', () => {
     expect(outcomeSyncPassJournalPath('/tmp/runs')).toBe(join('/tmp/runs', OUTCOME_SYNC_PASS_JOURNAL_RELATIVE));
     expect(OUTCOME_SYNC_PASS_JOURNAL_RELATIVE).toBe(join('metrics', 'improve-outcome-syncs.jsonl'));
