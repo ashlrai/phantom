@@ -49,11 +49,41 @@ describe('fleet_kept', () => {
     expect(out).toEqual({ schema: 'fleet.kept.v1', readOnly: true, kept: 0, reasons: [] });
   });
 
-  it('returns the error body when status or the ledger is unreadable', async () => {
-    const body = { schema: 'fleet.kept.v1', readOnly: true, error: 'Queue status or jobs ledger is unreadable.' };
-    expect(await readFleetKeptTool({ readStatus: async () => { throw new Error('ENOENT'); } })).toEqual(body);
-    expect(await readFleetKeptTool({ readStatus: async () => keptStatus(['RQ-PHX-FAKEJOB01']), readJobs: async () => { throw new Error('x'); } })).toEqual(body);
-    expect(await readFleetKeptTool({ readStatus: async () => '{not json' })).toEqual(body);
+  it('returns the classified error body when status or the ledger fails', async () => {
+    const runsDir = process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
+    const statusPath = join(runsDir, 'queue', 'status.json');
+    const jobsPath = join(runsDir, 'metrics', 'jobs.jsonl');
+    const enoent = Object.assign(new Error('gone'), { code: 'ENOENT' });
+    const invalid = `Cannot read queue status: ${statusPath} is not a valid dispatchd status document.`;
+    const unreadable = `Cannot read queue status: ${statusPath} exists but cannot be read.`;
+    const missing = await readFleetKeptTool({ readStatus: async () => { throw enoent; } });
+    expect(missing).toMatchObject({ schema: 'fleet.kept.v1', readOnly: true });
+    expect((missing as { error: string }).error).toContain(`No dispatcher status at ${statusPath}`);
+    expect(await readFleetKeptTool({ readStatus: async () => '{not json' }))
+      .toEqual({ schema: 'fleet.kept.v1', readOnly: true, error: invalid });
+    expect(await readFleetKeptTool({ readStatus: async () => '{}' }))
+      .toEqual({ schema: 'fleet.kept.v1', readOnly: true, error: invalid });
+    expect(await readFleetKeptTool({ readStatus: async () => { throw new Error('x'); } }))
+      .toEqual({ schema: 'fleet.kept.v1', readOnly: true, error: unreadable });
+    expect(await readFleetKeptTool({ readStatus: async () => keptStatus(['RQ-PHX-FAKEJOB01']), readJobs: async () => { throw new Error('x'); } }))
+      .toEqual({ schema: 'fleet.kept.v1', readOnly: true, error: `Cannot read jobs ledger: ${jobsPath} exists but cannot be read.` });
+    const jobsMissing = await readFleetKeptTool({ readStatus: async () => keptStatus([]), readJobs: async () => { throw enoent; } });
+    expect((jobsMissing as { error: string }).error).toContain(`No jobs ledger at ${jobsPath}`);
+  });
+
+  it('honors ASHLR_RUNS_DIR like the CLI', async () => {
+    const previous = process.env.ASHLR_RUNS_DIR;
+    const runsDir = join(homedir(), '.ashlr-runs-kept-test');
+    process.env.ASHLR_RUNS_DIR = runsDir;
+    try {
+      let seen = '';
+      const enoent = Object.assign(new Error('gone'), { code: 'ENOENT' });
+      const out = await readFleetKeptTool({ readStatus: async path => { seen = path; throw enoent; } });
+      expect(seen).toBe(join(runsDir, 'queue', 'status.json'));
+      expect((out as { error: string }).error).toContain(`No dispatcher status at ${join(runsDir, 'queue', 'status.json')}`);
+    } finally {
+      if (previous === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = previous;
+    }
   });
 
   it('takes no arguments', () => {
