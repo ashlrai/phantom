@@ -243,13 +243,28 @@ export function settleDecision(pull) {
 }
 
 const QUEUE_BASE = 'master';
-const QUEUE_REFS_QUERY = 'query($owner:String!,$name:String!,$prefix:String!){repository(owner:$owner,name:$name){refs(refPrefix:$prefix,first:20){nodes{name target{oid}}}}}';
+const QUEUE_REFS_QUERY = 'query($owner:String!,$name:String!,$prefix:String!){repository(owner:$owner,name:$name){refs(refPrefix:$prefix,first:100){nodes{name target{oid}}}}}';
 
 export function queueRefsArgs(repo, number, base = QUEUE_BASE) {
   if (!Number.isInteger(number) || number < 1) throw new Error('pull request number missing');
   const [owner, name] = assertRepo(repo).split('/');
-  const prefix = 'refs/heads/gh-readonly-queue/' + base + '/pr-' + number + '-';
+  // GraphQL requires refPrefix to end with '/'; names come back with it stripped.
+  const prefix = 'refs/heads/gh-readonly-queue/' + base + '/';
   return ['api', 'graphql', '--raw-field', 'query=' + QUEUE_REFS_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name, '--raw-field', 'prefix=' + prefix];
+}
+
+/**
+ * The full ref of a refs() node. GraphQL strips the refPrefix from name, so with
+ * the query prefix refs/heads/gh-readonly-queue/<base>/ a name is pr-<n>-<sha>.
+ * Wider prefixes give <base>/pr-<n>-<sha> or gh-readonly-queue/..., and REST gives
+ * a full refs/heads/ name. All are normalized, then matched strictly.
+ */
+function fullQueueRef(name, base) {
+  if (name.startsWith('refs/heads/')) return name;
+  if (name.startsWith('gh-readonly-queue/')) return 'refs/heads/' + name;
+  if (name.startsWith(base + '/')) return 'refs/heads/gh-readonly-queue/' + name;
+  if (name.startsWith('pr-')) return 'refs/heads/gh-readonly-queue/' + base + '/' + name;
+  return 'refs/heads/' + name;
 }
 
 /** The merge queue ref gh-readonly-queue/<base>/pr-<number>-<sha> of this pull request, or null. */
@@ -258,15 +273,12 @@ export function queueRefFor(payload, number, base = QUEUE_BASE) {
   if (!Array.isArray(nodes) || !Number.isInteger(number) || number < 1) return null;
   const pattern = new RegExp('^refs/heads/gh-readonly-queue/' + base + '/pr-' + number + '-[0-9a-f]{40}$');
   for (const node of nodes) {
-    const name = String(node?.name ?? '');
+    const full = fullQueueRef(String(node?.name ?? ''), base);
     const sha = node?.target?.oid;
-    if (pattern.test(name.startsWith('refs/heads/') ? name : 'refs/heads/' + name) && /^[0-9a-f]{40}$/.test(sha ?? '')) {
-      return { ref: name.startsWith('refs/heads/') ? name.slice(11) : name, sha };
-    }
+    if (pattern.test(full) && /^[0-9a-f]{40}$/.test(sha ?? '')) return { ref: full.slice(11), sha };
   }
   return null;
 }
-
 /**
  * True when checks are running or done on the queue sha: any merge_group ci.yml
  * run, or a dispatched ci.yml run that is queued, in progress or completed with
@@ -294,48 +306,82 @@ export function dispatchQueueArgs(repo, ref, base = QUEUE_BASE) {
   return ['workflow', 'run', 'ci.yml', '--repo', repo, '--ref', ref];
 }
 
-const MAX_ENQUEUE_TRIES = 8;
+// Re-enqueues after a queue entry dropped out without merging (for example
+// checks_timed_out). Before the first entry is seen, a few attempts cover a
+// refused or lagging enqueue.
+const MAX_ENQUEUE_TRIES = 2;
+const MAX_INITIAL_ENQUEUE_TRIES = 3;
+const MAX_REF_READ_FAILURES = 6;
+// Seconds between polls once queued: fast until checks run on the queue sha, then
+// slow. The queue watch ends after watch seconds or passes polls.
+export const QUEUE_POLL = { fast: 5, slow: 20, watch: 1500, passes: 400 };
+
+const GIVE_UP_TEXT = {
+  'timeout': 'the pull request never reached the merge queue',
+  'enqueue-cap': 'it dropped out of the merge queue and was re-enqueued the maximum number of times (' + MAX_ENQUEUE_TRIES + ') without merging',
+  'queue-checks-not-started': 'no ci.yml run started on its merge queue commit, even after dispatching it ' + MAX_QUEUE_DISPATCHES + ' times or failing to read the queue ref',
+  'queue-watch-timeout': 'it stayed in the merge queue past the watch limit without merging',
+};
 
 /**
  * Approve pending runs, wait for green, and make sure the pull request is in
- * the merge queue. run(tool, args) returns stdout and throws on failure.
+ * the merge queue. run(tool, args) returns stdout and throws on failure. Once
+ * queued, poll fast, dispatch ci.yml on the queue ref when no checks started
+ * (GITHUB_TOKEN enqueues start no merge_group run), and give up, closing the
+ * pull request, on a timeout, the re-enqueue cap or exhausted dispatches.
  */
-export async function settlePull({ repo, number, run, sleep = defaultSleep, log = console.log, delays = SETTLE_DELAYS }) {
+export async function settlePull({ repo, number, run, sleep = defaultSleep, log = console.log, delays = SETTLE_DELAYS, queuePoll = QUEUE_POLL }) {
   assertRepo(repo);
   let enqueues = 0;
+  let initialEnqueues = 0;
+  let everQueued = false;
   let last = 'no poll';
   let queued = false;
+  let checksRunning = false;
+  let lastPull = null;
+  let refFailures = 0;
   let dispatches = 0;
   // Per queue sha: how many dispatches, and on which pass the last one went out.
   const kicked = new Map();
   const reported = new Set();
   let pass = 0;
+  const read = async (args) => JSON.parse(await run('gh', args));
+  // 'started', 'wait' or 'exhausted'
   const kickQueueChecks = async () => {
     pass += 1;
     let entry = null;
     try {
       entry = queueRefFor(await read(queueRefsArgs(repo, number)), number);
+      refFailures = 0;
     } catch (error) {
-      log('queue ref read failed: ' + error.message);
+      refFailures += 1;
+      log('queue ref read failed (' + refFailures + ' in a row): ' + error.message);
+      if (refFailures >= MAX_REF_READ_FAILURES) {
+        log('queue ref read failed ' + refFailures + ' times in a row, giving up');
+        return 'exhausted';
+      }
+      return 'wait';
     }
-    if (!entry) return;
-    let started = true;
+    if (!entry) return 'wait';
     try {
-      started = queueChecksStarted(await read(headRunsArgs(repo, entry.sha)), entry.sha);
+      if (queueChecksStarted(await read(headRunsArgs(repo, entry.sha)), entry.sha)) {
+        if (!reported.has(entry.sha)) log('queue checks running on ' + entry.sha);
+        reported.add(entry.sha);
+        return 'started';
+      }
     } catch (error) {
       log('queue run list failed: ' + error.message);
-      return;
+      return 'wait';
     }
-    if (started) {
-      if (!reported.has(entry.sha)) log('queue checks running on ' + entry.sha);
-      reported.add(entry.sha);
-      return;
-    }
-    // No counting run: none yet, or only failed or cancelled dispatches. Wait two
-    // passes after a dispatch so the run list can catch up, then retry, at most
-    // MAX_QUEUE_DISPATCHES times per queue sha.
+    // No counting run: none yet, or only failed or cancelled dispatches. Wait
+    // three passes after a dispatch so the run list can catch up, then retry, at
+    // most MAX_QUEUE_DISPATCHES times per queue sha, then give up.
     const seen = kicked.get(entry.sha) ?? { count: 0, pass: 0 };
-    if (seen.count >= MAX_QUEUE_DISPATCHES || (seen.count > 0 && pass - seen.pass < 2)) return;
+    if (seen.count > 0 && pass - seen.pass < 3) return 'wait';
+    if (seen.count >= MAX_QUEUE_DISPATCHES) {
+      log('ci.yml dispatch on ' + entry.ref + ' did not start checks after ' + seen.count + ' attempts');
+      return 'exhausted';
+    }
     const args = dispatchQueueArgs(repo, entry.ref);
     assertSafeCommand('gh', args);
     kicked.set(entry.sha, { count: seen.count + 1, pass });
@@ -346,9 +392,47 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
     } catch (error) {
       log('dispatch ci.yml on ' + entry.ref + ' failed: ' + error.message);
     }
+    return 'wait';
   };
-  const read = async (args) => JSON.parse(await run('gh', args));
-  for (const delay of delays) {
+  const giveUp = async (reason) => {
+    log('giving up on pull ' + number + ': ' + reason);
+    await closeOwnPull(reason);
+    return { result: reason, enqueues: initialEnqueues + enqueues, dispatches, failed: true };
+  };
+  // Close the bot's own revert pull request with the reason, so it never sits in or loops through the queue.
+  const closeOwnPull = async (reason) => {
+    if (!lastPull) return log('not closing pull ' + number + ': it was never readable');
+    const mismatch = revertPullMismatch(lastPull);
+    if (mismatch) return log('not closing pull ' + number + ': ' + mismatch);
+    if (lastPull.state === 'CLOSED' || lastPull.state === 'MERGED') return;
+    const why = GIVE_UP_TEXT[reason] ?? reason;
+    const comment =
+      'Auto-revert gave up and is closing this pull request: ' + why + '. ' +
+      'It stops here instead of looping. The failing commit on master still needs a fix-forward or a manual revert.';
+    const args = ['pr', 'close', String(number), '--repo', repo, '--comment', comment];
+    assertSafeCommand('gh', args);
+    try {
+      await run('gh', args);
+      log('closed pull ' + number + ': ' + why);
+    } catch (error) {
+      log('close pull ' + number + ' failed: ' + error.message);
+    }
+  };
+  let index = 0;
+  let queuePasses = 0;
+  let queuedSeconds = 0;
+  for (;;) {
+    let delay;
+    if (queued) {
+      if (queuePasses >= queuePoll.passes || (queuePoll.watch > 0 && queuedSeconds >= queuePoll.watch)) return giveUp('queue-watch-timeout');
+      delay = checksRunning ? queuePoll.slow : queuePoll.fast;
+      queuePasses += 1;
+      queuedSeconds += delay;
+    } else {
+      if (index >= delays.length) break;
+      delay = delays[index];
+      index += 1;
+    }
     if (delay > 0) await sleep(delay * 1000);
     let pull = null;
     try {
@@ -356,23 +440,33 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
     } catch (error) {
       log('pull request read failed: ' + error.message);
     }
+    if (pull) lastPull = pull;
+    if (queued && !pull) continue;
     const decision = settleDecision(pull);
     last = decision.reason;
     if (decision.action === 'done' && decision.reason === 'merged') {
       log('settled: pull ' + number + ' merged');
-      return { result: 'merged', enqueues, dispatches };
+      return { result: 'merged', enqueues: initialEnqueues + enqueues, dispatches };
     }
     if (decision.action === 'done') {
       // In the merge queue. A GITHUB_TOKEN enqueue does not start merge_group
       // runs, so dispatch ci.yml on the queue ref when no checks started there.
       queued = true;
-      await kickQueueChecks();
+      everQueued = true;
       last = 'in-merge-queue';
+      const outcome = await kickQueueChecks();
+      checksRunning = outcome === 'started';
+      if (outcome === 'exhausted') return giveUp('queue-checks-not-started');
       continue;
+    }
+    if (queued) {
+      log('pull ' + number + ' left the merge queue without merging');
+      queued = false;
+      checksRunning = false;
     }
     if (decision.action === 'stop') {
       log('stopped: pull ' + number + ' ' + decision.reason);
-      return { result: decision.reason, enqueues, failed: true };
+      return { result: decision.reason, enqueues: initialEnqueues + enqueues, failed: true };
     }
     if (/^[0-9a-f]{40}$/.test(pull?.headRefOid ?? '')) {
       let pending = [];
@@ -392,23 +486,25 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
         }
       }
     }
-    if (decision.action === 'enqueue' && enqueues < MAX_ENQUEUE_TRIES) {
-      enqueues += 1;
+    if (decision.action === 'enqueue') {
+      if (everQueued ? enqueues >= MAX_ENQUEUE_TRIES : initialEnqueues >= MAX_INITIAL_ENQUEUE_TRIES) {
+        log('enqueue cap reached: ' + enqueues + ' re-enqueues after the queue entry dropped');
+        return giveUp(everQueued ? 'enqueue-cap' : 'timeout');
+      }
+      if (everQueued) enqueues += 1;
+      else initialEnqueues += 1;
       const args = enqueueArgs(pull.id);
       assertSafeCommand('gh', args);
+      const note = everQueued ? ' (re-enqueue ' + enqueues + ' of ' + MAX_ENQUEUE_TRIES + ')' : '';
       try {
-        log('enqueuePullRequest response: ' + String(await run('gh', args)).trim().slice(0, 1000));
+        log('enqueuePullRequest response: ' + String(await run('gh', args)).trim().slice(0, 1000) + note);
       } catch (error) {
-        log('enqueuePullRequest failed: ' + error.message);
+        log('enqueuePullRequest failed: ' + error.message + note);
       }
     }
   }
-  if (queued) {
-    log('settled: pull ' + number + ' in-merge-queue, queue watch ended');
-    return { result: 'in-merge-queue', enqueues, dispatches };
-  }
   log('timeout: pull ' + number + ' not queued, last state ' + last);
-  return { result: 'timeout', enqueues, failed: true };
+  return giveUp('timeout');
 }
 
 function defaultSleep(ms) {
@@ -677,7 +773,7 @@ async function main() {
   });
   console.log(`${done.action}: ${done.branch} pull ${done.number}`);
   if (done.settled?.failed) {
-    console.error('::error::revert pull request ' + done.number + ' did not reach the merge queue: ' + done.settled.result);
+    console.error('::error::revert pull request ' + done.number + ' did not merge through the queue (' + done.settled.result + ')');
     process.exitCode = 1;
   }
 }
