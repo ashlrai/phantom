@@ -1,10 +1,14 @@
 #!/usr/bin/env node
 // Open a revert pull request when CI fails on a push to master.
 //
-// The job uses the built-in GITHUB_TOKEN. That token's pushes do not fire
-// pull_request, so after the branch is pushed this script dispatches ci.yml
-// on the revert ref. workflow_dispatch attaches the same required check names
-// to the head, and auto-merge then enters the merge queue.
+// The job uses the built-in GITHUB_TOKEN only. A pull request opened by that
+// token gets its pull_request workflow runs created as action_required, so
+// after the pull request is open this script settles it:
+//   1. enable auto-merge (gh pr merge --auto --squash), the first attempt;
+//   2. approve every pending run on the revert head sha (Actions approve API);
+//   3. poll until the required checks are green and, if auto-merge has not
+//      put the pull request in the merge queue, call enqueuePullRequest.
+// The enqueue response is logged so a run shows whether GITHUB_TOKEN can do it.
 //
 // Loop guard: a commit that is already an auto-revert is skipped. A master
 // tip that has moved on, with a completed green push run, is skipped too.
@@ -148,19 +152,6 @@ export function selftestBranch(runId) {
   return assertPushBranch(`revert/selftest-${runId}`);
 }
 
-export function workflowDispatchArgs(branch, repo) {
-  assertPushBranch(branch);
-  assertRepo(repo);
-  return [
-    'workflow', 'run', 'ci.yml', '--repo', repo, '--ref', branch,
-    '-f', 'release_gate=false',
-    '-f', 'mac_shard=all',
-    '-f', 'install_smoke=false',
-    '-f', 'windows_fast=false',
-    '-f', 'autorevert_selftest=false',
-  ];
-}
-
 export function autoMergeArgs(number, repo) {
   if (!Number.isInteger(number) || number < 1) throw new Error('pull request number missing');
   assertRepo(repo);
@@ -171,6 +162,126 @@ export function parsePullNumber(text) {
   const match = String(text).match(/\/pull\/(\d+)\b/);
   if (!match) throw new Error('pull request url missing');
   return Number(match[1]);
+}
+
+/** Seconds to wait before each settle poll: about 36 minutes in total. */
+export const SETTLE_DELAYS = [0, ...Array(5).fill(10), ...Array(6).fill(15), ...Array(8).fill(30), ...Array(30).fill(60)];
+
+const PULL_QUERY = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id state merged headRefOid mergeStateStatus isInMergeQueue mergeQueueEntry{state position}}}}';
+const ENQUEUE_MUTATION = 'mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{id state position}}}';
+
+export function pullStateArgs(number, repo) {
+  if (!Number.isInteger(number) || number < 1) throw new Error('pull request number missing');
+  const [owner, name] = assertRepo(repo).split('/');
+  return ['api', 'graphql', '--raw-field', 'query=' + PULL_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name, '--field', 'number=' + number];
+}
+
+export function enqueueArgs(pullId) {
+  if (!/^[A-Za-z0-9_=-]+$/.test(pullId ?? '')) throw new Error('pull request node id missing');
+  return ['api', 'graphql', '--raw-field', 'query=' + ENQUEUE_MUTATION, '--raw-field', 'id=' + pullId];
+}
+
+export function headRunsArgs(repo, headSha) {
+  assertRepo(repo);
+  assertSha(headSha, 'head sha');
+  return ['api', 'repos/' + repo + '/actions/runs?head_sha=' + headSha + '&per_page=100'];
+}
+
+export function approveRunArgs(repo, runId) {
+  assertRepo(repo);
+  if (!Number.isInteger(runId) || runId < 1) throw new Error('run id must be a positive integer');
+  return ['api', '-X', 'POST', 'repos/' + repo + '/actions/runs/' + runId + '/approve'];
+}
+
+/** Run ids on headSha that wait for approval: action_required, or status waiting. */
+export function runsNeedingApproval(payload, headSha) {
+  const rows = Array.isArray(payload) ? payload : payload?.workflow_runs;
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((run) => run?.head_sha === headSha && Number.isInteger(run?.id) &&
+      (run.status === 'waiting' || run.conclusion === 'action_required'))
+    .map((run) => run.id);
+}
+
+/**
+ * One settle step from the GraphQL pull request: done (merged or queued),
+ * stop (closed or conflicting), enqueue (nothing left to wait for), or wait.
+ * UNSTABLE is a pull request whose only red checks are not required.
+ */
+export function settleDecision(pull) {
+  if (!pull) return { action: 'wait', reason: 'pull request not readable' };
+  if (pull.merged === true || pull.state === 'MERGED') return { action: 'done', reason: 'merged' };
+  if (pull.state === 'CLOSED') return { action: 'stop', reason: 'closed' };
+  if (pull.isInMergeQueue === true) return { action: 'done', reason: 'in-merge-queue' };
+  if (pull.mergeStateStatus === 'DIRTY') return { action: 'stop', reason: 'conflicts' };
+  if (['CLEAN', 'UNSTABLE', 'HAS_HOOKS'].includes(pull.mergeStateStatus)) return { action: 'enqueue', reason: 'checks-green' };
+  return { action: 'wait', reason: String(pull.mergeStateStatus ?? 'unknown').toLowerCase() };
+}
+
+const MAX_ENQUEUE_TRIES = 8;
+
+/**
+ * Approve pending runs, wait for green, and make sure the pull request is in
+ * the merge queue. run(tool, args) returns stdout and throws on failure.
+ */
+export async function settlePull({ repo, number, run, sleep = defaultSleep, log = console.log, delays = SETTLE_DELAYS }) {
+  assertRepo(repo);
+  let enqueues = 0;
+  let last = 'no poll';
+  const read = async (args) => JSON.parse(await run('gh', args));
+  for (const delay of delays) {
+    if (delay > 0) await sleep(delay * 1000);
+    let pull = null;
+    try {
+      pull = (await read(pullStateArgs(number, repo)))?.data?.repository?.pullRequest ?? null;
+    } catch (error) {
+      log('pull request read failed: ' + error.message);
+    }
+    const decision = settleDecision(pull);
+    last = decision.reason;
+    if (decision.action === 'done') {
+      log('settled: pull ' + number + ' ' + decision.reason);
+      return { result: decision.reason, enqueues };
+    }
+    if (decision.action === 'stop') {
+      log('stopped: pull ' + number + ' ' + decision.reason);
+      return { result: decision.reason, enqueues, failed: true };
+    }
+    if (/^[0-9a-f]{40}$/.test(pull?.headRefOid ?? '')) {
+      let pending = [];
+      try {
+        pending = runsNeedingApproval(await read(headRunsArgs(repo, pull.headRefOid)), pull.headRefOid);
+      } catch (error) {
+        log('run list failed: ' + error.message);
+      }
+      for (const id of pending) {
+        const args = approveRunArgs(repo, id);
+        assertSafeCommand('gh', args);
+        try {
+          await run('gh', args);
+          log('approved run ' + id);
+        } catch (error) {
+          log('approve run ' + id + ' failed: ' + error.message);
+        }
+      }
+    }
+    if (decision.action === 'enqueue' && enqueues < MAX_ENQUEUE_TRIES) {
+      enqueues += 1;
+      const args = enqueueArgs(pull.id);
+      assertSafeCommand('gh', args);
+      try {
+        log('enqueuePullRequest response: ' + String(await run('gh', args)).trim().slice(0, 1000));
+      } catch (error) {
+        log('enqueuePullRequest failed: ' + error.message);
+      }
+    }
+  }
+  log('timeout: pull ' + number + ' not queued, last state ' + last);
+  return { result: 'timeout', enqueues, failed: true };
+}
+
+function defaultSleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export function newerConclusionFromRuns(masterSha, runs) {
@@ -243,10 +354,7 @@ export function planAutorevert(input) {
         pushCommand(branch),
       ],
       pullArgs: pullCreateArgs(repo, branch, title, body),
-      afterPull: (number) => [
-        workflowDispatchArgs(branch, repo),
-        autoMergeArgs(number, repo),
-      ],
+      afterPull: (number) => [autoMergeArgs(number, repo)],
       fix: { action: 'none' },
     };
   }
@@ -282,10 +390,7 @@ export function planAutorevert(input) {
       pushCommand(branch),
     ],
     pullArgs: pullCreateArgs(repo, branch, title, body),
-    afterPull: (number) => [
-      workflowDispatchArgs(branch, repo),
-      autoMergeArgs(number, repo),
-    ],
+    afterPull: (number) => [autoMergeArgs(number, repo)],
     fix,
   };
 }
@@ -298,10 +403,7 @@ function reuse(branch, number, repo, reason) {
     prepare: [],
     pullArgs: null,
     existingPullNumber: number,
-    afterPull: (pull) => [
-      workflowDispatchArgs(branch, repo),
-      autoMergeArgs(pull, repo),
-    ],
+    afterPull: (pull) => [autoMergeArgs(pull, repo)],
     fix: { action: 'none' },
   };
 }
@@ -333,7 +435,7 @@ export async function applyFix(fix, gh) {
   }
 }
 
-export async function executePlan(plan, run) {
+export async function executePlan(plan, run, opts = {}) {
   if (plan.action === 'skip') return plan;
   for (const [tool, args] of plan.prepare) {
     assertSafeCommand(tool, args);
@@ -347,10 +449,17 @@ export async function executePlan(plan, run) {
   if (!Number.isInteger(number)) throw new Error('pull request number missing');
   for (const args of plan.afterPull(number)) {
     assertSafeCommand('gh', args);
-    await run('gh', args);
+    try {
+      await run('gh', args);
+    } catch (error) {
+      // With settle on, enqueuePullRequest is the fallback for a refused --auto.
+      if (!opts.settle) throw error;
+      (opts.log ?? console.log)('auto-merge not enabled: ' + error.message);
+    }
   }
+  const settled = opts.settle ? await opts.settle(number) : null;
   if (plan.fix) await applyFix(plan.fix, (args) => run('gh', args));
-  return { action: plan.action, reason: plan.reason, branch: plan.branch, number };
+  return { action: plan.action, reason: plan.reason, branch: plan.branch, number, settled };
 }
 
 function safeText(error) {
@@ -432,8 +541,14 @@ async function main() {
     console.log(`skip: ${plan.reason}`);
     return;
   }
-  const done = await executePlan(plan, runCommand);
+  const done = await executePlan(plan, runCommand, {
+    settle: (number) => settlePull({ repo, number, run: runCommand }),
+  });
   console.log(`${done.action}: ${done.branch} pull ${done.number}`);
+  if (done.settled?.failed) {
+    console.error('::error::revert pull request ' + done.number + ' did not reach the merge queue: ' + done.settled.result);
+    process.exitCode = 1;
+  }
 }
 
 async function runJobs(repo, runId) {
