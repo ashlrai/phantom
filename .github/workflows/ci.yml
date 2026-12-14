@@ -2830,11 +2830,11 @@ jobs:
           EOF
 
   # Final job of this workflow. It runs only after Merge Gate fails on a
-  # push to master. The built-in GITHUB_TOKEN opens the revert pull request.
-  # That push does not fire pull_request, so the job dispatches ci.yml on
-  # revert/<sha>. The dispatch reports the same required check names, then
-  # auto-merge enters the merge queue. No admin merge, force-push, or push
-  # to master.
+  # push to master. The built-in GITHUB_TOKEN opens the revert pull request,
+  # enables auto-merge, approves the action_required pull_request runs that
+  # GitHub holds for a bot-opened pull request, waits for the required checks,
+  # and calls enqueuePullRequest if auto-merge has not queued it. No admin
+  # merge, force-push, or push to master.
   autorevert:
     name: Auto-revert red master
     needs: [merge-gate]
@@ -2847,7 +2847,7 @@ jobs:
       pull-requests: write
       actions: write
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -2861,7 +2861,8 @@ jobs:
         run: node scripts/ci/autorevert.mjs
 
   # Manual proof of the same pipeline. An empty commit is pushed to
-  # revert/selftest-<run_id>. The dispatched ci.yml run leaves this input false.
+  # revert/selftest-<run_id>, then settled as above. A workflow_dispatch run
+  # on that branch does not count toward the pull request, so none is made.
   autorevert-selftest:
     name: Auto-revert selftest
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.autorevert_selftest == true && github.ref == 'refs/heads/master' }}
@@ -2870,7 +2871,7 @@ jobs:
       pull-requests: write
       actions: write
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

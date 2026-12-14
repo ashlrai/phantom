@@ -5,21 +5,28 @@ import { URL } from 'node:url';
 import { parse } from 'yaml';
 import {
   applyFix,
+  approveRunArgs,
   assertRunToken,
   assertSafeCommand,
   autoMergeArgs,
+  enqueueArgs,
   executePlan,
+  headRunsArgs,
   isAutoRevertCommit,
   newerConclusionFromRuns,
   planAutorevert,
   planFixFollowUp,
+  pullStateArgs,
   revertGitArgs,
   revertPullBody,
   revertPullTitle,
   ROTATION_NOTICE,
+  runsNeedingApproval,
   secretScanFailed,
   selectRevert,
-  workflowDispatchArgs,
+  SETTLE_DELAYS,
+  settleDecision,
+  settlePull,
 } from '../scripts/ci/autorevert.mjs';
 
 const sha = (char) => char.repeat(40);
@@ -94,19 +101,18 @@ test('squash reverts omit -m and merge commits pass -m 1', () => {
   assert.equal(revertPullTitle('revert: fix: landing gear (auto)'), 'revert: fix: landing gear (auto)');
 });
 
-test('a red master plans revert, dispatch, and squash auto-merge with no bypass', () => {
+test('a red master plans revert and squash auto-merge with no bypass and no dispatch', () => {
   const plan = planAutorevert(base);
   assert.equal(plan.action, 'revert');
   assert.equal(plan.branch, `revert/${failed}`);
   const commands = commandsOf(plan);
   assert.deepEqual(commands.map(([tool, args]) => `${tool} ${args[0]}`), [
     'git checkout', 'git revert', 'git commit', 'git push',
-    'gh pr', 'gh workflow', 'gh pr',
+    'gh pr', 'gh pr',
   ]);
   assert.deepEqual(commands[1][1], ['revert', '--no-edit', failed]);
   assert.equal(commands[3][1].at(-1), `HEAD:revert/${failed}`);
-  assert.deepEqual(commands[5][1], workflowDispatchArgs(`revert/${failed}`, repo));
-  assert.deepEqual(commands[6][1], autoMergeArgs(7, repo));
+  assert.deepEqual(commands[5][1], autoMergeArgs(7, repo));
   assert.match(commands[4][1].join('\n'), /revert: fix: landing gear \(auto\)/);
   assert.match(commands[4][1].join('\n'), new RegExp(`Autorevert-Of: ${failed}`));
   assert.match(commands[4][1].join('\n'), /actions\/runs\/42/);
@@ -114,6 +120,7 @@ test('a red master plans revert, dispatch, and squash auto-merge with no bypass'
   const flat = commands.flat(2).join(' ');
   assert.equal(flat.includes('--admin'), false);
   assert.equal(flat.includes('--force'), false);
+  assert.equal(flat.includes('workflow'), false);
   assert.equal(flat.includes('HEAD:master'), false);
 });
 
@@ -136,23 +143,16 @@ test('an existing revert pull request is reused without another push', () => {
   assert.equal(plan.action, 'reuse');
   assert.deepEqual(plan.prepare, []);
   assert.equal(plan.pullArgs, null);
-  assert.deepEqual(plan.afterPull(15).map((args) => args.slice(0, 3)), [
-    ['workflow', 'run', 'ci.yml'],
-    ['pr', 'merge', '15'],
-  ]);
-  assert.equal(plan.afterPull(15)[1].includes('--squash'), true);
-  assert.equal(plan.afterPull(15)[1].includes('--auto'), true);
+  assert.deepEqual(plan.afterPull(15).map((args) => args.slice(0, 3)), [['pr', 'merge', '15']]);
+  assert.equal(plan.afterPull(15)[0].includes('--squash'), true);
+  assert.equal(plan.afterPull(15)[0].includes('--auto'), true);
 });
 
-test('selftest plans an empty commit on revert/selftest-<run_id> and dispatches with the input off', () => {
+test('selftest plans an empty commit on revert/selftest-<run_id> and enables auto-merge', () => {
   const plan = planAutorevert({ mode: 'selftest', repo, runUrl, runId: '99', masterSha: master });
   assert.equal(plan.branch, 'revert/selftest-99');
   assert.deepEqual(plan.prepare[1][1].slice(0, 2), ['commit', '--allow-empty']);
-  const dispatch = plan.afterPull(3)[0];
-  assert.equal(dispatch.includes('--ref'), true);
-  assert.equal(dispatch.at(dispatch.indexOf('--ref') + 1), 'revert/selftest-99');
-  assert.equal(dispatch.includes('autorevert_selftest=false'), true);
-  assert.equal(dispatch.includes('refs/heads/master'), false);
+  assert.deepEqual(plan.afterPull(3), [autoMergeArgs(3, repo)]);
   assert.throws(() => planAutorevert({ mode: 'selftest', repo, runUrl, runId: 'abc' }));
 });
 
@@ -214,7 +214,7 @@ test('a failed secret scan tells the revert pull request that rotation is requir
   assert.equal(quiet.pullArgs.join('\n').includes(ROTATION_NOTICE), false);
 });
 
-test('executePlan runs push, create, dispatch, then auto-merge', async () => {
+test('executePlan runs push, create, then auto-merge with no dispatch', async () => {
   const plan = planAutorevert(base);
   const seen = [];
   const result = await executePlan(plan, async (tool, args) => {
@@ -225,9 +225,161 @@ test('executePlan runs push, create, dispatch, then auto-merge', async () => {
   assert.equal(result.number, 19);
   assert.deepEqual(seen, [
     ['git', 'checkout'], ['git', 'revert'], ['git', 'commit'], ['git', 'push'],
-    ['gh', 'pr'], ['gh', 'workflow'], ['gh', 'pr'],
+    ['gh', 'pr'], ['gh', 'pr'],
   ]);
   await assert.rejects(() => executePlan(plan, async () => 'no url here'));
+});
+
+const headSha = sha('c');
+const pullNode = 'PR_kwDOtest';
+
+test('settle commands approve by run id, read the pull request, and enqueue by node id', () => {
+  assert.deepEqual(approveRunArgs(repo, 5), ['api', '-X', 'POST', 'repos/ashlrai/phantom/actions/runs/5/approve']);
+  assert.deepEqual(headRunsArgs(repo, headSha), ['api', 'repos/ashlrai/phantom/actions/runs?head_sha=' + headSha + '&per_page=100']);
+  assert.throws(() => approveRunArgs(repo, 0));
+  assert.throws(() => approveRunArgs(repo, '5; rm'));
+  assert.throws(() => headRunsArgs(repo, 'main'));
+  const enqueue = enqueueArgs(pullNode);
+  assert.match(enqueue.join(' '), /enqueuePullRequest\(input:\{pullRequestId:\$id\}\)/);
+  assert.equal(enqueue.includes('id=' + pullNode), true);
+  assert.throws(() => enqueueArgs('PR x"'));
+  assert.equal(pullStateArgs(9, repo).includes('number=9'), true);
+  assert.throws(() => pullStateArgs(0, repo));
+  for (const args of [approveRunArgs(repo, 5), enqueue, pullStateArgs(9, repo)]) assertSafeCommand('gh', args);
+  assert.equal([...approveRunArgs(repo, 5), ...enqueue].some((arg) => /--admin|--force/.test(arg)), false);
+});
+
+test('only runs on the head sha that wait for approval are approved', () => {
+  const runs = {
+    workflow_runs: [
+      { id: 1, head_sha: headSha, status: 'completed', conclusion: 'action_required' },
+      { id: 2, head_sha: headSha, status: 'waiting', conclusion: null },
+      { id: 3, head_sha: headSha, status: 'completed', conclusion: 'success' },
+      { id: 4, head_sha: headSha, status: 'in_progress', conclusion: null },
+      { id: 5, head_sha: sha('d'), status: 'completed', conclusion: 'action_required' },
+      { id: 'x', head_sha: headSha, status: 'waiting' },
+    ],
+  };
+  assert.deepEqual(runsNeedingApproval(runs, headSha), [1, 2]);
+  assert.deepEqual(runsNeedingApproval({}, headSha), []);
+  assert.deepEqual(runsNeedingApproval(null, headSha), []);
+});
+
+test('settle decision waits until green, then enqueues, and stops on closed or conflicts', () => {
+  const pull = (patch) => ({ state: 'OPEN', merged: false, isInMergeQueue: false, mergeStateStatus: 'BLOCKED', ...patch });
+  assert.equal(settleDecision(pull({})).action, 'wait');
+  assert.equal(settleDecision(pull({ mergeStateStatus: 'BEHIND' })).action, 'wait');
+  assert.equal(settleDecision(pull({ mergeStateStatus: 'CLEAN' })).action, 'enqueue');
+  assert.equal(settleDecision(pull({ mergeStateStatus: 'UNSTABLE' })).action, 'enqueue');
+  assert.deepEqual(settleDecision(pull({ mergeStateStatus: 'CLEAN', isInMergeQueue: true })), { action: 'done', reason: 'in-merge-queue' });
+  assert.equal(settleDecision(pull({ state: 'MERGED', merged: true })).reason, 'merged');
+  assert.equal(settleDecision(pull({ state: 'CLOSED' })).action, 'stop');
+  assert.equal(settleDecision(pull({ mergeStateStatus: 'DIRTY' })).action, 'stop');
+  assert.equal(settleDecision(null).action, 'wait');
+  assert.equal(SETTLE_DELAYS.length <= 60, true);
+});
+
+function settleHarness(views, { runsByPoll = [], enqueueFails = false } = {}) {
+  const calls = [];
+  const logs = [];
+  let poll = -1;
+  const run = async (tool, args) => {
+    assert.equal(tool, 'gh');
+    calls.push(args);
+    const text = args.join(' ');
+    if (text.includes('enqueuePullRequest')) {
+      if (enqueueFails) throw new Error('Resource not accessible by integration');
+      return '{"data":{"enqueuePullRequest":{"mergeQueueEntry":{"id":"E1","state":"QUEUED","position":1}}}}';
+    }
+    if (args[0] === 'api' && args[1] === 'graphql') {
+      poll += 1;
+      const view = views[Math.min(poll, views.length - 1)];
+      return JSON.stringify({ data: { repository: { pullRequest: { id: pullNode, headRefOid: headSha, state: 'OPEN', merged: false, isInMergeQueue: false, ...view } } } });
+    }
+    if (text.includes('/actions/runs?head_sha')) {
+      return JSON.stringify({ workflow_runs: runsByPoll[Math.min(poll, runsByPoll.length - 1)] ?? [] });
+    }
+    if (text.includes('/approve')) return '{}';
+    throw new Error('unexpected command ' + text);
+  };
+  return { run, calls, logs, log: (line) => logs.push(line), sleep: async () => {} };
+}
+
+const pending = (...ids) => ids.map((id) => ({ id, head_sha: headSha, status: 'completed', conclusion: 'action_required' }));
+
+test('settle approves pending runs, waits for green, then enqueues and logs the response', async () => {
+  const h = settleHarness(
+    [{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }],
+    { runsByPoll: [pending(11, 12), pending(), pending()] },
+  );
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1, 1, 1] });
+  assert.deepEqual(result, { result: 'in-merge-queue', enqueues: 1 });
+  const approved = h.calls.filter((args) => args.join(' ').includes('/approve')).map((args) => args.at(-1));
+  assert.deepEqual(approved, [
+    'repos/ashlrai/phantom/actions/runs/11/approve',
+    'repos/ashlrai/phantom/actions/runs/12/approve',
+  ]);
+  assert.equal(h.calls.filter((args) => args.join(' ').includes('enqueuePullRequest')).length, 1);
+  assert.equal(h.logs.some((line) => line.startsWith('enqueuePullRequest response: ') && line.includes('QUEUED')), true);
+  assert.equal(h.calls.flat().some((arg) => /--admin|--force/.test(arg)), false);
+});
+
+test('settle does not enqueue a pull request that auto-merge already queued', async () => {
+  const h = settleHarness([{ mergeStateStatus: 'BLOCKED' }, { mergeStateStatus: 'CLEAN', isInMergeQueue: true }]);
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1] });
+  assert.equal(result.result, 'in-merge-queue');
+  assert.equal(result.enqueues, 0);
+  assert.equal(h.calls.some((args) => args.join(' ').includes('enqueuePullRequest')), false);
+});
+
+test('settle reports a refused enqueue and a timeout as failed', async () => {
+  const h = settleHarness([{ mergeStateStatus: 'CLEAN' }], { enqueueFails: true });
+  const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1, 1] });
+  assert.equal(result.result, 'timeout');
+  assert.equal(result.failed, true);
+  assert.equal(result.enqueues, 3);
+  assert.equal(h.logs.filter((line) => line.startsWith('enqueuePullRequest failed: ')).length, 3);
+  const blocked = settleHarness([{ mergeStateStatus: 'BLOCKED' }]);
+  const never = await settlePull({ repo, number: 9, run: blocked.run, sleep: blocked.sleep, log: blocked.log, delays: [0, 1] });
+  assert.deepEqual(never, { result: 'timeout', enqueues: 0, failed: true });
+  assert.equal(blocked.calls.some((args) => args.join(' ').includes('enqueuePullRequest')), false);
+  const closed = settleHarness([{ state: 'CLOSED' }]);
+  assert.equal((await settlePull({ repo, number: 9, run: closed.run, sleep: closed.sleep, log: closed.log, delays: [0] })).failed, true);
+});
+
+test('settle survives a failed pull request read and keeps polling', async () => {
+  let reads = 0;
+  const logs = [];
+  const run = async (tool, args) => {
+    const text = args.join(' ');
+    if (text.includes('/approve')) throw new Error('409 not pending');
+    if (text.includes('/actions/runs?head_sha')) return JSON.stringify({ workflow_runs: pending(21) });
+    reads += 1;
+    if (reads === 1) throw new Error('502 bad gateway');
+    return JSON.stringify({ data: { repository: { pullRequest: { id: pullNode, headRefOid: headSha, state: 'MERGED', merged: true } } } });
+  };
+  const result = await settlePull({ repo, number: 9, run, sleep: async () => {}, log: (line) => logs.push(line), delays: [0, 1] });
+  assert.equal(result.result, 'merged');
+  assert.match(logs[0], /^pull request read failed: 502/);
+});
+
+test('executePlan enables auto-merge, then settles; a refused --auto falls through to settle', async () => {
+  const plan = planAutorevert(base);
+  const seen = [];
+  const logs = [];
+  let settledWith = null;
+  const run = async (tool, args) => {
+    seen.push(args.slice(0, 2).join(' '));
+    if (args[0] === 'pr' && args[1] === 'create') return 'https://github.com/ashlrai/phantom/pull/19\n';
+    if (args[0] === 'pr' && args[1] === 'merge') throw new Error('auto merge is not allowed');
+    return '';
+  };
+  const result = await executePlan(plan, run, { log: (line) => logs.push(line), settle: async (number) => { settledWith = number; return { result: 'in-merge-queue', enqueues: 1 }; } });
+  assert.equal(settledWith, 19);
+  assert.deepEqual(result.settled, { result: 'in-merge-queue', enqueues: 1 });
+  assert.equal(seen.at(-1), 'pr merge');
+  assert.match(logs[0], /^auto-merge not enabled: /);
+  await assert.rejects(() => executePlan(plan, run), /auto merge is not allowed/);
 });
 
 test('ci.yml dispatches revert branches through the same check names and keeps the token job narrow', () => {
@@ -254,6 +406,8 @@ test('ci.yml dispatches revert branches through the same check names and keeps t
   assert.equal(job.name, 'Auto-revert red master');
   assert.deepEqual(job.permissions, { contents: 'write', 'pull-requests': 'write', actions: 'write' });
   assert.equal(job.environment, undefined);
+  assert.equal(job['timeout-minutes'], 60);
+  assert.equal(workflow.jobs['autorevert-selftest']['timeout-minutes'], 60);
   assert.deepEqual(job.needs, ['merge-gate']);
   assert.match(job.if, /needs\.merge-gate\.result == 'failure'/);
   assert.match(job.if, /github\.event_name == 'push'/);
