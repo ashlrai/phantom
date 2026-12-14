@@ -6,6 +6,7 @@ import { createSpawnIngest, loadOrCreateIngestToken } from '../core/queue/ingest
 import { validateQueue, type QueueDocument } from '../core/queue/schema.js';
 import { draftCosResult } from '../core/cos/intake.js';
 import { dirname, join } from 'node:path';
+import { queueFail } from './queue-envelope.js';
 
 const HELP = `Usage: phm queue <command> [--dir <queue-directory>] [--json]
   add <id> --priority P0 --tier <tier> --repo <repo>
@@ -42,6 +43,9 @@ async function readStdin(cap: number): Promise<string> {
 }
 export async function cmdJobQueue(args: string[]): Promise<number> {
   let json = args.includes('--json');
+  // The envelope names the job op once argv proves it ('add', 'claim', ...);
+  // a refusal before that — bad flags, an unknown op — reports 'queue'.
+  let commandName = 'queue';
   try {
     const { values: parsedValues, positionals } = parseArgs({ args, allowPositionals: true, strict: true, options: {
       exclusive: { type: 'boolean' }, failed: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, json: { type: 'boolean' }, md: { type: 'boolean' }, help: { type: 'boolean', short: 'h' },
@@ -57,6 +61,7 @@ export async function cmdJobQueue(args: string[]): Promise<number> {
       spawn: [], serve: ['port', 'token-file'], promote: [],
     };
     if (!Object.hasOwn(allowed, command)) throw new Error(`Unknown queue command: ${command}`);
+    commandName = command;
     if (positionals.length !== (['replay', 'list', 'export', 'serve'].includes(command) ? 1 : 2)) throw new Error('Unexpected or missing operand');
     for (const key of Object.keys(values)) if (!['dir', 'json', ...allowed[command]].includes(key)) throw new Error(`Unsupported option for ${command}: --${key}`);
     const required = (key: string): string => {
@@ -133,7 +138,6 @@ export async function cmdJobQueue(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Queue operation failed';
-    if (json) console.log(JSON.stringify({ error: message })); else console.error(message);
-    return 1;
+    return queueFail(json, { command: commandName, code: 'error', message });
   }
 }

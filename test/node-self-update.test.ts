@@ -134,6 +134,33 @@ describe('phm node self-update', () => {
     expect(nodesFn).toHaveBeenCalledWith('ashlr');
     expect(JSON.parse(out)).toMatchObject({ target: '3.30.34', drifted: ['w2'], executable: false });
   });
+  it('marks every --json reply readOnly — the plan never updates a node', async () => {
+    // self-update is plan-only, so its success plan and both error envelopes
+    // carry the same `readOnly` marker the sibling node read verbs stamp; a
+    // --json consumer tells this report from an actionable reply without a
+    // verb table, and the command name alone suggests mutation.
+    const capture = async (args: string[], deps: Parameters<typeof cmdNodeSelfUpdate>[1]) => {
+      const out: string[] = [];
+      vi.spyOn(console, 'log').mockImplementation((s: string) => { out.push(s); });
+      vi.spyOn(console, 'error').mockImplementation((s: string) => { out.push(s); });
+      const code = await cmdNodeSelfUpdate(args, deps);
+      return { code, body: JSON.parse(out.join('\n')) as Record<string, unknown> };
+    };
+    const base = { localVersion: () => '3.30.34' };
+    const plan = await capture(['--owner', 'ashlr', '--json'],
+      { ...base, nodes: async () => [node('w2', ['phm-3.30.1'], 1)] });
+    expect(plan.code).toBe(0);
+    expect(plan.body['readOnly']).toBe(true);
+    // --apply is refused before any node read; a registry read failure is
+    // operational. Neither mutates, so both error envelopes stay readOnly.
+    const refused = await capture(['--apply', '--json'], base);
+    expect(refused.code).toBe(2);
+    expect(refused.body['readOnly']).toBe(true);
+    const failed = await capture(['--owner', 'ashlr', '--json'],
+      { ...base, nodes: async () => { throw new Error('down'); } });
+    expect(failed.code).toBe(1);
+    expect(failed.body['readOnly']).toBe(true);
+  });
   it('refuses any flag that could apply an update, and bad values, before reading nodes', async () => {
     for (const args of [['--apply'], ['--owner'], ['--target', 'latest'], ['--owner', 'a b'], ['--owner=a', '--owner=b']]) {
       const { code, nodesFn } = await run(args);

@@ -122,6 +122,24 @@ describe('phm fleet proof outcomes', () => {
     expect((await run(['--results-dir', '/a', '--results-dir', '/b'])).code).toBe(2);
   });
 
+  it('answers a --json run with no inputs as the proof-outcomes envelope', async () => {
+    const out: string[] = [];
+    const err: string[] = [];
+    vi.spyOn(process.stdout, 'write').mockImplementation((c) => { out.push(String(c)); return true; });
+    vi.spyOn(process.stderr, 'write').mockImplementation((c) => { err.push(String(c)); return true; });
+    // Same shared failure as eval-report, but the envelope carries the
+    // proof-outcomes schema the success path emits.
+    const code = await cmdFleetProofOutcomes(['--json', '--no-observations'], {
+      read: async () => null,
+      now: () => NOW,
+    });
+    expect(code).toBe(1);
+    expect(JSON.parse(out.join(''))).toEqual({
+      schema: 'fleet.proof-outcomes.v1', readOnly: true, error: 'no eval-report inputs available',
+    });
+    expect(err.join('')).toContain('no eval-report inputs available');
+  });
+
   it('is routed from `fleet proof outcomes --help` and does not change verify/capture usage errors', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     expect(await cmdFleetProof(['outcomes', '--help'])).toBe(0);

@@ -70,8 +70,19 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
   with its class, transport, sender, id, feeder `receivedAt` stamp
   (`unknown` when unproven), subject and scrubbed excerpt, plus the
   `pending`/`matched`/`shown`/`truncated` counts and the `approvals`
-  verdict the class labels were computed under — and the flag applies to
-  the `drafts` and `inbox` verbs only like the shared filters.
+  verdict the class labels were computed under. On `archive` it frames the
+  resolved-mail page under `BEGIN`/`END UNTRUSTED COMMS AGENT ARCHIVE`
+  markers — the same message rows `inbox` serves, plus the
+  `archived`/`matched`/`shown`/`truncated`/`skipped` coverage and the same
+  `approvals` verdict — and on `runs` it frames the pass journal under
+  `BEGIN`/`END UNTRUSTED COMMS AGENT RUNS` markers — one run header per
+  pass carrying its lane, laneReason and triage/send outcome counts, then
+  one summary row per per-message triage decision (`summaries=unknown` on
+  records written before the field existed), plus the
+  `matched`/`shown`/`truncated`/`skipped` tail. The flag applies to the
+  `drafts`, `inbox`, `archive` and `runs` read verbs only like the shared
+  filters: `sends`, whose rows are routing metadata rather than mail text,
+  and the write verbs keep refusing it.
 - KILL and the comms pause refuse every send. Both are read from the account
   home (`os.userInfo().homedir`), so a process with a relocated `$HOME` still
   sees `~/.ashlr/KILL` and `~/.ashlr/comms/pause.json`.
@@ -90,6 +101,12 @@ The policy is code, not prompt text. A prompt cannot approve a recipient.
 
 ## Commands
 
+`ashlr fleet comms-agent status|runs|drafts|inbox|archive|sends` serves the
+same six reads — the identical projections, filter grammar, `--dir <runs>`
+root resolution, `--frame <cli>` blocks and unavailable verdicts — for an
+agent confined to the fleet surface; `run` and `intake` stay on the
+`phm comms-agent` spelling below.
+
 ```sh
 phm comms-agent status --json
 phm comms-agent run --lanes claude,local --json
@@ -107,6 +124,8 @@ phm comms-agent archive --class bulk --transport email --limit 20 --json
 phm comms-agent archive --id mail-1 --json
 phm comms-agent drafts --status pending --frame claude
 phm comms-agent inbox --class person --frame claude
+phm comms-agent archive --class bulk --frame claude
+phm comms-agent runs --since 1d --frame claude
 phm comms-agent runs --json
 phm comms-agent runs --since 1d --limit 20 --json
 phm comms-agent sends --json
@@ -207,18 +226,25 @@ consult the owner file.
 messages still awaiting a reply — unanswered mail only, since a delivered
 reply resolves its message into the archive — or `null` when the inbox file
 cannot be read — an unreadable store is unknown, never reported as an empty
-inbox. `drafts`, `sendsLogged`, `ownerNotices` and `adapters` follow the
-same rule: a real
+inbox. `drafts`, `sendsLogged`, `ownerNotices`, `archived` and `adapters`
+follow the same rule: a real
 count or list, or `null` when the drafts log, send log, owner-notice
-journal or channel registry
+journal, archive journal or channel registry
 cannot be read. `ownerNotices` counts the verified
 `owner-thread.jsonl` records — one per unique drafted reply — the journal
-`run` appends beside each new pending draft. `skipped` reports the damaged records each tolerant
+`run` appends beside each new pending draft. `archived` counts the
+verified resolved-mail records `archive.jsonl` retains — the same depth
+`archive` reports unfiltered — since a delivered reply or a bulk/bot
+triage files its message there. `skipped` reports the damaged records each tolerant
 append-only store dropped while those counts were read — `drafts`
 (`drafts.jsonl`), `sendLog` (`send-log.jsonl`), `runJournal`
-(`runs.jsonl`) and `ownerNotices` (`owner-thread.jsonl`): a nonzero count means the matching count covers verified
+(`runs.jsonl`), `ownerNotices` (`owner-thread.jsonl`) and `archive`
+(`archive.jsonl`): a nonzero count means the matching count covers verified
 rows only, a floor rather than the complete store, and `null` when that
-store could not be read at all. `standingApprovals` reports the trust verdict `run` applies
+store could not be read at all. The archive's damaged rows matter twice
+over — they thin `archived` and, because intake dedupes against the same
+journal's ids, a skipped row can hide an archived id and let resolved
+mail re-enter the pending inbox. `standingApprovals` reports the trust verdict `run` applies
 before any send — `accepted`, the fixed `reason` (`ok`, `missing`,
 `malformed`, `symlink`, `mode`, `owner`, `not-file`) and the counts of
 granted approvals and owner identities. The approval and owner lists
@@ -253,11 +279,23 @@ partial journal never passes as the complete pass history. `--since` and
 `--before` window the page on each record's `at` stamp under the same
 `[since, before)` rule `drafts` keeps on `createdAt` — a record whose `at`
 does not parse as a date proves no membership and stays out rather than
-guessing a time. `ashlr_comms_agent_runs` and `fleet_comms_agent_runs`
-accept the same set. With no pass ever completed the journal is
-verified-empty and the page is an honest empty list — `matched` 0 — never
-an error and never a fabricated count, and an unfiltered page's `runs[0]`
-is the same record `status.lastRun` reports.
+guessing a time. `--contains` keeps only passes whose `laneReason` or a
+triage summary's scrubbed `summary` line carries the needle as a
+case-insensitive substring under the shared whitespace-collapsed rule —
+the only free-text fields a run record keeps (lane is a routing label and
+the triage/send counts are numbers, never search text), so "which passes
+saw mail about X" or "which pass ran on the deploy lane's reasoning" is
+one filtered read; a record written before `summaries` existed matches on
+its `laneReason` alone. `ashlr_comms_agent_runs` and
+`fleet_comms_agent_runs` accept the same set. `--frame <cli>` prints the
+page as one bounded block marked untrusted under
+`BEGIN`/`END UNTRUSTED COMMS AGENT RUNS` markers — the pass journal is the
+one comms read whose rows are mail-derived triage text, so a host feeding
+it to a session CLI's next turn gets the same marked-untrusted treatment
+the inbox and drafts pages already carry. With no pass ever completed the
+journal is verified-empty and the page is an honest empty list — `matched`
+0 — never an error and never a fabricated count, and an unfiltered page's
+`runs[0]` is the same record `status.lastRun` reports.
 
 `sends` pages the send log `status.sendsLogged` only counts — every verified
 `send-log.jsonl` record of a completed send, newest first — so the delivery
@@ -299,8 +337,11 @@ filter, `matched` the filtered total before `--limit` clips the page and
 reports. `--transport`, `--class`, `--from`, `--id`, `--contains`,
 `--since`/`--before` and `--limit` narrow the page under the identical
 rule `inbox` keeps (the window reads the feeder's arrival stamp, not an
-archive time the row does not carry), and `--frame` stays off this verb —
-it is a journal read like `runs` and `sends`. Two honesty notes: `class`
+archive time the row does not carry), and `--frame <cli>` prints the page
+as one bounded block marked untrusted under
+`BEGIN`/`END UNTRUSTED COMMS AGENT ARCHIVE` markers — the same
+`CommsInboxMessage` rows `inbox --frame` marks, resolved-mail side. Two
+honesty notes: `class`
 is the live classification the current owner file yields, not a class
 recorded at archive time — the row keeps none, and a run's `summaries`
 carry the pass's own verdict — and `skipped` counts the damaged

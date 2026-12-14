@@ -11,14 +11,23 @@ export async function cmdJobsDupcheck(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(help); return 0; }
   let json = false, repo: string | undefined;
   const files: string[] = [];
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the fleet read reports follow. The envelope
+  // is the verb's own report schema with readOnly and an error reason, so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'jobs.dupcheck.v1', readOnly: true, error: help.split('\n')[0] }));
+    console.error(help);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === '--json') json = true;
     else if (a === '--repo' && repo === undefined && args[i + 1]) repo = args[++i];
-    else if (a.startsWith('-')) { console.error(help); return 2; }
+    else if (a.startsWith('-')) return usageFail();
     else files.push(a);
   }
-  if (files.length !== 1) { console.error(help); return 2; }
+  if (files.length !== 1) return usageFail();
   try {
     const report = await gitDupcheckFile(files[0]!, { repo });
     console.log(json ? JSON.stringify(report) : gitDupcheckLines(report).join('\n'));

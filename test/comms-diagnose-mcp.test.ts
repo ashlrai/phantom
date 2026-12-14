@@ -49,7 +49,7 @@ const DIAGNOSIS: CommsDiagnoseResult = {
   enabled: true,
   configured: true,
   credential: null,
-  requests: { pending: 0, outstanding: 0, availability: 'not-established' },
+  requests: { pending: 0, outstanding: 0, sendFailing: 0, availability: 'not-established' },
   ownerThread: { availability: 'ok', awaitingReply: 0, archivesCoverage: null, undeliveredReplies: 0, receiptsCoverage: null, pendingMirrors: 0, pendingPlanReplies: 0, replyGapLate: 0, halted: false },
   email: {
     config: 'ok', polling: 'enabled', sendReplies: 'enabled', outbox: 'ok',
@@ -112,7 +112,7 @@ describe('ashlr_comms_diagnose read', () => {
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       readOnly: true, transport: 'imessage', enabled: true, configured: true,
-      requests: { pending: 0, outstanding: 0, availability: 'not-established' },
+      requests: { pending: 0, outstanding: 0, sendFailing: 0, availability: 'not-established' },
     });
     expect(result.generatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     if (!('checks' in result)) throw new Error('expected a diagnose report, got unavailable');

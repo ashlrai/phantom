@@ -91,7 +91,11 @@ read, no `gh` calls — and only while a bet waits does it run one
 `scoreCycle`, appending that cycle's decisions and refreshing
 `bets-share.json`. Stop and Pause hold the job like the other unattended
 jobs, and each score event is one cycle of the bet's `maxCycles` budget, so
-hourly scoring is what makes the kill-fast bar a wall-clock bound.
+hourly scoring is what makes the kill-fast bar a wall-clock bound. Every
+bet's merge, lane-hour and job-count observation folds from
+`metrics/jobs.jsonl`; when that ledger cannot be read the cycle refuses
+(`jobs-ledger-unreadable`) rather than score fabricated zeros, so a bet is
+never killed on evidence that was never collected.
 
 Metric keys: `merges_per_hour.1h`, `merges_per_hour.6h`, `opens_per_hour.1h`,
 `opens_per_hour.6h`, `idea_to_merged_minutes.p50`,

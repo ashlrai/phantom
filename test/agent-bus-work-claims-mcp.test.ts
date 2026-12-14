@@ -100,7 +100,7 @@ interface ClaimsPage {
   source: string;
   claims: { id: string; owner: string; state: string; cursor: number; receivedAt: number;
     leaseUntil: number; completedAt: number | null;
-    message?: { status: string; bodyKind?: string | null; claimKeys?: string[] } }[];
+    message?: { status: string; bodyKind?: string | null; claimKeys?: string[]; repo?: string } }[];
   matched?: number;
   omitted?: number;
   owner?: { ref: string; identity: string | null; registry: string };
@@ -141,9 +141,20 @@ describe('ashlr_agent_bus_work_claims registration', () => {
         id: { type: 'string' }, since: { type: 'string' }, before: { type: 'string' },
         contains: { type: 'string' }, limit: { type: 'integer' },
         job: { type: 'string' }, key: { type: 'string' }, bodyKind: { type: 'string' },
+        repo: { type: 'string' },
         from: { type: 'string' }, excludeFrom: { type: 'string' },
         to: { type: 'string' }, with: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' },
+        priority: { type: 'string', enum: ['P0', 'P1', 'P2', 'P3'] },
+        thread: { type: 'string' }, inReplyTo: { type: 'string' },
+        result: { type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        diverged: { type: 'boolean' },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal',
+          'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled',
+          'blocked', 'done', 'failed', 'terminated'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
+        announcer: { type: 'string' }, excludeAnnouncer: { type: 'string' },
       },
     });
   });
@@ -175,6 +186,31 @@ describe('ashlr_agent_bus_work_claims argument gates', () => {
       // `bodyKind` takes the same printable routing-label bound `id`/`job`
       // validate under — the kind discriminator is matched verbatim.
       { bodyKind: 'has space' }, { bodyKind: '' }, { bodyKind: 'x'.repeat(129) }, { bodyKind: 5 }, { bodyKind: null },
+      // `repo` takes the owner/name slug grammar busWorkFeedRepoKey
+      // validates every bus --repo under — normalized to the lowercase key.
+      { repo: 'has space' }, { repo: 'noslash' }, { repo: 'a/b/c' }, { repo: '' }, { repo: 5 }, { repo: null },
+      // `priority` is the closed P0..P3 band enum and `result` the closed
+      // WORK_RESULT_OUTCOMES enum; `thread`/`inReplyTo` take the same
+      // printable routing-label bound `id`/`job`/`bodyKind` validate under.
+      { priority: 'P9' }, { priority: 'p1' }, { priority: '' }, { priority: 5 }, { priority: null },
+      { result: 'bogus' }, { result: 'COMPLETE' }, { result: '' }, { result: 5 }, { result: null },
+      { diverged: 'yes' }, { diverged: 1 }, { diverged: 0 }, { diverged: null }, { diverged: {} },
+      // `provider`/`status`/`tier` are the cited feed job's closed-enum
+      // attributes — PROVIDERS, WORK_STATUSES and WORK_TIERS, the same
+      // vocabularies every sibling work read's feed-job filters take.
+      { provider: 'bogus' }, { provider: 'Claude' }, { provider: '' }, { provider: 5 }, { provider: null },
+      { status: 'bogus' }, { status: 'RUNNING' }, { status: '' }, { status: 5 }, { status: null },
+      { tier: 'bogus' }, { tier: 'FRONTIER' }, { tier: '' }, { tier: 5 }, { tier: null },
+      // `announcer`/`excludeAnnouncer` are the cited feed job's announcer
+      // routing refs — the printable routing-label bound `id`/`job`
+      // validate under, resolved through busWorkFeedOwnerMatcher inside
+      // the shared read, never a closed enum.
+      { announcer: 'has space' }, { announcer: '' }, { announcer: 'x'.repeat(129) },
+      { announcer: 5 }, { announcer: null },
+      { excludeAnnouncer: 'has space' }, { excludeAnnouncer: '' }, { excludeAnnouncer: 'x'.repeat(129) },
+      { excludeAnnouncer: 5 }, { excludeAnnouncer: null },
+      { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
+      { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 'x'.repeat(129) }, { inReplyTo: 5 }, { inReplyTo: null },
     ];
     for (const args of bad) {
       const result = await callNativeTool(NAME, args);
@@ -331,6 +367,163 @@ describe('ashlr_agent_bus_work_claims read', () => {
     // match, and a case-differing needle never widens it.
     expect((await read({ bodyKind: 'work.post' })).claims).toEqual([]);
     expect((await read({ bodyKind: 'Note' })).claims).toEqual([]);
+  });
+
+  it('filters by priority, thread, inReplyTo and result on the leased envelope', async () => {
+    const posted = (id: string, body: unknown, priority: 'P0' | 'P1' = 'P1'): void => {
+      const res = appendBusInbox({ id, from: 'planner', to: 'worker', priority,
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => NOW - 5_000 });
+      expect(res.status).toBe('posted');
+      acquire(id, 'worker');
+    };
+    posted('env-p0', { kind: 'note', thread: 't-mcp', text: 'urgent' }, 'P0');
+    posted('env-note', { kind: 'note', thread: 't-mcp', text: 'ping' });
+    posted('env-reply', { kind: 'note', thread: 't-other', text: 'answer', inReplyTo: 'env-parent' });
+    posted('env-result', { kind: 'work.result', jobId: 'job-mcp', claimKey: 'repo:ashlrai/phantom',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+      outcome: 'complete' });
+    // The plain claim's string body carries no thread, citation or outcome
+    // and stays out of every content filter; --priority decides on the
+    // leased envelope's own band.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    expect((await read({ priority: 'P0' })).claims.map(row => row.id)).toEqual(['env-p0']);
+    expect((await read({ thread: 't-mcp' })).claims.map(row => row.id).sort())
+      .toEqual(['env-note', 'env-p0']);
+    expect((await read({ thread: 't-absent' })).claims).toEqual([]);
+    expect((await read({ inReplyTo: 'env-parent' })).claims.map(row => row.id)).toEqual(['env-reply']);
+    expect((await read({ inReplyTo: 'env-par' })).claims).toEqual([]);
+    expect((await read({ result: 'complete' })).claims.map(row => row.id)).toEqual(['env-result']);
+    expect((await read({ result: 'failed' })).claims).toEqual([]);
+    // The resolved message carries the evidence the filters matched.
+    const page = await read({ id: 'env-reply' });
+    expect(page.claims[0]!.message).toMatchObject({ status: 'resolved',
+      inReplyTo: 'env-parent', thread: 't-other' });
+  });
+
+  it('filters by repo on the leased body\'s repo scope', async () => {
+    const posted = appendBusInbox({ id: 'env-repo', from: 'planner', to: 'worker', priority: 'P1',
+      ttl: 3_600_000, body: { kind: 'work.post', jobId: 'job-repo', title: 'Ship',
+        repo: 'AshlrAI/Phantom', claimKeys: ['queue:lane-mcp'] } },
+      { root: fleetRoot, now: () => NOW - 5_000 });
+    expect(posted.status).toBe('posted');
+    acquire('env-repo', 'worker');
+    // The plain claim's string body names no repo and stays out.
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    // The own-slug leg matches case-insensitively — the arg normalizes to
+    // the lowercase owner/name key before the read.
+    for (const needle of ['ashlrai/phantom', 'AshlrAI/Phantom']) {
+      const byRepo = await read({ repo: needle });
+      expect(byRepo.claims.map(row => row.id)).toEqual(['env-repo']);
+      expect(byRepo.claims[0]!.message).toMatchObject({ status: 'resolved', repo: 'AshlrAI/Phantom' });
+    }
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect((await read({ repo: 'other/repo' })).claims).toEqual([]);
+  });
+
+  it('filters by diverged on the leased envelope\'s resolved job feed state', async () => {
+    // RQ-DIV announces then reports a terminal result newer than the
+    // announcement — the reconciliation verdict the sibling diverged
+    // filters apply; RQ-OK never reported and the plain claim names no
+    // job, so only the two RQ-DIV rows match.
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-div', post('RQ-DIV'), NOW - 30_000).status).toBe('posted');
+    expect(append('env-result-div', { kind: 'work.result', jobId: 'RQ-DIV', claimKey: 'queue:RQ-DIV',
+      queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', outcome: 'complete' }, NOW - 20_000).status).toBe('posted');
+    expect(append('env-post-ok', post('RQ-OK'), NOW - 30_000).status).toBe('posted');
+    for (const id of ['env-post-div', 'env-result-div', 'env-post-ok']) acquire(id, 'worker');
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const page = await read({ diverged: true });
+    expect(page.claims.map(row => row.id).sort()).toEqual(['env-post-div', 'env-result-div']);
+    // The verdict composes with the citation filter under the same read.
+    expect((await read({ diverged: true, job: 'RQ-DIV' })).claims.map(row => row.id).sort())
+      .toEqual(['env-post-div', 'env-result-div']);
+    expect((await read({ diverged: true, job: 'RQ-OK' })).claims).toEqual([]);
+    // diverged:false parses but applies no filter — every retained row lists.
+    expect((await read({ diverged: false })).claims).toHaveLength(4);
+  });
+
+  it('filters by provider, status and tier on the leased envelope\'s resolved job feed state', async () => {
+    // RQ-CLAUDE announces for claude at frontier tier then moves to
+    // running; RQ-DEVIN stays a queued devin mid-tier job; RQ-NODISP a
+    // devin job announcing no dispatch spec declares no tier; the plain
+    // claim names no job and stays out of every filter.
+    const post = (jobId: string, provider: string, tier?: 'fast' | 'mid' | 'work' | 'frontier') => ({
+      kind: 'work.post', jobId, title: 'T', repo: 'a/b', claimKeys: [`queue:${jobId}`], provider,
+      ...(tier === undefined ? {} : { dispatch: { tier, scope: 's', acceptance: 'a' } }) });
+    const append = (id: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from: 'planner', to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-claude', post('RQ-CLAUDE', 'claude', 'frontier'), NOW - 40_000).status).toBe('posted');
+    expect(append('env-status-claude', { kind: 'work.status', jobId: 'RQ-CLAUDE', status: 'running' },
+      NOW - 35_000).status).toBe('posted');
+    expect(append('env-post-devin', post('RQ-DEVIN', 'devin', 'mid'), NOW - 30_000).status).toBe('posted');
+    expect(append('env-post-nodisp', post('RQ-NODISP', 'devin'), NOW - 25_000).status).toBe('posted');
+    for (const id of ['env-post-claude', 'env-status-claude', 'env-post-devin', 'env-post-nodisp']) {
+      acquire(id, 'worker');
+    }
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const ids = (page: ClaimsPage) => page.claims.map(row => row.id).sort();
+    expect(ids(await read({ provider: 'claude' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ provider: 'devin' }))).toEqual(['env-post-devin', 'env-post-nodisp']);
+    expect(ids(await read({ status: 'running' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ status: 'queued' }))).toEqual(['env-post-devin', 'env-post-nodisp']);
+    expect(ids(await read({ tier: 'frontier' }))).toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ tier: 'mid' }))).toEqual(['env-post-devin']);
+    // A job announcing no dispatch spec declares no tier — 'work' is an
+    // honest empty, and the filters compose conjunctively with --job.
+    expect((await read({ tier: 'work' })).claims).toEqual([]);
+    expect(ids(await read({ provider: 'claude', status: 'running', tier: 'frontier' })))
+      .toEqual(['env-post-claude', 'env-status-claude']);
+    expect(ids(await read({ provider: 'devin', job: 'RQ-DEVIN' }))).toEqual(['env-post-devin']);
+    expect((await read({ provider: 'claude', job: 'RQ-DEVIN' })).claims).toEqual([]);
+    // Every retained row still lists without the filters.
+    expect((await read({})).claims).toHaveLength(5);
+  });
+
+  it('filters by announcer and excludeAnnouncer on the leased envelope\'s resolved job feed state', async () => {
+    // 'planner' announces RQ-PLAN and 'builder' announces RQ-BUILD — the
+    // feed job's `owner` is the work.post sender, the job's announcer.
+    // RQ-BUILD's status receipt must come from the same announcer or the
+    // feed refuses it owner-mismatch; the orphan result and the plain
+    // claim name no provable job and stay out of both filters.
+    const post = (jobId: string) => ({ kind: 'work.post', jobId, title: 'T', repo: 'a/b',
+      claimKeys: [`queue:${jobId}`], provider: 'devin' });
+    const append = (id: string, from: string, body: unknown, at: number) =>
+      appendBusInbox({ id, from, to: 'worker', priority: 'P1',
+        ttl: 3_600_000, body }, { root: fleetRoot, now: () => at });
+    expect(append('env-post-plan', 'planner', post('RQ-PLAN'), NOW - 40_000).status).toBe('posted');
+    expect(append('env-post-build', 'builder', post('RQ-BUILD'), NOW - 35_000).status).toBe('posted');
+    expect(append('env-status-build', 'builder', { kind: 'work.status', jobId: 'RQ-BUILD', status: 'running' },
+      NOW - 30_000).status).toBe('posted');
+    expect(append('env-result-orphan', 'planner', { kind: 'work.result', jobId: 'RQ-GONE',
+      claimKey: 'queue:RQ-GONE', queueId: 'peer-work-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd', outcome: 'complete' }, NOW - 25_000).status).toBe('posted');
+    for (const id of ['env-post-plan', 'env-post-build', 'env-status-build', 'env-result-orphan']) {
+      acquire(id, 'worker');
+    }
+    seedClaim('env-plain', 'worker', { receivedAt: NOW - 4_000 });
+    const ids = (page: ClaimsPage) => page.claims.map(row => row.id).sort();
+    expect(ids(await read({ announcer: 'planner' }))).toEqual(['env-post-plan']);
+    expect(ids(await read({ announcer: 'builder' }))).toEqual(['env-post-build', 'env-status-build']);
+    // The exclusion keeps only rows whose cited job's announcer is a
+    // provable ref OTHER than the excluded one — rows naming no provable
+    // job satisfy neither verdict and stay out.
+    expect(ids(await read({ excludeAnnouncer: 'planner' }))).toEqual(['env-post-build', 'env-status-build']);
+    expect(ids(await read({ excludeAnnouncer: 'builder' }))).toEqual(['env-post-plan']);
+    // The pair composes conjunctively with each other and the sibling
+    // feed-job filters.
+    expect(ids(await read({ announcer: 'builder', status: 'running' })))
+      .toEqual(['env-post-build', 'env-status-build']);
+    expect((await read({ announcer: 'builder', status: 'blocked' })).claims).toEqual([]);
+    expect((await read({ announcer: 'builder', job: 'RQ-PLAN' })).claims).toEqual([]);
+    expect((await read({ announcer: 'builder', excludeAnnouncer: 'builder' })).claims).toEqual([]);
+    // Every retained row still lists without the filters.
+    expect((await read({})).claims).toHaveLength(5);
   });
 
   it('keeps unavailable honest — a damaged journal never reads as an empty list', async () => {

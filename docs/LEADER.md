@@ -27,6 +27,31 @@ blocks rivals; once heartbeats lapse past the TTL any eligible agent may claim
 it. The epoch is a fencing token, so a late former holder fails its next
 heartbeat. Callers persist the lease and supply the clock.
 
+`src/core/routing/role-lease-store.ts` is that caller: it persists the three
+slot leases as one document at `~/.ashlr/routing/role-leases.json` (atomic
+private writes, store-locked read-modify-write) and assembles the live
+`resolveRole` inputs — the Verse capacity snapshot, the budget policy and the
+cached learned-outcome seat evidence. `phm role` exposes the lifecycle:
+
+```sh
+phm role status [--json]                                  # vacant/live/expired per slot
+phm role decide <role> --agent <id> --seat <seatId> [--json]
+phm role claim <role> --agent <id> --seat <seatId> [--ttl-ms <n>] [--json]
+phm role heartbeat <role> --agent <id> --epoch <n> [--json]
+phm role release <role> --agent <id> --epoch <n> [--json]
+```
+
+`decide` resolves the slot through the shared seat router and prints the
+`decideLeadership` action (renew, yield, claim, follow or stand-by); `claim`
+persists a transition only when the decision allows it — a live holder's
+renewal, a vacant claim, or an expired takeover — and refuses `follow`,
+`yield` and `stand-by`. `heartbeat` and `release` are the holder's own
+epoch-fenced transitions: a stale epoch or a different agent id answers
+`lost`/refused. `--agent` defaults to `$PHM_AGENT_ID`/`$ASHLR_AGENT_ID` and is
+otherwise self-asserted — the lease coordinates who acts as the slot on this
+install and authenticates nobody. A missing or unreadable capacity snapshot
+yields zero candidates, so every slot honestly stands by.
+
 ## Release-backed articles (successor candidate)
 
 The opt-in `release-articles` maintenance lane follows Phantom's latest stable
@@ -634,6 +659,27 @@ when the page shows the whole observed window. The plain and framed output
 print the same coverage as a `(windowed: …)` note and a `matched=N omitted=M`
 line, only when they hide something.
 
+`ashlr fleet leader-thread` is the fleet-CLI spelling of the same merged
+read — the identical `parseLeaderThreadArgs` grammar, `readLeaderThread`
+projection, human lines and frame block, so the surfaces can never
+disagree: MASON-INBOX, MASON-OUTBOX and PLAN-LOG "Reply for Mason"
+entries merged oldest-first. The runs dir and plan-log path stay
+server-owned — the same `ASHLR_RUNS_DIR`/`~/.ashlr-runs` and
+`PHANTOM_PLAN_LOG` resolution `phm leader thread` applies — and
+`--legacy`/`--follow` stay on the `phm leader thread` spelling, which
+reads the Leader's own session thread this verb does not claim.
+
+`ashlr fleet leader-replies` is the fleet-CLI spelling of the ranked
+`leader.replies.v1` digest — the identical `parseCommsLeaderRepliesArgs`
+grammar and `readCommsLeaderReplies` projection the
+`fleet_leader_replies`/`ashlr_comms_leader_replies` MCP tools serve, so
+the surfaces can never disagree: `--limit`/`--contains`/`--since`/
+`--before` narrow both projections before the slice with the honest
+`filtered` pair, `--frame <cli>` prints the same entry lines under the
+shared OWNER THREAD markers, and the plan-log path stays server-owned —
+no `--file`, `--root` or clock retarget — while `replies sync` stays a
+CLI-only write on `phm leader replies`.
+
 Every read that prints the conversation takes `--frame <cli>` (`claude`,
 `codex`, `devin`, `cursor` or `grok`): `phm leader thread`, its `--legacy`
 chat and `phm leader replies` each print the same lines as one bounded block
@@ -645,6 +691,18 @@ its own state line, never a bare marker pair, and the shared 32 KiB clip
 bound states the cut. `--follow` is a live stream, not a bounded read, so it
 takes no frame; `replies sync` writes, so it takes none either.
 
+The two state reads carry the same marking under their own families:
+`phm leader show --frame <cli>` wraps the memo and run-state lines — the
+bottleneck, move, kill list, questions for Mason and action summaries are
+model-authored prose — under `BEGIN/END UNTRUSTED LEADER STATE` markers,
+and `phm leader brief --frame <cli>` wraps both spellings of the brief —
+the compact snapshot and the `--since`/`--stale-after` bets view, whose job
+titles, gap sentences, bottleneck bullet, family names and pool verdicts are
+agent-authored text — under `BEGIN/END UNTRUSTED LEADER BRIEF` markers, each
+with `--json` carrying the block as `framed` beside the full result. The
+write and live verbs (`run`, `tick`, `veto`, `say`, `answer`, `approve`,
+`status`, `ask`, `org`, `assign`, `seat`, `directives`) take no frame.
+
 ```sh
 ashlr leader say "focus: the flaky retry test in binshield"
 ashlr leader thread [--since 24] [--before 2] [--limit 20] [--from leader] [--channel phone] [--contains "billing"] [--json]
@@ -653,7 +711,8 @@ ashlr leader answer <questionId> "yes, but only on ashlrcode"
 ashlr leader approve <actionId>
 ashlr leader veto <actionId> [--note "why"]      # or: veto --memo <memoId>
 ashlr leader directives [add|retire|list]
-ashlr leader show [--json]      # latest memo, hit-rate, health, pending veto windows
+ashlr leader show [--json] [--frame <cli>]   # latest memo, hit-rate, health, pending veto windows; --frame marks the model-authored text untrusted
+ashlr leader brief [--json] [--write <path>] [--frame <cli>]  # compact snapshot, or --since 2h / --stale-after 3h for the bets view; --frame marks agent-authored text untrusted
 ashlr leader run [--force]      # run now and wait for the memo
 ashlr leader tick [--wait]      # apply due class-B actions, grade moves, run if due
 ```

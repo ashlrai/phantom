@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat } from 'node:fs/
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffNotices, readSeatHandoffsPlan, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
+import { applySeatHandoff, applySeatHandoffs, filterSeatHandoffsPlan, inspectSeatStoreSizes, listSeats, nextSeatState, planSeatHandoff, planSeatHandoffs, readBotSeats, readSeatHandoffNotices, readSeatHandoffsPlan, SEAT_FILE_MAX_BYTES, seatMayClaim, seatParticipants, sendSeatMessage, transitionSeatState, type QuotaEvidence, type SeatOptions, type SeatState } from '../src/core/bots/seats.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../src/core/fleet/local-store-lock.js';
 import { createDevinBotAdapter } from '../src/core/bots/devin-bot-adapter.js';
 import { participantSchema } from '../src/core/agents/bus-v2-schema.js';
@@ -364,6 +364,57 @@ it('CLI seats --key keeps only seats whose live claims overlap the v2 claim key'
   expect(JSON.parse(out.pop()!).seats).toEqual([]);
   expect(await runBotsCli(['seats', '--key', 'bogus', '--json'], emit, o.home)).toBe(1);
 });
+it('CLI seats --state and the acceptsNewWork pair narrow the roster by posture, never fabricating rows', async () => {
+  const o = await fixture([
+    { ...seat(), quota: { source: 'lane-budget', lane: 'devin' } },
+    { ...seat(), id: 'reviewer', participantId: 'devin-review', displayName: 'Reviewer' },
+    { ...seat(), id: 'idler', participantId: 'idler', displayName: 'Idler' },
+  ]);
+  // Fresh measured lane budget gives helper measured quota evidence — the
+  // only seat that can report acceptsNewWork; the other two stay unknown.
+  const runsQueue = join(o.home, '.ashlr-runs', 'queue');
+  await mkdir(runsQueue, { recursive: true });
+  await writeFile(join(runsQueue, 'budget-overrides.json'),
+    JSON.stringify({ devin: { weekly_used_pct: 30, as_of: new Date().toISOString() } }));
+  // idler holds a live claim so its draining state survives projection;
+  // reviewer stays idle on unknown quota, helper stays active on measured.
+  const t = Date.now();
+  expect(acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource',
+    key: 'pr:o/r#9', owner: 'idler', sourceId: 'idler-claim',
+    leaseMs: 3_600_000, leaseUntil: t + 3_600_000, now: t }).status).toBe('acquired');
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'active', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'idle', since: iso(), exhaustedReset: null },
+    idler: { state: 'draining', since: iso(), exhaustedReset: null },
+  }));
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  const ids = () => JSON.parse(out.pop()!).seats.map((s: { id: string }) => s.id);
+  expect(await runBotsCli(['seats', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper', 'reviewer', 'idler']);
+  // --state keeps one projected lifecycle state — the same vocabulary
+  // `handoffs --state` applies; a kept row still reports its own fields.
+  expect(await runBotsCli(['seats', '--state', 'draining', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['idler']);
+  expect(await runBotsCli(['seats', '--state', 'idle', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['reviewer']);
+  expect(await runBotsCli(['seats', '--state', 'active', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  // --accepts-new-work keeps only seats seatMayClaim would admit — active
+  // state plus measured quota; --not-accepting-new-work keeps the rest.
+  expect(await runBotsCli(['seats', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  expect(await runBotsCli(['seats', '--not-accepting-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['reviewer', 'idler']);
+  // The filters compose conjunctively; the pair is contradictory, a state
+  // outside the vocabulary refuses, and unmatched verdicts are honest
+  // empty pages — never a widened read.
+  expect(await runBotsCli(['seats', '--state', 'active', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual(['helper']);
+  expect(await runBotsCli(['seats', '--state', 'idle', '--accepts-new-work', '--json'], emit, o.home)).toBe(0);
+  expect(ids()).toEqual([]);
+  expect(await runBotsCli(['seats', '--accepts-new-work', '--not-accepting-new-work', '--json'], emit, o.home)).toBe(1);
+  expect(await runBotsCli(['seats', '--state', 'bogus', '--json'], emit, o.home)).toBe(1);
+});
 it('recovers a crash after the durable journal append without duplicate release or notices', async () => {
   const o = await fixture({ ...seat(), nodeId: 'helper-node' });
   const state = emptyState();
@@ -388,7 +439,7 @@ it('recovers a crash after the durable journal append without duplicate release 
   expect(ownerNotice).toHaveBeenCalledTimes(1); expect(busPost).toHaveBeenCalledTimes(1);
   expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
 });
-it('retries unconfirmed handoff notices on the next eligible apply until they land', async () => {
+it('retries unconfirmed handoff notices on the next apply until they land', async () => {
   const o = await fixture();
   acquireCoordination({ root: join(o.home, '.ashlr', 'fleet'), origin: 'resource', key: 'pr:o/r#4', owner: 'helper', sourceId: 'notify-claim', leaseMs: 10000, leaseUntil: now + 10000, now });
   let busFails = true, ownerHalts = true;
@@ -434,6 +485,76 @@ it('retries only the unconfirmed notice channels and treats dedupe answers as de
   expect(again.handoffs[0]!.notifications).toEqual({ bus: 'duplicate', owner: 'accepted' });
   expect(busPost).toHaveBeenCalledTimes(1);
   expect(ownerNotice).toHaveBeenCalledTimes(2);
+});
+it('retries owed handoff notices on an active seat without touching its live work', async () => {
+  const o = await fixture();
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#70', owner: 'helper', sourceId: 'active-debt-old', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  // Drain once with both notices unconfirmed: the record journals, the claim
+  // releases and the receipts stay failed/halted — owed debt.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
+  let busFails = true;
+  const busPost = vi.fn(async () => { if (busFails) throw new Error(`sk-${'A'.repeat(32)}`); return { status: 'posted' }; });
+  const ownerNotice = vi.fn(async () => ({ status: 'halted' }));
+  const first = await applySeatHandoff('helper', { ...o, readQuota: async () => exhausted, busPost, ownerNotice });
+  expect(first.handoffs[0]!.notifications).toEqual({ bus: 'failed', owner: 'halted' });
+  // The seat recovers to active and picks up new live work — work a handoff
+  // must never touch now that the seat is no longer a candidate.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'active', since: iso(), exhaustedReset: null } }));
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#71', owner: 'helper', sourceId: 'active-debt-new', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  busFails = false;
+  const ownerOk = vi.fn(async () => ({ status: 'accepted' }));
+  const retry = await applySeatHandoff('helper', { ...o, readQuota: async () => measured, busPost, ownerNotice: ownerOk });
+  // Only the journaled record's owed notices resent — the live claim is no
+  // handoff candidate, so nothing new journals and nothing releases.
+  expect(retry.handoffs).toHaveLength(1);
+  expect(retry.handoffs[0]!.handoffId).toBe(first.handoffs[0]!.handoffId);
+  expect(retry.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
+  expect(retry.state).toBe('active');
+  expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live).map(c => c.key)).toEqual(['pr:o/r#71']);
+  expect(busPost).toHaveBeenCalledTimes(2);
+  expect(ownerOk).toHaveBeenCalledTimes(1);
+  // With the debt settled an active seat refuses again — no work, no notices.
+  await expect(applySeatHandoff('helper', { ...o, readQuota: async () => measured, busPost, ownerNotice: ownerOk }))
+    .rejects.toThrow('Seat must be draining or idle with open work.');
+  expect(busPost).toHaveBeenCalledTimes(2);
+});
+it('fleet apply retries owed notices on work-ineligible seats and skips clean ones', async () => {
+  const reviewer = { id: 'reviewer', kind: 'local', displayName: 'Reviewer', participantId: 'reviewer', capabilities: ['review'], quota: { source: 'none' } };
+  const o = await fixture([seat(), reviewer]);
+  const fleetRoot = join(o.home, '.ashlr', 'fleet');
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#80', owner: 'helper', sourceId: 'fleet-debt-old', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#81', owner: 'reviewer', sourceId: 'fleet-clean', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'draining', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'active', since: iso(), exhaustedReset: null },
+  }));
+  const busPost = vi.fn(async () => ({ status: 'failed' }));
+  const ownerNotice = vi.fn(async () => ({ status: 'halted' }));
+  // Measured quota keeps reviewer's active projection honest — exhausted
+  // would drain it and make its claim a handoff candidate.
+  const first = await applySeatHandoffs({ ...o, readQuota: async () => measured, busPost, ownerNotice });
+  expect(first.seats.map(s => [s.seatId, s.outcome])).toEqual([['helper', 'applied'], ['reviewer', 'skipped']]);
+  // helper journaled its handoff with unconfirmed notices, then recovered to
+  // active — still owed the retry, and holding new live work of its own.
+  await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({
+    helper: { state: 'active', since: iso(), exhaustedReset: null },
+    reviewer: { state: 'active', since: iso(), exhaustedReset: null },
+  }));
+  acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#82', owner: 'helper', sourceId: 'fleet-debt-new', leaseMs: 3600000, leaseUntil: now + 3600000, now });
+  const result = await applySeatHandoffs({ ...o, readQuota: async () => measured,
+    busPost: async () => ({ status: 'posted' }), ownerNotice: async () => ({ status: 'accepted' }) });
+  // helper is ineligible for work yet still attempted — applied means the
+  // owed notices resent, never a release; reviewer's clean active seat
+  // stays skipped.
+  expect(result.seats.map(s => [s.seatId, s.eligible, s.outcome])).toEqual([['helper', false, 'applied'], ['reviewer', false, 'skipped']]);
+  expect(result.seats[0]).toMatchObject({ state: 'active', handoffs: [expect.objectContaining({
+    work: { kind: 'bus-claim', ref: 'pr:o/r#80' }, notifications: { bus: 'posted', owner: 'accepted' } })] });
+  expect(result.seats[1]).toMatchObject({ state: 'active', handoffs: [] });
+  // No new journal record and every live claim — both seats' — untouched.
+  expect((await readFile(join(o.root, 'handoffs.jsonl'), 'utf8')).trim().split('\n')).toHaveLength(1);
+  expect(listCoordination(fleetRoot, now).claims.filter(c => c.live).map(c => c.key).sort()).toEqual(['pr:o/r#81', 'pr:o/r#82']);
 });
 it('reads seat handoff notice debt from the journal and receipts ledger', async () => {
   const o = await fixture();
@@ -1025,4 +1146,43 @@ it('refuses the apply on a damaged handoff notices file rather than drop or rese
   expect(applied.handoffs[0]!.notifications).toEqual({ bus: 'posted', owner: 'accepted' });
   expect(ownerNotice).toHaveBeenCalledTimes(1);
   expect(busPost).toHaveBeenCalledTimes(1);
+});
+it('probes seat-store file sizes — absent, measured, over-bound kept and unsafe refused', async () => {
+  // An absent home is a verified-missing store: real zeros, never a throw.
+  const empty = await mkdtemp(join(tmpdir(), 'bot-seat-sizes-')); homes.push(empty);
+  expect(inspectSeatStoreSizes(empty)).toEqual({ source: 'missing',
+    seats: { source: 'missing' }, states: { source: 'missing' },
+    handoffs: { source: 'missing' }, notices: { source: 'missing' } });
+
+  // A probed store reports each file's on-disk byte size; files never
+  // written stay verified-missing.
+  const o = await fixture();
+  const seatsBytes = (await stat(join(o.root, 'seats.json'))).size;
+  const sizes = inspectSeatStoreSizes(o.home);
+  expect(sizes.source).toBe('available');
+  expect(sizes.seats).toEqual({ source: 'available', bytes: seatsBytes });
+  expect(sizes.states).toEqual({ source: 'missing' });
+  expect(sizes.handoffs).toEqual({ source: 'missing' });
+  expect(sizes.notices).toEqual({ source: 'missing' });
+
+  // A file past SEAT_FILE_MAX_BYTES still reports 'available' with its true
+  // size — the capacity read measures the wall safe() trips, where the
+  // count probe only reports the file unsafe.
+  await writeFile(join(o.root, 'handoffs.jsonl'), 'x'.repeat(SEAT_FILE_MAX_BYTES + 1));
+  const over = inspectSeatStoreSizes(o.home);
+  expect(over.handoffs).toEqual({ source: 'available', bytes: SEAT_FILE_MAX_BYTES + 1 });
+
+  // A path safe() would refuse for another reason — here a directory where
+  // a file belongs — reports 'unavailable' for that file alone.
+  await mkdir(join(o.root, 'seat-state.json'));
+  const unsafe = inspectSeatStoreSizes(o.home);
+  expect(unsafe.source).toBe('available');
+  expect(unsafe.states).toEqual({ source: 'unavailable' });
+  expect(unsafe.seats.source).toBe('available');
+
+  // A file where the bots directory belongs makes the whole probe
+  // unavailable — the same directory rule safe() enforces.
+  const blocked = await mkdtemp(join(tmpdir(), 'bot-seat-sizes-')); homes.push(blocked);
+  await writeFile(join(blocked, '.phantom'), 'not a directory');
+  expect(inspectSeatStoreSizes(blocked).source).toBe('unavailable');
 });

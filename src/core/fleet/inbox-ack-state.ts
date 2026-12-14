@@ -11,7 +11,9 @@ export function readInboxAckStates(runsDir: string): Map<string, RecordedAck> {
   try {
     fd = openSync(join(runsDir, 'queue', 'inbox-acks.jsonl'), 'r');
     const size = fstatSync(fd).size;
-    const offset = Math.max(0, size - 256 * 1024);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const offset = Math.max(0, size - 256 * 1024 - 1);
     const buffer = Buffer.alloc(size - offset);
     let count = 0;
     while (count < buffer.length) {

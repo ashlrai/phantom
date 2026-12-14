@@ -113,10 +113,18 @@ resolved from `$ASHLR_HOME/improve/revert-outcomes.jsonl` — the detections
 `syncRevertOutcomes` pass append for merges only git history proves,
 which the jobs ledger and dispatch log never record. `learnFleetOutcomes`
 takes them as an optional fourth argument (`revertedPrKeys`,
-`owner/repo#n`); both CLI callers (`phm fleet outcomes`, `phm select`)
-resolve them through `readStandingRevertKeys`, which contributes an empty
-set unless the ledger reads whole — corrupt evidence never discounts a
-merge. A `MERGED` verdict whose own PR URL is claimed by exactly that job
+`owner/repo#n`); the CLI callers (`phm fleet outcomes`, `phm select`),
+the fleet-learning/seat-evidence readers and the fleet context pack
+resolve them through `standingRevertedPrKeys` (improve/reverted.ts) —
+the `revertedPrKeys()` union every sibling outcome consumer joins:
+the scan journal plus the outcome ledger's reverted outcomes, cloud-task
+`revertedBy` claims, post-merge observations and the authority ledger's
+`revert:landed` records, each store read guarded on its own so one
+unreadable ledger withholds only its own evidence and a thrown read
+contributes an empty set — corrupt evidence never discounts a
+merge. The fleet context pack feeds the same keys to both the merges
+section's `reverted` flag and this join, so a merge the pack marks
+reverted can never read as a clean ship in its own outcome fold. A `MERGED` verdict whose own PR URL is claimed by exactly that job
 (the same unambiguous-claim rule the router outcome fold applies) and
 whose key stands in the set resolves `reverted` instead of a held merge.
 Because the check reads the verdict row's own URL, a recut relaunch's
@@ -143,9 +151,10 @@ ledger's bounded tail by default (`--merge-events <file>` overrides) and
 passes the fold; `phm improve discover`'s fleet-learning backlog items read
 the same bounded tail (`mergeEventsPath` overrides the
 `<runsDir>/metrics/merge-events.jsonl` default) so the dirty/fixup
-improvement patterns reach the self-improvement backlog. `phm select` and
-the fleet context pack do not consume the friction fields and pass
-nothing.
+improvement patterns reach the self-improvement backlog. `phm select`
+does not consume the friction fields and passes nothing; the fleet
+context pack passes the same fold through the shared evidence reader
+(`readFleetOutcomeEvidence`) so its recurring-pattern digest sees them.
 
 A fourth evidence source joins the same way when the caller supplies the
 standing `owner/repo#n` keys of PRs a red-master incident recorded as the
@@ -173,8 +182,9 @@ breakage — and absent, empty or unmatched keys change nothing.
 (`--red-master <file>` overrides), `phm select` and
 `learned-seat-evidence` (the seat router's pooled penalty) read the same
 default path, and `phm improve discover`'s fleet-learning items read it
-through `redMasterPath`. The fleet context pack passes nothing — it
-consumes only the finished count.
+through `redMasterPath`. The fleet context pack passes the same keys
+through the shared evidence reader — its recurring-pattern digest, not
+the finished count, is what consumes them.
 
 A fifth evidence source joins the same way when the caller supplies the
 per-job WHY tags folded from `metrics/empty-tags.jsonl` —
@@ -195,9 +205,10 @@ tags set neither flag, and absent, empty or unmatched evidence changes
 nothing. `phm fleet outcomes` reads the ledger's bounded tail by
 default, and `phm improve discover`'s fleet-learning items read it
 through `emptyTagsPath` so the `pool-cap` pattern reaches the
-self-improvement backlog. `phm select`, `learned-seat-evidence` and the
-fleet context pack pass nothing — the tag only feeds named-cause counts
-and the pattern view, never the pooled seat score.
+self-improvement backlog. `phm select` and `learned-seat-evidence`
+pass nothing — the tag only feeds named-cause counts and the pattern
+view, never the pooled seat score; the fleet context pack passes it
+through the shared reader for the same pattern view.
 
 A sixth evidence source joins the same way when the caller supplies the
 per-PR newest cross-review reject stamps `foldCrossReviewRejects`
@@ -219,14 +230,64 @@ reject recorded after the close cannot have caused it — and only CLOSED
 verdicts count: a MERGED verdict that landed after review iteration is
 not a failure, and a merge that later reverted is a different failure
 the reverted join already names. `reviewRejectRate` reports the count
-over the cell's attempts. `phm fleet outcomes` reads the journal's
-bounded tail by default (`--cross-review <file>` overrides) and
-`phm improve discover`'s fleet-learning items read the same default
-(`crossReviewPath` overrides); `phm select`, `learned-seat-evidence`
-and the fleet context pack pass nothing — the count feeds named-cause
-evidence and the pattern view, never the pooled seat score.
+over the cell's attempts. A companion map joins the same verdicts'
+own recorded reason codes: `learnFleetOutcomes`'s optional tenth
+argument (`reviewRejectReasons`, `owner/repo#n` → the reject
+verdict's recorded codes or null) carries the codes
+`foldCrossReviewRejectEvidence` resolves from the same journal tail —
+the reviewer's closed-vocabulary labels on exactly the PRs
+`reviewRejects` stamps, so the two views can never disagree about
+membership. An attempt that resolves with `reviewReject` also carries
+the verdict's usable codes — bounded labels only, deduplicated —
+tallied per cell in `reviewRejectReasons` (count-descending, capped at
+the top eight, `null` when no member recorded a usable list) and named
+in the `review-reject` improvement job's task, so the recurring fix
+family — a logic defect, a missing test bar, an out-of-scope ask — is
+evidence the job text can point at instead of a generic "review keeps
+refusing". The map never marks an attempt on its own: it is read only
+where the stamp join already fired, an unrecorded or unusable code
+list leaves the mark but names nothing, and absent evidence changes
+nothing. `phm fleet outcomes` reads the journal's bounded tail by
+default (`--cross-review <file>` overrides) and `phm improve
+discover`'s fleet-learning items read the same default
+(`crossReviewPath` overrides); `phm select` and
+`learned-seat-evidence` pass nothing — the count and code tallies feed
+named-cause evidence and the pattern view, never the pooled seat
+score; the fleet context pack passes them through the shared reader
+for the same pattern view.
 
-A seventh evidence source joins without any caller argument — the jobs
+A seventh evidence source joins the same way when the caller supplies
+the per-PR resolved CI first-pass verdicts
+`foldMergeEventsCiFirstPass` produces from
+`metrics/merge-events.jsonl` — `learnFleetOutcomes`'s optional ninth
+argument (`ciFirstPass`, `owner/repo#n` → boolean), the merge queue's
+own record of each watched pull request's check observations and the
+same verdict the router outcome fold applies to `outcome.ci_first_pass`.
+Only resolved verdicts appear upstream: a recorded check failure reads
+false, a clean `checks_passed` boundary on uncut, retry-free,
+recut-free coverage reads true, and absent, truncated or unproven
+coverage has no entry — unknown stays unknown, never a guessed pass or
+fail. A verdict whose own PR URL is unambiguously claimed by its job
+resolves with the attempt's `ciFirstPass` flag whatever the merge
+state — merged, closed and reverted attempts' pull requests all went
+through the same recorded checks — counted in the cell's
+`ciFirstPassKnown` and `ciFirstPasses` tallies, with
+`ciFirstPassRate` reporting passes over known verdicts (`null` when
+none recorded). The evidence reaches verdicts the merge-queue friction
+flags cannot see: unrelated check failures count a failed first pass,
+and clean passes give the cell its only positive CI evidence. The
+`ci-failure` improvement pattern fires when recorded first-pass
+failures reach the same three-attempt recurring bar, so a seat whose
+pull requests keep going red in CI surfaces as named work even when
+every affected attempt still reads merged. `phm fleet outcomes` and
+`phm improve discover`'s fleet-learning items build the map from the
+same bounded merge-events tail they already read (`--merge-events`
+overrides the path); `phm select` and `learned-seat-evidence` pass
+nothing — the tallies feed named-cause evidence and the pattern view,
+never the pooled seat score; the fleet context pack passes them
+through the shared reader for the same pattern view.
+
+An eighth evidence source joins without any caller argument — the jobs
 ledger's own provider-wall receipts are rows of the same text
 `parseJobsLedgerEvents` already parses, the same join learn/propose.ts's
 `providerWallReceipt` makes: the session-handoff advisory's `rate-limit`
@@ -309,7 +370,10 @@ keep their verdicts. `emptyFailureRate`/
 `launchDeathRate`/`publishDeathRate`/`poolCapRate`/`reviewRejectRate`/
 `wallDeathRate` report each count over the cell's attempts; all six are
 jobs-ledger evidence only — the dispatch log carries no such rows, so
-dispatch-dialect cells report 0.
+dispatch-dialect cells report 0. Beside `reviewRejectRate`, the cell's
+`reviewRejectReasons` tallies the recorded reason codes on those same
+reject verdicts per code — evidence for the pattern's task text, never
+a rate and never the pooled seat score.
 
 ## How it routes
 
@@ -351,7 +415,7 @@ lowercased — the granularity the ledger itself can distinguish.
 
 `learned-seat-evidence.ts` is the production join that was missing: it reads
 the same bounded evidence `phm fleet outcomes` folds — the dispatch event
-log (first readable canonical candidate, whole file capped at 8 MiB) and the
+log (first readable canonical candidate, newest 8 MiB tail) and the
 jobs-ledger tail (`ROUTER_OUTCOME_LEDGER_LIMIT`), plus the standing revert
 keys and the router censor config — through synchronous bounded readers, and
 hands `routeSeat` the pooled penalty and a one-line provenance note via
@@ -431,20 +495,57 @@ newest recorded cross-review verdict was `reject` stamped at or before
 the close — so a seat whose pull requests keep dying in independent
 review surfaces as named work even though every affected attempt reads
 the same generic `closed`; its rate is the share of the cell's attempts
-carrying the flag. All of these fire alongside the low-merge pattern
-when good merges stay the minority. The jobs are data. This
+carrying the flag, and its task names the cell's recorded
+`reviewRejectReasons` codes — the reviewer's own recorded objections —
+when any were recorded, so the job points at the recurring fix family
+the codes imply. The `ci-failure` pattern counts the cell's recorded
+first-pass CI failures — `ciFirstPassKnown` minus `ciFirstPasses` — so
+a seat whose pull requests keep going red in the merge queue's own
+check observations surfaces as named work even when every affected
+attempt still reads merged; its rate is the failed share of the
+recorded verdicts. All of these fire alongside the low-merge pattern
+when good merges stay the minority. The `slow-merge` pattern is the one
+efficiency signal: it reads the cell's recorded `meanMinutesToMerge`
+against the merges-weighted mean of its own job type's cells — a cell
+fires when it recorded at least three merges (`SLOW_MERGE_MIN_MERGES`)
+and its mean merge minutes reach three times that baseline
+(`SLOW_MERGE_RATIO`), so a seat whose work ships but lands far slower
+than its job type's fleet pace surfaces as named work even when every
+attempt reads merged; a job type with no timed merges contributes no
+baseline and a lone cell is its own baseline, so neither can flag.
+Its rate is the cell's own mean minutes to merge, which ranks the
+slowest outlier first inside the pattern. The jobs are data. This
 module does not enqueue them, spend, or merge.
 
 ## Surfaces
 
 `phm fleet outcomes` and `phm fleet outcomes route` print the view. `--json`
 is the same object the desktop imports from
-`desktop/outcome-learning-view.ts`. The fleet context pack
-(`phm fleet context-pack build`) folds the same two sources through
-`learnFleetOutcomes` for its `finished` count — the dispatch log alone
-carries no stamped outcome lines, so the jobs-ledger tail is what makes the
-count real; a missing or unreadable ledger degrades to dispatch-log
-evidence and `sources.metrics` reports the ledger's health. Its `merges`
+`desktop/outcome-learning-view.ts`. Route mode adds `route` (the
+`routeLearnedJob` assignment) and `seatPenalty` — the `learnedSeatPenalty`
+per-resource penalties pooled over the same (repo, jobType) cells the route
+matched, lower is better with the best resource at 0; it is `null` in
+report mode and an empty map when no finished job on the pair is on record.
+The fleet context pack
+(`phm fleet context-pack build`) folds the same sources through
+`learnFleetOutcomes` — the dispatch log plus the jobs-ledger tail (the
+dispatch log alone carries no stamped outcome lines, so the ledger is
+what makes the count real; a missing or unreadable ledger degrades to
+dispatch-log evidence and `sources.metrics` reports the ledger's
+health), the standing revert keys its merges section already resolves,
+and the same side-ledger evidence bundle `phm fleet outcomes` and
+`phm improve discover` read through the shared
+`readFleetOutcomeEvidence` helper (merge-queue friction and CI
+first-pass verdicts, red-master breakage keys, empty-tag WHY tags and
+cross-review rejects — each degrading to absent evidence independently,
+never a failed pack). Its fleet row reports the fold's `finished`
+count and a bounded `patterns` digest: up to three of the view's
+improvement jobs — the recurring failure patterns the fleet's own
+recorded evidence keeps producing — with patterns recorded on the
+pack's own lane leading and the view's severity order filling the
+rest. Each pattern row names `pattern`, `resource`, `model`, `repo`,
+`jobType` and `attempts` (the recurrence count); rates stay with
+`phm fleet outcomes`, whose units differ per pattern. Its `merges`
 section reads the same ledger tail for MERGED verdicts (reconciler terminal
 rows and the merged/outcome dialects, newest first, one row per job with
 job, PR, repo, lane and stamp) ahead of any stamped merge lines still

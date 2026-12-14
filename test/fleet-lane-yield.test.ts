@@ -99,7 +99,7 @@ it('lane-yield prints json, exits 1 on red and 0 otherwise, and rejects bad flag
   const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   const red = read(...Array.from({ length: 10 }, (_, i) => row('precheck_skip', `J${i}`, 1, { lane: 'codex-personal', code: 13 })));
   expect(await cmdFleetLaneYield(['--json'], red, now)).toBe(1);
-  expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.lane-yield.v1', red: true });
+  expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.lane-yield.v1', readOnly: true, red: true });
   expect(await cmdFleetLaneYield([], red, now)).toBe(1);
   expect(log.mock.calls[1]![0]).toContain('codex-personal: yield 0.0% (0 merged / 0 launches + 10 skips [13:10])');
   expect(log.mock.calls[1]![0]).toContain('RED');
@@ -109,6 +109,27 @@ it('lane-yield prints json, exits 1 on red and 0 otherwise, and rejects bad flag
   expect(await cmdFleetLaneYield(['-h'], red, now)).toBe(0);
   for (const bad of [['--hours'], ['--hours', 'x'], ['--hours', '-1'], ['--json', '--json'], ['--nope']]) expect(await cmdFleetLaneYield(bad, red, now)).toBe(2);
   expect(err).toHaveBeenCalled();
+});
+
+it('lane-yield answers --json usage refusals with the fleet.lane-yield.v1 envelope on stdout', async () => {
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const read = vi.fn(async () => null);
+  for (const [bad, error] of [
+    [['--json', '--nope'], 'Usage: ashlr fleet lane-yield'],
+    [['--nope', '--json'], 'Usage: ashlr fleet lane-yield'],
+    [['--json', '--hours', 'x'], '--hours needs a positive number'],
+    [['--json', '--hours', '0'], '--hours needs a positive number'],
+  ] as const) {
+    log.mockClear(); err.mockClear();
+    expect(await cmdFleetLaneYield([...bad], read)).toBe(2);
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'fleet.lane-yield.v1', readOnly: true, error: expect.stringContaining(error) });
+    expect(err).toHaveBeenCalled();
+  }
+  expect(read).not.toHaveBeenCalled();
+  log.mockClear();
+  expect(await cmdFleetLaneYield(['--nope'], read)).toBe(2);
+  expect(log).not.toHaveBeenCalled();
 });
 
 it('lane-yield is registered as a fleet verb', async () => {

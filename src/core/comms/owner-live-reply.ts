@@ -14,6 +14,7 @@ import { ensurePrivateDirectory } from '../verse/preferences.js';
 import type { LeaderReply } from '../fleet/mason-outbox.js';
 import { PHONE_CHANNELS, readOwnerLiveStatus, type PhoneChannel } from './owner-live-status.js';
 import { readOwnerThread, type OwnerThreadOptions } from './owner-thread.js';
+import { latestArchivedOwnerInboundFor } from './owner-thread-archive.js';
 import { fixedOwnerConfigDir, loadOwnerThreadSettings, type OwnerThreadSettings } from './owner-channel.js';
 import { isPaused } from './pause.js';
 import { killSwitchOn } from '../sandbox/policy.js';
@@ -156,8 +157,19 @@ export async function sendLeaderReplyToPhone(
         skipped.push({ channel, reason: 'Current policy unavailable.' });
         continue;
       }
-      const ref = [...thread.messages].reverse().find(m =>
+      let ref = [...thread.messages].reverse().find(m =>
         m.direction === 'inbound' && m.channel === channel && m.senderId === ownerId && m.channelRef)?.channelRef;
+      if (ref === undefined) {
+        // Rotation preserves every message but moves it out of the live
+        // window; the same per-channel newest-with-ref lookup over the
+        // archives keeps Slack's required DM ref — and Telegram's
+        // threading — alive after the inbound that carried it rotates.
+        // An unreadable archive scan leaves the ref unset and the
+        // transport's own refusal stays the honest answer.
+        try {
+          ref = latestArchivedOwnerInboundFor(options, channel, ownerId).message?.channelRef;
+        } catch { /* archive discovery failed: deliver proceeds without a ref */ }
+      }
       try {
         const destination = destinationHash(channel, ownerId);
         const result = await transport.deliver({ idempotencyKey: `owner-live-${hash.slice(0, 24)}-${destination.slice(7, 31)}`, text: newest.text, ownerId, ...(ref ? { channelRef: ref } : {}) });

@@ -6,7 +6,7 @@
  * 160 characters), filtered by the map's agent-to-agent rule (fleet-edges.ts)
  * and by the same filter vocabulary `phm messages` parses — kind, priority,
  * job, thread, channel, topic, contains, from/exclude-from, in-reply-to, id,
- * body-kind, to, key and agent/with —
+ * body-kind, to, key, repo and agent/with —
  * with each sender and recipient resolved to the node id `phm map` draws
  * (map-edges.ts: `leader`, `lane:<name>`, `job:<id>`). An agent the map does not
  * draw reads "unknown"; its routing label stays in `fromName` / `toName`.
@@ -18,14 +18,14 @@ import { scanBusInbox, type BusInboxOptions } from './bus-inbox.js';
 import { agentToAgent } from './fleet-edges.js';
 import { mapEdgeAgent } from './map-edges.js';
 
-export const AGENTS_MESSAGES_DEFAULT_SINCE = '1h';
-export const AGENTS_MESSAGES_DEFAULT_LIMIT = 50;
+const AGENTS_MESSAGES_DEFAULT_SINCE = '1h';
+const AGENTS_MESSAGES_DEFAULT_LIMIT = 50;
 /** How many summaries a pair keeps for the map's hover card. */
-export const AGENTS_MESSAGES_RECENT = 5;
-export const UNKNOWN_NODE = 'unknown';
+const AGENTS_MESSAGES_RECENT = 5;
+const UNKNOWN_NODE = 'unknown';
 
 /** Key order is the JSON contract. */
-export interface AgentsMessage {
+interface AgentsMessage {
   at: string;
   /** Map node id of the sender, or "unknown" when the map does not draw it. */
   from: string;
@@ -71,7 +71,7 @@ export interface AgentsMessagesFlags {
   agent?: string; with?: string; kind?: string; priority?: string; job?: string;
   thread?: string; channel?: string; topic?: string; contains?: string;
   from?: string; excludeFrom?: string; inReplyTo?: string; id?: string; bodyKind?: string; to?: string;
-  result?: string; key?: string;
+  result?: string; key?: string; repo?: string;
 }
 /** Pure: the matched agent messages in, map-node rows and per-pair weights out. Same rows and clock, same JSON. */
 export function buildAgentsMessages(scan: { source: AgentsMessages['source']; matched: readonly AgentMessage[]; skipped?: number },
@@ -103,7 +103,7 @@ export function buildAgentsMessages(scan: { source: AgentsMessages['source']; ma
  * (`before` exclusive) with this read's 1h default; every other filter is the
  * `phm messages` vocabulary validated by the same parser — `limit` 1..1024.
  */
-export function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number):
+function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number):
   { ok: true; query: AgentMessagesQuery & { since: number; limit: number } } | { ok: false; error: string } {
   const since = parseSince(input.since ?? AGENTS_MESSAGES_DEFAULT_SINCE, now);
   if (since === null) return { ok: false, error: '--since takes 10m, 2h, 1d, epoch ms or an ISO time.' };
@@ -117,7 +117,7 @@ export function parseAgentsMessagesQuery(input: AgentsMessagesFlags, now: number
     agent: input.agent, with: input.with, kind: input.kind, priority: input.priority, job: input.job,
     thread: input.thread, channel: input.channel, topic: input.topic, contains: input.contains,
     from: input.from, excludeFrom: input.excludeFrom, inReplyTo: input.inReplyTo, id: input.id,
-    bodyKind: input.bodyKind, to: input.to, result: input.result, key: input.key, limit: input.limit,
+    bodyKind: input.bodyKind, to: input.to, result: input.result, key: input.key, repo: input.repo, limit: input.limit,
   }, now);
   if (!shared.ok) return shared;
   return { ok: true, query: { ...shared.query, since, before, limit: shared.query.limit ?? AGENTS_MESSAGES_DEFAULT_LIMIT } };

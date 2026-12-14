@@ -174,11 +174,15 @@ export async function cmdFleetStarved(
   lanes: FleetStarvedLanesReader = defaultLanesReader,
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(USAGE);
     return 0;
   }
   if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal can fire before a later --json token is consumed — so a
+    // --json consumer never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_STARVED_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
   }

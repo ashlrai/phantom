@@ -70,7 +70,7 @@ const futureIso = (iso: string | null, nowMs: number): string | null => {
 const day = (iso: string): string => iso.slice(0, 10);
 
 /** The asks the pools call for, plus the pools whose verdict could not be told. Pure. */
-export function wantedAsks(input: SyncInputs, nowMs: number): { wanted: SyncItem[]; unknown: AsksSyncV1['unknown']; checked: Set<string> } {
+function wantedAsks(input: SyncInputs, nowMs: number): { wanted: SyncItem[]; unknown: AsksSyncV1['unknown']; checked: Set<string> } {
   const wanted: SyncItem[] = [];
   const unknown: AsksSyncV1['unknown'] = [];
   const checked = new Set<string>();
@@ -117,7 +117,7 @@ export function wantedAsks(input: SyncInputs, nowMs: number): { wanted: SyncItem
 }
 
 /** Reads the resource ledger, usage history and held lanes (read-only). A failed read is reported, never guessed. */
-export async function readSyncInputs(opts: { runsDir?: string; now: () => number }): Promise<SyncInputs> {
+async function readSyncInputs(opts: { runsDir?: string; now: () => number }): Promise<SyncInputs> {
   const nowMs = opts.now();
   const [{ readResourceLedger }, { buildPoolsView }, { readUsageSamples }, { readFleetRunsDirState }] = await Promise.all([
     import('./runs-resource-ledger.js'), import('./pools-view.js'), import('./usage-history.js'), import('./runs-dir-state.js'),

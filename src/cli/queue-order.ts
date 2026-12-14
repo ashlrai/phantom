@@ -1,6 +1,7 @@
 /** `phm queue`, `phm queue top|lane|drop`: thin handler. The reader and the writes live in core/queue/order.ts. */
 import { QUEUE_ORDER_ACTIONS, type QueueActionRequest, type QueueOrderAction } from '../core/queue/order-types.js';
 import { QueueSteerError, queueOrderText, readQueueOrder, steerQueue } from '../core/queue/order.js';
+import { queueFail } from './queue-envelope.js';
 
 const QUEUE_ORDER_HELP = `Usage: phm queue [--json]
        phm queue top <id> [--dry-run] [--json]
@@ -26,7 +27,7 @@ export async function cmdQueueOrder(args: string[], cli: QueueOrderCli = { read:
   const [action, id, lane] = words;
   const want = action === undefined ? 0 : action === 'lane' ? 3 : 2;
   if (words.some(word => word.startsWith('-')) || words.length !== want || (action !== undefined && !isQueueOrderAction(action)) || (action === undefined && dryRun)) {
-    console.error(QUEUE_ORDER_HELP); return 2;
+    return queueFail(json, { command: isQueueOrderAction(action) ? action : 'queue', code: 'usage', message: QUEUE_ORDER_HELP });
   }
   try {
     if (action === undefined) {
@@ -38,8 +39,11 @@ export async function cmdQueueOrder(args: string[], cli: QueueOrderCli = { read:
     console.log(json ? JSON.stringify(report) : report.message);
     return report.verified === false ? 1 : 0;
   } catch (error) {
-    const message = error instanceof QueueSteerError ? error.message : 'The queue is unavailable.';
-    if (json) console.log(JSON.stringify({ error: message, ...(error instanceof QueueSteerError ? { code: error.code } : {}) })); else console.error(message);
-    return 1;
+    // A QueueSteerError keeps its refusal code as the envelope's error.code —
+    // the vocabulary the queue-order API reports as `reason` — while an
+    // unclassified failure answers the generic 'error' code.
+    const steer = error instanceof QueueSteerError ? error : undefined;
+    return queueFail(json, { command: action ?? 'queue',
+      code: steer?.code ?? 'error', message: steer?.message ?? 'The queue is unavailable.' });
   }
 }

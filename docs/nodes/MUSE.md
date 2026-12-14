@@ -86,6 +86,8 @@ state. `museCompleted` counts accepted completions whose claim executor is muse;
 pending, running, failed and stale-token attempts never count. The last 20
 completion identities are included without command output, results or credentials.
 `phm node light status --json` reads current evidence without writing the report.
+`status` and a bare `restock` write nothing, so their `--json` replies carry
+`readOnly: true` like the other node read reports; `restock --apply` omits it.
 Reports are observed snapshots, not an exactly-once event ledger.
 
 No live muse completion was observed during this implementation: direct SSH was

@@ -17,9 +17,9 @@ const MEM_OK_FREE_PCT = 25;
 const HEALTHY_FLAG_MINUTES = 10;
 const MINUTE = 60_000;
 
-export type AdaptCause = 'memory' | 'swap' | 'load' | 'disk' | 'procs' | 'fork' | 'rate_limit' | 'other';
+type AdaptCause = 'memory' | 'swap' | 'load' | 'disk' | 'procs' | 'fork' | 'rate_limit' | 'other';
 
-export interface AdaptCut {
+interface AdaptCut {
   at: string;
   from: number;
   to: number;
@@ -33,13 +33,13 @@ export interface AdaptCut {
   why: string;
 }
 
-export interface LaneCauseNow {
+interface LaneCauseNow {
   /** True/false when the cause can be read now; null = unknown. */
   present: boolean | null;
   detail: string;
 }
 
-export interface LaneAdaptRow {
+interface LaneAdaptRow {
   lane: string;
   /** Current target, floor and ceiling from the dispatcher status; null when not published. */
   target: number | null;
@@ -63,6 +63,7 @@ export interface LaneAdaptRow {
 
 export interface LaneAdaptReport {
   schema: typeof LANE_ADAPT_SCHEMA;
+  readOnly: true;
   generated_at: string;
   since: string;
   window_minutes: number;
@@ -155,7 +156,7 @@ export function parseAdaptEvent(event: DispatchEvent): { lane: string; move: Mov
   return { lane: m[1]!, move: { at: Date.parse(event.at), iso: event.at, from, to, reason, cut } };
 }
 
-export interface HealthySample { at: number; memFreePct: number | null }
+interface HealthySample { at: number; memFreePct: number | null }
 
 /** Launch and pool rows in jobs.jsonl carry the free-memory reading taken when dispatchd was not paused. */
 export function healthySamples(text: string | null): HealthySample[] {
@@ -177,7 +178,7 @@ export function healthySamples(text: string | null): HealthySample[] {
   return out.sort((a, b) => a.at - b.at);
 }
 
-export interface BuildLaneAdaptInput {
+interface BuildLaneAdaptInput {
   events: DispatchEvent[];
   lanes: Array<{ lane: string; target: number; floor: number | null; ceiling: number | null }>;
   memFreePct: number | null;
@@ -271,7 +272,7 @@ export function buildLaneAdapt(input: BuildLaneAdaptInput): LaneAdaptReport {
       cause_now: now, cause_cleared_by: cleared === null ? null : new Date(cleared).toISOString(), backed_off_while_healthy: flagged, line };
   });
   return {
-    schema: LANE_ADAPT_SCHEMA, generated_at: new Date(nowMs).toISOString(), since: new Date(sinceMs).toISOString(),
+    schema: LANE_ADAPT_SCHEMA, readOnly: true, generated_at: new Date(nowMs).toISOString(), since: new Date(sinceMs).toISOString(),
     window_minutes: Math.round((nowMs - sinceMs) / MINUTE), source: input.source ?? 'present', truncated: input.truncated ?? 0, malformed: input.malformed ?? 0,
     memory: { free_pct: input.memFreePct, paused: input.paused }, lanes: rows,
     flagged: rows.filter(r => r.backed_off_while_healthy).map(r => r.lane),
@@ -298,7 +299,7 @@ export function laneAdaptDigestLine(report: LaneAdaptReport): string | null {
   return `adapt: ${first.lane} is at ${first.adapted_level} of ${first.normal_level} slots but the cause (${first.last_cut!.causes[0] ?? 'unknown'}) cleared over ${HEALTHY_FLAG_MINUTES} min ago${rows.length > 1 ? ` (+${rows.length - 1} more lane${rows.length > 2 ? 's' : ''})` : ''}`;
 }
 
-export interface ReadLaneAdaptOptions {
+interface ReadLaneAdaptOptions {
   runsDir?: string; now?: () => number; sinceMs?: number;
   readers?: { events: typeof readDispatchEvents; state: typeof readFleetRunsDirState; jobs: typeof readJobsTail };
 }

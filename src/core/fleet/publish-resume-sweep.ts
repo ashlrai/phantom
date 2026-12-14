@@ -27,10 +27,10 @@ import { PUBLISH_REPOS, resumePublish } from '../publish/resume.js';
 import type { RetryOptions } from '../publish/retry.js';
 import { PUBLISH_LOG_NAME, readPublishLogLines } from './publish-log.js';
 
-export const PUBLISH_RESUME_SWEEP_SCHEMA = 'publish.resume-sweep.v1';
-export const PUBLISH_RESUME_DEFAULT_LIMIT = 3;
-export const PUBLISH_RESUME_MAX_LIMIT = 10;
-export const PUBLISH_RESUME_SINCE_HOURS = 48;
+const PUBLISH_RESUME_SWEEP_SCHEMA = 'publish.resume-sweep.v1';
+const PUBLISH_RESUME_DEFAULT_LIMIT = 3;
+const PUBLISH_RESUME_MAX_LIMIT = 10;
+const PUBLISH_RESUME_SINCE_HOURS = 48;
 /** How long a deferred/error outcome waits before the sweep tries the branch again. */
 export const PUBLISH_RESUME_RETRY_MS = 30 * 60_000;
 /** How long a terminal outcome (opened, already-*, missing) is remembered. */
@@ -50,7 +50,7 @@ const EXCLUDED_REASONS: Record<string, string> = {
 /** Outcomes that need no further sweep attempts while the state entry is fresh. */
 const TERMINAL = new Set(['opened', 'already-open', 'already-merged', 'already-on-main', 'missing']);
 
-export interface PublishStrand {
+interface PublishStrand {
   job: string;
   branch: string;
   /** Bare upstream repo name from the push-hint link (`phantom`); always allowlisted. */
@@ -60,8 +60,8 @@ export interface PublishStrand {
   /** Hours since the log was last written. */
   ageHours: number;
 }
-export interface SweepSkipped { job: string; why: string }
-export interface SweepOutcome {
+interface SweepSkipped { job: string; why: string }
+interface SweepOutcome {
   job: string;
   branch: string;
   repo: string;
@@ -216,7 +216,7 @@ async function writeSweepState(runsDir: string, state: SweepState, now: number):
   } catch { return false; }
 }
 
-export interface SweepPublishResumesOptions {
+interface SweepPublishResumesOptions {
   runsDir: string;
   /** False (default) scans and reports only: no GitHub calls, no state write. */
   apply?: boolean;

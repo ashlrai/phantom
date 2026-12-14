@@ -26,10 +26,10 @@ const RESOLVED_TIERS = ['frontier', 'work', 'mid', 'fast'] as const;
 /** Tier suffix of a `<lane>.<tier>` key — stricter than the reader's TIER_RE. */
 const TIER_KEY_RE = /^[a-z][a-z0-9-]{0,20}$/;
 /** The launcher's own model-id check (launch.sh): anything else fails at launch. */
-export const LANE_MODEL_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
+const LANE_MODEL_ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const MAX = 64 * 1024;
 
-export type LaneModelWriteCode = 'key-shape' | 'model-shape' | 'models-missing' | 'models-invalid' | 'no-change' | 'key-missing';
+type LaneModelWriteCode = 'key-shape' | 'model-shape' | 'models-missing' | 'models-invalid' | 'no-change' | 'key-missing';
 export class LaneModelWriteError extends Error {
   readonly status: 422 | 503;
   constructor(readonly code: LaneModelWriteCode) {
@@ -45,13 +45,13 @@ export class LaneModelWriteError extends Error {
     this.status = code === 'models-missing' || code === 'models-invalid' ? 503 : 422;
   }
 }
-export interface LaneModelTierResolution { tier: string; model: string | null; via: string | null }
+interface LaneModelTierResolution { tier: string; model: string | null; via: string | null }
 export interface LaneModelChangeV1 {
   v: 1; generatedAt: string; applied: boolean; key: string;
   before: string | null; after: string | null; resolved: LaneModelTierResolution[];
 }
-export interface LaneModelSetInput { key: string; model: string | null; reason?: string; dryRun?: boolean }
-export interface LaneModelWriteOptions { runsDir?: string; modelsPath?: string; now?: () => Date; changedBy?: string }
+interface LaneModelSetInput { key: string; model: string | null; reason?: string; dryRun?: boolean }
+interface LaneModelWriteOptions { runsDir?: string; modelsPath?: string; now?: () => Date; changedBy?: string }
 
 /**
  * `<lane>` or `<lane>.<tier>` — anything else is not a settable model key:

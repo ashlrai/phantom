@@ -1,11 +1,11 @@
 /** RQ-PSEL-3-GRADER — pick grading, weight updates and the daily accuracy line. */
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   formatPickAccuracyLine, gradePicks, pickGraderPaths, predict, realizedScore,
-  runPickGrader, updateWeights, type PickRecord, type PickSignals,
+  runPickGrader, updateWeights, type PickGrade, type PickRecord, type PickSignals,
 } from '../src/core/fleet/pick-grader.js';
 
 const H = 3_600_000;
@@ -63,19 +63,79 @@ describe('formatPickAccuracyLine', () => {
 });
 
 describe('runPickGrader', () => {
-  it('persists grades and weights, never double-grades, and returns the line', () => {
+  it('persists grades and weights, never double-grades, and returns the line', async () => {
     const now = 8 * 24 * H;
     const run = () => runPickGrader({
       home, now, picks: [pick('p', 0)], readSignals: () => win, defaultWeights: { a: 0.2 },
     });
-    const first = run();
+    const first = await run();
     expect(first.newGrades).toHaveLength(2);
     const paths = pickGraderPaths(home);
     expect(readFileSync(paths.grades, 'utf8').trim().split('\n')).toHaveLength(2);
     expect(JSON.parse(readFileSync(paths.weights, 'utf8')).a).toBeGreaterThan(0.2);
-    const second = run();
+    const second = await run();
     expect(second.newGrades).toHaveLength(0);
     expect(second.weights.a).toBe(first.weights.a);
     expect(second.line).toContain('24h 0/1');
+  });
+});
+
+describe('runPickGrader eval gate', () => {
+  const NOW = 8 * 24 * H;
+  beforeEach(() => { vi.stubEnv('HOME', home); });
+  afterEach(() => { vi.unstubAllEnvs(); });
+  /** Seed one prior grade row into grades.jsonl — the held-out evidence the gate replays. */
+  function seedGrade(gradesPath: string, grade: Partial<PickGrade> & { pickId: string; realized: number }) {
+    const row: PickGrade = {
+      pickId: grade.pickId, window: '7d', gradedAt: NOW - 1000,
+      predicted: 0, realized: grade.realized, hit: true,
+      features: grade.features ?? { a: 1 },
+    };
+    mkdirSync(join(gradesPath, '..'), { recursive: true });
+    writeFileSync(gradesPath, `${JSON.stringify(row)}\n`, { flag: 'a' });
+  }
+  const evalGateLog = () => {
+    const p = join(home, '.ashlr', 'learn', 'eval-gate.jsonl');
+    return existsSync(p) ? readFileSync(p, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  };
+
+  it('skips the gate when no held-out grades exist and applies the update', async () => {
+    const run = await runPickGrader({
+      home, now: NOW, picks: [pick('p', 0)], readSignals: () => win, defaultWeights: { a: 0.2 },
+    });
+    expect(run.weightGate).toBe('skipped');
+    expect(run.weights.a).toBeGreaterThan(0.2);
+    expect(evalGateLog()).toHaveLength(0);
+  });
+
+  it('rejects a weight update that regresses a held-out grade', async () => {
+    const paths = pickGraderPaths(home);
+    // Prior grade: a realized loss on feature a. Baseline {a:0.1} predicts it well.
+    seedGrade(paths.grades, { pickId: 'old', realized: 0, features: { a: 1 } });
+    // New grades are wins on the same feature — SGD pushes the weight up,
+    // which predicts the prior loss worse: a regression the gate must catch.
+    const run = await runPickGrader({
+      home, now: NOW, picks: [pick('p', 0)], readSignals: () => win, defaultWeights: { a: 0.1 },
+    });
+    expect(run.weightGate).toBe('rejected');
+    expect(run.weights.a).toBe(0.1);
+    // weights.json was never written — the prior (absent→default) weights stand.
+    expect(existsSync(paths.weights)).toBe(false);
+    // The gate's audit journal recorded the rejection.
+    expect(evalGateLog().map((r) => r.status)).toContain('rejected');
+  });
+
+  it('promotes a weight update with no held-out regression', async () => {
+    const paths = pickGraderPaths(home);
+    // Prior grade: a realized win on feature a. Baseline {a:0.9} already predicts
+    // it well; more wins push the weight toward 1 — closer, never a regression.
+    seedGrade(paths.grades, { pickId: 'old', realized: 1, features: { a: 1 } });
+    const run = await runPickGrader({
+      home, now: NOW, picks: [pick('p', 0)], readSignals: () => win, defaultWeights: { a: 0.9 },
+    });
+    expect(run.weightGate).toBe('promoted');
+    expect(run.weights.a).toBeGreaterThan(0.9);
+    expect(JSON.parse(readFileSync(paths.weights, 'utf8')).a).toBeGreaterThan(0.9);
+    expect(evalGateLog().map((r) => r.status)).toContain('promoted');
   });
 });
