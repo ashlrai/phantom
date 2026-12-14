@@ -231,6 +231,8 @@ test('executePlan runs push, create, then auto-merge with no dispatch', async ()
 });
 
 const headSha = sha('c');
+const ownRun = { event: 'pull_request', head_branch: 'revert/selftest-9', head_repository: { full_name: repo }, repository: { full_name: repo }, actor: { login: 'github-actions[bot]' } };
+const ownPull = { isCrossRepository: false, headRefName: 'revert/selftest-9', author: { login: 'github-actions' } };
 const pullNode = 'PR_kwDOtest';
 
 test('settle commands approve by run id, read the pull request, and enqueue by node id', () => {
@@ -252,21 +254,21 @@ test('settle commands approve by run id, read the pull request, and enqueue by n
 test('only runs on the head sha that wait for approval are approved', () => {
   const runs = {
     workflow_runs: [
-      { id: 1, head_sha: headSha, status: 'completed', conclusion: 'action_required' },
-      { id: 2, head_sha: headSha, status: 'waiting', conclusion: null },
-      { id: 3, head_sha: headSha, status: 'completed', conclusion: 'success' },
-      { id: 4, head_sha: headSha, status: 'in_progress', conclusion: null },
-      { id: 5, head_sha: sha('d'), status: 'completed', conclusion: 'action_required' },
-      { id: 'x', head_sha: headSha, status: 'waiting' },
+      { ...ownRun, id: 1, head_sha: headSha, status: 'completed', conclusion: 'action_required' },
+      { ...ownRun, id: 2, head_sha: headSha, status: 'waiting', conclusion: null },
+      { ...ownRun, id: 3, head_sha: headSha, status: 'completed', conclusion: 'success' },
+      { ...ownRun, id: 4, head_sha: headSha, status: 'in_progress', conclusion: null },
+      { ...ownRun, id: 5, head_sha: sha('d'), status: 'completed', conclusion: 'action_required' },
+      { ...ownRun, id: 'x', head_sha: headSha, status: 'waiting' },
     ],
   };
-  assert.deepEqual(runsNeedingApproval(runs, headSha), [1, 2]);
-  assert.deepEqual(runsNeedingApproval({}, headSha), []);
-  assert.deepEqual(runsNeedingApproval(null, headSha), []);
+  assert.deepEqual(runsNeedingApproval(runs, headSha, repo), [1, 2]);
+  assert.deepEqual(runsNeedingApproval({}, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval(null, headSha, repo), []);
 });
 
 test('settle decision waits until green, then enqueues, and stops on closed or conflicts', () => {
-  const pull = (patch) => ({ state: 'OPEN', merged: false, isInMergeQueue: false, mergeStateStatus: 'BLOCKED', ...patch });
+  const pull = (patch) => ({ ...ownPull, state: 'OPEN', merged: false, isInMergeQueue: false, mergeStateStatus: 'BLOCKED', ...patch });
   assert.equal(settleDecision(pull({})).action, 'wait');
   assert.equal(settleDecision(pull({ mergeStateStatus: 'BEHIND' })).action, 'wait');
   assert.equal(settleDecision(pull({ mergeStateStatus: 'CLEAN' })).action, 'enqueue');
@@ -277,6 +279,45 @@ test('settle decision waits until green, then enqueues, and stops on closed or c
   assert.equal(settleDecision(pull({ mergeStateStatus: 'DIRTY' })).action, 'stop');
   assert.equal(settleDecision(null).action, 'wait');
   assert.equal(SETTLE_DELAYS.length <= 60, true);
+});
+
+test('runs from a fork, a pull_request_target event, or a non-bot actor are never approved', () => {
+  const waiting = { head_sha: headSha, status: 'completed', conclusion: 'action_required' };
+  const fork = { ...ownRun, ...waiting, id: 2, head_repository: { full_name: 'someone/phantom' } };
+  const target = { ...ownRun, ...waiting, id: 3, event: 'pull_request_target' };
+  const outsider = { ...ownRun, ...waiting, id: 4, actor: { login: 'outside-contributor' } };
+  const own = { ...ownRun, ...waiting, id: 1 };
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [own, fork, target, outsider] }, headSha, repo), [1]);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [fork] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [target] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [outsider] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [{ ...own, repository: { full_name: 'someone/phantom' } }] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [{ ...own, head_branch: 'feature/not-a-revert' }] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [{ ...waiting, id: 7 }] }, headSha, repo), []);
+  assert.deepEqual(runsNeedingApproval({ workflow_runs: [own] }, headSha), []);
+});
+
+test('settle decision stops a cross-repo, non-revert, or non-bot pull request before enqueue', () => {
+  const green = { ...ownPull, state: 'OPEN', merged: false, isInMergeQueue: false, mergeStateStatus: 'CLEAN' };
+  assert.equal(settleDecision(green).action, 'enqueue');
+  assert.equal(settleDecision({ ...green, author: { login: 'app/github-actions' } }).action, 'enqueue');
+  assert.deepEqual(settleDecision({ ...green, isCrossRepository: true }), { action: 'stop', reason: 'cross-repository' });
+  assert.equal(settleDecision({ ...green, isCrossRepository: undefined }).action, 'stop');
+  assert.deepEqual(settleDecision({ ...green, headRefName: 'feature/not-a-revert' }), { action: 'stop', reason: 'not-revert-branch' });
+  assert.deepEqual(settleDecision({ ...green, author: { login: 'outside-contributor' } }), { action: 'stop', reason: 'not-bot-author' });
+  assert.equal(settleDecision({ ...green, author: null }).action, 'stop');
+  assert.equal(settleDecision({ ...green, isInMergeQueue: true, isCrossRepository: true }).action, 'stop');
+});
+
+test('settle neither approves nor enqueues a pull request that is not the bot revert', async () => {
+  for (const bad of [{ isCrossRepository: true }, { headRefName: 'feature/not-a-revert' }, { author: { login: 'outside-contributor' } }]) {
+    const h = settleHarness([{ ...bad, mergeStateStatus: 'CLEAN' }], { runsByPoll: [pending(31)] });
+    const result = await settlePull({ repo, number: 9, run: h.run, sleep: h.sleep, log: h.log, delays: [0, 1] });
+    assert.equal(result.failed, true);
+    assert.equal(result.enqueues, 0);
+    assert.equal(h.calls.some((args) => args.join(' ').includes('/approve')), false);
+    assert.equal(h.calls.some((args) => args.join(' ').includes('enqueuePullRequest')), false);
+  }
 });
 
 function settleHarness(views, { runsByPoll = [], enqueueFails = false } = {}) {
@@ -294,7 +335,7 @@ function settleHarness(views, { runsByPoll = [], enqueueFails = false } = {}) {
     if (args[0] === 'api' && args[1] === 'graphql') {
       poll += 1;
       const view = views[Math.min(poll, views.length - 1)];
-      return JSON.stringify({ data: { repository: { pullRequest: { id: pullNode, headRefOid: headSha, state: 'OPEN', merged: false, isInMergeQueue: false, ...view } } } });
+      return JSON.stringify({ data: { repository: { pullRequest: { ...ownPull, id: pullNode, headRefOid: headSha, state: 'OPEN', merged: false, isInMergeQueue: false, ...view } } } });
     }
     if (text.includes('/actions/runs?head_sha')) {
       return JSON.stringify({ workflow_runs: runsByPoll[Math.min(poll, runsByPoll.length - 1)] ?? [] });
@@ -305,7 +346,7 @@ function settleHarness(views, { runsByPoll = [], enqueueFails = false } = {}) {
   return { run, calls, logs, log: (line) => logs.push(line), sleep: async () => {} };
 }
 
-const pending = (...ids) => ids.map((id) => ({ id, head_sha: headSha, status: 'completed', conclusion: 'action_required' }));
+const pending = (...ids) => ids.map((id) => ({ ...ownRun, id, head_sha: headSha, status: 'completed', conclusion: 'action_required' }));
 
 test('settle approves pending runs, waits for green, then enqueues and logs the response', async () => {
   const h = settleHarness(
@@ -356,7 +397,7 @@ test('settle survives a failed pull request read and keeps polling', async () =>
     if (text.includes('/actions/runs?head_sha')) return JSON.stringify({ workflow_runs: pending(21) });
     reads += 1;
     if (reads === 1) throw new Error('502 bad gateway');
-    return JSON.stringify({ data: { repository: { pullRequest: { id: pullNode, headRefOid: headSha, state: 'MERGED', merged: true } } } });
+    return JSON.stringify({ data: { repository: { pullRequest: { ...ownPull, id: pullNode, headRefOid: headSha, state: 'MERGED', merged: true } } } });
   };
   const result = await settlePull({ repo, number: 9, run, sleep: async () => {}, log: (line) => logs.push(line), delays: [0, 1] });
   assert.equal(result.result, 'merged');
