@@ -11,8 +11,17 @@
  * explain` surfaces only the class-failure-avoidance report as
  * `shadow_comparison`; the other registered policies — tune-weights,
  * tokens-per-merge, ci-first-pass, wall-time-per-merge,
- * review-acceptance and merge-latency — accrue the
- * same prospective matched evidence on the same journal, but an
+ * review-acceptance, merge-latency, empty-finish-rate,
+ * merge-queue-friction, review-load, launch-failure-rate,
+ * provider-wall-rate, empty-error-rate, pool-throttle-rate,
+ * queue-wait, nonzero-exit-rate, revert-rate, publish-yield,
+ * empty-starvation-rate, pool-pct-per-merge, publish-wait,
+ * diff-size, session-handoff-rate, launch-give-up-rate,
+ * break-master-rate, ci-wall, batch-retry-rate, noop-rate,
+ * cost-per-merge, cache-write-share, recovery-respawn-rate,
+ * launch-footprint, cpu-footprint, memory-headroom, passk,
+ * node-failure-rate and session-pool-lease-rate — accrue
+ * the same prospective matched evidence on the same journal, but an
  * operator had to already know each policy's name and run its report
  * separately before any of it was visible. A report with no --policy
  * is no answer either: it blends every policy's records into one
@@ -24,8 +33,9 @@
  * N-fold cost: it reads the same SHADOW_POLICY_LEDGER_LIMIT-bounded
  * tail once, keeps every contract-valid record grouped by its
  * `policy` field, runs readRouterOutcomes at most once (skipped
- * entirely when no retained record carries a joinable job id — a
- * journal of job-less requests resolves nothing and pays nothing),
+ * entirely when no retained record could resolve anything — no
+ * joinable job id and no supported disagreement whose shadow pick
+ * could carry a same-cohort rate),
  * and emits the same headline tallies the per-policy report computes
  * — decisions, agreement, support verdicts and the resolved/unknown
  * outcome rates — per policy, sorted by name. It deliberately stops
@@ -44,11 +54,16 @@
  *    route-id-shaped eligible_lanes, the support_status vocabulary,
  *    string-or-null lanes), so the overview's per-policy cells never
  *    count a row the per-policy report would drop. Disagreement is
- *    recomputed as live_lane !== shadow_lane — the stored `disagreed`
- *    flag is never trusted. Fields the tallies do not consume
- *    (work_class, tier_hint, reason_codes, lane_stats,
+ *    recomputed as both lanes recorded and differing — the stored
+ *    `disagreed` flag is never trusted, and a no_candidates row's null
+ *    shadow_lane is absent evidence, never a divergence. Fields the
+ *    tallies do not consume (reason_codes, lane_stats,
  *    behavior_propensities) are not re-validated; the report's own
  *    parser defaults or drops them without rejecting the row either.
+ *    work_class, tier_hint and shadow_lane ARE consumed — by the
+ *    disagreement counterfactual below — and get the report parser's
+ *    own defaulting (an invalid work_class reads as the pre-field
+ *    null, a non-string tier_hint as 'work'), never a rejection.
  *  - The outcome join is the report's own: a record pairs only when
  *    its job id joins an outcome AND the joined outcome's recorded
  *    repo is absent or equal — a cross-repo join never counts —
@@ -65,7 +80,7 @@
 
 import { join } from 'node:path';
 
-import { routeIdSchema } from '../routing/decision-schema.js';
+import { routeIdSchema, routeWorkClassSchema, type RouteRequest } from '../routing/decision-schema.js';
 import {
   isLedgerRecord,
   parseJsonObjectLine,
@@ -77,10 +92,12 @@ import {
 } from './outcomes.js';
 import {
   isShadowPolicyName,
+  shadowRequestWorkClass,
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
   type ShadowPolicyName,
+  type ShadowWorkClass,
 } from './shadow-policy.js';
 
 export const SHADOW_POLICY_OVERVIEW_SCHEMA = 'route.shadow-overview.v1' as const;
@@ -94,6 +111,9 @@ export interface ShadowPolicyOverviewOutcomes {
   live_good_rate: number | null;
   agreed_good_rate: number | null;
   disagreed_live_good_rate: number | null;
+  disagreed_shadow_cohort_known: number;
+  disagreed_shadow_cohort_resolved: number;
+  disagreed_shadow_cohort_good_rate: number | null;
 }
 
 export interface ShadowPolicyOverviewRow {
@@ -125,13 +145,17 @@ interface OverviewRecord {
   job: string | null;
   disagreed: boolean;
   support: 'supported' | 'insufficient_support' | 'no_candidates';
+  shadow_lane: string | null;
+  work_class: ShadowWorkClass | null;
+  tier_hint: RouteRequest['tier_hint'];
 }
 
 /**
  * The writer's contract, field by field — the same rejection conditions
  * parseShadowRecord (shadow-policy.ts) applies, so a row counts here
  * exactly when the per-policy report would count it. `disagreed` is
- * recomputed from the lanes, never read from the stored flag.
+ * recomputed from the lanes — both recorded and differing — never read
+ * from the stored flag.
  */
 function parseOverviewRecord(raw: unknown): OverviewRecord | null {
   if (!isLedgerRecord(raw)) return null;
@@ -152,12 +176,22 @@ function parseOverviewRecord(raw: unknown): OverviewRecord | null {
   const job = r['job'];
   if ((live !== null && typeof live !== 'string') || (shadow !== null && typeof shadow !== 'string')) return null;
   if (job !== null && (typeof job !== 'string' || !routeIdSchema.safeParse(job).success)) return null;
+  // The counterfactual's cohort keys get parseShadowRecord's own
+  // defaulting: an invalid work_class reads as the pre-field null (the
+  // tier-derived class then applies), a non-string tier_hint as 'work'.
+  const workClass = routeWorkClassSchema.safeParse(r['work_class']);
   return {
     policy,
     repo,
     job: job as string | null,
-    disagreed: live !== shadow,
+    // Same disagreement rule parseShadowRecord applies: both lanes must
+    // be recorded and differ — a no_candidates row's null shadow_lane is
+    // absent evidence, never a divergence.
+    disagreed: live !== null && shadow !== null && live !== shadow,
     support: support as OverviewRecord['support'],
+    shadow_lane: shadow as string | null,
+    work_class: workClass.success ? workClass.data : null,
+    tier_hint: (typeof r['tier_hint'] === 'string' ? r['tier_hint'] : 'work') as RouteRequest['tier_hint'],
   };
 }
 
@@ -174,12 +208,14 @@ interface PolicyCell {
   resolved: number; unknown: number;
   goodTotal: number; agreedRes: number; agreedGood: number;
   disagreedRes: number; disagreedGood: number;
+  shadowCohortKnown: number; shadowCohortResolved: number; shadowCohortRateSum: number;
 }
 
 function emptyCell(): PolicyCell {
   return {
     total: 0, agreed: 0, disagreed: 0, insufficientSupport: 0, noCandidates: 0,
     resolved: 0, unknown: 0, goodTotal: 0, agreedRes: 0, agreedGood: 0, disagreedRes: 0, disagreedGood: 0,
+    shadowCohortKnown: 0, shadowCohortResolved: 0, shadowCohortRateSum: 0,
   };
 }
 
@@ -197,6 +233,9 @@ function cellRow(policy: ShadowPolicyName, c: PolicyCell): ShadowPolicyOverviewR
       live_good_rate: c.resolved > 0 ? round4(c.goodTotal / c.resolved) : null,
       agreed_good_rate: c.agreedRes > 0 ? round4(c.agreedGood / c.agreedRes) : null,
       disagreed_live_good_rate: c.disagreedRes > 0 ? round4(c.disagreedGood / c.disagreedRes) : null,
+      disagreed_shadow_cohort_known: c.shadowCohortKnown,
+      disagreed_shadow_cohort_resolved: c.shadowCohortResolved,
+      disagreed_shadow_cohort_good_rate: c.shadowCohortKnown > 0 ? round4(c.shadowCohortRateSum / c.shadowCohortKnown) : null,
     },
   };
 }
@@ -206,7 +245,8 @@ function cellRow(policy: ShadowPolicyName, c: PolicyCell): ShadowPolicyOverviewR
  * Read-only: the journal is read once through readLedgerTail's bounded
  * no-follow tail at SHADOW_POLICY_LEDGER_LIMIT — the same bound the
  * per-policy report uses — and readRouterOutcomes runs only when at
- * least one retained record carries a joinable job id.
+ * least one retained record could resolve an outcome or a
+ * same-cohort counterfactual rate.
  */
 export async function buildShadowPolicyOverview(opts: { runsDir?: string } = {}): Promise<ShadowPolicyOverview> {
   const runsDir = resolveRouterRunsDir(opts.runsDir);
@@ -237,14 +277,49 @@ export async function buildShadowPolicyOverview(opts: { runsDir?: string } = {})
     cells.set(rec.policy, cell);
   }
 
-  // The outcome join is the expensive half — run it only when some
-  // retained record could actually pair, exactly the laziness the
-  // evidence backlog applies to the same journal.
-  if (records.some(rec => rec.job !== null)) {
+  // The outcome fold is the expensive half — run it only when some
+  // retained record could actually resolve something: a joinable job
+  // id for the outcome tallies, or a supported disagreement whose
+  // shadow pick could carry a same-cohort rate (the counterfactual
+  // resolves off OTHER jobs' outcomes, so a job-less request journal
+  // can still owe the fold an answer).
+  const needsOutcomes = records.some(rec => rec.job !== null
+    || (rec.support === 'supported' && rec.disagreed && rec.shadow_lane !== null));
+  if (needsOutcomes) {
     const outcomesRead = await readRouterOutcomes({ runsDir });
     const outcomeByJob = new Map(outcomesRead.outcomes.map(o => [o.job_id, o]));
+    // The disagreement counterfactual's cohort tallies — the same
+    // (repo, work_class, lane) grouping the per-policy report indexes,
+    // folded once here so every policy cell's shadow-pick rate is an
+    // O(1) lookup. An outcome with no recorded repo or lane never joins
+    // a policy cohort; an unresolved outcome counts in neither tally.
+    const cohortIndex = new Map<string, { good: number; resolved: number }>();
+    for (const o of outcomesRead.outcomes) {
+      if (o.repo === null || o.lane === null) continue;
+      const reward = outcomeReward(o);
+      if (reward === null) continue;
+      const key = JSON.stringify([o.repo, o.work_class, o.lane]);
+      const cell = cohortIndex.get(key) ?? { good: 0, resolved: 0 };
+      cell.resolved += 1;
+      if (reward === 1) cell.good += 1;
+      cohortIndex.set(key, cell);
+    }
     for (const rec of records) {
       const cell = cells.get(rec.policy)!;
+      // The shadow pick's realized same-cohort rate — the report's own
+      // counterfactual, scoped to this policy's records. The cohort
+      // class re-derives through shadowRequestWorkClass so records
+      // written before the work_class field existed resolve the class
+      // their evaluation actually grouped on.
+      if (rec.support === 'supported' && rec.disagreed && rec.shadow_lane !== null) {
+        const cohortClass = shadowRequestWorkClass({ tier_hint: rec.tier_hint, work_class: rec.work_class ?? undefined });
+        const cohort = cohortIndex.get(JSON.stringify([rec.repo, cohortClass, rec.shadow_lane]));
+        if (cohort !== undefined && cohort.resolved > 0) {
+          cell.shadowCohortKnown += 1;
+          cell.shadowCohortResolved += cohort.resolved;
+          cell.shadowCohortRateSum += cohort.good / cohort.resolved;
+        }
+      }
       const joined = rec.job !== null ? outcomeByJob.get(rec.job) : undefined;
       const matched = joined && (joined.repo === null || joined.repo === rec.repo) ? joined : undefined;
       const reward = matched ? outcomeReward(matched) : null;

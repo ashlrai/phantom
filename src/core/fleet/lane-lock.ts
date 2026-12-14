@@ -5,13 +5,13 @@ import { proposalCompletesGoalMilestone } from '../goals/completion.js';
 import { DEFAULT_STALE_GOAL_MILESTONE_MS } from '../goals/store.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export type FleetLaneLockReason =
+type FleetLaneLockReason =
   | 'active-goal'
   | 'stale-in-progress'
   | 'awaiting-host-merge'
   | 'unverified-applied';
 
-export interface FleetLaneLockSample {
+interface FleetLaneLockSample {
   lane: string;
   repo: string | null;
   reason: FleetLaneLockReason;
@@ -23,7 +23,7 @@ export interface FleetLaneLockSample {
   ageMs: number | null;
 }
 
-export type FleetLaneLockSourceState = 'missing' | 'healthy' | 'degraded';
+type FleetLaneLockSourceState = 'missing' | 'healthy' | 'degraded';
 
 export type FleetLaneLockSourceReason =
   | 'enrollment-missing'
@@ -48,7 +48,7 @@ export interface FleetLaneLockSourceQualityPart {
   reasons: FleetLaneLockSourceReason[];
 }
 
-export interface FleetLaneLockSourceQuality extends FleetLaneLockSourceQualityPart {
+interface FleetLaneLockSourceQuality extends FleetLaneLockSourceQualityPart {
   sources: {
     enrollment: FleetLaneLockSourceQualityPart;
     goals: FleetLaneLockSourceQualityPart;
@@ -69,7 +69,7 @@ export interface FleetLaneLocksStatus {
   sourceQuality?: FleetLaneLockSourceQuality;
 }
 
-export interface BuildFleetLaneLocksInput {
+interface BuildFleetLaneLocksInput {
   goals: Goal[];
   proposals: Proposal[];
   visibleQueueItems: WorkItem[];
@@ -80,10 +80,10 @@ export interface BuildFleetLaneLocksInput {
   sourceQuality?: Partial<FleetLaneLockSourceQuality['sources']>;
 }
 
-export const DEFAULT_LANE_LOCK_STALE_IN_PROGRESS_MS = DEFAULT_STALE_GOAL_MILESTONE_MS;
-export const DEFAULT_LANE_LOCK_RECENT_APPLIED_MS = 7 * 24 * 60 * 60 * 1000;
-export const DEFAULT_LANE_LOCK_SAMPLE_LIMIT = 8;
-export const MAX_LANE_LOCK_SOURCE_REASONS = 8;
+const DEFAULT_LANE_LOCK_STALE_IN_PROGRESS_MS = DEFAULT_STALE_GOAL_MILESTONE_MS;
+const DEFAULT_LANE_LOCK_RECENT_APPLIED_MS = 7 * 24 * 60 * 60 * 1000;
+const DEFAULT_LANE_LOCK_SAMPLE_LIMIT = 8;
+const MAX_LANE_LOCK_SOURCE_REASONS = 8;
 
 const MAX_LANE_LOCK_TITLE_LENGTH = 120;
 const MAX_LANE_LOCK_REFERENCE_LENGTH = 96;

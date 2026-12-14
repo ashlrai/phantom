@@ -37,7 +37,7 @@ describe('lane class share', () => {
       JSON.stringify(row('future', 'launch', { ts: '2026-11-01T00:00:00Z' })),
       JSON.stringify(row('manual', 'launch')), JSON.stringify(row('manual', 'finish', { tokens_total: -1 })),
       JSON.stringify(row('manual', 'outcome', { state: 'MERGED', url: 'https://example.com/pull/1' })), ''].join('\n');
-    expect(laneClassShare(text, 3, now)).toMatchObject({ malformed: 4, rows: [{ launches: 1, tokens_total: 0, prs_merged: 0 }] });
+    expect(laneClassShare(text, 3, now)).toMatchObject({ readOnly: true, malformed: 4, rows: [{ launches: 1, tokens_total: 0, prs_merged: 0 }] });
   });
 
   it('uses an old launch lane for a finish in the window, regardless of input order', () => {
@@ -49,7 +49,7 @@ describe('lane class share', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     const read = vi.fn(async () => JSON.stringify(row('RQ-PHX-test', 'launch')));
     expect(await cmdFleetClassShare(['--hours', '3', '--json'], read, now)).toBe(0);
-    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ hours: 3, rows: [{ class: 'phx', launches: 1 }] });
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ readOnly: true, hours: 3, rows: [{ class: 'phx', launches: 1 }] });
     // --hours=<N> is the inline spelling of the same flag; it reports the
     // identical window the separate form does.
     expect(await cmdFleetClassShare(['--hours=3', '--json'], read, now)).toBe(0);
@@ -119,7 +119,7 @@ describe('lane class share', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdFleetClassShare(['--json'], async () => { throw new Error('private path'); }, now)).toBe(1);
-    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.class-share.v1', error: 'metrics unavailable' });
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({ schema: 'fleet.class-share.v1', readOnly: true, error: 'metrics unavailable' });
     expect(error).not.toHaveBeenCalled();
   });
 });

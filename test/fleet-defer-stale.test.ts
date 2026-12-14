@@ -61,6 +61,13 @@ describe('fleet defer-stale', () => {
       expect(await cmdFleetDeferStale([])).toBe(1);
       expect(log).not.toHaveBeenCalled();
       expect(await cmdFleetDeferStale(['--bad'])).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      // --json usage failures answer with the same typed envelope the
+      // operational failure above emits, not prose alone on stderr.
+      expect(await cmdFleetDeferStale(['--bad', '--json'])).toBe(2);
+      expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
+        schema: 'fleet.defer-stale.v1', readOnly: true, error: 'Usage: ashlr fleet defer-stale [--json]',
+      });
     } finally { await rm(root, { recursive: true, force: true }); }
   });
 });

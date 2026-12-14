@@ -12,6 +12,7 @@ import type { SeatCapacity } from '../src/core/routing/headroom.js';
 import {
   computeLearnedSeatEvidence,
   LEARNED_SEAT_EVIDENCE_TTL_MS,
+  LEARNED_SEAT_EVENTS_MAX_BYTES,
   learnedSeatRouteEvidence,
   resetLearnedSeatEvidenceCacheForTests,
 } from '../src/core/routing/learned-seat-evidence.js';
@@ -22,6 +23,7 @@ import {
   learnedSeatPenalty,
 } from '../src/core/routing/outcome-learning.js';
 import type { MergeQueueEvidence } from '../src/core/router/outcomes.js';
+import { appendLedger, type MetricSpec } from '../src/core/improve/outcomes.js';
 import { defaultBudgetPolicy } from '../src/core/routing/policy.js';
 import { routeSeat } from '../src/core/routing/router.js';
 
@@ -115,6 +117,9 @@ let savedRunsDir: string | undefined;
 afterEach(() => {
   resetLearnedSeatEvidenceCacheForTests();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  // Outcome-ledger fixtures land under the shared relocated ASHLR_HOME;
+  // drop them so one test's standing keys never leak into the next fold.
+  rmSync(join(process.env.ASHLR_HOME!, 'improve', 'outcomes.jsonl'), { recursive: true, force: true });
   if (savedRunsDir === undefined) delete process.env['ASHLR_RUNS_DIR'];
   else process.env['ASHLR_RUNS_DIR'] = savedRunsDir;
   savedRunsDir = undefined;
@@ -263,6 +268,30 @@ describe('computeLearnedSeatEvidence', () => {
     expect(evidence.learningNote).toBeDefined();
   });
 
+  it('reads the tail of an event log that outgrows the whole-file cap', () => {
+    const dir = scratch();
+    const events = join(dir, 'dispatch-events.log');
+    const ledger = join(dir, 'jobs.jsonl');
+    // One comment line past the cap: the fold skips '#' rows, so only the
+    // stamped outcome events at the tail carry evidence — exactly what a
+    // bounded-tail read keeps where a whole-file read returned nothing.
+    const outcome = [
+      '2026-11-01 00:00:00 ASSIGN job=RQ-E1 resource=claude model=haiku type=code repo=phantom priority=normal',
+      '2026-11-01 00:10:00 OUTCOME job=RQ-E1 state=merged usage=0.2 minutes=5 breakage=0',
+    ].join('\n');
+    writeFileSync(events, `${'#'.repeat(LEARNED_SEAT_EVENTS_MAX_BYTES)}\n${outcome}\n`);
+    writeFileSync(ledger, LEDGER);
+    const evidence = computeLearnedSeatEvidence({
+      eventsPath: events,
+      ledgerPath: ledger,
+      censor: null,
+      revertedPrKeys: new Set(),
+    });
+    // Claude exists only through the events log — a whole-file read of the
+    // oversized file returned null and left it out of the penalty entirely.
+    expect(Object.keys(evidence.learnedPenalty)).toContain('claude');
+  });
+
   it('contributes nothing when every source is missing or unreadable', () => {
     const dir = scratch();
     const evidence = computeLearnedSeatEvidence({
@@ -305,6 +334,39 @@ describe('computeLearnedSeatEvidence', () => {
     expect(held.learnedPenalty['codex-cmp']).toBeGreaterThan(0);
     expect(reverted.learnedPenalty['codex-cmp']).toBe(0);
     expect(reverted.learnedPenalty['devin']).toBeGreaterThan(0);
+  });
+
+  it('joins outcome-ledger reverts through the default standing set, not only the scan journal', () => {
+    // The default revertedPrKeys resolution is the full union: a merge a
+    // proposal outcome recorded as reverted — evidence
+    // improve/revert-outcomes.jsonl never carries — still stops counting
+    // as a held merge in the pooled seat score.
+    const dir = scratch();
+    mkdirSync(join(dir, 'metrics'), { recursive: true });
+    writeFileSync(join(dir, 'metrics', 'jobs.jsonl'), [
+      launch('J-D1', 'devin', 'swe-2-max', '2026-11-01T00:00:00+00:00'),
+      finish('J-D1', 'devin', 500),
+      merged('J-D1', 1, '2026-11-01T01:00:00+00:00'),
+      launch('J-D2', 'devin', 'swe-2-max', '2026-11-01T02:00:00+00:00'),
+      finish('J-D2', 'devin', 500),
+      merged('J-D2', 2, '2026-11-01T03:00:00+00:00'),
+      launch('J-C1', 'codex-cmp', 'gpt-5.4', '2026-11-01T00:00:00+00:00'),
+      finish('J-C1', 'codex-cmp', 500),
+      merged('J-C1', 3, '2026-11-01T01:00:00+00:00'),
+      launch('J-C2', 'codex-cmp', 'gpt-5.4', '2026-11-01T02:00:00+00:00'),
+      finish('J-C2', 'codex-cmp', 500),
+      closed('J-C2', 4, '2026-11-01T03:00:00+00:00'),
+    ].join('\n') + '\n');
+    const metric: MetricSpec = { name: 'gate-ms', direction: 'decrease', runner: { kind: 'npm', script: 'bench:gate' } };
+    for (const [proposalId, pr] of [['a1b2c3d4e5', 1], ['b2c3d4e5f6', 2]] as const) {
+      appendLedger({ type: 'registered', proposalId, title: `Proposal ${proposalId}`, proposalKind: 'perf', source: { kind: 'deterministic', rule: 'test' }, metric, predictedDelta: null });
+      appendLedger({ type: 'pr', proposalId, repository: 'ashlrai/phantom', number: pr });
+      appendLedger({ type: 'observed', proposalId, observation: 'merged', sha: 'a'.repeat(40) });
+      appendLedger({ type: 'observed', proposalId, observation: 'reverted', sha: 'c'.repeat(40) });
+    }
+    const evidence = computeLearnedSeatEvidence({ runsDir: dir, censor: null });
+    expect(evidence.learnedPenalty['codex-cmp']).toBe(0);
+    expect(evidence.learnedPenalty['devin']).toBeGreaterThan(0);
   });
 
   it('reorders routeSeat candidates and appends the note only with evidence', () => {

@@ -22,21 +22,31 @@ const usage = 'Usage: ashlr fleet work-trace --id <bus-message-id> [--root <abso
 
 export async function cmdFleetWorkTrace(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-trace', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet work-trace --help' } }));
+    console.error(usage); return 2;
+  };
   let id: string | undefined, root: string | undefined, frame: string | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (key === '--json' && !json) { json = true; continue; }
-    if (key !== '--id' && key !== '--root' && key !== '--frame') { console.error(usage); return 2; }
+    if (key !== '--id' && key !== '--root' && key !== '--frame') { return invalid(); }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return invalid(); }
     if (key === '--id' && id === undefined) id = value;
     else if (key === '--root' && root === undefined) root = value;
     else if (key === '--frame' && frame === undefined) frame = value;
-    else { console.error(usage); return 2; }
+    else { return invalid(); }
   }
-  if (!id || !id.trim() || (root !== undefined && (!isAbsolute(root) || root.includes('\0')))) { console.error(usage); return 2; }
+  if (!id || !id.trim() || (root !== undefined && (!isAbsolute(root) || root.includes('\0')))) { return invalid(); }
   const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
-  if (frame !== undefined && adapter === undefined) { console.error(usage); return 2; }
+  if (frame !== undefined && adapter === undefined) { return invalid(); }
   const now = Date.now();
   const { evidence, sources } = collectBusWorkItemEvidence(id, { root: root ?? join(ashlrHome(), 'fleet'), now });
   const classified = classifyWorkItem(evidence, new Date(now).toISOString());

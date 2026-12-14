@@ -14,7 +14,7 @@ export const SKIP_CODE_MEANING: Readonly<Record<number, string>> = {
   12: 'A duplicate pull request is open.',
   13: 'The files or symbols it names already exist, or its family is stopped.',
 };
-export const UNKNOWN_SKIP_MEANING = 'unknown';
+const UNKNOWN_SKIP_MEANING = 'unknown';
 export const SKIP_DEFAULT_HOURS = 24;
 const LEDGER_TAIL_BYTES = 32 * 1024 * 1024;
 const HOUR = 3_600_000;

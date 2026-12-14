@@ -7,6 +7,7 @@ import { isQueueVisit, queueVisitKey } from '../core/queue/stats.js';
 import {
   foldMergeEventChecks, planVisitSync, queueReadyVisits, queueVisitsFromJobs, VISIT_SYNC_SCHEMA,
 } from '../core/queue/visit-sync.js';
+import { queueFail } from './queue-envelope.js';
 
 export const QUEUE_VISITS_SYNC_USAGE = `Usage: phm queue visits-sync [--jobs <path>] [--merge-events <path>] [--queue <path>] [--journal <path>] [--apply] [--json]
 Folds the jobs ledger (default <runs>/metrics/jobs.jsonl), the merge-events
@@ -42,8 +43,9 @@ function parseArgs(args: string[]): Args | null {
 
 export async function cmdQueueVisitsSync(args: string[]): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(QUEUE_VISITS_SYNC_USAGE); return 0; }
+  const json = args.includes('--json');
   const parsed = parseArgs(args);
-  if (!parsed) { console.error(QUEUE_VISITS_SYNC_USAGE); return 2; }
+  if (!parsed) return queueFail(json, { command: 'visits-sync', code: 'usage', message: QUEUE_VISITS_SYNC_USAGE });
   const jobsPath = parsed.jobs ?? join(runsDir(), 'metrics', 'jobs.jsonl');
   const mergeEventsPath = parsed.mergeEvents ?? join(runsDir(), 'metrics', 'merge-events.jsonl');
   const queuePath = parsed.queue ?? join(runsDir(), 'queue', 'router-queue.md');
@@ -92,8 +94,8 @@ export async function cmdQueueVisitsSync(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Queue visit sync failed';
-    if (parsed.json) console.log(JSON.stringify({ schema: VISIT_SYNC_SCHEMA, error: message }));
-    else console.error(`queue visits-sync: ${message}`);
-    return 1;
+    // The failure used to wear the success schema with a bare-string error;
+    // it answers the shared command envelope like every other queue verb.
+    return queueFail(json, { command: 'visits-sync', code: 'error', message: `queue visits-sync: ${message}` });
   }
 }

@@ -89,17 +89,17 @@ describe('buildShadowPolicyOverview', () => {
 
     writeFileSync(join(runs, 'metrics/jobs.jsonl'), [
       { event: 'claim', ts: 100, job: 'RQ-1', lane: 'alpha', repo: 'phantom' },
-      { event: 'outcome', ts: 101, job: 'RQ-1', lane: 'alpha', repo: 'phantom', phase: 'CLOSED' },
+      { event: 'outcome', ts: 101, job: 'RQ-1', lane: 'alpha', repo: 'phantom', phase: 'CLOSED', work_class: 'standard' },
       { event: 'claim', ts: 102, job: 'RQ-2', lane: 'beta', repo: 'phantom' },
-      { event: 'outcome', ts: 103, job: 'RQ-2', lane: 'beta', repo: 'phantom', phase: 'MERGED' },
+      { event: 'outcome', ts: 103, job: 'RQ-2', lane: 'beta', repo: 'phantom', phase: 'MERGED', work_class: 'standard' },
       { event: 'claim', ts: 104, job: 'RQ-3', lane: 'alpha', repo: 'phantom' },
-      { event: 'outcome', ts: 105, job: 'RQ-3', lane: 'alpha', repo: 'phantom', phase: 'MERGED' },
+      { event: 'outcome', ts: 105, job: 'RQ-3', lane: 'alpha', repo: 'phantom', phase: 'MERGED', work_class: 'standard' },
       { event: 'claim', ts: 106, job: 'RQ-UNK', lane: 'alpha', repo: 'phantom' },
       { event: 'outcome', ts: 109, job: 'RQ-XREPO', lane: 'alpha', repo: 'other-repo', phase: 'MERGED' },
       { event: 'claim', ts: 110, job: 'RQ-T1', lane: 'alpha', repo: 'phantom' },
-      { event: 'outcome', ts: 111, job: 'RQ-T1', lane: 'alpha', repo: 'phantom', phase: 'MERGED' },
+      { event: 'outcome', ts: 111, job: 'RQ-T1', lane: 'alpha', repo: 'phantom', phase: 'MERGED', work_class: 'standard' },
       { event: 'claim', ts: 112, job: 'RQ-T2', lane: 'beta', repo: 'phantom' },
-      { event: 'outcome', ts: 113, job: 'RQ-T2', lane: 'beta', repo: 'phantom', phase: 'CLOSED' },
+      { event: 'outcome', ts: 113, job: 'RQ-T2', lane: 'beta', repo: 'phantom', phase: 'CLOSED', work_class: 'standard' },
       { event: 'claim', ts: 114, job: 'RQ-C1', lane: 'alpha', repo: 'phantom' },
     ].map(r => JSON.stringify(r)).join('\n') + '\n');
 
@@ -112,17 +112,19 @@ describe('buildShadowPolicyOverview', () => {
       {
         policy: CI_FIRST_PASS_SHADOW_POLICY, total_decisions: 1, agreed: 1, disagreed: 0,
         insufficient_support: 1, no_candidates: 0,
-        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null },
+        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
       },
       {
         policy: DEFAULT_SHADOW_POLICY, total_decisions: 5, agreed: 3, disagreed: 2,
         insufficient_support: 1, no_candidates: 0,
-        outcomes: { resolved: 3, unknown: 2, live_good_rate: 0.6667, agreed_good_rate: 1, disagreed_live_good_rate: 0.5 },
+        // beta's (phantom, standard) cohort resolves 2 of 4 — the two
+        // supported disagreements' shadow picks share that one cell.
+        outcomes: { resolved: 3, unknown: 2, live_good_rate: 0.6667, agreed_good_rate: 1, disagreed_live_good_rate: 0.5, disagreed_shadow_cohort_known: 2, disagreed_shadow_cohort_resolved: 4, disagreed_shadow_cohort_good_rate: 0.5 },
       },
       {
         policy: TUNE_WEIGHTS_SHADOW_POLICY, total_decisions: 2, agreed: 1, disagreed: 1,
         insufficient_support: 0, no_candidates: 0,
-        outcomes: { resolved: 2, unknown: 0, live_good_rate: 0.5, agreed_good_rate: 0, disagreed_live_good_rate: 1 },
+        outcomes: { resolved: 2, unknown: 0, live_good_rate: 0.5, agreed_good_rate: 0, disagreed_live_good_rate: 1, disagreed_shadow_cohort_known: 1, disagreed_shadow_cohort_resolved: 2, disagreed_shadow_cohort_good_rate: 0.5 },
       },
     ]);
 
@@ -159,14 +161,33 @@ describe('buildShadowPolicyOverview', () => {
       {
         policy: DEFAULT_SHADOW_POLICY, total_decisions: 1, agreed: 0, disagreed: 1,
         insufficient_support: 0, no_candidates: 0,
-        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null },
+        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
       },
       {
         policy: TUNE_WEIGHTS_SHADOW_POLICY, total_decisions: 1, agreed: 1, disagreed: 0,
         insufficient_support: 0, no_candidates: 1,
-        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null },
+        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
       },
     ]);
+  });
+
+  it('counts a no_candidates row with a recorded live pick as coverage, not disagreement', async () => {
+    // live_lane recorded, shadow_lane null: the policy formed no pick —
+    // absent evidence, matching the writer's disagreed:false and the
+    // per-policy report's both-lanes rule. Before the fix the null pick
+    // read as live !== shadow and inflated the disagreed tallies.
+    await record(DEFAULT_SHADOW_POLICY, { job: 'RQ-N1', live_lane: 'alpha', shadow_lane: null, disagreed: false, support_status: 'no_candidates', reason_codes: ['no_candidates'] });
+    const overview = await buildShadowPolicyOverview({ runsDir: runs });
+    expect(overview.policies).toEqual([
+      {
+        policy: DEFAULT_SHADOW_POLICY, total_decisions: 1, agreed: 1, disagreed: 0,
+        insufficient_support: 0, no_candidates: 1,
+        outcomes: { resolved: 0, unknown: 1, live_good_rate: null, agreed_good_rate: null, disagreed_live_good_rate: null, disagreed_shadow_cohort_known: 0, disagreed_shadow_cohort_resolved: 0, disagreed_shadow_cohort_good_rate: null },
+      },
+    ]);
+    // The per-policy report agrees — the overview never diverges from it.
+    const report = await buildShadowPolicyReport({ runsDir: runs, policy: DEFAULT_SHADOW_POLICY });
+    expect(report).toMatchObject({ total_decisions: 1, agreed: 1, disagreed: 0, no_candidates: 1 });
   });
 
   it('surfaces shadow_policies inside phm route explain', async () => {

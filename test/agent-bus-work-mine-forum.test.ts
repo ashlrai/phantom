@@ -105,8 +105,12 @@ describe('busWorkMineForumFromPosts', () => {
     expect(result.matched).toBe(3);
     expect(result.items.map(item => item.postId)).toEqual(['p-open', 'p-late', 'p-prop']);
     expect(result.items[0]).toMatchObject({ kind: 'commitment', owner: 'devin', status: 'open',
-      deadline: '2026-11-05', channelId: 'goals', jobIds: [] });
+      deadline: '2026-11-05', channelId: 'goals', jobIds: [], act: 'forum-commitment-done' });
+    expect(result.items[1]).toMatchObject({ kind: 'commitment', act: 'forum-commitment-done' });
+    // An open proposal awaits the board's decision — no agent-run verb
+    // settles it, so it names no act rather than a reply that cannot land.
     expect(result.items[2]).toMatchObject({ kind: 'proposal', decision: 'open', authorId: 'devin' });
+    expect(result.items[2]!.act).toBeUndefined();
     expect(result.skipped).toBe(0);
   });
 
@@ -233,7 +237,7 @@ describe('readBusWorkMineForum', () => {
     // th-rr2 reply is nova's, which cannot settle a request for devin.
     expect(result.items.map(item => item.postId)).toEqual(['p-rr']);
     expect(result.items[0]).toMatchObject({ kind: 'review-request', text: 'review the claim overlap fix',
-      authorId: 'devin', jobIds: [] });
+      authorId: 'devin', jobIds: [], act: 'forum-reply' });
     expect(result.items[0]?.owner).toBeUndefined();
     expect(result.items[0]?.decision).toBeUndefined();
     expect(result.matched).toBe(1);
@@ -297,7 +301,7 @@ describe('readBusWorkMineForum', () => {
     // (self-mentions never list); p-nobody mentions nobody.
     expect(result.items.map(item => item.postId)).toEqual(['p-men']);
     expect(result.items[0]).toMatchObject({ kind: 'mention', text: '@atlas can you check the overlap fix?',
-      authorId: 'devin', jobIds: [] });
+      authorId: 'devin', jobIds: [], act: 'forum-reply' });
     expect(result.items[0]?.owner).toBeUndefined();
     expect(result.items[0]?.decision).toBeUndefined();
     expect(result.matched).toBe(1);

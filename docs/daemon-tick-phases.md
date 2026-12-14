@@ -50,7 +50,8 @@ The state-reporting producer syncs — `reward-sync`, `pr-telemetry-sync`,
 `telemetry-sync`, `skill-nudge`, `empty-tag-sync`, `model-cap-sync`,
 `swapout-sync`, `visit-sync`, `ci-boundary-sync`, `learn-propose`,
 `weight-replay-sync`, `tune-weights-sync`, `prompt-eval-sync`,
-`judge-playbook-sync`, `experiment-stamp`, `route-shadow-eval-sync`,
+`judge-playbook-sync`, `experiment-stamp`, `experiment-policy-apply`,
+`route-shadow-eval-sync`,
 `retro-sweep-sync`, `test-supply-probe` and `eval-prs-export` — never
 throw; they return a `state` (or, for
 `experiment-stamp` and `visit-sync`, per-source read states) describing the
@@ -595,7 +596,23 @@ persistence), `append-failed` (a due append returned false, with the
 failed window(s)) or `error` — and the job settles it like the sibling
 syncs: `wrote` records ok, `fresh`/`unsupported` record skipped, and a
 refused or thrown pass records degraded with the state as `lastError`,
-so a dead persistence path no longer reads as a healthy `ok`.
+so a dead persistence path no longer reads as a healthy `ok`. Every
+completed pass also journals one bounded `{v:1, at, state, signals[],
+detail}` row to `metrics/improve-scorecard-snapshot.jsonl`
+(`src/core/improve/scorecard-snapshot-pass-journal.ts`) — healthy
+passes included, so the journal doubles as the pass's heartbeat —
+carrying the pass's own state word and, on `append-failed`, the failed
+window list; a refused append lands an `append-failed` signal row and
+a pass that reported or threw an error lands `pass-error`, so a dead
+persistence path stops looking identical to a healthy throttle check.
+The journal sits on the pass-journal cadence feed's watch list, so a
+producer that stops being recorded surfaces as a staleness item; the
+scorecard-history backlog feeds keep owning the frozen-journal
+consequence fold — which cannot distinguish a refused append from a
+pass that never ran — while `scorecard-snapshot-pass-backlog.ts` folds
+the journal's recurring adverse signals (`pass-error`,
+`append-failed`) into `improve discover` — three adverse rows across
+two UTC days, still seen inside the last day, no clean pass since.
 An `eval-prs-export` off-tick job refreshes
 `<runs>/metrics/eval-prs.json` — the gh-shaped merged-PR export
 dispatchd's eval-report probe feeds `phm fleet eval-report --prs` and,
@@ -637,7 +654,8 @@ ledger's recorded reject verdicts, the merge-events ledger's recorded
 check failures and standing queue-blocker stages and the standing revert
 sets (`improve/reverted.ts`
 `revertedPrKeys`: outcome ledger, cloud tasks, the revert-outcomes scan
-ledger and post-merge observations) clustered by
+ledger, post-merge observations and the authority ledger's
+revert:landed evidence) clustered by
 engine / tier / failure theme —
 and records the surviving bounded harness patch hypotheses as OPEN in the
 harness registry (`src/core/learn/propose-sync.ts`), the same DATA-only
@@ -689,12 +707,84 @@ exposure stamps nothing; queue rewrites go through the dispatcher's
 `ready.lock` plus a whole-file before-snapshot check. It is best-effort,
 never throws, and writes only `queue/router-queue.md` under the runs
 dir; `phm improve experiment stamp [--apply] [--json]` runs the same
-pass by hand.
+pass by hand. Every completed pass also journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-experiment-stamp.jsonl`
+(`src/core/improve/experiment-pass-journal.ts`) — healthy passes
+included, so the journal doubles as the pass's heartbeat — carrying
+the chain-verified experiment journal, queue and jobs-ledger read
+states plus the live-experiment and stamp-plan tallies; a missing jobs
+ledger (the executed-set comes back empty, so stamps can land on
+already-dispatched work), an unverifiable experiment journal or a
+degraded queue read now leaves adverse rows (`pass-error`,
+`src-journal-<state>`, `src-queue-<state>`, `src-jobs-<state>`; a
+missing journal or queue stays a designed absence) instead of looking
+identical to a healthy pass over a quiet window.
+An `experiment-policy-apply` off-tick job on the same `selfImprove`
+cadence is the first consumer that turns a stamped arm into behavior
+(`src/core/improve/experiment-policy-apply.ts`): for every live
+`improve.experiment.v1` record of kind `prompt` it resolves each
+READY/CLAIMED `router-queue.md` line's stamped `ab=`/`arm=` labels
+through the sibling `improve.policy-document.v1` store — the candidate
+arm's `candidate.policyDigest`, the control arm's `base.policyDigest` —
+and appends the document's prompt fragment, delimited and bounded, to
+the job's dispatch prompt file (`queue/prompts/<job>.md`, the file
+restock generates and dispatchd reads at claim) before launch, so the
+two arms run prompts that actually differ and `completedPerArm` measures
+a real policy delta instead of task-mix noise. Only the stamp's own
+labels allocate overlays (never re-derived), jobs with an
+execution-or-terminal jobs-ledger row are skipped exactly like the
+stamp pass skips them, a digest with no stored document resolves
+`default` and runs the incumbent prompt, and an unreadable store leaves
+every resolution `unknown` — nothing applies rather than a guessed
+policy. Prompt writes are tmp+rename inside `queue/prompts/` and
+idempotent through the overlay's `ab=<id>` marker, so a file restock
+regenerates or a pass that races a launch self-heals on the next tick;
+`phm improve experiment apply [--apply] [--json]` runs the same pass by
+hand. Every completed pass also journals one bounded
+`{v:1, at, state, signals[], detail}` row to
+`metrics/improve-experiment-policy-apply.jsonl` (same module) —
+healthy passes included — carrying the experiment journal, policy-
+document store, queue and jobs-ledger read states plus the live-
+experiment counts, plan tallies and prompt-file apply tallies; a
+missing store while live 'prompt' experiments exist (every arm
+resolution goes `unknown`, so no overlay ever applies), an
+unverifiable journal or a degraded read now leaves adverse rows
+(`pass-error`, `src-journal-<state>`, `src-store-<state>`,
+`src-queue-<state>`, `src-jobs-<state>`; a missing store with no live
+prompt experiment stays a designed absence) instead of looking
+identical to a healthy pass over a quiet window — plus `write-failed`,
+which marks a planned overlay's tmp+rename write under
+`queue/prompts/` throwing: every source can read clean and the pass
+still settles `ok` while the overlay never lands, so
+`experiment-backlog.ts` folds the journal's recurring `write-failed`
+rows (the feed's three-row/two-day bar, last sighting inside a day,
+no signal-free pass since) into an `improve discover` item — the one
+apply outcome no source-state signal or current-state cell can name;
+the journal's other signals stay owned by tick-health and this feed's
+own cells. The stamp pass's journal rows are owned the same way —
+`pass-error` by tick-health, `src-journal-*`/`src-queue-*`/`src-jobs-*`
+by this feed's journal-health, queue-stamps and live-exposure cells —
+so `experiment-backlog.ts` adds only the degraded-source item for it:
+a present-but-unreadable `improve-experiment-stamp.jsonl` emits one
+`improve discover` item instead of going dark, since the cadence feed
+defers exactly that case to a pass-backlog degraded item. Both
+experiment pass
+journals sit on the pass-journal cadence feed's watch list, so a dark
+producer surfaces as a staleness item. `routing`-kind exposure still
+stamps and tallies but has no consumer — its arms run identical
+policy until a dispatch-side lane decision consumer lands.
 A `weight-replay-sync` off-tick job on the same `selfImprove` cadence
 folds the same bounded outcome projection `phm eval dataset` uses into a
-router-eval.v1 dataset, replays both the learned weight table
-`phm fleet router-weights` proposes and the `logged` baseline policy
-through the eval harness, and appends one `router.weight-replay.v1` row
+router-eval.v1 dataset, replays the learned weight table
+`phm fleet router-weights` proposes, the recorded `router.weights.v1`
+tune-weights journal table (`phm router tune --apply` /
+`tune-weights-sync` writes, rescaled `0.5 * weight` into eval-weight
+space), and the complete builtin policy suite — `logged` (the
+recorded-choice baseline), `strict-pool` (the counterfactual
+pool-faithful routing verdict), `cheapest` (the counterfactual
+cost-greedy verdict) and `hold-all` (the harness's negative control)
+— through the eval harness, and appends one `router.weight-replay.v1` row
 to `<runs>/metrics/router-weight-replay.jsonl`
 (`src/core/router/weight-replay-sync.ts`) — the counterfactual verdict
 those commands could only produce by hand, now recorded on real traffic.
@@ -702,20 +792,35 @@ The comparison is in-sample evidence (the weights were computed from the
 same window — an upper bound on fit, never held-out proof), changed
 decisions replay `unobserved` since live folds carry no counterfactual
 arms, dedup is by content hash rather than clock so an unchanged evidence
-window appends nothing, and `phm fleet router-weights` surfaces the
+window — outcome fold or tune journal — appends nothing, a tune-journal
+read failure degrades to a null `policies.tune_weights` slice with its
+journal state recorded rather than failing the pass, and
+`phm fleet router-weights` surfaces the
 newest row as `latest_replay`. It is best-effort, never throws, and
 writes only under the runs dir. Every completed pass also journals one
 bounded row to `metrics/improve-weight-replay-sync.jsonl`
 (`src/core/improve/weight-replay-pass-journal.ts`) — healthy passes
 included, so the journal doubles as the pass's heartbeat — carrying
 the outcome fold's jobs-ledger read state, the replay journal's read
-state and the fold/append tallies; a dark evidence pipeline (a missing
+state, every side source's join state (the outcome fold's fourteen
+side ledgers plus the recorded tune-weights journal read — the
+`WEIGHT_REPLAY_SOURCE_NAMES` contract in
+`src/core/router/weight-replay-sources.ts`, reported on the sync
+result's `sources` exactly as the replay row's own `sources` block
+spells them) and the fold/append tallies; a dark evidence pipeline
+(a missing
 or unreadable jobs ledger, an unverifiable replay journal that blocks
-every append, an empty dataset over a readable one, a reported failure)
+every append, a present-but-broken side-ledger join — a failed revert
+or authority read lets reverted merges count as clean counterfactual
+evidence — zero dataset jobs over a readable one, a reported failure)
 now leaves recurring adverse rows (`pass-error`,
-`src-ledger-<state>`, `src-journal-<state>`, `empty-dataset`; 'missing'
-on the replay journal is a designed first-run absence and emits no
-signal) that `weight-replay-pass-backlog.ts` folds into `improve
+`src-ledger-<state>`, `src-journal-<state>`,
+`src-<source>-<state>` for the fifteen side sources, `empty-dataset`;
+'missing' on the replay journal or a side ledger is a designed
+absence — first run or a channel with no evidence yet — and emits no
+signal, a truncated tail is normal on a busy fleet, and a dark market
+join suppresses `empty-dataset` since zero jobs may be its artifact)
+that `weight-replay-pass-backlog.ts` folds into `improve
 discover` — three adverse rows across two UTC days, still seen inside
 the last day, no clean pass since — instead of looking identical to a
 healthy pass over an unchanged evidence window. There is no stall
@@ -812,12 +917,46 @@ backlogs read
 (`src/core/router/shadow-request-sync.ts`). Every registered policy the
 run's evidence supports evaluates each request —
 `class-failure-avoidance`, `tokens-per-merge`, `ci-first-pass`,
-`wall-time-per-merge`, `review-acceptance` and `merge-latency` always
-(all six rank on
-the outcome fold the run already reads), `tune-weights` whenever the
+`wall-time-per-merge`, `review-acceptance`, `merge-latency`,
+`empty-finish-rate`, `merge-queue-friction`, `review-load`,
+`launch-failure-rate`, `provider-wall-rate`, `empty-error-rate`,
+`pool-throttle-rate`, `queue-wait`, `nonzero-exit-rate`,
+`revert-rate`, `publish-yield`, `empty-starvation-rate`,
+`pool-pct-per-merge`, `publish-wait`, `diff-size`,
+`session-handoff-rate`, `launch-give-up-rate`, `break-master-rate`,
+`ci-wall`, `batch-retry-rate`, `noop-rate`, `cost-per-merge`,
+`cache-write-share`, `recovery-respawn-rate`,
+`launch-footprint`, `cpu-footprint`, `memory-headroom`,
+`passk`, `node-failure-rate`,
+`session-pool-lease-rate`, `quota-wall-rate`,
+`modeled-cost-per-merge`, `review-defect-rate`,
+`skip-decline-rate`, `defer-rate`,
+`preferred-lane-keep-rate`,
+`usage-coverage`,
+`already-done-rate`,
+`repeat-task-rate`,
+`failure-class-coverage`,
+`merge-conflict-rate`,
+`acus-per-merge`,
+`merge-check-failure-rate`,
+`merge-recut-rate`,
+`hint-execution-rate`,
+`merge-retry-rate`,
+`merge-review-block-rate`,
+`review-unjudged-rate`,
+`launch-local-failure-rate` and
+`diff-breadth`
+always (all fifty-six rank
+on the outcome fold the run
+already reads), `tune-weights` whenever the
 `router.weights.v1` journal retains a class-scoped proposal — capped per
 run, abortable, and deferred rather than guessed when the evidence reads
-fail; the watermark never passes a row still awaiting evaluation. It is
+fail; the watermark never passes a row still awaiting evaluation. The
+default per-run budget floors at `MAX_SHADOW_REQUESTS_PER_RUN` (10)
+fully-evaluated request rows at the run's policy count, so the drain
+rate holds as the registry grows — the flat `MAX_SHADOW_EVALS_PER_RUN`
+(100) record cap admitted barely one request per cadence at ~56
+policies; an explicit `maxEvals` override stays record-denominated. It is
 best-effort, never throws, and writes only the shadow ledger and watermark
 under the runs dir. Every completed pass also journals one bounded row to
 `metrics/improve-route-shadow-eval-sync.jsonl`
@@ -869,8 +1008,10 @@ the scheduled consumer docs/TEST-SUPPLY.md named as missing: it spawns
 (the fleet checkout's `inventoryTestCases` scan is a synchronous
 multi-second parse that must never block the tick loop — the same
 spawn-by-path pattern `node-bridge` uses), dry-runs the
-supply gate — the same scan the `--emit-*` flags use, the same bounded
-queue read, the pure `planTestSupply` preview — and journals one bounded
+supply gate — the same scan the `--emit-*` flags use, the agent-derived
+candidates journal (`metrics/test-supply-candidates.jsonl`, folded in
+after the todo declarations) and the same bounded
+queue read through the pure `planTestSupply` preview — and journals one bounded
 row per pass to `metrics/improve-test-supply-probe.jsonl`
 (`src/core/improve/test-supply-probe-pass-journal.ts`), 'fresh'
 heartbeats included. The scan self-throttles to one per
@@ -881,8 +1022,14 @@ text. `missing` (no fleet checkout) and `fresh` settle `skipped` as
 designed absences, a `queue-dark` pass skips only when the queue is
 genuinely absent and degrades on `unreadable`/`not-file`/`too-large`,
 and `error` or a child that never reported journals `pass-error` and
-degrades. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
-`scan-truncated`) fold into `improve discover` through
+degrades. While `foundry.testSupplyApply === true` the daemon arms the
+apply half — it passes `ASHLR_TEST_SUPPLY_APPLY=1` to the child and the
+same pass that minted batches persists them through `restockTestQueue`
+under the shared research-digest queue lock, the outcome riding the
+supply block as `applyState`/`applied`; unset (the default) the pass
+writes nothing. Recurring adverse rows (`pass-error`, `src-queue-<state>`,
+`src-candidates-<state>`, `apply-busy`, `apply-failed`, `scan-truncated`)
+fold into `improve discover` through
 `test-supply-probe-pass-backlog.ts` at the sibling feeds' recurring
 bars, and the starvation feed quotes the newest measured supply.
 Inside the same ancillary maintenance, the regression-sentinel block
@@ -1029,6 +1176,7 @@ and persists the outcome in a `finally`, whatever `tick()` did.
 | `eval-prs-export` | 2 min          | `TICK_PHASE_EVAL_PRS_EXPORT_MS`; interval-gated resident off-tick gh → metrics/eval-prs.json feed |
 | `learn-propose`   | 1 min            | `TICK_PHASE_LEARN_PROPOSE_MS`; resident off-tick jobs-ledger → harness-hypothesis feed |
 | `experiment-stamp` | 1 min       | `TICK_PHASE_EXPERIMENT_STAMP_MS`; resident off-tick live-exposure → router-queue.md arm-label writer |
+| `experiment-policy-apply` | 1 min | `TICK_PHASE_EXPERIMENT_POLICY_APPLY_MS`; resident off-tick stamped 'prompt'-arm → prompts/<job>.md policy-fragment writer |
 | `weight-replay-sync` | 2 min        | `TICK_PHASE_WEIGHT_REPLAY_SYNC_MS`; resident off-tick learned-weight replay feed |
 | `tune-weights-sync` | 2 min          | `TICK_PHASE_TUNE_WEIGHTS_SYNC_MS`; resident off-tick learned-weight proposal → router-weights.jsonl writer feed |
 | `prompt-eval-sync` | 2 min          | `TICK_PHASE_PROMPT_EVAL_SYNC_MS`; resident off-tick prompt-arm eval → promotions-registry refresh feed |

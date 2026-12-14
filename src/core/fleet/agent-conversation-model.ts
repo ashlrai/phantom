@@ -110,7 +110,7 @@ export interface ConversationItem {
   repo?: string;
 }
 /** Two agents that exchanged messages in this thread, for the map's line. */
-export interface ConversationLink { a: string; b: string; count: number; lastAt: string }
+interface ConversationLink { a: string; b: string; count: number; lastAt: string }
 export interface Conversation {
   id: string;
   participants: ConversationAgent[];
@@ -343,7 +343,7 @@ export interface ConversationQuery {
 }
 
 /** Whether a routing label is a known agent (the leader, a lane, a job, a lane's numbered agent; a topic is not) and its map node. */
-export type PlaceAgent = (name: string, lane: string | null) => { known: boolean; node: string | null };
+type PlaceAgent = (name: string, lane: string | null) => { known: boolean; node: string | null };
 
 /** Pure: messages in, threads out. The same messages and clock always give the same JSON. `place` says whether a label is a known agent and which map node it is. */
 export function groupConversations(messages: readonly ConversationMessage[], now: number, place: PlaceAgent): Conversation[] {

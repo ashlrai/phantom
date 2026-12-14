@@ -77,13 +77,16 @@ async function callOrderState(t: OrderTraceV1, live: LiveWorkersSnapshot = liveS
 }
 
 describe('fleet_order_state VERIFIED artifact binding', () => {
+  // RQ-PHX-ORDERPARTIALTRUTH917S: VERIFIED needs every child to carry a merged
+  // pull artifact, so a non-PR merged sibling keeps the order unverified.
   it('a merged sibling with a non-PR url cannot stand in for the verifying PR', async () => {
     const t = trace([order([
       job('RQ-PHX-FAKEA1', 'merged', NON_PR),
       job('RQ-PHX-FAKEA1B', 'merged', PR_A),
     ])]);
     const { body, raw, read, liveRead } = await callOrderState(t);
-    expect(body.orders[0]).toMatchObject({ state: 'VERIFIED', pr: PR_A });
+    expect(body.orders[0]!.state).not.toBe('VERIFIED');
+    expect(body.orders[0]!.pr).toBeNull();
     expect(raw).not.toContain(NON_PR);
     expect(read).toHaveBeenCalledTimes(1);
     expect(liveRead).toHaveBeenCalledTimes(1);

@@ -368,6 +368,71 @@ it('narrows the joined notice ledger by seat and held-work filters only', async 
   expect(owedIds(byPending)).toEqual(['old-handoff', 'rev-handoff']);
 });
 
+it('narrows the notice-debt ledger by the journaled createdAt window only', async () => {
+  const { o, root } = await fixture();
+  // Two journaled handoffs at distinct creation times; with no receipts file
+  // both owe every channel, so the window selects purely by createdAt.
+  const older = Date.parse('2026-11-17T00:00:00Z');
+  const newer = Date.parse('2026-11-18T06:00:00Z');
+  const record = (handoffId: string, createdAt: string) => JSON.stringify({ schema: 'phantom-bot-handoff.v1',
+    handoffId, seatId: 'idler', work: { kind: 'bus-claim', ref: `pr:o/r#${handoffId}` },
+    done: 'unknown', left: 'unknown', branch: null, pr: null, createdAt });
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${record('older-handoff', iso(older))}\n${record('newer-handoff', iso(newer))}\n`);
+  const owedIds = (plan: SeatHandoffsPlan) => plan.notices?.status === 'ok' ? plan.notices.owed.map(n => n.handoffId) : [];
+  const mid = Date.parse('2026-11-18T00:00:00Z');
+  // --since keeps only the newer journaled record; --before only the older —
+  // the pair reads one [since, before) window on the journaled stamp.
+  expect(owedIds(await readSeatHandoffsPlan({ since: mid }, o))).toEqual(['newer-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ before: mid }, o))).toEqual(['older-handoff']);
+  expect(owedIds(await readSeatHandoffsPlan({ since: older, before: mid }, o))).toEqual(['older-handoff']);
+  // A record whose journal stamp is absent or unparseable never satisfies a
+  // bounded window — unknown stays out, never counted as in-window.
+  await writeFile(join(root, 'handoffs.jsonl'),
+    `${record('unstamped', 'not-a-date')}\n${record('newer-handoff', iso(newer))}\n`);
+  expect(owedIds(await readSeatHandoffsPlan({ since: 0 }, o))).toEqual(['newer-handoff']);
+  // The window narrows the notice ledger alone: pending seat records carry
+  // no journal time, so the seat plan slice is unaffected and the applied
+  // window still echoes on the read's filter.
+  const windowed = await readSeatHandoffsPlan({ since: mid }, o);
+  expect(windowed.seats.map(s => s.seatId)).toContain('helper');
+  expect(windowed.filter).toEqual({ since: mid });
+});
+
+it('CLI handoffs honors --since/--before on the notice ledger and refuses them under --apply', async () => {
+  const { home } = await fixture();
+  const out: string[] = [], emit = (text: string) => out.push(text);
+  const run = async (args: string[]) => {
+    out.length = 0;
+    const code = await runBotsCli(['handoffs', ...args, '--json'], emit, home);
+    return { code, body: JSON.parse(out.pop()!) };
+  };
+  // The fixture's old-handoff is journaled at 2026-11-18T12:00:00Z; ISO
+  // cutoffs make the window deterministic regardless of the real clock.
+  let result = await run(['--since', '2026-11-18T00:00:00.000Z']);
+  expect(result.code).toBe(0);
+  expect(result.body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  expect(result.body.filter).toEqual({ since: Date.parse('2026-11-18T00:00:00.000Z') });
+  result = await run(['--since', '2026-11-19T00:00:00.000Z']);
+  expect(result.body.notices.owed).toEqual([]);
+  expect(result.body.seats.length).toBeGreaterThan(0);
+  result = await run(['--before', '2026-11-19T00:00:00.000Z', '--since', '2026-11-18T00:00:00.000Z']);
+  expect(result.body.notices.owed.map((n: { handoffId: string }) => n.handoffId)).toEqual(['old-handoff']);
+  // --since/--before are read filters: refused under --apply like the rest.
+  for (const args of [['--apply', '--since', '1h'], ['--apply', '--before', '1d']]) {
+    result = await run(args);
+    expect(result.code).toBe(1);
+    expect(result.body.ok).toBe(false);
+    expect(result.body.error).toContain('--apply');
+  }
+  // Malformed windows fail before any store read.
+  for (const args of [['--since', 'bogus'], ['--before', 'not-a-time'], ['--since', '']]) {
+    result = await run(args);
+    expect(result.code).toBe(1);
+    expect(result.body.ok).toBe(false);
+  }
+});
+
 it('reports missing and unreadable notice ledgers honestly, never empty debt', async () => {
   const { o, root } = await fixture();
   // No journal at all: no handoff was ever applied, so no notice can be owed.

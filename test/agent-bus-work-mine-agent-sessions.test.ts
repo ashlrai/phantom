@@ -89,7 +89,7 @@ describe('readBusWorkMineAgentSessions', () => {
     expect(result.sessions[0]).toEqual({
       id: 'sesn_1111111111111111', agentId: 'helper', agentVersion: 2,
       environmentId: 'local', turn: 1, jobId: 'J1', queueStatus: 'BLOCKED',
-      at: '2026-11-07T10:00:00.000Z', queueError: false,
+      at: '2026-11-07T10:00:00.000Z', queueError: false, act: 'session-resume',
     });
   });
 

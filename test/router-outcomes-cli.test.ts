@@ -175,6 +175,17 @@ describe('phm router outcomes', () => {
     expect(h.errs()).toContain(ROUTER_OUTCOMES_USAGE);
   });
 
+  it('answers a --json usage failure with the typed report envelope', async () => {
+    const h = harness(canned(read()));
+    expect(await cmdRouterOutcomes(['--bogus', '--json'], h.readFn)).toBe(2);
+    expect(h.calls).toEqual([]);
+    expect(JSON.parse(h.out())).toEqual({
+      schema: 'router.outcomes.v1', readOnly: true,
+      error: ROUTER_OUTCOMES_USAGE.split('\n')[0],
+    });
+    expect(h.errs()).toContain(ROUTER_OUTCOMES_USAGE);
+  });
+
   it('prints usage for --help without reading', async () => {
     const h = harness(canned(read()));
     expect(await cmdRouterOutcomes(['--help'], h.readFn)).toBe(0);

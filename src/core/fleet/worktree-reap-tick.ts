@@ -72,7 +72,7 @@ export interface WorktreeReapTickOptions {
 const off = (runsDir: string): boolean => existsSync(join(runsDir, WORKTREE_REAP_OFF_FILE)) || existsSync(join(runsDir, 'ORCH_OFF'));
 
 /** Pure: fold one apply report into the last-run record. */
-export function summarizeReap(report: WorktreesReport, now: number): WorktreeReapLast {
+function summarizeReap(report: WorktreesReport, now: number): WorktreeReapLast {
   const skipped: Record<string, number> = {};
   const bump = (reason: string): void => { skipped[reason] = (skipped[reason] ?? 0) + 1; };
   for (const row of report.rows) if (!row.safe && row.hold) bump(row.hold);

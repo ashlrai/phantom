@@ -293,7 +293,7 @@ export function sanitizeDispatchManifestEvent(event: DispatchManifestEvent): Dis
   };
 }
 
-export function dispatchManifestSummary(event: DispatchManifestEvent, recorded: boolean): DaemonDispatchManifestSummary {
+function dispatchManifestSummary(event: DispatchManifestEvent, recorded: boolean): DaemonDispatchManifestSummary {
   return {
     schemaVersion: 1, manifestId: event.manifestId, ts: event.ts, mode: event.mode, recorded,
     claimed: event.counts.claimed, assigned: event.counts.assigned, unassigned: event.counts.unassigned,
