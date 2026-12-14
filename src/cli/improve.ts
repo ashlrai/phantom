@@ -11,6 +11,7 @@
  *   lessons  [--json]                                        lessons trial: cloud runs with lessons vs the holdout without them
  *   knowledge [--json] [--limit <1-200>]                     read-only report of the learned-knowledge store: notes, injection hits, trajectory outcomes, holdout trial
  *   nightly  [--json] [--limit <1-200>]                      read-only report of the nightly self-improvement state
+ *   learning [--json] [--limit <1-200>]                      read-only harness learning-state report (the /api/verse/learning projection)
  *   experiment <verb> [args] [--json]                        runtime-policy experiment journal (improve.experiment.v1)
  *   proposal-prs [--repo <dir>] [--limit <n>] [--json]       opened proposal PRs' live states and per-kind tallies
  */
@@ -36,6 +37,7 @@ const USAGE = `Usage:
   phm improve lessons [--json]
   phm improve knowledge [--json] [--limit <1-200>]
   phm improve nightly [--json] [--limit <1-200>]
+  phm improve learning [--json] [--limit <1-200>]
   phm improve experiment <status|plan|register|advance|activate|assign|observe|stamp|apply|policy> [args] [--json]
   phm improve proposal-prs [--repo <dir>] [--limit <n>] [--json]`;
 
@@ -54,6 +56,7 @@ export async function cmdImprove(argv: string[]): Promise<number> {
     case 'lessons': return lessons(args.includes('--json'));
     case 'knowledge': return knowledge(args.slice(1));
     case 'nightly': return nightly(args.slice(1));
+    case 'learning': return learning(args.slice(1));
     case 'experiment': return experiment(args.slice(1));
     case 'proposal-prs': return proposalPrs(args, val);
     default: console.error(USAGE); return 2;
@@ -511,6 +514,38 @@ function nightlyLines(report: NightlyReport): string[] {
     if (c.priors > report.priors.length) lines.push(`  … ${c.priors - report.priors.length} more (raise --limit or --json)`);
   }
   return lines;
+}
+
+const LEARNING_USAGE = 'Usage: phm improve learning [--json] [--limit <1-200>]';
+
+async function learning(args: string[]): Promise<number> {
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--limit'] });
+  const limitRaw = args.includes('--limit') ? args[args.indexOf('--limit') + 1] : undefined;
+  const limit = limitRaw === undefined ? undefined : Number(limitRaw);
+  if (bad) { console.error(bad.message); console.error(LEARNING_USAGE); return 2; }
+  if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 200)) {
+    console.error(LEARNING_USAGE);
+    return 2;
+  }
+  const { readHarnessLearning, harnessLearningLines } = await import('../core/learn/learning-report.js');
+  const report = await readHarnessLearning().catch(() => null);
+  if (report === null) {
+    console.error('! could not read the harness learning state');
+    return 1;
+  }
+  // --json emits the LearningStateV1 contract verbatim — the same document
+  // GET /api/verse/learning serves — so the CLI and the Growth panel can
+  // never disagree. --limit shapes only the text report.
+  if (args.includes('--json')) console.log(JSON.stringify(report.state, null, 2));
+  else console.log(harnessLearningLines(report, limit === undefined ? {} : { limit }).join('\n'));
+  // An unreadable store collapses to the baseline on every read path; the
+  // report says so on stderr and exits nonzero rather than pass the collapse
+  // off as the fleet's learning history.
+  if (!report.store.ok) {
+    console.error(`warn harness store unreadable: ${report.store.reason}`);
+    return 1;
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
