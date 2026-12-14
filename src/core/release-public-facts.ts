@@ -296,6 +296,9 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // and Quick's Core no-emit type check was limited to master pushes.
   // Exact bytes only. A skipped or failed secret scan still cannot qualify.
   '963bdf97974d8bc707049bb5b7eb4f0c30e9f91b297830398b2393df0c8a0ccb',
+  // master ci.yml after #13870 and #13877 (strict merge queue ref, macOS and
+  // Windows jobs off pull_request and merge_group). Exact bytes only.
+  '65edce70f9760c9a94de39d5603ab00de3b7d162567421974cfb62a049400116',
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
