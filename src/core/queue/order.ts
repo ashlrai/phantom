@@ -29,7 +29,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, open, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { DROP_JOB_LANES } from '../fleet/drop-job-writer.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
@@ -109,6 +109,26 @@ export const flockReady: TakeReadyLock = queueDir => new Promise((resolve, rejec
   child.once('error', () => reject(new QueueSteerError('queue-busy')));
   child.once('close', () => reject(new QueueSteerError('queue-busy')));
 });
+
+const READY_LOCK_WAIT_MS = 10_000;
+const READY_LOCK_STALE_MS = 30_000;
+/** Windows takes ready.lock as an O_EXCL lockfile (there is no fcntl and no dispatcher there): polled every
+ * 50 ms for up to 10 s, a lock older than 30 s is broken, release unlinks it. Always quiet: no tick runs. */
+export const lockfileReady: TakeReadyLock = async queueDir => {
+  const path = join(queueDir, 'ready.lock.node');
+  const end = Date.now() + READY_LOCK_WAIT_MS;
+  for (;;) {
+    try { await (await open(path, 'wx', 0o600)).close(); break; }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw isEnoent(error) ? new QueueSteerError('queue-missing') : new QueueSteerError('queue-busy');
+      const age = await stat(path).then(info => Date.now() - info.mtimeMs, () => 0);
+      if (age > READY_LOCK_STALE_MS) { await unlink(path).catch(() => {}); continue; }
+      if (Date.now() >= end) throw new QueueSteerError('queue-busy');
+      await new Promise(done => setTimeout(done, 50));
+    }
+  }
+  return { quiet: true, release: async () => { await unlink(path).catch(() => {}); } };
+};
 
 const missing = (error: unknown): never => {
   throw isEnoent(error) ? new QueueSteerError('queue-missing') : error;
@@ -285,7 +305,7 @@ export async function steerQueue(req: QueueActionRequest, opts: QueueOrderOption
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>(done => setTimeout(done, ms)));
   let from: QueueActionV1['from'] | undefined, planned = false, writes = 0, verified: boolean | null = null, archive: string | null = null;
   for (let pass = 0; ; pass++) {
-    const lock = await (opts.lock ?? flockReady)(queueDir);
+    const lock = await (opts.lock ?? (process.platform === 'win32' ? lockfileReady : flockReady))(queueDir);
     try {
       const text = await readReadyText(path).catch(missing);
       const parsed = parseReadyRowsReport(text);
