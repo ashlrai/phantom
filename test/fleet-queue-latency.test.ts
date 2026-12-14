@@ -132,6 +132,8 @@ it('is registered and offers plain and JSON output without writing its input', a
       expect(await cmdFleetQueueLatency(args)).toBe(2);
     }
     expect(await cmdFleetQueueLatency(['--help'])).toBe(0);
+    expect(await cmdFleetQueueLatency(['--live', '--help'])).toBe(0);
+    expect(await cmdFleetQueueLatency(['--help', '--json'])).toBe(0);
     expect(err).toHaveBeenCalled();
   } finally { await rm(dir, { recursive: true, force: true }); }
 });

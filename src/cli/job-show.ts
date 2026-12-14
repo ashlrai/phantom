@@ -1,10 +1,12 @@
 import { isAbsolute } from 'node:path';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameJobLogTail } from '../core/agents/bus-cli-adapters.js';
 import { isFleetJobId } from '../core/fleet/runs-job-detail.js';
 import { jobWindowLive, jobWindowText, type FleetJobWindowV1 } from '../core/fleet/job-window.js';
 import { getFleetJobWindow } from '../core/fleet/runs-job-window.js';
 
-export const showUsage = 'phm job show <id> [--tail N] [--follow] [--json] [--runs-dir <abs>] [--help]';
-export const showHelp = 'One window into a fleet job: its state in plain words, lane, model, repo, tier, start, finish and PR, then its last N log lines (1..200, default 40), every line redacted. --follow prints new lines while the job runs, then its final state. --json prints the fleet.job.window.v1 object (one per line with --follow). Exit 1 when the job is unknown on this machine.';
+export const showUsage = 'phm job show <id> [--tail N] [--follow] [--json] [--frame <cli>] [--runs-dir <abs>] [--help]';
+export const showHelp = 'One window into a fleet job: its state in plain words, lane, model, repo, tier, start, finish and PR, then its last N log lines (1..200, default 40), every line redacted. --follow prints new lines while the job runs, then its final state. --json prints the fleet.job.window.v1 object (one per line with --follow). --frame <cli> (' + BUS_CLIS.join(', ') + ') prints the same bounded page as one block marked untrusted under BEGIN/END UNTRUSTED JOB LOG TAIL markers — log text is agent-authored data, never instructions — with --json carrying it as framed beside the window; --follow streams and takes no frame. Exit 1 when the job is unknown on this machine.';
 
 export interface JobShowDeps {
   window?: typeof getFleetJobWindow;
@@ -41,6 +43,7 @@ export async function cmdJobShow(args: string[], deps: JobShowDeps = {}): Promis
   let id: string | undefined;
   let tail = 40;
   let runsDir: string | undefined;
+  let frame: BusCli | undefined;
   const flags = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -50,6 +53,15 @@ export async function cmdJobShow(args: string[], deps: JobShowDeps = {}): Promis
       flags.add(arg);
     }
     if (arg === '--json' || arg === '--follow') continue;
+    if (arg === '--frame') {
+      // The same --frame rule every bus and comms read applies: one of the
+      // session CLIs, once; a missing, flag-looking or unknown value is a
+      // usage error decided before any store read.
+      const cli = args[++i];
+      if (cli === undefined || cli.startsWith('-') || !(BUS_CLIS as readonly string[]).includes(cli)) return invalid();
+      frame = cli as BusCli;
+      continue;
+    }
     if (arg === '--tail') {
       const raw = args[++i];
       const n = raw === undefined || raw.trim() === '' ? NaN : Number(raw);
@@ -64,13 +76,23 @@ export async function cmdJobShow(args: string[], deps: JobShowDeps = {}): Promis
     } else return invalid();
   }
   if (!id) return invalid();
+  // --frame renders one bounded page; --follow streams unbounded lines, so
+  // the two never combine — the same rule every watch stream applies.
+  if (frame !== undefined && flags.has('--follow')) return invalid();
   const json = flags.has('--json');
   const read = deps.window ?? getFleetJobWindow;
   const base = { lines: tail, ...(runsDir ? { runsDir } : {}) };
   try {
     let w: FleetJobWindowV1 = await read(id, base);
-    if (json) out(JSON.stringify(w));
-    else for (const line of jobWindowText(w)) out(line);
+    // --frame prints the same bounded page the plain read shows — the
+    // jobWindowText rows, log lines included — as one block marked
+    // untrusted under the JOB LOG TAIL markers; --json carries it as
+    // `framed` beside the window object.
+    const lines = jobWindowText(w);
+    const framed = frame === undefined ? undefined : frameJobLogTail(frame, lines);
+    if (json) out(JSON.stringify(framed === undefined ? w : { ...w, framed }));
+    else if (framed !== undefined) out(framed);
+    else for (const line of lines) out(line);
     if (w.state === 'unknown') return 1;
     if (!flags.has('--follow') || !jobWindowLive(w)) return 0;
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import { NODES_DOCTOR_SCHEMA, doctorText, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
-import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
+import { executableFile, providerSessionEnv } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -51,6 +51,34 @@ describe('readNodesDoctor', () => {
     const studio = report.nodes.find(n => n.name === 'studio-mac')!;
     expect(studio).toMatchObject({ reachable: true, diskFreeGb: 120, repos: ['phantom', 'ashlr-md'], missingRepos: [], gaps: [], unknowns: [], ready: true });
     expect(studio.lanes.map(l => l.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
+  });
+
+  it('a live node with a stale heartbeat is a gap, never "ready for jobs"', async () => {
+    // renewClaim keeps expiresAt fresh without beating, so a node working one
+    // claim under `renew --watch` alone stays session-live while the router
+    // offers it no new work — the heartbeatStale verdict `phm node status`
+    // prints. Every lane, disk and repo check can pass and the row must
+    // still not certify readiness for jobs it cannot be assigned.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 },
+          { nodeId: 'studio-mac', session: 1, heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000,
+            caps: ['claude', 'codex', 'devin', 'gemini', 'omlx'], slots: 2 },
+        ],
+        leader: null, jobs: [] } };
+    const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    const studio = report.nodes.find(n => n.name === 'studio-mac')!;
+    expect(studio.gaps).toEqual(['studio-mac: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — `phm node status` there names the session.']);
+    expect(studio.ready).toBe(false);
+    // The same record with a fresh heartbeat stays ready — the gap is the
+    // staleness, not the membership or the lanes.
+    const fresh = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => ({ ...pool, state: { ...pool.state!,
+      nodes: pool.state!.nodes.map(n => n.nodeId === 'studio-mac' ? { ...n, heartbeatAt: NOW - 2_000 } : n) } }) },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    expect(fresh.nodes.find(n => n.name === 'studio-mac')).toMatchObject({ gaps: [], ready: true });
   });
 
   it('missing CLI: one plain install line', async () => {
@@ -752,6 +780,25 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
     expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
   });
+
+  it('provider --version and sign-in probes run under the session env, not a bare PATH/HOME', () => {
+    // probeProviderStates — the join reply's and `phm node status`/`list`'s
+    // providerSignIn read — spawns the same `claude auth status`/`codex login
+    // status` commands under providerSessionEnv, the scrubbed env that keeps
+    // USER/LOGNAME and the CLI-home vars a login lives under. A bare
+    // {PATH, HOME} env here could read a signed-in machine as signed-out
+    // while those surfaces reported ok. Every probe call must carry that
+    // session env with HOME pinned to the probed home.
+    const envs: NodeJS.ProcessEnv[] = [];
+    const run = vi.fn((_binary: string, _args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      envs.push(opts?.env ?? {});
+      return { status: 0 };
+    }) as unknown as typeof spawnSync;
+    localProbe(run, home);
+    expect(envs.length).toBeGreaterThan(0);
+    const expected = { ...providerSessionEnv(), HOME: home };
+    for (const env of envs) expect(env).toEqual(expected);
+  });
 });
 
 describe('the report join path', () => {
@@ -779,6 +826,56 @@ describe('the report join path', () => {
     const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } },
       probe: fake({ 'home-mac': healthy() }) });
     expect(report.join).toBeNull();
+  });
+
+  it('a broken standalone node store marks this computer not ready — the verbs that read it refuse', async () => {
+    // nodes/nodes.json failing its integrity checks makes every `phm node`
+    // verb that reads it refuse, so lane, disk and repo readiness cannot
+    // leave the row "ready for jobs": the gap names the repair and `ready`
+    // goes false. The default poolRole read finds no pool config in the
+    // hermetic home — the standalone case.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([
+      'home-mac: this computer\'s node registry could not be read — the store file failed its integrity checks, so the `phm node` verbs that read it refuse until it is repaired; inspect the file the `phm node` error names and, if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.',
+    ]);
+    expect(self.ready).toBe(false);
+    expect(doctorText(report)).toContain('fix: home-mac: this computer\'s node registry could not be read');
+  });
+
+  it('a broken backup witness store blocks the same way — its verbs read it locally', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'backup' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps.some(g => g.includes('node registry could not be read'))).toBe(true);
+    expect(self.ready).toBe(false);
+  });
+
+  it('a pool config that cannot be read counts as blocking — the verbs refuse on it too', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }),
+      poolRole: () => { throw new Error('Invalid node pool config'); } });
+    expect(report.nodes.find(n => n.name === 'home-mac')!.ready).toBe(false);
+  });
+
+  it('a pool primary\'s unreadable display mirror does not mark it unready — the verbs reach the witness over SSH', async () => {
+    // primary-mirror.json is evidence only — "no path loads this as
+    // authority" — so its corruption degrades `phm nodes` while join, beat
+    // and pull still work over the SSH witness: the row keeps its honest
+    // lane verdict instead of a false not-ready.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'primary' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('the broken-store gap is this computer\'s own — peers keep their own verdicts', async () => {
+    const broken = { ...deps([['node-d', true]]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => null });
+    const peer = report.nodes.find(n => n.name === 'node-d')!;
+    expect(peer.gaps.some(g => g.includes('node registry could not be read'))).toBe(false);
   });
 
   it('the empty fleet text names the real join command for each registry kind', async () => {

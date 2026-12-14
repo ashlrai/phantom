@@ -30,11 +30,17 @@ export async function cmdFleetLaneModelSet(args: string[]): Promise<number> {
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const bad = rejectUnknownOptions(args, { flags: ['--unset', '--dry-run', '--json'], values: ['--reason', '--runs-dir', '--models'] });
-  if (bad) {
-    process.stderr.write(red('error: ') + `fleet lane-model-set: ${bad.message}\n${USAGE}\n`);
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet verbs follow. This verb
+  // writes models.json, so the envelope is not marked read-only.
+  const refuse = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-model-set',
+      error: { code: 'usage', message: `fleet lane-model-set: ${message}`, fix: 'Run: phm fleet lane-model-set --help' } }));
+    process.stderr.write(red('error: ') + `fleet lane-model-set: ${message}\n${USAGE}\n`);
     return 2;
-  }
+  };
+  const bad = rejectUnknownOptions(args, { flags: ['--unset', '--dry-run', '--json'], values: ['--reason', '--runs-dir', '--models'] });
+  if (bad) return refuse(bad.message);
   const positional: string[] = [];
   const seen = new Set<string>();
   const opts: { runsDir?: string; modelsPath?: string } = {};
@@ -45,10 +51,7 @@ export async function cmdFleetLaneModelSet(args: string[]): Promise<number> {
     if (token === '--reason') { reason = args[++i]; continue; }
     if (token === '--runs-dir' || token === '--models') {
       const value = args[++i];
-      if (!value || !isAbsolute(value)) {
-        process.stderr.write(red('error: ') + `fleet lane-model-set: ${token} requires an absolute path\n`);
-        return 2;
-      }
+      if (!value || !isAbsolute(value)) return refuse(`${token} requires an absolute path`);
       opts[token === '--runs-dir' ? 'runsDir' : 'modelsPath'] = value;
       continue;
     }
@@ -58,8 +61,7 @@ export async function cmdFleetLaneModelSet(args: string[]): Promise<number> {
   const unset = seen.has('--unset');
   const [key] = positional;
   if (!key || (unset ? positional.length !== 1 : positional.length !== 2)) {
-    process.stderr.write(red('error: ') + `fleet lane-model-set: ${unset ? '--unset takes only <lane[.tier]>' : 'expected <lane[.tier]> <model>'}\n${USAGE}\n`);
-    return 2;
+    return refuse(unset ? '--unset takes only <lane[.tier]>' : 'expected <lane[.tier]> <model>');
   }
   try {
     const change = await setLaneModel(
@@ -75,6 +77,13 @@ export async function cmdFleetLaneModelSet(args: string[]): Promise<number> {
     return 0;
   } catch (error) {
     if (error instanceof LaneModelWriteError) {
+      // --json gets the same command envelope on stdout — the write error's
+      // code ('key-shape', 'model-shape', 'models-missing', 'models-invalid',
+      // 'no-change') rides as error.code so a consumer branches without
+      // parsing prose.
+      if (seen.has('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-model-set',
+        error: { code: error.code, message: `fleet lane-model-set: ${error.message}`,
+          fix: 'Check the key, model id and --reason, then retry.' } }));
       process.stderr.write(red('error: ') + `fleet lane-model-set: ${error.code}: ${error.message}\n`);
       return 1;
     }

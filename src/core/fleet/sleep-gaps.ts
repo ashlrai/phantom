@@ -14,7 +14,7 @@ import { dispatchEventsCandidates } from './dispatch-events-path.js';
 import { ledgerRows } from './empty-cause.js';
 import { localTimestamp } from './runs-parked-queue.js';
 
-export const FLEET_GAPS_SCHEMA = 'fleet.gaps.v1';
+const FLEET_GAPS_SCHEMA = 'fleet.gaps.v1';
 export const GAP_MIN_MINUTES = 15;
 /** A digest names only gaps longer than this. */
 export const DIGEST_GAP_MINUTES = 30;

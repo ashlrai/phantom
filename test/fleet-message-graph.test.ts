@@ -167,6 +167,26 @@ describe('fleet message graph', () => {
       .toMatchObject({ messages: 0, groups: [], organizations: [] });
   });
 
+  it('the --repo filter narrows the matched rows before the organization pairs aggregate', () => {
+    const root = store([
+      [T0, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REP1', title: 'Parser fix', repo: 'a/b', claimKeys: ['repo:a/b', 'queue:q-1'] }],
+      [T0 + 1_000, 'claude', 'leader', { kind: 'work.claim', claimKey: 'path:a/b:src/**', token: 'tok-1' }],
+      [T0 + 2_000, 'codex', 'leader', { kind: 'work.release', claimKey: 'queue:q-1', token: 'tok-2', outcome: 'released' }],
+      [T0 + 3_000, 'leader', 'claude', { kind: 'work.post', jobId: 'RQ-REP2', title: 'Other', repo: 'c/d', claimKeys: ['repo:c/d'] }],
+      [T0 + 4_000, 'leader', 'claude', 'chat about a/b'],
+    ]);
+    // a/b keeps the post's own repo slug and the path:-scoped claim key —
+    // the queue:-only release, another repo's post and repo-less mail never
+    // match, and the pairs roll up exactly the matched rows.
+    const graph = read(root, undefined, undefined, { repo: 'a/b' });
+    expect(graph).toMatchObject({ messages: 2 });
+    expect(graph.groups!.map(group => [group.id, group.count]).sort()).toEqual([['Anthropic->unknown', 1], ['unknown->Anthropic', 1]]);
+    expect(read(root, undefined, undefined, { repo: 'A/B' })).toMatchObject({ messages: 2 });
+    expect(read(root, undefined, undefined, { repo: 'c/d' })).toMatchObject({ messages: 1 });
+    expect(read(root, undefined, undefined, { repo: 'never/posted' }))
+      .toMatchObject({ messages: 0, groups: [], organizations: [] });
+  });
+
   it('an unreadable bus is unknown, not zero', () => {
     const root = store([[T0, 'claude', 'codex', 'hello']]);
     writeFileSync(join(root, 'bus-inbox', 'messages.json'), '{broken');
@@ -223,6 +243,7 @@ describe('fleet message graph', () => {
     expect(filtered('excludeFrom=claude')).toMatchObject({ status: 200, body: { messages: 3 } });
     expect(filtered('result=failed')).toMatchObject({ status: 200, body: { messages: 0, groups: [] } });
     expect(filtered('key=repo%3Aa%2Fb')).toMatchObject({ status: 200, body: { messages: 0, groups: [] } });
+    expect(filtered('repo=a%2Fb')).toMatchObject({ status: 200, body: { messages: 0, groups: [] } });
     // The organization pairs still roll up honestly: one direction keeps
     // both sides with their matched sent/received splits.
     expect(filtered('from=claude')).toMatchObject({ status: 200, body: {
@@ -235,7 +256,7 @@ describe('fleet message graph', () => {
     // `limit` is not a graph param — the aggregate never paginates.
     for (const query of ['limit=5', 'kind=ask&kind=reply', 'agent=claude&agent=codex', 'kind=bogus', 'with=claude',
       'result=released', 'bodyKind=has%20space', 'inReplyTo=m1&inReplyTo=m2', 'priority=P9', 'job=has space', 'topic=BAD!',
-      'key=not-a-key', 'key=repo%3Aa%2Fb&key=repo%3Ac%2Fd'])
+      'key=not-a-key', 'key=repo%3Aa%2Fb&key=repo%3Ac%2Fd', 'repo=not-a-repo', 'repo=a%2Fb&repo=c%2Fd'])
       expect(filtered(query).status).toBe(400);
   });
 
@@ -247,8 +268,9 @@ describe('fleet message graph', () => {
     for (const args of [['--since'], ['--json', '--json'], ['--since', 'soon'], ['--before'], ['--before', 'soon'], ['--apply'],
       ['--limit', '5'], ['--kind', 'bogus'], ['--with', 'claude'], ['--result', 'released'], ['--id'],
       ['--topic', 'BAD TOPIC'], ['--agent', 'claude', '--agent', 'codex'], ['--kind', 'ask', '--kind', 'reply'],
-      ['--key'], ['--key', 'not-a-key'], ['--key', 'repo:a/b', '--key', 'repo:c/d']]) expect(await cmdFleetMessageGraph(args)).toBe(2);
-    expect(err).toHaveBeenCalledTimes(17);
+      ['--key'], ['--key', 'not-a-key'], ['--key', 'repo:a/b', '--key', 'repo:c/d'],
+      ['--repo'], ['--repo', 'not-a-repo'], ['--repo', 'a/b', '--repo', 'c/d']]) expect(await cmdFleetMessageGraph(args)).toBe(2);
+    expect(err).toHaveBeenCalledTimes(20);
     expect(await cmdFleetMessageGraph(['--json', '--since', '1m'])).toBe(0);
     const printed = JSON.parse(out.mock.lastCall![0]);
     expect(Object.keys(printed)).toEqual(KEYS);
@@ -256,11 +278,58 @@ describe('fleet message graph', () => {
     expect(await cmdFleetMessageGraph(['--json', '--before', '1h'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.message-graph.v1', version: 1 });
     // The phm messages filter flags parse through the shared parser and reach the read.
-    expect(await cmdFleetMessageGraph(['--json', '--kind', 'ask', '--contains', 'build', '--topic', 'general', '--key', 'repo:a/b'])).toBe(0);
+    expect(await cmdFleetMessageGraph(['--json', '--kind', 'ask', '--contains', 'build', '--topic', 'general', '--key', 'repo:a/b', '--repo', 'a/b'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.message-graph.v1', version: 1, source: 'missing', messages: 0 });
     expect(await cmdFleetMessageGraph(['--json', '--from', 'claude', '--priority', 'P0'])).toBe(0);
     expect(JSON.parse(out.mock.lastCall![0])).toMatchObject({ schema: 'fleet.message-graph.v1', version: 1, source: 'missing', messages: 0 });
     expect(await cmdFleetMessageGraph([])).toBe(0);
     expect(out.mock.lastCall![0]).toMatch(/^\d+ agent messages? between \d+ organizations? since /);
+  });
+
+  it('the CLI --frame prints the graph as a bounded untrusted block and carries it as framed in JSON', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {}), err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const home = mkdtempSync(join(tmpdir(), 'message-graph-home-'));
+    roots.push(home);
+    vi.stubEnv('HOME', home);
+    vi.stubEnv('ASHLR_HOME', join(home, '.ashlr'));
+    try {
+      // The CLI reads the default $ASHLR_HOME/fleet root — the same store the
+      // core read tests inject through options.root. Fresh timestamps keep the
+      // rows inside the TTL scan and the default 15-minute window.
+      const fleet = join(home, '.ashlr', 'fleet'), at = Date.now();
+      for (const [i, said] of ([[at, 'claude', 'codex', 'please review'], [at + 1, 'codex', 'claude', 'on it']] as Said[]).entries()) {
+        const [receivedAt, from, to, body] = said;
+        expect(appendBusInbox({ id: `f${i}`, from, to, priority: 'P2', ttl: 86_400_000,
+          body: typeof body === 'string' ? { text: body } : body }, { root: fleet, now: () => receivedAt }).status).toBe('posted');
+      }
+      expect(await cmdFleetMessageGraph(['--frame', 'claude'])).toBe(0);
+      const block = out.mock.lastCall![0] as string;
+      expect(block).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(block).toContain('Anthropic -> OpenAI: 1');
+      expect(block).toContain('  claude -> codex: 1');
+      expect(block).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+      expect(block).not.toContain('"schema"');
+      // --json carries the block as `framed` beside the full fleet.message-graph.v1 projection.
+      expect(await cmdFleetMessageGraph(['--frame', 'grok', '--json'])).toBe(0);
+      const parsed = JSON.parse(out.mock.lastCall![0] as string) as { schema: string; framed: string; groups: unknown[] };
+      expect(parsed.schema).toBe('fleet.message-graph.v1');
+      expect(parsed.groups).toHaveLength(2);
+      expect(parsed.framed).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(parsed.framed).toContain('OpenAI -> Anthropic: 1');
+      // An unreadable bus frames its own unknown line and still exits 1.
+      writeFileSync(join(fleet, 'bus-inbox', 'messages.json'), '{broken');
+      expect(await cmdFleetMessageGraph(['--frame', 'devin'])).toBe(1);
+      const unknown = out.mock.lastCall![0] as string;
+      expect(unknown).toContain('BEGIN UNTRUSTED AGENT BUS TIMELINE');
+      expect(unknown).toContain('Agent messages: unknown');
+      expect(unknown).toContain('END UNTRUSTED AGENT BUS TIMELINE');
+      // A bad cli or a repeated/missing value is a usage error before any store read.
+      for (const args of [['--frame', 'gemini'], ['--frame', 'claude', '--frame', 'grok'], ['--frame'], ['--frame', '--json']]) {
+        expect(await cmdFleetMessageGraph(args)).toBe(2);
+      }
+      expect(err).toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

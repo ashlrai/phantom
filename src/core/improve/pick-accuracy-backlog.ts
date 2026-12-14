@@ -165,16 +165,6 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : ne
 // Fold — the grades journal's pure parse and per-window accuracy cells
 // ---------------------------------------------------------------------------
 
-/** One valid grade row inside the evidence window. */
-export interface AccuracyGrade {
-  window: GradeWindow;
-  gradedAtMs: number;
-  utcDay: string;
-  predicted: number;
-  realized: number;
-  hit: boolean;
-}
-
 /** Per-window accuracy tallies over the in-window valid grades. */
 export interface WindowAccuracy {
   window: GradeWindow;

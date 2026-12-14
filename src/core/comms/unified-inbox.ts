@@ -496,7 +496,9 @@
  *               serves, so the inbox and that surface can never disagree —
  *               plus the seat handoff notices that never confirmed delivery,
  *               the same `readSeatHandoffNotices` ledger
- *               `applySeatHandoff` retries unconfirmed receipts from. Only
+ *               `applySeatHandoff` retries unconfirmed receipts from — on
+ *               any seat, since notice debt is owed whether or not the seat
+ *               is a work-handoff candidate. Only
  *               eligible seats (draining, or idle while still holding
  *               work or handoff history) with pending — not yet journaled —
  *               handoff records list under `seat-handoff`: a draining seat
@@ -505,8 +507,8 @@
  *               notice stayed unconfirmed lists one warn `seat-notice` item
  *               per seat — `failed`, `halted`, `refused`, `unavailable`,
  *               `unknown` or never attempted — naming the owed channels and
- *               their last recorded statuses, because the next eligible
- *               apply is what retries them and nothing else surfaces the
+ *               their last recorded statuses, because the next apply is what
+ *               retries them and nothing else surfaces the
  *               debt. Seat handoffs are agent work, never Mason-blocking, so
  *               items are warn and non-blocking; `since` stays null on plan
  *               items because the plan's record timestamps are the read
@@ -2078,7 +2080,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
+import { busWorkFeedHoldIndex, busWorkFeedJobIdsBlockedByKey, busWorkFeedJobIdsInRepo, busWorkFeedRepoKey, busWorkJobDivergedResult, BUS_FEED_OPEN_STATUSES, readBusWorkFeed, type BusWorkFeedJob, type BusWorkFeedReadResult } from '../agents/bus-work-feed-read.js';
 import { busBodyFallbackSummary, busBodyForumMention, busBodyInReplyTo, busBodyJobIds, busBodySummary, readAllWakes,
   type AgentWakeRow, type AllWakesPage } from '../agents/bus-unified.js';
 import { coordinationRowBlocks, listCoordination, COORDINATION_MAX_ROWS, COORDINATION_STATUS_MAX_ROWS, type WorkStatusView } from '../agents/claim-store.js';
@@ -2478,6 +2480,16 @@ export interface UnifiedInboxFilter {
    * scope never counts as a match. Callers validate the key through
    * `parseClaimKey` before it reaches the read. */
   key?: string;
+  /** Keep only items that provably cite a feed job announced for this
+   * `owner/name` repo — the same `job.repo` scope the work feed's `--repo`
+   * filter and `busWorkFeedJobIdsInRepo` join apply, decided on the
+   * `jobIds` citation set every source already records under the shared
+   * `busWorkFeedRepoKey` normalization: an item naming a feed job the
+   * repo announces stays, an item naming no job, a job the feed no
+   * longer projects, or a feed that could not be read stays out —
+   * unknown repo scope never counts as a match. Callers validate the
+   * value through `busWorkFeedRepoKey` before it reaches the read. */
+  repo?: string;
 }
 
 export interface UnifiedInbox {
@@ -4532,7 +4544,7 @@ const STATUS_DETAIL_MAX = 160;
  */
 function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   posts: ReadonlyMap<string, BusFeedPost>,
-  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string> } {
+  statuses: ReadonlyMap<string, BusFeedStatus>): { state: 'ok' | 'degraded' | 'unavailable'; items: Omit<UnifiedInboxItem, 'priority'>[]; jobIds: ReadonlySet<string>; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const jobIds = new Set<string>();
   let feed: BusWorkFeedReadResult;
   try { feed = (options.readFeed ?? readBusWorkFeed)({ root: options.busRoot, claims: true, now: () => now }); }
@@ -4569,6 +4581,16 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
   // unfiltered read — no key was asked, so no overlap set is computed.
   const key = options.filter?.key;
   const keyJobs = key === undefined ? undefined : new Set(busWorkFeedJobIdsBlockedByKey(feed.jobs, key));
+  // A --repo read needs the feed's announced repo scope once: the job ids
+  // the repo filter provably scopes to under the shared busWorkFeedRepoKey
+  // normalization, so every source's jobIds citation resolves to the same
+  // verdict `work feed --repo` joins on. A value outside the slug grammar
+  // (reachable only by bypassing the CLI/MCP/query validation) scopes to
+  // nothing — an honest empty match, never a widened view.
+  const repo = options.filter?.repo;
+  const repoKey = repo === undefined ? undefined : busWorkFeedRepoKey(repo);
+  const repoJobs = repo === undefined ? undefined
+    : repoKey === undefined ? new Set<string>() : busWorkFeedJobIdsInRepo(feed.jobs, repoKey);
 
   const { coverage, heldByJob: heldKeys } = busWorkFeedHoldIndex(feed.claims);
   const holdsKnown = coverage === 'complete';
@@ -4753,7 +4775,8 @@ function busFeedJobItems(options: UnifiedInboxOptions, now: number,
     });
   }
   return { state: holdsKnown ? 'ok' : 'degraded', items, jobIds,
-    ...(keyJobs === undefined ? {} : { keyJobs }) };
+    ...(keyJobs === undefined ? {} : { keyJobs }),
+    ...(repoJobs === undefined ? {} : { repoJobs }) };
 }
 
 /** Pending bus items a waiting conversation thread must not repeat: the envelope ids behind `bus:`/`bus-handoff:` items and the job ids behind `bus-feed:`/`bus-status:` items. */
@@ -4830,7 +4853,7 @@ function deadLetterFacts(body: unknown): DeadLetterFacts | null {
   };
 }
 
-function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string> } {
+function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: BusItemCoverage; keyJobs?: ReadonlySet<string>; repoJobs?: ReadonlySet<string> } {
   const covered: { envelopes: Set<string>; feedJobs: Set<string>; posts: Set<string>; mentionWakes: Map<string, Set<string>> } = { envelopes: new Set(), feedJobs: new Set(), posts: new Set(), mentionWakes: new Map() };
   const now = (options.now ?? Date.now)();
   // One tolerant snapshot scan is the whole retained-store read: every live
@@ -5135,7 +5158,8 @@ function busItems(options: UnifiedInboxOptions): { report: UnifiedInboxSourceRep
   // unavailable sibling store keeps its own verdict instead.
   if (scan.source === 'missing' && items.length === 0 && state === 'healthy') state = 'missing';
   return { report: { state, pending: pendingCount(state, items.length) }, items, covered,
-    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }) };
+    ...(feed.keyJobs === undefined ? {} : { keyJobs: feed.keyJobs }),
+    ...(feed.repoJobs === undefined ? {} : { repoJobs: feed.repoJobs }) };
 }
 
 /**
@@ -5761,7 +5785,9 @@ const SEAT_DETAIL_REFS = 4;
  * `planSeatHandoffs` read `phm bots handoffs` serves, so this source and that
  * surface can never disagree — plus the seat handoff notices that never
  * confirmed delivery, the same `readSeatHandoffNotices` ledger
- * `applySeatHandoff` retries unconfirmed receipts from. Only eligible seats
+ * `applySeatHandoff` retries unconfirmed receipts from — on any seat, since
+ * notice debt is owed whether or not the seat is a work-handoff candidate.
+ * Only eligible seats
  * with pending (not yet journaled) handoff records list under
  * `seat-handoff`: a draining seat with nothing left to release is already on
  * its way to idle, not pending work, and an ineligible seat's held work is
@@ -5769,7 +5795,7 @@ const SEAT_DETAIL_REFS = 4;
  * stayed unconfirmed — `failed`, `halted`, `refused`, `unavailable`,
  * `unknown` or never attempted — lists one warn `seat-notice` item per seat
  * naming the owed channels and their last recorded statuses, because the
- * next eligible apply is what retries them and nothing else surfaces the
+ * next apply is what retries them and nothing else surfaces the
  * debt. Seat handoffs are agent work, never Mason-blocking, so items are
  * warn and non-blocking; plan items keep `since` null because the plan
  * stamps records at the read instant, not a real age, while a notice item
@@ -9727,13 +9753,13 @@ function autofixIncidentItems(read: NonNullable<UnifiedInboxOptions['readAutofix
 }
 
 
-/** Display label and deep links per channel-health leg; telegram's acts differ because its diagnostic is `phm comms health`, not `phm fleet channel-health`. */
+/** Display label and deep links per channel-health leg; telegram's diagnostic is the comms-health read — `phm fleet comms-health` on the fleet surface, `phm comms health` on the comms spelling — not `phm fleet channel-health`, which proves the Slack/iMessage bridge receipts. */
 const channelHealthPresentation = (channel: string): { label: string; acts: readonly string[] } =>
   channel === 'slack'
     ? { label: 'Slack', acts: ['phm fleet channel-health', 'phm channels slack status', 'phm channels'] }
     : channel === 'imessage'
       ? { label: 'iMessage', acts: ['phm fleet channel-health', 'phm imessage doctor', 'phm channels'] }
-      : { label: 'Telegram', acts: ['phm comms health --json', 'phm comms cycle', 'phm channels'] };
+      : { label: 'Telegram', acts: ['phm fleet comms-health --json', 'phm comms cycle', 'phm channels'] };
 
 /**
  * Owner-channel transport health — the slack and iMessage bridges through
@@ -11232,11 +11258,11 @@ function storeCapacityItems(options: UnifiedInboxOptions): { report: UnifiedInbo
     if (boardCap.bytes >= BUS_BOARD_MAX_BYTES || topCount >= BUS_BOARD_MAX_RECORDS) {
       push('bus-board', 'high', 'Shared task board at capacity — board writes answer full',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound and claimWriteCapacity refuses task claims at MAX_BYTES - WRITE_RESERVE_BYTES, so every phm bus board/bus thread/bus task write and fleet claim answers full while reads keep serving; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     } else if (boardCap.bytes >= warnFloor(BUS_BOARD_MAX_BYTES) || topCount >= warnFloor(BUS_BOARD_MAX_RECORDS)) {
       push('bus-board', 'warn', 'Shared task board nearing capacity',
         `${byteBound} and ${recordBound} — transaction throws 'Bus storage is full' past either bound, so board writes and fleet task claims start refusing as the store fills; the store never prunes`,
-        ['phm bus board pending --all', 'phm agents bus status --json']);
+        ['phm bus board capacity --json', 'phm bus board pending --all', 'phm agents bus status --json']);
     }
   }
 
@@ -12070,7 +12096,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
       requested.job !== undefined ||
       requested.since !== undefined || requested.before !== undefined ||
       requested.contains !== undefined || requested.channel !== undefined ||
-      requested.topic !== undefined || requested.key !== undefined)
+      requested.topic !== undefined || requested.key !== undefined ||
+      requested.repo !== undefined)
     ? requested : undefined;
   // --contains is a case-insensitive substring over the item's scrubbed
   // title/detail — the text the row actually shows, so a match is always
@@ -12101,6 +12128,12 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     // from the same feed read; an item with no job citation, a job the feed
     // does not project, or a feed that could not be read never matches.
     (filter.key === undefined || item.jobIds?.some(jobId => bus.keyJobs?.has(jobId)) === true) &&
+    // A repo filter keeps only items citing a feed job announced for that
+    // repo — the repoJobs set the bus source computed once from the same
+    // feed read under the shared busWorkFeedRepoKey normalization; an item
+    // with no job citation, a job the feed does not project, or a feed
+    // that could not be read never matches.
+    (filter.repo === undefined || item.jobIds?.some(jobId => bus.repoJobs?.has(jobId)) === true) &&
     (filter.channel === undefined || item.channels?.includes(filter.channel) === true) &&
     // A topic filter keeps only items whose recorded `group:<room>:<topic>`
     // recipient cites that topic — the same groupAddressTopicOf verdict every
@@ -12132,6 +12165,48 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   };
 }
 
+/** Human one-line description of an applied view filter, e.g. `source=bus severity=warn blocking job=RQ-1 since=2026-11-07T11:45:00.000Z`. */
+function describeUnifiedFilter(filter: UnifiedInboxFilter): string {
+  return [
+    ...(filter.source === undefined ? [] : [`source=${filter.source}`]),
+    ...(filter.kind === undefined ? [] : [`kind=${filter.kind}`]),
+    ...(filter.severity === undefined ? [] : [`severity=${filter.severity}`]),
+    ...(filter.priority === undefined ? [] : [`priority=${filter.priority}`]),
+    ...(filter.blocking === undefined ? [] : [filter.blocking ? 'blocking' : 'blocking=false']),
+    ...(filter.id === undefined ? [] : [`id=${filter.id}`]),
+    ...(filter.job === undefined ? [] : [`job=${filter.job}`]),
+    ...(filter.key === undefined ? [] : [`key=${filter.key}`]),
+    ...(filter.repo === undefined ? [] : [`repo=${filter.repo}`]),
+    ...(filter.since === undefined ? [] : [`since=${new Date(filter.since).toISOString()}`]),
+    ...(filter.before === undefined ? [] : [`before=${new Date(filter.before).toISOString()}`]),
+    ...(filter.contains === undefined ? [] : [`contains=${filter.contains}`]),
+    ...(filter.channel === undefined ? [] : [`channel=${filter.channel}`]),
+    ...(filter.topic === undefined ? [] : [`topic=${filter.topic}`]),
+  ].join(' ');
+}
+
+/** The human view's lines: priority-ordered items, their deep links, degraded-source notes and the counts summary — the one rendering `phm comms inbox` and `ashlr fleet comms-inbox` share so the surfaces can never disagree. */
+export function unifiedViewLines(report: UnifiedInbox): string[] {
+  const lines: string[] = [];
+  const degraded = Object.entries(report.sources).filter(([, s]) => s.state === 'degraded' || s.state === 'unavailable');
+  for (const item of report.items) {
+    lines.push(`[${item.priority}] ${item.source}  ${item.title}`);
+    if (item.detail) lines.push(`         ${item.detail}`);
+    for (const act of item.act) lines.push(`         → ${act}`);
+  }
+  for (const [name, s] of degraded) lines.push(`note: ${name} source ${s.state}`);
+  const counts = Object.entries(report.sources).map(([name, s]) => `${name} ${s.pending === null ? 'unknown' : s.pending}`).join(' · ');
+  const filter = report.filter;
+  const match = filter === undefined ? '' : ` matching ${describeUnifiedFilter(filter)}`;
+  // Per-source counts are the unfiltered store reports; under a filter they
+  // are labelled so a narrowed total is never read against them directly.
+  const scope = filter === undefined ? '' : 'unfiltered: ';
+  lines.push(report.total === 0
+    ? filter === undefined ? 'Nothing pending.' : `Nothing pending${match}.`
+    : `${report.total} pending${match} (${scope}${counts})${report.omitted > 0 ? ` · ${report.omitted} omitted` : ''}`);
+  return lines;
+}
+
 // ---------------------------------------------------------------------------
 // Unified-inbox tool read — the argument contract and bounded page read the
 // MCP surfaces share: `fleet_comms_inbox` on the isolated fleet server and
@@ -12142,7 +12217,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
 
 /** The job-id rule every bus read surface shares: a printable label, 1-128 chars. */
 const INBOX_TOOL_JOB_ID = /^[\x21-\x7e]{1,128}$/;
-const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key']);
+const INBOX_TOOL_KEYS = new Set(['limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'since', 'before', 'contains', 'channel', 'topic', 'key', 'repo']);
 
 export interface UnifiedInboxToolArgs {
   limit: number;
@@ -12221,6 +12296,13 @@ export function parseUnifiedInboxToolArgs(args: Record<string, unknown>): Unifie
     // a malformed key refuses the whole call rather than matching nothing.
     if (typeof args.key !== 'string' || parseClaimKey(args.key) === undefined) return null;
     filter.key = args.key;
+  }
+  if (args.repo !== undefined) {
+    // The same owner/name slug grammar every bus read's --repo validates
+    // under — busWorkFeedRepoKey owns the rule, so a malformed value
+    // refuses the whole call rather than matching nothing.
+    if (typeof args.repo !== 'string' || busWorkFeedRepoKey(args.repo) === undefined) return null;
+    filter.repo = args.repo;
   }
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }

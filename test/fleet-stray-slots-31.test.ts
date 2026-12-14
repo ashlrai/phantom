@@ -77,6 +77,12 @@ describe('fleet stray-slots', () => {
       expect(await cmdFleetStraySlots(['--kill'], { ...source, readJobs })).toBe(2);
       expect(readJobs).not.toHaveBeenCalled();
       expect(await cmdFleetStraySlots(['--json'], { ...source, readJobs: async () => { throw new Error('private source'); } })).toBe(1);
+      // The --json failure answers the typed command envelope on stdout —
+      // the fleet read verbs' contract — with no source detail echoed.
+      expect(JSON.parse(log.mock.calls.at(-1)![0])).toMatchObject({
+        schemaVersion: 1, command: 'stray-slots', readOnly: true,
+        error: { code: 'error', message: 'fleet stray-slots unavailable' },
+      });
       expect(stderr.mock.calls.flat().join('')).not.toContain('private source');
     } finally { log.mockRestore(); stderr.mockRestore(); }
   });

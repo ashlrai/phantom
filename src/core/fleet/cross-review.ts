@@ -92,8 +92,8 @@ export interface CrossReviewPolicy {
   tier1?: { enabled: boolean; fullChecks: string[] } | null;
 }
 
-export const DEFAULT_REVIEW_TIMEOUT_MS = 10 * 60_000;
-export const DEFAULT_MAX_DIFF_BYTES = 512 * 1024;
+const DEFAULT_REVIEW_TIMEOUT_MS = 10 * 60_000;
+const DEFAULT_MAX_DIFF_BYTES = 512 * 1024;
 const MAX_REVIEW_TIMEOUT_MS = 30 * 60_000;
 
 /**

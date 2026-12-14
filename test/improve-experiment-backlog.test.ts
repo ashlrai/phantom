@@ -699,6 +699,103 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('resolve is unknown');
   });
 
+  it('emits no live-exposure item when stamped prompt-kind arms resolve stored and the consumer is landed', async () => {
+    const j = journal();
+    // A prompt-kind candidate document the experiment's digest pins.
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'prompt',
+      surface: 'system-prompt',
+      revision: 'rev-1',
+      content: { fragment: 'Prefer small diffs.' },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const rec = record('exp-prompt-live', 'prompt');
+    (rec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    drive(j, 'exp-prompt-live', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], rec);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-prompt-live', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-prompt-live', arm: 'control' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    // Stamped + stored + 'prompt' has a landed consumer — no gap to file.
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(0);
+  });
+
+  it('reports the unreadable store for prompt-kind live exposure whose consumer fails closed', async () => {
+    const j = journal();
+    drive(j, 'exp-prompt-live', 'prompt', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    // A directory where the store file belongs reads 'not-file'.
+    mkdirSync(join(j.dir, 'policy-documents.jsonl'));
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-prompt-live', arm: 'candidate' }) + '\n');
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.title).toContain('did not read');
+    expect(live[0]!.prompt).toContain("store returned 'not-file'");
+    expect(live[0]!.prompt).toContain('experiment-policy-apply');
+    expect(live[0]!.prompt).not.toContain('no consumer applies the candidate policy');
+  });
+
+  it('scopes the no-consumer item to kinds without a landed consumer in a mixed flowing cell', async () => {
+    const j = journal();
+    const put = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'routing',
+      surface: 'lane-weights',
+      revision: 'rev-1',
+      content: { lanes: { fast: { weight: 2 } } },
+    }, { dir: j.dir });
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    const routingRec = record('exp-route', 'routing');
+    (routingRec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    drive(j, 'exp-route', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ], routingRec);
+    // The prompt-kind experiment's digest must also resolve 'stored' or
+    // the missing-document item fires instead of the consumer one.
+    const putPrompt = putPolicyDocument({
+      schema: 'improve.policy-document.v1',
+      kind: 'prompt',
+      surface: 'system-prompt',
+      revision: 'rev-1',
+      content: { fragment: 'Prefer small diffs.' },
+    }, { dir: j.dir });
+    expect(putPrompt.ok).toBe(true);
+    if (!putPrompt.ok) return;
+    const promptRec = record('exp-prompt', 'prompt');
+    (promptRec['candidate'] as Record<string, unknown>)['policyDigest'] = putPrompt.digest;
+    drive(j, 'exp-prompt', 'prompt', daysAgo(1), [
+      bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
+    ], promptRec);
+    const jobsPath = join(j.dir, 'jobs.jsonl');
+    writeFileSync(jobsPath, [
+      JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-route', arm: 'candidate' }),
+      JSON.stringify({ job: 'job-2', event: 'claim', ab: 'exp-prompt', arm: 'candidate' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.title).toContain('routing');
+    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.title).toContain('(1 of 2)');
+    // Only the routing experiment is named as consumer-less; exp-prompt
+    // still appears in the exposure line but never in the unapplied set.
+    expect(live[0]!.prompt).toContain('kind(s) (exp-route)');
+    expect(live[0]!.prompt).toContain('experiment-policy-apply');
+  });
+
   it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {
     const j = journal();
     drive(j, 'exp-canary-live', 'prompt', daysAgo(2), [
@@ -782,6 +879,82 @@ describe('experimentBacklogItems', () => {
     ].join('\n'));
     const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
     expect(items.filter((i) => i.id.startsWith('improve-exp-arm-labels-'))).toHaveLength(0);
+  });
+
+  it('emits the queue-stamps item when stamped work dispatched without its ab= label reaching jobs.jsonl', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED job-good (P1, repo=phantom, ab=exp-live arm=candidate): labeled dispatch',
+      '- CLAIMED job-bad (P1, repo=phantom, ab=exp-live arm=control): lost dispatch',
+      '- READY job-pend (P1, repo=phantom, ab=exp-live arm=candidate): still queued',
+      '- READY job-plain (P1, repo=phantom): unstamped work',
+    ].join('\n'));
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      // job-good dispatched with the label pair on every row.
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+      JSON.stringify({ event: 'finish', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: JOBS_TS }),
+      // job-bad dispatched with NO row carrying ab= — the plumbing gap.
+      JSON.stringify({ event: 'claim', job: 'job-bad', lane: 'codex', ts: JOBS_TS }),
+      JSON.stringify({ event: 'finish', job: 'job-bad', lane: 'codex', exit_code: 0, outcome: 'MERGED', ts: JOBS_TS }),
+      // job-pend has only a pre-dispatch row — not counted as dispatched.
+      JSON.stringify({ event: 'enqueue', job: 'job-pend', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const stamps = items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'));
+    expect(stamps).toHaveLength(1);
+    expect(stamps[0]!.priority).toBe(3);
+    expect(stamps[0]!.prompt).toContain('exp-live');
+    expect(stamps[0]!.prompt).toContain('1 of 2 dispatched stamped job(s)');
+    expect(stamps[0]!.prompt).toContain('unlabeled_dispatched');
+    expect(stamps[0]!.prompt).toContain('queueStampCoverageFor');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+    // The live-exposure cell still reports flowing beside it — partial
+    // label loss is invisible to its labeled-job count, which is why
+    // this cell exists.
+    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
+    expect(live).toHaveLength(1);
+    expect(live[0]!.prompt).toContain('flowing');
+  });
+
+  it('emits no queue-stamps item when every dispatched stamped job kept its label', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED job-good (P1, repo=phantom, ab=exp-live arm=candidate): labeled',
+      '- CLAIMED job-bad (P1, repo=phantom, ab=exp-live arm=control): also labeled',
+    ].join('\n'));
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+      JSON.stringify({ event: 'claim', job: 'job-bad', lane: 'codex', ab: 'exp-live', arm: 'control', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'))).toHaveLength(0);
+  });
+
+  it('emits no queue-stamps item when the queue file itself cannot be read', async () => {
+    const j = journal();
+    drive(j, 'exp-live', 'routing', daysAgo(2), [
+      bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
+    ]);
+    const runsDir = join(j.dir, 'runs');
+    // Stamped work in the ledger but no queue file — the join cannot
+    // prove coverage, so unknown stays unknown and nothing emits.
+    writeJobsFile(join(runsDir, 'metrics', 'jobs.jsonl'), [
+      JSON.stringify({ event: 'claim', job: 'job-good', lane: 'codex', ab: 'exp-live', arm: 'candidate', ts: JOBS_TS }),
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-queue-stamps-'))).toHaveLength(0);
   });
 
   it('emits the unverifiable live-exposure item when the jobs ledger cannot be read', async () => {
@@ -1058,5 +1231,174 @@ describe('experimentBacklogItems', () => {
     expect(items.filter((i) => i.id.startsWith('improve-exp-arm-void-'))).toHaveLength(0);
     // The stamp tail still proved flowing — the live-exposure cell emits.
     expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(1);
+  });
+
+  // -- apply-pass write failures (metrics/improve-experiment-policy-apply.jsonl) --
+
+  const applyPassJournalPath = (runsDir: string): string =>
+    join(runsDir, 'metrics', 'improve-experiment-policy-apply.jsonl');
+
+  /** Raw {v:1, at, state, signals[], detail} rows — the persisted contract the cell validates. */
+  function writeApplyPassRows(
+    runsDir: string,
+    rows: ReadonlyArray<{ at: string; signals?: string[]; state?: string; detail?: string }>,
+  ): void {
+    const path = applyPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `${rows.map((r) => JSON.stringify({
+      v: 1,
+      at: r.at,
+      state: r.state ?? ((r.signals ?? []).length > 0 ? 'degraded' : 'ok'),
+      signals: r.signals ?? [],
+      detail: r.detail ?? '',
+    })).join('\n')}\n`);
+  }
+
+  it('emits the apply-writes item when prompt-overlay write failures recur across days', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    const path = applyPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    const row = (at: string, signals: string[] = [], detail = ''): string => JSON.stringify({
+      v: 1, at, state: signals.length > 0 ? 'degraded' : 'ok', signals, detail,
+    });
+    writeFileSync(path, [
+      row('2026-12-01T10:00:00.000Z', ['write-failed'], 'fApplied=1 fWriteFailed=2 src=journal:read store:read queue:read jobs:read'),
+      row('2026-12-02T09:00:00.000Z', ['write-failed'], 'fWriteFailed=1'),
+      row('2026-12-03T08:00:00.000Z', ['write-failed'], 'fWriteFailed=3'),
+      // A clean pass OLDER than the last signal is not recovery.
+      row('2026-12-03T07:00:00.000Z'),
+      // Malformed and foreign rows are counted, never folded.
+      row('not-a-date'),
+      'garbage line',
+      '{"v":2,"at":"2026-12-03T09:00:00.000Z","state":"ok","signals":[],"detail":""}',
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const writes = items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.priority).toBe(3);
+    expect(writes[0]!.prompt).toContain("'write-failed'");
+    expect(writes[0]!.prompt).toContain('3 adverse pass row(s)');
+    expect(writes[0]!.prompt).toContain('EXPERIMENT POLICY ab=');
+    expect(writes[0]!.prompt).toContain('malformed row(s) skipped');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits no apply-writes item below the recurring bar or inside a single UTC day', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const below = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(below.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+
+    const runsDir2 = join(j.dir, 'runs2');
+    writeApplyPassRows(runsDir2, [
+      { at: '2026-12-03T01:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T05:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T09:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const sameDay = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: runsDir2, now: NOW });
+    expect(sameDay.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('suppresses the apply-writes item once a clean pass lands after the last failure', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-01T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+      // The write path recovered: a signal-free pass newer than the last failure.
+      { at: '2026-12-03T10:00:00.000Z' },
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('suppresses the apply-writes item when the last failure aged out of the recency bound', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-11-30T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-01T09:00:00.000Z', signals: ['write-failed'] },
+      // Last sighting 26h before NOW — inside the 7-day window but past the 24h recency bound.
+      { at: '2026-12-02T10:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-apply-writes-'))).toHaveLength(0);
+  });
+
+  it('emits nothing for a missing apply-pass journal and no item for a non-fleet repository', async () => {
+    const j = journal();
+    const missing = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: join(j.dir, 'runs'), now: NOW });
+    expect(missing).toHaveLength(0);
+
+    const runsDir = join(j.dir, 'runs');
+    writeApplyPassRows(runsDir, [
+      { at: '2026-12-01T10:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-02T09:00:00.000Z', signals: ['write-failed'] },
+      { at: '2026-12-03T08:00:00.000Z', signals: ['write-failed'] },
+    ]);
+    const foreign = await experimentBacklogItems({ repo: 'someone/else', journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(foreign).toHaveLength(0);
+  });
+
+  it('emits the degraded item when the apply-pass journal cannot be read', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    // A directory at the journal path — present but not a regular file.
+    mkdirSync(applyPassJournalPath(runsDir), { recursive: true });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const degraded = items.filter((i) => i.id.startsWith('improve-exp-apply-pass-journal-'));
+    expect(degraded).toHaveLength(1);
+    expect(degraded[0]!.priority).toBe(3);
+    expect(degraded[0]!.prompt).toContain('cannot be read');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  // -- stamp-pass journal degraded state (metrics/improve-experiment-stamp.jsonl) --
+
+  const stampPassJournalPath = (runsDir: string): string =>
+    join(runsDir, 'metrics', 'improve-experiment-stamp.jsonl');
+
+  it('emits the degraded item when the stamp-pass journal cannot be read', async () => {
+    const j = journal();
+    const runsDir = join(j.dir, 'runs');
+    // A directory at the journal path — present but not a regular file.
+    mkdirSync(stampPassJournalPath(runsDir), { recursive: true });
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    const degraded = items.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'));
+    expect(degraded).toHaveLength(1);
+    expect(degraded[0]!.priority).toBe(3);
+    expect(degraded[0]!.prompt).toContain('cannot be read');
+    expect(degraded[0]!.prompt).toContain('improve-experiment-stamp.jsonl');
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
+  });
+
+  it('emits nothing for a missing or readable stamp-pass journal — its signals stay owned elsewhere', async () => {
+    const j = journal();
+    const missing = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir: join(j.dir, 'runs'), now: NOW });
+    expect(missing.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'))).toHaveLength(0);
+
+    // A readable journal whose rows carry the pass's own adverse signals
+    // (src-jobs-missing, pass-error) folds no stamp-pass item: those
+    // signals are owned by this feed's cells and tick-health, exactly as
+    // the apply-pass fold documents for its own journal.
+    const runsDir = join(j.dir, 'runs');
+    const path = stampPassJournalPath(runsDir);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, [
+      JSON.stringify({ v: 1, at: '2026-12-01T10:00:00.000Z', state: 'degraded', signals: ['src-jobs-missing'], detail: 'src=journal:read queue:read jobs:missing' }),
+      JSON.stringify({ v: 1, at: '2026-12-02T09:00:00.000Z', state: 'degraded', signals: ['src-jobs-missing'], detail: 'src=journal:read queue:read jobs:missing' }),
+      JSON.stringify({ v: 1, at: '2026-12-03T08:00:00.000Z', state: 'error', signals: ['pass-error'], detail: 'experiment-stamp: queue changed' }),
+      '',
+    ].join('\n'));
+    const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, runsDir, now: NOW });
+    expect(items.filter((i) => i.id.startsWith('improve-exp-stamp-pass-journal-'))).toHaveLength(0);
+    expect(items.every((i) => validBacklogItem(i) !== null)).toBe(true);
   });
 });

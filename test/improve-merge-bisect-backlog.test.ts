@@ -18,6 +18,7 @@ import {
   parseGateTimesText,
   parseMergeBisectEtStamp,
   parseRedMasterText,
+  readRedMasterBreakageIndex,
   redMasterBreakageKeys,
   redMasterFollowUpFixCounts,
   type GateTimeRow,
@@ -191,6 +192,57 @@ describe('redMasterBreakageKeys', () => {
     expect(redMasterBreakageKeys(journal([
       redLine(detected, { culpritSha: null, culpritPr: null }),
     ])).size).toBe(0);
+  });
+});
+
+describe('readRedMasterBreakageIndex', () => {
+  const journalPath = (): string => path.join(home, '.ashlr-runs', 'metrics', 'red-master.jsonl');
+
+  it('reports missing for an absent journal and unreadable for a non-file path', () => {
+    expect(readRedMasterBreakageIndex(journalPath())).toEqual({ state: 'missing', byPr: new Map() });
+    // A directory at the journal path exists but cannot be read as a file.
+    fs.mkdirSync(journalPath(), { recursive: true });
+    const idx = readRedMasterBreakageIndex(journalPath());
+    expect(idx.state).toBe('unreadable');
+    expect(idx.byPr.size).toBe(0);
+  });
+
+  it('maps each contract culprit to its commit under both hub labels, newest row winning', () => {
+    const detected = NOW_MS - 2 * DAY_MS;
+    writeJournals({
+      red: [
+        // Resolved incident — the merge still broke main, so the culprit keys.
+        redLine(detected, { culpritPr: 100, culpritSha: 'b'.repeat(40), fixPr: 200, fixedMs: detected + HOUR_MS }),
+        // A later row for the same PR re-attributes the culprit commit.
+        redLine(detected - HOUR_MS, { culpritPr: 100, culpritSha: 'c'.repeat(40) }),
+        // A culprit PR without an exact 40-hex sha is absent evidence —
+        // the outcome ledger's observed-event contract needs the commit,
+        // so the row never mints a key here (redMasterBreakageKeys still
+        // counts the breakage set-wide).
+        redLine(detected - 2 * HOUR_MS, { culpritPr: 101, culpritSha: 'abc123' }),
+        // No culprit PR: nothing to join.
+        redLine(detected - 3 * HOUR_MS, { culpritSha: null, culpritPr: null }),
+      ],
+    });
+    const idx = readRedMasterBreakageIndex(journalPath());
+    expect(idx.state).toBe('read');
+    expect(idx.byPr.get('ashlrai/phantom#100')).toBe('c'.repeat(40));
+    expect(idx.byPr.get('ashlrai/ashlr-hub#100')).toBe('c'.repeat(40));
+    expect(idx.byPr.has('ashlrai/phantom#101')).toBe(false);
+    expect(idx.byPr.has('ashlrai/ashlr-hub#101')).toBe(false);
+    expect(idx.byPr.size).toBe(2);
+  });
+
+  it('reads only the bounded tail — culprits beyond it are absent evidence', () => {
+    // 50 sequential incidents; a small maxBytes keeps only the newest rows.
+    const lines = Array.from({ length: 50 }, (_, i) =>
+      redLine(NOW_MS - i * HOUR_MS, { culpritPr: 200 + i, culpritSha: String(i).padStart(40, '0') }));
+    writeJournals({ red: lines });
+    const idx = readRedMasterBreakageIndex(journalPath(), 600);
+    expect(idx.state).toBe('read');
+    expect(idx.byPr.has('ashlrai/phantom#200')).toBe(false);
+    expect(idx.byPr.get('ashlrai/phantom#249')).toBe(String(49).padStart(40, '0'));
+    expect(idx.byPr.get('ashlrai/ashlr-hub#249')).toBe(String(49).padStart(40, '0'));
   });
 });
 

@@ -49,7 +49,7 @@ export function configurePool(config: PoolConfig): void {
 }
 
 export interface NodeRpcRequest { kind: 'client' | 'witness'; request: PoolRequest }
-export type NodeSsh = (host: string, request: unknown) => unknown;
+type NodeSsh = (host: string, request: unknown) => unknown;
 function parsePoolReply(value: unknown): PoolReply {
   const r = value as PoolReply;
   if (!r || r.schemaVersion !== 1 || !['primary', 'backup'].includes(r.active) || !Number.isSafeInteger(r.epoch) ||

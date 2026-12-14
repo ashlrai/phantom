@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -180,6 +180,32 @@ describe('bet store and CLI', () => {
     const after = await readBets(runs);
     expect(after.bets[0]!.status).toBe('killed');
     await expect(killBet(runs, 'RQ-BET-FAST', 'again', now)).rejects.toThrow('already killed');
+  });
+
+  it('refuses to score when jobs.jsonl is unreadable — no fabricated zeros, no kill', async () => {
+    const runs = mkdtempSync(join(tmpdir(), 'bets-blind-'));
+    const now = new Date(T0);
+    // maxCycles:1 — the old fold scored this killed on cycle 1 (overCycles,
+    // metric unmoved) even though the jobs ledger was never read.
+    await launchBet(runs, { id: 'RQ-BET-BLIND', hypothesis: 'h', metric: 'merges_per_hour.6h', budget: { maxLaneHours: 4, maxCycles: 1 } }, now);
+    const r = readers(runs, {});
+    const cycle = await scoreCycle(r);
+    expect(cycle).toMatchObject({ decisions: [], written: false, shareFile: null, reason: 'jobs-ledger-unreadable' });
+    const dry = await scoreCycle(r, { dryRun: true });
+    expect(dry).toMatchObject({ decisions: [], written: false, reason: 'jobs-ledger-unreadable' });
+    // Nothing landed: the bet keeps its cycle count, the ledger still holds
+    // only the launch row, and no share file was refreshed.
+    const { bets } = await readBets(runs);
+    expect(bets[0]).toMatchObject({ status: 'launched', cycles: 0 });
+    expect(readFileSync(join(runs, 'metrics', 'bets.jsonl'), 'utf8').trim().split('\n')).toHaveLength(1);
+    expect(existsSync(join(runs, 'metrics', 'bets-share.json'))).toBe(false);
+    // Both CLI output modes surface the refusal.
+    const json: string[] = [];
+    expect(await cmdBets(['score', '--json'], { out: l => json.push(l), readers: r })).toBe(0);
+    expect(JSON.parse(json[0]!).reason).toBe('jobs-ledger-unreadable');
+    const text: string[] = [];
+    expect(await cmdBets(['score'], { out: l => text.push(l), readers: r })).toBe(0);
+    expect(text[0]).toContain('jobs-ledger-unreadable');
   });
 
   it('CLI: launch, list, kill, and usage errors', async () => {

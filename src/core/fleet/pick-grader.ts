@@ -11,10 +11,21 @@
  * 7d rate because early signals are noisy. Each (pick, window) is graded at
  * most once, so re-running a tick never double-counts.
  *
+ * The weights.json write is an authorized learning change, so it is gated:
+ * once held-out prior grades exist, the SGD-updated weights must survive
+ * promoteWithEval's paired replay — candidate vs baseline on every held-out
+ * grade, rejecting on any regression — before they replace the file, and the
+ * apply compares the file's content revision so a concurrent write is never
+ * clobbered. Grades themselves are facts and always append; only the weight
+ * update is gated. With no held-out grades there is nothing to regress on,
+ * so the first update applies ungated exactly as before.
+ *
  * Pure functions plus one small file-backed runner; all paths are injected.
  */
+import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, appendFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { promoteWithEval, type EvalCandidate } from '../learn/eval-gate.js';
 import { closeFrictionItems } from './friction-ledger.js';
 
 export type GradeWindow = '24h' | '7d';
@@ -166,10 +177,92 @@ export interface PickGraderRun {
   line: string;
   /** Ledger ids this run closed (empty unless opts.frictionPath set). */
   frictionClosed: string[];
+  /**
+   * The eval-gate verdict for this run's weight update, when the gate ran:
+   * 'promoted' wrote the SGD-updated weights, 'rejected' kept the prior file,
+   * 'skipped' means there was no held-out evidence to gate against. Absent
+   * when no update was attempted (no new grades).
+   */
+  weightGate?: 'promoted' | 'rejected' | 'skipped';
 }
 
-/** Grade due picks, persist grades + updated weights, return the daily-line text. */
-export function runPickGrader(opts: {
+/** Content revision of weights.json — the baseRevision eval-gate's apply checks atomically. */
+function weightsFileRevision(weightsPath: string): string {
+  try {
+    return createHash('sha256').update(readFileSync(weightsPath, 'utf8')).digest('hex');
+  } catch {
+    return 'absent';
+  }
+}
+
+/** Held-out grades the gate replays: recent prior grades this SGD pass did not train on. */
+const HOLDOUT_WINDOW_MS = GRADE_WINDOWS['7d'];
+const HOLDOUT_MAX = 100;
+function holdoutGrades(prior: readonly PickGrade[], now: number): PickGrade[] {
+  return prior.filter((g) => g.gradedAt >= now - HOLDOUT_WINDOW_MS).slice(-HOLDOUT_MAX);
+}
+
+/** One held-out grade as an eval-gate task: the features it recorded and the realized score it earned. */
+interface WeightEvalInput {
+  features: Record<string, number>;
+  realized: number;
+}
+
+/**
+ * Persist the SGD-updated weights only when promoteWithEval's paired replay
+ * finds no regression on the held-out prior grades. The apply re-reads the
+ * file's content revision so a concurrent writer between the read and the
+ * gate is never clobbered — a stale baseRevision refuses the write. Returns
+ * the weights actually left in weights.json (the update on 'promoted', the
+ * prior weights otherwise). Never throws: a gate/audit failure fails closed
+ * and keeps the prior weights rather than persisting an unverifiable change.
+ */
+async function persistGatedWeights(opts: {
+  weightsPath: string;
+  baseline: Weights;
+  updated: Weights;
+  holdout: readonly PickGrade[];
+  now: number;
+}): Promise<{ weights: Weights; verdict: 'promoted' | 'rejected' | 'skipped' }> {
+  const { weightsPath, baseline, updated, holdout, now } = opts;
+  if (holdout.length === 0) {
+    // No held-out evidence: nothing to regress on, apply as before.
+    const tmp = `${weightsPath}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(updated), { mode: 0o600 });
+    renameSync(tmp, weightsPath);
+    return { weights: updated, verdict: 'skipped' };
+  }
+  const candidate: EvalCandidate<Weights> = {
+    id: `pick-weights-${now}`,
+    kind: 'prior',
+    baseRevision: weightsFileRevision(weightsPath),
+    value: updated,
+  };
+  try {
+    const decision = await promoteWithEval<Weights, WeightEvalInput>({
+      candidate,
+      baseline,
+      tasks: holdout.map((g) => ({ id: `${g.pickId}:${g.window}`, input: { features: g.features, realized: g.realized } })),
+      replay: (task, value) => 1 - Math.abs(predict(value, task.input.features) - task.input.realized),
+      apply: (c) => {
+        if (weightsFileRevision(weightsPath) !== c.baseRevision) return false;
+        const tmp = `${weightsPath}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(c.value), { mode: 0o600 });
+        renameSync(tmp, weightsPath);
+        return true;
+      },
+    });
+    return decision.status === 'promoted'
+      ? { weights: updated, verdict: 'promoted' }
+      : { weights: baseline, verdict: 'rejected' };
+  } catch {
+    // The gate's audit journal or apply failed — fail closed, keep prior weights.
+    return { weights: baseline, verdict: 'rejected' };
+  }
+}
+
+/** Grade due picks, persist grades + gated weights, return the daily-line text. */
+export async function runPickGrader(opts: {
   home: string;
   picks: readonly PickRecord[];
   readSignals: (pick: PickRecord, window: GradeWindow) => PickSignals | undefined;
@@ -179,18 +272,26 @@ export function runPickGrader(opts: {
   /** Friction-ledger close rule (RQ-FRICTION-3): only a linked pick's 7d grade
    *  with realized >= 0.5 closes its item — never the 24h grade or a miss. */
   frictionPath?: string;
-}): PickGraderRun {
+}): Promise<PickGraderRun> {
   const paths = pickGraderPaths(opts.home);
   const prior = readGrades(paths.grades);
   const weights = readJson<Weights>(paths.weights, opts.defaultWeights ?? {});
   const newGrades = gradePicks(opts.picks, prior, weights, opts.readSignals, opts.now);
   const updated = updateWeights(weights, newGrades);
+  let persisted = weights;
+  let weightGate: PickGraderRun['weightGate'];
   if (newGrades.length > 0) {
     mkdirSync(paths.dir, { recursive: true, mode: 0o700 });
     appendFileSync(paths.grades, newGrades.map((g) => JSON.stringify(g)).join('\n') + '\n', { mode: 0o600 });
-    const tmp = `${paths.weights}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(updated), { mode: 0o600 });
-    renameSync(tmp, paths.weights);
+    const gated = await persistGatedWeights({
+      weightsPath: paths.weights,
+      baseline: weights,
+      updated,
+      holdout: holdoutGrades(prior, opts.now),
+      now: opts.now,
+    });
+    persisted = gated.weights;
+    weightGate = gated.verdict;
   }
   let frictionClosed: string[] = [];
   if (opts.frictionPath !== undefined && newGrades.length > 0) {
@@ -203,5 +304,5 @@ export function runPickGrader(opts: {
   }
   const cutoff = opts.now - GRADE_WINDOWS['7d'];
   const recent = [...prior, ...newGrades].filter((g) => g.gradedAt >= cutoff);
-  return { newGrades, weights: updated, line: formatPickAccuracyLine(recent), frictionClosed };
+  return { newGrades, weights: persisted, line: formatPickAccuracyLine(recent), frictionClosed, weightGate };
 }

@@ -125,6 +125,26 @@ export function experimentKindIsPerJob(kind: ExperimentKind): boolean {
   return PER_JOB_KIND_SET.has(kind);
 }
 
+/**
+ * The per-job kinds whose stamped arm labels reach a landed policy
+ * consumer — a path that resolves the arm's pinned policyDigest through
+ * the improve.policy-document.v1 store and applies the document to the
+ * job's behavior before dispatch. Today only 'prompt':
+ * src/core/improve/experiment-policy-apply.ts appends the arm's prompt
+ * fragment to the job's dispatch prompt file. 'routing' still stamps
+ * and tallies but nothing blends a candidate policy per arm, so its
+ * completedPerArm measures task-mix noise. A kind joins this set only
+ * when its consumer lands; the live-exposure backlog cell reads it to
+ * scope the "no consumer" gap honestly.
+ */
+export const EXPERIMENT_POLICY_CONSUMER_KINDS: readonly ExperimentKind[] = ['prompt'];
+const POLICY_CONSUMER_KIND_SET: ReadonlySet<ExperimentKind> = new Set(EXPERIMENT_POLICY_CONSUMER_KINDS);
+
+/** True when a stamped arm of this kind reaches a landed policy consumer (see EXPERIMENT_POLICY_CONSUMER_KINDS). */
+export function experimentKindHasPolicyConsumer(kind: ExperimentKind): boolean {
+  return POLICY_CONSUMER_KIND_SET.has(kind);
+}
+
 export type ExperimentState =
   | 'proposed' | 'evaluating' | 'shadow' | 'canary' | 'expanded'
   | 'contained' | 'closed' | 'failed';
@@ -1184,6 +1204,8 @@ export interface ExperimentStatusEntry {
   outcome: ExperimentRecord['outcome'];
   journalRows: number;
   lastTransitionAt: string | null;
+  /** The policyDigests the record's base and candidate arms pin — the referents store resolution answers for. */
+  policyDigests: { base: string; candidate: string };
 }
 
 export interface ExperimentStatusReport {
@@ -1252,6 +1274,7 @@ export function readExperimentStatus(opts: ExperimentStatusOptions = {}): Experi
         outcome: { ...record.outcome },
         journalRows: seen.rows,
         lastTransitionAt: seen.lastAt,
+        policyDigests: { base: record.base.policyDigest, candidate: record.candidate.policyDigest },
       };
     })
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

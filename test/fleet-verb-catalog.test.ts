@@ -1,5 +1,11 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { buildFleetVerbCatalog, extractVerbSummary } from '../src/core/fleet/fleet-verb-catalog.js';
+
+function realSource(verb: string): string | null {
+  try { return readFileSync(new URL(`../src/cli/fleet-${verb}.ts`, import.meta.url), 'utf8'); }
+  catch { return null; }
+}
 
 describe('fleet verb catalog', () => {
   it('extracts matching usage with and without the prefix', () => {
@@ -29,5 +35,20 @@ describe('fleet verb catalog', () => {
     expect(buildFleetVerbCatalog(['zebra', 'alpha'], () => null)).toEqual([
       { verb: 'alpha', usage: null, summary: null, effect: 'unknown' }, { verb: 'zebra', usage: null, summary: null, effect: 'unknown' },
     ]);
+  });
+
+  it('reads usage and summary for the coordination aliases and attachments', () => {
+    // These thin shims once shipped only an FLEET_*_USAGE export the catalog
+    // cannot see, so fleet verbs and docs/CLI-REFERENCE.md reported them as
+    // unregistered. The conventional `export const usage` plus a leading doc
+    // comment is what the catalog reads.
+    const entries = buildFleetVerbCatalog(
+      ['assign', 'attachments', 'claim', 'handoff', 'inbox', 'post', 'release'],
+      realSource,
+    );
+    for (const entry of entries) {
+      expect(entry.usage, `${entry.verb} usage`).toContain(`fleet ${entry.verb}`);
+      expect(entry.summary, `${entry.verb} summary`).not.toBeNull();
+    }
   });
 });

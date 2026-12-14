@@ -99,7 +99,7 @@ export function busWorkMineSeatsFromPlan(
     if (handoffs.length === 0) continue;
     matched.push({ seatId: entry.seatId, participantId: entry.participantId, state: entry.state,
       handoffs: handoffs.map(h => ({ handoffId: h.handoffId, work: { kind: h.work.kind, ref: h.work.ref },
-        branch: h.branch, pr: h.pr })) });
+        branch: h.branch, pr: h.pr, act: 'seat-handoff-apply' as const })) });
   }
   const seats = matched.slice(0, WORK_MINE_SEATS_MAX);
   return { status: 'ok', matched: matched.length, seats, truncated: matched.length > seats.length };
@@ -180,6 +180,7 @@ export function busWorkMineSeatNoticesFromRead(
       ...(record.bus === undefined ? {} : { bus: record.bus }),
       ...(record.owner === undefined ? {} : { owner: record.owner }),
       createdAt: record.createdAt,
+      act: 'seat-handoff-apply' as const,
     } });
   });
   matched.sort((a, b) => {

@@ -30,9 +30,9 @@ export type EmptyJobsReader = (path: string, maxBytes?: number) => Promise<strin
 /** The option form of `decide` (core/decide), injectable for tests. */
 export type EmptyDecider = (input: DecideInput) => Promise<Pick<DecideResult, 'choice'>>;
 /** Off by default. Set to 1 to let `decide` class the empty jobs no rule matched. */
-export const EMPTY_DECIDE_ENV = 'ASHLR_EMPTY_DECIDE';
+const EMPTY_DECIDE_ENV = 'ASHLR_EMPTY_DECIDE';
 /** Model calls per report: the newest unmatched jobs only. Answers are kept per job for the life of the process. */
-export const EMPTY_DECIDE_LIMIT = 5;
+const EMPTY_DECIDE_LIMIT = 5;
 const NO_RULE_MATCHED = 'No known reason found.';
 const decided = new Map<string, EmptyClass | null>();
 

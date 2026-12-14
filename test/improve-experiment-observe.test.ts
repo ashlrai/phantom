@@ -10,17 +10,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdImprove } from '../src/cli/improve.js';
-import { observeExperiment, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
+import { observeExperiment, experimentMetricColumn, queueStampCoverageFor, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
 import {
   advanceExperiment,
   experimentJournalPath,
   experimentRecordDigest,
   experimentStates,
+  experimentStateDir,
   parseExperimentRecord,
   readExperimentJournal,
   registerExperiment,
   type ExperimentRecord,
 } from '../src/core/improve/experiments.js';
+import {
+  POLICY_DOCUMENT_SCHEMA,
+  policyDocumentStorePath,
+  putPolicyDocument,
+} from '../src/core/improve/policy-documents.js';
 
 const H = (c: string) => c.repeat(40).slice(0, 40);
 const D = (c: string) => c.repeat(64).slice(0, 64);
@@ -63,9 +69,9 @@ const SHADOW_OK = { windowComplete: true, guardrailBreaches: 0, observedDelta: 0
 function journalCanary(over: Record<string, unknown> = {}): void {
   const base = record(over);
   expect(registerExperiment(experimentJournalPath(), base).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, BIND).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
-  expect(advanceExperiment(experimentJournalPath(), ID, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, BIND).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, { type: 'record-eval', receipt: RECEIPT }).ok).toBe(true);
+  expect(advanceExperiment(experimentJournalPath(), base.id, { type: 'open-canary', observation: SHADOW_OK }).ok).toBe(true);
 }
 
 const TS = '2026-01-01T00:00:00Z';
@@ -151,6 +157,9 @@ describe('observeExperiment journal handling', () => {
     expect(res.report.experiment.state).toBe('canary');
     expect(res.report.experiment.candidatePermille).toBe(50);
     expect(res.report.experiment.jobSurface).toBe(true);
+    // 'routing' is a per-job kind (stamped) but has no landed policy
+    // consumer — its arm deltas are task-mix noise, not a policy effect.
+    expect(res.report.experiment.hasPolicyConsumer).toBe(false);
     const journaled = experimentStates(readExperimentJournal(experimentJournalPath())).get(ID);
     expect(journaled).toBeDefined();
     expect(res.report.experiment.digest).toBe(experimentRecordDigest(journaled!));
@@ -285,7 +294,29 @@ describe('phm improve experiment observe <id>', () => {
     if (res.state !== 'read') return;
     expect(res.report.experiment.kind).toBe('skill');
     expect(res.report.experiment.jobSurface).toBe(false);
+    expect(res.report.experiment.hasPolicyConsumer).toBe(false);
     expect(res.report.experiment.candidatePermille).toBe(50);
+  });
+
+  it('reports hasPolicyConsumer per kind — stamped kinds split on a landed consumer', async () => {
+    // 'prompt' reaches experiment-policy-apply (a landed consumer); 'routing'
+    // is stamped and measured but nothing applies its arm policy. The report
+    // must tell the two apart so a routing delta never reads as a policy
+    // effect.
+    journalCanary({ kind: 'prompt', id: 'exp-prompt-1' });
+    const prompt = await observeExperiment({ id: 'exp-prompt-1', runsDir });
+    expect(prompt.state).toBe('read');
+    if (prompt.state === 'read') {
+      expect(prompt.report.experiment.jobSurface).toBe(true);
+      expect(prompt.report.experiment.hasPolicyConsumer).toBe(true);
+    }
+    journalCanary({ kind: 'routing', id: 'exp-routing-1' });
+    const routing = await observeExperiment({ id: 'exp-routing-1', runsDir });
+    expect(routing.state).toBe('read');
+    if (routing.state === 'read') {
+      expect(routing.report.experiment.jobSurface).toBe(true);
+      expect(routing.report.experiment.hasPolicyConsumer).toBe(false);
+    }
   });
 
   it('meets_min_completed stays false while an arm is under the record floor', async () => {
@@ -319,6 +350,16 @@ describe('phm improve experiment observe <id>', () => {
     const out = logs.join('\n');
     expect(out).toContain(`${ID} canary loop`);
     expect(out).toContain("kind 'loop' has no per-job dispatch surface");
+  });
+
+  it('warns that a stamped kind with no policy consumer measures task-mix noise', async () => {
+    // 'routing' is stamped and measured (jobSurface) but no consumer applies
+    // its arm policy — the arm deltas cannot be a policy effect.
+    journalCanary({ kind: 'routing' });
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain("kind 'routing' is stamped and measured but no consumer applies its arm policy");
+    expect(out).toContain('task-mix noise');
   });
 
   it('reports queue_stamps coverage for stamped queue lines', async () => {
@@ -393,5 +434,367 @@ describe('phm improve experiment observe <id>', () => {
     expect(q.queue_state).toBe('missing');
     expect(q.stamped_lines).toBeNull();
     expect(q.dispatched_jobs).toBeNull();
+  });
+
+  it('queueStampCoverageFor folds every requested id over the same two reads', async () => {
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      // ID: one labeled dispatch, one unlabeled dispatch, one still queued.
+      '- CLAIMED job-a (P1, repo=phantom, ab=exp-observe-1 arm=candidate): labeled',
+      '- CLAIMED job-b (P1, repo=phantom, ab=exp-observe-1 arm=control): lost',
+      '- READY job-e (P1, repo=phantom, ab=exp-observe-1 arm=candidate): pending',
+      // A second experiment: both stamped jobs dispatched and labeled.
+      '- CLAIMED job-c (P1, repo=phantom, ab=exp-other-2 arm=candidate): other',
+      '- CLAIMED job-d (P1, repo=phantom, ab=exp-other-2 arm=control): other',
+      // Unstamped work never joins any id's coverage.
+      '- READY job-f (P1, repo=phantom): plain',
+    ].join('\n'));
+    writeJobs([
+      JSON.stringify({ event: 'claim', job: 'job-a', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'job-a', lane: 'codex', ab: ID, arm: 'candidate', exit_code: 0, ts: TS }),
+      // job-b executed with no row carrying ab= — the plumbing gap.
+      JSON.stringify({ event: 'claim', job: 'job-b', lane: 'codex', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'job-b', lane: 'codex', exit_code: 0, ts: TS }),
+      // job-e has only a pre-dispatch row — not counted as dispatched.
+      JSON.stringify({ event: 'enqueue', job: 'job-e', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'claim', job: 'job-c', lane: 'codex', ab: 'exp-other-2', arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'claim', job: 'job-d', lane: 'codex', ab: 'exp-other-2', arm: 'control', ts: TS }),
+    ]);
+    const coverage = await queueStampCoverageFor({
+      experimentIds: new Set([ID, 'exp-other-2', 'exp-none-3']),
+      runsDir,
+    });
+    const mine = coverage.get(ID)!;
+    expect(mine.queue_state).toBe('read');
+    expect(mine.stamped_lines).toBe(3);
+    expect(mine.stamped_jobs).toBe(3);
+    expect(mine.dispatched_jobs).toBe(2);
+    expect(mine.labeled_jobs).toBe(1);
+    expect(mine.unlabeled_dispatched).toBe(1);
+    const other = coverage.get('exp-other-2')!;
+    expect(other.stamped_jobs).toBe(2);
+    expect(other.dispatched_jobs).toBe(2);
+    expect(other.labeled_jobs).toBe(2);
+    expect(other.unlabeled_dispatched).toBe(0);
+    // An id with no stamped lines reports the same zeros the single-id
+    // read returns — never nulls.
+    const none = coverage.get('exp-none-3')!;
+    expect(none.queue_state).toBe('read');
+    expect(none.stamped_lines).toBe(0);
+    expect(none.stamped_jobs).toBe(0);
+    expect(none.dispatched_jobs).toBe(0);
+    expect(none.unlabeled_dispatched).toBe(0);
+  });
+
+  it('queueStampCoverageFor reports degraded states identically for every id', async () => {
+    // No queue file under this runsDir — every requested id reads the
+    // same 'missing' state with null counts.
+    const coverage = await queueStampCoverageFor({
+      experimentIds: new Set([ID, 'exp-other-2']),
+      runsDir,
+    });
+    for (const id of [ID, 'exp-other-2']) {
+      const c = coverage.get(id)!;
+      expect(c.queue_state).toBe('missing');
+      expect(c.stamped_lines).toBeNull();
+      expect(c.unlabeled_dispatched).toBeNull();
+    }
+    // An empty id set reads nothing and returns an empty map.
+    const empty = await queueStampCoverageFor({ experimentIds: new Set(), runsDir });
+    expect(empty.size).toBe(0);
+  });
+
+  it('prints the side-ledger sources, fold diagnostics and queue stamp coverage', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    writeFileSync(join(queueDir, 'router-queue.md'), [
+      '- CLAIMED RQ-GOOD (P1, repo=phantom, ab=exp-observe-1 arm=candidate): stamped good',
+      '- READY RQ-PEND (P1, repo=phantom, ab=exp-observe-1 arm=control): stamped pending',
+    ].join('\n'));
+    writeJobs([
+      'this line is not json',
+      JSON.stringify({ event: 'claim', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', ts: TS }),
+      JSON.stringify({ event: 'finish', job: 'RQ-GOOD', lane: 'codex', ab: ID, arm: 'candidate', exit_code: 0, outcome: 'MERGED', ts: TS }),
+      JSON.stringify({ event: 'enqueue', job: 'RQ-PEND', lane: 'codex', ab: ID, arm: 'control', ts: TS }),
+    ]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    // Every side ledger is absent on this install — the sources line names
+    // each join's own state rather than implying coverage.
+    expect(out).toContain('sources merge_events=missing revert_ledger=');
+    expect(out).toContain('spend=missing reward=');
+    // The malformed jobs line is reported, never silently dropped.
+    expect(out).toContain('fold malformed=1');
+    // Queue-side coverage renders with unknowns where the jobs tail cannot
+    // yet prove dispatch — RQ-PEND has only pre-dispatch rows.
+    expect(out).toContain('queue stamps lines=2 jobs=2 dispatched=1 labeled=1 unlabeled_dispatched=0');
+  });
+
+  it('prints queue stamps unavailable when the queue read degraded', async () => {
+    journalCanary();
+    const queueDir = join(runsDir, 'queue');
+    mkdirSync(queueDir, { recursive: true });
+    // A directory at the queue path reads 'not-file' — degraded, not absent.
+    mkdirSync(join(queueDir, 'router-queue.md'));
+    writeJobs([doneRow('RQ-C1', 'candidate')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain('queue stamps unavailable — router-queue.md not-file');
+    expect(out).toContain('sources merge_events=missing');
+  });
+
+  it('fails the command when a side ledger the tallies join through degraded', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    // merge-events.jsonl feeds resolved/held/reverted — a directory at the
+    // path reports 'not-file', so merge coverage is degraded evidence.
+    mkdirSync(join(runsDir, 'metrics', 'merge-events.jsonl'));
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(1);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir, '--json'])).toBe(1);
+    const out = logs.join('\n');
+    expect(out).toContain('merge_events=not-file');
+  });
+
+  it('keeps the command clean when side ledgers are designed-absent', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    // No side ledger exists on this install — 'missing' is the honest empty
+    // state, not degradation, so the verdict stays 0.
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('sources merge_events=missing');
+    expect(out).toContain('queue stamps unavailable — router-queue.md missing');
+  });
+});
+
+describe('experimentMetricColumn', () => {
+  it('resolves spellings that literally name a measured column', () => {
+    expect(experimentMetricColumn('merge-rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('merge_rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('Merge Rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('held-merge-rate')).toBe('merge_rate');
+    expect(experimentMetricColumn('ci-first-pass-rate')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('ci_first_pass')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('ci pass rate')).toBe('ci_first_pass_rate');
+    expect(experimentMetricColumn('cost-usd-mean')).toBe('cost_usd_mean');
+    expect(experimentMetricColumn('mean cost usd')).toBe('cost_usd_mean');
+    expect(experimentMetricColumn('wall_s_mean')).toBe('wall_s_mean');
+    expect(experimentMetricColumn('wall-time-mean')).toBe('wall_s_mean');
+    expect(experimentMetricColumn('mean wall time')).toBe('wall_s_mean');
+  });
+
+  it('leaves names outside the registry unresolved — never a borrowed column', () => {
+    // The strategy doc's own example metric names evidence the jobs
+    // ledger does not carry.
+    expect(experimentMetricColumn('durable-completions-per-assignment')).toBeNull();
+    // Names that resemble a column but name a different statistic stay
+    // unresolved rather than borrowing an unrelated delta.
+    expect(experimentMetricColumn('cost-per-merge')).toBeNull();
+    expect(experimentMetricColumn('tokens-per-merge')).toBeNull();
+    expect(experimentMetricColumn('time-to-merge')).toBeNull();
+    expect(experimentMetricColumn('merge-rate-delta')).toBeNull();
+    expect(experimentMetricColumn('')).toBeNull();
+    expect(experimentMetricColumn('   ')).toBeNull();
+  });
+});
+
+describe('observeExperiment metric column resolution', () => {
+  it('reports metric_column and metric_delta for a recognized metric name', async () => {
+    journalCanary(); // fixture metric.name is 'merge-rate' -> merge_rate
+    writeJobs([
+      doneRow('RQ-C1', 'candidate'),
+      doneRow('RQ-C2', 'candidate', { cost_usd: 0.5, wall_s: 200 }),
+      doneRow('RQ-T1', 'control'),
+      doneRow('RQ-T2', 'control'),
+    ]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.metric_column).toBe('merge_rate');
+    const arms = res.report.arms!;
+    expect(arms.metric_delta).not.toBeNull();
+    expect(arms.metric_delta!.column).toBe('merge_rate');
+    // The resolved row is the same object arms.deltas carries — the
+    // observedDelta candidate with its own denominators.
+    const mergeDelta = arms.deltas.find((d) => d.column === 'merge_rate')!;
+    expect(arms.metric_delta).toEqual(mergeDelta);
+    expect(arms.metric_delta!.delta).toBe(mergeDelta.delta);
+  });
+
+  it('resolves metric_column even when the jobs ledger did not read', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.evidence.jobs_state).toBe('missing');
+    expect(res.report.arms).toBeNull();
+    // The column resolution is a property of the record's declared
+    // metric — it reports even with no arm evidence to delta over.
+    expect(res.report.experiment.metric_column).toBe('merge_rate');
+  });
+
+  it('reports metric_column null and metric_delta null for an unrecognized name', async () => {
+    journalCanary({ metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 } });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    expect(res.report.experiment.metric.name).toBe('durable-completions-per-assignment');
+    expect(res.report.experiment.metric_column).toBeNull();
+    expect(res.report.arms!.metric_delta).toBeNull();
+    // The per-column deltas still report — the caller's semantic choice
+    // is unchanged for names the registry does not recognize.
+    expect(res.report.arms!.deltas).toHaveLength(4);
+  });
+
+  it('prints the resolved column and the observedDelta candidate', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('column=merge_rate');
+    expect(out).toContain('observedDelta candidate (merge_rate): 0 (n=1/1)');
+  });
+
+  it('prints column=unresolved and no observedDelta line for an unrecognized name', async () => {
+    journalCanary({ metric: { name: 'durable-completions-per-assignment', direction: 'increase', predictedDelta: 0.03 } });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('column=unresolved');
+    expect(out).not.toContain('observedDelta candidate');
+  });
+});
+
+describe('observeExperiment policy document resolution', () => {
+  function policyDoc(kind: string, surface: string, revision: string, content: unknown): Record<string, unknown> {
+    return { schema: POLICY_DOCUMENT_SCHEMA, kind, surface, revision, content };
+  }
+
+  it('reports store missing and both arms unknown when no document was ever published', async () => {
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('missing');
+    expect(pd.corrupt).toBe(0);
+    expect(pd.base.state).toBe('unknown');
+    expect(pd.candidate.state).toBe('unknown');
+    expect(pd.base.policyDigest).toBe(D('1'));
+    expect(pd.candidate.policyDigest).toBe(D('2'));
+    // An unread store leaves the pair assessment unknown, never guessed.
+    expect(pd.assessment.policy_effect_basis).toBeNull();
+  });
+
+  it('resolves stored arm documents with their kind, surface and revision', async () => {
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: { work: 0.5 } }));
+    const candPut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-cand', { weights: { work: 0.7 } }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.corrupt).toBe(0);
+    expect(pd.base).toEqual({ policyDigest: basePut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-base' });
+    expect(pd.candidate).toEqual({ policyDigest: candPut.digest, state: 'stored', kind: 'routing', surface: 'router.weights.v1', revision: 'rev-cand' });
+    // Same-kind stored pair on the same surface — a valid policy-effect basis.
+    expect(pd.assessment).toEqual({
+      kind: 'routing', kind_mismatch: [], surface_match: true, policy_effect_basis: true,
+    });
+  });
+
+  it('flags a stored arm document of another kind as no policy-effect basis', async () => {
+    // The record is kind 'routing'; the candidate digest resolves to a
+    // 'prompt' document — stored, but not a routing policy, so the pair
+    // cannot underwrite a policy-effect reading of the arm deltas.
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: {} }));
+    const candPut = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-cand', { fragment: 'x' }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.candidate.state).toBe('stored');
+    expect(pd.candidate.kind).toBe('prompt');
+    expect(pd.assessment.kind_mismatch).toEqual(['candidate']);
+    expect(pd.assessment.surface_match).toBe(false);
+    expect(pd.assessment.policy_effect_basis).toBe(false);
+  });
+
+  it('reports missing when the store reads but neither pinned digest resolves', async () => {
+    const put = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-1', { fragment: 'unrelated' }));
+    expect(put.ok).toBe(true);
+    journalCanary();
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.base.state).toBe('missing');
+    expect(pd.candidate.state).toBe('missing');
+    // Store read but neither digest resolves — answerable, no basis.
+    expect(pd.assessment.policy_effect_basis).toBe(false);
+  });
+
+  it('counts corrupt store lines while still resolving the verifiable documents', async () => {
+    const put = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-1', { weights: {} }));
+    expect(put.ok).toBe(true);
+    if (!put.ok) return;
+    // One torn append after the valid row: the read keeps the verifiable
+    // document, counts the corrupt line and still resolves its digest.
+    writeFileSync(policyDocumentStorePath(experimentStateDir()), '{"v":1,"at":"not-a-date"}\n', { flag: 'a' });
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: put.digest },
+      candidate: { headSha: H('b'), policyDigest: D('2'), author: 'candidate-writer' },
+    });
+    const res = await observeExperiment({ id: ID, runsDir });
+    expect(res.state).toBe('read');
+    if (res.state !== 'read') return;
+    const pd = res.report.policy_documents;
+    expect(pd.store_state).toBe('read');
+    expect(pd.corrupt).toBe(1);
+    expect(pd.base.state).toBe('stored');
+    expect(pd.candidate.state).toBe('missing');
+  });
+
+  it('prints the per-arm policy resolution and assessment lines', async () => {
+    journalCanary();
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('policy docs store=missing base=unknown candidate=unknown');
+    expect(out).toContain('policy assessment kind=routing mismatch=[] surface_match=unknown policy_effect_basis=unknown');
+  });
+
+  it('prints a kind-mismatch note when a stored arm document names another kind', async () => {
+    const basePut = putPolicyDocument(policyDoc('routing', 'router.weights.v1', 'rev-base', { weights: {} }));
+    const candPut = putPolicyDocument(policyDoc('prompt', 'system.fragment', 'rev-cand', { fragment: 'x' }));
+    expect(basePut.ok && candPut.ok).toBe(true);
+    if (!basePut.ok || !candPut.ok) return;
+    journalCanary({
+      base: { headSha: H('a'), policyDigest: basePut.digest },
+      candidate: { headSha: H('b'), policyDigest: candPut.digest, author: 'candidate-writer' },
+    });
+    writeJobs([doneRow('RQ-C1', 'candidate'), doneRow('RQ-T1', 'control')]);
+    expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
+    const out = logs.join('\n');
+    expect(out).toContain('policy assessment kind=routing mismatch=[candidate]');
+    expect(out).toContain("document kind(s) differ from experiment kind 'routing'");
   });
 });

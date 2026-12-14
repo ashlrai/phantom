@@ -68,6 +68,22 @@ export function busBoardHop(delivery: BusBoardDelivery): BusBoardHop {
 }
 
 /**
+ * The stored text inside a `presentBusBoardText` display frame — the
+ * inverse of the read-side wrap: strips the shared preface and the
+ * `<untrusted id=…>` tags, returning the inner stored text (a delivery's
+ * canonical envelope JSON, a title's raw text). Text that is not wrapped —
+ * the `pendingFor`/`pendingAll` digest rows keep the stored text verbatim —
+ * returns unchanged, so every board read's `content.text` reduces to the
+ * same stored form before display.
+ */
+export function busBoardUnwrappedText(text: string): string {
+  if (!text.startsWith(BUS_BOARD_PREFACE)) return text;
+  const rest = text.slice(BUS_BOARD_PREFACE.length + 1);
+  const match = /^<untrusted id=[a-z0-9]+>\n([\s\S]*)\n<\/untrusted id=[a-z0-9]+>$/.exec(rest);
+  return match?.[1] ?? text;
+}
+
+/**
  * The post text inside a delivery's stored canonical envelope JSON — the
  * `body.text` `createBusBoardDelivery` wrapped — or the raw stored text when
  * it does not parse as that shape. Shared by every pending projection that

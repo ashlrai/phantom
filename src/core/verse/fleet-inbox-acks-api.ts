@@ -17,7 +17,10 @@ export function createFleetInboxAcksApi(deps: FleetInboxAcksApiDeps = {}): ApiMo
         const file = await open(join(root, 'queue', 'inbox-acks.jsonl'), 'r');
         try {
           const { size } = await file.stat();
-          const start = Math.max(0, size - 256 * 1024);
+          // Read one byte before the window: a '\n' proof byte means the
+          // window opens on a line boundary and the first retained line is
+          // complete; any other proof byte still drops the partial prefix.
+          const start = Math.max(0, size - 256 * 1024 - 1);
           const buffer = Buffer.alloc(size - start);
           const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
           text = buffer.subarray(0, bytesRead).toString('utf8');

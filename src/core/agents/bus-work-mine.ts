@@ -74,7 +74,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { busClaimJobRef, busClaimRepoMatch, listBusClaims, type BusClaimsListClaim, type BusClaimsOwnerMatch } from './bus-claims.js';
 import { agentChannelNameSchema, agentLabels, agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity, type AgentRegistry } from './bus-identity.js';
 import { busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepo, busBodyRepoMatch, busBodyResultOutcome, busBodyThread,
-  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
+  claimKeyRepoMatch, claimKeysOverlap, parseClaimKey, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS,
+  type WorkDispatch, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import type { AgentMessageKind } from '../fleet/agent-messages.js';
 import { conversationScope, readAgentConversations, waitingRequest, type AgentConversations, type Conversation, type ConversationScope } from '../fleet/agent-conversations.js';
 import { plainAge } from '../fleet/agent-conversation-model.js';
@@ -920,16 +921,91 @@ export interface BusWorkMineOptions {
    * the same way; `board`, `channels`, `sendGate` and `busMirror` stay
    * unfiltered like they do under every per-item filter — a board
    * delivery's underlying envelope is not exposed to the digest and the
-   * verdict sections are fleet context, not per-item records — and the
-   * three thread sections (`threads`, `awaiting`, `blocked`),
-   * `claimDrift` and `coordination`'s unfiltered message/return rows
-   * stay unfiltered or honestly empty the same way: the shared
-   * `readAgentConversations` and `readClaimStoreDrift` reads expose no
-   * repo-scoped filter a thread's or drift row's repo scope could be
-   * proven through, so those sections keep their whole page rather
-   * than pass an unproven slice off as repo-scoped. Every section's
+   * verdict sections are fleet context, not per-item records — while
+   * `claimDrift` forwards the value to `readClaimStoreDrift`'s `repo`
+   * join — drift rows match only through a retained receipt whose body
+   * provably scopes to the repo (`busBodyRepoMatch`: a `work.post`
+   * body's own `repo` slug or a declared repo-scoped claim key), an
+   * unproven join reporting the section unavailable rather than an
+   * unfiltered slice; `coordination`'s unfiltered message/return rows
+   * stay honestly empty the same way: they carry no repo field the
+   * digest can prove. The three thread sections (`threads`, `awaiting`,
+   * `blocked`) instead forward the value to the shared
+   * `readAgentConversations` read's own `repo` filter — the same
+   * `busBodyRepoMatch` verdict decomposed over each member message's
+   * verbatim `repo` slug and declared claim keys — so under `--repo`
+   * they keep only the threads a member message provably scopes to the
+   * repo, a thread naming none dropping out the same way it does under
+   * `job`/`key`. Every section's
    * count stays the filtered total, never the unfiltered one. */
   repo?: string;
+  /** Keep only the feed-job and registry rows whose recorded work status
+   * is this `WORK_STATUSES` member — the same closed enum `work feed
+   * --status`, `work statuses --status`, `claim list --status`,
+   * `work claims --status` and `claim-next`'s feed-job join validate, so
+   * "which of my pending jobs sit in this state" is one filtered digest
+   * instead of a page through another status's work. The value takes the
+   * enum and a value outside it is an `invalid-status` result, never a
+   * silent empty digest. `jobs` keeps only open-status feed jobs anyway
+   * (`queued`/`rescheduled`), so a status outside those two empties the
+   * section honestly — the claimable view never lists a running job —
+   * while `announced` keeps the agent's own non-terminal announcements
+   * recording that status (`queued`, `rescheduled`, `running`, `idle`,
+   * `blocked` or `failed`; `done`/`terminated` drop off the section by
+   * design, so `--status done` answers an honest empty announced list)
+   * and `statuses` keeps the durable registry rows recording it — the
+   * same `row.status` field `work statuses --status` matches, the
+   * section's own non-terminal bound meaning a terminal status answers
+   * an honest empty list there too. Every other section's projection
+   * carries no work-status field the digest can prove — claims are
+   * coordination leases, the pending-work and mail sections are
+   * envelope-level reads, and the board, thread, session, forum, peer
+   * and context sections have no feed-job or status-registry row to
+   * scope — so those sections stay unfiltered, the same "unknown stays
+   * unfiltered" rule `priority`/`channel` and `diverged` follow; every
+   * count stays the filtered total, never the unfiltered one. */
+  status?: WorkJob['status'];
+  /** Keep only the feed-job and registry rows announced for this
+   * `PROVIDERS` member — the provider the `work.post` announcement
+   * declared for the dispatch — the same closed enum `work feed
+   * --provider`, `work statuses --provider`, `claim list --provider`,
+   * `work claims --provider` and `claim-next --provider` validate, so
+   * "which of my pending jobs target this provider" is one filtered
+   * digest instead of a page through another provider's work. The value
+   * takes the enum and a value outside it is an `invalid-provider`
+   * result, never a silent empty digest. `jobs`/`announced` keep feed
+   * jobs whose announced `provider` equals it — the job's own field,
+   * the same `job.provider === provider` equality the feed's
+   * `--provider` filter applies — and `statuses` keeps registry rows
+   * whose recorded `provider` equals it, the same `row.provider` field
+   * `work statuses --provider` matches. Every other section's
+   * projection carries no provider field the digest can prove — a
+   * claimable work or worker-handoff envelope declares none, mail and
+   * thread items expose no work.post provider, and the claims, board,
+   * session, forum, peer and context sections have no feed-job row to
+   * scope — so those sections stay unfiltered, the same "unknown stays
+   * unfiltered" rule `status`/`tier` follow; every count stays the
+   * filtered total, never the unfiltered one. */
+  provider?: WorkJob['provider'];
+  /** Keep only the feed jobs whose `work.post` announcement declared
+   * this `WORK_TIERS` dispatch tier — the same closed enum `work feed
+   * --tier`, `work statuses --tier`, `claim list --tier`,
+   * `work claims --tier` and `claim-next --tier` validate, so "which of
+   * my pending jobs run at this tier" is one filtered digest instead of
+   * a page through another tier's work. The value takes the enum and a
+   * value outside it is an `invalid-tier` result, never a silent empty
+   * digest. `jobs`/`announced` keep feed jobs whose `dispatch.tier`
+   * equals it — a job announcing no dispatch spec declares no tier and
+   * never matches, the same "unknown stays out" rule the feed's
+   * `--tier` filter applies. `statuses` stays unfiltered under `tier`:
+   * the durable registry row records status, provider, repo and claim
+   * keys but not the announcement's dispatch spec, the same
+   * announcement-scoped field `priority`, `channel` and `topic` carry
+   * that the section already leaves whole — and every other section's
+   * projection likewise carries no dispatch tier the digest can prove,
+   * so those stay unfiltered too; every count stays the filtered
+   * total, never the unfiltered one. */
+  tier?: WorkDispatch['tier'];
   /** Keep only the feed jobs whose newest retained `work.result`
    * citation diverges from the job's last status move — the same
    * `busWorkJobDivergedResult` verdict `work feed --diverged`,
@@ -991,6 +1067,61 @@ export interface BusWorkMineJobHold {
   origin: BusWorkFeedHold['origin'];
 }
 
+/**
+ * The verb surface that acts on one pending-work item, named so a digest
+ * reader never has to guess which command clears it. The bus claim verbs:
+ * `'claim-message'` is the message-id lease (`agents bus claim message
+ * acquire --id <id>`, the verb `agents bus work next` wraps atomically) a
+ * claimable `work`/`task` envelope takes; `'claim-work'` is the feed-job
+ * claim (`agents bus work claim --job <id>` or the atomic `agents bus
+ * work claim-next`) an open claimable feed job takes; `'handoff-receive'`
+ * is the worker-handoff receipt (`ashlr fleet handoff-receive --id <id>
+ * --to <to>`) every live handoff envelope takes. The store-backed acting
+ * surfaces the other pending sections carry: `'trail-claim'` is the
+ * stigmergy pickup (`phm trail claim <claimKey> --owner <agent>`) an
+ * expired trail marker takes; `'session-resume'` is `phm sessions resume
+ * <id>` a rescheduling agent session takes; `'session-handoff-plan'` and
+ * `'session-handoff-failover'` are `phm checkpoint handoff plan|failover
+ * <request.json>` an open session-handoff checkpoint takes (failover
+ * when its signal asks for it); `'seat-handoff-apply'` is `phm bots
+ * handoffs --apply` — or `phm bots handoff --seat <seatId> --apply` — the
+ * seat-handoff drain a pending record or an owed notice takes;
+ * `'org-sync-apply'` is `phm fleet org-sync --apply` the org-outbox drain
+ * an undelivered membership event takes; and `'forum-commitment-done'` /
+ * `'forum-reply'` are `phm forum commitments --done` and `phm forum
+ * reply`, the outcomes a pending forum commitment, review-request or
+ * mention takes — an open proposal carries no `act`, since it awaits the
+ * board's decision and no agent-run verb settles it. The remaining
+ * pending sections name their own clearing surfaces the same way:
+ * `'context-drain'` is `phm fleet context-drain --json --apply` (the
+ * dry-run `--json` previews the same sweep) the context-reply drain a
+ * spooled reply takes — a batch verb like `org-sync-apply`, since the
+ * drain republishes every deliverable record in the spool; `'mailbox-ack'`
+ * is `phm bus ack <id> --to <to>` a pending legacy-mailbox message takes;
+ * `'board-delivery-ack'` is `phm bus thread ack <threadId> <id>` a board
+ * delivery takes; `'board-task-claim'` is `phm bus task claim <id>` a
+ * board task takes only while its observed `hold` is provably `open` —
+ * `ambiguous`, `unknown` and `held` tasks carry no `act`, since the
+ * claim path's own fences decide those and the digest cannot prove the
+ * claim lands; `'claim-drift-resolve'` is `phm fleet claim-drift
+ * --resolve`, the heal every reported drift row takes (a batch verb like
+ * `context-drain` — the resolve never takes per-row arguments); and
+ * `'peer-dispatch-apply'` is `phm agentnet peers dispatch --apply`, the
+ * publish pass an unpublished peer work-result receipt takes under the
+ * consuming callsign the item names. The field is
+ * evidence, never authority: it names the surface, the item's own id
+ * fields carry the argument, and the verb still runs its own gates — a
+ * listed item is a candidate, not a grant.
+ */
+export type BusWorkMineActVerb =
+  | 'claim-message' | 'claim-work' | 'handoff-receive'
+  | 'trail-claim' | 'session-resume'
+  | 'session-handoff-plan' | 'session-handoff-failover'
+  | 'seat-handoff-apply' | 'org-sync-apply'
+  | 'forum-commitment-done' | 'forum-reply'
+  | 'context-drain' | 'mailbox-ack' | 'board-delivery-ack'
+  | 'board-task-claim' | 'claim-drift-resolve' | 'peer-dispatch-apply';
+
 /** An open feed job plus its per-key hold state; a null field means unknown, never none. */
 export interface BusWorkMineJob extends BusWorkFeedJob {
   /** True when the announcement is pending work addressed to this agent — the `work feed --to` rule: any label of its identity or a member `group:<channel>:<topic>` address, minus its own posts; false keeps exact-label misses honest. */
@@ -1003,6 +1134,12 @@ export interface BusWorkMineJob extends BusWorkFeedJob {
   heldKeys: string[] | null;
   /** true: a declared key is provably free; false: every declared key is provably held; null: coverage incomplete. */
   claimable: boolean | null;
+  /** The verb surface that acts on this job — `'claim-work'` (`agents bus
+   * work claim --job`/`claim-next`) — present only when `claimable` is
+   * provably true, so the field names the verb only where the item's own
+   * hold evidence proves the action applies; absent on held, unknown or
+   * non-open jobs, never a hint passed off as claimable. */
+  act?: BusWorkMineActVerb;
   /** The shown live holds on this job's declared keys — who holds each blocked
    * key and until when, so "is this a live worker or a stale lease" answers
    * inside the digest instead of a `claim list --jobs` read. Null when hold
@@ -1110,6 +1247,11 @@ export type BusWorkMineClaims =
 export type BusWorkMineClaimDriftItem = ClaimDriftRow & {
   /** Which side of the comparison the row came from. */
   kind: 'bus-only' | 'coordination-only' | 'owner-mismatch';
+  /** The heal surface that acts on this drift row — `'claim-drift-resolve'`
+   * (`phm fleet claim-drift --resolve`), the batch verb that releases every
+   * reported row — present on every listed item; the field names the verb,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 };
 
 /**
@@ -1330,6 +1472,15 @@ export interface BusWorkMineInboxMessage {
    * cites — the same `BusEnvelopeLookupJob` `agents bus show` resolves,
    * read once per inbox page; absent on every other body kind. */
   job?: BusEnvelopeLookupJob;
+  /** The verb surface that acts on this mail — `'claim-message'` on
+   * claimable work whose `held` is provably `false` (the same rule the
+   * `next` section applies) and `'handoff-receive'` on every worker-handoff
+   * body (receiving never consults the hold evidence, the same rule the
+   * `handoffs` section applies — the answered-pending verdict stays with
+   * that section, which alone runs the reply-citation check); absent on
+   * every other body kind and on held or unknown-coverage claimable mail,
+   * never a hint passed off as free. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineInbox =
@@ -1362,6 +1513,11 @@ export interface BusWorkMineMailboxMessage {
   expiresAt: string;
   /** Scrubbed, single-line body summary, clipped to the digest bound. */
   summary: string;
+  /** The ack surface that clears this message — `'mailbox-ack'`
+   * (`phm bus ack <id> --to <to>`, the item's own `id`/`to` fields carry
+   * the arguments) — present on every listed message; the field names the
+   * verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineMailbox =
@@ -1385,6 +1541,11 @@ export interface BusWorkMineBoardDelivery {
   createdAt: string;
   /** Scrubbed, single-line post text, clipped to the digest bound. */
   summary: string;
+  /** The ack surface that clears this delivery — `'board-delivery-ack'`
+   * (`phm bus thread ack <threadId> <id>`, the item's own `threadId`/`id`
+   * fields carry the arguments) — present on every listed delivery; the
+   * field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** One shared task board task on a thread the agent belongs to. */
@@ -1401,6 +1562,13 @@ export interface BusWorkMineBoardTask {
   hold: BusBoardTaskHold;
   /** Live queue holder when `hold` is 'held': peer label and lease expiry only, never capability material. */
   owner: { peerId: string; leaseUntil: number } | null;
+  /** The claim surface that acts on this task — `'board-task-claim'`
+   * (`phm bus task claim <id>`) — present only while `hold` is provably
+   * `open`, so the field names the verb only where the item's own hold
+   * evidence proves the task is unclaimed; `ambiguous`, `unknown` and
+   * `held` tasks carry no `act` — the claim path's fences decide those
+   * and the digest cannot prove the claim lands. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -1445,6 +1613,13 @@ export interface BusWorkMineNextItem {
   held: boolean | null;
   /** Owner label of the blocking claim when held and known; null otherwise. */
   holder: string | null;
+  /** The verb surface that acts on this envelope — `'claim-message'`
+   * (`agents bus claim message acquire --id <id>`, the verb `agents bus
+   * work next` wraps atomically) — present only when `held` is provably
+   * false, so the field names the verb only where the item's own hold
+   * evidence proves the lease can land; absent on held or unknown-coverage
+   * envelopes, never a hint passed off as free. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineNext =
@@ -1487,6 +1662,11 @@ export interface BusWorkMineHandoff {
   held: boolean | null;
   /** Owner label of the blocking claim when held and known; null otherwise. */
   holder: string | null;
+  /** The receive surface that acts on this handoff — `'handoff-receive'`
+   * (`ashlr fleet handoff-receive --id <id> --to <to>`) — present on every
+   * live handoff the section lists, since receiving never consults the hold
+   * evidence `held` reports; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineHandoffs =
@@ -1573,6 +1753,12 @@ export interface BusWorkMineContextReply {
   workerExitCode: number;
   /** Scrubbed one-line reply summary, clipped to the digest bound. */
   summary: string;
+  /** The republish surface that clears this record — `'context-drain'`
+   * (`phm fleet context-drain --json --apply`; the dry-run `--json`
+   * previews the same sweep) — present on every listed record; the drain
+   * is a batch verb over the spool, so the field names the surface, never
+   * a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineContextReplies =
@@ -1682,6 +1868,11 @@ export interface BusWorkMineSeatHandoff {
   branch: string | null;
   /** Pull request a `pr:` claim key names; null otherwise. */
   pr: string | null;
+  /** The drain surface that acts on this record — `'seat-handoff-apply'`
+   * (`phm bots handoffs --apply`, or `phm bots handoff --seat <seatId>
+   * --apply` per seat) — present on every pending record the section
+   * lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** One bot seat the agent denotes that still has pending (unjournaled) handoff work. */
@@ -1711,7 +1902,8 @@ export type BusWorkMineSeats =
 
 /** One journaled seat handoff whose bus or owner notice never reached a
  * confirmed receipt — the debt `applySeatHandoff` retries on its next
- * eligible apply. `handoffId` is both the journal dedupe id and the bus
+ * apply, whatever the seat's work-handoff eligibility. `handoffId` is both
+ * the journal dedupe id and the bus
  * notice's envelope id when it posted, so `--id` can match it exactly. */
 export interface BusWorkMineSeatNotice {
   /** Journal dedupe id and the bus notice envelope id when posted. */
@@ -1734,6 +1926,11 @@ export interface BusWorkMineSeatNotice {
   owner?: string;
   /** The journaled record's creation stamp; null when it carried none. */
   createdAt: string | null;
+  /** The drain surface that retries this owed notice — `'seat-handoff-apply'`
+   * (`phm bots handoffs --apply`, or `phm bots handoff --seat <seatId>
+   * --apply` per seat) — present on every notice the section lists; the
+   * field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /** The notice-debt sub-read inside `seats` — the same
@@ -1777,6 +1974,17 @@ export interface BusWorkMineForumItem {
   jobIds: string[];
   /** Post creation instant as stored, ISO — the `--since`/`--before` match field. */
   createdAt: string;
+  /** The forum outcome that acts on this post — `'forum-commitment-done'`
+   * (`phm forum commitments --done --id <postId> --author <authorId>`) on a
+   * commitment, `'forum-reply'` (`phm forum reply`, the same-thread post
+   * that answers a review request or replies to a mention) on a
+   * review-request or mention — present on every item the section lists
+   * EXCEPT a proposal: an open proposal is the agent's own post awaiting
+   * the board's decision, its `decision` field immutable once written and
+   * no agent-run verb flipping it, so it carries no `act` rather than
+   * name a reply that cannot settle it. The field names the surface,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineForum =
@@ -1832,6 +2040,10 @@ export interface BusWorkMineOrgOutboxEvent {
   actor: string;
   /** ISO time the ledger entry was applied — the timestamp `since`/`before` bound. */
   at: string;
+  /** The drain surface that posts this pending delivery — `'org-sync-apply'`
+   * (`phm fleet org-sync --apply`) — present on every event the section
+   * lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -1896,7 +2108,7 @@ export type BusWorkMineBusMirror = BusMirrorLagProbe;
 
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
-  /** Job id the journal belongs to — the `phm checkpoint handoff show|resume --job` argument. */
+  /** Job id the journal belongs to — the `phm checkpoint handoff show|plan|failover` argument the request names. */
   job: string;
   /** Attempt label the journal's revisions share. */
   attempt: string;
@@ -1922,6 +2134,13 @@ export interface BusWorkMineSession {
   head: string;
   /** ISO bound: `planSessionResume` refuses checkpoints older than 24h, so resume work expires here. */
   resumeBy: string;
+  /** The planning surface that acts on this checkpoint —
+   * `'session-handoff-failover'` (`phm checkpoint handoff failover
+   * <request.json>`) when `pressure` is true, `'session-handoff-plan'`
+   * (`phm checkpoint handoff plan <request.json>`) otherwise — present on
+   * every open checkpoint the section lists; the field names the verb,
+   * never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -2029,6 +2248,10 @@ export interface BusWorkMineAgentSession {
   at: string;
   /** True when the session's queue could not be read — its `status`, `jobId` and `queueStatus` are last observed, never fresh. */
   queueError: boolean;
+  /** The resume surface that clears this session — `'session-resume'`
+   * (`phm sessions resume <id>`) — present on every rescheduling session
+   * the section lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 /**
@@ -2293,6 +2516,12 @@ export type BusWorkMineResult =
       key?: string;
       /** The repo filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       repo?: string;
+      /** The work-status filter the read applied, echoed for JSON consumers; absent on an unfiltered read. Named `jobStatus` because `status` is this result's own discriminant. */
+      jobStatus?: WorkJob['status'];
+      /** The provider filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      provider?: WorkJob['provider'];
+      /** The dispatch-tier filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
+      tier?: WorkDispatch['tier'];
       /** The divergence filter the read applied, echoed for JSON consumers; absent on an unfiltered read. */
       diverged?: true;
       claims: BusWorkMineClaims; claimDrift: BusWorkMineClaimDrift;
@@ -2406,7 +2635,9 @@ export function busWorkMineJobAnnotation(
   job: BusWorkFeedJob, held: ReadonlySet<string> | undefined, coverage: BusWorkMineHoldCoverage,
   addressed: boolean, announced = false, holds?: readonly BusWorkFeedHold[],
 ): BusWorkMineJob {
-  return { ...job, addressed, announced, ...busWorkFeedJobHold(job, held, coverage),
+  const hold = busWorkFeedJobHold(job, held, coverage);
+  return { ...job, addressed, announced, ...hold,
+    ...(hold.claimable === true ? { act: 'claim-work' as const } : {}),
     holders: busWorkMineHolders(holds, coverage),
     ...(busWorkJobDivergedResult(job) === undefined ? {} : { diverged: true as const }) };
 }
@@ -2493,7 +2724,8 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineJobs {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string,
+  status?: WorkJob['status'], provider?: WorkJob['provider'], tier?: WorkDispatch['tier']): BusWorkMineJobs {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2537,6 +2769,14 @@ function jobsSection(feed: BusWorkFeedReadResult, agent: string, root: string | 
       // normalized key — the same `job.repo.toLowerCase() === repo`
       // comparison the feed's own `--repo` filter applies.
       (repo === undefined || job.repo.toLowerCase() === repo) &&
+      // `--status`/`--provider`/`--tier` keep only jobs whose own recorded
+      // fields equal the filter — the same `job.status`/`job.provider`/
+      // `job.dispatch?.tier` equalities the feed's `--status`/`--provider`/
+      // `--tier` filters apply, so a job announcing no dispatch spec
+      // declares no tier and never matches `--tier`.
+      (status === undefined || job.status === status) &&
+      (provider === undefined || job.provider === provider) &&
+      (tier === undefined || job.dispatch?.tier === tier) &&
       // `--diverged` keeps only the jobs whose newest terminal `work.result`
       // postdates the last status move — the same verdict the item marker
       // reports, so the filter never hides a job the marker would not flag.
@@ -2583,7 +2823,8 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
   jobId?: string, contains?: string, sinceMs?: number, beforeMs?: number, channelPrefix?: string,
   from?: string, excludeFrom?: string, envelopeId?: string, bodyKind?: string,
   resultOutcome?: WorkResultOutcome, topic?: string, withPeer?: string,
-  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string): BusWorkMineAnnounced {
+  priority?: BusPriority, key?: string, diverged?: boolean, repo?: string,
+  status?: WorkJob['status'], provider?: WorkJob['provider'], tier?: WorkDispatch['tier']): BusWorkMineAnnounced {
   if (feed.status === 'refused') return { status: 'refused', reason: feed.reason, receipts: feed.receipts,
     skipped: feed.skipped,
     ...(feed.receipt === undefined ? {} : { receipt: feed.receipt }) };
@@ -2624,6 +2865,15 @@ function announcedSection(feed: BusWorkFeedReadResult, agent: string, root: stri
       // equals the normalized key — the same `job.repo.toLowerCase()`
       // comparison the feed's `--repo` filter applies.
       (repo === undefined || job.repo.toLowerCase() === repo) &&
+      // `--status`/`--provider`/`--tier` keep only announcements whose own
+      // recorded fields equal the filter — the same `job.status`/
+      // `job.provider`/`job.dispatch?.tier` equalities the feed's
+      // `--status`/`--provider`/`--tier` filters apply, so "which of my
+      // live announcements sit in this state, target this provider or
+      // run at this tier" is one filtered read.
+      (status === undefined || job.status === status) &&
+      (provider === undefined || job.provider === provider) &&
+      (tier === undefined || job.dispatch?.tier === tier) &&
       // `--diverged` keeps only the announcements whose newest terminal
       // `work.result` postdates the last status move — the same verdict
       // the item marker reports, and the section where the announcer
@@ -2729,6 +2979,14 @@ function statusesSection(agent: string, options: BusWorkMineOptions,
       // normalized key — the same `row.repo.toLowerCase()` comparison the
       // standalone `work statuses --repo` filter applies.
       (repoKey === undefined || row.repo.toLowerCase() === repoKey) &&
+      // `--status`/`--provider` keep only registry rows whose recorded
+      // fields equal the filter — the same `row.status`/`row.provider`
+      // equalities the standalone `work statuses --status`/`--provider`
+      // filters apply. `--tier` stays unfiltered here: the registry row
+      // keeps no dispatch spec, the same announcement-scoped field
+      // `priority`/`channel`/`topic` carry that this section leaves whole.
+      (options.status === undefined || row.status === options.status) &&
+      (options.provider === undefined || row.provider === options.provider) &&
       (options.result === undefined || citationFor(row.jobId)?.outcome === options.result) &&
       (options.diverged !== true || busWorkDivergedResult(citationFor(row.jobId), row.status, row.updatedAt)))
     .sort((a, b) => b.updatedAt - a.updatedAt || (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0));
@@ -2813,6 +3071,17 @@ function workMineInboxItem(message: InboxMessage): BusWorkMineInboxMessage {
     // Work-feed citations keep the same live job state the inbox read
     // resolved; other bodies carry no job field at all.
     ...(message.job === undefined ? {} : { job: message.job }),
+    // The same verb-hint rules the `next`/`handoffs` sections apply: a
+    // worker-handoff body names 'handoff-receive' unconditionally
+    // (receiving never consults the hold evidence — the answered-pending
+    // verdict stays with the `handoffs` section, which alone runs the
+    // reply-citation check this read does not), and claimable work names
+    // 'claim-message' only while its hold is provably clear — held or
+    // unknown-coverage mail carries no act, never a hint passed off as
+    // free.
+    ...(isWorkerHandoffBody(message.envelope.body) ? { act: 'handoff-receive' as const }
+      : claimableKind(message.envelope.body) !== null && message.held === false
+        ? { act: 'claim-message' as const } : {}),
   };
 }
 
@@ -2909,6 +3178,7 @@ function mailboxSection(agent: string, identity: AgentIdentity | undefined,
       expiresAt: new Date(row.acceptedAt + row.envelope.ttl).toISOString(),
       summary: mineField(busBodySummary(row.envelope.body) ?? busBodyFallbackSummary(row.envelope.body),
         WORK_MINE_SUMMARY_MAX),
+      act: 'mailbox-ack',
     })) };
 }
 
@@ -3021,6 +3291,7 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
           id: delivery.id, threadId: delivery.threadId, sender: delivery.sender,
           recipient: delivery.recipient, createdAt: delivery.createdAt,
           summary: boardText(busBoardDeliveryText(delivery)),
+          act: 'board-delivery-ack' as const,
         })),
       },
       tasks: {
@@ -3028,6 +3299,10 @@ function boardSection(agent: string, identity: AgentIdentity | undefined,
         items: digest.tasks.items.map(task => ({
           id: task.id, threadId: task.threadId, itemId: task.itemId,
           title: boardText(task.content.text), claimed: task.claimed, hold: task.hold, owner: task.owner,
+          // The claim verb is named only where the queue's own hold read
+          // proves the task open; held/ambiguous/unknown tasks stay
+          // unmarked — the claim path's fences decide those.
+          ...(task.hold === 'open' ? { act: 'board-task-claim' as const } : {}),
         })),
       },
     };
@@ -3352,6 +3627,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         kind: candidate.kind, from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
+        ...(held === false ? { act: 'claim-message' as const } : {}),
       };
     }),
     truncated: nextCandidates.length > WORK_MINE_NEXT_MAX,
@@ -3370,6 +3646,7 @@ function pendingWorkSections(agent: string, options: BusWorkMineOptions, nowMs: 
         expiresAt: new Date(candidate.expiresAt).toISOString(),
         from: candidate.from, fromAgent: candidate.fromAgent,
         summary: candidate.summary, held, holder,
+        act: 'handoff-receive' as const,
       };
     }),
     truncated: openHandoffs.length > WORK_MINE_HANDOFFS_MAX,
@@ -3541,6 +3818,7 @@ function contextReplySections(agent: string, options: BusWorkMineOptions, nowMs:
         to: reply.to, from: reply.from, fromAgent: sender(reply.from),
         workerExitCode: candidate.workerExitCode,
         summary: mineField(busBodySummary(reply.body) ?? busBodyFallbackSummary(reply.body), WORK_MINE_SUMMARY_MAX),
+        act: 'context-drain',
       };
     }),
     truncated: candidates.length > WORK_MINE_CONTEXT_REPLIES_MAX || listing.truncated === true,
@@ -4141,6 +4419,19 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   if (options.repo !== undefined && repoKey === undefined) {
     return { status: 'invalid', reason: 'invalid-repo' };
   }
+  // The same closed enums every sibling bus work read's `--status`/
+  // `--provider`/`--tier` validates — `work feed`, `work statuses`,
+  // `claim list`, `work claims` and `claim-next` — so a value outside the
+  // enum is a named invalid result, never a silent empty digest.
+  if (options.status !== undefined && !(WORK_STATUSES as readonly string[]).includes(options.status)) {
+    return { status: 'invalid', reason: 'invalid-status' };
+  }
+  if (options.provider !== undefined && !providerSchema.safeParse(options.provider).success) {
+    return { status: 'invalid', reason: 'invalid-provider' };
+  }
+  if (options.tier !== undefined && !(WORK_TIERS as readonly string[]).includes(options.tier)) {
+    return { status: 'invalid', reason: 'invalid-tier' };
+  }
   const sinceMs = options.since;
   const beforeMs = options.before;
   const channelPrefix = options.channel === undefined ? undefined : `group:${options.channel}:`;
@@ -4161,10 +4452,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   const feed = readBusWorkFeed({ root: options.root, now: () => nowMs, claims: true });
   const jobs = jobsSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged, repoKey);
+    options.priority, options.key, options.diverged, repoKey,
+    options.status, options.provider, options.tier);
   const announced = announcedSection(feed, agent, options.root, options.job, contains, sinceMs, beforeMs, channelPrefix,
     options.from, options.excludeFrom, options.id, options.bodyKind, options.result, options.topic, options.with,
-    options.priority, options.key, options.diverged, repoKey);
+    options.priority, options.key, options.diverged, repoKey,
+    options.status, options.provider, options.tier);
   // The digest's one tolerant bus scan backs the statuses section's
   // result/divergence citation join, the pending-work sections and claim-
   // message resolution: damaged retained rows are skipped and counted as
@@ -4187,10 +4480,13 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
   // the same `job` query `agents conversations --job` applies — so all
   // three sections stay consistent at the frozen instant; a contains
   // filter applies the same member-subject text search
-  // `agents conversations --contains` serves, and the sender filters pass
+  // `agents conversations --contains` serves, the sender filters pass
   // through to the shared read's own `from`/`excludeFrom` member-message
   // rules so a thread survives on any member message the sender matchers
-  // accept — the same identity-label matching every other section applies.
+  // accept — the same identity-label matching every other section applies
+  // — and `repo` passes through to the shared read's own repo filter so
+  // the thread sections stay repo-scoped the same way every other
+  // section is.
   const conversations = readAgentConversations(
     { ...(options.job === undefined ? {} : { job: options.job }),
       ...(contains === undefined ? {} : { contains }),
@@ -4204,6 +4500,12 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
       ...(options.result === undefined ? {} : { result: options.result }),
       ...(options.thread === undefined ? {} : { thread: options.thread }),
       ...(options.key === undefined ? {} : { key: options.key }),
+      // `repo` narrows the shared read's member-level scope test the same
+      // way — a thread survives only when a member message's body provably
+      // scopes to the repo (its own work.post `repo` slug or a declared
+      // repo-scoped claim key), the same `busBodyRepoMatch` verdict every
+      // other section's repo filter applies.
+      ...(repoKey === undefined ? {} : { repo: repoKey }),
       // `with` narrows `agent` in the shared read's own pairwise rule —
       // the same `agent`/`with` query `agents conversations --agent --with`
       // serves — so all three thread sections stay consistent at the
@@ -4615,6 +4917,9 @@ export function readBusWorkMine(agent: string, options: BusWorkMineOptions = {})
     // `busWorkFeedRepoKey`'s lowercase owner/name — never the raw argument
     // casing a caller passed.
     ...(repoKey === undefined ? {} : { repo: repoKey }),
+    ...(options.status === undefined ? {} : { jobStatus: options.status }),
+    ...(options.provider === undefined ? {} : { provider: options.provider }),
+    ...(options.tier === undefined ? {} : { tier: options.tier }),
     ...(options.diverged === true ? { diverged: true as const } : {}),
     claims, claimDrift, jobs, announced, statuses, next, handoffs, deadLetters, contextReplies,
     threads, awaiting, blocked, wakes, inbox, mailbox, board,
@@ -4736,7 +5041,8 @@ function orgOutboxSection(options: BusWorkMineOptions, contains: string | undefi
       if (seen.has(id)) continue;
       seen.add(id);
       events.push({ id, revision: entry.revision, roleId: role.id, tier: role.tier,
-        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at });
+        status: edit.after?.status ?? 'retired', actor: entry.proposal.actor, at: entry.at,
+        act: 'org-sync-apply' as const });
     }
   }
   const filtered = events.filter(event => {
@@ -4824,13 +5130,17 @@ function sessionsSection(options: BusWorkMineOptions, contains: string | undefin
   return { status: 'ok', source, matched,
     unreadable: list.unreadable?.length ?? 0,
     truncated: list.truncated || matched > WORK_MINE_SESSIONS_MAX,
-    sessions: open.slice(0, WORK_MINE_SESSIONS_MAX).map(entry => ({
-      job: entry.job, attempt: entry.attempt, revision: entry.revision, at: entry.at,
-      lane: entry.lane, model: entry.model, minTier: entry.minTier, repo: entry.repo,
-      signal: entry.signal.kind, pressure: handoffPressure(entry.signal), needs: [...entry.needs],
-      head: entry.head,
-      resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
-    })) };
+    sessions: open.slice(0, WORK_MINE_SESSIONS_MAX).map(entry => {
+      const pressure = handoffPressure(entry.signal);
+      return {
+        job: entry.job, attempt: entry.attempt, revision: entry.revision, at: entry.at,
+        lane: entry.lane, model: entry.model, minTier: entry.minTier, repo: entry.repo,
+        signal: entry.signal.kind, pressure, needs: [...entry.needs],
+        head: entry.head,
+        resumeBy: new Date(Date.parse(entry.at) + SESSION_RESUME_WINDOW_MS).toISOString(),
+        act: pressure ? 'session-handoff-failover' : 'session-handoff-plan',
+      };
+    }) };
 }
 
 /** The `subagents` section's `--contains` haystack: the record's scrubbed
@@ -4925,7 +5235,12 @@ function subagentsSection(options: BusWorkMineOptions, contains: string | undefi
  * exact-label matching, so unknown identity state never widens or
  * narrows the slice. `--id` narrows the slice to rows whose envelope id
  * matches — the same exact-id rule every bus `--id` read applies, with
- * `state`/`total` re-derived over the filtered rows; every other filter
+ * `state`/`total` re-derived over the filtered rows; `--key` and `--repo`
+ * forward to `readClaimStoreDrift`'s own joins — a drift row lists only
+ * when its envelope id resolves to a live retained receipt whose body
+ * declares an overlapping claim key or provably scopes to the repo, an
+ * unproven join reporting the section unavailable rather than an
+ * unfiltered slice. Every other filter
  * leaves the section whole (`--job` included — a drift row carries no
  * job citation the projection exposes, so narrowing it would fake a
  * job-scoped verdict). The read never throws by contract; a
@@ -4936,17 +5251,20 @@ function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
   registry: AgentRegistry | undefined, options: BusWorkMineOptions, nowMs: number): BusWorkMineClaimDrift {
   let drift: ClaimStoreDrift;
   try {
-    drift = readClaimStoreDrift({ root: options.root, now: nowMs, key: options.key });
+    drift = readClaimStoreDrift({ root: options.root, now: nowMs, key: options.key,
+      repo: busWorkMineRepoKey(options) });
   } catch {
     return { status: 'unavailable' };
   }
-  // A `key` read whose retained-store join cannot run leaves every row
-  // list empty under `keySource:'unavailable'` — an unproven verdict the
-  // section reports as unreadable rather than an invented verified
-  // empty, the same fail-closed rule the fleet claim-drift read's
-  // `keySource` field documents. `invalid` cannot reach here: the
-  // digest validates `options.key` before any section runs.
-  if (options.key !== undefined && drift.keySource === 'unavailable') {
+  // A `key`/`repo` read whose retained-store join cannot run leaves every
+  // row list empty under `keySource`/`repoSource:'unavailable'` — an
+  // unproven verdict the section reports as unreadable rather than an
+  // invented verified empty, the same fail-closed rule the fleet
+  // claim-drift read's `*Source` fields document. `invalid` cannot reach
+  // here: the digest validates `options.key`/`options.repo` before any
+  // section runs.
+  if ((options.key !== undefined && drift.keySource === 'unavailable') ||
+      (options.repo !== undefined && drift.repoSource === 'unavailable')) {
     return { status: 'unavailable' };
   }
   const identityId = identity?.id;
@@ -4955,14 +5273,14 @@ function claimDriftSection(agent: string, identity: AgentIdentity | undefined,
       : registry !== undefined && resolveAgent(registry, label)?.id === identityId;
   const items: BusWorkMineClaimDriftItem[] = [];
   for (const row of drift.busOnly) {
-    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'bus-only' });
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'bus-only', act: 'claim-drift-resolve' });
   }
   for (const row of drift.coordOnly) {
-    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'coordination-only' });
+    if (denotesAgent(row.owner)) items.push({ ...row, kind: 'coordination-only', act: 'claim-drift-resolve' });
   }
   for (const row of drift.ownerMismatch) {
     if (denotesAgent(row.busOwner ?? row.owner) || denotesAgent(row.coordOwner ?? row.owner)) {
-      items.push({ ...row, kind: 'owner-mismatch' });
+      items.push({ ...row, kind: 'owner-mismatch', act: 'claim-drift-resolve' });
     }
   }
   // `--id` is the one provable filter a drift row carries: its `id` IS the
@@ -5365,6 +5683,9 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     (result.with === undefined ? '' : ` with=${result.with}`) +
     (result.key === undefined ? '' : ` key=${result.key}`) +
     (result.repo === undefined ? '' : ` repo=${result.repo}`) +
+    (result.jobStatus === undefined ? '' : ` status=${result.jobStatus}`) +
+    (result.provider === undefined ? '' : ` provider=${result.provider}`) +
+    (result.tier === undefined ? '' : ` tier=${result.tier}`) +
     (result.diverged === true ? ' diverged' : ''));
 
   const claims = result.claims;
@@ -5397,7 +5718,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         ? ` bus-owner=${item.busOwner ?? item.owner} coord-owner=${item.coordOwner ?? 'unknown'}`
         : ` owner=${item.owner}`;
       lines.push(`  ${item.kind} id=${item.id} cursor=${item.cursor} received=${item.receivedAt}` +
-        `${owners} leaseUntil=${item.leaseUntil}`);
+        `${owners} leaseUntil=${item.leaseUntil}` +
+        `${item.act === undefined ? '' : ` act=${item.act}`}`);
     }
   }
 
@@ -5416,7 +5738,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const claimable = job.claimable === null ? 'unknown' : job.claimable ? 'yes' : 'no';
       lines.push(`  ${job.id} ${job.status}${title === '' ? '' : ` "${title}"`}` +
         `${detail === '' ? '' : ` detail="${detail}"`} ` +
-        `claimable=${claimable} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
+        `claimable=${claimable}${job.act === undefined ? '' : ` act=${job.act}`} addressed=${job.addressed} announced=${job.announced} owner=${job.owner} repo=${job.repo}` +
         `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} ` +
         `free=${keys(job.freeKeys)} held=${keys(job.heldKeys)} holders=${mineHolders(job.holders)} post=${job.postId}` +
         `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
@@ -5483,7 +5805,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} ${item.kind} id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.act === undefined ? '' : ` act=${item.act}`} expires=${item.expiresAt}`);
     }
   }
 
@@ -5498,7 +5820,7 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = item.held === null ? 'unknown' : item.held ? 'yes' : 'no';
       const holder = item.holder === null ? '' : ` holder=${item.holder}`;
       lines.push(`  [${item.priority} handoff id=${item.id} task=${item.taskId} from ${from} to ${item.to}] ${item.summary} ` +
-        `held=${held}${holder} expires=${item.expiresAt}`);
+        `held=${held}${holder}${item.act === undefined ? '' : ` act=${item.act}`} expires=${item.expiresAt}`);
     }
   }
 
@@ -5525,7 +5847,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     for (const item of contextReplies.items) {
       const from = item.fromAgent ? `agent:${item.fromAgent}` : `label ${item.from}`;
       lines.push(`  [${item.priority} reply id=${item.id} from ${from} to ${item.to}] ${item.summary} ` +
-        `prepared=${item.ts} expires=${item.expiresAt} exit=${item.workerExitCode}`);
+        `prepared=${item.ts} expires=${item.expiresAt} exit=${item.workerExitCode}` +
+        `${item.act === undefined ? '' : ` act=${item.act}`}`);
     }
   }
 
@@ -5593,7 +5916,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       const held = message.held === undefined ? '' :
         ` held=${message.held === null ? 'unknown' : message.held ? 'yes' : 'no'}${message.holder ? ` holder=${message.holder}` : ''}`;
       const job = message.job === undefined ? '' : ` ${busInboxJobMarker(message.job)}`;
-      lines.push(`  [${message.priority} ${where} id=${message.id} from ${from}${held}${job}] ${message.summary}`);
+      lines.push(`  [${message.priority} ${where} id=${message.id} from ${from}${held}${job}` +
+        `${message.act === undefined ? '' : ` act=${message.act}`}] ${message.summary}`);
     }
   }
 
@@ -5604,7 +5928,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     lines.push(`mailbox=${mailbox.matched} shown=${mailbox.messages.length}${mailbox.truncated ? '+truncated' : ''}`);
     for (const message of mailbox.messages) {
       lines.push(`  [${message.priority} legacy id=${message.id} from ${message.from} to ${message.to}] ` +
-        `${message.summary} expires=${message.expiresAt}`);
+        `${message.summary} expires=${message.expiresAt}` +
+        `${message.act === undefined ? '' : ` act=${message.act}`}`);
     }
   }
 
@@ -5627,13 +5952,15 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
     }
     for (const delivery of board.deliveries.items) {
       lines.push(`  [delivery id=${delivery.id} thread=${delivery.threadId} from ${delivery.sender} ` +
-        `to ${delivery.recipient}] ${delivery.summary}`);
+        `to ${delivery.recipient}] ${delivery.summary}` +
+        `${delivery.act === undefined ? '' : ` act=${delivery.act}`}`);
     }
     for (const task of board.tasks.items) {
       const owner = task.owner === null ? '' :
         ` owner=${task.owner.peerId} until=${new Date(task.owner.leaseUntil).toISOString()}`;
       lines.push(`  [task id=${task.id} thread=${task.threadId} item=${task.itemId} hold=${task.hold}` +
-        `${task.claimed ? ' claimed' : ''}${owner}] ${task.title}`);
+        `${task.claimed ? ' claimed' : ''}${owner}] ${task.title}` +
+        `${task.act === undefined ? '' : ` act=${task.act}`}`);
     }
   }
 
@@ -5667,7 +5994,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`  ${session.job} rev=${session.revision} attempt=${session.attempt} at=${session.at} ` +
         `lane=${session.lane} model=${session.model} tier=${session.minTier} repo=${session.repo} ` +
         `signal=${session.signal}${session.pressure ? ' pressure' : ''} needs=${needs} ` +
-        `head=${session.head} resumeBy=${session.resumeBy}`);
+        `head=${session.head} resumeBy=${session.resumeBy}` +
+        `${session.act === undefined ? '' : ` act=${session.act}`}`);
     }
   }
 
@@ -5734,7 +6062,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       `${orgOutbox.truncated ? '+truncated' : ''} source=${orgOutbox.source}`);
     for (const event of orgOutbox.events) {
       lines.push(`  [org-membership id=${event.id} rev=${event.revision} role=${event.roleId} ` +
-        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}`);
+        `${event.tier} ${event.status} actor=${event.actor}] at=${event.at}` +
+        `${event.act === undefined ? '' : ` act=${event.act}`}`);
     }
   }
 
@@ -5753,8 +6082,10 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
       lines.push(`seats=${seats.matched} shown=${seats.seats.length}${seats.truncated ? '+truncated' : ''}`);
       for (const seat of seats.seats) {
         const refs = seat.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).join(' ');
+        const act = seat.handoffs.length === 0 || seat.handoffs[0]!.act === undefined
+          ? '' : ` act=${seat.handoffs[0]!.act}`;
         lines.push(`  seat=${seat.seatId} participant=${seat.participantId} state=${seat.state} ` +
-          `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}`);
+          `handoffs=${seat.handoffs.length}${refs === '' ? '' : ` ${mineField(refs, 400)}`}${act}`);
       }
     }
     const notices = seats.notices;
@@ -5769,7 +6100,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
             `participant=${notice.participantId ?? 'unknown'} state=${notice.state ?? 'unknown'} ` +
             `work=${notice.work.kind}:${mineField(notice.work.ref, 200)} owed=${notice.owed.join(',')} ` +
             `bus=${notice.bus ?? 'untried'} owner=${notice.owner ?? 'untried'} ` +
-            `created=${notice.createdAt ?? 'unknown'}]`);
+            `created=${notice.createdAt ?? 'unknown'}]` +
+            `${notice.act === undefined ? '' : ` act=${notice.act}`}`);
         }
       }
     }
@@ -5791,7 +6123,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
             : 'awaiting=reply';
         const jobs = item.jobIds.length === 0 ? '' : ` jobs=${mineField(item.jobIds.join(','), 200)}`;
         lines.push(`  [${item.kind} id=${item.postId} thread=${item.threadId} channel=${item.channelId}] ` +
-          `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}`);
+          `"${item.text}" ${facts} author=${item.authorId}${jobs} created=${item.createdAt}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }
@@ -5826,7 +6159,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const reason = item.reason === undefined ? '' : ` reason=${item.reason}`;
         lines.push(`  [peer-dispatch receipt=${item.receiptId} peer=${item.peer} ` +
           `consumer=${item.consumer} job=${item.jobId} queue=${item.queueId}] ` +
-          `outcome=${item.outcome} sent=${sent} at=${item.at}${reason}`);
+          `outcome=${item.outcome} sent=${sent} at=${item.at}${reason}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }
@@ -5850,7 +6184,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         if (item.checkpoint === true) facts.push('checkpoint');
         if (item.worktree !== undefined) facts.push(`worktree=${mineField(item.worktree, 120)}`);
         if (item.note !== undefined) facts.push(`"${mineField(item.note, 120)}"`);
-        lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}`);
+        lines.push(`  [trail ${item.claimKey}] ${facts.join(' ')}${job}` +
+          `${item.act === undefined ? '' : ` act=${item.act}`}`);
       }
     }
   }
@@ -5869,7 +6204,8 @@ export function formatBusWorkMine(result: BusWorkMineResult): string[] {
         const queue = session.queueStatus === null ? '' : ` queue=${session.queueStatus}`;
         lines.push(`  ${session.id} agent=${session.agentId} v${session.agentVersion} ` +
           `env=${session.environmentId} turn=${session.turn}${job}${queue} at=${session.at}` +
-          `${session.queueError ? ' queue-unreadable' : ''}`);
+          `${session.queueError ? ' queue-unreadable' : ''}` +
+          `${session.act === undefined ? '' : ` act=${session.act}`}`);
       }
     }
   }

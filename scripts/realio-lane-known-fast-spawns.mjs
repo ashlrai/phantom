@@ -90,4 +90,8 @@ export const KNOWN_FAST_SPAWN_FILES = [
   // network); each readTodos case then runs one bounded `git grep -l`.
   // 0.24s file total.
   'test/fleet-supply-todos.test.ts', // <0.5s file total
+  // 2026-12-01: five cases, each a `git init`+commit fixture plus bounded
+  // sparse-checkout/ls-files spawns in temp dirs (no network); the two
+  // command cases run cmdFleetSupplyWork in-process. 0.3s file total.
+  'test/fleet-supply-sparse.test.ts', // <0.5s file total
 ];

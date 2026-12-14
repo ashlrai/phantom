@@ -64,7 +64,7 @@ import { agentLabels, agentRefAddressMatcher, readAgentRegistry, resolveAgent } 
 import { claimKeyRepoMatch, claimKeysOverlap } from './bus-v2-schema.js';
 import { readTrailClaims, type TrailClaimsRead, type TrailClaimView } from '../stigmergy.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { busWorkMineRepoKey, type BusWorkMineOptions } from './bus-work-mine.js';
+import { busWorkMineRepoKey, type BusWorkMineActVerb, type BusWorkMineOptions } from './bus-work-mine.js';
 
 /** Expired trail markers a digest shows, freshest heartbeat first; `matched` keeps the true total inside the bounded scan. */
 const WORK_MINE_TRAIL_MAX = 20;
@@ -97,6 +97,11 @@ export interface BusWorkMineTrailItem {
   createdAt: number;
   /** Marker last-update instant, epoch ms. */
   updatedAt: number;
+  /** The pickup surface that acts on this marker — `'trail-claim'`
+   * (`phm trail claim <claimKey> --owner <agent>`; `phm trail resume
+   * <claimKey>` reads a saved checkpoint first) — present on every expired
+   * marker the section lists; the field names the verb, never a grant. */
+  act?: BusWorkMineActVerb;
 }
 
 export type BusWorkMineTrail =
@@ -187,6 +192,7 @@ function trailItem(claim: TrailClaimView, denoted: ReadonlySet<string>): BusWork
     heartbeatAgeMs: claim.heartbeatAgeMs,
     createdAt: claim.createdAt,
     updatedAt: claim.updatedAt,
+    act: 'trail-claim' as const,
   };
   if (claim.jobId !== undefined) item.jobId = claim.jobId;
   const note = claim.note === undefined ? '' : trailField(claim.note, WORK_MINE_TRAIL_FIELD_MAX);

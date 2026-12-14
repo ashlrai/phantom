@@ -243,14 +243,17 @@ describe('readBusWorkMine', () => {
     expect(result.jobs.open).toBe(3);
     expect(result.jobs.truncated).toBe(false);
     const byId = new Map(result.jobs.jobs.map(entry => [entry.id, entry]));
-    expect(byId.get('RQ-M-1')).toMatchObject({ claimable: true, addressed: false, announced: true,
+    expect(byId.get('RQ-M-1')).toMatchObject({ claimable: true, act: 'claim-work',
+      addressed: false, announced: true,
       freeKeys: ['queue:RQ-M-1'], heldKeys: [], status: 'queued' });
-    // Both declared keys are held (one by nova, one by atlas): not claimable.
+    // Both declared keys are held (one by nova, one by atlas): not claimable,
+    // so no claim verb is named.
     expect(byId.get('RQ-M-2')).toMatchObject({ claimable: false, addressed: false, announced: true,
       freeKeys: [], heldKeys: ['queue:RQ-M-2', 'repo:a/b'] });
+    expect(byId.get('RQ-M-2')).not.toHaveProperty('act');
     // Announced to agent:atlas, so the address resolves to this identity; nova announced it.
-    expect(byId.get('RQ-M-3')).toMatchObject({ claimable: true, addressed: true, announced: false,
-      freeKeys: ['queue:RQ-M-3'], heldKeys: [] });
+    expect(byId.get('RQ-M-3')).toMatchObject({ claimable: true, act: 'claim-work', addressed: true,
+      announced: false, freeKeys: ['queue:RQ-M-3'], heldKeys: [] });
     expect(byId.has('RQ-M-4')).toBe(false);
 
     // Wakes: the hint addressed to atlas under any of its labels.
@@ -1162,17 +1165,22 @@ describe('readBusWorkMine', () => {
     if (result.status !== 'ok' || result.inbox.status !== 'ok') throw new Error('unreachable');
     const byId = new Map(result.inbox.messages.map(message => [message.id, message]));
     expect(byId.get('w-held')).toMatchObject({ held: true, holder: 'nova' });
-    expect(byId.get('w-free')).toMatchObject({ held: false, holder: null });
-    expect(byId.get('ho-m-2')).toMatchObject({ held: false, holder: null });
+    // Held claimable mail names no claim verb; provably-free work names
+    // 'claim-message' and every worker-handoff names 'handoff-receive' —
+    // the same rules the next/handoffs sections apply.
+    expect(byId.get('w-held')).not.toHaveProperty('act');
+    expect(byId.get('w-free')).toMatchObject({ held: false, holder: null, act: 'claim-message' });
+    expect(byId.get('ho-m-2')).toMatchObject({ held: false, holder: null, act: 'handoff-receive' });
     expect(byId.get('dm-plain-1')?.held).toBeUndefined();
     expect(byId.get('dm-plain-1')?.holder).toBeUndefined();
+    expect(byId.get('dm-plain-1')).not.toHaveProperty('act');
 
     // The human line shows the same evidence inside the bracket the inbox
     // frame uses, and plain mail stays unchanged.
     const lines = formatBusWorkMine(result);
     expect(lines.find(text => text.includes('id=w-held'))).toContain('held=yes holder=nova');
-    expect(lines.find(text => text.includes('id=w-free'))).toContain('held=no');
-    expect(lines.find(text => text.includes('id=ho-m-2'))).toContain('held=no');
+    expect(lines.find(text => text.includes('id=w-free'))).toContain('held=no act=claim-message');
+    expect(lines.find(text => text.includes('id=ho-m-2'))).toContain('act=handoff-receive');
     const plain = lines.find(text => text.includes('id=dm-plain-1'))!;
     expect(plain).not.toContain('held=');
   });
@@ -1190,8 +1198,10 @@ describe('readBusWorkMine', () => {
     const result = readBusWorkMine('atlas', options);
     expect(result.status).toBe('ok');
     if (result.status !== 'ok' || result.inbox.status !== 'ok') throw new Error('unreachable');
-    expect(result.inbox.messages.find(message => message.id === 'w-unk'))
-      .toMatchObject({ held: null, holder: null });
+    const unknown = result.inbox.messages.find(message => message.id === 'w-unk');
+    expect(unknown).toMatchObject({ held: null, holder: null });
+    // Unknown hold coverage names no claim verb — never a hint passed off as free.
+    expect(unknown).not.toHaveProperty('act');
     expect(formatBusWorkMine(result).find(text => text.includes('id=w-unk'))).toContain('held=unknown');
   });
 
@@ -1286,8 +1296,12 @@ describe('readBusWorkMine', () => {
     expect(result.next.items[0]).toMatchObject({ priority: 'P0', kind: 'work',
       from: 'agent:nova', fromAgent: 'nova', held: true, holder: 'nova' });
     expect(result.next.items[0]!.summary).toContain('fake work w-high-1');
-    expect(result.next.items[1]).toMatchObject({ id: 'w-high-2', priority: 'P0', held: false, holder: null });
+    // Only the provably-free envelope names its claim verb; held ones stay silent.
+    expect(result.next.items[0]).not.toHaveProperty('act');
+    expect(result.next.items[1]).toMatchObject({ id: 'w-high-2', priority: 'P0', held: false,
+      holder: null, act: 'claim-message' });
     expect(result.next.items[2]).toMatchObject({ id: 'w-low', priority: 'P3', held: true, holder: 'ghost' });
+    expect(result.next.items[2]).not.toHaveProperty('act');
     expect(result.next.items[0]!.ts).toBe(new Date(options.clock.now).toISOString());
     expect(Date.parse(result.next.items[0]!.expiresAt)).toBeGreaterThan(Date.parse(result.next.items[0]!.ts));
     // The digest is read-only: the preview never takes or releases a claim.
@@ -1346,11 +1360,14 @@ describe('readBusWorkMine', () => {
     // Claim order: P0 first, then the two P2 labels in cursor order.
     expect(result.handoffs.items.map(item => item.id)).toEqual(['ho-p0', 'ho-p2', 'ho-alias']);
     expect(result.handoffs.items[0]).toMatchObject({ taskId: 'RQ-H-1', priority: 'P0',
-      from: 'agent:nova', fromAgent: 'nova', held: false, holder: null });
+      from: 'agent:nova', fromAgent: 'nova', held: false, holder: null, act: 'handoff-receive' });
     expect(result.handoffs.items[0]!.summary).toContain('handoff task RQ-H-1');
     expect(result.handoffs.items[0]!.summary).toContain('take the alpha task');
-    expect(result.handoffs.items[1]).toMatchObject({ taskId: 'RQ-H-2', held: true, holder: 'nova' });
-    expect(result.handoffs.items[2]).toMatchObject({ taskId: 'RQ-H-3', held: false });
+    // Receiving never consults the hold evidence, so even the held handoff names its verb.
+    expect(result.handoffs.items[1]).toMatchObject({ taskId: 'RQ-H-2', held: true, holder: 'nova',
+      act: 'handoff-receive' });
+    expect(result.handoffs.items[2]).toMatchObject({ taskId: 'RQ-H-3', held: false,
+      act: 'handoff-receive' });
     for (const item of result.handoffs.items) {
       expect(item.id).toMatch(/^ho-/);
       expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
@@ -2204,7 +2221,8 @@ describe('readBusWorkMine', () => {
     // Claim order: the P0 reply first, then preparedAt order.
     expect(result.contextReplies.items.map(item => item.id)).toEqual(['cr-p0', 'cr-alias']);
     expect(result.contextReplies.items[0]).toMatchObject({
-      to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova', priority: 'P0', workerExitCode: 0 });
+      to: 'agent:atlas', from: 'agent:nova', fromAgent: 'nova', priority: 'P0', workerExitCode: 0,
+      act: 'context-drain' });
     expect(result.contextReplies.items[0]!.summary).toContain('cr-p0');
     for (const item of result.contextReplies.items) {
       expect(Date.parse(item.expiresAt)).toBeGreaterThan(Date.parse(item.ts));
@@ -2212,7 +2230,7 @@ describe('readBusWorkMine', () => {
     const rendered = formatBusWorkMine(result);
     expect(rendered.some(line => line.startsWith('context-replies=2 shown=2'))).toBe(true);
     expect(rendered.some(line => line.includes('[P0 reply id=cr-p0 from agent:nova to agent:atlas]')
-      && line.includes('cr-p0') && line.includes('exit=0'))).toBe(true);
+      && line.includes('cr-p0') && line.includes('exit=0') && line.includes('act=context-drain'))).toBe(true);
     // ghost's own digest sees only its own spooled reply, never atlas's.
     const other = readBusWorkMine('ghost', options);
     expect(other.status).toBe('ok');
@@ -5903,12 +5921,18 @@ describe('readBusWorkMine', () => {
     expect(result.wakes).toMatchObject({ status: 'ok', matched: 1 });
     if (result.wakes.status !== 'ok') throw new Error('unreachable');
     expect(result.wakes.wakes.map(row => row.id)).toEqual(['res-keyed']);
-    // The note-free/res-keyed thread survives on its repo-proving member
-    // while repo-less exchanges stay whole — the conversations read
-    // exposes no repo-scoped filter.
-    expect(result.threads).toEqual(all.threads);
-    expect(result.awaiting).toEqual(all.awaiting);
-    expect(result.blocked).toEqual(all.blocked);
+    // The three thread sections share the conversations read's repo
+    // filter: a thread survives only when a member body provably scopes
+    // to a/b — the ghost a/b post's ask to atlas and atlas's own a/b
+    // announcement ask — while the c/d threads and every repo-less
+    // exchange (the handoff, the claimable work) drop.
+    expect(result.threads).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.threads.status !== 'ok') throw new Error('unreachable');
+    expect(result.threads.items.map(item => item.id)).toEqual(['job:RQ-R-MINE']);
+    expect(result.awaiting).toMatchObject({ status: 'ok', matched: 1 });
+    if (result.awaiting.status !== 'ok') throw new Error('unreachable');
+    expect(result.awaiting.items.map(item => item.id)).toEqual(['job:RQ-R-ANN-IN']);
+    expect(result.blocked).toMatchObject({ status: 'ok', matched: 0 });
     // The fleet-wide context sections stay whole; the no-repo-evidence
     // pending sections report honestly empty — 'ok' or the verified-empty
     // 'missing' each section's own read state uses.
@@ -5972,6 +5996,186 @@ describe('readBusWorkMine', () => {
     expect(readBusWorkMine('atlas', { ...options, repo: 'bad repo' }))
       .toEqual({ status: 'invalid', reason: 'invalid-repo' });
   });
+
+  it('filters the digest\'s job sections by recorded status, provider and dispatch tier', async () => {
+    const options = setup(Date.now());
+    register(options, 'atlas', 'nova', 'ghost');
+    registerAgentIdentity({ handle: 'atlas', runtime: { cli: 'claude', provider: 'claude', model: null } }, options);
+    registerAgentIdentity({ handle: 'nova', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+    registerAgentIdentity({ handle: 'ghost', runtime: { cli: 'codex', provider: 'codex-personal', model: null } }, options);
+
+    // atlas's own announcements (the announced section): distinct provider,
+    // dispatch-tier and status combos. RQ-F-C declares no dispatch spec, so
+    // no --tier value can ever match it.
+    const announceAttrs = async (from: string, jobId: string,
+      provider: 'claude' | 'devin' | 'glm',
+      tier: 'fast' | 'mid' | 'work' | 'frontier' | undefined,
+      to?: string): Promise<void> => {
+      const result = await announceWork({ from, jobId, title: `Job ${jobId}`, repo: 'a/b',
+        claimKeys: [`queue:${jobId}`], provider,
+        ...(tier === undefined ? {} : { dispatch: { tier, scope: 'test scope', acceptance: 'test acceptance' } }),
+        ...(to === undefined ? {} : { to }), id: `post-${jobId}` }, options);
+      expect(result.status).toBe('posted');
+    };
+    await announceAttrs('atlas', 'RQ-F-A', 'claude', 'fast');
+    await announceAttrs('atlas', 'RQ-F-B', 'devin', 'work');
+    await announceAttrs('atlas', 'RQ-F-C', 'claude', undefined);
+    // ghost's announcements addressed to atlas (the jobs section): open,
+    // claimable, each with its own provider/tier pair.
+    await announceAttrs('ghost', 'RQ-F-D', 'devin', 'fast', 'agent:atlas');
+    await announceAttrs('ghost', 'RQ-F-E', 'glm', 'frontier', 'agent:atlas');
+    options.clock.now += 1_000;
+    // RQ-F-A moves to running: out of the open jobs set, still announced
+    // because running is non-terminal.
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-A', status: 'running', id: 'ws-fa' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    // RQ-F-B and RQ-F-C record queued/blocked so the durable registry keeps
+    // a row per job after the feed forgets them; ghost's pair stays
+    // announcement-only so atlas's statuses slice never sees them. Distinct
+    // stamps keep the registry's newest-first order deterministic.
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-B', status: 'queued', id: 'ws-fb' }, options))
+      .toMatchObject({ status: 'posted' });
+    options.clock.now += 1_000;
+    expect(await updateWorkStatus({ from: 'atlas', jobId: 'RQ-F-C', status: 'blocked', id: 'ws-fc' }, options))
+      .toMatchObject({ status: 'posted' });
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    // The open set is every queued/rescheduled feed job with claim keys —
+    // atlas's own RQ-F-B plus ghost's addressed pair; RQ-F-A runs and
+    // RQ-F-C reads blocked, so neither is claimable.
+    expect(all.jobs).toMatchObject({ status: 'ok', open: 3 });
+    expect(all.announced).toMatchObject({ status: 'ok', matched: 3 });
+    expect(all.statuses).toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(all.jobStatus).toBeUndefined();
+    expect(all.provider).toBeUndefined();
+    expect(all.tier).toBeUndefined();
+
+    // --status keeps feed jobs whose recorded status equals the filter:
+    // running drops both open ghost jobs but keeps atlas's own running
+    // announcement; queued keeps the two open jobs and only RQ-F-B —
+    // RQ-F-C's blocked status move already took it out of the queued set.
+    const running = readBusWorkMine('atlas', { ...options, status: 'running' });
+    expect(running.status).toBe('ok');
+    if (running.status !== 'ok') throw new Error('unreachable');
+    expect(running.jobStatus).toBe('running');
+    expect(running.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(running.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (running.announced.status !== 'ok') throw new Error('unreachable');
+    expect(running.announced.items.map(item => item.id)).toEqual(['RQ-F-A']);
+    const queued = readBusWorkMine('atlas', { ...options, status: 'queued' });
+    expect(queued.status).toBe('ok');
+    if (queued.status !== 'ok') throw new Error('unreachable');
+    expect(queued.jobs).toMatchObject({ status: 'ok', open: 3 });
+    expect(queued.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (queued.announced.status !== 'ok') throw new Error('unreachable');
+    expect(queued.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+    // blocked keeps RQ-F-C alone — the status its own move recorded.
+    const blocked = readBusWorkMine('atlas', { ...options, status: 'blocked' });
+    expect(blocked.status).toBe('ok');
+    if (blocked.status !== 'ok') throw new Error('unreachable');
+    expect(blocked.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (blocked.announced.status !== 'ok') throw new Error('unreachable');
+    expect(blocked.announced.items.map(item => item.id)).toEqual(['RQ-F-C']);
+
+    // --provider keeps feed jobs whose recorded provider equals the filter:
+    // devin keeps the two open devin jobs — atlas's own RQ-F-B and ghost's
+    // addressed RQ-F-D — plus atlas's RQ-F-B announcement; claude keeps no
+    // open job and atlas's RQ-F-A/C announcements.
+    const devin = readBusWorkMine('atlas', { ...options, provider: 'devin' });
+    expect(devin.status).toBe('ok');
+    if (devin.status !== 'ok') throw new Error('unreachable');
+    expect(devin.provider).toBe('devin');
+    expect(devin.jobs).toMatchObject({ status: 'ok', open: 2 });
+    if (devin.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(devin.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-B', 'RQ-F-D']);
+    expect(devin.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (devin.announced.status !== 'ok') throw new Error('unreachable');
+    expect(devin.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+    const claude = readBusWorkMine('atlas', { ...options, provider: 'claude' });
+    expect(claude.status).toBe('ok');
+    if (claude.status !== 'ok') throw new Error('unreachable');
+    expect(claude.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(claude.announced).toMatchObject({ status: 'ok', matched: 2 });
+    if (claude.announced.status !== 'ok') throw new Error('unreachable');
+    expect(claude.announced.items.map(item => item.id).sort()).toEqual(['RQ-F-A', 'RQ-F-C']);
+
+    // --tier keeps feed jobs whose dispatch spec declares the tier: fast
+    // keeps ghost's RQ-F-D and atlas's RQ-F-A; work keeps only RQ-F-B; the
+    // spec-less RQ-F-C never matches any tier.
+    const fast = readBusWorkMine('atlas', { ...options, tier: 'fast' });
+    expect(fast.status).toBe('ok');
+    if (fast.status !== 'ok') throw new Error('unreachable');
+    expect(fast.tier).toBe('fast');
+    expect(fast.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (fast.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(fast.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-D']);
+    expect(fast.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (fast.announced.status !== 'ok') throw new Error('unreachable');
+    expect(fast.announced.items.map(item => item.id)).toEqual(['RQ-F-A']);
+    const work = readBusWorkMine('atlas', { ...options, tier: 'work' });
+    expect(work.status).toBe('ok');
+    if (work.status !== 'ok') throw new Error('unreachable');
+    expect(work.jobs).toMatchObject({ status: 'ok', open: 1 });
+    if (work.jobs.status !== 'ok') throw new Error('unreachable');
+    expect(work.jobs.jobs.map(job => job.id)).toEqual(['RQ-F-B']);
+    expect(work.announced).toMatchObject({ status: 'ok', matched: 1 });
+    if (work.announced.status !== 'ok') throw new Error('unreachable');
+    expect(work.announced.items.map(item => item.id)).toEqual(['RQ-F-B']);
+
+    // The human header echoes the applied filters like every sibling read.
+    expect(formatBusWorkMine(running)[0]).toContain(' status=running');
+    expect(formatBusWorkMine(devin)[0]).toContain(' provider=devin');
+    expect(formatBusWorkMine(fast)[0]).toContain(' tier=fast');
+    expect(formatBusWorkMine(all)[0]).not.toContain(' status=');
+
+    // Values outside the feed vocabularies are invalid before any store
+    // read, never a silently-empty match.
+    expect(readBusWorkMine('atlas', { ...options, status: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-status' });
+    expect(readBusWorkMine('atlas', { ...options, provider: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-provider' });
+    expect(readBusWorkMine('atlas', { ...options, tier: 'bogus' as never }))
+      .toEqual({ status: 'invalid', reason: 'invalid-tier' });
+
+    // Roll the clock past the work TTL: the feed forgets every job and the
+    // durable registry rows are the only trace. --status/--provider keep
+    // registry rows whose recorded fields equal the filter; --tier leaves
+    // the section whole because the row carries no dispatch spec — the
+    // same honest-unknown the announcement-scoped filters apply.
+    options.clock.now += 8 * 24 * 60 * 60 * 1000;
+    const forgotten = readBusWorkMine('atlas', options);
+    expect(forgotten.status).toBe('ok');
+    if (forgotten.status !== 'ok') throw new Error('unreachable');
+    expect(forgotten.jobs).toMatchObject({ status: 'ok', open: 0 });
+    expect(forgotten.announced).toMatchObject({ status: 'ok', matched: 0 });
+    expect(forgotten.statuses).toMatchObject({ status: 'ok', matched: 3 });
+    if (forgotten.statuses.status !== 'ok') throw new Error('unreachable');
+    expect(forgotten.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-C', 'RQ-F-B', 'RQ-F-A']);
+
+    const forgottenRunning = readBusWorkMine('atlas', { ...options, status: 'running' });
+    expect(forgottenRunning.status).toBe('ok');
+    if (forgottenRunning.status !== 'ok' || forgottenRunning.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenRunning.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-A']);
+    const forgottenDevin = readBusWorkMine('atlas', { ...options, provider: 'devin' });
+    expect(forgottenDevin.status).toBe('ok');
+    if (forgottenDevin.status !== 'ok' || forgottenDevin.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenDevin.statuses.items.map(item => item.jobId)).toEqual(['RQ-F-B']);
+    const forgottenFast = readBusWorkMine('atlas', { ...options, tier: 'fast' });
+    expect(forgottenFast.status).toBe('ok');
+    if (forgottenFast.status !== 'ok' || forgottenFast.statuses.status !== 'ok') {
+      throw new Error('unreachable');
+    }
+    expect(forgottenFast.statuses.matched).toBe(3);
+    expect(forgottenFast.statuses.items.map(item => item.jobId))
+      .toEqual(['RQ-F-C', 'RQ-F-B', 'RQ-F-A']);
+  });
 });
 
 describe('mailbox section', () => {
@@ -6031,7 +6235,8 @@ describe('mailbox section', () => {
       expect(result.mailbox.messages.map(message => message.id))
         .toEqual(['m-alias', 'm-address', 'm-bare', 'm-id']);
       const first = result.mailbox.messages[0]!;
-      expect(first).toMatchObject({ to: 'atlas-alias', from: 'agent:nova', priority: 'P1' });
+      expect(first).toMatchObject({ to: 'atlas-alias', from: 'agent:nova', priority: 'P1',
+        act: 'mailbox-ack' });
       expect(first.ts).toBe(new Date(options.clock.now - 10_000).toISOString());
       expect(first.expiresAt).toBe(new Date(options.clock.now - 10_000 + 120_000).toISOString());
       expect(first.summary.length).toBeGreaterThan(0);
@@ -6160,12 +6365,14 @@ describe('board section', () => {
     expect(boardSection.deliveries.items.map(row => row.recipient).sort())
       .toEqual(['agent:atlas', 'agent:atlas', 'atlas', 'atlas']);
     const first = boardSection.deliveries.items.find(row => row.recipient === 'atlas')!;
-    expect(first).toMatchObject({ id: expect.any(String), threadId, sender: 'nova', recipient: 'atlas' });
+    expect(first).toMatchObject({ id: expect.any(String), threadId, sender: 'nova', recipient: 'atlas',
+      act: 'board-delivery-ack' });
     expect(first.summary).toBe('ping atlas');
     expect(first.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
     expect(boardSection.tasks).toMatchObject({ matched: 1, truncated: false });
     expect(boardSection.tasks.items[0]).toMatchObject({ id: expect.any(String), threadId,
-      itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null });
+      itemId: 'item-review', title: 'Review the patch', claimed: false, hold: 'open', owner: null,
+      act: 'board-task-claim' });
   });
 
   it('lists board work addressed to the host default peer label', async () => {
@@ -6205,8 +6412,11 @@ describe('board section', () => {
     expect(boardSection.status).toBe('ok');
     if (boardSection.status !== 'ok') throw new Error('unreachable');
     const byItem = new Map(boardSection.tasks.items.map(row => [row.itemId, row]));
-    expect(byItem.get('item-open')).toMatchObject({ hold: 'open', claimed: false, owner: null });
+    expect(byItem.get('item-open')).toMatchObject({ hold: 'open', claimed: false, owner: null,
+      act: 'board-task-claim' });
     expect(byItem.get('item-held')).toMatchObject({ hold: 'held', claimed: true });
+    // A held task's claim path is fenced — the digest names no act for it.
+    expect(byItem.get('item-held')).not.toHaveProperty('act');
     expect(byItem.get('item-held')!.owner).toMatchObject({ peerId: 'nova' });
     expect(boardSection.threads[0]!.tasks).toEqual({ open: 1, held: 1, ambiguous: 0, unknown: 0 });
     expect(open.id).not.toBe(held.id);
@@ -6748,9 +6958,9 @@ describe('sessions section', () => {
       job: 'job-open', attempt: 'att-1', revision: 1, at: AT,
       lane: 'codex-personal', model: 'model-a', minTier: 'work', repo: 'test/fixture',
       signal: 'checkpoint', pressure: false, needs: ['typescript'], head: 'a'.repeat(40),
-      resumeBy: '2026-11-21T10:00:00.000Z' });
+      resumeBy: '2026-11-21T10:00:00.000Z', act: 'session-handoff-plan' });
     expect(result.sessions.sessions[0]).toMatchObject({ job: 'job-pressured',
-      signal: 'rate-limit', pressure: true });
+      signal: 'rate-limit', pressure: true, act: 'session-handoff-failover' });
   });
 
   it('reports a missing runs store as missing and counts unreadable journals', () => {
@@ -6825,6 +7035,7 @@ describe('sessions section', () => {
     expect(row).toContain('lane=codex-personal model=model-a tier=work repo=test/fixture');
     expect(row).toContain('signal=checkpoint needs=typescript');
     expect(row).toContain(`head=${'a'.repeat(40)} resumeBy=2026-11-21T10:00:00.000Z`);
+    expect(row).toContain('act=session-handoff-plan');
   });
 });
 
@@ -7007,9 +7218,11 @@ describe('orgOutbox section', () => {
     if (outbox.status !== 'ok') throw new Error('unreachable');
     expect(outbox.events).toEqual([
       { id: `org-${STORE_ID}-2-worker-2`, revision: 2, roleId: 'worker-2',
-        tier: 'WORKER_SESSION', status: 'active', actor: 'leader', at: '2026-11-07T10:02:00.000Z' },
+        tier: 'WORKER_SESSION', status: 'active', actor: 'leader', at: '2026-11-07T10:02:00.000Z',
+        act: 'org-sync-apply' },
       { id: `org-${STORE_ID}-3-worker-3`, revision: 3, roleId: 'worker-3',
-        tier: 'WORKER_SESSION', status: 'retired', actor: 'leader', at: '2026-11-07T10:03:00.000Z' },
+        tier: 'WORKER_SESSION', status: 'retired', actor: 'leader', at: '2026-11-07T10:03:00.000Z',
+        act: 'org-sync-apply' },
     ]);
   });
 
@@ -7111,6 +7324,7 @@ describe('orgOutbox section', () => {
     const row = lines.find(line => line.includes(`org-${STORE_ID}-2-worker-2`));
     expect(row).toContain('rev=2 role=worker-2 WORKER_SESSION active actor=leader');
     expect(row).toContain('at=2026-11-07T10:02:00.000Z');
+    expect(row).toContain('act=org-sync-apply');
   });
 });
 
@@ -7428,7 +7642,7 @@ describe('claimDrift section', () => {
       truncated: false, bus: 'available', coordination: 'available' });
     if (novaDrift.status !== 'ok') throw new Error('unreachable');
     expect(novaDrift.items).toEqual([expect.objectContaining({ kind: 'bus-only',
-      id: 'drift-nova-bus', owner: 'nova' })]);
+      id: 'drift-nova-bus', owner: 'nova', act: 'claim-drift-resolve' })]);
   });
 
   it('itemizes bus-only, coordination-only and owner-mismatch rows under any of the agent\'s labels', () => {
@@ -7515,6 +7729,43 @@ describe('claimDrift section', () => {
       total: 0, items: [] });
   });
 
+  it('narrows the slice under --repo through the drift read\'s retained-receipt join', () => {
+    const options = setup(Date.now());
+    register(options, 'atlas');
+    // A bus-only drift row whose leased envelope's body declares repo:a/b
+    // claim scope — the join proves the repo through the retained receipt.
+    postClaimable(options, 'drift-repo', { body: { kind: 'work.result', jobId: 'RQ-D-R',
+      claimKey: 'repo:a/b', outcome: 'complete' } });
+    takeWork(options, 'drift-repo', 'atlas');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-repo', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+    // A second bus-only row whose body names no repo — it can never match.
+    postClaimable(options, 'drift-free');
+    takeWork(options, 'drift-free', 'atlas');
+    expect(releaseLiveClaimByOwner({ root: options.root, origin: 'message',
+      key: 'queue:drift-free', owner: 'atlas', now: options.clock.now }).status).toBe('released');
+
+    const all = readBusWorkMine('atlas', options);
+    expect(all.status).toBe('ok');
+    if (all.status !== 'ok') throw new Error('unreachable');
+    expect(all.claimDrift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 2 });
+
+    const filtered = readBusWorkMine('atlas', { ...options, repo: 'a/b' });
+    expect(filtered.status).toBe('ok');
+    if (filtered.status !== 'ok') throw new Error('unreachable');
+    const drift = filtered.claimDrift;
+    expect(drift).toMatchObject({ status: 'ok', state: 'DRIFT', total: 1, truncated: false });
+    if (drift.status !== 'ok') throw new Error('unreachable');
+    expect(drift.items).toEqual([expect.objectContaining({ kind: 'bus-only', id: 'drift-repo' })]);
+
+    // A repo no drift row's receipt proves leaves an honestly empty slice.
+    const none = readBusWorkMine('atlas', { ...options, repo: 'c/d' });
+    expect(none.status).toBe('ok');
+    if (none.status !== 'ok') throw new Error('unreachable');
+    expect(none.claimDrift).toMatchObject({ status: 'ok', state: 'VERIFIED',
+      total: 0, items: [] });
+  });
+
   it('reports UNKNOWN with a null total when the coordination table cannot be read', () => {
     const options = setup();
     register(options, 'atlas');
@@ -7594,7 +7845,7 @@ describe('formatBusWorkMine', () => {
     expect(text).toContain('agent=atlas');
     expect(text).toContain('claims=0 source=missing');
     expect(text).toContain('jobs=1 shown=1 holds=complete');
-    expect(text).toContain('RQ-F-1 queued "Job RQ-F-1" claimable=yes addressed=false announced=true');
+    expect(text).toContain('RQ-F-1 queued "Job RQ-F-1" claimable=yes act=claim-work addressed=false announced=true');
     // The announced view lists the same live job with its feed citations.
     expect(text).toContain('announced=1 shown=1');
     expect(text).toContain('RQ-F-1 queued "Job RQ-F-1" owner=agent:atlas');
@@ -7972,12 +8223,14 @@ describe('seats section', () => {
     expect(seats[0]).toMatchObject({ seatId: 'helper', participantId: 'atlas', state: 'draining' });
     expect(seats[0]!.handoffs).toHaveLength(1);
     expect(seats[0]!.handoffs[0]).toMatchObject({
-      work: { kind: 'bus-claim', ref: 'repo:a/b' }, branch: null, pr: null });
+      work: { kind: 'bus-claim', ref: 'repo:a/b' }, branch: null, pr: null,
+      act: 'seat-handoff-apply' });
     expect(seats[0]!.handoffs[0]!.handoffId).toMatch(/^[0-9a-f]{64}$/);
 
     const lines = formatBusWorkMine(result);
     expect(lines.some(line => line.startsWith('seats=1 '))).toBe(true);
     expect(lines.some(line => line.includes('seat=helper participant=atlas state=draining'))).toBe(true);
+    expect(lines.some(line => line.includes('act=seat-handoff-apply'))).toBe(true);
 
     // The same projection `phm bots handoffs` serves agrees on the pending set.
     const plan = await planSeatHandoffs(seatOptions(options, home));
@@ -8319,12 +8572,13 @@ describe('seats section', () => {
     // it idle — the debt still lists: owed notices are not pending work.
     expect(notices.notices[0]).toMatchObject({ handoffId: 'h-1', seatId: 'helper',
       participantId: 'atlas', state: 'idle', work: { kind: 'bus-claim', ref: 'repo:a/b' },
-      owed: ['bus'], bus: 'failed', owner: 'accepted' });
+      owed: ['bus'], bus: 'failed', owner: 'accepted', act: 'seat-handoff-apply' });
 
     const lines = formatBusWorkMine(digest);
     expect(lines.some(line => line.startsWith('seat-notices=1 shown=1'))).toBe(true);
     expect(lines.some(line => line.includes('[seat-notice id=h-1 seat=helper') &&
-      line.includes('owed=bus') && line.includes('bus=failed'))).toBe(true);
+      line.includes('owed=bus') && line.includes('bus=failed') &&
+      line.includes('act=seat-handoff-apply'))).toBe(true);
 
     const other = await readBusWorkMineSeats('nova', withSeats(options, home));
     expect(seatNotices(other)).toMatchObject({ status: 'ok', matched: 0 });
@@ -8750,7 +9004,7 @@ describe('bus work mine peerDispatch section', () => {
       [receiptId('b'), receiptId('e'), receiptId('4')]);
     expect(dispatch.items[0]).toMatchObject({ peer: 'agent0', consumer: 'agent1',
       jobId: 'RQ-PEER-1', queueId: queueId('a'), outcome: 'admitted',
-      sent: 'reserved', at: PEER_AT });
+      sent: 'reserved', at: PEER_AT, act: 'peer-dispatch-apply' });
     expect(dispatch.items[0]!.reason).toBeUndefined();
     expect(dispatch.items[1]).toMatchObject({ outcome: 'complete', reason: 'repo-denied',
       at: PEER_AT - 1_000 });

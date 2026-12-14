@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { OWNER_THREAD_ID, isOwnerChannel } from './leader-mailbox.js';
+import { OWNER_THREAD_ID, isOwnerChannel, type OwnerChannel } from './leader-mailbox.js';
 import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
 import type { OwnerThreadMessage } from './owner-thread.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -174,6 +174,35 @@ export function latestArchivedOwnerInbound(options: { runsDir: string }): OwnerT
     for (let j = read.messages.length - 1; j >= 0; j--) {
       const message = read.messages[j]!;
       if (message.direction === 'inbound') {
+        return { message: { ...message, text: scrubSecrets(message.text) }, exhaustive: true };
+      }
+    }
+  }
+  return { message: null, exhaustive: skipped === 0 };
+}
+
+/**
+ * The newest archived inbound message on one channel from one sender that
+ * carries a channel reference — the per-channel fallback the hourly
+ * owner-live reply needs once rotation moves the live window's newest
+ * inbound into the archives (Slack's DM ref is required for delivery and
+ * Telegram's threading degrades without it). Same newest-first scan and
+ * `exhaustive` contract as `latestArchivedOwnerInbound`; a hit is always
+ * proven, a miss under `exhaustive: false` is a maybe.
+ */
+export function latestArchivedOwnerInboundFor(options: { runsDir: string }, channel: OwnerChannel, senderId: string): OwnerThreadArchiveLookup {
+  const archives = listOwnerThreadArchives(options);
+  const dir = join(options.runsDir, 'leader');
+  let remainingBytes = TOTAL_BYTES;
+  let skipped = 0;
+  for (let i = archives.length - 1; i >= 0; i--) {
+    const read = readArchiveMessages(dir, archives[i]!, remainingBytes);
+    if (!read) { skipped++; continue; }
+    remainingBytes -= read.bytesRead;
+    for (let j = read.messages.length - 1; j >= 0; j--) {
+      const message = read.messages[j]!;
+      if (message.direction === 'inbound' && message.channel === channel &&
+          message.senderId === senderId && message.channelRef) {
         return { message: { ...message, text: scrubSecrets(message.text) }, exhaustive: true };
       }
     }

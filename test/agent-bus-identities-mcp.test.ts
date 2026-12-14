@@ -9,7 +9,7 @@
  * — without shelling out to `phm`.
  *
  * Two layers are covered: `callNativeTool` proves the gated pipeline —
- * the provider-only schema that refuses every other key before any
+ * the provider/cli-only schema that refuses every other key before any
  * store read, the read-class KILL exemption and the shared secret scrub
  * every native result passes — while the read itself runs against the
  * hermetic ASHLR_HOME/HOME exactly as `phm` resolves it: the registry
@@ -62,7 +62,7 @@ function seedRegistry() {
 }
 
 describe('ashlr_agent_bus_identities registration', () => {
-  it('is a read-class native tool whose only argument is the provider filter', () => {
+  it('is a read-class native tool whose only arguments are the provider, cli and contains filters', () => {
     expect(nativeToolSafety(NAME)).toBe('read');
     const tool = listNativeTools().find(candidate => candidate.name === NAME);
     expect(tool).toBeDefined();
@@ -73,6 +73,11 @@ describe('ashlr_agent_bus_identities registration', () => {
           type: 'string',
           enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'],
         },
+        cli: {
+          type: 'string',
+          enum: ['claude', 'codex', 'devin', 'cursor', 'grok'],
+        },
+        contains: { type: 'string', minLength: 1, maxLength: 512 },
       },
     });
     expect((tool!.inputSchema as { required?: unknown }).required).toBeUndefined();
@@ -80,11 +85,14 @@ describe('ashlr_agent_bus_identities registration', () => {
 });
 
 describe('ashlr_agent_bus_identities argument gates', () => {
-  it('refuses every key but provider — filters, roots and limits alike — before any store read', async () => {
+  it('refuses every key but provider, cli and contains — filters, roots and limits alike — before any store read', async () => {
     for (const args of [
       { agent: 'devin' }, { channel: 'ops' }, { limit: 10 }, { extra: 1 },
       { provider: 'bogus' }, { provider: 'Devin' }, { provider: 7 }, { provider: null },
-      { provider: 'devin', agent: 'devin' },
+      { cli: 'bogus' }, { cli: 'Devin' }, { cli: 7 }, { cli: null },
+      { provider: 'devin', agent: 'devin' }, { cli: 'devin', agent: 'devin' },
+      { contains: 7 }, { contains: null }, { contains: '   ' }, { contains: 'x'.repeat(600) },
+      { provider: 'devin', contains: 7 }, { cli: 'devin', contains: '   ' },
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { runsDir: '/tmp' }, { home: '/tmp' },
     ]) {
       const result = await callNativeTool(NAME, args);
@@ -154,6 +162,47 @@ describe('ashlr_agent_bus_identities read', () => {
     }]);
   });
 
+  it('narrows the roster to one cli — the id list --cli parity', async () => {
+    seedRegistry();
+    const page = payload(await callNativeTool(NAME, { cli: 'devin' }));
+    expect(page['status']).toBe('ok');
+    expect(page['cli']).toBe('devin');
+    // devin recorded a devin runtime; comms registered no runtimes — the
+    // same agentIdentityRunsOnCli verdict the CLI filter applies.
+    expect((page['identities'] as Record<string, unknown>[]).map(identity => identity['handle']))
+      .toEqual(['devin']);
+    // Seat participants carry no cli and channels carry none either —
+    // both stay whole context exactly like the unfiltered read.
+    expect(page['channels']).toEqual([{
+      name: 'ops', members: ['devin', 'comms'], createdBy: 'devin',
+      createdAt: expect.any(Number),
+    }]);
+    expect(page['participants']).toEqual([]);
+  });
+
+  it('composes provider and cli conjunctively on identities', async () => {
+    seedRegistry();
+    const both = payload(await callNativeTool(NAME, { provider: 'devin', cli: 'devin' }));
+    expect(both['provider']).toBe('devin');
+    expect(both['cli']).toBe('devin');
+    expect((both['identities'] as Record<string, unknown>[]).map(identity => identity['handle']))
+      .toEqual(['devin']);
+    const miss = payload(await callNativeTool(NAME, { provider: 'devin', cli: 'claude' }));
+    expect(miss['status']).toBe('ok');
+    expect(miss['identities']).toEqual([]);
+    expect((miss['channels'] as unknown[]).length).toBe(1);
+  });
+
+  it('reports an honest empty cli slice — never an invented roster', async () => {
+    seedRegistry();
+    const page = payload(await callNativeTool(NAME, { cli: 'claude' }));
+    expect(page['status']).toBe('ok');
+    expect(page['cli']).toBe('claude');
+    expect(page['identities']).toEqual([]);
+    expect(page['participants']).toEqual([]);
+    expect((page['channels'] as unknown[]).length).toBe(1);
+  });
+
   it('reports an honest empty provider slice — never an invented roster', async () => {
     seedRegistry();
     const page = payload(await callNativeTool(NAME, { provider: 'claude' }));
@@ -162,6 +211,44 @@ describe('ashlr_agent_bus_identities read', () => {
     expect(page['identities']).toEqual([]);
     expect(page['participants']).toEqual([]);
     expect((page['channels'] as unknown[]).length).toBe(1);
+  });
+
+  it('narrows every roster section by name needle — the id list --contains parity', async () => {
+    seedRegistry();
+    // 'dev' hits devin's handle, display name, alias and id — comms, the
+    // ops channel and the (empty) participant list carry no such name.
+    const dev = payload(await callNativeTool(NAME, { contains: ' DEV ' }));
+    expect(dev['status']).toBe('ok');
+    expect(dev['contains']).toBe('dev');
+    expect((dev['identities'] as Record<string, unknown>[]).map(identity => identity['handle']))
+      .toEqual(['devin']);
+    expect(dev['channels']).toEqual([]);
+    expect(dev['participants']).toEqual([]);
+    // 'ops' hits only the channel name — identities and participants stay out.
+    const ops = payload(await callNativeTool(NAME, { contains: 'ops' }));
+    expect(ops['contains']).toBe('ops');
+    expect(ops['identities']).toEqual([]);
+    expect((ops['channels'] as Record<string, unknown>[]).map(channel => channel['name']))
+      .toEqual(['ops']);
+    expect(ops['participants']).toEqual([]);
+    // 'comms' hits the comms identity's handle and default display name.
+    const comms = payload(await callNativeTool(NAME, { contains: 'comms' }));
+    expect((comms['identities'] as Record<string, unknown>[]).map(identity => identity['handle']))
+      .toEqual(['comms']);
+    expect(comms['channels']).toEqual([]);
+    // The needle composes conjunctively with the enum filters.
+    const both = payload(await callNativeTool(NAME, { provider: 'devin', contains: 'comms' }));
+    expect(both['provider']).toBe('devin');
+    expect(both['contains']).toBe('comms');
+    expect(both['identities']).toEqual([]);
+    expect(both['channels']).toEqual([]);
+    // A needle nothing carries is an honest empty roster, never an error.
+    const none = payload(await callNativeTool(NAME, { contains: 'zzz' }));
+    expect(none['status']).toBe('ok');
+    expect(none['contains']).toBe('zzz');
+    expect(none['identities']).toEqual([]);
+    expect(none['channels']).toEqual([]);
+    expect(none['participants']).toEqual([]);
   });
 
   it('keeps unavailable honest — an unreadable registry never reads as an empty roster', async () => {

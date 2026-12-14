@@ -5,8 +5,10 @@
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameNeedsYouList } from '../core/agents/bus-cli-adapters.js';
 import {
-  batchNeedsYou, listNeedsYou, readNeedsYouAudit, resolveAutoNeedsYou,
-  type NeedsYouList, type NeedsYouOptions,
+  batchNeedsYou, listNeedsYou, needsYouAuditFrameLines, needsYouAuditLines,
+  needsYouBatchFrameLines, needsYouBatchLines, needsYouListFrameLines, needsYouListLines,
+  readNeedsYouAudit, resolveAutoNeedsYou,
+  type NeedsYouOptions,
 } from '../core/needs-you/index.js';
 
 export const NEEDS_YOU_USAGE = `Usage: phm needs-you [--frame <cli>] [--json] [--runs-dir DIR]
@@ -70,22 +72,19 @@ export async function cmdNeedsYou(args: string[], deps: NeedsYouCliDeps = {}): P
     // an invented empty batch — the same rule every other bus read's
     // --frame applies to a read that cannot complete.
     const framed = frame !== undefined && batch.ledger !== 'unavailable'
-      ? frameNeedsYouList(frame, [`needs-you batch ledger=${batch.ledger} count=${batch.count}`,
-        ...(batch.message ? batch.message.split('\n') : ['Nothing needs you.'])])
+      ? frameNeedsYouList(frame, needsYouBatchFrameLines(batch))
       : undefined;
     if (json) output(JSON.stringify(framed === undefined ? batch : { ...batch, framed }));
     else if (batch.ledger === 'unavailable') error('The needs-you list could not be read.');
-    else output(framed ?? (batch.message || 'Nothing needs you.'));
+    else output(framed ?? needsYouBatchLines(batch).join('\n'));
     return batch.ledger === 'unavailable' ? 1 : 0;
   }
 
   if (verb === 'log') {
     const records = readNeedsYouAudit(options);
-    const lines = records.length ? records.map(r => r.result === 'failed'
-      ? `${r.at}  FAILED ${r.action} — ${r.item.title}${r.error ? ` (${r.error})` : ''}`
-      : `${r.at}  ${r.action} — ${r.item.title}`) : ['Nothing resolved automatically yet.'];
+    const lines = needsYouAuditLines(records);
     const framed = frame !== undefined
-      ? frameNeedsYouList(frame, [`needs-you audit records=${records.length}`, ...lines])
+      ? frameNeedsYouList(frame, needsYouAuditFrameLines(records))
       : undefined;
     if (json) output(JSON.stringify(framed === undefined
       ? { schema: 'phantom.needs-you.log.v1', count: records.length, records }
@@ -101,21 +100,6 @@ export async function cmdNeedsYou(args: string[], deps: NeedsYouCliDeps = {}): P
   if (json) { output(JSON.stringify(framed === undefined ? list : { ...list, framed })); return list.ledger === 'unavailable' ? 1 : 0; }
   if (list.ledger === 'unavailable') { error('The needs-you list could not be read.'); return 1; }
   if (framed !== undefined) { output(framed); return 0; }
-  const lines = list.hardLimit.length
-    ? [`${list.hardLimit.length} need you:`, ...list.hardLimit.map((item, n) =>
-      `  ${n + 1}. ${item.title} (${item.reason}) — ${item.answers.join(' / ')}: ${item.answer}`)]
-    : ['Nothing needs you.'];
-  if (list.auto.length) lines.push(`${list.auto.length} the fleet can handle: phm needs-you resolve --auto`);
-  output(lines.join('\n'));
+  output(needsYouListLines(list).join('\n'));
   return 0;
-}
-
-/** The framed list read: a ledger-state head, then the same rows the human read prints. */
-function needsYouListFrameLines(list: NeedsYouList): string[] {
-  const lines = list.hardLimit.length
-    ? [`${list.hardLimit.length} need you:`, ...list.hardLimit.map((item, n) =>
-      `  ${n + 1}. ${item.title} (${item.reason}) — ${item.answers.join(' / ')}: ${item.answer}`)]
-    : ['Nothing needs you.'];
-  if (list.auto.length) lines.push(`${list.auto.length} the fleet can handle: phm needs-you resolve --auto`);
-  return [`needs-you ledger=${list.ledger} hardLimit=${list.counts.hardLimit} auto=${list.counts.auto}`, ...lines];
 }

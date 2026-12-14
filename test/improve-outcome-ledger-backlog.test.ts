@@ -157,10 +157,26 @@ describe('foldOutcomeLedgerEvidence', () => {
     expect(ev.promotionQueuedRows).toBe(1);
     expect(ev.observedMergedRows).toBe(1);
     expect(ev.observedRevertedRows).toBe(1);
+    expect(ev.observedBrokeMasterRows).toBe(0);
     expect(ev.measureCells).toEqual([]);
     expect(ev.promoteCells).toEqual([]);
     expect(ev.oldestAt).toBe(new Date(inside).toISOString());
     expect(ev.newestAt).toBe(new Date(inside + 420_000).toISOString());
+  });
+
+  it('tallies broke-master observations as their own kind, never as merges or reverts', () => {
+    const inside = NOW_MS - 2 * 3_600_000;
+    const records = [
+      rec(inside, { type: 'observed', proposalId: 'aaaaaa0001', observation: 'merged', sha: SHA_A }),
+      rec(inside + 60_000, { type: 'observed', proposalId: 'aaaaaa0001', observation: 'broke-master', sha: SHA_B }),
+      rec(inside + 120_000, { type: 'observed', proposalId: 'aaaaaa0002', observation: 'reverted', sha: SHA_C }),
+      rec(inside + 180_000, { type: 'observed', proposalId: 'aaaaaa0003', observation: 'broke-master', sha: SHA_A }),
+    ];
+    const ev = foldOutcomeLedgerEvidence(records, { nowMs: NOW_MS });
+    expect(ev.rows).toBe(4);
+    expect(ev.observedMergedRows).toBe(1);
+    expect(ev.observedRevertedRows).toBe(1);
+    expect(ev.observedBrokeMasterRows).toBe(2);
   });
 
   it('groups measurement failures by reason kind and applies the recurring bars', () => {

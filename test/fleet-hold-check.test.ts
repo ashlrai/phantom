@@ -73,4 +73,18 @@ describe('fleet hold-check', () => {
     expect((await run(['--bogus'])).code).toBe(2);
     expect((await run(['--help'])).code).toBe(0);
   });
+
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    await setup({ slots: { bb: row(1) } });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await cmdFleetHoldCheck(['--bogus', '--json'], { runsDir: dir })).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.hold-check.v1', readOnly: true, error: 'Usage: phm fleet hold-check [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetHoldCheck(['--json', '--json'], { runsDir: dir })).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.hold-check.v1', readOnly: true });
+  });
 });

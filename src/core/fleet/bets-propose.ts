@@ -207,18 +207,26 @@ export function readRepoName(root: string): string {
   return root.split(/[\\/]/).filter(Boolean).pop() ?? 'repo';
 }
 
-/** `// TODO(owner): text` or `// FIXME text` comment lines under src/. Strings and test fixtures never match: the marker must open a comment. */
+/** `// TODO(owner): text`, `// FIXME(owner): text` or a colon-terminated
+ *  `// TODO: text`/`// FIXME: text` comment line under src/. Strings and test
+ *  fixtures never match: the marker must open a comment. The marker (plus an
+ *  optional `(owner)`) must be followed by ':' or whitespace — prose that
+ *  names markers back to back (`TODO/FIXME`, `TODO(owner)/FIXME(owner)`)
+ *  is not a work item — and an ownerless marker must carry a ':' in its
+ *  separator or title, since bare `TODO prose` is indistinguishable from a
+ *  comment discussing TODOs ("TODO comment ahead of its issue twin"). */
 export function readTodos(root: string): ProposeCandidate[] {
   const out: ProposeCandidate[] = [];
-  const re = /^\s*(?:\/\/|\/\*+|\*)\s*(?:TODO|FIXME)(?:\(([A-Za-z0-9_.-]+)\))?\s*:?\s*(.{8,})$/;
+  const re = /^\s*(?:\/\/|\/\*+|\*)\s*(?:TODO|FIXME)(?:\(([A-Za-z0-9_.-]+)\))?(?=[\s:])(\s*:?\s*)(.{8,})$/;
   walkFiles(join(root, 'src'), n => /\.(ts|tsx|mjs)$/.test(n), 8, file => {
     const lines = readText(file).split('\n');
     for (let i = 0; i < lines.length; i++) {
       const m = re.exec(lines[i]!);
       if (!m) continue;
+      if (m[1] === undefined && !`${m[2]}${m[3]}`.includes(':')) continue;
       const path = relative(root, file);
       const folder = path.split('/').slice(1, 3).join('/');
-      out.push({ source: 'todo', title: m[2]!.replace(/\*\/\s*$/, ''), area: m[1] ?? folder, path, line: i + 1 });
+      out.push({ source: 'todo', title: m[3]!.replace(/\*\/\s*$/, ''), area: m[1] ?? folder, path, line: i + 1 });
     }
     return out.length < PER_SOURCE_CAP;
   });
@@ -239,7 +247,7 @@ export function readRoadmapItems(root: string): ProposeCandidate[] {
 }
 
 /** Skipped or todo tests (`it.skip`, `describe.todo`, ...) under test/; conditional `skipIf` is a platform guard, not a gap. */
-export function readSkippedTests(root: string): ProposeCandidate[] {
+function readSkippedTests(root: string): ProposeCandidate[] {
   const out: ProposeCandidate[] = [];
   const re = /\b(?:it|test|describe)\.(?:skip|todo)\(\s*(['"`])(.+?)\1/;
   walkFiles(join(root, 'test'), n => /\.test\.(ts|tsx|mjs)$/.test(n), 3, file => {
@@ -254,7 +262,7 @@ export function readSkippedTests(root: string): ProposeCandidate[] {
 }
 
 /** Help-table commands that no docs/*.md page names (the generated CLI reference and docs/cli.md do not count: they list everything). */
-export function readUndocumentedCommands(root: string, entries: readonly { cmd: string }[]): ProposeCandidate[] {
+function readUndocumentedCommands(root: string, entries: readonly { cmd: string }[]): ProposeCandidate[] {
   const corpus = listDir(join(root, 'docs')).filter(f => f.endsWith('.md') && f !== 'CLI-REFERENCE.md' && f !== 'cli.md')
     .map(f => readText(join(root, 'docs', f))).join('\n').toLowerCase();
   const out: ProposeCandidate[] = [], seen = new Set<string>();
