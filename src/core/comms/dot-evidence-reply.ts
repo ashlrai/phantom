@@ -8,7 +8,7 @@ const MAX_CLAIM_LINES = 5;
 /** Defense in depth: the packet is already sanitized, but a stray absolute path
  * or control character must never reach Slack. */
 const clean = (value: unknown): string =>
-  String(value).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/(^|\s)\/[^\s]*/g, '$1[path]').trim();
+  String(value).replace(/\p{Cc}+/gu, ' ').replace(/(^|\s)\/[^\s]*/g, '$1[path]').trim();
 
 export function formatDotEvidenceReply(packet: DotEvidencePacket): string {
   const head = [`Phantom evidence as of ${clean(packet.asOf)} (read-only, grants nothing)`];

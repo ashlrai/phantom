@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join } from 'node:path';
 import test from 'node:test';
-import process from 'node:process';
 import { URL } from 'node:url';
-import { parse } from 'yaml';
 import { ReadableStream } from 'node:stream/web';
 import { TextEncoder } from 'node:util';
 
@@ -492,12 +490,6 @@ test('untrusted parse or API failures cannot print event bodies or private diagn
   const env = baseEnv(t, { eventName: 'pull_request', eventSha: repo.candidate, payload: prPayload({ head: repo.candidate, base: repo.base }), workspace: repo.cwd });
   await assert.rejects(proveHistoryFastPath({ env, root: repo.cwd, api: async () => { throw new Error('private-payload-marker'); } }), (error) => error.message === 'proof unavailable');
 });
-
-function executableNode(root, name, source) {
-  const script = join(root, `${name}.cjs`); writeFileSync(script, source);
-  const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-  const file = join(root, name); writeFileSync(file, `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(script)} "$@"\n`, { mode: 0o700 });
-}
 
 test('canonical ref must resolve to a commit object, never a tag-shaped or missing-type row', async (t) => {
   const repo=makeRepo(t);const env=baseEnv(t,{eventName:'pull_request',eventSha:repo.candidate,payload:prPayload({head:repo.candidate,base:repo.base}),workspace:repo.cwd});const normal=apiFixture(repo);

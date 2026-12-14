@@ -331,6 +331,8 @@ describe('ciBaselinePassBacklogItems', () => {
     const titles = items.map((item) => item.title).join(' | ');
     expect(titles).toContain('test-a-test-ts-suite-case-one');
     expect(titles).toContain('cannot prove master');
+  });
+
   it('emits a titled item for a recurring evidence-degraded signal', async () => {
     await writeRows([
       journalRow('2026-12-08T10:00:00.000Z', ['evidence-degraded'], { detail: 'groups=0 shared=0 masterFail=0 prsUnknown=2 masterKnown=1 degReads=3 degRuns=1 degLogs=2 queued=? applied=?' }),

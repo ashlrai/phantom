@@ -311,6 +311,11 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // Reviewed ci.yml of v4.0.0 (ab8a926c). Same merge-gate, secret-shape and secret-scan
   // needs and conditions as the entry above; exact bytes only.
   'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258',
+  // master ci.yml after #13870 and #13877 (strict merge queue ref, macOS and
+  // Windows jobs off pull_request and merge_group). Exact bytes only.
+  '65edce70f9760c9a94de39d5603ab00de3b7d162567421974cfb62a049400116',
+  // master ci.yml after #13888 (Windows release-PR full shards get the 30s vitest timeout). Exact bytes only.
+  '40070937c2b2fed4d88c48db1cd58605b2c19933f539d5748db2fc57c435eb93',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
