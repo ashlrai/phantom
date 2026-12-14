@@ -15,7 +15,6 @@ const CHECKPOINT = {
 
 const roots: string[] = [];
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
   delete process.env['ASHLR_HOME'];
   roots.splice(0).forEach(root => rmSync(root, { recursive: true, force: true }));
@@ -128,8 +127,6 @@ it('frames an honestly empty list and a checkpoint-less resume', async () => {
 });
 
 it('frames identically for every cli and omits framed without --frame', async () => {
-  // Freeze Date so both renders carry the same as-of instant.
-  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
   setup();
   await claim();
   const claude = (await readJson(['list', '--frame', 'claude', '--json'])).page!.framed;

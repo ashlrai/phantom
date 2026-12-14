@@ -55,18 +55,16 @@ describe('local bus fanout', () => {
 
   it('retains accepted posts, reports a real full store and leaves later IDs unattempted', () => {
     const h = setup();
-    // The ordinary store capacity is 90% of 1 MiB (BUS_INBOX_ORDINARY_CAPACITY), so 15 filler posts leave room for one small post but not a second 60 kB one.
-    const FILL = 15;
-    for (let i = 0; i < FILL; i++) {
+    for (let i = 0; i < 17; i++) {
       expect(appendBusInbox(message(`fake-fill-${i}`, 'x'.repeat(60000)), h.options).status).toBe('posted');
     }
     h.save([message('fake-first'), message('fake-full', 'y'.repeat(60000)), message('fake-later')]);
     expect(h.run()).toEqual({ code: 1, result: { schema: 'bus-fanout.v1', status: 'partial', receipts: [
-      { id: 'fake-first', status: 'posted', cursor: FILL + 1 },
+      { id: 'fake-first', status: 'posted', cursor: 18 },
       { id: 'fake-full', status: 'full', acceptance: 'rejected' },
     ], unattemptedIds: ['fake-later'] } });
-    expect(listBusInboxAfter(FILL, 50, h.options)).toMatchObject({ nextCursor: FILL + 1, messages: [{ envelope: { id: 'fake-first' } }] });
-    expect(h.run().result.receipts[0]).toEqual({ id: 'fake-first', status: 'duplicate', cursor: FILL + 1 });
+    expect(listBusInboxAfter(17, 50, h.options)).toMatchObject({ nextCursor: 18, messages: [{ envelope: { id: 'fake-first' } }] });
+    expect(h.run().result.receipts[0]).toEqual({ id: 'fake-first', status: 'duplicate', cursor: 18 });
   }, 60000);
 
   it('stops on all transport failures and masks thrown exception text', () => {

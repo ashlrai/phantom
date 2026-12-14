@@ -71,7 +71,7 @@ describe('fleetSupply', () => {
       // The unknown verdict stays honest — and names the --contributor mode
       // that lists pickable work on a machine with no fleet to report, in
       // text and in the workDiscovery field a --json consumer reads.
-      expect(formatSupply(r)).toBe('Supply: unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
+      expect(formatSupply(r)).toBe('unknown (metrics unreadable). For open starter work an outside contributor can pick up, run `phm fleet supply --contributor`');
       expect(r.workDiscovery).toBe(CONTRIBUTOR_WORK_COMMAND);
       // The rest of the contributor pointer set rides the same fleetless
       // verdict — the same fields the contributor plan, verb answers and

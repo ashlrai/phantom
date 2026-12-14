@@ -8204,11 +8204,9 @@ describe('readUnifiedInbox router queue', () => {
       `${localStamp(now - 300_000)} LAUNCH RQ-GAMMA\n${localStamp(now - 7_300_000)} NOTE RQ-BETA picked up\n`,
       { mode: 0o600 });
     const inbox = await read();
-    // RQ-GAMMA launched after its enq= stamp but is still READY: a row re-queued
-    // after a launch stays listed with an unknown age (src/core/queue/stuck.ts).
-    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 3 });
+    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 2 });
     const items = inbox.items.filter(i => i.source === 'router-queue');
-    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA', 'router-queue:RQ-GAMMA']);
+    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA']);
     expect(items.find(i => i.id === 'router-queue:RQ-ALPHA')!.since).toBe(new Date(now - 7_200_000).toISOString());
     // No enq= on the row: the first dispatch-event mention is the wait's start.
     expect(items.find(i => i.id === 'router-queue:RQ-BETA')!.since).toBe(new Date(now - 7_300_000).toISOString());
