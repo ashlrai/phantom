@@ -16,6 +16,35 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.1](https://github.com/ashlrai/phantom/compare/v4.0.0...v4.0.1) (2026-12-14)
+
+
+### Fixes
+
+* **coordination:** accept a private ledger on Windows ([#13850](https://github.com/ashlrai/phantom/issues/13850)) ([6e5dc4f](https://github.com/ashlrai/phantom/commit/6e5dc4f5230e8d89b970a0e237a52931f3d1fae0))
+* **daemon:** treat a missing launchd print-disabled entry as enabled ([#13872](https://github.com/ashlrai/phantom/issues/13872)) ([bc99c82](https://github.com/ashlrai/phantom/commit/bc99c82b8c83cdaf2d231d0fc0ae5c7ddc1c5f4c))
+
+
+### Changes
+
+* **RQ-DEVINCLOUD-RQ-DVL-RSI-1796953343-N17:** ([#13225](https://github.com/ashlrai/phantom/issues/13225)) ([7800e28](https://github.com/ashlrai/phantom/commit/7800e284be28ab21fb2b12ae5031024a527df354))
+
+
+### Maintenance
+
+* **release:** drop release-as 4.0.0 now that v4.0.0 is published ([#13871](https://github.com/ashlrai/phantom/issues/13871)) ([1f5afc9](https://github.com/ashlrai/phantom/commit/1f5afc9a2a89687b8c40a0d1dcfd064cdf302b01))
+
+
+### CI
+
+* approve and enqueue only the bot own same-repo revert pull request ([#13866](https://github.com/ashlrai/phantom/issues/13866)) ([a7ec3ff](https://github.com/ashlrai/phantom/commit/a7ec3ffeca7ff5be72c729d57cfe9d09211fe91b))
+* auto-revert approves its pull request's runs and enqueues it with GITHUB_TOKEN ([#13864](https://github.com/ashlrai/phantom/issues/13864)) ([e387fc3](https://github.com/ashlrai/phantom/commit/e387fc3c0d9d97c7d0a2adb0b8f5120f2437c233))
+* autorevert selftest 49228421709 ([#13865](https://github.com/ashlrai/phantom/issues/13865)) ([9af63ac](https://github.com/ashlrai/phantom/commit/9af63ac4407a562c07fd20b5068b73399ace1510))
+* dispatch CI on the merge queue ref when a GITHUB_TOKEN enqueue starts no merge_group run ([#13867](https://github.com/ashlrai/phantom/issues/13867)) ([6986f12](https://github.com/ashlrai/phantom/commit/6986f127727b14c12175c5a2f96267900547172f))
+* require the full gate green on the exact SHA before prod deploy/publish (fail closed) ([#13868](https://github.com/ashlrai/phantom/issues/13868)) ([7311ef9](https://github.com/ashlrai/phantom/commit/7311ef9ccc196da4950c648d5a82e70e327802ea))
+* run native OS legs for coordination and private-storage changes ([#13853](https://github.com/ashlrai/phantom/issues/13853)) ([2692adf](https://github.com/ashlrai/phantom/commit/2692adf6b7be8daf6eaf8fc6242622d06394d1a4))
+* strict merge queue ref, merge-base secret scan on dispatch, retry failed queue dispatch ([#13870](https://github.com/ashlrai/phantom/issues/13870)) ([7508224](https://github.com/ashlrai/phantom/commit/7508224c946eea0ec6b707595181aadd7e86263c))
+
 ## [Unreleased]
 
 ### Since v3.30.40
