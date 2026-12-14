@@ -324,6 +324,14 @@ export interface DaemonTick {
     autoArchived?: number;
 	    ttlRejected?: number;
 	    invalidRejected?: number;
+    /**
+     * Bounded per-check tally of AutoMergePassResult.skipped: each entry is
+     * one gate/readiness/verification check name with its skip count this
+     * pass and the first recorded reason (scrubbed at fold time). Sorted by
+     * count descending; checks past the record cap fold into 'other' so the
+     * total stays honest. Absent when the pass skipped nothing.
+     */
+    skippedChecks?: Array<{ check: string; count: number; reason?: string }>;
 	  };
   /** Remote host PR handoff reconciliation performed this tick. */
   remoteHandoff?: {
@@ -332,6 +340,19 @@ export interface DaemonTick {
     closed: number;
     open: number;
     unknown: number;
+    /** Proven no-PR recoveries this pass (bounded retry evidence). */
+    recovered?: number;
+    /**
+     * The proposal-store read's own quality verdict, recorded only when the
+     * reconcile refused or short-circuited on an incomplete/degraded read —
+     * in that case every counter above stays 0 and this field is the only
+     * evidence the pass ran at all.
+     */
+    sourceQuality?: {
+      sourceState: 'missing' | 'healthy' | 'degraded';
+      complete: boolean;
+      stopReasons: string[];
+    };
   };
   /** M313: producer maintenance attempted during this tick. Metadata-only. */
   producerMaintenance?: {
