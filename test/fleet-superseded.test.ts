@@ -90,4 +90,26 @@ describe('fleet superseded', () => {
     expect(await cmdFleetSuperseded([], { gh, prompts: async () => { throw new Error('fake failure'); } })).toBe(1);
     expect(errors).toContain('prompts unavailable');
   });
+
+  it('answers --json failures with the command envelope and keeps stderr prose', async () => {
+    const gh: NonNullable<FleetSupersededDeps['gh']> = async () => ({ ok: true, stdout: '[]', stderr: '' });
+    expect(await cmdFleetSuperseded(['--wrong', '--json'], { gh })).toBe(2);
+    expect(JSON.parse(output[0]!)).toEqual({
+      schemaVersion: 1, command: 'superseded', readOnly: true,
+      error: { code: 'usage', message: 'Usage: ashlr fleet superseded [--json]', fix: 'Run: phm fleet superseded --help' },
+    });
+    expect(errors).toContain('Usage: ashlr fleet superseded [--json]');
+    output.length = 0;
+    expect(await cmdFleetSuperseded(['--json', '--json'], { gh })).toBe(2);
+    expect(JSON.parse(output[0]!)).toMatchObject({ schemaVersion: 1, command: 'superseded', readOnly: true });
+    // The backlog read failure also answers the envelope under --json.
+    output.length = 0; errors = '';
+    const badGh: NonNullable<FleetSupersededDeps['gh']> = async () => ({ ok: false, stdout: '', stderr: 'denied' });
+    expect(await cmdFleetSuperseded(['--json'], { gh: badGh })).toBe(1);
+    expect(JSON.parse(output[0]!)).toMatchObject({
+      schemaVersion: 1, command: 'superseded', readOnly: true,
+      error: { code: 'error', message: 'fleet superseded: backlog unavailable' },
+    });
+    expect(errors).toContain('fleet superseded: backlog unavailable');
+  });
 });

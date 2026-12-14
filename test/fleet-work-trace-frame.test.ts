@@ -103,7 +103,15 @@ describe('fleet work-trace --frame', () => {
       err.mockClear(); log.mockClear();
       expect(await cmdFleetWorkTrace(bad)).toBe(2);
       expect(err).toHaveBeenCalledTimes(1);
-      expect(log).not.toHaveBeenCalled();
+      // A --json usage refusal answers the typed command envelope on
+      // stdout; every other refusal stays stderr-only.
+      if (bad.includes('--json')) {
+        expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toMatchObject({
+          schemaVersion: 1, command: 'work-trace', readOnly: true,
+          error: { code: 'usage', fix: 'Run: phm fleet work-trace --help' } });
+      } else {
+        expect(log).not.toHaveBeenCalled();
+      }
     }
   });
 });

@@ -41,8 +41,24 @@ describe('foldSkillCardJobs', () => {
       ['RQ-HELD', 'RQ-REVERTED', 'RQ-FAILED', 'RQ-EMPTY', 'RQ-CANCELLED', 'RQ-PENDING', 'RQ-UNSEEN'],
       jobs,
     )).toEqual({
-      cited: 7, resolved: 5, held: 1, reverted: 1, failed: 1, empty: 1, cancelled: 1,
-      pending: 1, unseen: 1,
+      cited: 7, resolved: 5, held: 1, reverted: 1, brokeMaster: 0,
+      failed: 1, empty: 1, cancelled: 1, pending: 1, unseen: 1,
+    });
+  });
+
+  it('partitions a recorded master breakage out of held, with reverted taking precedence', () => {
+    const jobs = byId([
+      job('RQ-BROKE', { outcome: 'merged', brokeMaster: true }),
+      job('RQ-BOTH', { outcome: 'merged', reverted: true, brokeMaster: true }),
+      job('RQ-BROKE-FAILED', { outcome: 'failed', brokeMaster: true }),
+      job('RQ-HELD', { outcome: 'merged' }),
+    ]);
+    expect(foldSkillCardJobs(
+      ['RQ-BROKE', 'RQ-BOTH', 'RQ-BROKE-FAILED', 'RQ-HELD'],
+      jobs,
+    )).toEqual({
+      cited: 4, resolved: 4, held: 1, reverted: 1, brokeMaster: 1,
+      failed: 1, empty: 0, cancelled: 0, pending: 0, unseen: 0,
     });
   });
 
@@ -59,8 +75,8 @@ describe('foldSkillCardJobs', () => {
 
   it('treats every cited id as unseen when the fold is empty', () => {
     expect(foldSkillCardJobs(['RQ-A', 'RQ-B'], new Map())).toEqual({
-      cited: 2, resolved: 0, held: 0, reverted: 0, failed: 0, empty: 0, cancelled: 0,
-      pending: 0, unseen: 2,
+      cited: 2, resolved: 0, held: 0, reverted: 0, brokeMaster: 0,
+      failed: 0, empty: 0, cancelled: 0, pending: 0, unseen: 2,
     });
   });
 });
@@ -105,6 +121,42 @@ describe('readSkillJobsEvidence', () => {
     const without = await readSkillJobsEvidence({ jobsText: text, revertedPrKeys: new Set() });
     expect(without.jobsById.get('RQ-A')).toMatchObject({ outcome: 'merged' });
     expect(without.jobsById.get('RQ-A')).not.toHaveProperty('reverted');
+  });
+
+  it('marks the standing breakage join through the supplied keys', async () => {
+    const text = outcome('RQ-A', 'MERGED', {
+      pr_url: 'https://github.com/ashlrai/phantom/pull/790',
+    });
+    const read = await readSkillJobsEvidence({
+      jobsText: text,
+      revertedPrKeys: new Set(),
+      breakagePrKeys: new Set(['ashlrai/phantom#790']),
+    });
+    expect(read.jobsById.get('RQ-A')).toMatchObject({ outcome: 'merged', brokeMaster: true });
+    expect(read.jobsById.get('RQ-A')).not.toHaveProperty('reverted');
+    const without = await readSkillJobsEvidence({
+      jobsText: text, revertedPrKeys: new Set(), breakagePrKeys: new Set(),
+    });
+    expect(without.jobsById.get('RQ-A')).toMatchObject({ outcome: 'merged' });
+    expect(without.jobsById.get('RQ-A')).not.toHaveProperty('brokeMaster');
+  });
+
+  it('reads the red-master journal under the runs dir for the breakage join', async () => {
+    const metrics = join(directory, 'metrics');
+    mkdirSync(metrics, { recursive: true });
+    writeFileSync(join(metrics, 'jobs.jsonl'),
+      `${launch('RQ-A')}\n${outcome('RQ-A', 'MERGED', { pr_url: 'https://github.com/ashlrai/phantom/pull/790' })}\n`);
+    writeFileSync(join(metrics, 'red-master.jsonl'),
+      `${line({ detected_et: '2026-10-28 11:00:00 EDT', culprit_sha: 'a'.repeat(40), culprit_pr: 790, fix_pr: null, fixed_et: null, minutes_to_fix: null })}\n`);
+    const read = await readSkillJobsEvidence({ runsDir: directory, revertedPrKeys: new Set() });
+    expect(read.state).toBe('read');
+    expect(read.jobsById.get('RQ-A')).toMatchObject({ outcome: 'merged', brokeMaster: true });
+    // An explicit null disables only the join — the journal is never guessed.
+    const off = await readSkillJobsEvidence({
+      runsDir: directory, revertedPrKeys: new Set(), breakagePrKeys: null,
+    });
+    expect(off.jobsById.get('RQ-A')).toMatchObject({ outcome: 'merged' });
+    expect(off.jobsById.get('RQ-A')).not.toHaveProperty('brokeMaster');
   });
 
   it('resolves standing keys through the injected dep when none are supplied', async () => {

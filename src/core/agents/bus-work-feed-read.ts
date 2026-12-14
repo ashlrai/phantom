@@ -1,5 +1,5 @@
 /** Read the bounded local work feed. Labels grant no execution authority. */
-import { scanBusInbox } from '../fleet/bus-inbox.js';
+import { scanBusInbox, type BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { groupAddressTopicOf } from '../fleet/bus-group.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { coordinationRowBlocks, listCoordination, type CoordinationOrigin, type CoordinationView } from './claim-store.js';
@@ -7,7 +7,7 @@ import { projectBusWorkFeed, type WorkFeedOwnerKeyFor, type WorkFeedProviderFor,
   type WorkFeedResult, type WorkFeedResultCitation } from './bus-work-feed.js';
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry, resolveAgent, type AgentIdentity } from './bus-identity.js';
 import { scrubSecrets } from '../util/scrub.js';
-import { claimKeysOverlap, parseClaimKey, repoSlugSchema } from './bus-v2-schema.js';
+import { claimKeysOverlap, parseClaimKey, repoSlugSchema, workResultBodySchema } from './bus-v2-schema.js';
 import type { Participant, WorkDispatch, WorkJob, WorkResultOutcome } from './bus-v2-schema.js';
 
 /** One live coordination lease blocking a job's declared claim key. */
@@ -114,10 +114,62 @@ const BUS_FEED_RESULT_TERMINAL: ReadonlySet<WorkResultOutcome> = new Set(['compl
  * should check before treating the open job as fresh claimable work.
  */
 export function busWorkJobDivergedResult(job: BusWorkFeedJob): WorkFeedResultCitation | undefined {
-  const result = job.result;
-  if (result === undefined || !BUS_FEED_RESULT_TERMINAL.has(result.outcome) ||
-      BUS_FEED_TERMINAL_STATUSES.has(job.status)) return undefined;
-  return result.receivedAt > job.updatedAt ? result : undefined;
+  return busWorkDivergedResult(job.result, job.status, job.updatedAt) ? job.result : undefined;
+}
+
+/**
+ * The same divergence verdict `busWorkJobDivergedResult` reports, factored
+ * over the three fields it reads so a surface holding a reported result
+ * citation and a recorded status — the durable work-status registry rows
+ * `agents bus work statuses` lists after the feed's retained receipts roll
+ * off — can ask it without a feed job. `status` is the recorded status
+ * string; the terminal set membership is the same `BUS_FEED_TERMINAL_STATUSES`
+ * check, so a status outside the `WORK_STATUSES` union simply never matches
+ * it. The verdict names evidence only: it moves no status and grants no
+ * authority.
+ */
+export function busWorkDivergedResult(
+  result: WorkFeedResultCitation | undefined, status: string, updatedAt: number,
+): boolean {
+  return result !== undefined && BUS_FEED_RESULT_TERMINAL.has(result.outcome) &&
+    !BUS_FEED_TERMINAL_STATUSES.has(status as WorkJob['status']) && result.receivedAt > updatedAt;
+}
+
+/**
+ * The newest retained `work.result` citation per job id, indexed from a
+ * cursor-ordered `scanBusInbox` read — the same citation
+ * `projectBusWorkFeed` records on a feed job's `result` field, rebuilt
+ * here so a surface holding durable per-job records the feed no longer
+ * projects — the coordination `statuses` registry rows
+ * `agents bus work statuses` and `work mine`'s statuses section list —
+ * can ask the outcome and divergence questions of jobs whose own
+ * post/status receipts already rolled off. Unlike the feed projection,
+ * which ignores a result citing no announced job, this index records
+ * every schema-valid `work.result` body: an orphan result is exactly the
+ * evidence a feed-forgotten registry row needs. Only schema-valid
+ * `work.result` bodies index; anything else — a malformed body, another
+ * kind — is ignored exactly like the feed's projection ignores it. Rows
+ * arrive cursor-ordered and the newest cursor wins, matching the feed's
+ * own cursor-not-clock rule; the guard keeps the largest cursor seen so
+ * an out-of-order row can never displace a newer citation.
+ */
+export function busWorkResultCitationIndex(rows: readonly BusInboxReceipt[]): Map<string, WorkFeedResultCitation> {
+  const citations = new Map<string, { cursor: number; citation: WorkFeedResultCitation }>();
+  for (const row of rows) {
+    const body: unknown = row.envelope.body;
+    if (body === null || typeof body !== 'object' || Array.isArray(body) ||
+        (body as { kind?: unknown }).kind !== 'work.result') continue;
+    const parsed = workResultBodySchema.safeParse(body);
+    if (!parsed.success) continue;
+    const outcome: WorkResultOutcome = parsed.data.outcome;
+    const previous = citations.get(parsed.data.jobId);
+    if (previous !== undefined && previous.cursor >= row.cursor) continue;
+    citations.set(parsed.data.jobId, { cursor: row.cursor, citation: {
+      id: row.envelope.id, from: row.envelope.from, outcome,
+      ...(parsed.data.reason === undefined ? {} : { reason: parsed.data.reason }),
+      receivedAt: row.receivedAt } });
+  }
+  return new Map([...citations].map(([jobId, entry]) => [jobId, entry.citation]));
 }
 
 /**
@@ -217,6 +269,20 @@ export function busWorkFeedJobIdsBlockedByKey(
   jobs: readonly Pick<BusWorkFeedJob, 'id' | 'claimKeys'>[], claimKey: string,
 ): string[] {
   return jobs.filter(job => job.claimKeys.some(key => claimKeysOverlap(claimKey, key))).map(job => job.id);
+}
+
+/**
+ * The ids of the feed jobs scoped to one repo — the normalized lowercase
+ * `owner/name` key `busWorkFeedRepoKey` returns, compared exactly the way
+ * the feed's own `--repo` filter and `busClaimRepoMatch` compare
+ * (`job.repo.toLowerCase() === repo`). A `work mine` section joins this
+ * set to prove a session-handoff checkpoint's or peer journal record's
+ * repo-scoped job names this repo without re-reading the feed.
+ */
+export function busWorkFeedJobIdsInRepo(
+  jobs: readonly Pick<BusWorkFeedJob, 'id' | 'repo'>[], repo: string,
+): Set<string> {
+  return new Set(jobs.filter(job => job.repo.toLowerCase() === repo).map(job => job.id));
 }
 
 export type BusWorkFeedReadResult =
@@ -798,9 +864,14 @@ export function busWorkJobResultSuffix(job: Pick<BusWorkFeedJob, 'result'>): str
  * newest status's detail when it carries one, the declared dispatch spec when
  * the post carried one, claim keys — display-clipped
  * (JSON keeps the full values) — the newest `work.result` report when one is
- * retained, and the wire ids of the retained envelopes the job cites. Shared
- * by the feed list and `agents bus show`'s job annotation so both render a
- * job identically. */
+ * retained, and the wire ids of the retained envelopes the job cites. A job
+ * whose newest retained result diverges from its last status move — the same
+ * `busWorkJobDivergedResult` verdict `--diverged` filters on and `work mine`'s
+ * jobs/announced lines mark — ends the line with a trailing ` diverged`, the
+ * same marker convention those sections keep, so a feed row, a `bus show` job
+ * line and a `bus thread` job line all name the reconciliation the announcer
+ * still owes without a second filtered read. Shared by the feed list and
+ * `agents bus show`'s job annotation so both render a job identically. */
 export function formatBusWorkFeedJob(job: BusWorkFeedJob): string {
   const title = feedField(job.title, FEED_TITLE_MAX);
   const detail = job.detail === undefined ? '' : feedField(job.detail, FEED_DETAIL_MAX);
@@ -812,7 +883,8 @@ export function formatBusWorkFeedJob(job: BusWorkFeedJob): string {
     ` owner=${job.owner} to=${job.to} provider=${job.provider} repo=${job.repo}` +
     `${job.priority === undefined ? '' : ` priority=${job.priority}`}${busWorkJobDispatch(job.dispatch)} keys=${keys}${claimable} ` +
     `updated=${new Date(job.updatedAt).toISOString()} post=${job.postId}` +
-    `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}`;
+    `${job.statusId === null ? '' : ` status=${job.statusId}`}${busWorkJobResultSuffix(job)}` +
+    `${busWorkJobDivergedResult(job) === undefined ? '' : ' diverged'}`;
 }
 
 /** Human-readable feed lines shared by `fleet work-feed` and `agents bus work feed`. */

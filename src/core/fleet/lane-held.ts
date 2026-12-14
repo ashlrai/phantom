@@ -18,8 +18,8 @@ import { unblockFor } from './fleet-held.js';
  * Malformed lines are counted and skipped; unrelated text is ignored.
  */
 export const LANES_HELD_SCHEMA = 'lanes.held.v1';
-export const LANE_HELD_WINDOW_MINUTES = 60;
-export const SELF_HELD_MIN = 3;
+const LANE_HELD_WINDOW_MINUTES = 60;
+const SELF_HELD_MIN = 3;
 
 export interface LaneHeldRow {
   lane: string;
@@ -31,8 +31,9 @@ export interface LaneHeldRow {
   /** The plain skip reason when self-held, else null. */
   reason: string | null;
 }
-export interface LanesHeldReport {
+interface LanesHeldReport {
   schema: typeof LANES_HELD_SCHEMA;
+  readOnly: true;
   generatedAt: string;
   windowMinutes: number;
   /** unavailable: the event log could not be read; `lanes` is then empty, never "nothing held". */
@@ -65,7 +66,7 @@ function localMs(m: RegExpExecArray): number {
 }
 
 export function computeLanesHeld(text: string | null, nowMs: number, logTruncated = false): LanesHeldReport {
-  const base = { schema: LANES_HELD_SCHEMA, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES, logTruncated } as const;
+  const base = { schema: LANES_HELD_SCHEMA, readOnly: true, generatedAt: new Date(nowMs).toISOString(), windowMinutes: LANE_HELD_WINDOW_MINUTES, logTruncated } as const;
   if (text === null) return { ...base, source: 'unavailable', malformedLines: 0, lanes: [], selfHeld: [] };
   const fromMs = nowMs - LANE_HELD_WINDOW_MINUTES * 60_000;
   const laneOf = new Map<string, string>();
@@ -143,7 +144,7 @@ export interface LaneHeld {
 /** One `<job>.launch` file: its verdict line and modified time (ms). */
 export interface LaunchFile { job: string; verdict: string; atMs: number }
 
-export interface LaneHeldInput {
+interface LaneHeldInput {
   launches: readonly LaunchFile[];
   laneOf(job: string): string | null;
   /** When the lane's usage reading was taken (ms), or null. */

@@ -41,6 +41,15 @@
  * membership is sticky, and a task's arm under its experiment never
  * flips (activation.ts's prefix-stability rule).
  *
+ * Per-job kinds only: allocation is limited to experiments whose kind has
+ * a per-job dispatch surface (experiments.ts EXPERIMENT_PER_JOB_KINDS —
+ * routing and prompt). A 'skill' or 'loop' experiment's policy is not a
+ * property of one dispatched job, so stamping its labels would mark both
+ * arms with identical behavior and fold pure task-mix noise into the
+ * per-arm outcome tallies expand reads. Those experiments stay journaled
+ * in live exposure but are reported as noJobSurface and never consume a
+ * cohort slot or a queue line.
+ *
  * Honesty rules, same as activation.ts and the journal writers:
  *  - The journal is read through readExperimentJournal's verified chain;
  *    'missing' means no live exposure and a corrupt/unreadable/oversized
@@ -73,6 +82,7 @@ import { experimentArmForTask } from './activation.js';
 import { foldLiveExposureExperiments } from './experiment-backlog.js';
 import {
   experimentJournalPath,
+  experimentKindIsPerJob,
   experimentStates,
   readExperimentJournal,
   type ExperimentJournalRead,
@@ -160,13 +170,21 @@ export interface ExperimentStampCounts {
 
 export interface ExperimentStampPlan {
   schema: typeof EXPERIMENT_STAMP_PLAN_SCHEMA;
-  /** Live-exposure experiments in cohort-slot order (foldLiveExposureExperiments seniority). */
+  /**
+   * Live-exposure experiments in cohort-slot order (foldLiveExposureExperiments
+   * seniority). jobSurface marks the ones whose kind has a per-job dispatch
+   * surface and can therefore receive stamped labels; the rest are reported
+   * but never allocated.
+   */
   experiments: Array<{
     id: string;
     kind: ExperimentRecord['kind'];
     state: ExperimentRecord['state'];
     candidatePermille: number;
+    jobSurface: boolean;
   }>;
+  /** Live experiments whose kind has no per-job dispatch surface — never stamped. */
+  noJobSurfaceExperiments: number;
   counts: ExperimentStampCounts;
   edits: ExperimentStampEdit[];
   /** True when eligible lines remained past EXPERIMENT_STAMP_EDIT_MAX. */
@@ -177,7 +195,10 @@ export interface ExperimentStampPlan {
  * Pure stamp plan over one queue text. `experiments` must be the live
  * records in slot order (see liveExperimentRecords); `executedJobIds`
  * is the set of job ids the jobs tail proves dispatched or resolved.
- * Deterministic: same inputs, same edits.
+ * Only records whose kind has a per-job dispatch surface
+ * (experimentKindIsPerJob) join the cohort partition — the rest are
+ * reported with jobSurface:false and consume no slot. Deterministic:
+ * same inputs, same edits.
  */
 export function planExperimentStamps(opts: {
   experiments: readonly ExperimentRecord[];
@@ -185,6 +206,7 @@ export function planExperimentStamps(opts: {
   executedJobIds?: ReadonlySet<string>;
 }): ExperimentStampPlan {
   const experiments = [...opts.experiments];
+  const allocatable = experiments.filter((r) => experimentKindIsPerJob(r.kind));
   const executed = opts.executedJobIds ?? new Set<string>();
   const counts: ExperimentStampCounts = {
     lines: 0, candidates: 0, stamped: 0, alreadyLabeled: 0, executed: 0, running: 0, noArm: 0,
@@ -205,8 +227,8 @@ export function planExperimentStamps(opts: {
     if (attrsCarryLabels(attrs)) { counts.alreadyLabeled += 1; continue; }
     const jobId = match[4]!;
     if (executed.has(jobId)) { counts.executed += 1; continue; }
-    if (experiments.length === 0) continue;
-    const record = experiments[stampSlot(jobId, experiments.length)]!;
+    if (allocatable.length === 0) continue;
+    const record = allocatable[stampSlot(jobId, allocatable.length)]!;
     const decision = experimentArmForTask(record, jobId);
     if (!decision.ok || decision.arm === 'none' || decision.labels === null) { counts.noArm += 1; continue; }
     const insertion = attrs.trim() === ''
@@ -230,7 +252,9 @@ export function planExperimentStamps(opts: {
     schema: EXPERIMENT_STAMP_PLAN_SCHEMA,
     experiments: experiments.map((r) => ({
       id: r.id, kind: r.kind, state: r.state, candidatePermille: r.allocation.candidatePermille,
+      jobSurface: experimentKindIsPerJob(r.kind),
     })),
+    noJobSurfaceExperiments: experiments.length - allocatable.length,
     counts,
     edits,
     editsTruncated,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetStickyLoop, correlateStickyLoop } from '../src/cli/fleet-sticky-loop.js';
+import { journalStartIso } from '../src/core/fleet/runs-parked-queue.js';
 
 const now = new Date(2026, 10, 6, 12).getTime();
 const drops = ['2026-11-06 08:00:00\tA\tdrop\told', '2026-11-06 10:30:00\tA\tdrop\tnew', '2026-11-06 11:00:00\tB\tdefer\tdeferred', '2026-11-06 11:30:00\tC\tdrop\tsame second', '2026-11-06 11:59:00\tA\tdrop\ttoo late'].join('\n');
@@ -25,7 +26,13 @@ describe('fleet sticky-loop', () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       expect(await cmdFleetStickyLoop(['--hours', '2', '--json'])).toBe(0);
-      expect(JSON.parse(String(log.mock.calls[0]![0])).entries).toHaveLength(2);
+      const report = JSON.parse(String(log.mock.calls[0]![0]));
+      expect(report.entries).toHaveLength(2);
+      // journalStart is the retained events-journal evidence floor.
+      expect(report.journalStart).toBe(journalStartIso(events));
+      log.mockClear();
+      expect(await cmdFleetStickyLoop(['--hours', '2'])).toBe(0);
+      expect(String(log.mock.calls[0]![0])).toContain(`Journal evidence from ${journalStartIso(events)}`);
       expect(await cmdFleetStickyLoop(['--hours', '0'])).toBe(2);
       await rm(join(root, 'queue/STICKY_FRONT'));
       expect(await cmdFleetStickyLoop(['--json'])).toBe(1);

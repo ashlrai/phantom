@@ -255,7 +255,10 @@ it('applies the shared bus-read filters to the projected chain members only', as
     // than the printable-label bound, so a path glob's spaces stay legal
     // while a key outside repo:/path:/queue:/pr: is a usage error.
     ['--key'], ['--key', 'bogus'], ['--key', 'repo:'], ['--key', 'path:only-one-part'],
-    ['--key', 'has space']]) {
+    ['--key', 'has space'],
+    // --repo takes the owner/name slug grammar busWorkFeedRepoKey owns —
+    // a missing value or a non-slug is a usage error, never a widened read.
+    ['--repo'], ['--repo', 'bogus'], ['--repo', 'has space'], ['--repo', 'a/b/c']]) {
     const refused = await runArgs(bad);
     expect(refused.code, JSON.stringify(bad)).toBe(2);
     expect(refused.result).toBeNull();
@@ -323,6 +326,56 @@ it('filters chain members by claim-key overlap like every other bus read', async
   const spaced = await runArgs(['--key', 'path:other/repo:src/my dir/**']);
   expect(spaced.code).toBe(0);
   expect(ids(spaced.result)).toEqual([]);
+}, 60000);
+
+it('filters chain members by repo scope like every other bus read', async () => {
+  const h = setup();
+  const postAt = (env: Record<string, unknown>, at: number) =>
+    expect(appendBusInbox(env, { root: h.root, now: () => at }).status).toBe('posted');
+  postAt({ id: 'r-root', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { kind: 'note', text: 'root ask' } }, 1000);
+  // A work.post's own repo field matches case-insensitively; claim-scoped
+  // bodies name their repo through claimKey — repo:/path:/pr: keys count,
+  // queue: never does, and a body naming no repo never matches.
+  postAt({ id: 'r-post', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-root', kind: 'work.post', text: 'scoped work', repo: 'AshlrAI/Phantom' } }, 2000);
+  postAt({ id: 'r-claim', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-root', kind: 'work.claim', claimKey: 'path:ashlrai/phantom:src/core/**', jobId: 'RQ-1' } }, 3000);
+  postAt({ id: 'r-release', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-post', kind: 'work.release', claimKey: 'queue:rq-other', jobId: 'RQ-2' } }, 4000);
+  postAt({ id: 'r-result', from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-root', kind: 'work.result', outcome: 'done', claimKey: 'pr:ashlrai/phantom#9', jobId: 'RQ-3' } }, 5000);
+  postAt({ id: 'r-other', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-root', kind: 'work.post', text: 'other repo', repo: 'other/repo' } }, 6000);
+  postAt({ id: 'r-note', from: 'fake-b', to: 'fake-a', priority: 'P2', ttl: 60_000,
+    body: { inReplyTo: 'r-root', kind: 'note', text: 'plain note' } }, 7000);
+  const runArgs = async (args: string[]) => {
+    const output = vi.fn(), error = vi.fn();
+    const code = await cmdFleetBusThread(['--id', 'r-root', '--json', ...args], { root: h.root, now: () => 8000 }, { output, error });
+    return { code, result: JSON.parse(output.mock.lastCall?.[0] ?? 'null'), error: error.mock.calls.flat().join(' ') };
+  };
+  const ids = (result: { messages: BusInboxReceipt[] }) => result.messages.map(row => row.envelope.id);
+  const all = await runArgs([]);
+  expect(all.code).toBe(0);
+  expect(ids(all.result)).toEqual(['r-root', 'r-post', 'r-claim', 'r-release', 'r-result', 'r-other', 'r-note']);
+  expect(all.result.total).toBe(7);
+  // The lowercase slug matches the mixed-case work.post repo field, the
+  // path:-scoped claim and the pr:-scoped result; the queue: release and
+  // the repo-less note/root never match.
+  expect(ids((await runArgs(['--repo', 'ashlrai/phantom'])).result))
+    .toEqual(['r-post', 'r-claim', 'r-result']);
+  // The slug grammar accepts mixed case and normalizes to the same key.
+  expect(ids((await runArgs(['--repo', 'AshlrAI/Phantom'])).result))
+    .toEqual(['r-post', 'r-claim', 'r-result']);
+  expect(ids((await runArgs(['--repo', 'other/repo'])).result)).toEqual(['r-other']);
+  // A repo nothing declares keeps an honest empty page — rootFound stays
+  // true and total still reports the whole chain.
+  const none = await runArgs(['--repo', 'nobody/else']);
+  expect(none.code).toBe(0);
+  expect(none.result).toMatchObject({ rootFound: true, messages: [], total: 7, complete: true });
+  // --repo composes conjunctively with the other member filters.
+  expect(ids((await runArgs(['--repo', 'ashlrai/phantom', '--from', 'fake-a'])).result))
+    .toEqual(['r-claim', 'r-result']);
 }, 60000);
 
 it('frames the reply chain as one bounded untrusted block', async () => {

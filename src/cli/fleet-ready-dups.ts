@@ -4,6 +4,10 @@ import { isAbsolute, join } from 'node:path';
 import { parseMergedJobs } from './fleet-worktrees.js';
 
 const usage = 'Usage: phm fleet ready-dups [--json]\nShow duplicate, missing-prompt and already-merged ready queue rows. Read-only.';
+/** Every nonzero --json exit answers this typed read-only envelope on stdout;
+ * stderr keeps the prose line and the exit codes stay pinned. */
+const envelope = (reason: string): string =>
+  JSON.stringify({ schema: 'fleet.ready-dups.v1', readOnly: true, error: reason });
 type Reason = 'duplicate' | 'missingPrompt' | 'merged';
 interface ReadyRow { line: number; id: string | null; lane: string | null; reasons: Reason[] }
 interface Counts { rows: number; duplicate: number; missingPrompt: number; merged: number }
@@ -50,12 +54,19 @@ export async function inspectReadyDups(ready: string, jobs: string, root: string
 
 export async function cmdFleetReadyDups(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) { console.error(usage); return 2; }
+  // --json still answers with the report envelope — read off raw argv since
+  // the refusal can fire before a later --json token is consumed — so a
+  // --json consumer never parses the stderr usage text for the verdict.
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    if (args.includes('--json')) console.log(envelope(usage.split('\n')[0]));
+    console.error(usage); return 2;
+  }
+  const json = args[0] === '--json';
   const root = process.env.ASHLR_RUNS_DIR || join(homedir(), '.ashlr-runs');
   try {
     const [ready, jobs] = await Promise.all([readFile(join(root, 'queue', 'ready.tsv'), 'utf8'), readFile(join(root, 'metrics', 'jobs.jsonl'), 'utf8')]);
     const report = await inspectReadyDups(ready, jobs, root);
-    if (args[0] === '--json') console.log(JSON.stringify(report));
+    if (json) console.log(JSON.stringify(report));
     else {
       console.log(`Affected ready rows: ${report.total.rows} (duplicate: ${report.total.duplicate}, missing prompt: ${report.total.missingPrompt}, merged: ${report.total.merged})`);
       for (const [lane, count] of Object.entries(report.lanes)) console.log(`${lane}: ${count.rows} rows (duplicate: ${count.duplicate}, missing prompt: ${count.missingPrompt}, merged: ${count.merged})`);
@@ -63,6 +74,7 @@ export async function cmdFleetReadyDups(args: string[]): Promise<number> {
     }
     return 0;
   } catch {
+    if (json) console.log(envelope('fleet ready-dups: queue, metrics or prompt evidence unavailable'));
     console.error('fleet ready-dups: queue, metrics or prompt evidence unavailable');
     return 1;
   }

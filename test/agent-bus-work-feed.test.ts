@@ -63,6 +63,17 @@ describe('retained v2 work projection', () => {
     expect(plain.feed.jobs[0]?.title).toBe('Review');
     expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
   });
+  it('keeps each declared claim scope once when a post repeats one', () => {
+    // A work.post claimKeys list names a scope set; a repeated spelling would
+    // only make the claim-next walk retry an identical acquire and repeat the
+    // key across the hold, block and display projections. The job keeps each
+    // declared scope once, in declaration order.
+    const repeated = { ...post, claimKeys: ['repo:a/b', 'path:a/b:src/**', 'repo:a/b', 'queue:job-9', 'path:a/b:src/**'] };
+    const result = projectBusWorkFeed([receipt(repeated)]);
+    if (result.status !== 'ok') throw new Error('fixture refused');
+    expect(result.feed.jobs[0]?.claimKeys).toEqual(['repo:a/b', 'path:a/b:src/**', 'queue:job-9']);
+    expect(workFeedSchema.parse(JSON.parse(JSON.stringify(result.feed)))).toEqual(result.feed);
+  });
   it('carries the announcement envelope\'s priority band onto the job and keeps it across status moves', () => {
     const urgent = { ...post, jobId: 'urgent' };
     const quiet = { ...post, jobId: 'quiet' };
@@ -166,6 +177,32 @@ describe('retained v2 work projection', () => {
     expect(projected.feed.jobs[0]).toMatchObject({ status: 'running', detail: 'halfway', updatedAt: 200 });
     expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-2',
       result: { id: 'm-3', from: 'agent:worker', outcome: 'complete', receivedAt: 300 } });
+  });
+  it('keeps cursor order for status and result citations when receipt clocks move backwards', () => {
+    // `receivedAt` is receipt-clock evidence, never ordering: the projection
+    // walks rows in cursor order, so a later-cursor envelope stamped with an
+    // earlier clock must still win its citation slot — the same rule the
+    // monotonic-clock cases prove, here with the clocks inverted.
+    const status = (cursor: number, s: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.status', jobId: 'job', status: s }, cursor), receivedAt });
+    const result = (cursor: number, outcome: string, receivedAt: number) =>
+      ({ ...receipt({ kind: 'work.result', jobId: 'job', claimKey: 'repo:a/b',
+        queueId: `peer-work-${'a'.repeat(32)}`, receiptId: `pw-${'b'.repeat(32)}`, outcome },
+        cursor, 'agent:worker'), receivedAt });
+    const projected = projectBusWorkFeed([
+      { ...receipt(post, 1), receivedAt: 900 },
+      status(2, 'running', 800),
+      status(3, 'blocked', 100),   // newest status — smallest clock on the page
+      result(4, 'complete', 50),
+      result(5, 'failed', 10),     // newest result — smallest clock on the page
+    ]);
+    if (projected.status !== 'ok') throw new Error('fixture refused');
+    // m-3 and m-5 are the cursor-last envelopes of their kind even though
+    // their receivedAt values are the oldest on the page: cursor order, not
+    // the receipt clock, decides which envelopes a job cites.
+    expect(projected.citations.get('job')).toEqual({ post: 'm-1', status: 'm-3',
+      result: { id: 'm-5', from: 'agent:worker', outcome: 'failed', receivedAt: 10 } });
+    expect(projected.feed.jobs[0]).toMatchObject({ status: 'blocked', updatedAt: 100 });
   });
   it('resolves omitted providers only through explicit participant metadata', () => {
     const { provider: _provider, ...withoutProvider } = post;
@@ -1070,6 +1107,29 @@ describe('work-feed job line rendering', () => {
       .toContain('receipt=m-9');
     // No retained result: the suffix stays absent entirely, never a placeholder.
     expect(formatBusWorkFeedJob(feedJob())).not.toContain('result=');
+  });
+
+  it('marks a diverged job with a trailing diverged on the job line and feed', () => {
+    // The same busWorkJobDivergedResult verdict --diverged filters on: a
+    // terminal result newer than the last status move while the job still
+    // reads open ends the line with ` diverged`, the marker work mine's job
+    // lines already keep — so a feed row names the owed reconciliation
+    // without a second filtered read.
+    const diverged = feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } });
+    expect(formatBusWorkFeedJob(diverged)).toMatch(/receipt=m-9 diverged$/);
+    expect(formatBusWorkFeed({ status: 'ok', jobs: [diverged], receipts: 1, skipped: 0, asOf: 'now' }).join('\n'))
+      .toContain('receipt=m-9 diverged');
+    // A result the last status already reflects, an in-flight outcome, a
+    // terminal job and a job with no result never mark — absent, never a
+    // `diverged=no` passed off as a verdict.
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 300,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'running', updatedAt: 100,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'admitted', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob({ status: 'done', updatedAt: 50,
+      result: { id: 'm-9', from: 'agent:worker', outcome: 'complete', receivedAt: 200 } }))).not.toContain('diverged');
+    expect(formatBusWorkFeedJob(feedJob())).not.toContain('diverged');
   });
 
   it('clips and single-lines dispatch text like every other feed field', () => {

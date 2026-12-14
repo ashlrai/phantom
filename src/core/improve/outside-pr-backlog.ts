@@ -31,13 +31,20 @@
  *  - 'unknown' never counts. A revert verdict is 'yes' only when the
  *    standing revert ledger positively matched the PR; an unreadable
  *    revert ledger marks every verdict 'unknown' and those rows are
- *    context, never evidence toward the recurring bar.
+ *    context, never evidence toward the recurring bar. The ledger
+ *    scans default-branch history only, so a merge journaled
+ *    `baseIsDefault: false` — recorded evidence it targeted a
+ *    non-default branch — leaves even a 'no' verdict unverifiable:
+ *    outsidePrStandingVerdict tallies it 'unknown', never 'kept',
+ *    while `baseIsDefault: null` never reclassifies the journaled
+ *    verdict — absent evidence is not counter-evidence.
  *  - Recurring means recorded. A repo cell emits only at
  *    OUTSIDE_PR_REVERTED_RECURRING reverted merges inside the window —
  *    the fleet's RECURRING_FAILURES convention the sibling feeds apply
  *    to their own tallies — so one reverted PR never queues a session.
- *    Merges whose verdict is 'no' are quoted as the denominator: the
- *    signal is the revert rate among outside merges, not the raw count.
+ *    Merges whose standing verdict is 'kept' — a verifiable 'no' — are
+ *    quoted as the denominator: the signal is the revert rate among
+ *    outside merges, not the raw count.
  *  - Windowed on the merge. mergedAt is when the outside PR landed;
  *    rows whose mergedAt does not parse cannot prove they are inside
  *    the window and are skipped. The journal's own `at` (when the sync
@@ -79,6 +86,7 @@ import { CLOUD_REPO_PATTERN } from '../cloud/store.js';
 import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
   parseOutsidePrOutcomeJournal,
   type OutsidePrJournalParse,
   type OutsidePrOutcomeJournalRow,
@@ -131,9 +139,9 @@ export interface OutsidePrBacklogCell {
   merged: number;
   /** Merges carrying a standing revert verdict. */
   reverted: number;
-  /** Merges whose revert verdict the ledger could not support. */
+  /** Merges whose standing revert verdict is unverifiable — journaled 'unknown', or a recorded non-default base the default-branch revert ledger cannot check. */
   unknown: number;
-  /** Merges standing without a revert verdict. */
+  /** Merges standing without a revert verdict whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
   /** Reverted merges by gh author login (null = ghost author), most reverted first. */
   authors: Array<{ author: string | null; reverted: number }>;
@@ -183,7 +191,8 @@ const mergedMs = (row: OutsidePrOutcomeJournalRow): number => Date.parse(row.mer
  * the evaluation time plus the sibling feeds' future skew, which is
  * corrupt evidence that never reaches a cell; cells below the
  * recurring bar are dropped here so callers see only emittable
- * evidence. `unknown` verdicts tally as context and never toward the
+ * evidence. `unknown` standing verdicts — journaled 'unknown' or a
+ * recorded non-default base — tally as context and never toward the
  * bar.
  */
 export function foldOutsidePrCells(
@@ -209,12 +218,13 @@ export function foldOutsidePrCells(
     const agentCounts = new Map<string | null, number>();
     const revertedRows: OutsidePrOutcomeJournalRow[] = [];
     for (const row of repoRows) {
-      if (row.reverted === 'yes') {
+      const standing = outsidePrStandingVerdict(row);
+      if (standing === 'reverted') {
         reverted += 1;
         revertedRows.push(row);
         authorCounts.set(row.author, (authorCounts.get(row.author) ?? 0) + 1);
         agentCounts.set(row.agent, (agentCounts.get(row.agent) ?? 0) + 1);
-      } else if (row.reverted === 'unknown') unknown += 1;
+      } else if (standing === 'unknown') unknown += 1;
       else kept += 1;
     }
     if (reverted < OUTSIDE_PR_REVERTED_RECURRING) continue;
@@ -297,7 +307,7 @@ function seenText(cell: OutsidePrBacklogCell): string {
 
 function tallyText(cell: OutsidePrBacklogCell): string {
   const parts = [`${cell.merged} outside merges`];
-  if (cell.unknown > 0) parts.push(`${cell.unknown} with an 'unknown' revert verdict (the revert ledger could not be read — they never count toward the bar)`);
+  if (cell.unknown > 0) parts.push(`${cell.unknown} without a verifiable standing verdict (journaled 'unknown', or merged into a non-default branch the default-branch revert ledger cannot check — they never count toward the bar)`);
   if (cell.kept > 0) parts.push(`${cell.kept} standing without a revert`);
   return parts.join(', ') + '.';
 }

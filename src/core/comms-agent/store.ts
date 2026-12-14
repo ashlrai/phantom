@@ -118,6 +118,17 @@ export interface CommsArchiveIdsRead {
   skipped: number;
 }
 
+/** The archive content read on the same contract: every verified row as the
+ * inbox message it holds, in append order, plus the damaged-line count.
+ * Each line is validated by the same strict parser intake applies per
+ * document — a row that fails it is skipped and counted, never passed off
+ * as resolved mail. An absent archive is a verified-empty read, never an
+ * error; an unreadable one throws like every other private store read. */
+export interface CommsArchiveRead {
+  messages: InboxMessage[];
+  skipped: number;
+}
+
 /** The owner-notice journal read on the same contract: verified records plus
  * the damaged-line count — a skipped row could be the notice a draft's owner
  * attention record needs, so partial coverage is reported, never passed off
@@ -298,6 +309,30 @@ export async function readArchiveIds(runsDir: string): Promise<CommsArchiveIdsRe
     } catch { skipped += 1; }
   }
   return { ids, skipped };
+}
+
+/** Every verified archive row as its parsed inbox message, in append order,
+ * plus the damaged-line count — the content half of the archive the id-only
+ * `readArchiveIds` dedupe read cannot serve. `archive.jsonl` is the resolved
+ * half of the mail lifecycle: bulk and bot mail triage files away and every
+ * message a delivered reply answered. A skipped row could be resolved mail
+ * the page never shows, so partial coverage is reported, never passed off
+ * as the complete archive; 0 on a clean or absent log. */
+export async function readArchive(runsDir: string): Promise<CommsArchiveRead> {
+  const text = await readPrivate(runsDir, 'archive.jsonl');
+  if (text === null) return { messages: [], skipped: 0 };
+  const messages: InboxMessage[] = [];
+  let skipped = 0;
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    try {
+      const parsed = parseInboxDocument({ messages: [JSON.parse(line)] });
+      const message = parsed?.messages[0];
+      if (message !== undefined) messages.push(message);
+      else skipped += 1;
+    } catch { skipped += 1; }
+  }
+  return { messages, skipped };
 }
 
 function isDraft(value: unknown): value is CommsDraft {

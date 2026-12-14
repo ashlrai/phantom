@@ -86,6 +86,48 @@ it('keeps jobs and skips the unknown gap when the trace inbox read was only tail
   expect(thread.gaps.join(' ')).not.toContain('could not be read');
 });
 
+it('lists legacy heading inbox entries the keyed channel-line read cannot see', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  // leader-network's write shape for an owner→leader request no channel
+  // receiver saw — a bus-channel compose: `## <at> ET (Operator, bus)
+  // PRIORITY P0 [leader-network:<64hex>]`.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${'a'.repeat(64)}]\ncompose the release notes\n`);
+  const thread = await f.read();
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ dir: 'in', channel: 'bus', text: 'compose the release notes', state: 'RECEIVED', job_ids: [] });
+});
+
+it('links jobs for legacy heading entries through the order trace', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const requestId = 'b'.repeat(64);
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${requestId}]\ncompose the release notes\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(
+    `## 2026-11-19 06:00 ET (Operator, bus) PRIORITY P0 [leader-network:${requestId}]\ncompose the release notes\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [
+    { at: entry!.at, source: entry!.source, requestId: entry!.requestId, key: 'k', jobs: [{ id: 'RQ-LEGACY', lane: null, state: 'launched', url: null }] },
+  ] });
+  const thread = await readMasonThread({ runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace });
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ channel: 'bus', state: 'RUNNING', job_ids: ['RQ-LEGACY'] });
+});
+
+it('does not double-count a request a keyed channel-line entry already records', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  // The same request recorded twice: the channel receiver's keyed line and
+  // leader-network's heading for the same delivery — one item, not two.
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `2026-11-19T11:55:00.000Z [src:telegram id:tg-1] ship the release notes\n` +
+    `## 2026-11-19 06:55 ET (Operator, telegram) PRIORITY P0 [leader-network:${'c'.repeat(64)}]\nship the release notes\n`);
+  const thread = await f.read();
+  expect(thread.items).toHaveLength(1);
+  expect(thread.items[0]).toMatchObject({ channel: 'telegram', text: 'ship the release notes' });
+});
+
 it('says unknown when the stores cannot be read', async () => {
   const f = fixture();
   const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
@@ -178,6 +220,58 @@ it('slices the merged thread by direction and matches a reply under every channe
   // The reply fanned out to imessage and desktop: --channel desktop keeps it.
   const replyOnDesktop = await readMasonThread({ ...base, channel: 'desktop', direction: 'outbound' });
   expect(replyOnDesktop.items.map(i => i.text)).toEqual(['Answering now.']);
+});
+
+it('slices the merged thread by job, matching only each item\'s printed job_ids', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const isoA = new Date(NOW - 300_000).toISOString();
+  const isoB = new Date(NOW - 200_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'),
+    `${isoA} [src:telegram id:jobaaa] [also:slack] order for job A\n` +
+    `${isoB} [src:telegram id:jobbbb] order for job B\n`);
+  // parseInbox answers newest-first, so each line parses on its own here.
+  const [entryA] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${isoA} [src:telegram id:jobaaa] [also:slack] order for job A\n`);
+  const [entryB] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${isoB} [src:telegram id:jobbbb] order for job B\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [
+    { at: entryA!.at, source: entryA!.source, key: 'k', jobs: [{ id: 'RQ-AAA', lane: null, state: 'launched', url: null }] },
+    { at: entryB!.at, source: entryB!.source, key: 'k', jobs: [{ id: 'RQ-BBB', lane: null, state: 'queued', url: null }] },
+  ] });
+  await f.inbound('imessage', 'key-job-owner', 'owner note with no job link', NOW - 100_000);
+  const base = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, sinceMs: NOW - 86_400_000, now: NOW, trace };
+  const byJob = async (job: string, extra: { channel?: string; direction?: 'inbound' | 'outbound' } = {}) =>
+    (await readMasonThread({ ...base, job, ...extra })).items.map(i => [i.text, i.job_ids]);
+  expect(await byJob('RQ-AAA')).toEqual([['order for job A', ['RQ-AAA']]]);
+  expect(await byJob('RQ-BBB')).toEqual([['order for job B', ['RQ-BBB']]]);
+  // A well-formed id nothing links reads honest empty; the owner item never matches.
+  expect(await byJob('RQ-MISSING')).toEqual([]);
+  // The filter decides on the merged item's own job_ids and composes with the other slices.
+  expect(await byJob('RQ-AAA', { channel: 'slack' })).toEqual([['order for job A', ['RQ-AAA']]]);
+  expect(await byJob('RQ-AAA', { channel: 'imessage' })).toEqual([]);
+  expect(await byJob('RQ-AAA', { direction: 'outbound' })).toEqual([]);
+});
+
+it('parses --job on the thread command and refuses bad values', async () => {
+  const f = fixture();
+  const dir = join(f.runsDir, 'leader'); mkdirSync(dir, { recursive: true });
+  const iso = new Date(NOW - 300_000).toISOString();
+  writeFileSync(join(dir, 'MASON-INBOX.md'), `${iso} [src:telegram id:clijob] cli order for job\n`);
+  const [entry] = (await import('../src/core/fleet/mason-inbox.js')).parseInbox(`${iso} [src:telegram id:clijob] cli order for job\n`);
+  const trace = async (): Promise<OrderTraceV1> => ({ ...(await noTrace()), orders: [{ at: entry!.at, source: entry!.source, key: 'k', jobs: [{ id: 'RQ-CLI', lane: null, state: 'merged', url: null }] }] });
+  const deps = { runsDir: f.runsDir, busRoot: join(f.runsDir, 'bus'), owner: f.owner, now: NOW, trace };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const read = async (args: string[]) => {
+    log.mockClear();
+    expect(await cmdMason(['thread', '--json', '--since', '2026-11-18T00:00:00.000Z', ...args], deps)).toBe(0);
+    return JSON.parse(String(log.mock.calls.at(-1)?.[0]));
+  };
+  const hit = await read(['--job', 'RQ-CLI']);
+  expect(hit.items.map((i: { text: string; job_ids: string[] }) => [i.text, i.job_ids])).toEqual([['cli order for job', ['RQ-CLI']]]);
+  expect((await read(['--job', 'RQ-OTHER'])).items).toEqual([]);
+  expect(await cmdMason(['thread', '--job', 'has space'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job', '--json'], deps)).toBe(2);
+  expect(await cmdMason(['thread', '--job'], deps)).toBe(2);
 });
 
 it('slices the merged thread by contains over the printed text', async () => {

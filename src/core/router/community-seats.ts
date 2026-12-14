@@ -42,6 +42,17 @@
  *   - 'unknown' never counts as held or reverted. A revert verdict is
  *     'yes' only when the standing revert ledger positively matched the
  *     PR; 'unknown' tallies separately and never moves a rate.
+ *   - Production-ref evidence gates 'kept'. The standing revert ledger
+ *     scans default-branch history only, so a merge's held/reverted
+ *     verdict is verifiable only when the journaled `baseIsDefault`
+ *     records the merge targeted the repo's default branch. A row
+ *     journaled `baseIsDefault: false` — recorded evidence it merged
+ *     into a non-default branch — tallies `unknown`: the merge is real
+ *     and still counts in `prs`, but its standing is unverifiable,
+ *     never a guessed held. `baseIsDefault: null` (the sync's
+ *     default-branch read failed or the row predates the field) keeps
+ *     the journaled verdict — absent evidence never reclassifies
+ *     recorded evidence, the same rule every other null field keeps.
  *   - Latency, review and CI evidence stay honest. `ttm_known` counts
  *     only merges whose journaled `createdAt` parses at or before
  *     `mergedAt`; `reviews_known` counts only rows carrying a journaled
@@ -97,15 +108,20 @@
  *     or sits past the evaluation-time skew cannot prove they are
  *     inside the window and are skipped.
  *   - Coverage is stated, not implied. The newest scan row's gh source
- *     state, revert-ledger state and per-repo read health ride along as
- *     `coverage`; a truncated tail or ignored lines mark every count a
- *     recorded floor ("at least"), matching the sibling feeds' rule.
+ *     state, revert-ledger state, per-repo read health and receipt
+ *     timestamp ride along as `coverage` — the `at` the sync journaled
+ *     is the only freshness signal the tallies carry, so a collection
+ *     pass that went dark reads as its last receipt's age, never as a
+ *     fresh quiet window; a truncated tail or ignored lines mark every
+ *     count a recorded floor ("at least"), matching the sibling feeds'
+ *     rule.
  *   - Nothing here routes, weights or applies anything — the tallies are
  *     reported as evidence context only.
  */
 import {
   outsidePrJournalKey,
   outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
   parseOutsidePrOutcomeJournal,
   type OutsidePrClosedJournalRow,
   type OutsidePrOutcomeJournalRow,
@@ -151,22 +167,43 @@ export interface CommunitySeatOutcome {
    */
   agent: string | null;
   /**
-   * The seat's declared model label when every in-window row attributed
-   * to it recorded the same one — the "Agent used:" declaration's
-   * parenthesized aside, author-declared evidence never a gh-verified
-   * claim; null when the rows declared different models or none, an
-   * honest unknown rather than a guess.
+   * The seat's declared model label when every in-window submission
+   * attributed to it — merges and counted closures alike — recorded
+   * the same one. A submission whose journaled `model` is null
+   * recorded no usable declaration, so a seat whose rows disagree or
+   * only partly declare a label reports null — an honest unknown
+   * rather than a partial read presented as unanimous. The label is
+   * the "Agent used:" declaration's parenthesized aside,
+   * author-declared evidence never a gh-verified claim.
    */
   model: string | null;
+  /**
+   * In-window merges carrying a journaled `model` label — the merge
+   * side's model-coverage denominator, the same `_known` rule
+   * `reviews_known`/`ci_known`/`diff_known` follow. A null `model`
+   * (pre-fields rows, gh gaps, undeclared or inconsistent "Agent
+   * used:" asides) never counts.
+   */
+  model_known: number;
   /** Distinct repositories the seat's in-window merges and closures touched. */
   repos: number;
   /** In-window merged outside PRs across all verdicts. */
   prs: number;
   /** Merges carrying a standing revert verdict ('yes'). */
   reverted: number;
-  /** Merges standing without a revert verdict ('no'). */
+  /**
+   * Merges standing without a revert verdict ('no') whose journaled
+   * `baseIsDefault` is not false — a positively-recorded non-default
+   * merge's 'no' is unverifiable (the revert ledger scans
+   * default-branch history only) and tallies `unknown` instead.
+   */
   kept: number;
-  /** Merges whose revert verdict the ledger could not support ('unknown'). */
+  /**
+   * Merges whose standing verdict is unverifiable — the journaled
+   * revert verdict read 'unknown', or `baseIsDefault === false`
+   * recorded the merge targeted a non-default branch. Tallied, never
+   * toward kept or reverted.
+   */
   unknown: number;
   /**
    * Merge durability over the seat's resolved outside merges, comparable to
@@ -229,6 +266,13 @@ export interface CommunitySeatOutcome {
   closed_diff_lines_mean: number | null;
   /** Mean changedFiles over closed_diff_known, one decimal; null when closed_diff_known is 0. */
   closed_diff_files_mean: number | null;
+  /**
+   * Counted closures carrying a journaled `model` label — the closure
+   * side's model-coverage denominator, matching `closed_reviews_known`/
+   * `closed_ci_known`/`closed_diff_known`. A superseded closure and a
+   * null `model` never count.
+   */
+  closed_model_known: number;
   /**
    * Merges whose journaled createdAt parses at or before mergedAt — the
    * open→merge latency denominator. Rows lacking a usable createdAt
@@ -301,11 +345,11 @@ export interface CommunityAreaOutcome {
    * across cells can sum past the seats' merge total.
    */
   prs: number;
-  /** Merges touching the area carrying a standing 'no' revert verdict. */
+  /** Merges touching the area standing without a revert verdict ('no') whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
   /** Merges touching the area carrying a standing 'yes' revert verdict. */
   reverted: number;
-  /** Merges touching the area whose revert verdict stayed 'unknown' — tallied, never toward kept or reverted. */
+  /** Merges touching the area whose standing verdict is unverifiable — journaled 'unknown', or `baseIsDefault === false` recorded a non-default base the default-branch revert ledger cannot verify. */
   unknown: number;
   /**
    * Non-superseded in-window closures touching the area — the same
@@ -337,6 +381,14 @@ export interface CommunityAreaTally {
 
 /** Coverage context from the journal's newest scan receipt; null when none parsed. */
 export interface CommunitySeatsCoverage {
+  /**
+   * The scan receipt's journaled `at` — when the sync last collected
+   * outside-PR evidence. The tallies' window bounds PR event stamps, not
+   * collection time: a pass that stopped running leaves this stamp
+   * behind while seat counts keep reading as current, so the receipt's
+   * own age is the freshness signal the report owes the reader.
+   */
+  scan_at: string;
   /** The scan's gh source state; 'missing'/'degraded' means coverage may be partial. */
   source_state: 'healthy' | 'missing' | 'degraded';
   /** The scan's standing revert-ledger state; anything but 'read' marks every verdict 'unknown'. */
@@ -368,7 +420,7 @@ export interface OutsidePrCommunitySeatsRead {
    * null counts — unmeasured, never a guessed zero.
    */
   areas: CommunityAreaTally;
-  /** Newest scan receipt's coverage fields; null when no scan row parsed or state!=='read'. */
+  /** Newest scan receipt's coverage fields incl. its journaled `at`; null when no scan row parsed or state!=='read'. */
   coverage: CommunitySeatsCoverage | null;
 }
 
@@ -382,13 +434,20 @@ const createdMs = (row: { createdAt: string | null }): number => (row.createdAt 
  * start or past the evaluation time plus the future-skew tolerance,
  * which is corrupt evidence that never reaches a cell; rows whose
  * mergedAt/closedAt does not parse are skipped the same way. 'unknown'
- * verdicts tally as context and never toward kept or reverted.
+ * verdicts tally as context and never toward kept or reverted, and a
+ * merge journaled `baseIsDefault: false` joins them — recorded evidence
+ * it targeted a non-default branch leaves its 'no' verdict unverifiable
+ * against the default-branch revert ledger, so it can never claim kept.
  * Open→merge and open→close minutes count only when both stamps parse
  * and the PR did not "open" after the event; review tallies count only
  * rows carrying a journaled reviews object. A closure superseded by a
  * same-key in-window merge (mergedAt at or after closedAt) is stale
  * evidence and never counts — the same rule the improve backlog's
- * closure fold applies.
+ * closure fold applies. The seat `model` resolves only when every
+ * counted submission — merges and non-superseded closures alike —
+ * recorded the same journaled label; `model_known`/`closed_model_known`
+ * carry the per-side coverage so a partly-declared seat reads as the
+ * unknown it is, never as a unanimous label.
  */
 export function foldCommunitySeats(
   rows: readonly OutsidePrOutcomeJournalRow[],
@@ -404,12 +463,14 @@ export function foldCommunitySeats(
     closedApproved: number; closedChangesRequested: number; closedReviewRequired: number;
     closedCiKnown: number; closedCiPassed: number; closedCiFailed: number; closedCiPending: number; closedCiNone: number;
     closedDiffKnown: number; closedDiffLines: number; closedDiffFiles: number;
+    closedModelKnown: number;
     ttmKnown: number; ttmMinutes: number;
     reviewsKnown: number; reviewed: number; unreviewed: number;
     approved: number; changesRequested: number; reviewRequired: number;
     ciKnown: number; ciPassed: number; ciFailed: number; ciPending: number; ciNone: number;
     diffKnown: number; diffLines: number; diffFiles: number;
-    models: Set<string>;
+    modelKnown: number;
+    models: Set<string | null>;
   }>();
   const cellFor = (agent: string | null) => {
     const cell = byAgent.get(agent) ?? {
@@ -419,12 +480,14 @@ export function foldCommunitySeats(
       closedApproved: 0, closedChangesRequested: 0, closedReviewRequired: 0,
       closedCiKnown: 0, closedCiPassed: 0, closedCiFailed: 0, closedCiPending: 0, closedCiNone: 0,
       closedDiffKnown: 0, closedDiffLines: 0, closedDiffFiles: 0,
+      closedModelKnown: 0,
       ttmKnown: 0, ttmMinutes: 0,
       reviewsKnown: 0, reviewed: 0, unreviewed: 0,
       approved: 0, changesRequested: 0, reviewRequired: 0,
       ciKnown: 0, ciPassed: 0, ciFailed: 0, ciPending: 0, ciNone: 0,
       diffKnown: 0, diffLines: 0, diffFiles: 0,
-      models: new Set<string>(),
+      modelKnown: 0,
+      models: new Set<string | null>(),
     };
     byAgent.set(agent, cell);
     return cell;
@@ -441,10 +504,11 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.prs += 1;
     cell.repos.add(row.repo);
-    if (row.model !== null) cell.models.add(row.model);
-    if (row.reverted === 'yes') cell.reverted += 1;
-    else if (row.reverted === 'unknown') cell.unknown += 1;
-    else cell.kept += 1;
+    // The models set keeps nulls: a row that recorded no declaration is
+    // evidence the seat's label is not unanimous, not an absent vote.
+    cell.models.add(row.model);
+    if (row.model !== null) cell.modelKnown += 1;
+    cell[outsidePrStandingVerdict(row)] += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= mergedAtMs) {
       cell.ttmKnown += 1;
@@ -483,7 +547,8 @@ export function foldCommunitySeats(
     const cell = cellFor(row.agent);
     cell.closed += 1;
     cell.repos.add(row.repo);
-    if (row.model !== null) cell.models.add(row.model);
+    cell.models.add(row.model);
+    if (row.model !== null) cell.closedModelKnown += 1;
     const openedMs = createdMs(row);
     if (Number.isFinite(openedMs) && openedMs <= closedAtMs) {
       cell.closedTtcKnown += 1;
@@ -515,7 +580,11 @@ export function foldCommunitySeats(
       const resolved = c.kept + c.reverted;
       return {
         agent,
-        model: c.models.size === 1 ? [...c.models][0]! : null,
+        // The models set holds one entry per recorded label plus null for
+        // every submission that recorded none — size 1 with a null member
+        // means nothing declared, and `?? null` keeps that honest.
+        model: c.models.size === 1 ? ([...c.models][0] ?? null) : null,
+        model_known: c.modelKnown,
         repos: c.repos.size,
         prs: c.prs,
         reverted: c.reverted,
@@ -543,6 +612,7 @@ export function foldCommunitySeats(
         closed_diff_known: c.closedDiffKnown,
         closed_diff_lines_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffLines / c.closedDiffKnown) * 10) / 10,
         closed_diff_files_mean: c.closedDiffKnown === 0 ? null : Math.round((c.closedDiffFiles / c.closedDiffKnown) * 10) / 10,
+        closed_model_known: c.closedModelKnown,
         ttm_known: c.ttmKnown,
         ttm_minutes_mean: c.ttmKnown === 0 ? null : Math.round((c.ttmMinutes / c.ttmKnown) * 10) / 10,
         reviews_known: c.reviewsKnown,
@@ -568,7 +638,8 @@ export function foldCommunitySeats(
 /**
  * Pure: fold the same in-window merge and closure cohort
  * `foldCommunitySeats` counts into per-area tallies over the journaled
- * `areas` labels. The window bounds, the future-skew tolerance and the
+ * `areas` labels. The window bounds, the future-skew tolerance, the
+ * `baseIsDefault === false` unverifiable-standing rule and the
  * closure supersede rule are the seat fold's own — an area cell can
  * never see evidence the seat rows did not. A submission's `areas`
  * list is already parser-validated (PR_AREA_PATTERN, PR_AREAS_MAX);
@@ -619,9 +690,7 @@ export function foldCommunityAreas(
         const cell = cellFor(area);
         cell.agents.add(row.agent);
         cell.prs += 1;
-        if (row.reverted === 'yes') cell.reverted += 1;
-        else if (row.reverted === 'unknown') cell.unknown += 1;
-        else cell.kept += 1;
+        cell[outsidePrStandingVerdict(row)] += 1;
       }
     });
   }
@@ -664,7 +733,7 @@ function coverageFromScan(scan: OutsidePrScanJournalRow | null): CommunitySeatsC
     .map((repo) => repo.repo)
     .sort((a, b) => a.localeCompare(b))
     .slice(0, COMMUNITY_SEATS_MAX_DEGRADED_REPOS);
-  return { source_state: scan.sourceState, revert_ledger: scan.revertLedger, degraded_repos: degraded };
+  return { scan_at: scan.at, source_state: scan.sourceState, revert_ledger: scan.revertLedger, degraded_repos: degraded };
 }
 
 /**

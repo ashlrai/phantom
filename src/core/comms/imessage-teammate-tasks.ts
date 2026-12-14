@@ -19,6 +19,12 @@ import { markTeammateTextsAnswered, readTeammateTexts } from './imessage-teammat
 import { approvedTeammateHandle, reconcileTeammateMessage, sendApprovedTeammateMessage, type TeamTransportOptions } from './imessage-teammate-transport.js';
 
 const SCHEMA = 'imessage.teammate-tasks.v1';
+/** The store's row bound — `storeSchema` rejects a 1025th task, so `load()`
+ * fails 'invalid' and every ledger operation stops until rows are removed;
+ * settled and cancelled rows still occupy it (the ledger never prunes). The
+ * 4 MiB serialized bound applies too and is named, not measured, by
+ * capacity observers. */
+export const TEAMMATE_TASK_LEDGER_MAX_TASKS = 1024;
 const MAX_BYTES = 4 * 1024 * 1024;
 const DAY = 86400000;
 const WITHDRAWAL = 'Operator withdrew unsent teammate task';
@@ -89,7 +95,7 @@ const taskSchema = inputSchema.extend({
   && (!task.result || task.result.rowid > task.receipt!.rowid)
   && (task.state !== 'cancelled' || task.attemptedAt === undefined && !task.receipt && task.metrics.length === 0)
   && (!task.settled || ['replied', 'expired', 'cancelled'].includes(task.state)));
-const storeSchema = z.object({ v: z.literal(1), tasks: z.array(taskSchema).max(1024),
+const storeSchema = z.object({ v: z.literal(1), tasks: z.array(taskSchema).max(TEAMMATE_TASK_LEDGER_MAX_TASKS),
   attempts: z.object({ dot: z.array(millis).max(24), instinct: z.array(millis).max(24) }).strict(),
 }).strict().refine(store => new Set(store.tasks.map(task => task.jobId)).size === store.tasks.length
   && new Set(store.tasks.map(task => task.token)).size === store.tasks.length);

@@ -25,7 +25,7 @@ it('keeps missing files, missing reason history, zero duration and stale running
 });
 it('exposes measured pace through the existing CLI without requiring admission state', async () => {
   const log = [tick('11:30:00', 2, 3), tick('12:00:00', 0, 5)].join('\n');
-  const files: Record<string, string> = { 'status.json': JSON.stringify({ admission: { cap: 20, running: 3, load1: 1 }, lanes: { work: { target: 20, effective_target: 18, queued: 0, running: 3, held: false } } }), 'dispatchd.log': log };
+  const files: Record<string, string> = { 'status.json': JSON.stringify({ schema: 'dispatchd.status.v1', last_tick: new Date(now).toISOString(), admission: { cap: 20, running: 3, load1: 1 }, lanes: { work: { target: 20, effective_target: 18, queued: 0, running: 3, held: false } } }), 'dispatchd.log': log };
   const output = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {
     const reader = async (path: string) => { const text = files[path.split('/').at(-1)!]; if (!text) throw new Error('missing'); return text; };

@@ -71,7 +71,10 @@ adds private result artifacts and metadata-only outcome rows.
 
 `phm node run-once [--json]` implements `phm-node-worker/v1`: it reads one JSON
 object from stdin and writes only `{"resultRef":"node-results:<jobId>"}` on
-success. Failure returns a nonzero exit with a fixed stderr message and no stdout.
+success. A refused or failed request returns a nonzero exit with a fixed stderr
+message and no stdout; an argv usage refusal instead answers `--json` with the
+standard `{schemaVersion, command, error}` envelope every node verb prints, so a
+machine caller always gets one parseable object or none.
 Input is limited to 16 KiB and five seconds; execution has a 60-second deadline
 inside the worker's existing 30-minute ceiling. No executable is installed here.
 

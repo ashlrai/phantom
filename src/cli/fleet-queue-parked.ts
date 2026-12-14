@@ -43,6 +43,10 @@ function formatText(state: FleetQueueV1, snapshot: Snapshot): string {
 export async function cmdFleetQueueParked(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const reject = (message: string): number => {
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the unfed/lane-starve report family
+    // follows. The report envelope is the one the sibling read reports emit.
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.queue-parked.v1', readOnly: true, error: usage.split('\n')[0] }));
     console.error(`error: ${message}`);
     console.error(usage);
     return 2;

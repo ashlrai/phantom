@@ -146,8 +146,15 @@ function observedState(): AutoMergeCanaryStateV1 {
       observedAt: '2026-07-14T12:15:00.000Z',
       outcome: 'binding-mismatch',
       mismatchFields: ['baseOid'],
+      repositoryId: digest('private-repository'),
+      fetchDestinationDigest: digest('private-fetch'),
+      pushDestinationDigest: digest('private-push'),
+      baseRefDigest: digest('private-base-ref'),
       baseOid: 'a'.repeat(40),
       headOid: 'b'.repeat(40),
+      policyDigest: digest('private-policy'),
+      configDigest: digest('private-config'),
+      classifierDigest: digest('private-classifier'),
       treeOid: 'c'.repeat(40),
       fileCount: 3,
       lineCount: 21,
@@ -872,5 +879,34 @@ describe('auto-merge canary CLI halt and unsupported operations', () => {
     });
     expect(fs.readdirSync(home)).toEqual(before);
     expect(fs.existsSync(process.env.ASHLR_HOME!)).toBe(false);
+  });
+
+  it('answers usage refusals with the JSON refusal whenever --json is anywhere in argv', async () => {
+    // --json in the subcommand slot is still a --json request: the
+    // unknown-command refusal must be machine-readable, not stderr prose.
+    const subcommandSlot = await capture(['--json']);
+    expect(subcommandSlot.code).toBe(2);
+    expect(subcommandSlot.stderr).toBe('');
+    expect(JSON.parse(subcommandSlot.stdout)).toMatchObject({
+      ok: false, action: '--json', reason: 'unknown-command', authority: 'observation-only',
+    });
+
+    // Help with trailing args is a usage refusal; --json gets the same shape.
+    const helpWithArgs = await capture(['--help', '--json']);
+    expect(helpWithArgs.code).toBe(2);
+    expect(helpWithArgs.stderr).toBe('');
+    expect(JSON.parse(helpWithArgs.stdout)).toMatchObject({
+      ok: false, action: '--help', reason: 'usage', authority: 'observation-only',
+    });
+
+    // The same invocations without --json keep prose on stderr and exit 2.
+    const text = await capture(['bogus']);
+    expect(text.code).toBe(2);
+    expect(text.stdout).toBe('');
+    expect(text.stderr).toContain('unknown subcommand: bogus');
+    const textHelp = await capture(['--help', 'status']);
+    expect(textHelp.code).toBe(2);
+    expect(textHelp.stdout).toBe('');
+    expect(textHelp.stderr).toContain('usage: ashlr fleet automerge-canary status');
   });
 });

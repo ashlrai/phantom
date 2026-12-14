@@ -100,6 +100,7 @@ import {
   appendBetScoreSyncPass,
   appendCiMetricsSyncPass,
   appendLoopReportSyncPass,
+  appendProposalPrSyncPass,
   appendScheduledSyncPassError,
 } from '../improve/scheduled-sync-pass-journal.js';
 import {
@@ -730,6 +731,26 @@ export function startCloudScheduler(env: NodeJS.ProcessEnv = process.env, deps: 
     } catch (err) {
       try { appendOutsidePrSyncPassError(errorText(err)); } catch { /* journal best-effort */ }
       try { log(`cloud improve: outside-PR outcome sync failed (${errorText(err)})`) } catch { /* never throws */ }
+    }
+    // Resolve opened proposal PRs' GitHub lifecycle states into
+    // improve/proposal-pr-states.jsonl — the draft-proposal loop's only
+    // outcome signal. proposal-prs.jsonl records what `phm improve
+    // propose --open-pr` opened but never learns the verdict: a merged
+    // proposal doc is an accepted proposal, closed-unmerged a rejection,
+    // and until this pass nothing persisted either. Bounded gh reads,
+    // appends only on state change, and every completed pass journals
+    // one row to metrics/improve-scheduled-syncs.jsonl like the
+    // standalone syncs so recurring adverse signals and stalls fold
+    // into discovery. Best-effort like the sibling syncs; runs before
+    // discovery on the same tick.
+    try {
+      const { syncProposalPrStates } = await import('../improve/proposal-pr-sync.js');
+      const synced = await syncProposalPrStates();
+      try { appendProposalPrSyncPass(synced); } catch { /* journal best-effort */ }
+      if (synced.appended > 0) try { log(`cloud improve: recorded ${synced.appended} proposal PR state change(s)`) } catch { /* never throws */ }
+    } catch (err) {
+      try { appendScheduledSyncPassError('proposal-prs', errorText(err)); } catch { /* journal best-effort */ }
+      try { log(`cloud improve: proposal PR state sync failed (${errorText(err)})`) } catch { /* never throws */ }
     }
     // Discovery is best-effort evidence gathering and must never stop the
     // launch: a pass that throws before autoDiscover's own never-throws

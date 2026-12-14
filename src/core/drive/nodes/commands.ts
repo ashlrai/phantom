@@ -5,7 +5,7 @@ import { isVersionCap } from './phm-version.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
 import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
-import { actionableClaim, fencedJobsForNode, jobBlockers, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, routable, type RouteAssignment } from './router.js';
+import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
 export class UsageError extends Error {
@@ -123,8 +123,9 @@ const USAGE_FIX = '--usage is self-reported load in permille: 0 idle, 1000 satur
 /** Flag values that name registry objects must satisfy the store's own rules;
  * a malformed one is bad usage — exit 2 naming the flag — never the masked
  * store failure the same DriveNodes check would surface as. Owner scope is a
- * comma list on join/status/list but a single scope on plan/enqueue/withdraw/
- * result, so the helpers are applied per verb, not per flag name. */
+ * comma list on join/status/list/plan but a single scope on
+ * enqueue/withdraw/result, so the helpers are applied per verb, not per flag
+ * name. */
 const ID_FIX = 'Ids start with a letter or digit and use only letters, digits and . _ : / - (200 characters max). Run: phm node --help';
 const CAP_FIX = 'Capabilities start with a lowercase letter or digit and use only lowercase letters, digits and . _ : - (64 characters max). Run: phm node --help';
 const SECRET_FIX = 'Secret flags take NAMES such as DEPLOY_KEY, never values. Run: phm node --help';
@@ -178,10 +179,34 @@ const needIdList = (flags: Map<string, string>, name: string): string[] => {
   }
   return items;
 };
-const optCapList = (flags: Map<string, string>, name: string): string[] => {
+/** plan's --owner is the optional spelling of needIdList: absent scopes every
+ * owner, present must still be a real 1-64 id list — an explicit empty or
+ * malformed value is refused rather than silently widening the preview. */
+const optIdList = (flags: Map<string, string>, name: string): string[] | undefined => {
+  if (!flags.has(name)) return undefined;
+  const items = nodeFleetListItems(flags.get(name), name);
+  if (items.length === 0 || items.length > 64 || !items.every(validId)) {
+    throw badFlag(name, `${name} must be a comma-separated list of 1-64 ids.`, joinFix(ID_FIX, LIST_FIX));
+  }
+  return items;
+};
+const optCapList = (flags: Map<string, string>, name: string, secretFlag?: string): string[] => {
   const items = nodeFleetListItems(flags.get(name), name);
   if (items.length > 64 || !items.every(validCap)) {
-    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, joinFix(CAP_FIX, LIST_FIX));
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME, and a SCREAMING_SNAKE entry or the fleet market's
+    // secrets:NAME spelling is not a capability any node advertises — name
+    // the sibling --secrets flag so the refusal lands on the right flag
+    // instead of teaching a re-spelled cap. The underscore keeps a short
+    // all-caps cap typo (GH for gh) reading as a capability mistake, not a
+    // secret name; only --requires passes secretFlag, since join's --caps
+    // advertises lanes and has no secrets concept.
+    const secretShaped = secretFlag !== undefined && items.some(item =>
+      item.startsWith('secrets:') || (validSecretName(item) && item.includes('_')));
+    const fix = secretShaped
+      ? joinFix(`Secret NAMES such as DEPLOY_KEY are not capabilities — a job's secret names go in ${secretFlag}, not ${name}.`, CAP_FIX, LIST_FIX)
+      : joinFix(CAP_FIX, LIST_FIX);
+    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, fix);
   }
   return items;
 };
@@ -241,6 +266,26 @@ export function joinHintCommand(nodeId: string, profile: { owners?: string[]; ca
  * the stronger "no record" claim. */
 function nodeRecorded(nodes: DriveNodes, nodeId: string): boolean {
   try { return nodes.nodeProfile(nodeId) !== null; } catch { return true; }
+}
+
+/** The canonical spelling of the one recorded node id that differs from
+ * `nodeId` only by letter case, or null. Node ids are case-sensitive, but
+ * join's default id is the hostname — case-insensitive on every platform an
+ * outside node realistically runs — so an agent that lowercases `hostname`
+ * output names a node this store has never seen, and the plain "no record"
+ * refusal would then teach a second join under the mistyped id. Exactly one
+ * distinct variant is named; two or more (reachable only by joining the
+ * same machine under several casings on purpose) stay unnamed — picking one
+ * would invent the canonical id. */
+function caseVariantId(nodes: DriveNodes, nodeId: string): string | null {
+  try {
+    const want = nodeId.toLowerCase();
+    const matches = new Set<string>();
+    for (const n of nodes.snapshot().nodes) {
+      if (n.nodeId !== nodeId && n.nodeId.toLowerCase() === want) matches.add(n.nodeId);
+    }
+    return matches.size === 1 ? [...matches][0]! : null;
+  } catch { return null; }
 }
 
 /** Rejoin command for a dead session's fix text. When the store holds no
@@ -342,6 +387,18 @@ function expiredSession(nodes: DriveNodes, nodeId: string): number | null {
     const node = state.nodes.find(n => n.nodeId === nodeId);
     return node !== undefined && node.expiresAt <= state.observedAt ? node.session : null;
   } catch { return null; }
+}
+
+/** The refusal fix for a --node that differs from a recorded id only by
+ * letter case: the verb must be retried under the spelling the store holds —
+ * with its live session when the variant is live (the same both-flags
+ * handoff missingNodeFix prints), or the profile-preserving rejoin when the
+ * variant's session is dead. */
+function caseVariantFix(nodes: DriveNodes, variant: string, watch: boolean): string {
+  const live = liveSession(nodes, variant);
+  return live !== null
+    ? `Node ids are case-sensitive — '${variant}' is the spelling this store knows and it is live as session ${live}: retry with --node ${variant} --session ${live}.`
+    : `Node ids are case-sensitive — '${variant}' is the spelling this store knows: rejoin with ${joinHint(nodes, variant, watch)}; then use the new session.`;
 }
 
 /** The owner scopes one registry snapshot already knows — node profiles and
@@ -574,16 +631,26 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
     // node already left. "Expired, left, or was replaced" and "Rejoin" presume
     // a membership the store cannot prove.
     const unrecorded = live === null && !nodeRecorded(nodes, nodeId);
+    // A --node that differs from a recorded id only by letter case lands in
+    // the same unrecorded branch — ids are case-sensitive while the default
+    // id (the hostname) is not, so the realistic first-run typo would
+    // otherwise be answered with a join that fragments the node's identity.
+    // Name the spelling the store holds instead of teaching that join.
+    const variant = unrecorded ? caseVariantId(nodes, nodeId) : null;
     return new UsageError('session-expired',
       unrecorded
-        ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+        ? variant === null
+          ? `Node '${nodeId}' has no live session — this store holds no record for it (it never joined here, or it left and its record was removed).`
+          : `Node '${nodeId}' has no live session — this store holds no record under that spelling ('${variant}' differs only by letter case).`
         : `Node '${nodeId}' has no live session (it expired, left, or was replaced).`,
       live !== null && live !== attempted
         ? `Node '${nodeId}' is live as session ${live}: retry with --session ${live}, or run phm node leave --node ${nodeId} --session ${live} and rejoin.`
-        // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
-        // `join --watch` both creates the session and holds it live. The SSH
-        // endpoint leaves it off — pool joins release their probe session.
-        : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
+        : variant !== null
+          ? caseVariantFix(nodes, variant, opts.rejoinWatch === true)
+          // rejoinWatch is set only on the standalone path (cmdNodeFleet): there
+          // `join --watch` both creates the session and holds it live. The SSH
+          // endpoint leaves it off — pool joins release their probe session.
+          : `${unrecorded ? 'Join' : 'Rejoin'} with: ${joinHint(nodes, nodeId, opts.rejoinWatch === true)}; then use the new session.`, 1);
   };
   /** A claim verb refused while its session is dead is a session failure, not
    * a lease failure: the session's death fenced the claim, so "pull again"
@@ -675,7 +742,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // fenced read: a pool witness's jobs claim through the pool worker,
       // not `phm node pull`. Best-effort — the join already landed, so a
       // failed snapshot keeps the bare answer rather than fail the enroll.
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -683,7 +750,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
           if (rec !== undefined) {
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
-              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the join already landed; the fence read is an annotation */ }
@@ -761,7 +830,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       // and each field stays off the reply while zero, the same
       // only-when-it-says-something rule the admission fields follow.
       let open: number | undefined;
-      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[] } | undefined;
+      let fenced: { jobs: number; caps: number; auth: number; declined: number; capsNeeded?: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | undefined;
       try {
         const state = nodes.snapshot();
         if (state.pool === undefined) {
@@ -771,7 +840,9 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
             if (count > 0) open = count;
             const f = fencedJobsForNode(state, rec);
             if (f.jobs > 0) fenced = { jobs: f.jobs, caps: f.caps, auth: f.auth, declined: f.declined,
-              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}) };
+              ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+              ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+              ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
           }
         }
       } catch { /* the beat already landed; the work count is an annotation */ }
@@ -786,7 +857,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'enqueue');
       const owner = needId(flags, '--owner');
-      const requires = optCapList(flags, '--requires');
+      const requires = optCapList(flags, '--requires', '--secrets');
       const pack = optId(flags, '--pack');
       const secrets = optSecretList(flags, '--secrets');
       let task;
@@ -842,7 +913,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         differs: enqueueDiffs(stored, spec),
       } };
     }
-    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optId(flags, '--owner')), opts.rejoinWatch === true) };
+    case 'plan': return { routes: routesWithJoinWatch(nodes.plan(optIdList(flags, '--owner')), opts.rejoinWatch === true) };
     case 'pull': {
       const s = session();
       const pulled = nodes.pull(s);
@@ -881,26 +952,15 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         // versionCapNote applies to route fixes. A required local-model cap
         // is never listed either: the join's lane plan owns it — --caps
         // omlx-* would pin a tier the plan re-derives (joinHintCommand's rule).
-        const scoped = state.jobs.filter(j => j.owner !== undefined && rec.owners?.includes(j.owner) === true &&
-          routable(j, state.observedAt)).map(j => jobBlockers(rec, j));
-        const open = scoped.filter(blockers => blockers.length === 0).length;
-        const fencedBy = { caps: 0, auth: 0, declined: 0 };
-        const capsNeeded = new Set<string>();
-        let fenced = 0;
-        for (const blockers of scoped) {
-          if (blockers.length === 0) continue;
-          fenced++;
-          for (const b of blockers) {
-            const kind = b.split(':')[0];
-            if (kind === 'caps') {
-              fencedBy.caps++;
-              if (b.startsWith('caps:')) {
-                for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
-              }
-            } else if (kind === 'auth') fencedBy.auth++;
-            else if (kind === 'declined') fencedBy.declined++;
-          }
-        }
+        // Both counts come from the same helpers join, beat and status read,
+        // so every surface reports one fence split.
+        const open = openJobsForNode(state, rec);
+        const f = fencedJobsForNode(state, rec);
+        const fenced = f.jobs === 0 ? undefined : { jobs: f.jobs, caps: f.caps, auth: f.auth,
+          declined: f.declined,
+          ...(f.capsNeeded.length ? { capsNeeded: f.capsNeeded } : {}),
+          ...(f.capsLanePlan !== undefined && f.capsLanePlan.length ? { capsLanePlan: f.capsLanePlan } : {}),
+          ...(f.capsVersion !== undefined && f.capsVersion.length ? { capsVersion: f.capsVersion } : {}) };
         // Claims this session still holds are none of the above: the jobs are
         // running under this node and session, so they are not routable and
         // never counted in `open` — yet "no job" would read as an idle node
@@ -924,14 +984,17 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         return { pulled: false,
           // nodeId/session ride only with heartbeatStale: they are what a beat
           // needs to bring this node back, and every other empty pull already
-          // knows them from its own arguments.
-          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const } : {}),
+          // knows them from its own arguments. caps ride with them so the
+          // reply's beat fix can carry --probe-auth for a gh-advertising node —
+          // the same flag join's `next` keep-alive and status/list's
+          // staleBeats add, without which the restoring beat refreshes the
+          // heartbeat but leaves gh jobs fenced on a stale auth verdict.
+          ...(heartbeatStale ? { nodeId: s.nodeId, session: s.session, heartbeatStale: true as const,
+            ...(rec.caps !== undefined && rec.caps.length > 0 ? { caps: rec.caps } : {}) } : {}),
           ...(rec.slots === undefined ? {} : { slots: rec.slots }),
           ...(held ? { held } : {}),
           ...(open > 0 ? { open } : {}),
-          ...(fenced > 0 ? { fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
-            declined: fencedBy.declined,
-            ...(capsNeeded.size ? { capsNeeded: [...capsNeeded].sort() } : {}) } } : {}),
+          ...(fenced === undefined ? {} : { fenced }),
           ...(heldClaims.length ? { heldClaims } : {}) };
       }
       const { claim, job } = pulled;

@@ -91,11 +91,6 @@ const FLEET_REPO_NAME = 'phantom';
 
 export type InboxAckCellKind = 'no-channel' | 'no-sender' | 'stuck';
 
-/** One adverse entry inside a cell: its instant and nothing else — text is never carried. */
-export interface InboxAckEntryHit {
-  atMs: number;
-}
-
 /** One (kind, channel) cell: the recurring non-ack identity. */
 export interface InboxAckCell {
   kind: InboxAckCellKind;

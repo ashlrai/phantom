@@ -154,9 +154,15 @@ export async function cmdFleetLaneShare(
     console.log(USAGE);
     return 0;
   }
-  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+  // A refused invocation answers --json with the same typed envelope the
+  // status-read failure below emits, so a parser never sees bare usage text.
+  const usageFail = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: FLEET_LANE_SHARE_SCHEMA, readOnly: true, error: USAGE.split('\n')[0] }));
     console.error(USAGE);
     return 2;
+  };
+  if (args.length > 1 || (args.length === 1 && args[0] !== '--json')) {
+    return usageFail();
   }
   const statusPath = join(process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'queue', 'status.json');
   // Same classified read fleet starved and unfed serve: the whole report is

@@ -20,7 +20,7 @@ it('exposes fit as JSON and validates flags', async () => {
   const error = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     expect(await cmdLanes(['fit', '--lane', 'codex-local', '--json'])).toBe(0);
-    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'lanes.fit.v1', lane: 'codex-local' });
+    expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ schema: 'lanes.fit.v1', readOnly: true, lane: 'codex-local' });
     expect(await cmdLanes(['fit', '--lane'])).toBe(2);
     expect(await cmdLanes(['fit', '--lane', 'x', '--bad'])).toBe(2);
   } finally { log.mockRestore(); error.mockRestore(); }

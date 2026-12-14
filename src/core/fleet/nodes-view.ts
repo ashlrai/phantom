@@ -98,8 +98,15 @@ export interface NodeRow {
    * breakdown `phm node status`'s per-node `fenced` and an empty `pull`
    * report, joined to the machine row. "unknown" under the same coverage
    * rule `openJobs` follows: where the registry cannot see the machine's
-   * jobs or no live session exists to evaluate fences against. */
-  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[] } | Unknown;
+   * jobs or no live session exists to evaluate fences against.
+   * `capsLanePlan` names the local-model half `capsNeeded` excludes: the
+   * sorted union of required local-model caps the lane plan owns, so a
+   * fenced count with an empty `capsNeeded` still says which caps a
+   * `phm node lanes` re-derivation — not a `--caps` paste — would serve.
+   * `capsVersion` names the other join-managed half `capsNeeded` excludes:
+   * the sorted union of required `phm-<version>` build caps, so the same
+   * fenced count still says which build the node must run. */
+  fencedJobs: { jobs: number; caps: number; auth: number; declined: number; capsNeeded: string[]; capsLanePlan?: string[]; capsVersion?: string[] } | Unknown;
   freeSlots: number | Unknown;
   /** Every live session on this computer joined without a `--slots` bound and
    * no measured beat has written one since — the standalone registry's
@@ -113,6 +120,16 @@ export interface NodeRow {
    * share the host budget, so mixed or pool sessions keep the conservative
    * unknown answer. */
   slotsUnbounded?: true;
+  /** Every live session's heartbeat is older than the router's freshness
+   * window: claim renewals keep `expiresAt` fresh without beating, so a node
+   * working one job under `renew --watch` alone stays session-live — `phantom`
+   * still reads 'running' and `jobsRunning`/`freeSlots` stay real — while
+   * `planRoutes` offers it no NEW work. The same `heartbeatStale` verdict
+   * `phm node status` prints as `live (heartbeat stale)` and an empty `pull`
+   * reports. Present only while a session lives; `--can-take`, `nodes plan`,
+   * `nodes offload`, the state words and `nodes doctor` all refuse it as a
+   * taker of new work. */
+  heartbeatStale?: true;
   stateCode: NodeStateCode;
   /** The same state in plain words. */
   state: string;
@@ -153,6 +170,7 @@ export const NODES_SCHEMA = 'phantom.nodes-view.v1';
 const HEARTBEAT_OFFLINE_MS = 5 * 60_000;
 export interface NodesView {
   schema: typeof NODES_SCHEMA;
+  readOnly: true;
   schemaVersion: 1;
   asOf: string;
   self: string;
@@ -228,21 +246,35 @@ function headroom(stats: HostStats | undefined): Pick<NodeRow, 'freeMemoryBytes'
 
 interface Machine { name: string; isSelf: boolean; reachable: boolean | Unknown; lastSeen: string | Unknown; records: NodeRecord[] }
 
-/** The standalone rejoin for this computer's own expired session, from its newest record.
- * With no record it is a first join, which needs no --node: join defaults the id to the hostname.
- * A record restores the last advertised profile — owners, caps and the durable
- * `--slots` bound (slotsBound, the join/rejoin profile state) — through the same
- * hint a session-expired fix prints, so the suggested rejoin never silently
- * downgrades the node. The record's effective `slots` stays out: measured
- * capacity beats write it (a hold reports 0), and restoring it would pin a
- * transient sample as if the operator had chosen the bound — the same rule
- * nodeProfile's projection and every other rejoin hint follows.
- * Every form ends in --watch: a bare join's session dies 30 s after its last beat, so the
- * command that restores "Phantom running" must also hold the session live. */
-function standaloneRejoin(records: NodeRecord[]): string {
-  const rec = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt)[0];
-  return rec ? joinHintCommand(rec.nodeId, { owners: rec.owners, caps: rec.caps, slots: rec.slotsBound }, { watch: true })
-    : 'phm node join --owner <scope> --watch';
+/** How many per-record rejoin commands the self row names inline before it
+ * counts the rest and points at `phm node status` — past a few the state
+ * words stop being a state and become a script, and that verb already prints
+ * every node's rejoin on its own line. */
+const STANDALONE_REJOIN_COMMANDS_SHOWN = 3;
+
+/** The standalone rejoins for this computer's own expired sessions, one per
+ * node record, newest heartbeat first. Each restores the profile its record
+ * last advertised — owners, caps and the durable `--slots` bound
+ * (slotsBound, the join/rejoin profile state) — through the same hint a
+ * session-expired fix prints, so no suggested rejoin silently downgrades a
+ * node. A record's effective `slots` stays out: measured capacity beats
+ * write it (a hold reports 0), and restoring it would pin a transient
+ * sample as if the operator had chosen the bound — the same rule
+ * nodeProfile's projection and every other rejoin hint follows. Every form
+ * ends in --watch: a bare join's session dies 30 s after its last beat, so
+ * the command that restores "Phantom running" must also hold the session
+ * live. With no record it is a first join, which needs no --node: join
+ * defaults the id to the hostname. The standalone registry is single-host
+ * authority — every record in it is a session this computer once ran,
+ * whatever id it joined under — so a machine holding several records carries
+ * several advertised profiles, and naming only one rejoin would silently
+ * drop the rest's owners, caps and slot bounds while the row's lanes union
+ * still claims them. */
+function standaloneRejoins(records: NodeRecord[]): string[] {
+  const sorted = [...records].sort((a, b) => b.heartbeatAt - a.heartbeatAt
+    || (a.nodeId < b.nodeId ? -1 : a.nodeId > b.nodeId ? 1 : 0));
+  if (sorted.length === 0) return ['phm node join --owner <scope> --watch'];
+  return sorted.map(rec => joinHintCommand(rec.nodeId, { owners: rec.owners, caps: rec.caps, slots: rec.slotsBound }, { watch: true }));
 }
 
 /** The lane view of a record's advertised caps. `phm-<version>` is the
@@ -319,13 +351,25 @@ function buildNodesView(
   /** The command that brings this computer's Phantom back, or nothing when none exists here.
    * A pool member re-enrolls with bare `phm node join`; a computer new to the pool needs the
    * full enrollment command. The standalone registry is single-host, so only this computer
-   * can rejoin it — and only with the node id and owner its expired session recorded. */
+   * can rejoin it — and only with the node ids and owners its expired sessions recorded. */
   const rejoinWords = (machine: Machine): string => {
     if (!registry) return '';
-    const cmd = registry.pool !== null
-      ? (machine.records.length ? 'phm node join' : enroll)
-      : machine.isSelf ? standaloneRejoin(machine.records) : null;
-    return cmd ? `: run \`${cmd}\` ${machine.isSelf ? 'here' : 'there'}` : '';
+    if (registry.pool !== null) {
+      const cmd = machine.records.length ? 'phm node join' : enroll;
+      return cmd ? `: run \`${cmd}\` ${machine.isSelf ? 'here' : 'there'}` : '';
+    }
+    if (!machine.isSelf) return '';
+    const rejoins = standaloneRejoins(machine.records);
+    // One record's rejoin is named verbatim. Several expired records are
+    // several advertised profiles the row's lanes union covers, so each
+    // record's rejoin is named — up to a few; past that the state words
+    // would become a script, and `phm node status` already prints every
+    // node's rejoin on its own line, so the overflow count points there.
+    const shown = rejoins.slice(0, STANDALONE_REJOIN_COMMANDS_SHOWN);
+    const more = rejoins.length - shown.length;
+    const commands = shown.map(cmd => `\`${cmd}\``).join(', ');
+    return `: run ${commands}${more > 0 ? ` +${more} more` : ''} here`
+      + (more > 0 ? ' — `phm node status` names each node\'s rejoin' : '');
   };
 
   const nodes = machines.map((machine): NodeRow => {
@@ -352,6 +396,13 @@ function buildNodesView(
       return job.state === 'running' && claim !== undefined && claim.expiresAt > nowMs &&
         live.some(record => record.nodeId === claim.nodeId && record.session === claim.session);
     }).map(job => job.id).sort();
+    // Session-live is not routing-live: a claim renewal keeps expiresAt
+    // fresh without refreshing heartbeatAt, so a node working one job under
+    // `renew --watch` alone stays live while planRoutes offers it nothing —
+    // the same heartbeatStale verdict `phm node status` and an empty pull
+    // print. phantom keeps saying 'running' (its claims are real) but no
+    // readiness or placement verdict may call it ready for NEW work.
+    const heartbeatStale = live.length > 0 && !live.some(record => nodeCanAcceptWork(record, nowMs));
     // Per-session running claims under the same liveness rule `jobs` applies.
     const claimsOn = (record: NodeRecord): number => state === null || mirrorStale ? 0 : state.jobs.filter(job => {
       const claim = job.claim;
@@ -399,6 +450,8 @@ function buildNodesView(
       let open = 0, fenced = 0;
       const fencedBy = { caps: 0, auth: 0, declined: 0 };
       const capsNeeded = new Set<string>();
+      const capsLanePlan = new Set<string>();
+      const capsVersion = new Set<string>();
       for (const job of state.jobs) {
         const owner = job.owner;
         if (owner === undefined || !routable(job, nowMs)) continue;
@@ -421,14 +474,20 @@ function buildNodesView(
           if (kind === 'caps') {
             fencedBy.caps++;
             if (b.startsWith('caps:')) {
-              for (const cap of b.slice(5).split(',')) if (!isVersionCap(cap) && !isLocalModelCap(cap)) capsNeeded.add(cap);
+              for (const cap of b.slice(5).split(',')) {
+                if (isLocalModelCap(cap)) capsLanePlan.add(cap);
+                else if (isVersionCap(cap)) capsVersion.add(cap);
+                else capsNeeded.add(cap);
+              }
             }
           } else if (kind === 'auth') fencedBy.auth++;
           else if (kind === 'declined') fencedBy.declined++;
         }
       }
       return { open, fenced: { jobs: fenced, caps: fencedBy.caps, auth: fencedBy.auth,
-        declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort() } };
+        declined: fencedBy.declined, capsNeeded: [...capsNeeded].sort(),
+        ...(capsLanePlan.size ? { capsLanePlan: [...capsLanePlan].sort() } : {}),
+        ...(capsVersion.size ? { capsVersion: [...capsVersion].sort() } : {}) } };
     })();
     const openJobs = jobCounts === null ? UNKNOWN : jobCounts.open;
     const fencedJobs = jobCounts === null ? UNKNOWN : jobCounts.fenced;
@@ -452,10 +511,20 @@ function buildNodesView(
       const since = machine.lastSeen === UNKNOWN ? null : clock(machine.lastSeen, now, options.timeZone);
       words = since === null ? 'offline' : `offline since ${since}`;
     } else if (phantom === 'running') {
-      if (held || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${HELD_WORDS[held ?? ''] ?? 'no job slots open'}`; }
-      else if (slots === 0) { stateCode = 'busy'; words = `busy: ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} running, no free slots`; }
+      // A stale heartbeat means the router offers no NEW work even though
+      // the session and its claims live on: 'ready for work' would certify
+      // the one thing it cannot do, so that verdict demotes to unknown —
+      // the same "cannot confirm" code the unmeasured-slots branch uses.
+      // held/busy stay truthful (the claims and holds are real) and carry
+      // the clause so the fleet view never reads a stale node as taking
+      // work once its slots free up.
+      const stale = heartbeatStale ? '; heartbeat stale' : '';
+      if (held || slots === 0 && jobs.length === 0) { stateCode = 'held'; words = `holding: ${HELD_WORDS[held ?? ''] ?? 'no job slots open'}${stale}`; }
+      else if (slots === 0) { stateCode = 'busy'; words = `busy: ${jobs.length} ${jobs.length === 1 ? 'job' : 'jobs'} running, no free slots${stale}`; }
       else if (machine.reachable !== true || slots === UNKNOWN) {
-        stateCode = UNKNOWN; words = `Phantom running; ${machine.reachable !== true ? 'reachability' : 'free slots'} unknown`;
+        stateCode = UNKNOWN; words = `Phantom running; ${machine.reachable !== true ? 'reachability' : 'free slots'} unknown${stale}`;
+      } else if (heartbeatStale) {
+        stateCode = UNKNOWN; words = 'Phantom running; heartbeat stale — the router offers it no new work until it beats again';
       } else { stateCode = 'ready'; words = 'ready for work'; }
     } else if (phantom === 'not-running') {
       stateCode = machine.reachable === true ? 'not-running' : UNKNOWN;
@@ -490,6 +559,7 @@ function buildNodesView(
         : live.some(record => record.auth === 'missing') ? 'missing' : 'unknown',
       jobsRunning: jobs, openJobs, fencedJobs, freeSlots: slots,
       ...(slotsUnbounded ? { slotsUnbounded: true as const } : {}),
+      ...(heartbeatStale ? { heartbeatStale: true as const } : {}),
       stateCode, state: words,
       joined, joinCommand: joined ? null : enroll,
       ...(phmVersion === null ? {} : { phmVersion }),
@@ -498,7 +568,7 @@ function buildNodesView(
     };
   });
   nodes.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-  return { schema: NODES_SCHEMA, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
+  return { schema: NODES_SCHEMA, readOnly: true, schemaVersion: 1, asOf, self: selfName, registry: registry?.source ?? UNKNOWN, nodes, reasons };
 }
 
 /** The oMLX cap family a node advertises for local-model work: `omlx` plus
@@ -534,7 +604,11 @@ function canTakeLaneNames(lane: string): readonly string[] {
  * A standalone machine whose live sessions are all slot-unbounded takes work
  * the router would route (`slots === undefined` is eligible in planRoutes)
  * even though its free-slot count reads unknown — `slotsUnbounded` carries
- * that verdict; every other unknown count stays untakeable. */
+ * that verdict; every other unknown count stays untakeable. A machine whose
+ * live sessions all have stale heartbeats (`heartbeatStale`) is session-live
+ * but routing-dead — claim renewals keep it alive without beating, so
+ * planRoutes offers it no new work — and never qualifies, the same fence
+ * `phm node status`'s `live (heartbeat stale)` verdict draws. */
 export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   const names = canTakeLaneNames(lane);
   // `gh` is the one advertised cap routing also fences on the node's own
@@ -545,6 +619,7 @@ export function nodesThatCanTake(view: NodesView, lane: string): NodeRow[] {
   // that work, so the placement answer must not count it either.
   const needsGhAuth = names.includes('gh');
   return view.nodes.filter(node => node.reachable === true && node.lanes !== UNKNOWN
+    && node.heartbeatStale !== true
     && (node.stateCode === 'ready'
         ? typeof node.freeSlots === 'number' && node.freeSlots > 0
         : node.slotsUnbounded === true)

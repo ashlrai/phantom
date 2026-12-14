@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { parseParkedState, parsePrecheckSkips, readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
+import { journalStartIso, localTimestamp, parseParkedState, parsePrecheckSkips, readFleetQueue } from '../src/core/fleet/runs-parked-queue.js';
 
 import { cmdFleetRunsRead } from '../src/cli/fleet-runs-read.js';
 
@@ -164,5 +164,13 @@ describe('fleet parked queue', () => {
       if (previous === undefined) delete process.env.ASHLR_RUNS_DIR; else process.env.ASHLR_RUNS_DIR = previous;
       await rm(dir, { recursive: true, force: true });
     }
+  });
+  it('journalStartIso returns the first stamped line as ISO and null when none parses', () => {
+    expect(journalStartIso('')).toBeNull();
+    expect(journalStartIso('no stamps\nhere either')).toBeNull();
+    // A stamp must lead the line; an indented or invalid one is not evidence.
+    expect(journalStartIso(' 2026-01-02 03:04:05 indented\n2026-99-99 99:99:99 bad\nplain')).toBeNull();
+    const text = 'noise\n2026-01-02 03:04:05 first\n2026-01-03 00:00:00 later';
+    expect(journalStartIso(text)).toBe(new Date(localTimestamp('2026-01-02 03:04:05').ms).toISOString());
   });
 });
