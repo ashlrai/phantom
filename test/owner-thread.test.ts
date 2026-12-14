@@ -384,6 +384,13 @@ describe('owner thread', () => {
     expect((await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'later', idempotencyKey: 'desktop-msg-01', at: 1_700_000_000_000 }, paused.options)).status).toBe('halted');
   });
 
+  it('refuses a pull on a transport that carries no pull source', async () => {
+    const { options, calls } = fixture();
+    options.transports = { ...options.transports, telegram: { deliver: options.transports!.telegram!.deliver } };
+    expect(await pullOwnerChannel('telegram', options)).toEqual([{ status: 'refused', reason: 'No pull source is attached for this channel.' }]);
+    expect(calls.filter(call => call.startsWith('pull:'))).toEqual([]);
+  });
+
   it('keeps iMessage text off the bus mirror', async () => {
     const { options } = fixture();
     expect((await acceptOwnerInbound({ channel: 'imessage', senderId: 'owner@example.com', text: 'Synthetic imessage hello', idempotencyKey: 'imessage-msg-1', at: 1_700_000_000_000 }, options)).status).toBe('accepted');
