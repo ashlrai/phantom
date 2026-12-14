@@ -136,12 +136,33 @@ function learned(read: () => SkillListReport): Read<InstalledItem[]> {
   return { state: 'read', value: report.skills.map(skill => ({ name: skill.name, source: LEARNED_SKILLS_SOURCE, agents: 'No lane yet (observe-only)', enabled: skill.status === 'verified', lastUsed: 'unknown' })) };
 }
 
-/** Skills: Claude Code and Codex user skills, and Phantom's learned skill cards. */
+/**
+ * User-level SKILL.md directories fleet agents read, beyond Claude Code and
+ * Codex: Devin's own config dir plus the global paths Devin CLI imports
+ * (agents standard, Windsurf channels, Copilot, Kiro), Cursor's personal
+ * skills, and Antigravity's global customization root. Tool-builtin skill
+ * dirs (`~/.cursor/skills-cursor`, `~/.gemini/antigravity-cli/builtin`) are
+ * deliberately absent: they ship with the tool, not the user.
+ */
+const SKILL_DIR_SOURCES: ReadonlyArray<readonly [source: string, agents: string, dir: (home: string) => string]> = [
+  ['Claude Code', 'Claude lanes', home => join(home, '.claude', 'skills')],
+  ['Codex', 'Codex lanes', home => join(home, '.codex', 'skills')],
+  ['Devin', 'Devin lanes', home => join(home, '.config', 'devin', 'skills')],
+  ['Agents', 'Shared agents dir (Devin lanes read it)', home => join(home, '.agents', 'skills')],
+  ['Cursor', 'Cursor lanes', home => join(home, '.cursor', 'skills')],
+  ['GitHub Copilot', 'Copilot lanes', home => join(home, '.copilot', 'skills')],
+  ['Windsurf', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf', 'skills')],
+  ['Windsurf Next', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf-next', 'skills')],
+  ['Windsurf Insiders', 'Windsurf lanes', home => join(home, '.codeium', 'windsurf-insiders', 'skills')],
+  ['Kiro', 'Kiro and Devin lanes', home => join(home, '.kiro', 'skills')],
+  ['Antigravity', 'Antigravity lanes', home => join(home, '.gemini', 'config', 'skills')],
+];
+
+/** Skills: every fleet agent's user skill directories, and Phantom's learned skill cards. */
 export function readSkillsPanel(opts: InstalledPanelOptions = {}): InstalledPanel {
   const home = opts.home ?? homedir();
   return collect('fleet.skills-panel.v1', opts.now?.() ?? new Date(), [
-    { source: 'Claude Code', read: skillDirs(join(home, '.claude', 'skills'), 'Claude Code', 'Claude lanes') },
-    { source: 'Codex', read: skillDirs(join(home, '.codex', 'skills'), 'Codex', 'Codex lanes') },
+    ...SKILL_DIR_SOURCES.map(([source, agents, dir]) => ({ source, read: skillDirs(dir(home), source, agents) })),
     { source: LEARNED_SKILLS_SOURCE, read: learned(opts.learnedSkills ?? (() => listSkills({ limit: SKILL_LIST_MAX_LIMIT }))) },
   ]);
 }
