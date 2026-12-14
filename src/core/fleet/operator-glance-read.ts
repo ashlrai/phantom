@@ -51,7 +51,9 @@ async function readJobsTail(path: string): Promise<string | null> {
     try {
       const info = await file.stat();
       if (!info.isFile()) return null;
-      const start = Math.max(0, info.size - JOBS_TAIL_BYTES);
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, info.size - JOBS_TAIL_BYTES - 1);
       const bytes = Buffer.alloc(info.size - start);
       let offset = 0;
       while (offset < bytes.length) {

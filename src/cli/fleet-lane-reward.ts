@@ -34,7 +34,14 @@ export async function cmdFleetLaneReward(args: string[], deps?: Partial<LaneRewa
     const arg = args[i];
     if (arg === '--json' && !json) json = true;
     else if (arg === '--jobs' && jobs === undefined && i + 1 < args.length && !args[i + 1]!.startsWith('--')) jobs = args[++i];
-    else { process.stderr.write(`${usage}\n`); return 2; }
+    // --json can sit after the flag that fails, so the usage refusal reads it
+    // off raw argv — the same rule the sibling fleet read verbs follow. The
+    // rollup only reads the jobs ledger, so the envelope carries readOnly.
+    else {
+      if (args.includes('--json')) process.stdout.write(`${JSON.stringify({ schemaVersion: 1, command: 'lane-reward', readOnly: true,
+        error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet lane-reward --help' } })}\n`);
+      process.stderr.write(`${usage}\n`); return 2;
+    }
   }
   const report = await readLaneReward({ jobsPath: jobs, deps });
   if (report.source === 'missing') {

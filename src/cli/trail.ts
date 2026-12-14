@@ -5,7 +5,8 @@ import {
   TRAIL_DEFAULT_LEASE_MS, type TrailClaimView,
 } from '../core/stigmergy.js';
 import {
-  listTrailClaimsFiltered, TRAIL_CLAIMS_LIST_LIMIT_MAX,
+  formatTrailClaimRow, formatTrailClaimsListText, listTrailClaimsFiltered,
+  TRAIL_CLAIMS_LIST_LIMIT_MAX,
 } from '../core/agents/trail-claims-list.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
 import { frameTrailClaim, frameTrailClaims, frameTrailResume } from '../core/agents/bus-cli-adapters.js';
@@ -44,13 +45,7 @@ function takeFlag(args: string[], name: string): string | undefined {
 }
 
 function printClaim(prefix: string, claim: TrailClaimView): void {
-  const parts = [claim.claimKey, claim.owner, claim.status,
-    `lease ${Math.round(claim.leaseRemainingMs / 1000)}s`, `beat ${Math.round(claim.heartbeatAgeMs / 1000)}s ago`];
-  if (claim.jobId) parts.push(`job ${claim.jobId}`);
-  if (claim.note) parts.push(`note ${JSON.stringify(claim.note)}`);
-  if (claim.worktree) parts.push(`worktree ${claim.worktree}`);
-  if (claim.checkpoint) parts.push(`checkpoint ${claim.checkpoint}`);
-  console.log(`${prefix}${parts.join('  ')}`);
+  console.log(formatTrailClaimRow(prefix, claim));
 }
 
 function emit(json: boolean, value: unknown, human: () => void): void {
@@ -196,16 +191,7 @@ export async function cmdTrail(args: string[]): Promise<number> {
         const framed = frame === undefined ? undefined : frameTrailClaims(frame as BusCli, result);
         emit(json, framed === undefined ? result : { ...result, framed }, () => {
           if (framed !== undefined) { console.log(framed); return; }
-          if (result.state === 'missing') console.log('no trail claims');
-          for (const claim of result.claims) printClaim('', claim);
-          if (result.unreadable > 0) console.log(`unreadable markers: ${result.unreadable}`);
-          if (result.truncated) console.log('truncated: marker store exceeded the scan bound');
-          const ownerNote = result.owner === undefined ? '' :
-            ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
-          const excludeNote = result.excludeOwner === undefined ? '' :
-            ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
-          const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
-          console.log(`claims=${result.claims.length} state=${result.state}${ownerNote}${excludeNote}${pageNote} as-of=${result.asOf}`);
+          console.log(formatTrailClaimsListText(result));
         });
         return 0;
       }

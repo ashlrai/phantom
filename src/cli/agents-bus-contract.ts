@@ -3,10 +3,10 @@ import { isAbsolute } from 'node:path';
 import { cmdAgents } from './agents.js';
 import { busV2ContractSummary } from '../core/agents/bus-v2-schema.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
-import { frameAgentMesh } from '../core/agents/bus-cli-adapters.js';
+import { frameAgentMesh, frameFleetEdges } from '../core/agents/bus-cli-adapters.js';
 import { listChannelRegistry, probeRegisteredChannel } from '../core/agents/channel-registry.js';
 import { CHANNEL_IDS, type ChannelId } from '../core/agents/channel-policy.js';
-import { parseFleetEdgesQuery, readFleetEdges } from '../core/fleet/fleet-edges.js';
+import { formatFleetEdgesLines, parseFleetEdgesQuery, readFleetEdges } from '../core/fleet/fleet-edges.js';
 import { parseFleetEdgesArgs } from './fleet-edges.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified } from './agents-bus-unified.js';
@@ -14,7 +14,7 @@ import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
 ashlr agents mesh status [--root <abs>] [--frame <cli>] [--json]
-ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <abs>] [--json]
+ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <abs>] [--frame <cli>] [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--limit N] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--limit <1..1024>] [--json]
 ashlr agents roster [--principal <id>|--all-owners] [--json] [--frame <cli>]
@@ -42,7 +42,10 @@ agents edges prints the same fleet.edges.v1 link read phm fleet edges
 serves — per-link message counts, last-hour counts and last receipt times,
 never bodies — taking the same filter flags, so "who does X reach", "which
 links carried job J" and "what moved in the last hour" are one filtered read
-in either namespace.
+in either namespace. --frame <cli> prints the same links as one bounded
+block marked untrusted under BEGIN/END UNTRUSTED AGENT BUS EDGES markers —
+routing labels are agent-authored data, never execution authority — with
+--json carrying it as framed beside the full report.
 Spec: docs/AGENT-BUS.md ("v2").`;
 
 /** Contract print is read-only. Channel probes write only to the local bus store. */
@@ -96,11 +99,12 @@ export async function runAgentsCli(
     }
     rest.push(arg);
   }
-  // --frame belongs to the mesh read alone on this dispatcher; every other
-  // verb here takes no frame, so the flag is refused rather than ignored.
-  if (frame !== undefined &&
-      !(rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status' &&
-        (BUS_CLIS as readonly string[]).includes(frame))) {
+  // --frame belongs to the mesh and edges reads on this dispatcher; every
+  // other verb here takes no frame, so the flag is refused rather than
+  // ignored.
+  const frameVerb = (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') ||
+    rest[0] === 'edges';
+  if (frame !== undefined && !(frameVerb && (BUS_CLIS as readonly string[]).includes(frame))) {
     err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
     return 2;
   }
@@ -117,7 +121,13 @@ export async function runAgentsCli(
       return 2;
     }
     const result = readFleetEdges({ ...query.options, ...(root === undefined ? {} : { root }) });
-    out(JSON.stringify(sanitizePublicJson(result), null, json ? undefined : 2));
+    const report = sanitizePublicJson(result) as Record<string, unknown>;
+    if (frame !== undefined) {
+      const framed = frameFleetEdges(frame as BusCli, formatFleetEdgesLines(result));
+      out(json ? JSON.stringify({ ...report, framed }) : framed);
+      return result.source === 'unavailable' ? 1 : 0;
+    }
+    out(JSON.stringify(report, null, json ? undefined : 2));
     return result.source === 'unavailable' ? 1 : 0;
   }
   if (rest.length === 2 && rest[0] === 'mesh' && rest[1] === 'status') {

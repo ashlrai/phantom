@@ -25,6 +25,12 @@ when the 32 KiB bound clips the page. Read only.`;
 export async function cmdBusRecent(args: string[], out: (text: string) => void = console.log,
   err: (text: string) => void = console.error, options: BusInboxOptions = {}): Promise<number> {
   if (args.some(arg => arg === '--help' || arg === '-h')) { out(BUS_RECENT_USAGE); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet and bus read reports follow.
+  const refuse = (stderr: string): number => {
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'bus.recent.v1', readOnly: true, error: stderr.split('\n')[0] }));
+    err(stderr); return 2;
+  };
   let json = false, frame: string | undefined;
   const values: { since?: string; before?: string; agent?: string; with?: string; kind?: string; priority?: string;
     job?: string; thread?: string; channel?: string; topic?: string; contains?: string; from?: string; excludeFrom?: string; to?: string; inReplyTo?: string; id?: string; bodyKind?: string; result?: string; key?: string; repo?: string } = {};
@@ -38,18 +44,18 @@ export async function cmdBusRecent(args: string[], out: (text: string) => void =
       : arg === '--contains' ? 'contains' : arg === '--from' ? 'from' : arg === '--exclude-from' ? 'excludeFrom'
       : arg === '--to' ? 'to' : arg === '--in-reply-to' ? 'inReplyTo' : arg === '--id' ? 'id' : arg === '--body-kind' ? 'bodyKind'
       : arg === '--result' ? 'result' : arg === '--key' ? 'key' : arg === '--repo' ? 'repo' : null;
-    if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { err(BUS_RECENT_USAGE); return 2; }
+    if (!key || values[key] !== undefined || value === undefined || value.startsWith('--')) { return refuse(BUS_RECENT_USAGE); }
     values[key] = value; i++;
   }
   let adapter: BusCliAdapter | undefined;
   if (frame !== undefined) {
     const { getBusCliAdapter } = await import('../core/agents/bus-cli-adapters.js');
     adapter = getBusCliAdapter(frame);
-    if (adapter === undefined) { err(BUS_RECENT_USAGE); return 2; }
+    if (adapter === undefined) { return refuse(BUS_RECENT_USAGE); }
   }
   const { formatBusRecentText, readBusRecent } = await import('../core/fleet/bus-recent.js');
   const read = readBusRecent(values, options);
-  if (!read.ok) { err(read.error); return 2; }
+  if (!read.ok) { return refuse(read.error); }
   if (adapter !== undefined) {
     const { frameAgentMessages } = await import('../core/agents/bus-cli-adapters.js');
     const framed = frameAgentMessages(adapter.cli, formatBusRecentText(read.result).split('\n'));

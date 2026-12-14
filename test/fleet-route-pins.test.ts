@@ -75,6 +75,19 @@ describe('fleet route-pins', () => {
     expect(await cmdFleetRoutePins(['--bogus'])).toBe(2);
   });
 
+  it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    expect(await cmdFleetRoutePins(['--bogus', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.route-pins.v1', readOnly: true, error: 'Usage: ashlr fleet route-pins [--json]',
+    });
+    expect(err).toHaveBeenCalledOnce();
+    log.mockClear();
+    expect(await cmdFleetRoutePins(['--json', '--json'])).toBe(2);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.route-pins.v1', readOnly: true });
+  });
+
   it('never reads outside queue/run for hostile ids', async () => {
     const runLine = vi.fn(async () => null);
     const report = await routePins({ pinned: '../../etc/passwd\nRQ-OK', readyTsv: null, routerQueue: null, runLine });

@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { foldJobsLedger, parseGhPullRequests, type EvalReportJobsRead } from '../fleet/eval-report.js';
+import { foldJobsLedger, parseGhPullRequests, prKeyOf, type EvalReportJobsRead } from '../fleet/eval-report.js';
+import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../improve/merge-bisect-backlog.js';
+import { prKey } from '../improve/lesson-trial.js';
+import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { readLedgerTail } from '../router/outcomes.js';
 import { runsRoot } from './loop-collect.js';
 import type { MergeClass } from './leverage-class-types.js';
@@ -69,12 +72,45 @@ export function parseLeverageSources(jobsText: LeverageJobsText, prsText: string
 }
 
 /**
+ * `owner/repo#n` standing-set key for one merge-map key — the canonical PR
+ * URL `foldJobsLedger` and `parseGhPullRequests` produce. `job:<id>` keys
+ * and non-URL values name no pull request, so they join nothing: a merge
+ * whose PR identity the ledger never recorded stays counted, never guessed
+ * reverted.
+ */
+export function leverageMergeStandingKey(key: string): string | null {
+  const pr = prKeyOf(key);
+  return pr === null ? null : prKey(pr.repo, pr.number);
+}
+
+/**
  * `phm metrics leverage`: merges in the last `hours` hours, counted per class per hour.
  * Titles and paths come from an optional gh export; without one only the job id is read, so more merges show as unknown.
  * `leverageShare` is (fleet + product) / all merges, unknowns included; null when nothing merged.
  * A bounded jobs tail reports `sources.jobsTruncated` — merge counts then cover only the newest ledger bytes.
+ *
+ * `revertedPrKeys` is the optional standing revert set (`owner/repo#n`, the
+ * improve/reverted.ts union every sibling outcome consumer joins): a merge
+ * the set records as reverted landed but did not hold — the same verdict
+ * outcome-learning resolves as `reverted`, never a held merge — so it leaves
+ * every class, per-hour, total and share count and reports under `reverted`
+ * instead. Absent or null means no join was supplied: every merge counts and
+ * `reverted` reports null — unreported, never a guessed zero.
+ *
+ * `breakagePrKeys` is the optional standing red-master culprit set
+ * (`owner/repo#n`, the improve/merge-bisect-backlog.ts union the outcome
+ * fold's `breakagePrKeys` joins): a merge the set records as a culprit
+ * landed and stayed merged — it is a held merge that observably broke the
+ * default branch, the same post-merge breakage surface the router tune
+ * report carries per cohort as advisory context that never feeds the
+ * weight. It therefore stays inside every class, per-hour, total and share
+ * count exactly like the tune fold keeps it inside merge rate, and reports
+ * under `brokeMaster` as the count of counted merges carrying that
+ * recorded breakage — advisory evidence beside the leverage share, never
+ * a discount. Absent or null means no join was supplied: `brokeMaster`
+ * reports null — unreported, never a guessed zero.
  */
-export function buildLeverageReport(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now(), hours = 24) {
+export function buildLeverageReport(jobsText: LeverageJobsText, prsText: string | null, nowMs = Date.now(), hours = 24, revertedPrKeys?: ReadonlySet<string> | null, breakagePrKeys?: ReadonlySet<string> | null) {
   const since = nowMs - hours * HOUR;
   const { ledger, prs, sources } = parseLeverageSources(jobsText, prsText, since, nowMs);
   const merges = new Map<string, MergeFacts & { at: number }>();
@@ -89,12 +125,20 @@ export function buildLeverageReport(jobsText: LeverageJobsText, prsText: string 
   const known = ledger !== null || prs !== null;
   const totals = empty();
   const buckets = Array.from({ length: hours }, (_, i) => ({ start: new Date(since + i * HOUR).toISOString(), counts: empty() }));
-  for (const merge of merges.values()) {
+  let reverted = 0;
+  let brokeMaster = 0;
+  for (const [key, merge] of merges) {
+    const standingKey = leverageMergeStandingKey(key);
+    if (revertedPrKeys != null && standingKey !== null && revertedPrKeys.has(standingKey)) { reverted += 1; continue; }
+    // A recorded red-master culprit stays a counted held merge — the same
+    // merge the tune fold keeps inside merge rate — and reports under
+    // brokeMaster as advisory context, never a discount.
+    if (breakagePrKeys != null && standingKey !== null && breakagePrKeys.has(standingKey)) brokeMaster += 1;
     const cls = classifyMerge(merge);
     totals[cls]++;
     buckets[Math.min(hours - 1, Math.floor((merge.at - since) / HOUR))]!.counts[cls]++;
   }
-  const total = merges.size;
+  const total = merges.size - reverted;
   return {
     schema: 'metrics.leverage.v1' as const,
     known, hours, since: new Date(since).toISOString(), until: new Date(nowMs).toISOString(),
@@ -103,6 +147,8 @@ export function buildLeverageReport(jobsText: LeverageJobsText, prsText: string 
     totals: known ? totals : null,
     leverageShare: known && total ? (totals.fleet + totals.product) / total : null,
     perHour: known ? buckets : null,
+    reverted: revertedPrKeys == null || !known ? null : reverted,
+    brokeMaster: breakagePrKeys == null || !known ? null : brokeMaster,
   };
 }
 export type LeverageReport = ReturnType<typeof buildLeverageReport>;
@@ -116,6 +162,26 @@ export interface LeverageSourceOptions {
    * skips the jobs.jsonl read when set. Null reports an absent ledger.
    */
   jobs?: LeverageJobsText;
+  /**
+   * Standing revert keys (`owner/repo#n`, the improve/reverted.ts union)
+   * the merge counts discount — a recorded revert did not hold, so the
+   * merge leaves the class/share counts and reports under `reverted`.
+   * Absent resolves `standingRevertedPrKeys()`; explicit null disables the
+   * join and reports `reverted` null — unreported, never a guessed zero.
+   */
+  revertedPrKeys?: ReadonlySet<string> | null;
+  /**
+   * Standing red-master culprit keys (`owner/repo#n`, the
+   * improve/merge-bisect-backlog.ts union) the merge counts annotate — a
+   * recorded culprit is a held merge that broke the default branch, so it
+   * stays inside every class/total/share count and reports under
+   * `brokeMaster` as advisory context. Absent resolves the
+   * `<runs>/metrics/red-master.jsonl` tail; explicit null disables the
+   * join and reports `brokeMaster` null — unreported, never a guessed
+   * zero. An unreadable or missing journal resolves null too: absent
+   * evidence is unreported, not an empty set read as zero.
+   */
+  breakagePrKeys?: ReadonlySet<string> | null;
 }
 
 export interface ReadLeverageReportOptions extends LeverageSourceOptions {
@@ -142,7 +208,22 @@ export async function readLeverageInputs(opts: LeverageSourceOptions = {}): Prom
   return { jobs, prsText };
 }
 
+/**
+ * The standing red-master culprit set behind the `brokeMaster` advisory —
+ * the same bounded no-follow tail read every sibling outcome consumer
+ * applies to `<runs>/metrics/red-master.jsonl`. Only a clean 'read' tail
+ * contributes keys; a missing, unreadable or non-file journal resolves
+ * null so the report marks breakage unreported rather than reading an
+ * absent journal as a measured zero.
+ */
+export async function readBreakageKeys(opts: LeverageSourceOptions = {}): Promise<ReadonlySet<string> | null> {
+  const tail = await readLedgerTail(join(opts.runsDir ?? runsRoot(), RED_MASTER_JOURNAL_RELATIVE), MERGE_BISECT_TAIL_BYTES);
+  return tail.state === 'read' ? redMasterBreakageKeys(tail.text) : null;
+}
+
 export async function readLeverageReport(opts: ReadLeverageReportOptions = {}): Promise<LeverageReport> {
   const { jobs, prsText } = await readLeverageInputs(opts);
-  return buildLeverageReport(jobs, prsText, opts.now, opts.hours);
+  const revertedPrKeys = opts.revertedPrKeys === undefined ? standingRevertedPrKeys() : opts.revertedPrKeys;
+  const breakagePrKeys = opts.breakagePrKeys === undefined ? await readBreakageKeys(opts) : opts.breakagePrKeys;
+  return buildLeverageReport(jobs, prsText, opts.now, opts.hours, revertedPrKeys, breakagePrKeys);
 }

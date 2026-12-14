@@ -11,7 +11,10 @@
  *    runs the same scoreCycle `phm bets score` drives — the kill-fast
  *    lane's only scheduled leg. Its result carries intact (the ledger
  *    fold completed), the launched/decision tallies and reason
- *    'ledger-unavailable' | 'no-launched-bets' | 'score-failed'.
+ *    'ledger-unavailable' | 'no-launched-bets' | 'score-failed' |
+ *    'jobs-ledger-unreadable' (scoreCycle's own refusal when
+ *    metrics/jobs.jsonl cannot be read and every bet observation
+ *    would fold fabricated zeros).
  *  - the loop job (syncLoopReport, src/core/metrics/loop-sync.ts)
  *    gates on the selection-hints.json stamp and, about once a day,
  *    runs the full collectLoop + writeLoop that refreshes

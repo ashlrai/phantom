@@ -77,8 +77,10 @@ async function readBounded(path: string, limit: number, tail: boolean): Promise<
   try {
     const info = await file.stat();
     if (!info.isFile() || (!tail && info.size > limit)) throw new Error('invalid source');
-    const start = tail ? Math.max(0, info.size - limit) : 0;
-    const bytes = Buffer.alloc(Math.min(info.size, limit));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - limit - 1) : 0;
+    const bytes = Buffer.alloc(info.size - start);
     let offset = 0;
     while (offset < bytes.length) {
       const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);

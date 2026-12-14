@@ -1298,8 +1298,11 @@ standing enrolled checkouts (the enrollment registry's repos, scanned in
 the budget the active set leaves and rotated across passes so every
 enrolled repo is covered over time), it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
-the fleet App, joins each `owner/name#N` against the standing revert ledger
-(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+the fleet App, joins each `owner/name#N` against the standing revert set (the
+`improve/revert-outcomes.jsonl` scan journal plus the authority ledger's
+chain-verified `merge:landed`/`revert:landed` landing evidence — the join a
+community PR carries when it lands and is reverted through the sanctioned
+pipeline), and rolls up per-author and per-agent
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
 never counted as kept; `reverted + kept + unknown === prs`). `--author`
@@ -1344,7 +1347,9 @@ recorded merge size — `additions`, `deletions` and `changedFiles`,
 frozen at merge; `null` when gh returned no parseable triple, an honest
 unknown distinct from a real empty diff). An
 unreadable revert ledger
-marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+keeps every verdict without positive authority-ledger evidence `unknown`,
+never "not reverted" (a chain-verified `revert:landed` record still reports
+`yes` — recorded evidence is not a guess); a missing `gh` reports
 `sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
 and the local ledger
 only; see
@@ -1374,6 +1379,15 @@ agent product whose outside merges recurently revert across repos — too
 spread out for any single repo cell to reach the bar — becomes a
 fleet-repo backlog item; see
 [core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `model` field — the parenthesized label the body's declared
+"Agent used:" line records, resolved only when exactly one product and
+one label parse — is folded per declared label as well, so a model
+label whose outside merges keep being reverted across repos and agent
+products — too spread out for any per-repo or per-agent cell to reach
+the bar — becomes a fleet-repo backlog item; undeclared rows form no
+cell and the label is quoted as author-declared evidence, never a
+gh-verified claim. See
+[core/improve/outside-pr-model-backlog.ts](../src/core/improve/outside-pr-model-backlog.ts).
 Each row's `ci` field — the bounded per-PR check-rollup verdict — is
 folded per repository too, so outside merges that keep landing without a
 completed green check verdict (failed checks, checks still incomplete, or

@@ -740,4 +740,36 @@ describe('phm agentnet peers read filters', () => {
     expect(await cmdAgentnet(['peers', 'dispatch', '--matched'], options(0), session(0))).toBe(2);
     expect(log).not.toHaveBeenCalled();
   });
+
+  it('answers every usage refusal with the usage text on stderr — none exit silently', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    // One case per refusal family: malformed argv in the parse loop, a
+    // rejected filter value, read-only flags on the wrong verb, stray
+    // --after/--reply-to, an oversized or unparsable work-json, and the
+    // catch-all — every one must explain itself on stderr while stdout
+    // stays reserved for real JSON results.
+    for (const args of [
+      ['peers', 'mesh', '--bogus'],
+      ['peers', 'read', '--from'],
+      ['peers', 'read', '--after', 'x'],
+      ['peers', 'read', '--reply-to'],
+      ['peers', 'read', '--with', 'agent0'],
+      ['peers', 'list', '--kind', 'task'],
+      ['peers', 'whoami', '--after', '0'],
+      ['peers', 'whoami', '--matched'],
+      ['peers', 'list', '--reply-to', 'peer-x'],
+      ['peers', 'post', 'agent1', 'x'.repeat(8001)],
+      ['peers', 'post', 'agent1', 'not-json{'],
+      ['peers', 'work-feed', '--status', 'bogus'],
+      ['bogus'],
+      ['peers', 'bogus'],
+    ]) {
+      log.mockClear(); err.mockClear();
+      expect(await cmdAgentnet(args, options(0), session(0))).toBe(2);
+      expect(log).not.toHaveBeenCalled();
+      expect(err).toHaveBeenCalled();
+      expect(String(err.mock.calls.at(-1)![0])).toContain('phm agentnet peers');
+    }
+  });
 });

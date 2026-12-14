@@ -31,8 +31,9 @@ describe('phm queue stuck failures', () => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
       const err = vi.spyOn(console, 'error').mockImplementation(() => undefined);
       expect(await cmdQueue(['stuck', '--json'])).toBe(1);
-      const out = JSON.parse(String(log.mock.calls[0]![0])) as { error?: string };
-      expect(out.error).toContain(join(runs, 'queue', 'router-queue.md'));
+      const out = JSON.parse(String(log.mock.calls[0]![0])) as { schemaVersion?: number; command?: string; error?: { code?: string; message?: string } };
+      expect(out).toMatchObject({ schemaVersion: 1, command: 'stuck', error: { code: 'error' } });
+      expect(out.error?.message).toContain(join(runs, 'queue', 'router-queue.md'));
       expect(err).not.toHaveBeenCalled();
     } finally { await rm(runs, { recursive: true, force: true }); }
   });

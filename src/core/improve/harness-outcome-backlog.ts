@@ -53,9 +53,13 @@
  *  - The materiality bars are the track's own. 'below-baseline' reuses the
  *    canary's decision rule shape — mergeRate below the baseline mergeRate
  *    minus one baseline standard error (passRateStandardError over the
- *    baseline's own merges/dispatches) — and 'cost-above-gate' reuses
- *    HARNESS_ADOPTION_GATE.maxCostIncreasePct, the +20% cost bound the
- *    adoption gate itself enforces. No invented margins.
+ *    baseline's own merges/dispatches) — and 'cost-above-gate' and
+ *    'wall-above-gate' reuse HARNESS_ADOPTION_GATE.maxCostIncreasePct, the
+ *    +20% bound the adoption gate itself puts on the paired wall-time /
+ *    cost delta (ExperimentResultV1.costDeltaPct). No invented margins;
+ *    the wall cell alone adds the fleet's recorded merge-evidence floor
+ *    (HARNESS_OUTCOME_MIN_WALL_MERGES) so a median over one or two merges
+ *    never reads as a rate.
  *  - Zero merges is considered only for dispatches with a 72-hour observation
  *    opportunity. Within that cohort it emits when the dispatch floor
  *    is met unless the baseline row proves the whole fleet merged nothing
@@ -102,6 +106,14 @@ const HARNESS_OUTCOME_ITEM_HARD_MAX = 25;
  * floor applied to the merge-outcome projection.
  */
 export const HARNESS_OUTCOME_MIN_DISPATCHES = CANARY_MIN_RUNS;
+/**
+ * Realized merges each side of a wall-time comparison needs before its
+ * median dispatch→merge time counts as a rate — the fleet feeds' own
+ * merge-evidence floor (GROWTH_DARK_MIN_MERGES and the scorecard trend
+ * floors all sit at 3). medianWallMs is a median over credited merges, so
+ * below this floor one slow merge reads as the whole version's wall time.
+ */
+export const HARNESS_OUTCOME_MIN_WALL_MERGES = 3;
 /** Let the merge observation horizon elapse before treating unmerged work as evidence. */
 export const HARNESS_OUTCOME_MATURITY_MS = 72 * 60 * 60 * 1000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -134,7 +146,7 @@ export interface HarnessOutcomeItemsOptions {
   limit?: number;
 }
 
-type CellKind = 'zero-merge' | 'below-baseline' | 'cost-above-gate';
+type CellKind = 'zero-merge' | 'below-baseline' | 'cost-above-gate' | 'wall-above-gate';
 
 interface Candidate {
   versionId: string;
@@ -181,6 +193,23 @@ function costAboveGate(row: HarnessOutcomeRowV1, baseline: HarnessOutcomeRowV1):
   return row.medianCostUsd > baseline.medianCostUsd * (1 + HARNESS_ADOPTION_GATE.maxCostIncreasePct / 100);
 }
 
+/**
+ * The same adoption bound on the wall axis: the version's median recorded
+ * dispatch→merge time sits more than
+ * HARNESS_ADOPTION_GATE.maxCostIncreasePct above the baseline's median over
+ * the same window — costDeltaPct is the gate's paired wall-time / cost
+ * delta, so the +20% bound applies to both. Both sides must clear
+ * HARNESS_OUTCOME_MIN_WALL_MERGES realized merges first: the median is a
+ * sample over credited merges, and a median of one or two merges is a
+ * single slow landing, not a rate.
+ */
+function wallAboveGate(row: HarnessOutcomeRowV1, baseline: HarnessOutcomeRowV1): boolean {
+  if (row.merges < HARNESS_OUTCOME_MIN_WALL_MERGES || baseline.merges < HARNESS_OUTCOME_MIN_WALL_MERGES) return false;
+  if (row.medianWallMs === null || baseline.medianWallMs === null) return false;
+  if (baseline.medianWallMs <= 0) return row.medianWallMs > 0;
+  return row.medianWallMs > baseline.medianWallMs * (1 + HARNESS_ADOPTION_GATE.maxCostIncreasePct / 100);
+}
+
 function cellFor(row: HarnessOutcomeRowV1, baseline: HarnessOutcomeRowV1 | null): CellKind | null {
   if (row.dispatches < HARNESS_OUTCOME_MIN_DISPATCHES) return null;
   // Zero merges is absolute adverse evidence — unless the baseline proves
@@ -192,6 +221,7 @@ function cellFor(row: HarnessOutcomeRowV1, baseline: HarnessOutcomeRowV1 | null)
   }
   if (baselineAdequate(baseline) && belowBaseline(row, baseline)) return 'below-baseline';
   if (baselineAdequate(baseline) && costAboveGate(row, baseline)) return 'cost-above-gate';
+  if (baselineAdequate(baseline) && wallAboveGate(row, baseline)) return 'wall-above-gate';
   return null;
 }
 
@@ -199,6 +229,7 @@ const KIND_LABEL: Record<CellKind, string> = {
   'zero-merge': 'recorded dispatches and zero merges',
   'below-baseline': 'merge rate below the baseline by over one standard error',
   'cost-above-gate': 'median dispatch cost above the adoption gate bound',
+  'wall-above-gate': 'median dispatch→merge time above the adoption gate bound',
 };
 
 function versionPrompt(candidate: Candidate, windowDays: number): string {
@@ -235,7 +266,7 @@ function versionItem(candidate: Candidate, repo: string, windowDays: number): Cl
   };
 }
 
-const KIND_ORDER: Record<CellKind, number> = { 'zero-merge': 0, 'below-baseline': 1, 'cost-above-gate': 2 };
+const KIND_ORDER: Record<CellKind, number> = { 'zero-merge': 0, 'below-baseline': 1, 'cost-above-gate': 2, 'wall-above-gate': 3 };
 
 /**
  * Backlog items for live harness versions whose recorded production

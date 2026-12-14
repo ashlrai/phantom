@@ -377,4 +377,17 @@ describe('node store path honesty under a relocated ASHLR_HOME', () => {
     expect(out.error.fix).toContain('nodes.json failed its integrity checks');
     expect(out.error.fix).not.toContain('node-bridge.json');
   });
+
+  it('bridge store fix names the real $ASHLR_HOME/nodes/nodes.json', async () => {
+    const home = relocatedHome();
+    try {
+      vi.stubEnv('ASHLR_HOME', home);
+      deps.bridge.mockImplementation(() => { throw new Error('Drive nodes state file is corrupt'); });
+      const lines = capture();
+      expect(await cmdNodeBridge(['--json'])).toBe(1);
+      const out = lastJson(lines);
+      expect(out.error.fix).toContain(join(home, 'nodes', 'nodes.json'));
+      expect(out.error.fix).not.toContain('~/.ashlr/nodes');
+    } finally { rmSync(home, { recursive: true, force: true }); }
+  });
 });

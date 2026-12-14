@@ -309,6 +309,80 @@ describe('weightReplayBacklogItems', () => {
     expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
   });
 
+  it('emits baseline-drift when the newest in-window logged slice breaks its designed zeros', async () => {
+    // weights coverage stays sub-bar and hold-all stays clean so only
+    // the baseline tripwire fires.
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      loggedCoverage: { jobs: 100, changed: 4, rejected: 0, observed: 86, unobserved: 4, held: 0, pending: 0, resolved: 80 },
+      holdAllCoverage: { jobs: 100, changed: 4, rejected: 0, observed: 0, unobserved: 4, held: 96, pending: 0, resolved: 0 },
+    })]);
+    const items = await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS });
+    expect(items.map((i) => i.id)).toEqual(['weight-replay-baseline-drift']);
+    const item = items[0]!;
+    expect(item.area).toBe('weight-replay');
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.title).toContain('changed=4');
+    expect(item.prompt).toContain('loggedPolicy');
+    expect(item.prompt).toContain('router-weight-replay.jsonl');
+    expect(item.prompt).toContain('no-change');
+  });
+
+  it('emits baseline-drift on unobserved or rejected logged coverage alone', async () => {
+    // changed=0 but unobserved>0 — inconsistent coverage is still drift.
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      loggedCoverage: { jobs: 100, changed: 0, rejected: 0, observed: 90, unobserved: 2, held: 0, pending: 0, resolved: 80 },
+      holdAllCoverage: { jobs: 100, changed: 0, rejected: 0, observed: 0, unobserved: 0, held: 100, pending: 0, resolved: 0 },
+    })]);
+    let items = await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS });
+    expect(items.map((i) => i.id)).toEqual(['weight-replay-baseline-drift']);
+    expect(items[0]!.prompt).toContain('unobserved=2');
+
+    // rejected>0 alone — a baseline pick outside candidates is drift too.
+    await rm(journalPath(), { force: true });
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      loggedCoverage: { jobs: 100, changed: 0, rejected: 1, observed: 89, unobserved: 0, held: 0, pending: 0, resolved: 80 },
+      holdAllCoverage: { jobs: 100, changed: 0, rejected: 0, observed: 0, unobserved: 0, held: 100, pending: 0, resolved: 0 },
+    })]);
+    items = await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS });
+    expect(items.map((i) => i.id)).toEqual(['weight-replay-baseline-drift']);
+    expect(items[0]!.prompt).toContain('rejected=1');
+  });
+
+  it('stays quiet on designed-zero logged coverage, null fields and a stale drift', async () => {
+    // Designed zeros: the honest baseline verdict, no item.
+    await writeJournal([replayRow({ coverage: { ...BASE_COVERAGE } })]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
+
+    // Null coverage fields read unknown, never a guessed drift.
+    await rm(journalPath(), { force: true });
+    await writeJournal([replayRow({
+      coverage: { ...BASE_COVERAGE },
+      loggedCoverage: { jobs: 100, changed: null, rejected: null, observed: 90, unobserved: null, held: 0, pending: 0, resolved: 80 },
+      holdAllCoverage: { jobs: 100, changed: 0, rejected: 0, observed: 0, unobserved: 0, held: 100, pending: 0, resolved: 0 },
+    })]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
+
+    // A drift older than the window is stale evidence; the newest clean row governs.
+    await rm(journalPath(), { force: true });
+    await writeJournal([
+      replayRow({
+        at: new Date(NOW_MS - 2 * DAY_MS).toISOString(),
+        coverage: { ...BASE_COVERAGE },
+        loggedCoverage: { jobs: 100, changed: 7, rejected: 0, observed: 83, unobserved: 7, held: 0, pending: 0, resolved: 80 },
+        holdAllCoverage: { jobs: 100, changed: 7, rejected: 0, observed: 0, unobserved: 7, held: 93, pending: 0, resolved: 0 },
+      }),
+      replayRow({
+        at: new Date(NOW_MS - HOUR_MS).toISOString(),
+        coverage: { ...BASE_COVERAGE },
+        holdAllCoverage: { jobs: 100, changed: 0, rejected: 0, observed: 0, unobserved: 0, held: 100, pending: 0, resolved: 0 },
+      }),
+    ]);
+    expect(await weightReplayBacklogItems({ repo: 'ashlrai/phantom', now: NOW_MS })).toEqual([]);
+  });
+
   it('derives stable ids across refreshes', async () => {
     await writeJournal([replayRow()]);
     const opts = { repo: 'ashlrai/phantom', now: NOW_MS };

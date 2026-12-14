@@ -68,7 +68,7 @@ const defaultMeasureHost: MeasureHost = {
   sleep: ms => new Promise(r => setTimeout(r, ms)),
 };
 
-export interface MeasureOptions {
+interface MeasureOptions {
   host?: MeasureHost;
   /** Node id written to the document; defaults to this host's sanitized
    * hostname — the same id `phm node join` assigns and the beat sample's

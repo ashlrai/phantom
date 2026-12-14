@@ -143,6 +143,43 @@ describe('appendTestSupplyProbePass', () => {
     expect(row!['signals']).toEqual(['scan-truncated']);
   });
 
+  it('carries the armed apply outcome into supply and detail without signaling', async () => {
+    appendTestSupplyProbePass(pass({
+      supply: supply({ applyState: 'applied', applied: 2 }),
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['supply']).toMatchObject({ applyState: 'applied', applied: 2 });
+    expect(row!['detail']).toContain('aState=applied');
+    expect(row!['detail']).toContain('applied=2');
+  });
+
+  it('treats applyState empty as a designed non-write — no signal', async () => {
+    appendTestSupplyProbePass(pass({ supply: supply({ applyState: 'empty' }) }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'ok', signals: [] });
+    expect(row!['supply']).toMatchObject({ applyState: 'empty' });
+  });
+
+  it('signals apply-busy and apply-failed on armed passes that persisted nothing', async () => {
+    for (const [applyState, signal] of [['busy', 'apply-busy'], ['failed', 'apply-failed']] as const) {
+      await rm(journalPath, { force: true });
+      appendTestSupplyProbePass(pass({ supply: supply({ applyState }) }), { journalPath });
+      const [row] = await rows();
+      expect(row).toMatchObject({ state: 'degraded', scanned: true });
+      expect(row!['signals']).toEqual([signal]);
+      expect(row!['supply']).toMatchObject({ applyState });
+    }
+  });
+
+  it('drops a supply block whose applyState is not a known outcome', async () => {
+    const bad = { ...pass(), supply: supply({ applyState: 'bogus' as never }) } as unknown as TestSupplyProbeResult;
+    appendTestSupplyProbePass(bad, { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ scanned: false });
+    expect(row).not.toHaveProperty('supply');
+  });
+
   it('journals a reported error as an error row with pass-error and no tallies', async () => {
     appendTestSupplyProbePass(pass({
       state: 'error',

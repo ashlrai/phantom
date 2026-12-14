@@ -50,6 +50,8 @@ const view = (lane: string, over: Partial<MarketViewEvidence> = {}): MarketViewE
   lane,
   empty_rate: null, yield_rate: null, latency_s: null,
   cost_class: null, posture: null, utilization: null,
+  advisory_utilization: null, deadline_lead_s: null,
+  spend_down_projected_unused_pct: null,
   ...over,
 });
 

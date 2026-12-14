@@ -167,6 +167,58 @@ describe('standalone join fenced', () => {
     } finally { vi.restoreAllMocks(); }
   });
 
+  it('names a build cap on capsVersion, never in capsNeeded', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // j1 requires 'phm-99.0.0', a build marker no --caps list can advertise:
+      // the fence counts under caps but capsNeeded stays absent, and
+      // capsVersion names the build `phm node self-update` would run instead.
+      seed(store, [['j1', 'acme', 'phm-99.0.0']]);
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => '9.9.9' });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.fenced).toEqual({ jobs: 1, caps: 1, auth: 0, declined: 0, capsVersion: ['phm-99.0.0'] });
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('prints the build cap and its `phm node self-update` fix in text mode', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      seed(store, [['j1', 'acme', 'phm-99.0.0']]);
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'build'],
+        { store, phmVersion: () => '9.9.9' });
+      expect(code).toBe(0);
+      const text = lines.at(-1)!;
+      expect(text).toContain('1 scoped job cannot run here');
+      expect(text).toContain('phm-99.0.0');
+      expect(text).toContain('phm node self-update');
+      // The build cap never joins the --caps re-join union.
+      expect(text).not.toContain('--caps build,phm-99.0.0');
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it('splits a mixed fence across capsNeeded, capsLanePlan and capsVersion', async () => {
+    const lines = capture();
+    try {
+      const store = new MemoryStore();
+      // One job per join-managed/excluded cap kind plus one --caps cap: the
+      // three-way split names each on its own field, never folded together.
+      seed(store, [['jv', 'acme', 'phm-99.0.0'], ['jl', 'acme', 'omlx'], ['jc', 'acme', 'deploy']]);
+      const code = await cmdNodeFleet('join',
+        ['--node', 'laptop', '--owner', 'acme', '--caps', 'build', '--json'],
+        { store, phmVersion: () => '9.9.9' });
+      expect(code).toBe(0);
+      const out = JSON.parse(lines.at(-1)!);
+      expect(out.fenced).toEqual({ jobs: 3, caps: 3, auth: 0, declined: 0,
+        capsNeeded: ['deploy'], capsLanePlan: ['omlx'], capsVersion: ['phm-99.0.0'] });
+    } finally { vi.restoreAllMocks(); }
+  });
+
   it('does not count fenced jobs in an owner scope the node did not join', async () => {
     const lines = capture();
     try {

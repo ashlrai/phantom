@@ -254,8 +254,9 @@ mcp` gateway run the one shared adapter in
 `src/core/agents/bus-board-read-mcp.ts`, dispatching the same
 `BusBoard` methods the CLI verbs call — `pending` the single-peer
 `board pending` digest, `threads` `thread list`, `thread`/`thread-pending`/
-`thread-hops`/`thread-receipts` the four thread reads and `tasks` `task
-list` — so an MCP-connected agent that saw board work in the fleet-wide
+`thread-hops`/`thread-receipts` the four thread reads, `tasks` `task
+list` and `capacity` the store's write-wall probe — so an MCP-connected
+agent that saw board work in the fleet-wide
 digest can drill into a thread, list its tasks, isolate one sender's
 deliveries, check receipts or read one peer's pending view without
 shelling out to `phm`. `op` is required; `peer` is the board label every
@@ -265,12 +266,20 @@ require. Every filter maps onto the same fields the CLI flags fill under
 the same per-command sets — a flag valid nowhere on the op is refused,
 never dropped: `since`/`before` only where a recorded timestamp exists
 (the delivery reads and receipts, never the timestamp-less lists),
-`contains` on every op but receipts, `from`/`exclude-from` as exact stored
+`contains` on every row-list op but receipts, `from`/`exclude-from` as
+exact stored
 peer labels on the thread delivery reads and as registry-resolved agent
 refs on `pending`, `id` the exact retained-envelope match (`deliveryId`
 on receipts), `job` the fleet-item citation on `pending`/`threads`/`tasks`
 and `limit` (1–1000) the honest `matched`/`omitted` page pair on the six
-row-list ops — never on `pending`'s already-capped digest. The result
+row-list ops — never on `pending`'s already-capped digest or
+`capacity`'s counts object. `capacity` takes no filter and no `thread`:
+it reports the store-wide `{bytes, threads, tasks, deliveries, receipts}`
+object `BusBoard.inspect()` measures — the same figures
+`readBusBoardCapacity` feeds the unified inbox's store-capacity source
+and `phm bus board capacity` prints — so an agent can ask whether its
+next board write will answer 'Bus storage is full' before triggering
+one. The result
 reports `status` ok with the op's rows verbatim under `result` plus the
 resolved `peer`, missing (verified-empty), unavailable (an unreadable
 board, malformed config, relative path override or disabled event bus —

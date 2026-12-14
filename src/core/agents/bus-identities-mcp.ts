@@ -17,14 +17,22 @@
  * which handles, aliases and runtimes, and which seat participants
  * answer alongside them" — without shelling out to `phm`.
  *
- * `provider` is the only argument, optional — one PROVIDERS member
- * under the same `phm agents bus id list --provider` rule: it keeps
- * only the identities whose recorded runtimes include that provider
- * and the seat participants reporting it, while registry channels stay
- * whole context either way, and `provider` echoes the applied filter
- * on ok. Every store root stays server-owned — the shared servers have
- * no per-caller scope the roster could narrow to — and every other key
- * is refused before either store is read. `identities` reports each
+ * `provider`, `cli` and `contains` are the only arguments, all
+ * optional — one PROVIDERS member under the same `phm agents bus id
+ * list --provider` rule, one BUS_CLIS member under the same
+ * `phm agents bus id list --cli` rule and one bounded name needle
+ * under the same `--contains` rule every bus read shares: `provider`
+ * keeps only the identities whose recorded runtimes include that
+ * provider and the seat participants reporting it, `cli` narrows
+ * identities alone — a seat participant carries no cli to match, so it
+ * stays whole context exactly like the registry channels either way —
+ * and `contains` keeps only the roster entries whose names carry the
+ * needle, every section narrowing by the names it carries — while the
+ * first two compose conjunctively on identities and all three echo the
+ * applied filter on ok. Every store root stays
+ * server-owned — the shared servers have no per-caller scope the roster
+ * could narrow to — and every other key is refused before either store
+ * is read. `identities` reports each
  * registered identity's stable `agt_` id, handle, display name, aliases,
  * runtimes and creation time; `channels` the registry channel names,
  * creators, creation times and member handles; `participants` the
@@ -43,13 +51,15 @@
  * presence or authority.
  */
 import {
-  agentIdentityRunsOnProvider, readAgentRegistry,
-  type AgentChannel, type AgentIdentity, type BusProvider,
+  filterAgentIdentityRoster, readAgentRegistry,
+  BUS_CLIS,
+  type AgentChannel, type AgentIdentity, type BusCli, type BusProvider,
 } from './bus-identity.js';
+import { busReadContains } from './bus-unified.js';
 import { seatParticipants } from '../bots/seats.js';
 import { PROVIDERS, type Participant } from './bus-v2-schema.js';
 
-const IDENTITIES_KEYS = new Set(['provider']);
+const IDENTITIES_KEYS = new Set(['provider', 'cli', 'contains']);
 
 export interface AgentBusIdentitiesArgs {
   /**
@@ -59,22 +69,44 @@ export interface AgentBusIdentitiesArgs {
    * it; registry channels stay whole context either way.
    */
   provider?: BusProvider;
+  /**
+   * Optional cli narrowing — the `phm agents bus id list --cli`
+   * parity: keeps only the identities whose recorded runtimes include
+   * this cli; seat participants carry no cli and stay whole context,
+   * composing conjunctively with `provider` on identities.
+   */
+  cli?: BusCli;
+  /**
+   * Optional name needle — the `phm agents bus id list --contains`
+   * parity, already normalized by `busReadContains`: keeps only the
+   * roster entries whose names carry it — an identity's labels and
+   * display name, a participant's participantId and displayName, a
+   * channel's name — composing conjunctively with `provider`/`cli`.
+   */
+  contains?: string;
 }
 
 /**
  * Runtime argument validation: low-level SDK servers never check the
  * tools/list schema, so the server re-validates on every call. `provider`
- * is the only key — one PROVIDERS member under the same
- * `providerSchema` rule `id list --provider` applies — and unknown
- * keys, caller roots, wrong types and non-member providers are all
- * refused before either store is read.
+ * is one PROVIDERS member under the same `providerSchema` rule `id list
+ * --provider` applies and `cli` one BUS_CLIS member under the same
+ * `id list --cli` rule — and unknown keys, caller roots, wrong types and
+ * non-member values are all refused before either store is read.
  */
 export function parseAgentBusIdentitiesArgs(args: Record<string, unknown>): AgentBusIdentitiesArgs | null {
   if (Object.keys(args).some(key => !IDENTITIES_KEYS.has(key))) return null;
   const provider = args.provider;
-  if (provider === undefined) return {};
-  if (typeof provider !== 'string' || !(PROVIDERS as readonly string[]).includes(provider)) return null;
-  return { provider: provider as BusProvider };
+  if (provider !== undefined && (typeof provider !== 'string' || !(PROVIDERS as readonly string[]).includes(provider))) return null;
+  const cli = args.cli;
+  if (cli !== undefined && (typeof cli !== 'string' || !(BUS_CLIS as readonly string[]).includes(cli))) return null;
+  const contains = busReadContains(args.contains);
+  if (contains === null) return null;
+  return {
+    ...(provider === undefined ? {} : { provider: provider as BusProvider }),
+    ...(cli === undefined ? {} : { cli: cli as BusCli }),
+    ...(contains === undefined ? {} : { contains }),
+  };
 }
 
 export interface AgentBusIdentitiesDeps {
@@ -87,13 +119,17 @@ export interface AgentBusIdentitiesResult {
   snapshotKind: 'local-persisted';
   authority: 'none';
   generatedAt: string;
-  /** `ok` on a complete read; `unavailable` when the registry or the seat-participant read cannot be verified — never an invented roster. */
-  status?: 'ok' | 'unavailable';
+  /** `ok` on a complete read; `unavailable` when the registry or the seat-participant read cannot be verified — never an invented roster; `invalid` when a direct caller's `contains` fails the shared `busReadContains` rule the parser already enforces. */
+  status?: 'ok' | 'unavailable' | 'invalid';
   reason?: string;
   /** Registry provenance on ok: `missing` is a verified-empty registry, `available` a read store. */
   source?: 'missing' | 'available';
   /** The applied provider filter on ok — the same echo `id list --provider` reports. */
   provider?: BusProvider;
+  /** The applied cli filter on ok — the same echo `id list --cli` reports. */
+  cli?: BusCli;
+  /** The applied name needle on ok — the same echo `id list --contains` reports, so a filtered roster never passes as the whole directory. */
+  contains?: string;
   /** Registered identities in registry order — id, handle, displayName, aliases, runtimes, createdAt. */
   identities?: AgentIdentity[];
   /** Registry channels in registry order — name, members, createdBy, createdAt. */
@@ -110,8 +146,18 @@ export interface AgentBusIdentitiesResult {
  * the fleet tool and this one. `provider` applies the identical
  * `agentIdentityRunsOnProvider`/`participant.provider` narrowing
  * `id list --provider` runs — an identity with no runtimes on that
- * provider stays out, unknown never widens the read, and channels stay
- * whole context — and echoes back on ok. An unreadable registry answers
+ * provider stays out, unknown never widens the read — and `cli` the
+ * identical `agentIdentityRunsOnCli` narrowing `id list --cli` runs,
+ * composing conjunctively on identities while participants (which
+ * carry no cli) and channels stay whole context; both echo back on
+ * ok. `contains` applies the identical `agentIdentityContainsMatch`/
+ * `agentParticipantContainsMatch`/channel-name narrowing `id list
+ * --contains` runs — every section narrows by the names it carries,
+ * composing conjunctively with the other filters — re-validated here
+ * through `busReadContains` so a direct caller's unnormalized or
+ * rejected needle answers `invalid` rather than silently matching
+ * nothing; the normalized needle echoes back on ok. An unreadable
+ * registry answers
  * `unavailable` with its own reason — the same verdict the CLI read
  * reports — and a throwing seat-participant read answers `unavailable`
  * rather than an empty participant list passed off as fact. Every
@@ -126,6 +172,10 @@ export async function readAgentBusIdentities(
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,
     generatedAt: new Date().toISOString(),
   };
+  const contains = busReadContains(args.contains);
+  if (contains === null) {
+    return { ...base, status: 'invalid', reason: 'Invalid contains filter.' };
+  }
   const read = (deps.registry ?? readAgentRegistry)();
   if (read.status !== 'ok') {
     return { ...base, status: 'unavailable', reason: read.reason };
@@ -137,17 +187,13 @@ export async function readAgentBusIdentities(
     return { ...base, status: 'unavailable', reason: 'Bot seat participant roster is unreadable.' };
   }
   const provider = args.provider;
-  const identities = provider === undefined ? read.registry.identities
-    : read.registry.identities.filter(identity => agentIdentityRunsOnProvider(identity, provider));
-  const roster = provider === undefined ? participants
-    : participants.filter(participant => participant.provider === provider);
-  return {
-    ...base, status: 'ok', source: read.source,
-    ...(provider === undefined ? {} : { provider }),
-    identities: identities.map(identity => structuredClone(identity)),
-    channels: read.registry.channels.map(channel => structuredClone(channel)),
-    participants: roster.map(participant => structuredClone(participant)),
-  };
+  const cli = args.cli;
+  // filterAgentIdentityRoster is the one join `agents bus id list` and
+  // `phm fleet identities list` share — the same provider/cli/contains
+  // narrowing can never diverge between the CLI spellings and this tool.
+  const page = structuredClone(filterAgentIdentityRoster(read.registry, participants,
+    { provider, cli, contains }));
+  return { ...base, status: 'ok' as const, source: read.source, ...page };
 }
 
 /**
