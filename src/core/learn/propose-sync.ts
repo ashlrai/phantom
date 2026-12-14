@@ -17,10 +17,11 @@
  * derivation feeds. This module runs the same dry-run fold on the
  * daemon's self-improvement cadence and records the surviving
  * hypotheses as OPEN through recordHypotheses — the same DATA-only
- * write the tuning path uses. No experiment is started, nothing is
- * adopted, nothing spends; the Leader's experiment.start or
- * `phm learn propose --apply` still promotes a hypothesis, and the
- * adoption gate is unchanged.
+ * write the tuning path uses. No experiment is started here, nothing is
+ * adopted, nothing spends; the daemon's hypothesis-promote off-tick job
+ * (learn/experiments.ts promoteOpenHypotheses), the Leader's
+ * experiment.start or `phm learn propose --apply` promotes a hypothesis,
+ * and the adoption gate is unchanged.
  *
  * THE RULES:
  *   - DRY RUN ONLY. proposeHarnessChanges runs with apply:false; this
