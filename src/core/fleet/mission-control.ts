@@ -110,7 +110,7 @@ function identity(value: string): string | null {
   return RESOURCE_ID.test(id) ? id : null;
 }
 
-export function parseResources(value: unknown, source: MissionResource['source']): MissionResource[] {
+function parseResources(value: unknown, source: MissionResource['source']): MissionResource[] {
   const rows: { id: string; row: Record<string, unknown> }[] = [];
   const take = (idRaw: unknown, row: Record<string, unknown>) => {
     const id = typeof idRaw === 'string' ? identity(idRaw) : null;

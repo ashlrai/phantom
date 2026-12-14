@@ -104,15 +104,15 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-export const POST_MERGE_WATCH_MS = 2 * HOUR_MS;
-export const QUARANTINE_MS = 6 * HOUR_MS;
-export const SECOND_QUARANTINE_WINDOW_MS = 7 * DAY_MS;
-export const RED_REPOS_WINDOW_MS = 6 * HOUR_MS;
-export const RED_REPOS_KILL_COUNT = 2;
-export const REVERTS_WINDOW_MS = DAY_MS;
-export const REVERTS_KILL_COUNT = 3;
+const POST_MERGE_WATCH_MS = 2 * HOUR_MS;
+const QUARANTINE_MS = 6 * HOUR_MS;
+const SECOND_QUARANTINE_WINDOW_MS = 7 * DAY_MS;
+const RED_REPOS_WINDOW_MS = 6 * HOUR_MS;
+const RED_REPOS_KILL_COUNT = 2;
+const REVERTS_WINDOW_MS = DAY_MS;
+const REVERTS_KILL_COUNT = 3;
 /** CI that has registered no check at all this long after landing is `none`, not "not started yet". */
-export const CI_NONE_GRACE_MS = 15 * MINUTE_MS;
+const CI_NONE_GRACE_MS = 15 * MINUTE_MS;
 /**
  * CI still running at the watch deadline keeps the watch open this much
  * longer. Post-merge-only lanes (macOS) queue behind a small runner pool and
@@ -133,7 +133,7 @@ export const REVERT_PENDING_DEADLINE_MS = 60 * MINUTE_MS;
 /** How long one pass lets the lander wait for the revert PR's checks before answering `pending` (never blocks the tick). */
 export const REVERT_TICK_WAIT_MS = 30_000;
 /** Suite attempts that could not RUN (infra) before we stop trying for this watch. */
-export const MAX_SUITE_INFRA_ATTEMPTS = 3;
+const MAX_SUITE_INFRA_ATTEMPTS = 3;
 /** A landing whose record claims a longer window is clamped to this. */
 const MAX_WATCH_WINDOW_MS = DAY_MS;
 const HISTORY_RETENTION_MS = 30 * DAY_MS;
@@ -221,7 +221,7 @@ export type FleetRevertOutcome =
   | { ok: true; landing: LandingRecord }
   | { ok: false; code: FleetRevertFailureCode; retryable: boolean; reason: string };
 
-export type FleetRevertLander = (req: FleetRevertRequest) => Promise<FleetRevertOutcome>;
+type FleetRevertLander = (req: FleetRevertRequest) => Promise<FleetRevertOutcome>;
 
 /** U3's `landFleetRevert` signature (host-merge.ts), with the per-call wait bound. */
 type HostMergeRevertLander = (req: FleetRevertRequest, opts?: { maxWaitMs?: number }) => Promise<FleetRevertOutcome>;
@@ -230,7 +230,7 @@ type HostMergeRevertLander = (req: FleetRevertRequest, opts?: { maxWaitMs?: numb
 // Persisted state
 // ---------------------------------------------------------------------------
 
-export type WatchPhase = 'watching' | 'reverting' | 'done';
+type WatchPhase = 'watching' | 'reverting' | 'done';
 
 /**
  * - `green`          — verified green.
@@ -241,7 +241,7 @@ export type WatchPhase = 'watching' | 'reverting' | 'done';
  * - `unproven`       — deadline passed with no evidence ⇒ recorded red, quarantine only.
  * - `revert-red`     — a revert landing went red ⇒ owner-hold + soft kill (a revert is never reverted).
  */
-export type WatchOutcome =
+type WatchOutcome =
   | 'green'
   | 'reverted'
   | 'revert-failed'
@@ -250,7 +250,7 @@ export type WatchOutcome =
   | 'unproven'
   | 'revert-red';
 
-export interface SuiteState {
+interface SuiteState {
   state: 'pending' | 'pass' | 'fail' | 'not-run';
   /** Suite executions so far (incl. the flake re-run). */
   runs: number;
@@ -282,7 +282,7 @@ export interface PostMergeWatch {
   pendingLedger: PendingLedgerRow[];
 }
 
-export interface RevertState {
+interface RevertState {
   attempts: number;
   lastError: string | null;
   revertLandingId: string | null;
@@ -304,7 +304,7 @@ interface HistoryRow {
   landingId: string | null;
 }
 
-export interface EscalationHistory {
+interface EscalationHistory {
   /** Every quarantine the watch set (culprit, inherited, unproven). */
   quarantines: HistoryRow[];
   /** Fleet-attributed reds only (the "2 repos red within 6 h" rule). */
@@ -740,7 +740,7 @@ export function postMergeGreenPct(opts: { repo?: string; sinceMs: number; nowMs?
 // The pass
 // ---------------------------------------------------------------------------
 
-export interface PostMergeWatchPassOptions {
+interface PostMergeWatchPassOptions {
   deps?: Partial<PostMergeWatchDeps>;
   /** Suite executions this pass may spend (a red confirmation costs up to 3). Default 3. */
   maxSuiteRuns?: number;
@@ -1696,7 +1696,7 @@ async function githubReadCommit(repo: string, sha: string, fetchImpl: FetchLike 
  * (fleet/mirrors.ts owns the layout; one rule, no drift). The watch never
  * touches Mason's own checkouts.
  */
-export function fleetMirrorPath(repo: string): string {
+function fleetMirrorPath(repo: string): string {
   return mirrorPathFor(repo);
 }
 
@@ -1757,7 +1757,7 @@ function realpathOr(path: string): string {
   }
 }
 
-export interface MirrorSuiteOptions {
+interface MirrorSuiteOptions {
   signal?: AbortSignal;
   /** Tests point this at a scratch repo; production uses fleetMirrorPath. */
   mirrorPath?: string;

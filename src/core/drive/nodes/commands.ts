@@ -190,10 +190,23 @@ const optIdList = (flags: Map<string, string>, name: string): string[] | undefin
   }
   return items;
 };
-const optCapList = (flags: Map<string, string>, name: string): string[] => {
+const optCapList = (flags: Map<string, string>, name: string, secretFlag?: string): string[] => {
   const items = nodeFleetListItems(flags.get(name), name);
   if (items.length > 64 || !items.every(validCap)) {
-    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, joinFix(CAP_FIX, LIST_FIX));
+    // --requires is the flag a contributor reaches for when a job needs a
+    // secret NAME, and a SCREAMING_SNAKE entry or the fleet market's
+    // secrets:NAME spelling is not a capability any node advertises — name
+    // the sibling --secrets flag so the refusal lands on the right flag
+    // instead of teaching a re-spelled cap. The underscore keeps a short
+    // all-caps cap typo (GH for gh) reading as a capability mistake, not a
+    // secret name; only --requires passes secretFlag, since join's --caps
+    // advertises lanes and has no secrets concept.
+    const secretShaped = secretFlag !== undefined && items.some(item =>
+      item.startsWith('secrets:') || (validSecretName(item) && item.includes('_')));
+    const fix = secretShaped
+      ? joinFix(`Secret NAMES such as DEPLOY_KEY are not capabilities — a job's secret names go in ${secretFlag}, not ${name}.`, CAP_FIX, LIST_FIX)
+      : joinFix(CAP_FIX, LIST_FIX);
+    throw badFlag(name, `${name} must be a comma-separated list of up to 64 capabilities.`, fix);
   }
   return items;
 };
@@ -844,7 +857,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
       const jobId = needId(flags, '--job');
       requireOwnerFlag(flags, nodes, 'enqueue');
       const owner = needId(flags, '--owner');
-      const requires = optCapList(flags, '--requires');
+      const requires = optCapList(flags, '--requires', '--secrets');
       const pack = optId(flags, '--pack');
       const secrets = optSecretList(flags, '--secrets');
       let task;

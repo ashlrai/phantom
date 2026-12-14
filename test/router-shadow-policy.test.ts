@@ -7,8 +7,8 @@ import { cmdRoute } from '../src/cli/route.js';
 import { explainRoutes } from '../src/core/queue/route-explain.js';
 import type { MergeQueueEvidence, RouterOutcome } from '../src/core/router/outcomes.js';
 import {
-  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
-  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
+  ACUS_PER_MERGE_SHADOW_POLICY, ALREADY_DONE_RATE_SHADOW_POLICY, BATCH_RETRY_RATE_SHADOW_POLICY, BREAK_MASTER_RATE_SHADOW_POLICY, buildShadowPolicyReport, CACHE_WRITE_SHARE_SHADOW_POLICY, CI_FIRST_PASS_SHADOW_POLICY, CI_WALL_SHADOW_POLICY, COST_PER_MERGE_SHADOW_POLICY, CPU_FOOTPRINT_SHADOW_POLICY, DEFER_RATE_SHADOW_POLICY, DEFAULT_SHADOW_POLICY, DIFF_BREADTH_SHADOW_POLICY, DIFF_SIZE_SHADOW_POLICY, EMPTY_ERROR_RATE_SHADOW_POLICY, EMPTY_FINISH_RATE_SHADOW_POLICY, EMPTY_STARVATION_RATE_SHADOW_POLICY, evaluateShadowPolicy, FAILURE_CLASS_COVERAGE_SHADOW_POLICY, HINT_EXECUTION_RATE_SHADOW_POLICY, LAUNCH_FAILURE_RATE_SHADOW_POLICY, LAUNCH_FOOTPRINT_SHADOW_POLICY, LAUNCH_GIVE_UP_RATE_SHADOW_POLICY, LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY, MEMORY_HEADROOM_SHADOW_POLICY, MODELED_COST_PER_MERGE_SHADOW_POLICY, MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY, MERGE_CONFLICT_RATE_SHADOW_POLICY, MERGE_LATENCY_SHADOW_POLICY, MERGE_QUEUE_FRICTION_SHADOW_POLICY, MERGE_RECUT_RATE_SHADOW_POLICY, MERGE_RETRY_RATE_SHADOW_POLICY, MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY, NONZERO_EXIT_RATE_SHADOW_POLICY, NODE_FAILURE_RATE_SHADOW_POLICY, NOOP_RATE_SHADOW_POLICY, PASSK_SHADOW_POLICY, PREFERRED_LANE_KEEP_RATE_SHADOW_POLICY, POOL_PCT_PER_MERGE_SHADOW_POLICY, POOL_THROTTLE_RATE_SHADOW_POLICY, PUBLISH_WAIT_SHADOW_POLICY, PUBLISH_YIELD_SHADOW_POLICY, PROVIDER_WALL_RATE_SHADOW_POLICY, QUEUE_WAIT_SHADOW_POLICY, QUOTA_WALL_RATE_SHADOW_POLICY, recordShadowPolicyDecision, RECOVERY_RESPAWN_RATE_SHADOW_POLICY, REPEAT_TASK_RATE_SHADOW_POLICY, REVERT_RATE_SHADOW_POLICY,
+  REVIEW_ACCEPTANCE_SHADOW_POLICY, REVIEW_DEFECT_RATE_SHADOW_POLICY, REVIEW_LOAD_SHADOW_POLICY, REVIEW_UNJUDGED_RATE_SHADOW_POLICY, SESSION_HANDOFF_RATE_SHADOW_POLICY, SESSION_POOL_LEASE_RATE_SHADOW_POLICY, SKIP_DECLINE_RATE_SHADOW_POLICY, shadowRequestWorkClass,
   tuneWeightEvidenceKey, TUNE_WEIGHTS_SHADOW_POLICY, TOKENS_PER_MERGE_SHADOW_POLICY, USAGE_COVERAGE_SHADOW_POLICY, WALL_TIME_PER_MERGE_SHADOW_POLICY,
   SHADOW_POLICY_LEDGER_RELATIVE, SHADOW_POLICY_RECORD_SCHEMA, SHADOW_POLICY_REPORT_SCHEMA, SHADOW_REPORT_LANE_EVIDENCE_COHORT_LIMIT,
   type ShadowLaneStats,
@@ -7272,6 +7272,1154 @@ describe('evaluateShadowPolicy acus-per-merge', () => {
   });
 });
 
+describe('evaluateShadowPolicy merge-check-failure-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-check-failure-rate ranking over the same outcome
+  // fold. The check-failure tally counts the same queue-observed
+  // denominator merge-queue-friction divides by, isolating the failed-check
+  // slice of its any-friction union: merge_queue.check_failures > 0 marks
+  // the outcome; conflict, review, retry and recut friction — and a
+  // 'required_checks' blocked reason that can record pending checks —
+  // never mark the check-failure tally.
+  const POLICY = { policy: MERGE_CHECK_FAILURE_RATE_SHADOW_POLICY } as const;
+
+  const mkQueue = (over: Partial<MergeQueueEvidence> = {}): MergeQueueEvidence => ({
+    events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+    required_check_failures: 0, checks_passed: 1, check_observations: 2,
+    retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+    ...over,
+  });
+
+  it('picks the eligible lane with the lowest recorded merge-check-failure rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four queue-observed outcomes — one clean, one
+      // failed check observation, one conflicted (real friction but
+      // never a check failure), one in-flight clean — the tally
+      // counts every member outcome like the sibling evidence fields:
+      // merge-queue receipts are recorded on the PR regardless of
+      // merge resolution.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1, check_observations: 3, events: 5 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ conflicts: 1, events: 6 }) }),
+      mkOutcome('a4', 'alpha', null, { merge_queue: mkQueue() }),
+      // beta: three queue-observed clean outcomes — strictly lower
+      // check-failure share than alpha's 1/4.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', false, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+      // An outcome whose standing PR carried no merge-queue evidence
+      // contributes nothing — unknown queue behavior is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Check-failure records in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort —
+      // beta's failed-check records there would read as failures if they
+      // did.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-check-failure-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_check_failure_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 4, merge_check_failure_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 3, merge_check_failure_rate: 0 }),
+    ]);
+  });
+
+  it('counts failed check observations while non-check friction never marks an outcome', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six queue-observed outcomes covering the failed-check
+      // evidence — required and unrelated failures alike, on merged,
+      // failed and in-flight outcomes — every one is check-failure
+      // evidence.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1, required_check_failures: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ check_failures: 3 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ check_failures: 1, check_observations: 4 }) }),
+      mkOutcome('a4', 'alpha', true, { merge_queue: mkQueue({ check_failures: 2 }) }),
+      mkOutcome('a5', 'alpha', null, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a6', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1, blocked_reasons: ['required_checks'] }) }),
+      // beta: real queue friction that is never a failed check —
+      // conflicts, review blocks, retries, recuts, and a 'required_checks'
+      // blocked reason alone (pending checks, never a failed verdict) —
+      // reads a zero check-failure share.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ conflicts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], retries: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['required_checks'], check_observations: 2, checks_passed: 0 }) }),
+      mkOutcome('b4', 'beta', true, { merge_queue: mkQueue({ retry_failures: 1, recuts: 1, auto_merge: 'enabled' }) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 6, merge_check_failure_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 4, merge_check_failure_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-check-failure rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three queue-observed clean outcomes —
+      // check-failure share 0.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      // beta: three queue-observed outcomes, every one carrying a
+      // failed check observation — share 1.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_check_failure_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ check_failures: 2 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_merge_check_failure_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the queue-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried merge-queue evidence —
+    // queue behavior is unknown, never a guessed clean pick.
+    const noQueue = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noQueue).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_merge_check_failure_evidence'],
+    });
+    expect(noQueue.lane_stats[0]).toMatchObject({ merge_queue_known: 0, merge_check_failure_rate: null });
+    // Thin coverage stays unranked: beta's two queue records are under
+    // the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_check_failure_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ merge_queue_known: 2, merge_check_failure_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ check_failures: 1 }) }),
+      // Perfect beta queue records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_merge_check_failure_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', merge_queue_known: 0, merge_check_failure_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge-check-failure rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy merge-recut-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-recut-rate ranking over the same outcome fold.
+  // The recut tally counts the same queue-observed denominator
+  // merge-queue-friction divides by, isolating the redo slice of its
+  // any-friction union: merge_queue.recuts > 0 marks the outcome — the
+  // recorded recut_requested rows, the fleet's own verdict that the
+  // standing PR's head could not merge — while conflict, review,
+  // check-failure and retry friction never mark the recut tally, and a
+  // conflict the queue resolved without a recut never marks it either.
+  const POLICY = { policy: MERGE_RECUT_RATE_SHADOW_POLICY } as const;
+
+  const mkQueue = (over: Partial<MergeQueueEvidence> = {}): MergeQueueEvidence => ({
+    events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+    required_check_failures: 0, checks_passed: 1, check_observations: 2,
+    retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+    ...over,
+  });
+
+  it('picks the eligible lane with the lowest recorded merge-recut rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four queue-observed outcomes — one clean, one
+      // recut request, one conflicted (real friction but resolved
+      // without a recut), one in-flight clean — the tally counts
+      // every member outcome like the sibling evidence fields:
+      // merge-queue receipts are recorded on the PR regardless of
+      // merge resolution.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, events: 5 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ conflicts: 1, events: 6 }) }),
+      mkOutcome('a4', 'alpha', null, { merge_queue: mkQueue() }),
+      // beta: three queue-observed clean outcomes — strictly lower
+      // recut share than alpha's 1/4.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', false, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+      // An outcome whose standing PR carried no merge-queue evidence
+      // contributes nothing — unknown queue behavior is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Recut records in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // recut records there would read as recuts if they did.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-recut-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_recut_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 4, merge_recut_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 3, merge_recut_rate: 0 }),
+    ]);
+  });
+
+  it('counts recut requests while non-recut friction never marks an outcome', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six queue-observed outcomes covering the recut evidence —
+      // on merged, failed and in-flight outcomes alike, every one a
+      // recut request — all are recut evidence.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 2, events: 7 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ recuts: 1, check_failures: 1 }) }),
+      mkOutcome('a4', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, conflicts: 2 }) }),
+      mkOutcome('a5', 'alpha', null, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a6', 'alpha', true, { merge_queue: mkQueue({ recuts: 1, retries: 1 }) }),
+      // beta: real queue friction that never drew a recut request —
+      // conflicts, review blocks, failed checks, retries and a
+      // 'required_checks' blocked reason alone — reads a zero
+      // recut share even though merge-queue-friction and
+      // merge-conflict-rate would score it nonzero.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ conflicts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], retries: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ check_failures: 2, check_observations: 3 }) }),
+      mkOutcome('b4', 'beta', true, { merge_queue: mkQueue({ retry_failures: 1, auto_merge: 'enabled' }) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 6, merge_recut_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 4, merge_recut_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-recut rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three queue-observed clean outcomes —
+      // recut share 0.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      // beta: three queue-observed outcomes, every one carrying a
+      // recut request — share 1.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_recut_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ recuts: 2 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_merge_recut_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the queue-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried merge-queue evidence —
+    // queue behavior is unknown, never a guessed clean pick.
+    const noQueue = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noQueue).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_merge_recut_evidence'],
+    });
+    expect(noQueue.lane_stats[0]).toMatchObject({ merge_queue_known: 0, merge_recut_rate: null });
+    // Thin coverage stays unranked: beta's two queue records are under
+    // the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_recut_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ merge_queue_known: 2, merge_recut_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ recuts: 1 }) }),
+      // Perfect beta queue records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_merge_recut_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', merge_queue_known: 0, merge_recut_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge-recut rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy hint-execution-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the hint-execution-rate ranking over the same outcome fold.
+  // A hinted-and-executed outcome carries a recorded preferred_lane on its
+  // newest work-market route_decision (market_preferred names the hinted
+  // lane) AND a recorded claim (claimed true) AND a standing execution lane
+  // (o.lane non-null); the numerator counts the outcomes whose o.lane equals
+  // the hint — the job's recorded execution lane IS the lane its spec hinted
+  // at after dispatch resolved. This is the launch-side sibling of
+  // preferred-lane-keep-rate: that policy compares the market's chosen_lane
+  // to the hint at decision time; this compares the job's execution lane to
+  // the hint after batch_session moves, launch-time preferred_lane_fallbacks
+  // and hysteresis releases resolved. An open hint (market_preferred null), a
+  // job that never dispatched (claimed false or o.lane null) and an outcome
+  // whose recorded execution lane differs from the hint all behave per the
+  // honest-absence rule: unhinted and unexecuted work contributes nothing.
+  const POLICY = { policy: HINT_EXECUTION_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose hinted-and-executed cohort recorded the highest execution-keep share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four hinted-and-executed outcomes hinting alpha —
+      // two kept (o.lane alpha), two overridden onto beta — execution-keep
+      // share 2/4. An open hint (market_preferred null), an unclaimed job
+      // and a claimed job with no execution lane contribute nothing to
+      // alpha's evidence bar.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a4', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      { ...mkOutcome('a5', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      mkOutcome('a6', 'alpha', true, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a7', 'alpha', true, { claimed: true, market_preferred: null, market_lane: 'alpha' }),
+      // beta: four hinted-and-executed outcomes hinting beta — every one
+      // kept — execution-keep share 1, the strictly better launch-side
+      // hint-fidelity record.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b4', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      // Hinted verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — each is a
+      // non-keep (executed on alpha against a beta hint) that would visibly
+      // lower beta's rate if it did.
+      mkOutcome('x1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'hint-execution-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['hint_execution_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', hint_exec_known: 4, hint_exec_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', hint_exec_known: 4, hint_exec_rate: 1 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the highest recorded execution-keep share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha hinted-and-executed: two kept on alpha, one overridden onto
+      // beta — execution-keep share 2/3.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      // beta hinted-and-executed: one kept on beta, two overridden onto
+      // alpha — execution-keep share 1/3.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+      mkOutcome('b3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+    ], POLICY);
+    // alpha 2/3 vs beta 1/3 — live keeps the strictly better record.
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_hint_execution_best'],
+    });
+    // Equal recorded shares tie at the top: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // Both lanes hint-executed at 1/3: one keep, two overrides each.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+      mkOutcome('b3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha' }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_hint_execution_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the hinted-and-executed evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none carried a preferred_lane hint that also
+    // dispatched — execution fidelity is unknown, never a guessed pick.
+    const noHints = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }), mkOutcome('a2', 'alpha', true, { claimed: true }), mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true }), mkOutcome('b2', 'beta', true, { claimed: true }), mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(noHints).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_hint_execution_evidence'],
+    });
+    expect(noHints.lane_stats[0]).toMatchObject({ hint_exec_known: 0, hint_exec_rate: null });
+    // Hinted but never dispatched contributes nothing either: the jobs
+    // carry preferred_lane hints yet no claim and no execution lane.
+    const unlaunched = evaluateShadowPolicy(req, mkSources(), live, [
+      { ...mkOutcome('a1', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('a2', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('a3', 'alpha', null, { claimed: false, market_preferred: 'alpha', market_lane: 'alpha' }), lane: null },
+      { ...mkOutcome('b1', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+      { ...mkOutcome('b2', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+      { ...mkOutcome('b3', 'beta', null, { claimed: false, market_preferred: 'beta', market_lane: 'beta' }), lane: null },
+    ], POLICY);
+    expect(unlaunched).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_hint_execution_evidence'],
+    });
+    expect(unlaunched.lane_stats[0]).toMatchObject({ hint_exec_known: 0, hint_exec_rate: null });
+    // Thin coverage stays unranked: beta's two hinted-and-executed
+    // outcomes are under the support bar even though both were kept.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_hint_execution_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ lane: 'beta', hint_exec_known: 2, hint_exec_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three hinted-and-executed outcomes, one kept — share 1/3.
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      mkOutcome('a3', 'beta', true, { claimed: true, market_preferred: 'alpha', market_lane: 'beta' }),
+      // beta: three hinted-and-executed outcomes, all kept — share 1.
+      mkOutcome('b1', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, market_preferred: 'beta', market_lane: 'beta' }),
+      // beta hinted-and-executed outcomes in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom' cohort —
+      // each is a non-keep (executed on alpha against a beta hint) that
+      // would visibly lower beta's rate if it did.
+      mkOutcome('x1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('x3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', repo: 'other-repo' }),
+      mkOutcome('j1', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j2', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+      mkOutcome('j3', 'alpha', true, { claimed: true, market_preferred: 'beta', market_lane: 'alpha', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['hint_execution_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', hint_exec_known: 3, hint_exec_rate: 1 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking hint-execution rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, market_preferred: 'alpha', market_lane: 'alpha' }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy merge-retry-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-retry-rate ranking over the same outcome fold.
+  // The retry tally counts the same queue-observed denominator
+  // merge-queue-friction divides by, isolating the retry slice of its
+  // any-friction union: merge_queue.retries > 0 marks the recorded
+  // retry_requested rows — the fleet merge-retry pass's re-arm request
+  // for a dropped auto-merge — and merge_queue.retry_failures > 0 marks
+  // a recorded retry_failed row, a submitted re-arm that failed; either
+  // receipt marks the outcome while conflict, review, check-failure and
+  // recut friction never mark the retry tally.
+  const POLICY = { policy: MERGE_RETRY_RATE_SHADOW_POLICY } as const;
+
+  const mkQueue = (over: Partial<MergeQueueEvidence> = {}): MergeQueueEvidence => ({
+    events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+    required_check_failures: 0, checks_passed: 1, check_observations: 2,
+    retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+    ...over,
+  });
+
+  it('picks the eligible lane with the lowest recorded merge-retry rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four queue-observed outcomes — one clean, one
+      // retried (re-arm requested), one conflicted (real friction but
+      // no retry machinery), one in-flight clean — the tally counts
+      // every member outcome like the sibling evidence fields:
+      // merge-queue receipts are recorded on the PR regardless of
+      // merge resolution.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ retries: 1, events: 5 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ conflicts: 1, events: 6 }) }),
+      mkOutcome('a4', 'alpha', null, { merge_queue: mkQueue() }),
+      // beta: three queue-observed clean outcomes — strictly lower
+      // retry share than alpha's 1/4.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', false, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+      // An outcome whose standing PR carried no merge-queue evidence
+      // contributes nothing — unknown queue behavior is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Retry records in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's
+      // retry records there would read as retries if they did.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue({ retries: 1 }), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-retry-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_retry_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 4, merge_retry_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 3, merge_retry_rate: 0 }),
+    ]);
+  });
+
+  it('counts retry requests and failed re-arms while non-retry friction never marks an outcome', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six queue-observed outcomes covering the retry evidence —
+      // on merged, failed and in-flight outcomes alike, re-arm requests
+      // and failed submissions both mark the retry tally.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ retries: 2, events: 7 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ retries: 1, check_failures: 1 }) }),
+      mkOutcome('a4', 'alpha', true, { merge_queue: mkQueue({ retry_failures: 1, conflicts: 2 }) }),
+      mkOutcome('a5', 'alpha', null, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a6', 'alpha', true, { merge_queue: mkQueue({ retry_failures: 1, retries: 1 }) }),
+      // beta: real queue friction that never engaged the retry machinery —
+      // conflicts, review blocks, failed checks, recut requests and a
+      // 'required_checks' blocked reason alone — reads a zero retry
+      // share even though merge-queue-friction and the sibling slice
+      // policies would score it nonzero.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ conflicts: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], recuts: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ check_failures: 2, check_observations: 3 }) }),
+      mkOutcome('b4', 'beta', true, { merge_queue: mkQueue({ auto_merge: 'disabled' }) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 6, merge_retry_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 4, merge_retry_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-retry rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three queue-observed clean outcomes —
+      // retry share 0.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      // beta: three queue-observed outcomes, every one carrying a
+      // retry receipt — share 1.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ retry_failures: 1 }) }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_retry_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ retries: 2 }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_merge_retry_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the queue-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried merge-queue evidence —
+    // queue behavior is unknown, never a guessed clean pick.
+    const noQueue = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noQueue).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_merge_retry_evidence'],
+    });
+    expect(noQueue.lane_stats[0]).toMatchObject({ merge_queue_known: 0, merge_retry_rate: null });
+    // Thin coverage stays unranked: beta's two queue records are under
+    // the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_retry_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ merge_queue_known: 2, merge_retry_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ retries: 1 }) }),
+      // Perfect beta queue records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_merge_retry_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', merge_queue_known: 0, merge_retry_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge-retry rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy merge-review-block-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the merge-review-block-rate ranking over the same outcome
+  // fold. The review-block tally counts the same queue-observed denominator
+  // merge-queue-friction divides by, isolating the review-gate slice of its
+  // any-friction union: a recorded 'review' member of
+  // merge_queue.blocked_reasons — the merge queue's own reviewDecision
+  // block (CHANGES_REQUESTED or REVIEW_REQUIRED at observation time) —
+  // marks the outcome while queue waits, required checks, conflicts,
+  // check failures, retries and recuts never mark the review tally.
+  const POLICY = { policy: MERGE_REVIEW_BLOCK_RATE_SHADOW_POLICY } as const;
+
+  const mkQueue = (over: Partial<MergeQueueEvidence> = {}): MergeQueueEvidence => ({
+    events: 3, blocked_reasons: [], conflicts: 0, check_failures: 0,
+    required_check_failures: 0, checks_passed: 1, check_observations: 2,
+    retries: 0, retry_failures: 0, recuts: 0, auto_merge: null,
+    ...over,
+  });
+
+  it('picks the eligible lane with the lowest recorded merge-review-block rate and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four queue-observed outcomes — one clean, one
+      // review-blocked, one conflicted (real friction but no review
+      // gate), one in-flight clean — the tally counts every member
+      // outcome like the sibling evidence fields: merge-queue
+      // receipts are recorded on the PR regardless of merge
+      // resolution.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], events: 5 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ conflicts: 1, events: 6 }) }),
+      mkOutcome('a4', 'alpha', null, { merge_queue: mkQueue() }),
+      // beta: three queue-observed clean outcomes — strictly lower
+      // review-block share than alpha's 1/4.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', false, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+      // An outcome whose standing PR carried no merge-queue evidence
+      // contributes nothing — unknown queue behavior is never scored.
+      mkOutcome('a5', 'alpha', true),
+      // Review-block records in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom' cohort
+      // — beta's review records there would read as review blocks if
+      // they did.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'merge-review-block-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['merge_review_block_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 4, merge_review_block_rate: 0.25 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 3, merge_review_block_rate: 0 }),
+    ]);
+  });
+
+  it('counts review blocks while non-review friction never marks an outcome', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six queue-observed outcomes covering the review-block
+      // evidence — on merged, failed and in-flight outcomes alike,
+      // the 'review' reason alone (even alongside other recorded
+      // friction) marks the review tally.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review', 'queue'], events: 7 }) }),
+      mkOutcome('a3', 'alpha', false, { merge_queue: mkQueue({ blocked_reasons: ['review'], check_failures: 1 }) }),
+      mkOutcome('a4', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], conflicts: 2 }) }),
+      mkOutcome('a5', 'alpha', null, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a6', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'], retries: 1 }) }),
+      // beta: real queue friction that never drew a reviewDecision
+      // block — queue waits, required-checks and conflict blocks,
+      // failed checks, retries, recuts and 'other' reasons — reads a
+      // zero review-block share even though merge-queue-friction and
+      // the sibling slice policies would score it nonzero.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['queue'] }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['required_checks', 'conflict'], recuts: 1 }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['other'], check_failures: 2, check_observations: 3 }) }),
+      mkOutcome('b4', 'beta', true, { merge_queue: mkQueue({ retries: 1, retry_failures: 1 }) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', merge_queue_known: 6, merge_review_block_rate: 1 }),
+      expect.objectContaining({ lane: 'beta', merge_queue_known: 4, merge_review_block_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded merge-review-block rate, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three queue-observed clean outcomes —
+      // review-block share 0.
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      // beta: three queue-observed outcomes, every one carrying a
+      // review block — share 1.
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_review_block_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue({ blocked_reasons: ['review', 'conflict'] }) }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_merge_review_block_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the queue-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no standing PR carried merge-queue evidence —
+    // queue behavior is unknown, never a guessed clean pick.
+    const noQueue = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noQueue).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_merge_review_block_evidence'],
+    });
+    expect(noQueue.lane_stats[0]).toMatchObject({ merge_queue_known: 0, merge_review_block_rate: null });
+    // Thin coverage stays unranked: beta's two queue records are under
+    // the support bar even though both recorded clean.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('b1', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b2', 'beta', true, { merge_queue: mkQueue() }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_merge_review_block_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ merge_queue_known: 2, merge_review_block_rate: 0 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue({ blocked_reasons: ['review'] }) }),
+      // Perfect beta queue records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { merge_queue: mkQueue(), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { merge_queue: mkQueue(), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_merge_review_block_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', merge_queue_known: 0, merge_review_block_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking merge-review-block rate', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a2', 'alpha', true, { merge_queue: mkQueue() }),
+      mkOutcome('a3', 'alpha', true, { merge_queue: mkQueue() }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy review-unjudged-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the review-unjudged-rate ranking over the same outcome fold.
+  // A review-evidenced outcome carries any recorded cross_review verdict —
+  // approve, reject, failed or skipped alike — while a newest failed
+  // (the reviewer could not run) or skipped (the change escalated before a
+  // model was asked) verdict joins the numerator; approve and reject are
+  // reached verdicts and never mark, however their reasons read. The rank
+  // is the non-verdict share; the lowest share wins — a lane whose PRs keep
+  // failing to reach an independent judgment is the worse bet even when its
+  // judged accept rate looks clean.
+  const POLICY = { policy: REVIEW_UNJUDGED_RATE_SHADOW_POLICY } as const;
+  const review = (outcome: 'approve' | 'reject' | 'failed' | 'skipped', reasons: string[] | null = []) =>
+    ({ outcome, at: '2024-01-01T00:00:00.000Z', reasons });
+
+  it('picks the eligible lane whose review-evidenced cohort recorded the lowest non-verdict share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): five review-evidenced outcomes — two approves, one
+      // reject and two non-verdicts — non-verdict share 2/5. An outcome
+      // with no joined review contributes nothing either.
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve', ['correct-and-scoped']) }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve', ['tests-adequate']) }),
+      mkOutcome('a3', 'alpha', false, { cross_review: review('reject', ['incorrect-logic']) }),
+      mkOutcome('a4', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a5', 'alpha', null, { cross_review: review('skipped') }),
+      mkOutcome('a6', 'alpha', true),
+      // beta: four review-evidenced outcomes, every one a reached verdict —
+      // non-verdict share 0, the strictly cleaner review record even though
+      // it resolved a failure, proving the rank reads verdict coverage alone.
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve', ['correct-and-scoped']) }),
+      mkOutcome('b2', 'beta', false, { cross_review: review('approve', ['tests-adequate']) }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('reject', ['out-of-scope']) }),
+      mkOutcome('b4', 'beta', true, { cross_review: review('reject', ['missing-tests']) }),
+      // Review verdicts in another repo and another work class must not
+      // leak into this request's 'standard'/'phantom' cohort — beta's extra
+      // non-verdicts would each visibly move its rate if they did.
+      mkOutcome('x1', 'beta', true, { cross_review: review('failed'), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { cross_review: review('skipped'), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { cross_review: review('failed'), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { cross_review: review('failed'), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { cross_review: review('skipped'), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { cross_review: review('failed'), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'review-unjudged-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['review_unjudged_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', review_unjudged_known: 5, review_unjudged_rate: 0.4 }),
+      expect.objectContaining({ lane: 'beta', review_unjudged_known: 4, review_unjudged_rate: 0 }),
+    ]);
+  });
+
+  it('counts failed and skipped verdicts while reached verdicts never mark, on merged, failed and in-flight outcomes alike', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six review-evidenced outcomes covering the non-verdict
+      // evidence — the review record is written on the PR regardless of
+      // the job's merge resolution, so failed/skipped mark on merged,
+      // failed and in-flight outcomes alike while approve/reject never
+      // do, reasons recorded or not.
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve', ['correct-and-scoped']) }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('reject', ['incorrect-logic']) }),
+      mkOutcome('a3', 'alpha', false, { cross_review: review('failed') }),
+      mkOutcome('a4', 'alpha', null, { cross_review: review('skipped') }),
+      mkOutcome('a5', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a6', 'alpha', true, { cross_review: review('approve', null) }),
+      // beta: four review-evidenced outcomes, every one a reached
+      // verdict — non-verdict share 0 even though its reviews recorded
+      // defect-citing rejects review-defect-rate would score against it.
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('reject', ['incorrect-logic']) }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('reject', ['weakens-security']) }),
+      mkOutcome('b4', 'beta', true, { cross_review: review('approve', null) }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', review_unjudged_known: 6, review_unjudged_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', review_unjudged_known: 4, review_unjudged_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded non-verdict share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three review-evidenced outcomes, all reached
+      // verdicts — non-verdict share 0.
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('reject', ['incorrect-logic']) }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+      // beta: three review-evidenced outcomes, every one a non-verdict
+      // — share 1.
+      mkOutcome('b1', 'beta', true, { cross_review: review('failed') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('skipped') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('failed') }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_unjudged_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('skipped') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('reject', ['missing-tests']) }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('approve') }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_review_unjudged_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the review-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but none joined a review verdict — the non-verdict
+    // share is unknown, never a guessed pick.
+    const noReviews = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noReviews).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_review_unjudged_evidence'],
+    });
+    expect(noReviews.lane_stats[0]).toMatchObject({ review_unjudged_known: 0, review_unjudged_rate: null });
+    // Thin coverage stays unranked: beta's two review-evidenced outcomes
+    // are under the support bar even though both drew non-verdicts.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('reject', ['incorrect-logic']) }),
+      mkOutcome('b1', 'beta', true, { cross_review: review('failed') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('skipped') }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_review_unjudged_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ review_unjudged_known: 2, review_unjudged_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): three non-verdicts — share 1.
+      mkOutcome('a1', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('skipped') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('failed') }),
+      // beta: three reached verdicts in-cohort — share 0.
+      mkOutcome('b1', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b2', 'beta', true, { cross_review: review('approve') }),
+      mkOutcome('b3', 'beta', true, { cross_review: review('reject', ['incorrect-logic']) }),
+      // beta non-verdicts in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort — they
+      // would each visibly raise beta's rate if they did.
+      mkOutcome('x1', 'beta', true, { cross_review: review('failed'), repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { cross_review: review('skipped'), repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { cross_review: review('failed'), repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { cross_review: review('failed'), work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { cross_review: review('skipped'), work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { cross_review: review('failed'), work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'beta', disagreed: true,
+      support_status: 'supported', reason_codes: ['review_unjudged_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', review_unjudged_known: 3, review_unjudged_rate: 0 });
+  });
+
+  it('still honors the shared no_candidates gate before ranking review non-verdict share', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { cross_review: review('failed') }),
+      mkOutcome('a2', 'alpha', true, { cross_review: review('approve') }),
+      mkOutcome('a3', 'alpha', true, { cross_review: review('approve') }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
 describe('buildShadowPolicyReport and CLI', () => {
   it('compares recorded shadow choices on recorded outcomes, keeps unknowns null, and matches routing-off-policy.mjs', async () => {
     const missing = await buildShadowPolicyReport({ runsDir: runs });
@@ -7532,5 +8680,361 @@ describe('buildShadowPolicyReport and CLI', () => {
     rmSync(join(runs, SHADOW_POLICY_LEDGER_RELATIVE));
     symlinkSync(linkTarget, join(runs, SHADOW_POLICY_LEDGER_RELATIVE));
     expect((await buildShadowPolicyReport({ runsDir: runs })).state).toBe('unreadable');
+  });
+});
+
+describe('evaluateShadowPolicy launch-local-failure-rate', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the launch-local-failure-rate ranking over the same outcome
+  // fold. A launch-evidenced outcome carries a surviving claim receipt or a
+  // launch_failed receipt (launch_known); the numerator is the subset whose
+  // standing receipt's reason names a local-infrastructure death —
+  // launch_timeout, launch_interrupted, launch_script_error,
+  // local_backend_unavailable or resource_exhausted — while provider_unavailable
+  // and authentication stay out as provider- and credential-side deaths the
+  // run-time wall policies measure on the runs that did start.
+  const POLICY = { policy: LAUNCH_LOCAL_FAILURE_RATE_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane whose launch-evidenced cohort recorded the lowest local-failure share and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four launch-evidenced outcomes, two carrying a local
+      // launch_failed receipt — launch_timeout and resource_exhausted —
+      // local share 2/4. Provider-side deaths on the same lane would not
+      // mark; neither would a claimed outcome whose launch succeeded.
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a3', 'alpha', false, { claimed: true, launch_fail_reason: 'resource_exhausted' }),
+      mkOutcome('a4', 'alpha', null, { claimed: true }),
+      // beta: four launch-evidenced outcomes whose only launch deaths are
+      // provider- and credential-side — provider_unavailable and
+      // authentication — local share 0 even though its total classified
+      // launch churn equals alpha's, the split this policy exists to make.
+      mkOutcome('b1', 'beta', true, { claimed: true }),
+      mkOutcome('b2', 'beta', false, { claimed: true, launch_fail_reason: 'provider_unavailable' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+      mkOutcome('b4', 'beta', true, { launch_fail_reason: 'authentication' }),
+      // An outcome whose retained window carries neither a claim nor a
+      // launch_failed receipt never reached a recorded launch attempt —
+      // it contributes nothing, never a guessed clean launch.
+      mkOutcome('a5', 'alpha', true),
+      // Dispatch evidence in another repo and another work class must
+      // not leak into this request's 'standard'/'phantom' cohort.
+      mkOutcome('x1', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout', work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'launch-local-failure-rate', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['launch_local_failure_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', launch_known: 4, launch_fail_rate: 0.5, launch_local_failure_rate: 0.5 }),
+      expect.objectContaining({ lane: 'beta', launch_known: 4, launch_fail_rate: 0.5, launch_local_failure_rate: 0 }),
+    ]);
+  });
+
+  it('counts every local-cause reason while provider-side reasons never mark, on merged, failed and in-flight outcomes alike', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha: six launch-evidenced outcomes covering the local set —
+      // launch_timeout, launch_interrupted, launch_script_error,
+      // local_backend_unavailable and resource_exhausted each mark once
+      // across merged, failed and in-flight outcomes alike, while
+      // provider_unavailable and authentication never do.
+      mkOutcome('a1', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a2', 'alpha', false, { claimed: true, launch_fail_reason: 'launch_interrupted' }),
+      mkOutcome('a3', 'alpha', null, { claimed: true, launch_fail_reason: 'launch_script_error' }),
+      mkOutcome('a4', 'alpha', true, { claimed: true, launch_fail_reason: 'local_backend_unavailable' }),
+      mkOutcome('a5', 'alpha', true, { claimed: true, launch_fail_reason: 'resource_exhausted' }),
+      mkOutcome('a6', 'alpha', true, { claimed: true, launch_fail_reason: 'provider_unavailable' }),
+      // beta: six launch-evidenced outcomes, every launch death
+      // provider- or credential-side — local share 0.
+      mkOutcome('b1', 'beta', true, { claimed: true, launch_fail_reason: 'provider_unavailable' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, launch_fail_reason: 'authentication' }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+      mkOutcome('b4', 'beta', true, { claimed: true }),
+      mkOutcome('b5', 'beta', true, { claimed: true }),
+      mkOutcome('b6', 'beta', true, { claimed: true }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, { ...POLICY, minSupport: 1 });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', launch_known: 6, launch_local_failure_rate: 0.8333 }),
+      expect.objectContaining({ lane: 'beta', launch_known: 6, launch_local_failure_rate: 0 }),
+    ]);
+    expect(shadow).toMatchObject({ shadow_lane: 'beta', disagreed: true, support_status: 'supported' });
+  });
+
+  it('keeps the live lane when it holds the lowest recorded local-failure share, ties included', () => {
+    const req = mkRequest();
+    const liveBest = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      // alpha (live): three launch-evidenced outcomes, all clean
+      // launches — local share 0.
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      // beta: three launch-evidenced outcomes, every one a local
+      // infrastructure death — share 1.
+      mkOutcome('b1', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, launch_fail_reason: 'resource_exhausted' }),
+      mkOutcome('b3', 'beta', true, { claimed: true, launch_fail_reason: 'local_backend_unavailable' }),
+    ], POLICY);
+    expect(liveBest).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_launch_local_failure_best'],
+    });
+    // Equal recorded shares tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, launch_fail_reason: 'resource_exhausted' }),
+      mkOutcome('b2', 'beta', true, { claimed: true }),
+      mkOutcome('b3', 'beta', true, { claimed: true }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_launch_local_failure_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the dispatch-evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row records a launch attempt —
+    // no claim receipt and no launch_failed receipt means launch
+    // behavior is unknown, never a guessed clean pick.
+    const noLaunch = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noLaunch).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_launch_local_failure_evidence'],
+    });
+    expect(noLaunch.lane_stats[0]).toMatchObject({ launch_known: 0, launch_local_failure_rate: null });
+    // Thin coverage stays unranked: beta's two dispatched outcomes are
+    // under the support bar even though both recorded local deaths.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { claimed: true }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+      mkOutcome('b1', 'beta', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('b2', 'beta', true, { claimed: true, launch_fail_reason: 'resource_exhausted' }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_launch_local_failure_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ launch_known: 2, launch_local_failure_rate: 1 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a3', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      // Clean beta launch records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { claimed: true, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { claimed: true, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { claimed: true, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { claimed: true, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_launch_local_failure_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', launch_known: 0, launch_local_failure_rate: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking local launch failures', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { claimed: true, launch_fail_reason: 'launch_timeout' }),
+      mkOutcome('a2', 'alpha', true, { claimed: true }),
+      mkOutcome('a3', 'alpha', true, { claimed: true }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
+  });
+});
+
+describe('evaluateShadowPolicy diff-breadth', () => {
+  // mkRequest derives work_class 'standard' and repo 'phantom'; the policy
+  // opt selects the diff-breadth ranking over the same outcome fold.
+  const POLICY = { policy: DIFF_BREADTH_SHADOW_POLICY } as const;
+
+  it('picks the eligible lane with the lowest recorded mean diff breadth and disagrees when live is not it', () => {
+    const req = mkRequest();
+    const outcomes = [
+      // alpha (live): four outcomes carrying a recorded diff_files —
+      // the tally counts every member outcome, so the in-flight
+      // claim's breadth counts the same as a held merge's: the file
+      // count is recorded when the job's last finish ran, before its
+      // merge resolution, and a finished-then-failed job still spread
+      // the recorded breadth. Mean (40+80+120+4)/4 = 61.
+      mkOutcome('a1', 'alpha', true, { diff_files: 40 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 80 }),
+      mkOutcome('a3', 'alpha', false, { diff_files: 120 }),
+      // The untracked-files case diff-size structurally cannot see:
+      // diff_lines stayed unmeasurable but the file count still
+      // recorded — real breadth evidence either way.
+      mkOutcome('a4', 'alpha', true, { diff_files: 4, diff_lines: null }),
+      // beta: three recorded file counts averaging far lower —
+      // strictly undercutting alpha's 61-file mean.
+      mkOutcome('b1', 'beta', true, { diff_files: 1 }),
+      mkOutcome('b2', 'beta', true, { diff_files: 2 }),
+      mkOutcome('b3', 'beta', false, { diff_files: 3 }),
+      // An outcome whose retained window recorded no usable file
+      // count contributes nothing, never a guessed breadth.
+      mkOutcome('a5', 'alpha', true),
+      // Diff-breadth evidence in another repo and another work class
+      // must not leak into this request's 'standard'/'phantom'
+      // cohort — beta's narrow records there stay out.
+      mkOutcome('x1', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      schema: SHADOW_POLICY_RECORD_SCHEMA, advisory: true, dispatched: false,
+      policy: 'diff-breadth', work_class: 'standard',
+      live_lane: 'alpha', shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['diff_breadth_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats).toEqual([
+      expect.objectContaining({ lane: 'alpha', diff_files_known: 4, diff_files_mean: 61 }),
+      expect.objectContaining({ lane: 'beta', diff_files_known: 3, diff_files_mean: 2 }),
+    ]);
+  });
+
+  it('keeps the live lane when it holds the lowest recorded mean diff breadth, ties included', () => {
+    const req = mkRequest();
+    const strict = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_files: 10 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 20 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 30 }),
+      mkOutcome('b1', 'beta', true, { diff_files: 100 }),
+      mkOutcome('b2', 'beta', true, { diff_files: 200 }),
+      mkOutcome('b3', 'beta', true, { diff_files: 300 }),
+    ], POLICY);
+    expect(strict).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_diff_breadth_best'],
+    });
+    // Equal recorded means tie at the bottom: live keeps the pick.
+    const tied = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_files: 100 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 200 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 300 }),
+      mkOutcome('b1', 'beta', true, { diff_files: 200 }),
+      mkOutcome('b2', 'beta', true, { diff_files: 200 }),
+      mkOutcome('b3', 'beta', true, { diff_files: 200 }),
+    ], POLICY);
+    expect(tied).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['top_diff_breadth_tie'],
+    });
+  });
+
+  it('reports insufficient_support when no eligible lane reaches the diff-breadth evidence bar', () => {
+    const req = mkRequest();
+    const live = { lane: 'alpha' };
+    // Outcomes exist but no retained row recorded a diff_files —
+    // diff breadth is unknown, never a guessed count.
+    const noBreadth = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true), mkOutcome('a2', 'alpha', true), mkOutcome('a3', 'alpha', true),
+      mkOutcome('b1', 'beta', true), mkOutcome('b2', 'beta', true), mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(noBreadth).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'insufficient_support',
+      reason_codes: ['no_diff_breadth_evidence'],
+    });
+    expect(noBreadth.lane_stats[0]).toMatchObject({ diff_files_known: 0, diff_files_mean: null });
+    // Thin coverage stays unranked: beta's two recorded file counts
+    // are under the support bar even though both were narrow.
+    const thin = evaluateShadowPolicy(req, mkSources(), live, [
+      mkOutcome('a1', 'alpha', true, { diff_files: 100 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 200 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 300 }),
+      mkOutcome('b1', 'beta', true, { diff_files: 5 }),
+      mkOutcome('b2', 'beta', true, { diff_files: 5 }),
+      mkOutcome('b3', 'beta', true),
+    ], POLICY);
+    expect(thin).toMatchObject({
+      shadow_lane: 'alpha', disagreed: false, support_status: 'supported',
+      reason_codes: ['live_diff_breadth_best'],
+    });
+    expect(thin.lane_stats[1]).toMatchObject({ diff_files_known: 2, diff_files_mean: 5 });
+  });
+
+  it('counts a recorded zero-file finish as real breadth evidence', () => {
+    const req = mkRequest();
+    // beta's cohort recorded two measured empty finishes (0 files)
+    // beside one real diff — the mean counts the zeros: an empty
+    // finish's measured tree is recorded breadth evidence, and
+    // empty-finish-rate carries the waste verdict separately.
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, [
+      mkOutcome('a1', 'alpha', true, { diff_files: 30 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 30 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 30 }),
+      mkOutcome('b1', 'beta', true, { diff_files: 0, empty: true }),
+      mkOutcome('b2', 'beta', true, { diff_files: 0, empty: true }),
+      mkOutcome('b3', 'beta', true, { diff_files: 9 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({
+      shadow_lane: 'beta', disagreed: true, support_status: 'supported',
+      reason_codes: ['diff_breadth_preference', 'no_escalation'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', diff_files_known: 3, diff_files_mean: 3 });
+  });
+
+  it('joins only the request repo and work_class cohort', () => {
+    const req = mkRequest();
+    const outcomes = [
+      mkOutcome('a1', 'alpha', true, { diff_files: 40 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 80 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 120 }),
+      // Perfect beta breadth records in another repo and another work
+      // class must not leak into this request's 'standard'/'phantom'
+      // cohort.
+      mkOutcome('x1', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('x2', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('x3', 'beta', true, { diff_files: 1, repo: 'other-repo' }),
+      mkOutcome('j1', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+      mkOutcome('j2', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+      mkOutcome('j3', 'beta', true, { diff_files: 1, work_class: 'judgment' }),
+    ];
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: 'alpha' }, outcomes, POLICY);
+    expect(shadow).toMatchObject({
+      work_class: 'standard', shadow_lane: 'alpha', disagreed: false,
+      support_status: 'supported', reason_codes: ['live_diff_breadth_best'],
+    });
+    expect(shadow.lane_stats[1]).toMatchObject({ lane: 'beta', diff_files_known: 0, diff_files_mean: null });
+  });
+
+  it('still honors the shared no_candidates gate before ranking diff breadths', () => {
+    const req = mkRequest({ lane_candidates: [] });
+    const shadow = evaluateShadowPolicy(req, mkSources(), { lane: null }, [
+      mkOutcome('a1', 'alpha', true, { diff_files: 10 }),
+      mkOutcome('a2', 'alpha', true, { diff_files: 20 }),
+      mkOutcome('a3', 'alpha', true, { diff_files: 30 }),
+    ], POLICY);
+    expect(shadow).toMatchObject({ support_status: 'no_candidates', shadow_lane: null, lane_stats: [] });
   });
 });

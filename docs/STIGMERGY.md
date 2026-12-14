@@ -176,8 +176,13 @@ living on the fleet CLI as `phm fleet trail`, the identical
 `--job`, `--key`, `--repo`, `--owner`, `--exclude-owner`, `--contains`,
 `--since`, `--before`, `--limit`) plus `--root <absolute>` retargeting only
 the identity registry the owner filters resolve through while the marker
-store stays host-enrolled, `--frame <cli>` and `--json`; the mutating verbs
-and the `show`/`resume` single-marker reads stay on `phm trail` — so an
+store stays host-enrolled, `--frame <cli>` and `--json`; the same
+claim/beat/release lifecycle is spelled on the fleet CLI as
+`phm fleet trail-write <claim|beat|release>` — the identical
+`claimTrail`/`beatTrail`/`releaseTrail` cores and the same
+`agent-bus.trail-write.v1` receipt `ashlr_agent_bus_trail_write` returns,
+with `save`/`sweep` and the `show`/`resume` single-marker reads staying on
+`phm trail` — so an
 agent that only speaks MCP or only lives on `phm fleet` sees the same
 marker views, the same missing/available/unavailable
 store honesty and the same `unreadable`/`truncated` coverage qualifiers

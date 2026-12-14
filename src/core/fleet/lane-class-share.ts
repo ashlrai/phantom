@@ -1,6 +1,6 @@
 /** Pure, read-only projection of supervisor metrics/jobs.jsonl. */
 export type LaneJobClass = 'phx' | 'fixup' | 'filler' | 'other';
-export interface LaneClassShare {
+interface LaneClassShare {
   lane: string;
   class: LaneJobClass;
   launches: number;

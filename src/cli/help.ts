@@ -970,8 +970,9 @@ export function agentDocsText(): string {
   lines.push('verbs (next, message, claim, work-claim, work-claim-next) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus claims: ashlr_agent_bus_claims — the live coordination');
-  lines.push('claims read (`phm agents bus claim list`/`fleet_bus_claims`) over MCP;');
-  lines.push('read-only, the claim table\'s own fleet-wide listing.');
+  lines.push('claims read (`phm agents bus claim list`/`phm fleet bus-claims`/');
+  lines.push('`fleet_bus_claims`) over MCP; read-only, the claim table\'s own');
+  lines.push('fleet-wide listing.');
   lines.push('Agent bus work claims: ashlr_agent_bus_work_claims — the durable');
   lines.push('per-envelope work-claim journal (`phm agents bus work claims`/');
   lines.push('`phm fleet work-claims`/`fleet_work_claims`) over MCP; read-only,');
@@ -1014,7 +1015,7 @@ export function agentDocsText(): string {
   lines.push('inbox (`phm agents bus inbox`/`phm fleet agent-inbox`/`fleet_agent_inbox`) over MCP; read-only,');
   lines.push('the same filters and honest matched/omitted counts.');
   lines.push('Agent bus follow: ashlr_agent_bus_follow — the bounded addressed-');
-  lines.push('inbox watch (`phm agents bus follow`/`fleet_agent_follow`) over MCP;');
+  lines.push('inbox watch (`phm agents bus follow`/`phm fleet agent-follow`/`fleet_agent_follow`) over MCP;');
   lines.push('read-only, required agent and durationMs, outcome/cursor honest.');
   lines.push('Agent bus stream: ashlr_agent_bus_stream — the bounded raw bus');
   lines.push('watch (`fleet bus-follow`/`phm comms bus watch`) over MCP;');
@@ -1079,9 +1080,10 @@ export function agentDocsText(): string {
   lines.push('trail claim|beat|release` marker writes (op per verb) over MCP;');
   lines.push('append-class and KILL-gated like every bus write.');
   lines.push('Agent bus peer inbox: ashlr_agent_bus_peer_inbox — the');
-  lines.push('`phm agentnet peers read` admitted peer-mail page over MCP;');
-  lines.push('read-only, required agent ref, the full peers read filter set,');
-  lines.push('matched stays null when unproven, peer labels never identities.');
+  lines.push('(`phm agentnet peers read`/`phm fleet peer-inbox`) admitted');
+  lines.push('peer-mail page over MCP and the fleet CLI; read-only, required');
+  lines.push('agent ref, the full peers read filter set, matched stays null');
+  lines.push('when unproven, peer labels never identities.');
   lines.push('Agent bus peer ledger: ashlr_agent_bus_peer_ledger — the peer');
   lines.push('bus send-budget ledger (`phm fleet peer-ledger`/`fleet_peer_ledger`)');
   lines.push('over MCP; read-only, no arguments, the ledger the peer-inbox');
@@ -1097,6 +1099,9 @@ export function agentDocsText(): string {
   lines.push('Agent bus edges: ashlr_agent_bus_edges — the `phm fleet edges`/');
   lines.push('`fleet_agent_edges` agent-to-agent link projection over MCP;');
   lines.push('read-only, the shared filter set, missing-vs-unavailable stays honest.');
+  lines.push('Agent bus message graph: ashlr_agent_bus_message_graph — the `phm fleet message-graph`/');
+  lines.push('`fleet_message_graph` organization-level message-traffic projection over MCP;');
+  lines.push('read-only, missing-vs-unavailable stays honest.');
   lines.push('Agent bus status: ashlr_agent_bus_status — the `phm agents bus status`/');
   lines.push('`phm fleet bus-status`/`fleet_bus_status` unified health probe over MCP;');
   lines.push('read-only, no arguments, per-section unavailable stays honest.');

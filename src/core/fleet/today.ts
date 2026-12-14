@@ -13,7 +13,7 @@ import type { AskBatch } from './asks-batch.js';
 import type { HomeSummary } from './home.js';
 import type { PoolsViewV1 } from './pools-view.js';
 
-export const TODAY_SCHEMA = 'today.v1';
+const TODAY_SCHEMA = 'today.v1';
 
 export interface TodayInput {
   home: HomeSummary | null;

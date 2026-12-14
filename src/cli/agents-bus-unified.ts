@@ -1,7 +1,7 @@
 /** Thin argv adapter for the unified agent bus (src/core/agents/bus-unified.ts). Exit 0 ok, 1 refused, 2 usage. */
 import { isAbsolute } from 'node:path';
 import {
-  agentChannelNameSchema, agentIdentityContainsMatch, agentIdentityRunsOnCli, agentIdentityRunsOnProvider, agentParticipantContainsMatch, BUS_CLIS, createAgentChannel, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
+  agentChannelNameSchema, BUS_CLIS, createAgentChannel, filterAgentIdentityRoster, formatAgentIdentityCard, formatAgentIdentityRoster, joinAgentChannel, leaveAgentChannel, readAgentRegistry, registerAgentIdentity,
   type BusCli, type BusProvider,
 } from '../core/agents/bus-identity.js';
 import {
@@ -10,13 +10,13 @@ import {
   updateWorkStatus, formatBusEnvelopeLookup, formatBusEnvelopeLookupJob, AGENT_BUS_HOPS_MAX_LIMIT, INBOX_KINDS, WAKE_REFERENT_STATES, type AllWakesPage, type InboxKind, type UnifiedBusOptions, type WakePage, type WakeReferentState, type WorkStatusInput,
 } from '../core/agents/bus-unified.js';
 import { PROVIDERS, providerSchema, WORK_RESULT_OUTCOMES, WORK_STATUSES, WORK_TIERS, parseClaimKey, type WorkDispatch, type WorkJob, type WorkResultOutcome } from '../core/agents/bus-v2-schema.js';
-import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, busWorkJobDispatch, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
-import { attachBusCliSession, busAgentView, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
+import { busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey, BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, formatBusWorkFeed, projectBusWorkFeedView, readBusWorkFeed, sliceBusWorkFeedView } from '../core/agents/bus-work-feed-read.js';
+import { attachBusCliSession, busAgentView, busCliAdapterLines, detectBusCli, frameBusChannelList, frameBusChannelPresence, frameBusChannelRead, frameBusClaims, frameBusDeadLetters, frameBusHops, frameBusIdentities, frameBusInbox, frameBusShow, frameBusStatus, frameBusThread, frameBusWakes, frameBusWorkClaims, frameBusWorkFeed, frameBusWorkJobClaim, frameBusWorkMine, frameBusWorkStatuses, frameCommsBusRead, listBusCliAdapters } from '../core/agents/bus-cli-adapters.js';
 import { BUS_WORK_STATUSES_LIMIT_MAX, formatBusWorkStatuses, listBusWorkStatuses } from '../core/agents/bus-statuses.js';
 import { BUS_WORK_CLAIM_STATES, BUS_WORK_CLAIMS_LIMIT_MAX, formatBusWorkClaims, listBusWorkClaims } from '../core/agents/bus-work-claims-list.js';
-import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, listBusClaims, newBusClaimOpId,
+import { BUS_CLAIMS_LIST_LIMIT_MAX, busClaimExitCode, busClaimJobLabel, claimBusWorkJob, claimNextBusWorkJob, executeBusClaimBody, formatBusClaimsList, listBusClaims, newBusClaimOpId,
   waitClaimNextBusWorkJob,
-  type BusClaimResult, type BusClaimJobRef, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
+  type BusClaimResult, type BusWorkJobClaimResult, type BusWorkJobClaimScope,
   type BusWorkJobNextWaitResult } from '../core/agents/bus-claims.js';
 import { COORDINATION_ORIGINS, type CoordinationOrigin } from '../core/agents/claim-store.js';
 import { formatBusWorkMine } from '../core/agents/bus-work-mine.js';
@@ -35,7 +35,6 @@ import { waitClaimBusWork } from '../core/fleet/bus-wait-claim.js';
 import { BUS_SEND_PROVIDERS, sendBusProviderMessage } from '../core/agents/bus-provider-send.js';
 import { wireAwaitCancel } from '../core/util/await-support.js';
 import { mutateBusWorkClaim, type BusClaimRequest, type BusClaimResult as BusMessageClaimResult } from '../core/fleet/bus-work-claims.js';
-import { scrubSecrets } from '../core/util/scrub.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
 import { seatParticipants } from '../core/bots/seats.js';
@@ -1632,25 +1631,6 @@ function integer(raw: string | undefined, name: string): number | undefined {
   return Number(raw);
 }
 
-/** `RQ-1(running) "Fix the feed" detail="why" [tier=.. scope=.. acceptance=..] post=<id> [status=<id>]` — the
- * blocked job named by its announcement title, newest status detail, declared
- * dispatch spec when it carries one and the retained receipts behind it,
- * display-clipped. */
-function claimJobLabel(job: BusClaimJobRef & { dispatch?: WorkDispatch }): string {
-  // eslint-disable-next-line no-control-regex
-  const flat = (value: string): string => scrubSecrets(value).replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const clip = (value: string, max: number): string => {
-    const text = flat(value);
-    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-  };
-  const title = clip(job.title, 80);
-  const detail = job.detail === undefined ? '' : clip(job.detail, 80);
-  return `${job.id}(${job.status})${title === '' ? '' : ` "${title}"`}` +
-    `${detail === '' ? '' : ` detail="${detail}"`}` +
-    `${busWorkJobDispatch(job.dispatch)}` +
-    ` post=${job.postId}${job.statusId === null ? '' : ` status=${job.statusId}`}`;
-}
-
 function claimHuman(result: BusClaimResult): string {
   if (result.status === 'acquired') {
     return `acquired ${result.claim.claimKey} owner=${result.claim.owner} leaseMs=${result.claim.leaseMs} leaseUntil=${result.claim.leaseUntil} token=${result.claim.token}`;
@@ -1675,16 +1655,16 @@ function claimSkippedSuffix(skipped: number | undefined): string {
 
 function workJobClaimHuman(result: BusWorkJobClaimResult): string {
   if (result.status === 'acquired') {
-    return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
+    return `acquired ${result.claim.claimKey} for ${busClaimJobLabel(result.job)} owner=${result.claim.owner} ` +
       `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
       `${claimScopeSuffix(result.scope)}${claimSkippedSuffix(result.skipped)}`;
   }
   if (result.status === 'conflict') {
-    return `conflict ${result.holder.claimKey} for ${claimJobLabel(result.job)} held by ${result.holder.owner} ` +
+    return `conflict ${result.holder.claimKey} for ${busClaimJobLabel(result.job)} held by ${result.holder.owner} ` +
       `until ${new Date(result.holder.leaseUntil).toISOString()}${claimScopeSuffix(result.scope)}` +
       `${claimSkippedSuffix(result.skipped)}`;
   }
-  return `${result.status}: ${result.reason}${result.job === undefined ? '' : ` (${claimJobLabel(result.job)})`}` +
+  return `${result.status}: ${result.reason}${result.job === undefined ? '' : ` (${busClaimJobLabel(result.job)})`}` +
     `${result.scope === undefined ? '' : claimScopeSuffix(result.scope)}${claimSkippedSuffix(result.skipped)}`;
 }
 
@@ -1705,7 +1685,7 @@ function workJobClaimExitCode(result: BusWorkJobClaimResult): number {
 /** `work claim-next` human lines: the acquired claim reads like `work claim`'s, then the attempt count; empty and capped report the observed totals — capped marks the attempt-budget early stop, never the proven dry well — and failures report the reason, every line's `skipped` qualifying the last proven scan coverage. */
 function workJobNextHuman(result: BusWorkJobNextWaitResult): string {
   if (result.status === 'acquired') {
-    return `acquired ${result.claim.claimKey} for ${claimJobLabel(result.job)} owner=${result.claim.owner} ` +
+    return `acquired ${result.claim.claimKey} for ${busClaimJobLabel(result.job)} owner=${result.claim.owner} ` +
       `leaseUntil=${new Date(result.claim.leaseUntil).toISOString()} token=${result.claim.token}` +
       `${claimScopeSuffix(result.scope)} attempted=${result.attempted}${claimSkippedSuffix(result.skipped)}`;
   }
@@ -1910,8 +1890,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
     if (verb === 'adapters') {
       noExtra(1);
       const adapters = listBusCliAdapters();
-      out(json ? JSON.stringify({ adapters }) : adapters.map(a =>
-        `${a.cli.padEnd(7)} providers=${a.providers.join(',')} engine=${a.engine?.entry ?? 'session'}  ${a.note}`).join('\n'));
+      out(json ? JSON.stringify({ adapters }) : busCliAdapterLines(adapters).join('\n'));
       return 0;
     }
     if (verb === 'id' && sub === 'list') {
@@ -1944,26 +1923,11 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       // --contains narrows every section by the names it carries — an
       // identity's labels and display name, a participant's participantId
       // and displayName, a channel's name — composing conjunctively with
-      // the enum filters.
-      const identities = read.registry.identities
-        .filter(identity => (provider === undefined || agentIdentityRunsOnProvider(identity, provider)) &&
-          (cli === undefined || agentIdentityRunsOnCli(identity, cli)) &&
-          (contains === undefined || agentIdentityContainsMatch(identity, contains)));
-      const participants = (provider === undefined ? roster
-        : roster.filter(participant => participant.provider === provider))
-        .filter(participant => contains === undefined || agentParticipantContainsMatch(participant, contains));
-      const channels = contains === undefined ? read.registry.channels
-        : read.registry.channels.filter(channel => channel.name.includes(contains));
-      const lines = [
-        ...identities.map(i => `${i.handle.padEnd(16)} ${i.id}  runtimes=${i.runtimes.map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-'}${i.aliases.length ? `  aliases=${i.aliases.join(',')}` : ''}`),
-        ...participants.map(p => `${p.participantId.padEnd(16)} ${p.provider}  seat=${p.status}`),
-      ];
-      const payload = { status: 'ok', identities, channels, participants,
-        ...(provider === undefined ? {} : { provider }), ...(cli === undefined ? {} : { cli }),
-        ...(contains === undefined ? {} : { contains }) };
-      const filters = [provider === undefined ? '' : ` provider ${provider}`, cli === undefined ? '' : ` cli ${cli}`,
-        contains === undefined ? '' : ` contains ${contains}`].join('');
-      const shown = lines.length ? lines : [filters === '' ? 'No identities registered.' : `No agents on${filters}.`];
+      // the enum filters. filterAgentIdentityRoster is the one join the
+      // fleet identities read and both identities MCP tools share.
+      const page = filterAgentIdentityRoster(read.registry, roster, { provider, cli, contains });
+      const payload = { status: 'ok', ...page };
+      const shown = formatAgentIdentityRoster(page);
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, shown);
       out(json ? JSON.stringify(framed === undefined ? payload : { ...payload, framed })
         : framed ?? shown.join('\n'));
@@ -1990,19 +1954,7 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
       if (frame !== undefined && !(BUS_CLIS as readonly string[]).includes(frame)) throw new UsageError(`--frame must be one of ${BUS_CLIS.join(', ')}.`);
       const result = busAgentView(arg, env, options);
       if (result.status !== 'ok') return finish(result, '');
-      const runtimes = result.identity.runtimes
-        .map(r => `${r.cli}/${r.provider}${r.model ? `/${r.model}` : ''}`).join(',') || '-';
-      // displayName is stored text: control characters flatten before it reaches a line.
-      // eslint-disable-next-line no-control-regex
-      const display = result.identity.displayName.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').trim();
-      const lines = [
-        `${result.identity.handle} ${result.identity.id} ${result.address}` +
-          (result.self ? ` cli=${result.cli ?? '-'}` : ''),
-        `  display=${display === '' ? '-' : display} created=${new Date(result.identity.createdAt).toISOString()}`,
-        `  runtimes=${runtimes}`,
-        ...(result.identity.aliases.length ? [`  aliases=${result.identity.aliases.join(',')}`] : []),
-        `  channels=${result.channels.join(',') || '-'}`,
-      ];
+      const lines = formatAgentIdentityCard(result);
       const framed = frame === undefined ? undefined : frameBusIdentities(frame as BusCli, lines);
       out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed })
         : framed ?? lines.join('\n'));
@@ -2989,47 +2941,15 @@ export async function runAgentsBusUnified(argv: string[], out: (text: string) =>
           out(json ? JSON.stringify(result) : 'invalid: --key must be a v2 claim key (repo:, path:, queue: or pr:); --owner, --exclude-owner, --announcer and --exclude-announcer must be printable labels; --origin must be resource, message, team or board; --repo must be an owner/name repo slug; --contains must be non-empty text of at most 512 characters; --job must be a printable routing label of 1-128 characters; --result must be one of reserved, admitted, complete, failed; --provider must be one of grokbot, openai-dot, codex-cmp, codex-personal, devin, cursor-cloud, claude, glm, stacksync, local; --status must be one of queued, running, idle, rescheduled, blocked, done, failed, terminated; --tier must be one of fast, mid, work, frontier; --since and --before must resolve to non-negative epoch-ms cutoffs; --limit must be an integer from 1 to 1024');
           return 2;
         }
+        // The claim rows and the honest `claims=… source=… as-of=…` summary
+        // render through the shared formatBusClaimsList every claims-list
+        // spelling uses, so `phm agents bus claim list` and `ashlr fleet
+        // bus-claims` can never disagree on a row's text.
+        const lines = formatBusClaimsList(result, { jobs: wantsJobs });
         if (result.status !== 'ok') {
-          const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
-          const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
-          out(json ? JSON.stringify(result) : `${result.status} claims=unknown${feedNote}${feedSkippedNote} as-of=${result.asOf}`);
+          out(json ? JSON.stringify(result) : lines.join('\n'));
           return 1;
         }
-        const ownerNote = result.owner === undefined ? '' :
-          ` owner=${result.owner.ref} identity=${result.owner.identity ?? 'label'} registry=${result.owner.registry}`;
-        const excludeNote = result.excludeOwner === undefined ? '' :
-          ` excludeOwner=${result.excludeOwner.ref} identity=${result.excludeOwner.identity ?? 'label'} registry=${result.excludeOwner.registry}`;
-        const feedNote = result.feed === undefined ? '' : ` feed=${result.feed}`;
-        const feedSkippedNote = result.feedSkipped === undefined || result.feedSkipped === 0 ? '' : ` feedSkipped=${result.feedSkipped}`;
-        const jobNote = result.job === undefined ? '' :
-          ` job=${result.job.id} announced=${result.job.announced} keys=${result.job.claimKeys}`;
-        const divergedNote = result.divergedJobs === undefined ? '' : ` divergedJobs=${result.divergedJobs}`;
-        const resultNote = result.resultJobs === undefined ? '' : ` resultJobs=${result.resultJobs}`;
-        const providerNote = result.providerJobs === undefined ? '' : ` providerJobs=${result.providerJobs}`;
-        const statusNote = result.statusJobs === undefined ? '' : ` statusJobs=${result.statusJobs}`;
-        const tierNote = result.tierJobs === undefined ? '' : ` tierJobs=${result.tierJobs}`;
-        const announcerNote = result.announcerJobs === undefined ? '' : ` announcerJobs=${result.announcerJobs}`;
-        const excludeAnnouncerNote = result.excludeAnnouncerJobs === undefined ? '' : ` excludeAnnouncerJobs=${result.excludeAnnouncerJobs}`;
-        const toNote = result.toJobs === undefined ? '' : ` toJobs=${result.toJobs}`;
-        const priorityNote = result.priorityJobs === undefined ? '' : ` priorityJobs=${result.priorityJobs}`;
-        const channelNote = result.channelJobs === undefined ? '' : ` channelJobs=${result.channelJobs}`;
-        const topicNote = result.topicJobs === undefined ? '' : ` topicJobs=${result.topicJobs}`;
-        const idNote = result.idJobs === undefined ? '' : ` idJobs=${result.idJobs}`;
-        // --limit pages the filtered list: matched is the true filtered total
-        // before the slice and omitted the claims beyond the shown page — the
-        // same honest-truncation pair work feed --limit reports, so a cut
-        // never passes a truncated slice off as the whole table.
-        const pageNote = result.matched === undefined ? '' : ` matched=${result.matched} omitted=${result.omitted ?? 0}`;
-        const lines = [
-          ...result.claims.map(row => {
-            const base = `${row.key} owner=${row.owner} origin=${row.origin} until=${new Date(row.leaseUntil).toISOString()} source=${row.sourceId}`;
-            if (!wantsJobs) return base;
-            if (result.feed !== 'ok') return `${base} jobs=unknown`;
-            const blocked = row.jobs ?? [];
-            return `${base} jobs=${blocked.length === 0 ? 'none' : blocked.map(claimJobLabel).join(',')}`;
-          }),
-          `claims=${result.claims.length} source=${result.source}${ownerNote}${excludeNote}${feedNote}${feedSkippedNote}${jobNote}${divergedNote}${resultNote}${providerNote}${statusNote}${tierNote}${announcerNote}${excludeAnnouncerNote}${toNote}${priorityNote}${channelNote}${topicNote}${idNote}${pageNote} as-of=${result.asOf}`,
-        ];
         const framed = frame === undefined ? undefined : frameBusClaims(frame as BusCli, lines);
         out(json ? JSON.stringify(framed === undefined ? result : { ...result, framed }) : framed ?? lines.join('\n'));
         return 0;

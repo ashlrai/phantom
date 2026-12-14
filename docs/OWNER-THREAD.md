@@ -203,9 +203,10 @@ frame block, rendered by the one shared `ownerThreadViewLines` core helper
 `phm comms thread` also prints, so an agent that lives on `ashlr fleet`
 answers "what did the owner last say and what did we reply" in one read
 without shelling out to `comms`; `phm fleet owner-history` stays the
-archived-window page and `phm comms send-owner` stays the reply verb, and
-an unreadable thread answers `unavailable` with every count null, never an
-invented empty conversation.
+archived-window page, `phm fleet send-owner` is the fleet-CLI spelling of
+the same `sendOwnerReply` reply `phm comms send-owner` and
+`ashlr_comms_send_owner` dispatch to, and an unreadable thread answers
+`unavailable` with every count null, never an invented empty conversation.
 
 `ashlr fleet mason-thread` is the fleet-CLI spelling of the merged
 cross-channel read `phm mason thread` prints — the identical
@@ -505,10 +506,11 @@ set. `replies sync` writes, so it takes none of the filters.
 
 The same `leader.replies.v1` read is on both MCP surfaces —
 `ashlr_comms_leader_replies` on the native gateway and
-`fleet_leader_replies` on the isolated fleet server, off the one shared
-adapter — narrowed by `limit`/`contains`/`since`/`before` under the same
-rules; no caller file or path is accepted and `replies sync` stays a
-CLI-only write.
+`fleet_leader_replies` on the isolated fleet server — and on the fleet
+CLI as `ashlr fleet leader-replies`, all off the one shared adapter —
+narrowed by `limit`/`contains`/`since`/`before` under the same rules;
+no caller file or path is accepted and `replies sync` stays a CLI-only
+write.
 
 Run `phm leader replies sync --json` to copy new dated **Reply for Mason**
 blocks from `~/.ashlr-runs/leader/PLAN-LOG.md` into the existing Leader thread.

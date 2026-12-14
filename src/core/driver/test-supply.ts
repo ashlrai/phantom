@@ -5,6 +5,17 @@ export interface TestSupplyCase {
   file: string;
   /** Exact test title or other stable case identity. */
   title: string;
+  /**
+   * Set only on candidates folded in from the agent-derived candidates
+   * journal (test-supply-candidates.jsonl): the row's own bounded
+   * provenance label when it carried one. Planning reads repo/file/title
+   * alone — the marker exists so plan drops can attribute their source
+   * (a journal row that drops 'already-known' is consumed supply, never
+   * a todo declaration that was always known).
+   */
+  source?: string;
+  /** True when the candidate came from the agent-derived candidates journal. */
+  journal?: true;
 }
 
 export interface TestSupplyInput {
@@ -37,6 +48,10 @@ export interface TestSupplyDrop {
   file: string;
   title: string;
   reason: TestSupplyDropReason;
+  /** Provenance carried through from the dropped candidate, when it had one. */
+  source?: string;
+  /** True when the dropped candidate came from the agent-derived candidates journal. */
+  journal?: true;
 }
 
 export type TestSupplyWithheldReason = 'below-minimum' | 'already-queued';
@@ -124,6 +139,8 @@ export function planTestSupply(input: TestSupplyInput): TestSupplyPlan {
       file: item.file.slice(0, ECHO_REPO_FILE_CHARS),
       title: title.slice(0, ECHO_TITLE_CHARS),
       reason,
+      ...(item.source !== undefined ? { source: item.source } : {}),
+      ...(item.journal === true ? { journal: true as const } : {}),
     });
   };
   for (const item of input.candidates) {

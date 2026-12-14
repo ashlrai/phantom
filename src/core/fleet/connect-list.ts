@@ -37,7 +37,7 @@ export interface ConnectReaders {
   registry: () => Promise<ReadonlyArray<{ id: string; status: 'active' | 'revoked'; lanes: readonly string[] }>>;
 }
 
-export function defaultConnectReaders(): ConnectReaders {
+function defaultConnectReaders(): ConnectReaders {
   return {
     channels: async () => {
       const { buildChannelsOverview, createDefaultChannelsReader } = await import('./channels-overview.js');

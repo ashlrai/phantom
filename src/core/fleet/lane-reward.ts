@@ -27,7 +27,7 @@ const LAUNCH_EVENTS = new Set(['launch', 'launched', 'start', 'started']),
   OUTCOME_EVENTS = new Set(['outcome', 'result', 'resolved', 'resolution']),
   TERMINAL_PHASES = new Set(['MERGED', 'CLOSED']);
 
-export interface LaneRewardLane {
+interface LaneRewardLane {
   lane: string; attempts: number; scored: number; unscored: number;
   meanReward: number | null; // mean rewardPerToken over scored attempts
   outcomes: { published: number; stable: number; reverted: number };
@@ -55,7 +55,7 @@ export interface LaneRewardV1 {
   tokensPerVerifiedResult: number | null;
 }
 /** What a jobsText dep may return: raw ledger text, or text plus its tail-window flag. */
-export interface LaneRewardLedgerRead { text: string; truncated: boolean }
+interface LaneRewardLedgerRead { text: string; truncated: boolean }
 export interface LaneRewardDeps {
   jobsText(path: string): Promise<string | LaneRewardLedgerRead | null>; // null = unreadable
   proposal(id: string): Proposal | null; // trusted inbox lookup (loadProposal)
@@ -73,7 +73,7 @@ export const defaultLaneRewardDeps: LaneRewardDeps = {
   nowMs: Date.now,
 };
 
-export interface LaneRewardAttempt {
+interface LaneRewardAttempt {
   lane: string | null; tokens: number | null;
   published: boolean; outcome: 'merged' | 'closed' | null; outcomeTsMs: number;
   /** Set when terminal receipts disagree at the latest recorded outcome time. */

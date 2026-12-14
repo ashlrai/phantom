@@ -119,6 +119,13 @@ export function parseCommsMasonInboxArgs(args: Record<string, unknown>): CommsMa
 export interface CommsMasonInboxDeps {
   /** The bounded inbox read; tests inject a spy or a bound real read. */
   read?: typeof readInboxEntries;
+  /** Runs root override forwarded to the reader verbatim; absent, the
+   * reader keeps its own ASHLR_RUNS_DIR-or-`~/.ashlr-runs` resolution.
+   * The MCP handlers never pass it — their runs root stays
+   * server-owned — while the `phm fleet mason-inbox --runs-dir` flag
+   * and tests use the seam, the same dep shape the sibling
+   * comms *-mcp readers keep. */
+  runsDir?: string;
 }
 
 interface CommsMasonInboxMeta {
@@ -152,8 +159,11 @@ export type CommsMasonInboxResult = CommsMasonInboxMeta & {
  * never diverge between the CLI, the Verse route and either MCP
  * surface. The read always pulls the whole bounded tail
  * (`Number.MAX_SAFE_INTEGER`, exactly like the CLI) so the query
- * filters — never the reader's own limit — decide the page, and the
- * runs root stays server-owned: no `runsDir` is ever passed. A
+ * filters — never the reader's own limit — decide the page. The MCP
+ * callers never pass `deps.runsDir`, so their runs root stays
+ * server-owned exactly as `phm comms inbox read` resolves it; the dep
+ * seam exists for the `phm fleet mason-inbox --runs-dir` retarget and
+ * tests, the same shape the sibling comms *-mcp readers keep. A
  * missing file reports `missing`, an unreadable one `degraded`,
  * never an invented empty or healthy page; a projection that cannot
  * read the store's shape reports `degraded` with an empty page rather
@@ -164,7 +174,7 @@ export async function readCommsMasonInbox(
   deps: CommsMasonInboxDeps = {},
 ): Promise<CommsMasonInboxResult> {
   const read = deps.read ?? readInboxEntries;
-  const result = await read({ limit: Number.MAX_SAFE_INTEGER });
+  const result = await read({ runsDir: deps.runsDir, limit: Number.MAX_SAFE_INTEGER });
   // Entries whose `at` reads as neither Eastern wall time nor RFC3339
   // cannot satisfy a window; the projection excludes them silently, so
   // the count is reported here for the caller — the same rule the CLI applies.

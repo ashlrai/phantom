@@ -29,9 +29,9 @@ import type { LaneEmptyStreaksV1 } from './lane-empty-streak.js';
 import type { LaneTargetsV1 } from './runs-lane-targets.js';
 
 export const LANE_AUTOHOLD_MIN_EMPTIES = 4;
-export const LANE_AUTOHOLD_MAX_HOLDS = 2;
+const LANE_AUTOHOLD_MAX_HOLDS = 2;
 
-export type LaneAutoHoldSkipReason =
+type LaneAutoHoldSkipReason =
   'already-held' | 'target-zero' | 'no-target' | 'fleet-wide' | 'over-cap';
 
 export interface LaneAutoHoldDecision {
@@ -43,7 +43,7 @@ export interface LaneAutoHoldDecision {
   empties: number;
 }
 
-export interface LaneAutoHoldOptions {
+interface LaneAutoHoldOptions {
   /** Minimum empty terminals for a burning lane to be a candidate. */
   minEmpties?: number;
   /** Maximum holds one run may place. */

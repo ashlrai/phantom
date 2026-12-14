@@ -470,8 +470,89 @@ function roadmapFileItems(text: string, refFor: (line: number) => string): Suppl
  *  surfaces agree on which files are the project's roadmap. */
 const ROADMAP_DOC = /^ROADMAP.*\.md$/;
 
+/** The `.code` the checkout-local supply readers stamp on the error they
+ *  throw when sparseExcludedFiles proves scanned files are marked
+ *  skip-worktree — sparse-checkout (or a manual
+ *  `git update-index --skip-worktree`) keeps them in the repo's index but
+ *  off this disk, so the filesystem reads would report a verified count
+ *  for items the checkout cannot see: the documented
+ *  `git clone --sparse` / `git sparse-checkout set examples/first-verified-change`
+ *  first-run flow produces exactly this tree. supply-command maps the
+ *  code to the sparse-checkout fix text; every other rejection keeps the
+ *  generic unreadable-source fix. */
+export const SUPPLY_SPARSE_EXCLUDED = 'SUPPLY_SPARSE_EXCLUDED';
+
+/** sparseExcludedFiles' rejection: the scan's files exist in the repo but
+ *  skip-worktree keeps them off disk, so no filesystem read can verify
+ *  them — the coded error tells gatherSupplyCandidates to name the sparse
+ *  remedy rather than a readability check. */
+function sparseExcludedError(detail: string): NodeJS.ErrnoException {
+  const error = new Error(`${detail} are marked skip-worktree in this checkout's index`) as NodeJS.ErrnoException;
+  error.code = SUPPLY_SPARSE_EXCLUDED;
+  return error;
+}
+
+/** The checkout-local readers' sparse-exclusion probe: one bounded
+ *  `git ls-files -t -z` names every tracked file under `pathspecs` carrying
+ *  git's skip-worktree tag — 'S' in the `<tag> <path>` records — the state
+ *  sparse-checkout and `git update-index --skip-worktree` leave behind.
+ *  ls-files lists index entries regardless of worktree presence, so the
+ *  tag tells sparse exclusion apart from a file genuinely absent from the
+ *  repo (which reads as a positive absence, not unknown). `keep` narrows
+ *  the pathspec's over-matches to exactly the paths the filesystem scan
+ *  would read — the pathspec glob's `*` crosses '/', so `docs/ROADMAP*.md`
+ *  also names nested paths like docs/ROADMAP.d/x.md the basename filter
+ *  never scans. Returns the excluded paths `keep` accepts — empty is a
+ *  positive "nothing scanned is excluded" read — or null when git cannot
+ *  answer (no binary, not a worktree, a wedged call), whereupon the caller
+ *  keeps the filesystem-only verdict, the same degrade todoMarkerFiles
+ *  applies. */
+async function sparseExcludedFiles(root: string, pathspecs: readonly string[], keep: (path: string) => boolean): Promise<Set<string> | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', root, 'ls-files', '-t', '-z', '--', ...pathspecs],
+      { timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: GIT_PROBE_MAX_BUFFER });
+    const excluded = new Set<string>();
+    for (const entry of stdout.split('\0')) {
+      if (entry.startsWith('S ')) {
+        const path = entry.slice(2);
+        if (keep(path)) excluded.add(path);
+      }
+    }
+    return excluded;
+  } catch {
+    return null;
+  }
+}
+
+/** sparseExcludedFiles' keep predicate for the roadmap scan: the same set
+ *  the fs reads cover — the root ROADMAP.md plus direct docs/ children
+ *  whose basename matches ROADMAP_DOC — so a skip-worktree tag on a path
+ *  the scan would never open cannot false-positive the verdict. */
+function isRoadmapScanPath(path: string): boolean {
+  if (path === 'ROADMAP.md') return true;
+  if (!path.startsWith('docs/')) return false;
+  const name = path.slice(5);
+  return !name.includes('/') && ROADMAP_DOC.test(name);
+}
+
+/** The extension set the TODO walk reads — .ts/.tsx/.js/.jsx plus the .mts/
+ *  .cts/.mjs/.cjs variants — shared by the walk's entry filter and the
+ *  sparse probe's keep predicate so a skip-worktree tag only counts on a
+ *  file the scan would actually open. */
+const TODO_SCAN_FILE = /\.[cm]?[jt]sx?$/;
+
 export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
   const items: SupplyCandidate[] = [];
+  // A sparse checkout never materializes skip-worktree files, so a
+  // roadmap file the index excludes reads as absent on disk while its
+  // items still exist on the repo's default branch — the fs reads below
+  // would report ok:0 for work the checkout cannot see (the
+  // examples/first-verified-change sparse clone excludes docs/ exactly
+  // this way). Any excluded scanned path makes the whole source
+  // unverifiable — unknown, never a guessed-empty count. A git that
+  // cannot answer leaves the filesystem-only verdict untouched.
+  const excluded = await sparseExcludedFiles(root, ['ROADMAP.md', 'docs/ROADMAP*.md'], isRoadmapScanPath);
+  if (excluded !== null && excluded.size > 0) throw sparseExcludedError('the roadmap files (ROADMAP.md or docs/ROADMAP*.md)');
   // The root ROADMAP.md stays first — the spelling the source has always
   // emitted — then the docs/ROADMAP*.md files the repo's own roadmap
   // convention actually uses: this checkout keeps its roadmap under docs/
@@ -515,12 +596,15 @@ export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
   return items;
 }
 
-/** Bound on the marker prefilter's git call: it returns file names only —
- *  a few hundred bytes even on a tree where every source file carries the
- *  marker — so the same 8 MiB ceiling the gh transport uses is generous,
- *  and the 10 s spawn bound keeps a wedged git from holding the scan. */
-const TODO_GREP_TIMEOUT_MS = 10_000;
-const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
+/** Bound on the checkout-local scans' git calls — the TODO marker
+ *  prefilter's `git grep` and the sparse-exclusion probe's `git ls-files`:
+ *  both return names-only output — a few hundred bytes for the grep, one
+ *  `<tag> <path>` record per tracked file under a bounded pathspec for
+ *  ls-files — so the same 8 MiB ceiling the gh transport uses is
+ *  generous, and the 10 s spawn bound keeps a wedged git from holding the
+ *  scan. */
+const GIT_PROBE_TIMEOUT_MS = 10_000;
+const GIT_PROBE_MAX_BUFFER = 8 * 1024 * 1024;
 
 /** readTodos' file prefilter: one bounded `git grep -l` names every file
  *  under src/ that even contains the literal `TODO(` or `FIXME(` — a
@@ -541,7 +625,7 @@ const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
 async function todoMarkerFiles(root: string): Promise<Set<string> | null> {
   try {
     const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', '-e', 'TODO(', '-e', 'FIXME(', '--', 'src/'],
-      { timeout: TODO_GREP_TIMEOUT_MS, maxBuffer: TODO_GREP_MAX_BUFFER });
+      { timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: GIT_PROBE_MAX_BUFFER });
     const files = new Set<string>();
     for (const path of stdout.split('\0')) if (path !== '') files.add(path);
     return files;
@@ -554,15 +638,26 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
   // The marker prefilter names the only files that can match; null means
   // git could not answer and every file is read — the scan this function
-  // ran before the prefilter existed.
-  const markers = await todoMarkerFiles(root);
+  // ran before the prefilter existed. The sparse probe runs beside it:
+  // a skip-worktree src/ file exists in the repo but not on disk, so the
+  // walk below would count only the materialized subset and report it as
+  // the whole — non-cone sparse patterns and cone exclusions of src/
+  // subtrees both produce that under-count. Any excluded source file
+  // makes the count unverifiable — unknown, the same verdict an
+  // unreadable src/ already throws; a git that cannot answer leaves the
+  // filesystem-only verdict untouched.
+  const [markers, excluded] = await Promise.all([
+    todoMarkerFiles(root),
+    sparseExcludedFiles(root, ['src/'], path => TODO_SCAN_FILE.test(path)),
+  ]);
+  if (excluded !== null && excluded.size > 0) throw sparseExcludedError('the src/ files carrying TODO markers');
   async function visit(dir: string): Promise<void> {
     const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) { await visit(path); continue; }
-      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      if (!entry.isFile() || !TODO_SCAN_FILE.test(entry.name)) continue;
       // A file the marker set does not name cannot contain the TODO(
       // or FIXME( substring the line pattern requires, so its read is
       // skipped. The traversal itself is unchanged — same order, same
