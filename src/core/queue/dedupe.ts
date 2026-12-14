@@ -72,6 +72,7 @@ export function replaceQueueText(path: string, before: string, after: string): v
   if (result.status !== 0) throw new Error('Could not update queue; it may be locked or have changed');
 }
 
+// Native Windows CI runs test/queue-replace-text.test.ts and test/queue-order.test.ts against this path.
 const PORTABLE_LOCK_WAIT_MS = 5000;
 const PORTABLE_LOCK_STALE_MS = 30000;
 function pause(ms: number): void { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
