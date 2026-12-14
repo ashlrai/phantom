@@ -84,6 +84,8 @@ const view = (lane: string, over: Partial<MarketViewEvidence> = {}): MarketViewE
   lane,
   empty_rate: null, yield_rate: null, latency_s: null,
   cost_class: null, posture: null, utilization: null,
+  advisory_utilization: null, deadline_lead_s: null,
+  spend_down_projected_unused_pct: null,
   ...over,
 });
 
@@ -133,6 +135,48 @@ describe('foldMarketViewOutcomes', () => {
     expect(byKey.get('posture|preserve')).toMatchObject({ jobs: 1 });
     // One outcome feeds one cell per recorded signal — six each here.
     expect(cells).toHaveLength(12);
+  });
+
+  it('bands the quota-window signals on their own ladders and keeps unrecorded ones untallied', () => {
+    const cells = foldMarketViewOutcomes([
+      outcome('A', {
+        market_view: view('alpha', {
+          advisory_utilization: 0.4, deadline_lead_s: 4000,
+          spend_down_projected_unused_pct: 60,
+        }),
+      }),
+      outcome('B', {
+        market_view: view('beta', {
+          // Above the advisory ceiling reads the utilization ladder's
+          // top band; a multi-day lead the deadline ladder's top band.
+          advisory_utilization: 1.2, deadline_lead_s: 200000,
+          spend_down_projected_unused_pct: 10,
+        }),
+        lane: 'beta',
+      }),
+      outcome('C', {
+        // A window end preceding the row's timestamp derives a
+        // slightly negative lead — the tightest band, never clamped.
+        market_view: view('gamma', { deadline_lead_s: -30 }),
+        lane: 'gamma',
+      }),
+      // D's lane recorded no quota-window state at all — the
+      // no-pressure/no-projection cohort joins no cell for the three
+      // signals rather than banding as zero.
+      outcome('D', { market_view: view('delta'), lane: 'delta' }),
+    ]);
+    const byKey = new Map(cells.map((c) => [`${c.signal}|${c.band}`, c]));
+    expect(byKey.get('advisory_utilization|util_0_50')).toMatchObject({ jobs: 1, figure_mean: 0.4 });
+    expect(byKey.get('advisory_utilization|util_100_plus')).toMatchObject({ jobs: 1, figure_mean: 1.2 });
+    expect(byKey.get('deadline_lead_s|dl_3600_21599')).toMatchObject({ jobs: 1, figure_mean: 4000 });
+    expect(byKey.get('deadline_lead_s|dl_86400_259199')).toMatchObject({ jobs: 1, figure_mean: 200000 });
+    expect(byKey.get('deadline_lead_s|dl_0_3599')).toMatchObject({ jobs: 1, figure_mean: -30 });
+    expect(byKey.get('spend_down_projected_unused_pct|sdu_50_75')).toMatchObject({ jobs: 1, figure_mean: 60 });
+    expect(byKey.get('spend_down_projected_unused_pct|sdu_0_25')).toMatchObject({ jobs: 1, figure_mean: 10 });
+    // Seven cells: two per signal per banded outcome plus C's lone
+    // deadline cell; D's all-null view and every unrecorded signal
+    // stay untallied.
+    expect(cells).toHaveLength(7);
   });
 
   it('tallies the outcome block per cell with every rate over its own denominator', () => {
@@ -268,7 +312,9 @@ describe('router outcomes market_views block', () => {
         outcome('A', {
           market_view: view('alpha', {
             yield_rate: 0.9, empty_rate: 0.1, latency_s: 120,
-            utilization: 1.4, cost_class: 'metered', posture: 'burn',
+            utilization: 1.4, advisory_utilization: 0.6,
+            deadline_lead_s: 4000, spend_down_projected_unused_pct: 60,
+            cost_class: 'metered', posture: 'burn',
           }),
           lane: 'alpha', merged: true, reverted: false, ci_first_pass: true,
           cost_usd: 1.5, wall_s: 600, empty: true,
@@ -278,12 +324,15 @@ describe('router outcomes market_views block', () => {
     }), 100);
     const lines = routerOutcomeLines(report);
     const blockLines = lines.filter((l) => l.startsWith('market_view_signal='));
-    // A recorded all six signals, so cells present in the fold's
+    // A recorded all nine signals, so cells present in the fold's
     // signal declaration order: yield_rate, empty_rate, latency_s,
-    // utilization, cost_class, posture.
+    // utilization, advisory_utilization, deadline_lead_s,
+    // spend_down_projected_unused_pct, cost_class, posture.
     expect(blockLines.map((l) => l.split(' ')[0])).toEqual([
       'market_view_signal=yield_rate', 'market_view_signal=empty_rate',
       'market_view_signal=latency_s', 'market_view_signal=utilization',
+      'market_view_signal=advisory_utilization', 'market_view_signal=deadline_lead_s',
+      'market_view_signal=spend_down_projected_unused_pct',
       'market_view_signal=cost_class', 'market_view_signal=posture',
     ]);
     expect(blockLines[0]).toBe(
@@ -292,7 +341,9 @@ describe('router outcomes market_views block', () => {
     // The per-job line carries the recorded view label; B's stayed
     // unrecorded.
     expect(lines.find((l) => l.startsWith('A '))).toContain(
-      'market_view=alpha@yield_rate=0.9,empty_rate=0.1,latency_s=120,utilization=1.4,cost_class=metered,posture=burn');
+      'market_view=alpha@yield_rate=0.9,empty_rate=0.1,latency_s=120,utilization=1.4,' +
+      'advisory_utilization=0.6,deadline_lead_s=4000,spend_down_projected_unused_pct=60,' +
+      'cost_class=metered,posture=burn');
     expect(lines.find((l) => l.startsWith('B '))).toContain('market_view=unknown');
   });
 
@@ -334,7 +385,9 @@ describe('router outcomes market_views block', () => {
         work_class: 'repair', preferred_lane: 'codex', chosen_lane: 'codex',
         override: null, reason_codes: ['preferred_lane'],
         ranking_inputs: {
-          codex: { running: 1, target: 4, quota: 80, empty_rate: 0.1, yield_rate: 0.9, cost_class: 'included', latency_s: 95, latency_source: 'model_phase', posture: 'burn' },
+          codex: { running: 1, target: 4, quota: 80, empty_rate: 0.1, yield_rate: 0.9, cost_class: 'included', latency_s: 95, latency_source: 'model_phase', posture: 'burn',
+            advisory_target: 2, deadline_priority: 1767229600,
+            spend_down: { posture: 'burn', reason: 'spend_down_projected_unused', projected_unused_pct: 60, hours_to_reset: 80 } },
           claude: { running: 3, target: 3, quota: 20, empty_rate: 0.7, yield_rate: 0.2, cost_class: 'metered', latency_s: 4000, latency_source: 'model_phase', posture: 'preserve' },
         },
       }),
@@ -375,10 +428,15 @@ describe('router outcomes market_views block', () => {
     const report = buildRouterOutcomesReport(result, 100);
     expect(report.market_state).toBe('read');
     const byId = new Map(result.outcomes.map((o) => [o.job_id, o]));
-    // V1: codex's recorded view joined — utilization 1/4 = 0.25.
+    // V1: codex's recorded view joined — utilization 1/4 = 0.25,
+    // advisory utilization 1/2 = 0.5 against the plan ceiling, the
+    // deadline lead 1767229600 - 1767225600 = 4000s and the recorded
+    // spend-down projected-unused 60.
     expect(byId.get('V1')?.market_view).toMatchObject({
       lane: 'codex', yield_rate: 0.9, empty_rate: 0.1, latency_s: 95,
       utilization: 0.25, cost_class: 'included', posture: 'burn',
+      advisory_utilization: 0.5, deadline_lead_s: 4000,
+      spend_down_projected_unused_pct: 60,
     });
     // V2: claude's view — utilization 3/3 = 1 (the market's saturated verdict).
     expect(byId.get('V2')?.market_view).toMatchObject({
@@ -397,8 +455,13 @@ describe('router outcomes market_views block', () => {
     expect(byKey.get('utilization|util_0_50')).toMatchObject({ jobs: 1 });
     expect(byKey.get('posture|burn')).toMatchObject({ jobs: 1 });
     expect(byKey.get('posture|preserve')).toMatchObject({ jobs: 1 });
+    // V1's quota-window signals band on their own ladders; V2's lane
+    // recorded none, so each new cell tallies V1 alone.
+    expect(byKey.get('advisory_utilization|util_50_90')).toMatchObject({ jobs: 1 });
+    expect(byKey.get('deadline_lead_s|dl_3600_21599')).toMatchObject({ jobs: 1 });
+    expect(byKey.get('spend_down_projected_unused_pct|sdu_50_75')).toMatchObject({ jobs: 1 });
     // V3/V4/V5 recorded no view — they join no cell anywhere.
     const totalViewJobs = report.market_views.reduce((n, c) => n + c.jobs, 0);
-    expect(totalViewJobs).toBe(12); // V1's six signals + V2's six signals.
+    expect(totalViewJobs).toBe(15); // V1's nine signals + V2's six signals.
   });
 });

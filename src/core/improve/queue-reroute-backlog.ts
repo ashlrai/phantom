@@ -7,12 +7,14 @@
  * hook in src/core/vision/leader.ts) may re-hint eligible READY rows in
  * queue/ready.tsv toward under-target included lanes — earliest verified
  * quota deadline first — rewriting each moved row's lane column and its
- * requirements spec's preferred_lane under the dispatcher and ready-file
- * locks, then appending one receipt per moved row to
+ * requirements spec's preferred_lane and max_cost_class under the
+ * dispatcher and ready-file locks (the cost ceiling pins to 'included',
+ * revoking metered fallback), then appending one receipt per moved row to
  * <runs>/metrics/work-market.jsonl through the same appendGuarded path the
  * dispatcher uses: `work-market.v1` / `queue_reroute` with
  * reason_codes ['resource_plan_under_target', 'expiring_included_quota' |
- * 'expiring_reset_bank'] (docs/QUEUE.md). The journal is append-only with
+ * 'expiring_reset_bank'] and the max_cost_class_before/after disclosure
+ * (docs/QUEUE.md). The journal is append-only with
  * no rotation, so readers take a bounded tail.
  *
  * Until now the queue_reroute event had no reader at all — the sibling
@@ -370,7 +372,7 @@ export function rerouteNotHeldCells(
 // Item builders
 // ---------------------------------------------------------------------------
 
-const EVIDENCE = 'The evidence is metrics/work-market.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): routeExpiringCapacity (src/core/fleet/resource-queue-route.ts) — run from the Leader\'s board hook in src/core/vision/leader.ts on every live tick — re-hints eligible READY rows in queue/ready.tsv toward under-target included lanes (earliest verified quota deadline first, expiring_included_quota or expiring_reset_bank) and appends one work-market.v1 queue_reroute receipt per moved row with the job id, the hint it left (preferred_lane, null for open work), the target lane, the quota deadline, the lane\'s running/target counts and the reason codes. The journal is append-only with no rotation and route_decision rows dominate it; the sibling folds cover route_decision, unfed_capacity, repo_share and posture — queue_reroute is the event none of them read, and docs/QUEUE.md records that these receipts are not claim or route-decision events. Outcomes join <ashlr>/metrics/reward-signals.jsonl (reward-signal.v1 rows the daemon\'s reward-sync off-tick job writes — one first-write-wins resolved verdict per job, merged:false covering closed-unmerged and reverted resolutions) through foldRewardSignals, the same substrate `phm router-calibration` and `phm router outcomes` read.';
+const EVIDENCE = 'The evidence is metrics/work-market.jsonl under the fleet runs directory (~/.ashlr-runs or $ASHLR_RUNS_DIR): routeExpiringCapacity (src/core/fleet/resource-queue-route.ts) — run from the Leader\'s board hook in src/core/vision/leader.ts on every live tick — re-hints eligible READY rows in queue/ready.tsv toward under-target included lanes (earliest verified quota deadline first, expiring_included_quota or expiring_reset_bank), rewriting each moved row\'s lane column and its requirements spec\'s preferred_lane and max_cost_class (the ceiling pins to \'included\', revoking metered fallback), and appends one work-market.v1 queue_reroute receipt per moved row with the job id, the hint it left (preferred_lane, null for open work), the target lane, the quota deadline, the lane\'s running/target counts, the reason codes and the max_cost_class_before/after disclosure (null before is the market\'s metered default). The journal is append-only with no rotation and route_decision rows dominate it; the sibling folds cover route_decision, unfed_capacity, repo_share and posture — queue_reroute is the event none of them read, and docs/QUEUE.md records that these receipts are not claim or route-decision events. Outcomes join <ashlr>/metrics/reward-signals.jsonl (reward-signal.v1 rows the daemon\'s reward-sync off-tick job writes — one first-write-wins resolved verdict per job, merged:false covering closed-unmerged and reverted resolutions) through foldRewardSignals, the same substrate `phm router-calibration` and `phm router outcomes` read.';
 
 const PINNED_NOTE = ' contrib/mac/dispatchd.py and contrib/mac/work_market.py are pinned dispatcher machinery: a fix there needs Security review and re-pin before install — prefer evidence-backed changes in this repository\'s src/ where the cause lives (the Leader\'s routing inputs in src/core/vision/leader.ts and src/core/usage/resource-live/, the queue producers\' specs, the market and outcome folds), and document pinned-side findings for the owner rather than working around them.';
 

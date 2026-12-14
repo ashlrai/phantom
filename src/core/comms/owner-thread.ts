@@ -46,6 +46,7 @@ import {
   type OwnerThreadSettings,
 } from './owner-channel.js';
 import { ownerThreadViewPredicate, type OwnerThreadReadFilter } from './owner-thread-view.js';
+import { readOwnerReplyLedger } from './owner-reply-ledger.js';
 import {
   findArchivedOwnerInbound,
   latestArchivedOwnerInbound,
@@ -159,6 +160,24 @@ export interface OwnerCommsStatus {
    * archive scan itself failed — `awaitingReply` then covers the live
    * window only and the archived side stays unknown. */
   archivesCoverage: OwnerThreadArchiveCoverage | null;
+  /** Additive: PLAN-LOG reply sends the owner-reply ledger still records
+   * 'pending' — `<runsDir>/leader/owner-reply.json`, the per-entry send
+   * state `phm owner reply` and the owner-live tick's plan-reply leg write
+   * under the `plan-<16 hex>` reply ids. The send marks 'pending' before
+   * `transport.deliver` and only a 'refused' verdict deletes the key, so a
+   * crash or thrown deliver between the two writes leaves 'pending'
+   * forever and every later pass answers 'Previous send is unconfirmed;
+   * not sending twice.' — this count names that stuck-send debt the
+   * unified inbox's `owner-reply` source itemizes as
+   * `owner-reply-unconfirmed`. Read through the same
+   * `readOwnerReplyLedger` leaf the inbox serves, under the same runs
+   * dir, in its own try so an unreadable ledger degrades only this count
+   * and never the thread's: 'missing' (a verified-absent file — no send
+   * was ever recorded) is a real 0, 'unavailable' or a throwing read
+   * stays null — unknown, never an invented empty ledger. The ledger
+   * keeps no timestamps and no reply text, so the count is the
+   * pending-id total alone. */
+  pendingPlanReplies: number | null;
 }
 
 function clock(options: OwnerThreadOptions): number {
@@ -752,27 +771,31 @@ export function isOwnerThreadKey(value: string): boolean {
  * `awaitingReply` reports, sliced into the view itself. `undelivered` keeps
  * only the live outbound replies the `undeliveredReplies` mark names — the
  * same set `readOwnerUndeliveredReplies` reports, sliced into the view
- * itself. `matched` reports the filtered total before the `limit` cap and
+ * itself. `mirrorPending` keeps only the live messages whose bus-mirror
+ * post is still owed — the same set `readOwnerMirrorPending` itemizes and
+ * the `mirrorPending` mark reports, sliced into the view itself.
+ * `matched` reports the filtered total before the `limit` cap and
  * `omitted` the matched messages the cap left out — `matched` minus the
  * shown page, the same honest-truncation pair `--matched` on the bus reads
  * and `matched`/`omitted` on the work feed apply — so a capped page never
  * passes a truncated slice off as the whole view. An unreadable thread
  * still
  * reports `unavailable` with
- * `awaitingReply: null`, `undeliveredReplies: null`, `matched: null` and
+ * `awaitingReply: null`, `undeliveredReplies: null`, `mirrorPending: null`,
+ * `matched: null` and
  * `omitted: null` —
  * unknown stays
  * unknown, never an empty filtered
  * list passed off as fact.
  */
 export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter?: OwnerThreadReadFilter):
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; matched: number; omitted: number;
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: OwnerThreadMessage[]; receipts: OwnerThreadReceipts; awaitingReply: string[]; undeliveredReplies: string[]; mirrorPending: string[]; matched: number; omitted: number;
       /** Coverage of the bounded delivery-receipts tail the `receipts` join
        * and `undeliveredReplies` mark were folded from — `truncated`/`skipped`
        * mean a 'delivered' receipt may sit beyond the window or inside a
        * damaged row, so those fields rest on partial evidence. */
       receiptsCoverage: DeliveryReceiptCoverage }
-  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; unavailable: true; matched: null; omitted: null; receiptsCoverage: null } {
+  | { schema: 'comms.owner-thread.v1'; threadId: typeof OWNER_THREAD_ID; messages: []; receipts: OwnerThreadReceipts; awaitingReply: null; undeliveredReplies: null; mirrorPending: null; unavailable: true; matched: null; omitted: null; receiptsCoverage: null } {
   const cap = Number.isSafeInteger(limit) && limit > 0 ? Math.min(limit, 200) : 200;
   const inView = ownerThreadViewPredicate(filter);
   try {
@@ -785,6 +808,16 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     // readOwnerCommsStatus pays — never only when the slice asks for it.
     const undeliveredRead = undeliveredReplyItems(state, options.runsDir);
     const undelivered = new Set(undeliveredRead.items.map(item => item.id));
+    // The mirror-pending mark is a standing read field like awaitingReply:
+    // `state.pendingMirror` already lists the owed idempotency keys, so the
+    // live messages they resolve to cost no extra store read — a key whose
+    // message rotated to the archives simply matches no live row here, the
+    // same `message: null` residue `readOwnerMirrorPending` reports.
+    const mirrorPendingKeys = new Set(state.pendingMirror ?? []);
+    const mirrorPendingMessages = state.messages.filter(message => mirrorPendingKeys.has(message.idempotencyKey));
+    const mirrorPending = filter?.mirrorPending === true
+      ? new Set(mirrorPendingMessages.map(message => message.id))
+      : undefined;
     // Marks follow the same effective slice as the messages — the shared
     // predicate plus whichever live-window slices are set — so a filtered
     // view never reports marks for rows it hid: an outbound-only
@@ -793,7 +826,8 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
     const inSlice = (message: OwnerThreadMessage) =>
       inView(message)
       && (awaiting === undefined || awaiting.has(message.id))
-      && (filter?.undelivered !== true || undelivered.has(message.id));
+      && (filter?.undelivered !== true || undelivered.has(message.id))
+      && (mirrorPending === undefined || mirrorPending.has(message.id));
     // `matched` is the filtered total before the `-cap` slice and `omitted`
     // the matched messages that slice left out — the same honest-truncation
     // pair every other paged bus and comms read reports, so a `--limit`
@@ -818,12 +852,60 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
       receiptsCoverage,
       awaitingReply: awaitingReplyMessages(state).filter(inSlice).map(message => message.id),
       undeliveredReplies: state.messages.filter(message => undelivered.has(message.id) && inSlice(message)).map(message => message.id),
+      mirrorPending: mirrorPendingMessages.filter(inSlice).map(message => message.id),
       matched,
       omitted: matched - messages.length,
     };
   } catch {
-    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null };
+    return { schema: 'comms.owner-thread.v1', threadId: OWNER_THREAD_ID, messages: [], receipts: {}, awaitingReply: null, undeliveredReplies: null, mirrorPending: null, unavailable: true, matched: null, omitted: null, receiptsCoverage: null };
   }
+}
+
+/**
+ * The one human rendering of a `comms.owner-thread.v1` view: each message as
+ * `seq at channel direction text` with its `[awaiting reply]`,
+ * `[undelivered]`, `[mirror pending]` and per-channel `channel:state`
+ * receipt annotations, then the `matched=<n> omitted=<n>` honest-truncation
+ * footer and the `note: delivery-receipts tail partial` coverage line —
+ * exactly the lines `phm comms thread` prints and `--frame` wraps, so the
+ * fleet spelling `ashlr fleet owner-thread` renders through this same
+ * helper and the two surfaces can never disagree. An unreadable thread
+ * answers its own `(owner thread unavailable)` line and an empty one
+ * `(empty)` — never an invented conversation — and a view whose
+ * `matched`/`omitted` are null (the unavailable member) prints no footer.
+ */
+export function ownerThreadViewLines(view: ReturnType<typeof readOwnerThread>): string[] {
+  const awaiting = new Set(view.awaitingReply ?? []);
+  const undelivered = new Set(view.undeliveredReplies ?? []);
+  const mirrorPending = new Set(view.mirrorPending ?? []);
+  const lines = view.messages.map(message => {
+    const line = `${message.seq} ${message.at} ${message.channel} ${message.direction} ${message.text}`;
+    const mirror = mirrorPending.has(message.id) ? ' [mirror pending]' : '';
+    if (message.direction === 'inbound') return `${line}${awaiting.has(message.id) ? ' [awaiting reply]' : ''}${mirror}`;
+    const marker = undelivered.has(message.id) ? ' [undelivered]' : '';
+    const perChannel = view.receipts[message.id];
+    if (!perChannel) return `${line}${marker}${mirror}`;
+    const states = Object.entries(perChannel).sort(([a], [b]) => a.localeCompare(b))
+      .map(([channel, receipt]) => `${channel}:${receipt.state}`);
+    return `${line}${marker}${states.length ? ` [${states.join(' ')}]` : ''}${mirror}`;
+  });
+  // `matched`/`omitted` are the filtered total before the --limit cap and
+  // the matched messages that cap left out — the same honest-truncation
+  // footer every other paged bus and comms read prints, so a capped page
+  // never passes a truncated slice off as the whole view. An unreadable
+  // thread reports matched: null/omitted: null and names its own
+  // unavailable state, never an invented count.
+  const footer = 'unavailable' in view ? null : `matched=${view.matched} omitted=${view.omitted}`;
+  // The receipts join and the undelivered mark fold from the same bounded
+  // delivery-receipts tail — when its coverage is partial a 'delivered'
+  // receipt may sit outside the window, so the human read names the gap
+  // the way `phm channels` names its own partial tail.
+  const coverageNote = !('unavailable' in view) && view.receiptsCoverage !== null
+    && (view.receiptsCoverage.truncated || view.receiptsCoverage.skipped > 0)
+    ? 'note: delivery-receipts tail partial — receipt states and undelivered marks cover the retained window only' : null;
+  const shown = 'unavailable' in view ? ['(owner thread unavailable)']
+    : lines.length > 0 ? lines : ['(empty)'];
+  return [...shown, ...(footer === null ? [] : [footer]), ...(coverageNote === null ? [] : [coverageNote])];
 }
 
 /** One live inbound owner message no recorded outbound reply cites. */
@@ -1081,18 +1163,65 @@ export function readOwnerCommsStatus(options: OwnerThreadOptions): OwnerCommsSta
     receiptsCoverage = undelivered.coverage;
     pendingMirrors = state.pendingMirror?.length ?? 0;
   } catch { /* unreadable thread: all counts stay null, never a fabricated 0 */ }
+  // The PLAN-LOG reply ledger is a separate store from the thread, so it
+  // keeps its own try: an unreadable ledger degrades only this count and a
+  // damaged thread never hides it. 'missing' is a verified-absent file —
+  // no send was ever recorded, a real 0; 'unavailable' stays null.
+  let pendingPlanReplies: number | null = null;
+  try {
+    const ledger = readOwnerReplyLedger(options.runsDir);
+    pendingPlanReplies = ledger.status === 'ok' ? ledger.pending.length
+      : ledger.status === 'missing' ? 0 : null;
+  } catch { /* unreadable ledger: stays null, never a fabricated 0 */ }
   return {
     schema: 'comms.owner-thread.status.v1',
     claimKey: OWNER_THREAD_CLAIM_KEY,
     threadId: OWNER_THREAD_ID,
     kill, paused: hold, messages, awaitingReply, undeliveredReplies, pendingMirrors,
-    receiptsCoverage, archivesCoverage,
+    receiptsCoverage, archivesCoverage, pendingPlanReplies,
     adapters: listAdapterStatus(options.settings, kill, hold),
     replyGap: teammateReplyGapFromInbox(clock(options), options.runsDir),
   };
 }
 
-/** Pull one configured adapter. Halted adapters do not call the transport. */
+/**
+ * The one human rendering of a `comms.owner-thread.status.v1` rollup:
+ * the `owner thread:`/`kill:`/`awaiting reply:`/`undelivered replies:`/
+ * `pending bus mirrors:`/`pending plan replies:` count lines — every
+ * count printing `unknown` when the read could not prove it, never an
+ * invented 0 — then the two coverage notes (a partial delivery-receipts
+ * tail and an unproven archive window each named, never silently
+ * folded into the counts) and one `  <channel>: enabled|disabled —
+ * <reason>` line per owner adapter with its `    next:` step when one
+ * is owed. Exactly the lines `phm comms status`'s owner-status view
+ * prints and the fleet spelling `ashlr fleet comms-status` renders
+ * through this same helper, so the surfaces can never disagree; an
+ * unreadable thread still answers its own null-count lines — unknown
+ * stays unknown — and the secret handle names adapters carry are
+ * names, never values.
+ */
+export function ownerCommsStatusLines(status: OwnerCommsStatus): string[] {
+  const lines = [
+    `owner thread: ${status.threadId} (messages: ${status.messages ?? 'unknown'})`,
+    `kill: ${status.kill}  paused: ${status.paused}`,
+    `awaiting reply: ${status.awaitingReply ?? 'unknown'}`,
+    `undelivered replies: ${status.undeliveredReplies ?? 'unknown'}`,
+    `pending bus mirrors: ${status.pendingMirrors ?? 'unknown'}`,
+    `pending plan replies: ${status.pendingPlanReplies ?? 'unknown'}`,
+  ];
+  if (status.receiptsCoverage !== null && (status.receiptsCoverage.truncated || status.receiptsCoverage.skipped > 0)) {
+    lines.push('  note: delivery-receipts tail partial — the undelivered count may overstate proven gaps');
+  }
+  if (status.awaitingReply !== null && (status.archivesCoverage === null || status.archivesCoverage.skipped > 0)) {
+    lines.push('  note: owner-thread archives partial — the awaiting count covers the live window and readable archives only');
+  }
+  for (const adapter of status.adapters) {
+    lines.push(`  ${adapter.id}: ${adapter.enabled ? 'enabled' : 'disabled'} — ${adapter.reason}`);
+    if (adapter.nextStep !== null) lines.push(`    next: ${adapter.nextStep}`);
+  }
+  return lines;
+}
+
 /** Best-effort copy of an authenticated receipt. Failures never change the caller's receipt. */
 export async function noteOwnerReceipt(input: OwnerInboundInput, options: OwnerThreadOptions): Promise<void> {
   try {
@@ -1101,6 +1230,7 @@ export async function noteOwnerReceipt(input: OwnerInboundInput, options: OwnerT
   } catch { /* The existing leader receipt stays authoritative. */ }
 }
 
+/** Pull one configured adapter. Halted adapters do not call the transport. */
 export async function pullOwnerChannel(channel: OwnerChannel, options: OwnerThreadOptions): Promise<OwnerThreadResult[]> {
   if (halted(options) || paused(options)) return [{ status: 'halted', reason: 'Adapters are halted.' }];
   const gate = adapterStatus(channel, options.settings, halted(options), paused(options));

@@ -13,11 +13,23 @@ it('joins unordered job events and preserves zero and false values', async () =>
     row('publish', 3, { url: 'https://github.com/ashlrai/phantom/pull/12' }), row('launch', 0, { lane: 'codex', model: 'model-one' }),
     row('outcome', 6, { state: 'MERGED' }), row('launch', 9, { job: 'RQ-OTHER' }));
   deps.readPrompt = vi.fn(deps.readPrompt);
-  expect(await readJobOne('RQ-ONE', deps)).toEqual({ schema: 'fleet.job-one.v1', job: 'RQ-ONE', lane: 'codex', model: 'model-one',
+  expect(await readJobOne('RQ-ONE', deps)).toEqual({ schema: 'fleet.job-one.v1', job: 'RQ-ONE', ledgerTruncated: false, lane: 'codex', model: 'model-one',
     launched_at: row('', 0).ts, finish: { at: row('', 2).ts, diff_files: 0, empty: false, wall_s: 0 },
     pr_url: 'https://github.com/ashlrai/phantom/pull/12', merge_state: 'MERGED', merged_at: row('', 5).ts,
     time_to_merge_s: 300, first_prompt_line: 'Do the work.' });
   expect(deps.readPrompt).toHaveBeenCalledWith(join(homedir(), '.ashlr-runs', 'queue', 'prompts', 'RQ-ONE.md'));
+});
+
+it('discloses a retained-tail ledger read as ledgerTruncated in JSON and a note in text', async () => {
+  const jobs = JSON.stringify(row('launch', 0, { lane: 'codex' }));
+  const deps: JobOneReaders = { readJobs: async () => ({ text: jobs, truncated: true }), readPrompt: async () => '' };
+  const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+  expect(await readJobOne('RQ-ONE', deps)).toMatchObject({ ledgerTruncated: true, lane: 'codex' });
+  expect(await cmdFleetJobOne(['RQ-ONE', '--json'], deps)).toBe(0);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ ledgerTruncated: true });
+  await cmdFleetJobOne(['RQ-ONE'], deps);
+  expect(String(log.mock.calls[1]![0]).split('\n')[0])
+    .toBe('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
 });
 
 it('keeps a retry separate from the old finish and merge', async () => {

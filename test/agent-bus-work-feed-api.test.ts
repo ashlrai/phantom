@@ -59,7 +59,7 @@ describe('GET /api/verse/agent-bus/work-feed', () => {
     for (const query of ['?after=0', '?limit=0', '?limit=201', '?limit=abc', '?limit=', '?limit=1.5', '?limit=-1',
       '?claims=1', '?claims=false', '?claims', '?claims=true&claims=true',
       '?status=bogus', '?status=QUEUED', '?job=', '?repo=not-a-repo', '?provider=bogus', '?provider=DEVIN',
-      '?priority=P4', '?priority=p0', '?priority=', '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1', '?diverged=false', '?diverged=1', '?diverged=',
+      '?priority=P4', '?priority=p0', '?priority=', '?tier=bogus', '?tier=FAST', '?to=', '?with=', '?with=has%20space', '?with=peer', '?to=leaders&with=has%20space', '?owner=', '?excludeOwner=', '?excludeOwner=has%20space', '?holder=', '?holder=has%20space', '?since=not-a-time', '?before=not-a-time', '?before=', '?contains=', '?channel=', '?channel=Bad%20Name', '?channel=UPPER', '?topic=', '?topic=Bad%20Name', '?topic=UPPER', '?result=', '?result=bogus', '?result=COMPLETE', '?id=', '?id=has%20space', '?open=false', '?claimable=1', '?diverged=false', '?diverged=1', '?diverged=',
       '?status=queued&status=done', '?bogus=1']) {
       expect((await request(`${FEED}${query}`)).status, query).toBe(400);
     }
@@ -325,6 +325,31 @@ describe('GET /api/verse/agent-bus/work-feed filters', () => {
     const plain = await feedRequest('?status=done', claimed);
     expect(plain.workFeed).toHaveBeenCalledWith();
     expect(ids(plain.wire)).toEqual(['job-b']);
+  });
+
+  it('implies the claims join for holder and keeps only jobs that agent holds a live claim on', async () => {
+    const held: BusWorkFeedReadResult = { ...feedResult,
+      claims: { source: 'available', truncated: false, holds: [
+        { jobId: 'job-a', claimKey: 'repo:fake/repo', owner: 'fake-agent', leaseUntil: 9_999,
+          origin: 'resource', sourceId: 'hold-1' },
+        { jobId: 'job-b', claimKey: 'repo:other/repo', owner: 'other-agent', leaseUntil: 9_999,
+          origin: 'resource', sourceId: 'hold-2' },
+      ] } };
+    const holder = await feedRequest('?holder=fake-agent', held);
+    expect(holder.workFeed).toHaveBeenCalledWith({ claims: true });
+    expect(ids(holder.wire)).toEqual(['job-a']);
+    // The other seat's holds answer its own jobs; a holder nothing holds is
+    // an honest empty view, and the claims block still reports its holds.
+    expect(ids((await feedRequest('?holder=other-agent', held)).wire)).toEqual(['job-b']);
+    expect(ids((await feedRequest('?holder=ghost', held)).wire)).toEqual([]);
+    // Without a claims join there is no hold set to decide over — honest
+    // empty even though the unfiltered read lists both jobs.
+    const unjoined = await feedRequest('?holder=fake-agent', feedResult);
+    expect(unjoined.workFeed).toHaveBeenCalledWith({ claims: true });
+    expect(ids(unjoined.wire)).toEqual([]);
+    // The filter composes with the others like every feed dimension.
+    expect(ids((await feedRequest('?holder=fake-agent&status=done', held)).wire)).toEqual([]);
+    expect(ids((await feedRequest('?holder=other-agent&status=done', held)).wire)).toEqual(['job-b']);
   });
 
   it('passes non-ok projections through untouched by the view', async () => {

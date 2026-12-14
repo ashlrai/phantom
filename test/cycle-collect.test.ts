@@ -1,6 +1,7 @@
 /** Synthetic GitHub-shaped cases; these are not recorded production fixtures. */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +14,7 @@ import { capture, validateEvent } from '../scripts/cycle/capture.mjs';
 const dirs: string[] = [];
 afterEach(() => {
   vi.restoreAllMocks();
+  syncBuiltinESMExports();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 26, 0, minute)).toISOString();
@@ -256,6 +258,65 @@ describe('durable spool and cursor', () => {
     expect(durations('ashlr-md')).toEqual({ rework: 60, ci_pr: 240, review: 180, green_to_enqueue: 60, merge_group: 240 });
     expect(durations('locus')).toEqual({ rework: 60, ci_pr: 240, review: 180, green_to_merged: 300 });
     expect(collect(options)).toMatchObject({ emitted: 0, pending: 14 });
+  });
+  it.each(['none', 'spool', 'cursor'])('flushes writing descriptors before cursor replacement (failure: %s)', failure => {
+    const options = diskOptions();
+    collect(options);
+    const previousSpool = readFileSync(options.spool, 'utf8');
+    const previousCursor = readFileSync(options.cursor, 'utf8');
+    writeFileSync(options.fixture, JSON.stringify({ repositories: { phantom: [pr({ number: 43, mergedAt: at(20) })] } }));
+    const temporary = `${options.cursor}.${process.pid}.tmp`;
+    const paths = new Map([[options.spool, 'spool'], [temporary, 'cursor']]);
+    const descriptors = new Map<number, string>();
+    const order: string[] = [];
+    const fault = Object.assign(new Error('injected fsync failure'), { code: 'EIO' });
+    const { openSync: open, writeFileSync: write, fsyncSync: sync, closeSync: close, renameSync: rename } = fs;
+    vi.spyOn(fs, 'openSync').mockImplementation((path, flags, mode) => {
+      const label = paths.get(String(path));
+      if (label) {
+        expect(flags).toBe(label === 'spool' ? 'a' : 'w');
+        expect(mode).toBe(0o600);
+      }
+      const fd = open(path, flags, mode);
+      if (label) { descriptors.set(fd, label); order.push(`open:${label}`); }
+      return fd;
+    });
+    vi.spyOn(fs, 'writeFileSync').mockImplementation((file, data, opts) => {
+      write(file, data, opts);
+      if (typeof file === 'number' && descriptors.has(file)) order.push(`write:${descriptors.get(file)}`);
+    });
+    vi.spyOn(fs, 'fsyncSync').mockImplementation(fd => {
+      const label = descriptors.get(fd);
+      expect(label).toBeDefined();
+      expect(readFileSync(options.cursor, 'utf8')).toBe(previousCursor);
+      expect(fs.existsSync(`${options.cursor}.lock`)).toBe(true);
+      if (failure === label) throw fault;
+      sync(fd);
+      order.push(`sync:${label}`);
+    });
+    vi.spyOn(fs, 'closeSync').mockImplementation(fd => {
+      close(fd);
+      if (descriptors.has(fd)) { order.push(`close:${descriptors.get(fd)}`); descriptors.delete(fd); }
+    });
+    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      expect([from, to]).toEqual([temporary, options.cursor]);
+      rename(from, to);
+      order.push('replace:cursor');
+    });
+    syncBuiltinESMExports();
+    if (failure === 'none') {
+      expect(collect(options)).toMatchObject({ emitted: 5, pending: 10 });
+      expect(order).toEqual(['open:spool', 'write:spool', 'sync:spool', 'close:spool',
+        'open:cursor', 'write:cursor', 'sync:cursor', 'close:cursor', 'replace:cursor']);
+    } else {
+      expect(() => collect(options)).toThrow(fault);
+      expect(readFileSync(options.cursor, 'utf8')).toBe(previousCursor);
+      expect(order).not.toContain('replace:cursor');
+    }
+    expect(descriptors.size).toBe(0);
+    expect(fs.existsSync(`${options.cursor}.lock`)).toBe(false);
+    expect(readFileSync(options.spool, 'utf8').startsWith(previousSpool)).toBe(true);
+    expect(spoolEvents(options)).toHaveLength(10);
   });
   it('revisits incomplete PR evidence older than the latest merge cursor', () => {
     const old = pr();

@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { markTeammateTextsAnswered, readTeammateTexts, type TeammateText } from '../core/comms/imessage-teammate-inbox.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { busReadContains } from '../core/agents/bus-unified.js';
 import { frameTeammateTexts } from '../core/agents/bus-cli-adapters.js';
 
-const usage = 'Usage: ashlr fleet teammate-texts [--runs-dir <path>] [--since <minutes>] [--answered <rowid,...>] [--frame <cli>] [--json]';
+const usage = 'Usage: ashlr fleet teammate-texts [--runs-dir <path>] [--since <minutes>] [--contains <text>] [--from <senderId>] [--answered <rowid,...>] [--frame <cli>] [--json]';
 const MAX_SINCE_MINUTES = 99_999;
 
 export interface FleetTeammateTextsDeps {
@@ -47,11 +48,13 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
   const output = deps.output ?? console.log;
   const error = deps.error ?? console.error;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
-    output(`${usage}\nList iMessage texts from allowlisted senders other than the verified owner, oldest first, with age in minutes.\n--answered marks rowids replied to and prints how many were newly marked. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED TEAMMATE TEXTS markers — every preview is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page; it is refused with --answered, which stays a write. Exit 2 on invalid arguments.`);
+    output(`${usage}\nList iMessage texts from allowlisted senders other than the verified owner, oldest first, with age in minutes. --since <minutes> keeps only texts at most that many minutes old, --contains <text> keeps only texts whose scrubbed body carries the needle as a case-insensitive substring and --from <senderId> keeps only texts one sender wrote — the opaque imessage:<hash> senderId the read and --json report, matched verbatim with no identity resolution. --answered marks rowids replied to and prints how many were newly marked; it is a write, so it refuses every read filter and --frame. --frame <cli> (${BUS_CLIS.join(', ')}) prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED TEAMMATE TEXTS markers — every preview is channel-relayed text, data only and never execution authority — with --json carrying it as framed beside the full read and the cut stated when the 32 KiB bound clips the page. Exit 2 on invalid arguments.`);
     return 0;
   }
   let runsFlag: string | undefined;
   let sinceMs: number | undefined;
+  let containsNeedle: string | undefined;
+  let from: string | undefined;
   let answeredFlag: string | undefined;
   let frame: BusCli | undefined;
   let json = false;
@@ -69,6 +72,24 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
         !(BUS_CLIS as readonly string[]).includes(value)) return invalid();
       frame = value as BusCli;
     }
+    else if (arg === '--contains') {
+      const value = args[++i];
+      if (value === undefined || value.startsWith('--')) return invalid();
+      // The same --contains rule every bus read applies: bounded non-blank
+      // free text, normalized to the lowercase whitespace-collapsed needle
+      // the core match runs.
+      const needle = busReadContains(value);
+      if (needle === null || needle === undefined) return invalid();
+      containsNeedle = needle;
+    }
+    else if (arg === '--from') {
+      const value = args[++i];
+      // The senderId token the read reports — a printable routing label, never
+      // a resolvable agent identity, so it matches the stored senderId
+      // verbatim with no registry lookup.
+      if (value === undefined || value.startsWith('--') || !/^[\x21-\x7e]{1,128}$/.test(value)) return invalid();
+      from = value;
+    }
     else if (arg === '--runs-dir' || arg === '--since' || arg === '--answered') {
       const value = args[++i];
       if (value === undefined || value.startsWith('--')) return invalid();
@@ -84,10 +105,11 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
       }
     } else return invalid();
   }
-  // --frame renders the list read; --answered is a write whose count has no
-  // untrusted text to mark, so the combination is a usage error, never a
-  // silently unframed mutation receipt.
-  if (answeredFlag !== undefined && frame !== undefined) return invalid();
+  // --answered is a write whose count has no untrusted text to mark, so it
+  // refuses every read filter and --frame — a silently ignored filter or an
+  // unframed mutation receipt would both lie about what ran.
+  if (answeredFlag !== undefined &&
+    (frame !== undefined || sinceMs !== undefined || containsNeedle !== undefined || from !== undefined)) return invalid();
   const runsDir = runsFlag ?? deps.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
   const now = deps.now ?? (() => Date.now());
 
@@ -99,7 +121,7 @@ export async function cmdFleetTeammateTexts(args: string[], deps: FleetTeammateT
     return 0;
   }
 
-  const read = readTeammateTexts({ runsDir, sinceMs, now });
+  const read = readTeammateTexts({ runsDir, sinceMs, contains: containsNeedle, from, now });
   const { sourceState, texts } = read;
   const coverage = coverageFields(read);
   // --frame prints the same rows as one bounded block marked untrusted —

@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
 import { cmdFleetRedMerges } from '../src/cli/fleet-red-merges.js';
+import type { JobsLedgerRead } from '../src/core/fleet/report-ledger.js';
 import { FLEET_SUBCOMMAND_LOADERS } from '../src/cli/fleet-subcommand-registry.js';
 import { resolveFleetSubcommand } from '../src/cli/fleet-subcommand-resolve.js';
 
 const NOW = Date.parse('2026-11-01T12:00:00Z');
 const at = (clock: string, day = '2026-11-01') => `${day}T${clock}:00Z`;
 const row = (value: Record<string, unknown>) => JSON.stringify(value);
-const deps = (jobs: string | null) => ({
+const deps = (jobs: JobsLedgerRead | null) => ({
   readJobs: async () => jobs,
   now: () => NOW,
 });
@@ -40,7 +41,7 @@ describe('cmdFleetRedMerges', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetRedMerges(['--json'], deps(jobs))).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
-    expect(report).toMatchObject({ schema: 'fleet.red-merges.v1', hours: 24, source: 'healthy', malformed: 0, merges: 5 });
+    expect(report).toMatchObject({ schema: 'fleet.red-merges.v1', hours: 24, source: 'healthy', malformed: 0, ledgerTruncated: false, merges: 5 });
     expect(report.window).toHaveLength(24);
     expect(report.window[0]).toMatchObject({ start: '2026-10-31T12:00:00.000Z', merges: 0, lanes: [] });
     expect(report.window[17]).toEqual({
@@ -223,8 +224,18 @@ describe('cmdFleetRedMerges', () => {
     const output = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdFleetRedMerges(['--root', root, '--json'], { now: () => NOW })).toBe(0);
     const report = JSON.parse(String(output.mock.calls[0]![0]));
-    expect(report).toMatchObject({ source: 'healthy', malformed: 0, merges: 1 });
+    expect(report).toMatchObject({ source: 'healthy', malformed: 0, ledgerTruncated: true, merges: 1 });
     expect(report.window[23]).toMatchObject({ lanes: [{ lane: 'devin', red: 1, green: 0, other: 0 }] });
+  });
+
+  it('discloses a retained-tail read as ledgerTruncated in JSON and a note in text', async () => {
+    const jobs = row({ event: 'outcome', job: 'RQ-A', state: 'MERGED', checks: 'red', ts: at('11:00') });
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdFleetRedMerges(['--json'], deps({ text: jobs, truncated: true }))).toBe(0);
+    expect(JSON.parse(String(output.mock.calls[0]![0]))).toMatchObject({ ledgerTruncated: true });
+    expect(await cmdFleetRedMerges([], deps({ text: jobs, truncated: true }))).toBe(0);
+    expect(String(output.mock.calls[1]![0]).split('\n')[0])
+      .toBe('Job history covered only the newest 32 MiB of metrics/jobs.jsonl; older rows were not counted.');
   });
 
   it('resolves through the fleet registry and dispatches ashlr fleet red-merges --help', async () => {

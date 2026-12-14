@@ -11,6 +11,8 @@ import {
 import { readFleetQueue, type FleetQueueV1 } from '../src/core/fleet/runs-parked-queue.js';
 import type { FleetAdmissionReport } from '../src/cli/fleet-admission.js';
 import type { LaneTargetsV1 } from '../src/core/fleet/runs-lane-targets.js';
+import { parseAdmissionCtl } from '../src/core/fleet/load-owners.js';
+import { settleAdvice } from '../src/core/fleet/settle-advice.js';
 
 const dirs: string[] = [];
 async function tempRunsDir(): Promise<string> {
@@ -64,8 +66,11 @@ const admission = (
   lanes: FleetAdmissionReport['lanes'], cap = 10, running = 10, atCap = true,
 ): FleetAdmissionReport => ({
   schema: 'fleet.admission.v1', readOnly: true, status: 'ok',
+  statusAsOf: '2026-11-08T00:00:00.000Z', statusFresh: true,
   global: { cap, running, load1: 1, admit_reason: null, at_cap: atCap, closed: atCap, non_cap_closed: false },
   lanes,
+  launchGuard: parseAdmissionCtl(null),
+  settleAdvice: settleAdvice(null, 0),
 });
 
 const lane = (
@@ -75,7 +80,7 @@ const lane = (
 const queueView = (patch: Partial<FleetQueueV1> = {}): FleetQueueV1 => ({
   v: 1, generatedAt: '2026-11-08T00:00:00.000Z',
   sources: { ready: 'healthy', skips: 'healthy' },
-  total: 0, ready: 0, parked: 0, malformed: 0,
+  total: 0, ready: 0, parked: 0, malformed: 0, unhinted: 0,
   byLane: [], nextUp: [], groups: [], unmetDeps: [], metDeps: [], skips: [], skipsLast24h: 0,
   ...patch,
 });

@@ -13,7 +13,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { agentChannelNameSchema } from './bus-identity.js';
 import {
-  busWorkFeedExchangeMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
+  busWorkFeedExchangeMatcher, busWorkFeedHolderMatcher, busWorkFeedOwnerMatcher, busWorkFeedPendingToMatcher, busWorkFeedRepoKey,
   BUS_WORK_FEED_CONTAINS_MAX, BUS_WORK_FEED_LIMIT_MAX, type BusWorkFeedViewFilters,
 } from './bus-work-feed-read.js';
 import {
@@ -37,6 +37,8 @@ export interface BusWorkFeedQueryInput {
   owner?: string;
   /** Announcer ref to drop — the `owner` match inverted under the same identity-label rule. */
   excludeOwner?: string;
+  /** Claim-holder ref — keeps only jobs carrying a live hold whose recorded owner label resolves to this identity; implies the claims join like `open`/`claimable`. */
+  holder?: string;
   since?: string;
   before?: string;
   contains?: string;
@@ -70,8 +72,10 @@ const invalid = (error: string): BusWorkFeedQuery => ({ ok: false, error });
  * Validate one work-feed query into the claims-join flag and the view filter
  * set. `claims`, `open`, `claimable` and `diverged` accept only the literal
  * `true` — the same strictness the endpoint's `claims` parameter always had —
- * and `open` or `claimable` imply the claims join exactly like the CLI flags
- * (`diverged` needs none: the verdict reads the job's own citations). `repo`
+ * and `open`, `claimable` or `holder` imply the claims join exactly like the
+ * CLI flags (`diverged` needs none: the verdict reads the job's own
+ * citations; `holder` matches each live hold's recorded owner label, so it
+ * reads the same bounded hold set `open`/`claimable` consume). `repo`
  * normalizes through `busWorkFeedRepoKey` (the lowercase `owner/name` claim-key
  * rule), `since` and `before` parse through the shared `parseSince` grammar
  * (15m, 2h, 1d, epoch ms or an ISO time) — `since` inclusive, `before`
@@ -141,6 +145,15 @@ export function parseBusWorkFeedQuery(
     // surface enforces before any store read.
     if (input.to === undefined) return invalid('with takes a printable routing label and requires to.');
     filters.withMatch = busWorkFeedExchangeMatcher(input.to, input.with, { root: options.root });
+  }
+  if (input.holder !== undefined) {
+    // The holder-side counterpart of `owner`/`excludeOwner`: a printable
+    // routing label resolved through the same identity registry, matched
+    // against each live hold's recorded owner label — never the job's
+    // announcer. It reads the claims join, so it implies it exactly like
+    // `open`/`claimable` below.
+    if (!LABEL.test(input.holder)) return invalid('holder takes a printable routing label of 1-128 characters.');
+    filters.holderMatch = busWorkFeedHolderMatcher(input.holder, { root: options.root });
   }
   if (input.key !== undefined) {
     // The same claim-key grammar `claim list --key`, `work statuses --key`,
@@ -234,6 +247,6 @@ export function parseBusWorkFeedQuery(
     }
     limit = parsedLimit;
   }
-  return { ok: true, claims: claims === true || open === true || claimable === true, filters,
-    ...(limit === undefined ? {} : { limit }) };
+  return { ok: true, claims: claims === true || open === true || claimable === true || filters.holderMatch !== undefined,
+    filters, ...(limit === undefined ? {} : { limit }) };
 }

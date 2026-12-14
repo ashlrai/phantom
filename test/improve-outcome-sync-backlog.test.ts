@@ -271,6 +271,18 @@ describe('outcomeSyncBacklogItems', () => {
     expect(again.map((i) => i.id).sort()).toEqual(items.map((i) => i.id).sort());
   });
 
+  it('describes the red-master ledger signal with its own journal path', async () => {
+    await writeJournal(
+      signalSeries('observation', 'red-master-ledger-unreadable', { rows: 3, days: 2 }).map((r) =>
+        journalRow({ at: iso(r.atMs), sync: r.sync, signals: r.signals, state: 'degraded' })));
+    const items = await outcomeSyncBacklogItems(base());
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toContain('red-master journal');
+    expect(items[0]!.prompt).toContain('redMasterLedger');
+    expect(items[0]!.prompt).toContain('red-master.jsonl');
+    expect(validBacklogItem(items[0]!)).not.toBeNull();
+  });
+
   it('emits a per-sync stall item when the newest row outlives the staleness bound', async () => {
     await writeJournal([
       ...signalSeries('measurement', 'append-failed', { rows: 2, days: 2, newestAgeMs: STALE_MS + HOUR }).map((r) =>

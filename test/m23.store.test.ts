@@ -176,7 +176,9 @@ describe('M23 createProposal — persistence + initial state', () => {
 
   it('preserves all input fields in the returned Proposal', () => {
     const input = makeInput({
-      repo: '/some/repo',
+      // Native canonical absolute path: createProposal canonicalizes repo, so
+      // a POSIX literal such as '/some/repo' gains a drive letter on Windows.
+      repo: path.join(fs.realpathSync.native(os.tmpdir()), 'preserved-fields-repo'),
       origin: 'backlog',
       kind: 'pr',
       title: 'My PR proposal',

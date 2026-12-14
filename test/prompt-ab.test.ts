@@ -8,7 +8,7 @@
  * the gate's other verdicts; the store and pulse section use temp dirs and
  * module mocks — nothing touches the real home directory.
  */
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { parseRouterEvalDataset, type RouterEvalDataset } from '../src/core/eval/router-eval.js';
 import {
   evaluatePromptExperiment,
+  evaluatePromptExperimentCohort,
   formatPromptAbMarkdown,
   promotionsRegistry,
 } from '../src/core/eval/prompt-ab.js';
@@ -284,6 +285,161 @@ describe('promotion gate', () => {
     }
     const report = evaluatePromptExperiment(ds(lines), oneClassSpec());
     expect(report.classes[0]!.challengers[0]!.verdict).toBe('insufficient-data');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Recorded-arm (cohort) evaluation — the trajectory-fold evidence shape
+// ---------------------------------------------------------------------------
+
+type ArmOutcome = 'merged' | 'closed' | 'failed' | 'pending';
+type StampMode = 'ab' | 'promoted' | null;
+
+/** A stamped live-A/B line: recorded arm + class + assignment mode, no counterfactuals. */
+function armLine(id: string, arm: 'prompt:plain' | 'prompt:adaptive', outcome: ArmOutcome, mode: StampMode = 'ab'): string {
+  return JSON.stringify({
+    v: 1,
+    id,
+    prompt_class_id: 'docs',
+    candidates: ['prompt:plain', 'prompt:adaptive'],
+    chosen: arm,
+    outcome,
+    prompt_arm_mode: mode ?? undefined,
+    costUsd: arm === 'prompt:plain' ? 0.5 : 0.9,
+  });
+}
+
+function cohortLines(plainOutcomes: ArmOutcome[], adaptiveOutcomes: ArmOutcome[], mode: StampMode = 'ab', prefix = ''): string[] {
+  const lines: string[] = [];
+  plainOutcomes.forEach((o, i) => lines.push(armLine(`${prefix}p${i}`, 'prompt:plain', o, mode)));
+  adaptiveOutcomes.forEach((o, i) => lines.push(armLine(`${prefix}a${i}`, 'prompt:adaptive', o, mode)));
+  return lines;
+}
+
+const cohortSpec = () => parsePromptExperimentSpec({
+  v: 1, id: 't', classes: [{ id: 'docs', match: { task: 'docs' }, control: 'prompt:plain', challengers: ['prompt:adaptive'] }],
+});
+
+const rep = (o: ArmOutcome, n: number): ArmOutcome[] => Array.from({ length: n }, () => o);
+
+const cohortDs = (lines: string[]): RouterEvalDataset => ds(lines);
+
+describe('evaluatePromptExperimentCohort', () => {
+  it('promotes a challenger on a significant realized-cohort lift', () => {
+    // Control never merges; challenger merges 15/16 — disjoint Wilson intervals.
+    const lines = cohortLines(
+      rep('closed', 16),
+      [...rep('merged', 15), 'closed'],
+    );
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec(), { now: '2026-11-02T00:00:00.000Z' });
+    expect(report.evidence).toBe('cohort');
+    const cls = report.classes[0]!;
+    expect(cls.challengers[0]!.verdict).toBe('promoted');
+    expect(cls.winner).toBe('prompt:adaptive');
+    expect(cls.control.resolved).toBe(16);
+    expect(cls.challengers[0]!.eval.resolved).toBe(16);
+    expect(cls.challengers[0]!.eval.mergeRate.value).toBeCloseTo(15 / 16, 4);
+    expect(report.promotions).toHaveLength(1);
+    expect(report.promotions[0]!.evidence).toBe('cohort');
+    expect(report.promotions[0]!.variant).toBe('prompt:adaptive');
+  });
+
+  it('holds not-significant when the arms merge at nearly the same rate', () => {
+    // 7/16 vs 9/16 — the challenger edges ahead but the Wilson intervals overlap.
+    const lines = cohortLines(
+      [...rep('merged', 7), ...rep('closed', 9)],
+      [...rep('merged', 9), ...rep('closed', 7)],
+    );
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('not-significant');
+    expect(report.promotions).toHaveLength(0);
+  });
+
+  it('holds no-lift when the challenger merges less often', () => {
+    const lines = cohortLines(
+      [...rep('merged', 14), 'closed', 'closed'],
+      [...rep('closed', 14), 'merged', 'merged'],
+    );
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('no-lift');
+  });
+
+  it('holds insufficient-data below the resolved minimum per arm', () => {
+    const lines = cohortLines(
+      rep('merged', 4),
+      rep('merged', 4),
+    );
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('insufficient-data');
+  });
+
+  it('holds thin-coverage when too much of an arm cohort is still pending', () => {
+    const lines = cohortLines(
+      [...rep('merged', 14), ...rep('pending', 6)],
+      rep('merged', 20),
+    );
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    // 6 pending of 20 decided = 30% unresolved > the 25% cap.
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('thin-coverage');
+  });
+
+  it('excludes promoted-mode lines — post-promotion traffic is not randomized evidence', () => {
+    // 'ab' lines are balanced (not-significant); 'promoted' lines all favor
+    // the challenger. If promoted lines leaked in, the verdict could flip.
+    const ab = cohortLines(
+      [...rep('merged', 7), ...rep('closed', 9)],
+      [...rep('merged', 9), ...rep('closed', 7)],
+    );
+    const promoted = cohortLines(rep('closed', 20), rep('merged', 20), 'promoted', 'post-');
+    const report = evaluatePromptExperimentCohort(cohortDs([...ab, ...promoted]), cohortSpec());
+    const cls = report.classes[0]!;
+    expect(cls.jobs).toBe(32); // only the 'ab' lines count
+    expect(cls.challengers[0]!.verdict).toBe('not-significant');
+  });
+
+  it('excludes lines with no recorded assignment mode', () => {
+    const lines = cohortLines(rep('merged', 16), rep('merged', 16), null);
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    expect(report.classes[0]!.jobs).toBe(0);
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('insufficient-data');
+  });
+
+  it('skips recorded arms outside the spec', () => {
+    // candidates on the spec arms only — an off-spec arm cannot appear in
+    // candidates, so this exercises the chosen∈arms guard via a hand-built line.
+    const offSpec = JSON.stringify({
+      v: 1, id: 'off1', prompt_class_id: 'docs',
+      candidates: ['prompt:plain', 'prompt:adaptive', 'prompt:weird'],
+      chosen: 'prompt:weird', outcome: 'merged', prompt_arm_mode: 'ab',
+    });
+    const lines = [...cohortLines(rep('closed', 16), rep('merged', 16)), offSpec];
+    const report = evaluatePromptExperimentCohort(cohortDs(lines), cohortSpec());
+    expect(report.classes[0]!.jobs).toBe(32); // the off-spec arm line is not evidence
+    expect(report.classes[0]!.challengers[0]!.verdict).toBe('promoted');
+  });
+
+  it('renders the cohort evidence label in the dashboard', () => {
+    const report = evaluatePromptExperimentCohort(
+      cohortDs(cohortLines(rep('closed', 16), rep('merged', 16))),
+      cohortSpec(),
+      { now: '2026-11-02T00:00:00.000Z' },
+    );
+    const md = formatPromptAbMarkdown(report);
+    expect(md).toContain('recorded-arm cohorts');
+    expect(md).toContain('between-subjects');
+  });
+});
+
+describe('phm eval prompts — evidence-shape selection', () => {
+  it('measures a no-arms dataset as cohorts', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'prompt-ab-cohort-'));
+    const cohortFile = join(root, 'cohort.jsonl');
+    writeFileSync(cohortFile, cohortLines(rep('closed', 16), rep('merged', 16)).join('\n') + '\n');
+    const { deps, out } = cliDeps();
+    const code = await cmdEvalPrompts(['--dataset', cohortFile, '--spec', SP], deps);
+    expect(code).toBe(0);
+    expect(out[0]).toContain('recorded-arm cohorts');
+    expect(out[0]).toContain('## docs — promoted `prompt:adaptive`');
   });
 });
 

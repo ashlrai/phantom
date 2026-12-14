@@ -288,14 +288,14 @@ function peerInboxAdmission(session: PeerSession, options: PeerBusOptions) {
     return original !== undefined && peerInboxAdmittedCallsigns(original, receipt.receivedAt,
       admission, dispatch => JSON.stringify(workDispatchResultBody(dispatch))).length > 0;
   };
-  return { paths, now, ledger, journal, admitted };
+  return { paths, now, ledger, journal, admitted, callsign: peer.callsign };
 }
 
 /** Raw bus labels are never identities. Only matching private admission receipts are peers. */
 export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusOptions = {}) {
-  const { paths, now, ledger, journal, admitted } = peerInboxAdmission(session, options);
+  const { paths, now, ledger, journal, admitted, callsign } = peerInboxAdmission(session, options);
   const page = scanBusInboxPage(after, 100, { root: paths.busRoot, now: () => now, includeOriginalEnvelope: true });
-  if (page.status !== 'ok') return { ...page, workResults: journal.status, coordination: ledger.status };
+  if (page.status !== 'ok') return { ...page, callsign, workResults: journal.status, coordination: ledger.status };
   // The coordination ledger is the admission proof for every non-work.result
   // peer message; unreadable, the admitted set is unprovable, so the read
   // answers 'unavailable' — the verdict `probePeerInbox` and the unified
@@ -304,11 +304,11 @@ export function readPeerInbox(session: PeerSession, after = 0, options: PeerBusO
   // journal still degrades to `workResults` coverage: it proves only the
   // work.result half, so the ledger-admitted page stays servable.
   if (ledger.status === 'unavailable') {
-    return { status: 'unavailable' as const, workResults: journal.status, coordination: ledger.status };
+    return { status: 'unavailable' as const, callsign, workResults: journal.status, coordination: ledger.status };
   }
   const messages = page.messages.filter(admitted)
     .map(({ cursor, receivedAt, envelope }) => ({ cursor, receivedAt, envelope }));
-  return { ...page, messages, workResults: journal.status, coordination: ledger.status };
+  return { ...page, callsign, messages, workResults: journal.status, coordination: ledger.status };
 }
 
 export type PeerInboxMatchCount =

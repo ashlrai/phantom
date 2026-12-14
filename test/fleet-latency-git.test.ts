@@ -76,3 +76,31 @@ it('reads publication files and ledger times, keeps snapshot precedence, and pri
   git.mockReturnValue({ source: { kind: 'git', repoRoot: dir, ref: null }, state: 'unavailable', reason: 'git unavailable', since: '', until: '', prs: [] });
   expect(await readGitMergeLatency(dir, ledger, now * 1000)).toMatchObject({ seconds: null, stillOpen: null, reason: 'git unavailable' });
 });
+it('inspects a deterministic mtime-spread sample when receipts exceed the bound', async () => {
+  dir = await mkdtemp(join(tmpdir(), 'merge-latency-sample-'));
+  // 250 receipts whose name order is scrambled against mtime order; only the
+  // oldest and newest receipts pair with merges, so an arbitrary readdir-order
+  // slice could drop either end while the age-spread sample keeps both.
+  const receipts = Array.from({ length: 250 }, (_, i) => {
+    const age = ((i * 73) % 250 + 1) * 60;
+    return { name: `receipt-${String(i).padStart(3, '0')}.publish`, pr: 1000 + i, age };
+  });
+  for (const r of receipts) {
+    await writeFile(join(dir, r.name), `RESULT PR https://github.com/ashlrai/phantom/pull/${r.pr}\n`);
+    const t = new Date((now - r.age) * 1000);
+    await utimes(join(dir, r.name), t, t);
+  }
+  const oldest = receipts.reduce((a, b) => (b.age > a.age ? b : a));
+  const newest = receipts.reduce((a, b) => (b.age < a.age ? b : a));
+  vi.spyOn(feed, 'readMergedPrFeed').mockReturnValue({
+    source: { kind: 'git', repoRoot: dir, ref: 'master' }, state: 'ok', reason: null, since: '', until: '',
+    prs: [
+      { number: oldest.pr, sha: 'oldest', title: 'oldest', mergedAt: new Date((now - 100) * 1000).toISOString() },
+      { number: newest.pr, sha: 'newest', title: 'newest', mergedAt: new Date((now - newest.age + 30) * 1000).toISOString() },
+    ],
+  });
+  // Oldest pairs at 14900s, newest at 30s; the other 198 inspected receipts stay open.
+  expect(await readGitMergeLatency(dir, '', now * 1000)).toMatchObject({
+    seconds: 7465, p90Seconds: 14900, paired: 2, stillOpen: 198, oldestOpenAgeSeconds: 14940,
+  });
+});

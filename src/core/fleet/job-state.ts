@@ -19,9 +19,9 @@ import { lstat, open, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export const JOB_STATE_VERSION = 1;
+const JOB_STATE_VERSION = 1;
 /** A log touched this recently means the worker is alive (dispatchd's recency window). */
-export const JOB_LOG_FRESH_MS = 180_000;
+const JOB_LOG_FRESH_MS = 180_000;
 
 export type JobStateName = 'running' | 'done' | 'idle' | 'unknown';
 export type JobResult = { kind: 'pr'; url: string } | { kind: 'empty' } | null;

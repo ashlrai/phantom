@@ -74,6 +74,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('does not count parked or comment rows as ready supply', () => {
@@ -96,6 +99,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('does not count parked rows or comments as runnable work', () => {
@@ -114,6 +120,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('keeps the CLI reader export compatible', () => {
@@ -134,6 +143,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('counts only bare and ready rows when the snapshot includes other statuses', () => {
@@ -152,6 +164,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('counts dispatcher rows by the market-resolved lane hint, not the lane column', () => {
@@ -178,6 +193,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('reports lane-open market rows once as openRows and never counts market-invalid rows', () => {
@@ -199,6 +217,32 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 2,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
+    });
+  });
+  it('counts a market hint naming no status lane as lane-open supply', () => {
+    const ready = [
+      // The market routes an unknown-lane hint like open work
+      // (unknown_preference override, identical eligibility): shared supply.
+      'RQ-GHOST\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":"ghost"}',
+      // A local-execution hint whose lane is not running is dead supply on
+      // every lane (local_execution_required), never open work.
+      'RQ-LOCALGHOST\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":"omlx"}',
+      'RQ-KEEP-A123456Q8\tphantom\tclaude-api\twork\t/prompt',
+    ].join('\n');
+    expect(findStarvedLanes(STATUS, ready)).toEqual({
+      lanes: [
+        { lane: 'claude-api', running: 1, target: 3, queued: 4, ready: 1, filler: 1, real: 0, blocked: null, scored: null, diskguarded: null },
+      ],
+      openRows: 1,
+      openFiller: 0,
+      openReal: 1,
+      diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('splits lane-open rows into filler and real under the same FILLER_ID rule', () => {
@@ -217,6 +261,9 @@ describe('findStarvedLanes', () => {
       openFiller: 1,
       openReal: 1,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('resolves a spec-less row through its router-queue envelope lane attr', () => {
@@ -263,6 +310,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 1,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('rejects malformed status', () => {
@@ -270,7 +320,7 @@ describe('findStarvedLanes', () => {
   });
   it('skips a lane at its shed launch ceiling', () => {
     const shed = JSON.stringify({ lanes: { codex: { running: 1, target: 3, effective_target: 1, queued: 4 } } });
-    expect(findStarvedLanes(shed, '')).toEqual({ lanes: [], openRows: 0, openFiller: 0, openReal: 0, diskGuardedRows: null });
+    expect(findStarvedLanes(shed, '')).toEqual({ lanes: [], openRows: 0, openFiller: 0, openReal: 0, diskGuardedRows: null, fleetStop: null, fleetStopWhy: null, admissionClosed: false });
     const room = JSON.stringify({ lanes: { codex: { running: 0, target: 3, effective_target: 1, queued: 4 } } });
     expect(findStarvedLanes(room, '')).toEqual({
       lanes: [
@@ -280,6 +330,9 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('reports openRows null when ready.tsv is absent', () => {
@@ -291,6 +344,9 @@ describe('findStarvedLanes', () => {
       openFiller: null,
       openReal: null,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
   });
   it('tallies work-market blocked codes over each starved lane\'s own ready rows', () => {
@@ -326,7 +382,26 @@ describe('findStarvedLanes', () => {
       openFiller: 0,
       openReal: 0,
       diskGuardedRows: null,
+      fleetStop: null,
+      fleetStopWhy: null,
+      admissionClosed: false,
     });
+  });
+  it('tallies a prototype-named journal reason code numerically', () => {
+    // MARKET_REASON_CODE admits 'constructor' — the one Object.prototype
+    // member matching its shape. The blocked tally must count it as an own
+    // numeric key: a plain `{}` tally resolving the inherited constructor
+    // through `?? 0` writes "function Object() { [native code] }1" — a
+    // string — into a field the report types as numbers.
+    const status = JSON.stringify({
+      last_tick: new Date(NOW).toISOString(),
+      lanes: { claude: { running: 1, target: 3, queued: 1 } },
+    });
+    const ready = 'RQ-A\tphantom\tclaude\twork\t/prompt';
+    const market = { slots: '{}', nowMs: NOW, emptySkips: new Map([['RQ-A', 'constructor']]) };
+    const { lanes } = findStarvedLanes(status, ready, null, NOW, market);
+    expect(lanes[0]!.blocked).toEqual({ constructor: 1 });
+    expect(typeof lanes[0]!.blocked!['constructor']).toBe('number');
   });
   it('scores only market-evaluated rows: tolerant dialects leave scored at zero', () => {
     const market = { slots: '{}', nowMs: NOW };
@@ -851,18 +926,52 @@ describe('cmdFleetLaneStarve', () => {
     expect(JSON.parse(lines[0]!).error).toContain('cannot be read');
   });
   it.each([
-    { paused: true },
-    { paused: 'operator pause' },
-    { admission: { cap: 3, running: 3 } },
-    { admission: { admit: false } },
-    { admission: { decision: 'stop', cap: 4, running: 3 } },
-    { admission: { gate_reason: 'disk guard' } },
-  ])('suppresses alerts under closed fleet admission (%j)', async (evidence) => {
+    { evidence: { paused: true }, stop: 'admission_stopped', why: 'pause file on' },
+    { evidence: { paused: 'operator pause' }, stop: 'admission_stopped', why: 'pause file: operator pause' },
+    { evidence: { admission: { cap: 3, running: 3 } }, stop: 'global_admission', why: 'fleet cap reached: running 3 >= cap 3' },
+    { evidence: { admission: { admit: false } }, stop: 'global_admission', why: null },
+    { evidence: { admission: { decision: 'stop', cap: 4, running: 3 } }, stop: 'global_admission', why: null },
+    { evidence: { admission: { gate_reason: 'disk guard' } }, stop: 'admission_stopped', why: 'admission gate: disk guard' },
+  ])('suppresses alerts under closed fleet admission ($evidence) and names the stop', async ({ evidence, stop, why }) => {
     writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({ ...JSON.parse(STATUS), ...evidence }));
     writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
     const { code, lines } = await run();
     expect(code).toBe(0);
-    expect(JSON.parse(lines[0]!)).toMatchObject({ lanes: [], open_rows: 1 });
+    // The empty lanes list is the stop's verdict, never an evaluated
+    // all-clear: fleet_stop/fleet_stop_why carry the recorded verdict and
+    // admission_closed marks the suppression itself.
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      lanes: [], open_rows: 1, admission_closed: true, fleet_stop: stop, fleet_stop_why: why,
+    });
+  });
+  it('reports a spent launch budget as a stop without suppressing lane verdicts', async () => {
+    // launched >= claim_limit is global_admission, but the market still ran:
+    // admission stays open, lanes are evaluated and a starved lane still
+    // reports — the stop fields explain the tick without claiming suppression.
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({
+      ...JSON.parse(STATUS),
+      launched_this_tick: ['RQ-A'],
+      admission: { claim_limit: 1 },
+    }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), READY);
+    const { code, lines } = await run();
+    expect(code).toBe(1);
+    expect(JSON.parse(lines[0]!)).toMatchObject({
+      admission_closed: false,
+      fleet_stop: 'global_admission',
+      fleet_stop_why: 'launch budget spent: 1 launches reached claim_limit 1',
+    });
+    expect(JSON.parse(lines[0]!).lanes).toMatchObject([{ lane: 'claude-api', target: 3 }]);
+  });
+  it('prints the fleet stop line instead of an all-clear when admission is closed', async () => {
+    writeFileSync(join(dir, 'queue', 'status.json'), JSON.stringify({ ...JSON.parse(STATUS), paused: 'operator pause' }));
+    writeFileSync(join(dir, 'queue', 'ready.tsv'), 'RQ-OPEN-1\tphantom\tclaude-api\twork\t/prompt\t{"preferred_lane":null}');
+    const { code, lines } = await run([]);
+    expect(code).toBe(0);
+    expect(lines).toEqual([
+      'Fleet admission stopped (pause file: operator pause): the launch gate kept this tick\'s work from starting; lane verdicts suppressed.',
+      '1 lane-open row(s) can run on any lane (0 filler + 1 real).',
+    ]);
   });
   it.each([
     { ts: new Date(NOW).toISOString(), cap: 4, running: 3 },
@@ -898,6 +1007,20 @@ describe('cmdFleetLaneStarve', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect((await run(['--bogus'])).code).toBe(2);
     expect((await run(['--help'])).code).toBe(0);
+    expect((await run(['--json', '--help'])).code).toBe(0);
+    expect((await run(['--help', '--json'])).code).toBe(0);
+  });
+  it('answers --json usage refusals with the report envelope on stdout', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    // --json can sit after the flag that fails, so the envelope reads it off
+    // raw argv — the same rule fleet supply's work mode follows.
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--json']]) {
+      const { code, lines } = await run(args);
+      expect(code).toBe(2);
+      expect(JSON.parse(lines[0]!)).toMatchObject({
+        schema: 'fleet.lane-starve.v1', readOnly: true, error: expect.stringContaining('Usage: ashlr fleet lane-starve'),
+      });
+    }
   });
   it('is registered', () => {
     expect(FLEET_SUBCOMMAND_LOADERS['lane-starve']).toBeTypeOf('function');

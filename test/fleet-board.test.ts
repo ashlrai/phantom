@@ -414,6 +414,27 @@ describe('phm fleet board --leader', () => {
     }
     expect(err).toHaveBeenCalled();
   });
+
+  it('answers a --json usage refusal with the board envelope on stdout', async () => {
+    const read = { readBoard: async () => ({ status: 'missing' as const, board: null }) };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // --json can sit after the flag that fails, so the refusal reads it off
+    // raw argv; stderr keeps the usage text and exit stays 2.
+    for (const args of [['--bogus', '--json'], ['--json', '--json'], ['--frame', '--json']]) {
+      log.mockClear();
+      expect(await cmdFleetLeaderBoard(args, read)).toBe(2);
+      expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+        schema: LEADER_BOARD_SCHEMA, readOnly: true,
+        error: 'Usage: phm fleet board --leader [--json] [--runs-dir DIR] [--frame <cli>]',
+      });
+      expect(err).toHaveBeenCalled();
+    }
+    // Without --json the refusal stays prose-only: nothing reaches stdout.
+    log.mockClear();
+    expect(await cmdFleetLeaderBoard(['--bogus'], read)).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+  });
 });
 
 describe('the tick records the board', () => {

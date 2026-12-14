@@ -61,6 +61,28 @@ export function marketBlockedCodes(value: unknown, waitingElsewhere: number): Re
   return out;
 }
 
+/**
+ * Bump one market reason code's count in a `Record<string, number>` tally.
+ * Reason codes reach these tallies only through the `MARKET_REASON_CODE`
+ * shape — journal-supplied strings such as a `skipped_empty` verdict's
+ * `reason` or an empty-retry lane block — and that shape admits
+ * `constructor`, the one Object.prototype member spelling it reaches. A
+ * plain `{}` tally resolves the inherited constructor through `in`,
+ * `!== undefined` and `?? 0` reads, and `+ by` then concatenates a string
+ * into a field every consumer types as a number; own-property checks keep
+ * every tally numeric. A code already counted still updates past the cap
+ * while a new one respects it. `cap` bounds distinct codes where the fold
+ * sets one (MAX_MARKET_CODES); pass null where the tally is bounded by its
+ * input rows instead — the per-tick derived maps the replay builds carry
+ * no code cap.
+ */
+export const bumpMarketCode = (tally: Record<string, number>, code: string, by = 1, cap: number | null = MAX_MARKET_CODES): void => {
+  const own = Object.hasOwn(tally, code);
+  if (!own && cap !== null && Object.keys(tally).length >= cap) return;
+  const prior = own ? (tally[code] ?? 0) : 0;
+  tally[code] = prior + by;
+};
+
 /** Usable lane observations in a decoded unfed_capacity row. */
 export function unfedTickLanes(row: Record<string, unknown>): { lane: string; slots: number; blocked: Record<string, number> }[] {
   if (!isRecord(row.lanes)) return [];
@@ -107,6 +129,27 @@ export function remoteLaneCap(lane: string): string | null {
   if (lane === 'codex' || lane.startsWith('codex-')) return 'codex';
   if (lane === 'claude' || (lane.startsWith('claude-') && lane !== 'claude-api')) return 'claude';
   return null;
+}
+/**
+ * Whether a market-resolved lane hint reads as lane-open supply for the
+ * lanes in `knownLanes` — the lane set the caller counts supply for
+ * (status.json's lanes, which mirror the dispatcher's view). work_market's
+ * choose() gives a hint naming no lane in its view (`pref not in view`,
+ * journaled `unknown_preference`) the same eligibility and ranking as an
+ * open row: `lane != pref` holds for every lane either way, the local
+ * lanes reject both spellings via `local_opt_in_required`, and no other
+ * eligibility check reads the hint — so the row routes exactly like open
+ * work and only the recorded override reason differs. Supply accounting
+ * must therefore count it as shared supply every non-local lane may take,
+ * never as hinted supply for a lane that does not run — and never drop it.
+ * The local-execution hints (`codex-local`, `omlx`) are the exception:
+ * with their lane absent from the view every lane rejects them
+ * `local_execution_required`, so they are dead supply, not open work.
+ * `hint` is a resolved non-empty hint; callers bucket `null`/empty
+ * themselves.
+ */
+export function marketHintIsOpen(hint: string, knownLanes: ReadonlySet<string>): boolean {
+  return !knownLanes.has(hint) && !LOCAL_LANES.has(hint);
 }
 const MAX_REQUIREMENTS = 8192;
 

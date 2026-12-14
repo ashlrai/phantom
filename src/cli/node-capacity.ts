@@ -55,7 +55,10 @@ function flagValues(args: string[], name: string): string[] {
  * more than once (route's --capacity documents and --exhausted lists); every
  * other valued flag takes exactly one value, so a repeat is a usage error
  * rather than a silently ignored second file — the same rule self-update's
- * flag table already follows. --flag=value counts as the same flag: the name
+ * flag table already follows. A bare flag follows the same once-only rule:
+ * --json and --outcomes-ledger are switches, so a doubled spelling is a
+ * usage error like every other `phm node` verb gives, never a silently
+ * accepted second --json. --flag=value counts as the same flag: the name
  * before the first '=' is what the tables match, a repeat across spellings is
  * still a duplicate, and a bare flag with '=' (--json=x) stays unknown. */
 function validate(args: string[], valued: string[], bare: string[], repeatable: readonly string[] = []): string | null {
@@ -75,7 +78,12 @@ function validate(args: string[], valued: string[], bare: string[], repeatable: 
       }
       continue;
     }
-    if (!bare.includes(arg)) return `unknown argument ${arg}`;
+    if (bare.includes(arg)) {
+      if (seen.has(arg)) return `${arg} was given more than once`;
+      seen.add(arg);
+      continue;
+    }
+    return `unknown argument ${arg}`;
   }
   return null;
 }
@@ -202,8 +210,19 @@ export async function writeCapacityDoc(path: string, doc: NodeCapacityDoc): Prom
   } catch (error) { await unlink(temp).catch(() => {}); throw error; }
 }
 
-function fail(json: boolean, command: string, message: string, exit = 2, code: 'usage' | 'error' = 'usage'): number {
+/** Verbs under this handler that never mutate state mark their JSON
+ * read-only, the same marker the node-fleet reads (status/list/plan/result)
+ * and the fleet reports print. `route` plans over caller-supplied files and
+ * writes nothing, so it is always marked. `capacity` writes only through
+ * --out, so its marker follows the would-be invocation instead: a bare
+ * measurement and a usage failure that names no --out carry readOnly, while
+ * an --out spelling — even one the validator rejects — stays unmarked
+ * because the command it names persists a document. */
+const READ_ONLY_VERBS = new Set(['route']);
+
+function fail(json: boolean, command: string, message: string, exit = 2, code: 'usage' | 'error' = 'usage', readOnly?: boolean): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...((readOnly ?? READ_ONLY_VERBS.has(command)) ? { readOnly: true } : {}),
     error: { code, message, fix: code === 'usage' ? `Run: phm node ${command} --help` : 'Check the reported path or input and retry.' } }));
   else console.error(message);
   return exit;
@@ -238,10 +257,14 @@ export function nodeCapacityText(doc: NodeCapacityDoc): string {
 
 export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof measureNode } = {}): Promise<number> {
   const json = args.includes('--json');
+  // --out is the verb's only write, so the readOnly marker follows its
+  // presence in argv — either spelling, even a malformed one the validator
+  // rejects — the same would-be-invocation rule lanes applies to --init.
+  const readOnly = !args.some(a => a === '--out' || a.startsWith('--out='));
   const problem = validate(args, ['--node', '--out', '--previous'], ['--json']);
-  if (problem) return fail(json, 'capacity', `${problem}\n${NODE_CAPACITY_USAGE}`);
+  if (problem) return fail(json, 'capacity', `${problem}\n${NODE_CAPACITY_USAGE}`, 2, 'usage', readOnly);
   const node = flagValues(args, '--node')[0];
-  if (node !== undefined && !NODE_DOC_ID.test(node)) return fail(json, 'capacity', 'invalid --node id');
+  if (node !== undefined && !NODE_DOC_ID.test(node)) return fail(json, 'capacity', 'invalid --node id', 2, 'usage', readOnly);
   const out = flagValues(args, '--out')[0];
   // --previous names the document swap growth and learned footprints are
   // measured against. An explicit file is an operator assertion that it
@@ -257,11 +280,11 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
     try {
       raw = await readRouteFile('--previous', explicitPrevious);
     } catch (error) {
-      return fail(json, 'capacity', error instanceof Error ? error.message : 'unreadable --previous');
+      return fail(json, 'capacity', error instanceof Error ? error.message : 'unreadable --previous', 2, 'usage', readOnly);
     }
     previous = parseNodeCapacityDoc(raw);
     if (previous === null) {
-      return fail(json, 'capacity', `--previous ${explicitPrevious} is not a ${NODE_CAPACITY_SCHEMA} document`);
+      return fail(json, 'capacity', `--previous ${explicitPrevious} is not a ${NODE_CAPACITY_SCHEMA} document`, 2, 'usage', readOnly);
     }
   } else if (out !== undefined) {
     const read = await readPreviousDoc(out);
@@ -275,7 +298,7 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
     const snapshot = await (deps.measure ?? measureNode)(node ? { node } : {});
     doc = computeNodeCapacity(snapshot, previous);
   } catch (error) {
-    return fail(json, 'capacity', error instanceof Error ? error.message : 'capacity measurement failed', 1, 'error');
+    return fail(json, 'capacity', error instanceof Error ? error.message : 'capacity measurement failed', 1, 'error', readOnly);
   }
   if (previousNote !== null) doc.basis.notes.push(previousNote);
   // A hostname that cannot form a node id (leading non-alphanumeric, empty)
@@ -284,15 +307,19 @@ export async function cmdNodeCapacity(args: string[], deps: { measure?: typeof m
   // --node was held to this same shape above, so only the hostname default
   // reaches here.
   if (!NODE_DOC_ID.test(doc.node)) {
-    return fail(json, 'capacity', 'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.');
+    return fail(json, 'capacity', 'This computer\'s hostname cannot form a node id; pass --node <id> explicitly.', 2, 'usage', readOnly);
   }
   if (out) {
-    try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the path is writable`, 1, 'error'); }
+    try { await writeCapacityDoc(out, doc); } catch { return fail(json, 'capacity', `could not write ${out}; check the path is writable`, 1, 'error', readOnly); }
   }
   // --json keeps the command envelope every node verb shares; the document's
   // own fields stay top-level, so stdout captured to a file still parses as a
   // phantom.node-capacity.v1 document for `phm node route --capacity`.
-  if (json) { console.log(JSON.stringify({ schemaVersion: 1, command: 'capacity', ...doc })); return 0; }
+  // readOnly marks the invocations that wrote nothing — a bare measurement;
+  // an --out call that persisted the document above stays unmarked. The field
+  // rides ahead of the document's own fields and parseNodeCapacityDoc ignores
+  // it, so a captured stdout still reads as a capacity document.
+  if (json) { console.log(JSON.stringify({ schemaVersion: 1, command: 'capacity', ...(readOnly ? { readOnly: true } : {}), ...doc })); return 0; }
   console.log(nodeCapacityText(doc));
   return 0;
 }
@@ -369,7 +396,7 @@ export async function cmdNodeRoute(args: string[]): Promise<number> {
     // fresh node can answer for stays null, never a fabricated zero.
     const runnable = fleetRunnable(docs, nowMs);
     if (json) {
-      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
+      console.log(JSON.stringify({ schemaVersion: 1, command: 'route', readOnly: true, schema: 'phantom.node-route.v1', plan, fleet_runnable: runnable,
         ...(ledger ? { outcomes_ledger: { state: ledger.state, truncated: ledger.truncated, authority_state: ledger.authority_state, path: ledger.path,
           providers: Object.keys(ledger.outcomes).length } } : {}) }));
     } else {

@@ -71,7 +71,12 @@ export async function readDailyReds(gh: Gh = defaultGh): Promise<Row[]> {
 
 export async function cmdFleetDailyReds(args: string[], deps: { gh?: Gh } = {}): Promise<number> {
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  if (args.length && (args.length !== 1 || args[0] !== '--json')) { process.stderr.write(`${usage}\n`); return 2; }
+  if (args.length && (args.length !== 1 || args[0] !== '--json')) {
+    // --json is read off raw argv since the failing token can precede it; the
+    // typed read-only envelope keeps a --json consumer off the stderr prose.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'daily-reds', readOnly: true, error: { code: 'usage', message: usage, fix: 'Run: phm fleet daily-reds --help' } }));
+    process.stderr.write(`${usage}\n`); return 2;
+  }
   const repos = await readDailyReds(deps.gh);
   if (args.includes('--json')) console.log(JSON.stringify({ v: 1, repos }));
   else {

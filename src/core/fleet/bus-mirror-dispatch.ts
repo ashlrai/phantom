@@ -15,13 +15,13 @@ import { appendBusInbox, inspectBusInbox, type BusInboxInspection, type BusInbox
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { BusEnvelope } from './bus-envelope.js';
 
-export const BUS_MIRROR_INTERVAL_MS = 30_000;
-export const BUS_MIRROR_HEADROOM_COUNT = 900;
-export const BUS_MIRROR_HEADROOM_BYTES = 0.9;
-export const BUS_MIRROR_EVENT_TEXT_MAX = 500;
+const BUS_MIRROR_INTERVAL_MS = 30_000;
+const BUS_MIRROR_HEADROOM_COUNT = 900;
+const BUS_MIRROR_HEADROOM_BYTES = 0.9;
+const BUS_MIRROR_EVENT_TEXT_MAX = 500;
 /** The widest feed page the mirror asks for; matches `clampLimit`'s ceiling and `readFleetBusFeed`'s own bound. */
-export const BUS_MIRROR_FEED_LIMIT_MAX = 500;
-export const BUS_MIRROR_JOB_RE = /\bRQ-PHX-[A-Z0-9]+/;
+const BUS_MIRROR_FEED_LIMIT_MAX = 500;
+const BUS_MIRROR_JOB_RE = /\bRQ-PHX-[A-Z0-9]+/;
 /** Lane names the dispatch log has ever used: the dispatcher's lanes plus the
  * current fleet engine ids. A whitespace-delimited token must match exactly. */
 export const BUS_MIRROR_KNOWN_LANES: ReadonlySet<string> = new Set([
@@ -202,7 +202,7 @@ export async function mirrorDispatchToBus(deps: MirrorDispatchDeps = {}): Promis
 /** Age bound past which a pending event counts as stalled: the mirror's own
  * 30s tick plus generous scheduling slack — anything older means passes are
  * not completing, not that one is mid-flight. */
-export const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
+const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
 /** Job tokens a lag verdict cites stay bounded like every other detail list. */
 const BUS_MIRROR_LAG_JOBS_MAX = 16;
 
@@ -456,6 +456,79 @@ export function readBusMirrorLagSync(options: BusMirrorLagSyncOptions = {}): Bus
   try { feed = readFeed({ runsDir: runsRoot, limit: BUS_MIRROR_FEED_LIMIT_MAX }); }
   catch { return { status: 'unavailable' }; }
   return busMirrorLagFromFeed(feed, { cursorFile, staleMs, nowMs });
+}
+
+/**
+ * The bus-health verdict `agents bus status`'s `busMirror` section and
+ * `work mine`'s `busMirror` section both serve — the
+ * `readBusMirrorLagSync` projection reduced to counts and the cursor's
+ * own state, never event text, job ids, envelope ids or bodies, so the
+ * two surfaces can never disagree about whether the dispatch→bus mirror
+ * is behind. `state` mirrors the read's own honesty: 'missing' a
+ * verified feed with no complete dispatch events (real zeros — nothing
+ * to mirror, and the cursor was never evaluated), 'unavailable' a feed
+ * or coverage that could not be proven (every count null, never a
+ * guessed 0), 'ok' the pending set was counted.
+ */
+export interface BusMirrorLagProbe {
+  /** 'missing' a verified feed with no complete dispatch events (nothing
+   * to mirror), 'unavailable' the feed or its coverage could not be
+   * proven, 'ok' the pending set was counted. */
+  state: 'missing' | 'unavailable' | 'ok';
+  /** Feed events the cursor has not covered inside the scanned window —
+   * the same proven-floor count the inbox reports when coverage was
+   * partial; 0 on a verified-missing feed (nothing to mirror), null when
+   * the pending set could not be proven. */
+  pending: number | null;
+  /** Pending events whose timestamp proves them older than the stale
+   * bound — the debt a live mirror would already have cleared; 0 on a
+   * verified-missing feed, null when the pending set could not be
+   * proven. */
+  stale: number | null;
+  /** The cursor file's state — 'present' a parsed position, 'missing' a
+   * verified-absent file, 'unreadable' present-but-invalid; null unless
+   * ok. */
+  cursor: 'present' | 'missing' | 'unreadable' | null;
+  /** ISO instant the oldest pending event proves — when the unmirrored
+   * debt began; null when nothing pending carries a parseable time or
+   * the read is not ok. */
+  pendingSince: string | null;
+  /** Parsed dispatch events beyond the shown page inside the scanned
+   * tail — the same proven-in-window count the feed reports; null when
+   * the file's coverage was not observed or the read is not ok. */
+  omitted: number | null;
+  /** The events file exceeded its read window, so older events were
+   * never observed; null when unobserved or the read is not ok. */
+  windowed: boolean | null;
+}
+
+/**
+ * The synchronous bus-health probe both bus surfaces share: the
+ * `readBusMirrorLagSync` verdict projected to `BusMirrorLagProbe`, total
+ * by contract — a throwing read or projection degrades to 'unavailable'
+ * with every count null, never a guessed count and never a thrown digest
+ * section.
+ */
+export function probeBusMirrorLagSync(options: BusMirrorLagSyncOptions = {}): BusMirrorLagProbe {
+  const unavailable: BusMirrorLagProbe = { state: 'unavailable', pending: null, stale: null,
+    cursor: null, pendingSince: null, omitted: null, windowed: null };
+  try {
+    const lag = readBusMirrorLagSync(options);
+    if (lag.status === 'ok') {
+      return { state: 'ok', pending: lag.pending, stale: lag.stale, cursor: lag.cursor,
+        pendingSince: lag.pendingSince, omitted: lag.omitted, windowed: lag.windowed };
+    }
+    // A verified feed with no complete events proves nothing pends —
+    // real zeros, the same verified-missing convention the sibling
+    // sections keep; the cursor was never evaluated.
+    if (lag.status === 'missing') {
+      return { state: 'missing', pending: 0, stale: 0, cursor: null,
+        pendingSince: null, omitted: null, windowed: null };
+    }
+    return unavailable;
+  } catch {
+    return unavailable;
+  }
 }
 
 // ---------------------------------------------------------------------------

@@ -36,6 +36,7 @@ import {
   packageManagerFor,
   parseLsofCwds,
   parseLsofListeners,
+  publicDevServer,
   readLaunchJson,
   readPackageScripts,
   readSessionCookie,
@@ -250,6 +251,44 @@ describe('artifacts', () => {
     expect(resolveArtifactFile([tmp], 'big.pdf')).toMatchObject({ ok: false, status: 413 });
     expect(resolveArtifactFile([tmp], 'hosts.html')).toMatchObject({ ok: false, status: 404 });
     expect(resolveArtifactFile([tmp], 'missing.html')).toMatchObject({ ok: false, status: 404 });
+  });
+});
+
+describe('dev servers — public root', () => {
+  let base: string;
+  let prevHome: string | undefined;
+  beforeEach(() => {
+    base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ashlr-preview-root-')));
+    prevHome = process.env.HOME;
+  });
+  afterEach(() => {
+    if (prevHome === undefined) delete process.env.HOME;
+    else process.env.HOME = prevHome;
+    fs.rmSync(base, { recursive: true, force: true });
+  });
+  const row = (root: string) => publicDevServer({
+    id: 'dev-x', label: 'npm run dev', url: 'http://localhost:5173/', port: 5173, source: 'package-json', running: true, root, command: 'npm run dev', cwd: root,
+  }).root;
+
+  it('names a root under home as ~/… with "/" even when HOME spells home differently from the native root', () => {
+    const home = path.join(base, 'me');
+    fs.mkdirSync(path.join(home, 'proj', 'app'), { recursive: true });
+    // HOME is an alias (a link; on Windows a junction, like an 8.3 short name);
+    // session roots are realpathSync.native, so they name the real folder.
+    const alias = path.join(base, 'alias');
+    fs.symlinkSync(home, alias, 'junction');
+    for (const spelling of [home, alias]) {
+      process.env.HOME = spelling;
+      expect(row(fs.realpathSync.native(path.join(home, 'proj', 'app')))).toBe('~/proj/app');
+    }
+  });
+
+  it('keeps a root outside home, or in a sibling that only shares its prefix, as it is', () => {
+    const home = path.join(base, 'me');
+    for (const dir of [home, `${home}agan`, path.join(base, 'elsewhere')]) fs.mkdirSync(dir, { recursive: true });
+    process.env.HOME = home;
+    expect(row(`${home}agan`)).toBe(`${home}agan`);
+    expect(row(path.join(base, 'elsewhere'))).toBe(path.join(base, 'elsewhere'));
   });
 });
 

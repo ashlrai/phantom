@@ -19,6 +19,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { parseRouterEvalDataset, type RouterEvalDataset } from '../core/eval/router-eval.js';
 import {
   evaluatePromptExperiment,
+  evaluatePromptExperimentCohort,
   formatPromptAbMarkdown,
   promotionsRegistry,
   type PromptAbReport,
@@ -137,7 +138,14 @@ export async function cmdEvalPrompts(args: string[], overrides: EvalPromptsCliDe
     }
   }
 
-  const report: PromptAbReport = evaluatePromptExperiment(dataset, spec, { now: deps.now });
+  // Evidence-shape selection, same rule the daemon's prompt-eval-sync
+  // applies: any frozen `arms` table means counterfactual replay; a
+  // dataset with none (e.g. `phm eval dataset --prompt-arms` output)
+  // measures the recorded-arm cohorts instead.
+  const hasCounterfactuals = dataset.jobs.some((j) => j.arms !== undefined);
+  const report: PromptAbReport = hasCounterfactuals
+    ? evaluatePromptExperiment(dataset, spec, { now: deps.now })
+    : evaluatePromptExperimentCohort(dataset, spec, { now: deps.now });
   const registry = promotionsRegistry(report);
 
   if (parsed.write !== undefined && !writeEvalJsonOutput(deps.writeFile, parsed.write, registry, deps.err, 'error: could not write the promotions file')) {

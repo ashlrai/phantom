@@ -18,7 +18,7 @@ vi.mock('../src/core/fleet/scorecard.js', () => ({ snapshotScorecardIfDue: mocks
 vi.mock('../src/core/learn/propose-sync.js', () => ({ syncHarnessProposals: mocks.proposeSync }));
 vi.mock('../src/core/fleet/regression-sentinel.js', () => ({ detectRegression: mocks.regression, bisectAndRevert: vi.fn() }));
 vi.mock('../src/core/learn/reflect.js', () => ({ runReflectionCycle: async () => ({
-  report: {}, reportPath: '/learn/reports/1.json',
+  report: { swarmsAnalyzed: 4, swarmsDone: 3, swarmsFailed: 1, successRate: 0.75, totalCostUsd: 1.5 }, reportPath: '/learn/reports/1.json',
   playbooks: { playbooks: [], persisted: [], local: true, didPersist: true },
   tuning: { suggestions: 0, hypothesesAccepted: [] as string[] },
 }) }));

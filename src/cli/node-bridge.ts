@@ -14,6 +14,18 @@ async function bridgeConfigLabel(): Promise<string> {
   } catch { return '~/.ashlr/node-bridge.json'; }
 }
 
+/** `$ASHLR_HOME/nodes` spelled for operators — the same home-contracted
+ * spelling the node store's own fleet-verb failures print, so a relocated
+ * $ASHLR_HOME names its real store instead of the default ~/.ashlr one.
+ * Resolved lazily so --help and healthy reports pay nothing; the documented
+ * spelling is the fallback when resolution itself fails. */
+async function nodesStoreDirLabel(): Promise<string> {
+  try {
+    const { ashlrHomePath } = await import('../core/cloud/store.js');
+    return ashlrHomePath('nodes');
+  } catch { return '~/.ashlr/nodes'; }
+}
+
 function text(r: NodeBridgeReport, fix: string | null): string {
   const head = `node bridge ${r.mode} owner=${r.owner ?? 'unset'} ${r.inert ? `inert: ${r.inert}` : 'active'}${r.held ? ` held: ${r.held}` : ''}`;
   return [head,
@@ -31,9 +43,15 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
   // once across spellings, an empty scope is no scope, and the boolean flags
   // never take a value.
   let owner: string | undefined, bad = false;
+  const seen = new Set<string>();
   for (let i = 0; i < args.length && !bad; i++) {
     const arg = args[i]!;
-    if (arg === '--json' || arg === '--apply') continue;
+    if (arg === '--json' || arg === '--apply') {
+      // The boolean switches are once-only like --owner: a doubled spelling is
+      // a usage error, the same refusal every other phm node verb gives.
+      if (seen.has(arg)) { bad = true; break; }
+      seen.add(arg); continue;
+    }
     const eq = arg.indexOf('=');
     const name = eq === -1 ? arg : arg.slice(0, eq);
     const inline = eq === -1 ? undefined : arg.slice(eq + 1);
@@ -63,7 +81,7 @@ export async function cmdNodeBridge(args: string[]): Promise<number> {
     if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'bridge',
       error: { code: 'error', message,
         fix: storeState
-          ? 'The node store file ~/.ashlr/nodes/nodes.json failed its integrity checks — unsafe file, damaged JSON, invalid state, or over the 16 MiB bound. Inspect it; if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.'
+          ? `The node store file ${await nodesStoreDirLabel()}/nodes.json failed its integrity checks — unsafe file, damaged JSON, invalid state, or over the 16 MiB bound. Inspect it; if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.`
           : `Check ${await bridgeConfigLabel()} and the node pool config.` } }));
     else console.error(message);
     return 1;

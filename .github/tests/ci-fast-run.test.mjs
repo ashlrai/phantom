@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   failedTestFiles,
   firstFailureLocation,
+  parseShardSpec,
   runEnv,
+  shardPlan,
   tapFailureSummary,
 } from '../scripts/ci-fast-run.mjs';
 import { plan } from '../scripts/ci-fast-select.mjs';
@@ -205,4 +207,41 @@ test('runEnv injects the 30000ms Windows Vitest timeout default without altering
   assert.equal(runEnv({ ASHLR_VITEST_TEST_TIMEOUT_MS: '12000' }, 'win32').ASHLR_VITEST_TEST_TIMEOUT_MS, '12000');
   assert.equal(runEnv({}, 'linux').ASHLR_VITEST_TEST_TIMEOUT_MS, undefined);
   assert.equal(runEnv({}, 'darwin').ASHLR_VITEST_TEST_TIMEOUT_MS, undefined);
+});
+
+test('parseShardSpec and shardPlan deterministically cover the full test inventory with zero drops or duplicates', () => {
+  assert.equal(parseShardSpec(''), null);
+  assert.deepEqual(parseShardSpec('1/2'), { index: 1, total: 2 });
+  assert.throws(() => parseShardSpec('0/2'), /Invalid CI_SHARD/);
+  assert.throws(() => parseShardSpec('3/2'), /Invalid CI_SHARD/);
+  assert.throws(() => parseShardSpec('bad'), /Invalid CI_SHARD/);
+
+  const full = {
+    mode: 'affected',
+    tests: [
+      'test/m49.fleet-status.test.ts',
+      'test/m49.fleet-status-part2.test.ts',
+      'test/m49.fleet-status-part3.test.ts',
+      'test/m49.fleet-status-part4.test.ts',
+      'test/universe-preparation-measurement-calibration.test.ts',
+    ],
+    web: ['src/web-ui/a.test.tsx', 'src/web-ui/b.test.tsx'],
+    node: ['.github/tests/ci-os-gates.test.mjs'],
+  };
+  const s1 = shardPlan(full, '1/2');
+  const s2 = shardPlan(full, '2/2');
+  assert.deepEqual([...s1.tests, ...s2.tests].sort(), [...full.tests].sort());
+  assert.deepEqual([...s1.web, ...s2.web].sort(), [...full.web].sort());
+  assert.deepEqual([...s1.node, ...s2.node].sort(), [...full.node].sort());
+  assert.equal(s1.tests.filter((f) => s2.tests.includes(f)).length, 0);
+
+  const fallback = {
+    mode: 'fallback',
+    shards: [['test/b.test.ts', 'test/a.test.ts'], ['test/d.test.ts', 'test/c.test.ts']],
+    web: [],
+    node: [],
+  };
+  const f1 = shardPlan(fallback, '1/2');
+  const f2 = shardPlan(fallback, '2/2');
+  assert.deepEqual([...f1.tests, ...f2.tests].sort(), ['test/a.test.ts', 'test/b.test.ts', 'test/c.test.ts', 'test/d.test.ts']);
 });

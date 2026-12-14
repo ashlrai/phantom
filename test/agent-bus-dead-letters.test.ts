@@ -240,6 +240,109 @@ describe('readBusDeadLetters', () => {
     }
   });
 
+  it('filters by thread label, reply citation and result outcome on the retained ORIGINAL body', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova');
+    // The v2 thread label lives on note/context bodies only — a work.post
+    // body's own thread field is never read by busBodyThread.
+    postLetter(options, 'dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'ops-alerts', text: 'lost note' } }));
+    postLetter(options, 'dl-context', deadLetterBody({ id: 'orig-context',
+      envelopeBody: { kind: 'context', thread: 'ops-alerts', text: 'lost context' } }));
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', thread: 'ops-alerts', jobId: 'RQ-1', text: 'lost post' } }));
+    // Any body's own inReplyTo field cites exactly; the replyTo alias is
+    // a different property and never counts.
+    postLetter(options, 'dl-reply', deadLetterBody({ id: 'orig-reply',
+      envelopeBody: { kind: 'note', inReplyTo: 'env-parent-1', text: 'lost reply' } }));
+    postLetter(options, 'dl-alias', deadLetterBody({ id: 'orig-alias',
+      envelopeBody: { kind: 'note', replyTo: 'env-parent-1', text: 'lost alias' } }));
+    // work.result bodies carry the outcome; a work.release body's
+    // released/completed vocabulary is a different kind entirely.
+    postLetter(options, 'dl-failed', deadLetterBody({ id: 'orig-failed',
+      envelopeBody: { kind: 'work.result', outcome: 'failed', jobId: 'RQ-2' } }));
+    postLetter(options, 'dl-complete', deadLetterBody({ id: 'orig-complete',
+      envelopeBody: { kind: 'work.result', outcome: 'complete' } }));
+    postLetter(options, 'dl-release', deadLetterBody({ id: 'orig-release',
+      envelopeBody: { kind: 'work.release', outcome: 'complete' } }));
+    // No provable fields — a keyless body, a dropped payload and an
+    // unparseable report all stay out of every body-derived match.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    const ids = (filter: { thread?: string; inReplyTo?: string; result?: 'reserved' | 'admitted' | 'complete' | 'failed' }) =>
+      ok(readBusDeadLetters({ ...base, ...filter })).letters.map(i => i.id);
+    // --thread keeps note/context bodies carrying the label, claim order
+    // is cursor order inside one band.
+    expect(ids({ thread: 'ops-alerts' })).toEqual(['dl-note', 'dl-context']);
+    expect(ids({ thread: 'job:RQ-1' })).toEqual([]);
+    // --in-reply-to is the own-property exact match — the replyTo alias
+    // body never lists.
+    expect(ids({ inReplyTo: 'env-parent-1' })).toEqual(['dl-reply']);
+    expect(ids({ inReplyTo: 'env-parent' })).toEqual([]);
+    // --result keeps work.result bodies reporting that outcome; the
+    // release body's 'complete' is not a result outcome.
+    expect(ids({ result: 'failed' })).toEqual(['dl-failed']);
+    expect(ids({ result: 'complete' })).toEqual(['dl-complete']);
+    expect(ids({ result: 'reserved' })).toEqual([]);
+    // Filters compose: --to still narrows inside the thread match.
+    expect(ok(readBusDeadLetters({ ...base, thread: 'ops-alerts', to: 'atlas' })).matched).toBe(2);
+    // Malformed values are invalid reads, never widened or empty pages.
+    for (const bad of ['has space', '', 'x'.repeat(129)]) {
+      expect(readBusDeadLetters({ ...base, thread: bad }), `thread ${bad}`).toMatchObject({ status: 'invalid' });
+      expect(readBusDeadLetters({ ...base, inReplyTo: bad }), `inReplyTo ${bad}`).toMatchObject({ status: 'invalid' });
+    }
+    for (const bad of ['bogus', 'FAILED', '']) {
+      expect(readBusDeadLetters({ ...base, result: bad as never }), `result ${bad}`).toMatchObject({ status: 'invalid' });
+    }
+  });
+
+  it('filters by repo scope on the retained ORIGINAL envelope body', () => {
+    const options = setup();
+    register(options.root, 'atlas', 'nova');
+    // A work.post body's own repo slug — the match is case-insensitive.
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', jobId: 'RQ-1', repo: 'Acme/App', text: 'lost announcement' } }));
+    // Repo-scoped claim keys on claim bodies name the same repo — a
+    // repo: key and a path: key both scope to it.
+    postLetter(options, 'dl-repo-key', deadLetterBody({ id: 'orig-repo-key',
+      envelopeBody: { kind: 'work.claim', claimKey: 'repo:acme/app', text: 'lost claim' } }));
+    postLetter(options, 'dl-path-key', deadLetterBody({ id: 'orig-path-key',
+      envelopeBody: { kind: 'work.claim', claimKey: 'path:acme/app:src/**', text: 'lost path claim' } }));
+    // A queue: key names no repo and never matches.
+    postLetter(options, 'dl-queue', deadLetterBody({ id: 'orig-queue',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9', text: 'lost queue claim' } }));
+    // A work.post announced for a different repo never matches.
+    postLetter(options, 'dl-other', deadLetterBody({ id: 'orig-other',
+      envelopeBody: { kind: 'work.post', repo: 'other/repo', text: 'lost other post' } }));
+    // No repo evidence — a keyless body, a dropped payload and an
+    // unparseable report all stay out of the repo match.
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+    postLetter(options, 'dl-dropped', deadLetterBody({ id: 'orig-dropped',
+      payloadDropped: true, withPayload: false }));
+    postLetter(options, 'dl-bare', deadLetterBody({ bare: true }));
+
+    const base = { root: options.root, now: options.now };
+    const ids = (repo: string) => ok(readBusDeadLetters({ ...base, repo })).letters.map(i => i.id);
+    // The work.post's own repo slug matches case-insensitively, and the
+    // repo:/path: claim keys scope to the same repo — claim order is
+    // cursor order inside one band.
+    expect(ids('acme/app')).toEqual(['dl-post', 'dl-repo-key', 'dl-path-key']);
+    expect(ids('ACME/APP')).toEqual(['dl-post', 'dl-repo-key', 'dl-path-key']);
+    expect(ids('other/repo')).toEqual(['dl-other']);
+    // A well-formed slug nothing scopes to is an honest empty match.
+    expect(ids('missing/repo')).toEqual([]);
+    // Filters compose: --to still narrows inside the repo match.
+    expect(ok(readBusDeadLetters({ ...base, repo: 'acme/app', to: 'atlas' })).matched).toBe(3);
+    // Malformed values are invalid reads, never widened or empty pages.
+    for (const bad of ['bogus', 'repo:', 'has space', '', 'a/b/c', 'repo:bad key/name']) {
+      expect(readBusDeadLetters({ ...base, repo: bad }), bad).toMatchObject({ status: 'invalid' });
+    }
+  });
+
   it('keeps only the --to agent and --with peer exchange on the ORIGINAL endpoints, either direction', () => {
     const options = setup();
     register(options.root, 'atlas', 'nova', 'ghost');
@@ -467,6 +570,77 @@ describe('agents bus dead-letters (cli)', () => {
     expect(none.json).toMatchObject({ matched: 0, letters: [] });
 
     const bad = await run(['dead-letters', '--job', 'has space'], options.root);
+    expect(bad.code).toBe(2);
+    expect(bad.json).toMatchObject({ status: 'invalid' });
+  });
+
+  it('filters by --thread, --in-reply-to and --result on the retained original body', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-note', deadLetterBody({ id: 'orig-note',
+      envelopeBody: { kind: 'note', thread: 'ops-alerts', text: 'lost note' } }));
+    postLetter(options, 'dl-reply', deadLetterBody({ id: 'orig-reply',
+      envelopeBody: { kind: 'note', inReplyTo: 'env-parent-1', thread: 'ops-alerts', text: 'lost reply' } }));
+    postLetter(options, 'dl-failed', deadLetterBody({ id: 'orig-failed',
+      envelopeBody: { kind: 'work.result', outcome: 'failed', jobId: 'RQ-2' } }));
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+
+    const byThread = await run(['dead-letters', '--thread', 'ops-alerts'], options.root);
+    expect(byThread.code).toBe(0);
+    expect(byThread.json).toMatchObject({ matched: 2 });
+    expect(byThread.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-note', 'dl-reply']);
+
+    const byReply = await run(['dead-letters', '--in-reply-to', 'env-parent-1'], options.root);
+    expect(byReply.code).toBe(0);
+    expect(byReply.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-reply']);
+
+    const byResult = await run(['dead-letters', '--result', 'failed'], options.root);
+    expect(byResult.code).toBe(0);
+    expect(byResult.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-failed']);
+
+    // The filters compose, and a value outside the vocabulary or label
+    // bound is refused before any store read — --result's enum check is a
+    // usage error, the label-bound pair an 'invalid' core result.
+    const composed = await run(['dead-letters', '--thread', 'ops-alerts', '--in-reply-to', 'env-parent-1'], options.root);
+    expect(composed.json).toMatchObject({ matched: 1 });
+    expect(composed.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-reply']);
+    const badResult = await run(['dead-letters', '--result', 'bogus'], options.root);
+    expect(badResult.code).toBe(2);
+    expect(badResult.json).toMatchObject({ error: 'invalid-argument' });
+    for (const args of [['--thread', 'has space'], ['--in-reply-to', 'has space']]) {
+      const bad = await run(['dead-letters', ...args], options.root);
+      expect(bad.code, args.join(' ')).toBe(2);
+      expect(bad.json).toMatchObject({ status: 'invalid' });
+    }
+  });
+
+  it('filters by --repo on the retained original body and refuses a malformed repo', async () => {
+    const options = setup(Date.now());
+    register(options.root, 'atlas', 'nova');
+    postLetter(options, 'dl-post', deadLetterBody({ id: 'orig-post',
+      envelopeBody: { kind: 'work.post', repo: 'Acme/App', text: 'lost announcement' } }));
+    postLetter(options, 'dl-claim', deadLetterBody({ id: 'orig-claim',
+      envelopeBody: { kind: 'work.claim', claimKey: 'path:acme/app:src/**' } }));
+    postLetter(options, 'dl-queue', deadLetterBody({ id: 'orig-queue',
+      envelopeBody: { kind: 'work.claim', claimKey: 'queue:job-9' } }));
+    postLetter(options, 'dl-keyless', deadLetterBody({ id: 'orig-keyless' }));
+
+    // The work.post's own repo slug matches case-insensitively and the
+    // path: claim key scopes to the same repo; the queue: key and the
+    // keyless body never match.
+    const byRepo = await run(['dead-letters', '--repo', 'acme/app'], options.root);
+    expect(byRepo.code).toBe(0);
+    expect(byRepo.json).toMatchObject({ matched: 2 });
+    expect(byRepo.json.letters.map((item: { id: string }) => item.id)).toEqual(['dl-post', 'dl-claim']);
+    const upper = await run(['dead-letters', '--repo', 'ACME/APP'], options.root);
+    expect(upper.json).toMatchObject({ matched: 2 });
+
+    // A well-formed slug nothing scopes to is an honest empty match, and
+    // a value outside the owner/name grammar is an invalid read.
+    const none = await run(['dead-letters', '--repo', 'missing/repo'], options.root);
+    expect(none.code).toBe(0);
+    expect(none.json).toMatchObject({ matched: 0, letters: [] });
+    const bad = await run(['dead-letters', '--repo', 'bogus'], options.root);
     expect(bad.code).toBe(2);
     expect(bad.json).toMatchObject({ status: 'invalid' });
   });

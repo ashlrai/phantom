@@ -23,6 +23,7 @@ import {
   foldSpendCosts,
   readLedgerFile,
   readLedgerTail,
+  readLedgerTailSync,
   readRouterOutcomes,
   ROUTER_OUTCOME_LEDGER_LIMIT,
   type CrossReviewDecisionEvidence,
@@ -984,6 +985,41 @@ describe('router outcome ledger (612S preservation)', () => {
     expect(byId.get('G5')).toMatchObject({ lane: 'delta', sublane: null, ab: null, arm: null });
   });
 
+  it('reads arm= as the experiment label, never the lane, on ab=-tagged rows', () => {
+    const fold = foldRouterOutcomes([
+      // dispatchd's metric() stamps the queue line's ab=/arm= attributes
+      // as a pair on every row it writes — including the lane-less row
+      // kinds (launch_terminal, dispatch_deferred, precheck_parked,
+      // launch_failed give_up) that carry no lane/pool field. There
+      // arm= is the experiment-arm label by definition: it joins the
+      // arm field and stays out of the lane|pool|arm fallback, so a
+      // terminal stamped row can neither erase the job's recorded lane
+      // nor lose its arm attribution.
+      '{"job":"H1","event":"claim","lane":"codex","ab":"EXP-9","arm":"treatment"}',
+      '{"job":"H1","event":"launch_terminal","ab":"EXP-9","arm":"treatment","reason":"spawn-failed"}',
+      // A job whose only rows are lane-less stamps keeps lane unknown —
+      // the arm name is evidence, not a lane.
+      '{"job":"H2","event":"dispatch_deferred","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","reason":"active-attempt","repeatOf":"H2"}',
+      '{"job":"H2","event":"recut_admission","ab":"EXP-9","arm":"candidate","repo":"ashlrai/phantom","action":"defer"}',
+      // The give_up launch_failed row is the same lane-less shape.
+      '{"job":"H3","event":"launch_failed","ab":"EXP-9","arm":"control","reason":"spawn_error","action":"give_up","attempt":1}',
+      // A malformed ab= proves no experiment context: arm= falls back
+      // to the lane alias exactly like an untagged row.
+      '{"job":"H4","event":"launch","ab":"has space","arm":"beta"}',
+      // An ab= tag alone (no arm= on the row) leaves the standing arm
+      // record alone — the pair is stamped together but each field
+      // joins on its own evidence.
+      '{"job":"H5","event":"claim","lane":"delta","ab":"EXP-9","arm":"control"}',
+      '{"job":"H5","event":"outcome","ab":"EXP-9"}',
+    ].join('\n'));
+    const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
+    expect(byId.get('H1')).toMatchObject({ lane: 'codex', ab: 'EXP-9', arm: 'treatment' });
+    expect(byId.get('H2')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'candidate' });
+    expect(byId.get('H3')).toMatchObject({ lane: null, ab: 'EXP-9', arm: 'control' });
+    expect(byId.get('H4')).toMatchObject({ lane: 'beta', ab: null, arm: null });
+    expect(byId.get('H5')).toMatchObject({ lane: 'delta', ab: 'EXP-9', arm: 'control' });
+  });
+
   it('skips RQ-BATCH-* session rows and folds member task_outcome words', () => {
     const fold = foldRouterOutcomes([
       // Session infrastructure: launch and finish rows keyed by the bundle
@@ -1594,6 +1630,47 @@ describe('router outcome ledger (612S preservation)', () => {
     symlinkSync(target, ledgerPath(linkRoot));
     expect(await readLedgerTail(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
     expect(await readLedgerFile(ledgerPath(linkRoot))).toEqual({ state: 'unreadable' });
+  });
+
+  it('sync tail reader keeps the same whole-line window as the async reader', async () => {
+    const root = runsDir('aaaa\nbbbb\ncccc\n');
+    // 'bbbb' begins a whole line inside the 10-byte window: the byte before
+    // the window proves it, so both readers keep it. The pre-dedup sync
+    // copies opened the window one byte later and dropped the line.
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('bbbb\ncccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 10)).toMatchObject({ text: 'bbbb\ncccc\n' });
+    // A window starting mid-line drops the partial 'bbbb' the same way.
+    expect(readLedgerTailSync(ledgerPath(root), 9)).toBe('cccc\n');
+    expect(await readLedgerTail(ledgerPath(root), 9)).toMatchObject({ text: 'cccc\n' });
+    // File fits the bound: whole text either way.
+    expect(readLedgerTailSync(ledgerPath(root), 15)).toBe('aaaa\nbbbb\ncccc\n');
+    expect(readLedgerTailSync(ledgerPath(root))).toBe('aaaa\nbbbb\ncccc\n');
+  });
+
+  it('sync tail reader uses byte boundaries and drops a parseable suffix of a cut line', () => {
+    const receipt = '{"job":"T1"}\n';
+    const root = runsDir(`é\n${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe(receipt);
+    writeFileSync(ledgerPath(root), `é${receipt}`);
+    expect(readLedgerTailSync(ledgerPath(root), Buffer.byteLength(receipt))).toBe('');
+  });
+
+  it('sync tail reader yields empty text when the window holds no newline', () => {
+    const root = runsDir('x'.repeat(20)); // one unterminated line, no '\n'
+    expect(readLedgerTailSync(ledgerPath(root), 10)).toBe('');
+  });
+
+  it('sync tail reader collapses every refusal to null', () => {
+    expect(readLedgerTailSync(join(runsDir(), 'metrics', 'jobs.jsonl'))).toBeNull();
+    const dirRoot = runsDir();
+    mkdirSync(ledgerPath(dirRoot), { recursive: true });
+    expect(readLedgerTailSync(ledgerPath(dirRoot))).toBeNull();
+    const linkRoot = runsDir();
+    const target = join(linkRoot, 'real.jsonl');
+    writeFileSync(target, '{"job":"S1"}\n');
+    mkdirSync(join(linkRoot, 'metrics'));
+    symlinkSync(target, ledgerPath(linkRoot));
+    expect(readLedgerTailSync(ledgerPath(linkRoot))).toBeNull();
   });
 
   it('leaves fixtures byte-identical and unmodified by reads', async () => {
@@ -2591,8 +2668,8 @@ describe('router outcome merge-events join', () => {
       mergeEvent(77, 'checks_passed'),
     ].map(row => JSON.stringify(row)).join('\n'));
     const crossReviews = new Map<string, CrossReviewEvidence>([
-      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
-      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-21T00:00:00Z' }],
+      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null }],
+      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-21T00:00:00Z', reasons: null }],
     ]);
     const { outcomes } = foldRouterOutcomes(rows.map(row => JSON.stringify(row)).join('\n'), { mergeEvents, crossReviews });
     const expectedKey = `ashlrai/phantom#${expectedPr}`;
@@ -3083,14 +3160,16 @@ describe('router outcome cross-review join', () => {
       // The qualifying rows for PR 7 — repo case canonicalizes to the
       // prKey pullRequestKey produces, and the newest recorded review wins.
       JSON.stringify(crossReview(7, 'reject', { repo: 'AshlrAI/Phantom', at: '2026-11-21T01:00:00Z' })),
-      JSON.stringify(crossReview(7, 'approve', { at: '2026-11-21T02:00:00Z' })),
+      // Reasons join deduplicated in recorded order under the closed
+      // vocabulary — the off-vocabulary entry drops, the repeat dedupes.
+      JSON.stringify(crossReview(7, 'approve', { at: '2026-11-21T02:00:00Z', reasons: ['correct-and-scoped', 'not-a-code', 'correct-and-scoped'] })),
       // An unparseable `at` keeps the verdict but nulls the timestamp.
       JSON.stringify(crossReview(8, 'failed', { at: 'not a time' })),
       // A PR no outcome claims joins nothing — the map never creates outcomes.
       JSON.stringify(crossReview(99, 'approve')),
     ].join('\n'));
-    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: '2026-11-21T02:00:00Z' } satisfies CrossReviewEvidence);
-    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'failed', at: null });
+    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: '2026-11-21T02:00:00Z', reasons: ['correct-and-scoped'] } satisfies CrossReviewEvidence);
+    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'failed', at: null, reasons: [] });
     expect(reviews.size).toBe(3);
   });
 
@@ -3111,9 +3190,9 @@ describe('router outcome cross-review join', () => {
       crossReview(9, 'reject', { at: newer }),
       crossReview(9, 'approve', { at: later }),
     ].map(row => JSON.stringify(row)).join('\n'));
-    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: newer });
+    expect(reviews.get('ashlrai/phantom#7')).toEqual({ outcome: 'approve', at: newer, reasons: [] });
     expect(reviews.has('ashlrai/phantom#8')).toBe(false);
-    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at: later });
+    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at: later, reasons: [] });
   });
 
   it.each([false, true])('withholds reviews tied across different heads (reverse: %s)', (reverse) => {
@@ -3135,8 +3214,8 @@ describe('router outcome cross-review join', () => {
     if (reverse) rows.reverse();
     const reviews = foldCrossReviews(rows.map(row => JSON.stringify(row)).join('\n'));
     expect(reviews.has('ashlrai/phantom#7')).toBe(false);
-    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'reject', at: later });
-    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at });
+    expect(reviews.get('ashlrai/phantom#8')).toEqual({ outcome: 'reject', at: later, reasons: [] });
+    expect(reviews.get('ashlrai/phantom#9')).toEqual({ outcome: 'approve', at, reasons: [] });
   });
 
   it('foldCrossReviewDecisions keeps only kind:decision rows under the schema with a bounded action and codes', () => {
@@ -3212,8 +3291,8 @@ describe('router outcome cross-review join', () => {
 
   it('joins cross_review through each job\'s newest unambiguous canonical PR claim only', () => {
     const reviews = new Map<string, CrossReviewEvidence>([
-      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z' }],
-      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-22T00:00:00Z' }],
+      ['ashlrai/phantom#42', { outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null }],
+      ['ashlrai/phantom#77', { outcome: 'approve', at: '2026-11-22T00:00:00Z', reasons: null }],
     ]);
     const fold = foldRouterOutcomes([
       // J1 claims PR 42 unambiguously -> joins.
@@ -3230,8 +3309,8 @@ describe('router outcome cross-review join', () => {
       '{"job":"J6","phase":"MERGED","pr_url":"https://github.com/ashlrai/phantom/pull/99"}',
     ].join('\n'), { crossReviews: reviews });
     const byId = new Map(fold.outcomes.map(o => [o.job_id, o]));
-    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00Z' });
-    expect(byId.get('J5')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-22T00:00:00Z' });
+    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00Z', reasons: null });
+    expect(byId.get('J5')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-22T00:00:00Z', reasons: null });
     for (const id of ['J2', 'J3', 'J4', 'J6']) {
       expect(byId.get(id)?.cross_review).toBeNull();
     }
@@ -3257,8 +3336,8 @@ describe('router outcome cross-review join', () => {
     const result = await readRouterOutcomes({ runsDir: root, ashlarDir: ashlar });
     expect(result).toMatchObject({ state: 'read', cross_review_state: 'read', cross_review_truncated: false });
     const byId = new Map(result.outcomes.map(o => [o.job_id, o]));
-    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-21T00:00:00.000Z' });
-    expect(byId.get('J2')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00.000Z' });
+    expect(byId.get('J1')?.cross_review).toEqual({ outcome: 'approve', at: '2026-11-21T00:00:00.000Z', reasons: [] });
+    expect(byId.get('J2')?.cross_review).toEqual({ outcome: 'reject', at: '2026-11-21T00:00:00.000Z', reasons: [] });
     // No claim, no join — unknown stays null, never a guessed review.
     expect(byId.get('J3')?.cross_review).toBeNull();
     expect(result.outcomes.map(o => o.job_id)).toEqual(['J1', 'J2', 'J3']);

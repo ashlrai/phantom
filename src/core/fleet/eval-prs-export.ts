@@ -32,8 +32,25 @@ export const EVAL_PRS_EXPORT_RELATIVE = join('metrics', 'eval-prs.json');
 export const evalPrsExportPath = (runsDir: string): string => join(runsDir, EVAL_PRS_EXPORT_RELATIVE);
 
 type ExportRow = { mergedAt: string };
-type State = 'dry-run' | 'written' | 'missing' | 'error' | 'degraded';
-type RepoReport = { repo: string; state: 'ok' | 'failed'; rows: number };
+export type EvalPrsExportState = 'dry-run' | 'written' | 'missing' | 'error' | 'degraded';
+export interface EvalPrsExportRepoReport { repo: string; state: 'ok' | 'failed'; rows: number }
+/** The producer's whole report — the pass journal and the CLI both read this shape. */
+export interface EvalPrsExportReport {
+  schema: string;
+  generatedAt: string;
+  apply: boolean;
+  repos: EvalPrsExportRepoReport[];
+  /** Rows kept in the newest-first preview (bounded by MAX_EXPORT_BYTES). */
+  rows: number;
+  /** Rows fetched across all scoped repos before the byte cap. */
+  fetchedRows: number;
+  /** Fetched rows the byte cap dropped. */
+  droppedRows: number;
+  bytes: number;
+  state: EvalPrsExportState;
+  detail: string | null;
+  path: string | null;
+}
 
 export interface ExportEvalPrsOptions {
   runsDir: string;
@@ -70,15 +87,15 @@ function readRows(raw: string | null, repo: string): ExportRow[] | null {
   }
 }
 
-export async function exportEvalPrs(options: ExportEvalPrsOptions) {
+export async function exportEvalPrs(options: ExportEvalPrsOptions): Promise<EvalPrsExportReport> {
   const { runsDir, signal, gh = realGh, discoverRepos = discoverFleetRepos } = options;
   const now = options.now?.() ?? new Date();
   const apply = options.apply === true;
-  const report = {
+  const report: Omit<EvalPrsExportReport, 'state' | 'detail' | 'path'> = {
     schema: 'fleet.eval-prs-export.v1', generatedAt: now.toISOString(), apply,
-    repos: [] as RepoReport[], rows: 0, fetchedRows: 0, droppedRows: 0, bytes: 0,
+    repos: [], rows: 0, fetchedRows: 0, droppedRows: 0, bytes: 0,
   };
-  const result = (state: State, detail: string | null = null, path: string | null = null) =>
+  const result = (state: EvalPrsExportState, detail: string | null = null, path: string | null = null): EvalPrsExportReport =>
     ({ ...report, state, detail, path });
   const cancelled = () => result('error', 'export cancelled');
   if (signal?.aborted) return cancelled();

@@ -35,7 +35,7 @@ import { DROP_JOB_LANES } from '../fleet/drop-job-writer.js';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { readyEnvelopeSpec, readyMarketLine, readySpecCell } from '../fleet/unfed-market.js';
-import { parseReadyRows, readReadyText, type ReadyRow } from '../fleet/ready-row-edit.js';
+import { parseReadyRowsReport, readReadyText, type ReadyRow } from '../fleet/ready-row-edit.js';
 import { readLaneTargets } from '../fleet/runs-lane-targets.js';
 import { replaceQueueText } from './dedupe.js';
 import { queueAgeText, type QueueActionRequest, type QueueActionV1, type QueueOrderMarket, type QueueOrderV1, type QueueSteerCode } from './order-types.js';
@@ -56,6 +56,7 @@ export class QueueSteerError extends Error {
       'lane-closed': 'That lane is unknown or held.',
       'queue-missing': 'The queue is unavailable.',
       'queue-busy': 'The queue is busy. Try again.',
+      'queue-too-large': 'The queue is too large to steer safely.',
     }[code]);
     this.name = 'QueueSteerError';
     this.status = code === 'job-not-found' ? 404 : code === 'lane-closed' ? 422 : 503;
@@ -128,7 +129,8 @@ async function openLanes(runsDir: string): Promise<string[]> {
 /** The queue in launch order. Throws QueueSteerError('queue-missing') when there is no ready.tsv. */
 export async function readQueueOrder(opts: QueueOrderOptions = {}): Promise<QueueOrderV1> {
   const runsDir = opts.runsDir ?? defaultRunsDir(), queueDir = join(runsDir, 'queue'), now = (opts.now ?? (() => new Date()))();
-  const rows = parseReadyRows(await readReadyText(join(queueDir, 'ready.tsv')).catch(missing));
+  const parsed = parseReadyRowsReport(await readReadyText(join(queueDir, 'ready.tsv')).catch(missing));
+  const rows = parsed.rows;
   const live = rows.filter(row => !parked(row));
   // A spec-less row's lane hint lives in its router-queue.md envelope; read it
   // once, and only when such a row is queued. Missing or over-bound leaves the
@@ -158,7 +160,8 @@ export async function readQueueOrder(opts: QueueOrderOptions = {}): Promise<Queu
       family: cycleOf(row.id)?.family ?? null, supersededBy: newer.get(`${repoKey(row.repo)}\n${row.id}`) ?? null, market,
     };
   }));
-  return { schema: 'queue.order.v1', version: 1, generatedAt: now.toISOString(), count: jobs.length, parked: rows.length - live.length, lanes: await openLanes(runsDir), jobs };
+  return { schema: 'queue.order.v1', version: 1, generatedAt: now.toISOString(), count: jobs.length, parked: rows.length - live.length, lanes: await openLanes(runsDir), jobs,
+    ...(parsed.truncated ? { truncated: true } : {}) };
 }
 
 /**
@@ -285,7 +288,11 @@ export async function steerQueue(req: QueueActionRequest, opts: QueueOrderOption
     const lock = await (opts.lock ?? flockReady)(queueDir);
     try {
       const text = await readReadyText(path).catch(missing);
-      const rows = parseReadyRows(text), live = rows.filter(row => !parked(row)), at = live.findIndex(row => row.id === req.id);
+      const parsed = parseReadyRowsReport(text);
+      // A truncated parse is only a prefix: planQueueAction's rewrite would
+      // silently drop every row past the bound. Refuse before any write.
+      if (parsed.truncated) throw new QueueSteerError('queue-too-large');
+      const rows = parsed.rows, live = rows.filter(row => !parked(row)), at = live.findIndex(row => row.id === req.id);
       // Spec-less rows resolve their lane hint through router-queue.md
       // envelopes; read it once per pass, only when a hint or a lane steer
       // needs it. Missing or over-bound leaves the lane column.

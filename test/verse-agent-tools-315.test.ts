@@ -18,6 +18,7 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { parse as parseToml } from 'smol-toml';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { claudeAdapter } from '../src/core/verse/adapters/claude.js';
@@ -57,9 +58,12 @@ import {
   codexVerseMcpOverrides,
   devinVerseMcpPayload,
   ensureGrokVerseMcp,
+  verseMcpClaudeConfigFile,
+  verseMcpRunDir,
   verseMcpTokenFile,
   withGrokVerseMcpSection,
 } from '../src/core/verse/verse-mcp-launch.js';
+import { assurePrivateStoragePath, trustAnchorFor } from '../src/core/util/private-storage.js';
 import { setVerseMcpTerminalDepsForTest, tools as terminalTools, keyBytes } from '../src/core/verse/verse-mcp-terminal.js';
 import { tools as browserTools } from '../src/core/verse/verse-mcp-browser.js';
 import {
@@ -105,6 +109,19 @@ function launch(engine: string, over: Partial<VerseSeatLaunch> = {}): VerseSeatL
   } as VerseSeatLaunch;
 }
 
+/**
+ * Privacy proof per host. POSIX: owner-only mode bits. Windows has none, so
+ * the REAL PowerShell adapter (never mocked here) must report the exact
+ * protected current-user + SYSTEM DACL, with a trusted ancestor chain.
+ */
+function expectPrivate(p: string, kind: 'file' | 'directory'): void {
+  if (process.platform === 'win32') {
+    expect(assurePrivateStoragePath(p, kind, 'inspect-existing', { anchorPath: trustAnchorFor(p) })).toEqual({ ok: true, reason: 'exact-private-dacl' });
+  } else {
+    expect(fs.statSync(p).mode & 0o777).toBe(kind === 'file' ? 0o600 : 0o700);
+  }
+}
+
 const terminalOn = (sessionId = 's1', mode: 'agent' | 'shared' = 'agent') => setAgentToolsGrant(sessionId, { terminal: mode }, SIDECAR);
 
 // ---------------------------------------------------------------------------
@@ -122,8 +139,9 @@ describe('per-seat injection', () => {
     expect(on).toContain('--strict-mcp-config');
     const file = on[on.indexOf('--mcp-config') + 1]!;
     expect(path.isAbsolute(file)).toBe(true);
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(path.dirname(file)).mode & 0o777).toBe(0o700);
+    expectPrivate(file, 'file');
+    expectPrivate(verseMcpTokenFile('s1'), 'file');
+    expectPrivate(path.dirname(file), 'directory');
     const cfg = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcpServers: Record<string, { url: string; headers: { Authorization: string } }> };
     expect(Object.keys(cfg.mcpServers)).toEqual(['ashlr-verse']);
     const token = cfg.mcpServers['ashlr-verse']!.headers.Authorization.replace('Bearer ', '');
@@ -131,6 +149,30 @@ describe('per-seat injection', () => {
     expect(turnForBearer(token)?.engine).toBe('claude');
     expect(on).toContain('--allowedTools=mcp__ashlr-verse');
     expect(on.slice(-2)).toEqual(['--', '-x']);
+  });
+
+  it('fails closed: a run directory that is not private gets no token file and no MCP config', () => {
+    // POSIX: group/other bits. Windows: a plain mkdir inherits its parent's
+    // DACL, which the real adapter refuses; an existing directory is never rewritten.
+    const dir = verseMcpRunDir();
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    try {
+      if (process.platform === 'win32') {
+        expect(assurePrivateStoragePath(dir, 'directory', 'inspect-existing', { anchorPath: trustAnchorFor(dir) }).ok).toBe(false);
+      } else {
+        fs.chmodSync(dir, 0o755);
+      }
+      terminalOn();
+      expect(claudeVerseMcpArgs('s1', 'claude')).toBeNull();
+      expect(codexVerseMcpOverrides('s1')).toEqual([]);
+      expect(devinVerseMcpPayload('s1')).toBeNull();
+      expect(fs.existsSync(verseMcpTokenFile('s1'))).toBe(false);
+      expect(fs.existsSync(verseMcpClaudeConfigFile('s1'))).toBe(false);
+      expect(fs.readdirSync(dir)).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('local seats get the same, under their own engine', () => {
@@ -160,9 +202,12 @@ describe('per-seat injection', () => {
       ]);
       expect(keys.every((k) => strictConfigVerified.includes(k))).toBe(true);
       const tokenFile = verseMcpTokenFile('s1');
-      expect(mcp.join('\n')).toContain(tokenFile);
+      // Each override is TOML (Codex's -c format): on Windows the path is a
+      // basic string with escaped separators, so decode before comparing.
+      const decoded = parseToml(mcp.join('\n')) as { mcp_servers: Record<string, { env: Record<string, unknown> }> };
+      expect(decoded.mcp_servers['ashlr-verse']!.env.ASHLR_VERSE_MCP_TOKEN_FILE).toBe(tokenFile);
       const stored = JSON.parse(fs.readFileSync(tokenFile, 'utf8')) as { token: string; url: string };
-      expect(fs.statSync(tokenFile).mode & 0o777).toBe(0o600);
+      expectPrivate(tokenFile, 'file');
       expect(argv.join('\n')).not.toContain(stored.token);
       expect(stored.url).toBe('http://127.0.0.1:7777/api/verse/agent-tools/mcp');
       expect(turnForBearer(stored.token)?.engine).toBe('codex');

@@ -28,20 +28,27 @@ export function formatLaneModelDrift(report: LaneModelDriftReport, all = false):
 }
 
 export async function cmdFleetLaneModelDrift(args: string[]): Promise<number> {
-  const bad = rejectUnknownOptions(args, { flags: ['--all', '--json'], values: ['--runs-dir', '--models'] });
-  if (bad) {
-    process.stderr.write(red('error: ') + `fleet lane-model-drift: ${bad.message}\n${USAGE}\n`);
+  // --help prints usage and exits 0 without reading, the same contract every
+  // sibling lane verb keeps — without it the flag fell into the unknown-option
+  // refusal and `phm fleet lane-model-drift --help` exited 2.
+  if (args.includes('--help') || args.includes('-h')) { console.log(USAGE); return 0; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet read verbs follow. The
+  // drift report is read-only, so the envelope carries readOnly.
+  const refuse = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-model-drift', readOnly: true,
+      error: { code: 'usage', message: `fleet lane-model-drift: ${message}`, fix: 'Run: phm fleet lane-model-drift --help' } }));
+    process.stderr.write(red('error: ') + `fleet lane-model-drift: ${message}\n${USAGE}\n`);
     return 2;
-  }
+  };
+  const bad = rejectUnknownOptions(args, { flags: ['--all', '--json'], values: ['--runs-dir', '--models'] });
+  if (bad) return refuse(bad.message);
   const opts: { runsDir?: string; modelsPath?: string } = {};
   for (const [flag, key] of [['--runs-dir', 'runsDir'], ['--models', 'modelsPath']] as const) {
     const at = args.indexOf(flag);
     if (at < 0) continue;
     const value = args[at + 1];
-    if (!value || !isAbsolute(value)) {
-      process.stderr.write(red('error: ') + `fleet lane-model-drift: ${flag} requires an absolute path\n`);
-      return 2;
-    }
+    if (!value || !isAbsolute(value)) return refuse(`${flag} requires an absolute path`);
     opts[key] = value;
   }
   const report = laneModelDrift(await getLaneModelSnapshot(opts), KNOWN_MODELS);

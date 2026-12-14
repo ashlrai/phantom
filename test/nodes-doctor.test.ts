@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdNodes } from '../src/cli/nodes.js';
 import { NODES_DOCTOR_SCHEMA, doctorText, localProbe, readNodesDoctor, type NodeProbe, type NodeProbeReply } from '../src/core/fleet/nodes-doctor.js';
-import { executableFile } from '../src/core/drive/nodes/provider-binary.js';
+import { executableFile, providerSessionEnv } from '../src/core/drive/nodes/provider-binary.js';
 import type { NodesRegistry, NodesViewDeps } from '../src/core/fleet/nodes-view.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00Z');
@@ -47,9 +47,38 @@ describe('readNodesDoctor', () => {
     const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
       probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
     expect(report.schema).toBe(NODES_DOCTOR_SCHEMA);
+    expect(report.readOnly).toBe(true);
     const studio = report.nodes.find(n => n.name === 'studio-mac')!;
     expect(studio).toMatchObject({ reachable: true, diskFreeGb: 120, repos: ['phantom', 'ashlr-md'], missingRepos: [], gaps: [], unknowns: [], ready: true });
     expect(studio.lanes.map(l => l.status)).toEqual(['ready', 'ready', 'ready', 'ready', 'ready']);
+  });
+
+  it('a live node with a stale heartbeat is a gap, never "ready for jobs"', async () => {
+    // renewClaim keeps expiresAt fresh without beating, so a node working one
+    // claim under `renew --watch` alone stays session-live while the router
+    // offers it no new work — the heartbeatStale verdict `phm node status`
+    // prints. Every lane, disk and repo check can pass and the row must
+    // still not certify readiness for jobs it cannot be assigned.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [
+          { nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['codex'], slots: 1 },
+          { nodeId: 'studio-mac', session: 1, heartbeatAt: NOW - 400_000, expiresAt: NOW + 30_000,
+            caps: ['claude', 'codex', 'devin', 'gemini', 'omlx'], slots: 2 },
+        ],
+        leader: null, jobs: [] } };
+    const report = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    const studio = report.nodes.find(n => n.name === 'studio-mac')!;
+    expect(studio.gaps).toEqual(['studio-mac: Phantom is running but its heartbeat is stale — the router offers it no new work until it beats again; on that computer keep its node beat (or pool worker) alive — `phm node status` there names the session.']);
+    expect(studio.ready).toBe(false);
+    // The same record with a fresh heartbeat stays ready — the gap is the
+    // staleness, not the membership or the lanes.
+    const fresh = await readNodesDoctor({ view: { ...deps([['studio-mac', true]]), readRegistry: () => ({ ...pool, state: { ...pool.state!,
+      nodes: pool.state!.nodes.map(n => n.nodeId === 'studio-mac' ? { ...n, heartbeatAt: NOW - 2_000 } : n) } }) },
+      probe: fake({ 'home-mac': healthy(), 'studio-mac': healthy() }) });
+    expect(fresh.nodes.find(n => n.name === 'studio-mac')).toMatchObject({ gaps: [], ready: true });
   });
 
   it('missing CLI: one plain install line', async () => {
@@ -183,6 +212,32 @@ describe('readNodesDoctor', () => {
     const peer = report.nodes.find(n => n.name === 'node-b')!;
     expect(peer.gaps.filter(g => g.includes('oMLX'))).toEqual([]);
     expect(refusedFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('a refused endpoint on a machine with no `omlx` CLI names the install before `omlx serve`', async () => {
+    // The lane probe already proved the `omlx` binary absent — the same
+    // verdict every other surface's cli check pays — so the endpoint fix
+    // cannot stop at `omlx serve`: the serve step has no CLI to run from.
+    // The gap line upgrades to install-then-serve, the wording `phm node
+    // lanes`, the join reply and contributor status print for the same
+    // machine state; an installed CLI keeps the serve-only remedy (the
+    // healthy() case above).
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'home-mac', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['omlx'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const refusedFetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'),
+        { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:8000'), { code: 'ECONNREFUSED' }) });
+    });
+    const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: refusedFetch as unknown as typeof fetch } });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toContain('home-mac: local-model is advertised but no oMLX server answered — the advertised caps cannot serve jobs until the `omlx` CLI is installed and `omlx serve` runs (docs/OMLX-SMALL-MACS.md).');
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.ready).toBe(false);
   });
 
   it('a live oMLX endpoint clears the gap, and a computer advertising no local caps never pays the probe', async () => {
@@ -549,6 +604,46 @@ describe('advertised-scope verdicts', () => {
     expect(self.ready).toBe(true);
   });
 
+  it('an advertised cap that near-misses a known lane spelling is a caveat, never a gap', async () => {
+    // The join's capSuggestions warning is a one-shot reply and caps are
+    // frozen at join — without this caveat a `--caps claudee` node reads
+    // ready while the lane it meant takes nothing. The check is the same
+    // pure vocabulary match the join and `phm node status` run (no probe),
+    // so it is exact for peers too, and it stays a caveat: capability names
+    // are open, so `ready` does not wait on a spelling guess.
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['codex', 'claudee', 'gkemini'])),
+      probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes[0]!;
+    expect(self.caveats).toContain("home-mac: advertised caps that look like misspellings of known lanes — 'claudee' looks like 'claude', 'gkemini' looks like 'gemini'; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed).");
+    expect(self.gaps).toEqual([]);
+    expect(self.ready).toBe(true);
+    // A peer's advertisement gets the same caveat with no probe at all — the
+    // advertised names are all the check reads, and with no probe answering
+    // it is the row's only caveat.
+    const pool: NodesRegistry = { source: 'pool-witness', selfNode: 'home-mac',
+      pool: { owner: 'acme', primary: 'primary-mac', backup: 'backup-mac' }, state: {
+        version: 'drive.nodes.v1', sequence: 1, observedAt: NOW - 1_000,
+        nodes: [{ nodeId: 'node-d', session: 1, heartbeatAt: NOW - 2_000, expiresAt: NOW + 30_000, caps: ['claudee'], slots: 1 }],
+        leader: null, jobs: [] } };
+    const peer = await readNodesDoctor({ view: { ...deps([['node-d', true]]), readRegistry: () => pool },
+      probe: fake({ 'home-mac': healthy() }) });
+    const d = peer.nodes.find(n => n.name === 'node-d')!;
+    expect(d.caveats).toEqual(["node-d: advertised caps that look like misspellings of known lanes — 'claudee' looks like 'claude'; a job requiring the corrected name will not route to it. Re-join --caps naming it on that computer if one was meant (capability names are open — the join stands as typed)."]);
+  });
+
+  it('an advertised local-model lane with no oMLX binary names oMLX and its commissioning doc', async () => {
+    // home-mac advertises the omlx cap but the probe found no `omlx` binary:
+    // the fix names the software and its doc — "Install it" would not say
+    // what the lane needs. The endpoint answers so only the install gap fires.
+    const upFetch = async () => new Response(JSON.stringify({ data: [{ id: 'm' }] }), { status: 200 });
+    const report = await readNodesDoctor({ view: selfView(poolWithSelf(['omlx'])),
+      probe: fake({ 'home-mac': healthy({ 'local-model': { installed: false, signedIn: false } }) }),
+      omlxEndpoint: { fetch: upFetch as unknown as typeof fetch } });
+    const self = report.nodes[0]!;
+    expect(self.gaps).toContain('home-mac: local-model is not installed. Install oMLX (docs/OMLX-SMALL-MACS.md) on that computer.');
+    expect(self.gaps.filter(g => g.includes('oMLX server'))).toEqual([]);
+  });
+
   it('a community CLI the probe finds installed but the node never advertised gets a lane row and a --caps caveat', async () => {
     // home-mac joined advertising aider only; the probe also found goose
     // installed. The unadvertised lane is real capacity — listed honestly —
@@ -650,6 +745,26 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['droid']!.reason).toBeUndefined();
   });
 
+  it('local-model is the oMLX lane: ollama or llama-server alone is not installed, the commissioning venv is', () => {
+    // The lane's caps are the oMLX family capServesLane maps to local-model —
+    // only `omlx`, the CLI `omlx serve` runs from, backs them, so an
+    // ollama/llama-server install must not read as this lane ready. The
+    // documented commissioning venv sits outside binaryCandidates' allowlist
+    // but is still a real install. homeOnly scopes presence to the scratch
+    // home so host binaries cannot leak a verdict.
+    const homeOnly = (path: string) => path.startsWith(home) && executableFile(path);
+    touch('ollama');
+    touch('llama-server');
+    let reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: false, signedIn: false });
+
+    const venvBin = join(home, '.local', 'share', 'ashlr', 'omlx-venv', 'bin');
+    mkdirSync(venvBin, { recursive: true });
+    writeFileSync(join(venvBin, 'omlx'), '#!/bin/sh\n', { mode: 0o755 });
+    reply = localProbe(runFn(() => ({ status: 0 })), home, homeOnly);
+    expect(reply.lanes['local-model']).toMatchObject({ installed: true, signedIn: true });
+  });
+
   it('a community CLI path that is not an executable file is not installed', () => {
     // join's installedClis/unverifiedCaps require an executable regular file;
     // the doctor probe takes the same rule through its `executable` seam, so a
@@ -664,6 +779,25 @@ describe('localProbe lane verdicts', () => {
     expect(reply.lanes['aider']).toMatchObject({ installed: true, signedIn: 'unknown' });
     expect(reply.lanes['goose']).toMatchObject({ installed: false, signedIn: false });
     expect(reply.lanes['droid']).toMatchObject({ installed: false, signedIn: false });
+  });
+
+  it('provider --version and sign-in probes run under the session env, not a bare PATH/HOME', () => {
+    // probeProviderStates — the join reply's and `phm node status`/`list`'s
+    // providerSignIn read — spawns the same `claude auth status`/`codex login
+    // status` commands under providerSessionEnv, the scrubbed env that keeps
+    // USER/LOGNAME and the CLI-home vars a login lives under. A bare
+    // {PATH, HOME} env here could read a signed-in machine as signed-out
+    // while those surfaces reported ok. Every probe call must carry that
+    // session env with HOME pinned to the probed home.
+    const envs: NodeJS.ProcessEnv[] = [];
+    const run = vi.fn((_binary: string, _args: string[], opts?: { env?: NodeJS.ProcessEnv }) => {
+      envs.push(opts?.env ?? {});
+      return { status: 0 };
+    }) as unknown as typeof spawnSync;
+    localProbe(run, home);
+    expect(envs.length).toBeGreaterThan(0);
+    const expected = { ...providerSessionEnv(), HOME: home };
+    for (const env of envs) expect(env).toEqual(expected);
   });
 });
 
@@ -692,6 +826,56 @@ describe('the report join path', () => {
     const report = await readNodesDoctor({ view: { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } },
       probe: fake({ 'home-mac': healthy() }) });
     expect(report.join).toBeNull();
+  });
+
+  it('a broken standalone node store marks this computer not ready — the verbs that read it refuse', async () => {
+    // nodes/nodes.json failing its integrity checks makes every `phm node`
+    // verb that reads it refuse, so lane, disk and repo readiness cannot
+    // leave the row "ready for jobs": the gap names the repair and `ready`
+    // goes false. The default poolRole read finds no pool config in the
+    // hermetic home — the standalone case.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }) });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([
+      'home-mac: this computer\'s node registry could not be read — the store file failed its integrity checks, so the `phm node` verbs that read it refuse until it is repaired; inspect the file the `phm node` error names and, if it cannot be repaired, move it aside and rejoin — the store never resets its records on its own.',
+    ]);
+    expect(self.ready).toBe(false);
+    expect(doctorText(report)).toContain('fix: home-mac: this computer\'s node registry could not be read');
+  });
+
+  it('a broken backup witness store blocks the same way — its verbs read it locally', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'backup' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps.some(g => g.includes('node registry could not be read'))).toBe(true);
+    expect(self.ready).toBe(false);
+  });
+
+  it('a pool config that cannot be read counts as blocking — the verbs refuse on it too', async () => {
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }),
+      poolRole: () => { throw new Error('Invalid node pool config'); } });
+    expect(report.nodes.find(n => n.name === 'home-mac')!.ready).toBe(false);
+  });
+
+  it('a pool primary\'s unreadable display mirror does not mark it unready — the verbs reach the witness over SSH', async () => {
+    // primary-mirror.json is evidence only — "no path loads this as
+    // authority" — so its corruption degrades `phm nodes` while join, beat
+    // and pull still work over the SSH witness: the row keeps its honest
+    // lane verdict instead of a false not-ready.
+    const broken = { ...deps([]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => 'primary' });
+    const self = report.nodes.find(n => n.name === 'home-mac')!;
+    expect(self.gaps).toEqual([]);
+    expect(self.ready).toBe(true);
+  });
+
+  it('the broken-store gap is this computer\'s own — peers keep their own verdicts', async () => {
+    const broken = { ...deps([['node-d', true]]), readRegistry: () => { throw new Error('unreadable'); } };
+    const report = await readNodesDoctor({ view: broken, probe: fake({ 'home-mac': healthy() }), poolRole: () => null });
+    const peer = report.nodes.find(n => n.name === 'node-d')!;
+    expect(peer.gaps.some(g => g.includes('node registry could not be read'))).toBe(false);
   });
 
   it('the empty fleet text names the real join command for each registry kind', async () => {

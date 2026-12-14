@@ -33,6 +33,7 @@ export interface LaneStreak {
 }
 export interface LaneEmptyStreaksV1 {
   v: 1;
+  readOnly: true;
   generatedAt: string;
   source: 'ok' | 'unavailable';
   windowMinutes: number;
@@ -55,7 +56,7 @@ const EMPTY_KINDS = new Set(['EMPTY_DONE', 'EMPTY', 'SKIPPED-EMPTY', 'DONE-NOOP'
 const TRACKED = new Set(['LAUNCH', 'PUBLISHED', ...EMPTY_KINDS]);
 
 /** One LAUNCH line paired with its first terminal event (PUBLISHED or an empty kind). */
-export interface LaunchOutcome {
+interface LaunchOutcome {
   job: string;
   lane: string;
   ms: number;
@@ -69,9 +70,13 @@ type Launch = LaunchOutcome;
 /** Same wall-time-as-UTC convention as parseDispatchEvents: the log's local
  *  timestamps carry no zone, so `...Z` keeps every row on one clock. */
 function eventMs(date: string, clock: string): number {
-  if (!CLOCK.test(clock)
-    || new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) !== date) return NaN;
-  return Date.parse(`${date}T${clock}Z`);
+  if (!CLOCK.test(clock)) return NaN;
+  // An impossible date (month 99, day 00) is an Invalid Date and toISOString
+  // throws on it — guard the instant before formatting, the same rule
+  // dispatchTimestampMs applies.
+  const midnight = new Date(`${date}T00:00:00Z`);
+  return Number.isFinite(midnight.getTime()) && midnight.toISOString().slice(0, 10) === date
+    ? Date.parse(`${date}T${clock}Z`) : NaN;
 }
 
 /**
@@ -176,6 +181,7 @@ export function laneEmptyStreaks(text: string, nowMs: number, windowMinutes = LA
 
   return {
     v: 1,
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     source: 'ok',
     windowMinutes: minutes,

@@ -160,6 +160,8 @@ export interface SwapoutSyncResult {
   appended: number;
   /** True when the sample's sampled_at was already recorded. */
   duplicate: boolean;
+  /** Bounded failure text when state is 'error'; absent otherwise. */
+  error?: string;
 }
 
 function syncResult(
@@ -255,8 +257,8 @@ export async function syncSwapoutSamples(opts: SwapoutSyncOptions = {}): Promise
       memstatState: 'healthy', ledgerState, ledgerTruncated,
       sampledAt: sample.sampledAt, appended: 1,
     });
-  } catch {
-    return syncResult('error');
+  } catch (err) {
+    return { ...syncResult('error'), error: err instanceof Error ? err.message : String(err) };
   }
 }
 

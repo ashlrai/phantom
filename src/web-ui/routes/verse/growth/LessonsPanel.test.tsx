@@ -28,7 +28,7 @@ function lessons(over: Partial<LessonsStateV1> = {}): LessonsStateV1 {
       candidates: 1, modelAssisted: false,
     }],
     endKinds: { 'verify-failed': 1 },
-    causes: [{ code: 'verify:test', label: 'Tests failed', count: 3, bySource: { fleet: 2, cloud: 1, leader: 0 } }],
+    causes: [{ code: 'verify:test', label: 'Tests failed', count: 3, bySource: { fleet: 2, cloud: 1, leader: 0, 'outside-pr': 0 } }],
     windowDays: 30,
     knowledge: {
       pending: [note('kn_0000000000000001', 'Run npm test in widget before proposing parser fixes.', 'pending', { seen: 3 })],
@@ -113,7 +113,7 @@ describe('LessonsPanel', () => {
 
 describe('lessons model', () => {
   it('causeChart stacks by source; parseScopeForm validates', () => {
-    expect(causeChart(lessons().causes)).toEqual({ categories: ['Tests failed'], values: [[2, 1, 0]] });
+    expect(causeChart(lessons().causes)).toEqual({ categories: ['Tests failed'], values: [[2, 1, 0, 0]] });
     expect(parseScopeForm('', 'src/**, docs/*.md', 'fix, tests')).toEqual({ repo: null, pathGlobs: ['src/**', 'docs/*.md'], taskKinds: ['fix', 'tests'] });
     expect(parseScopeForm('not a repo', '', '')).toBeNull();
     expect(parseScopeForm('a/b', '../x', '')).toBeNull();

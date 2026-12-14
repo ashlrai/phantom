@@ -83,7 +83,8 @@ describe('fleet_bus_dead_letters argument parsing', () => {
     const parsed = parseFleetBusDeadLettersArgs({
       limit: 10, reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
       to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-      job: 'RQ-100', key: 'repo:acme/app', priority: 'P0', since: '1800000000000', before: '1700000000000',
+      job: 'RQ-100', key: 'repo:acme/app', thread: 'ops-alerts', inReplyTo: 'env-parent-1',
+      result: 'failed', repo: 'Acme/App', priority: 'P0', since: '1800000000000', before: '1700000000000',
       contains: '  Exhausted   Report ',
     });
     expect(parsed).toMatchObject({
@@ -91,7 +92,8 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       filters: {
         reason: 'expired', id: 'dl-abc', from: 'agent:boss', excludeFrom: 'agent:spammer',
         to: 'agent:worker', with: 'agent:peer', channel: 'ops', topic: 'alerts', bodyKind: 'task',
-        job: 'RQ-100', key: 'repo:acme/app', priority: 'P0', since: 1800000000000, before: 1700000000000,
+        job: 'RQ-100', key: 'repo:acme/app', thread: 'ops-alerts', inReplyTo: 'env-parent-1',
+        result: 'failed', repo: 'acme/app', priority: 'P0', since: 1800000000000, before: 1700000000000,
         contains: 'exhausted report',
       },
     });
@@ -122,6 +124,9 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       { id: 'has space' }, { id: '' }, { id: 5 }, { id: 'x'.repeat(129) },
       { from: 5 }, { excludeFrom: null }, { to: 'has space' }, { bodyKind: '' }, { bodyKind: 5 },
       { job: 'has space' }, { job: '' }, { job: 'x'.repeat(129) }, { job: 5 }, { job: null },
+      { thread: 'has space' }, { thread: '' }, { thread: 'x'.repeat(129) }, { thread: 5 }, { thread: null },
+      { inReplyTo: 'has space' }, { inReplyTo: '' }, { inReplyTo: 5 }, { inReplyTo: null },
+      { result: 'bogus' }, { result: 'FAILED' }, { result: '' }, { result: 5 }, { result: null },
       { with: 'has space', to: 'agent:a' }, { with: 5, to: 'agent:a' }, { with: 'agent:peer' },
       { priority: 'P9' }, { priority: 1 }, { priority: 'p0' },
       { channel: 'Has Space' }, { channel: '' }, { channel: 'UPPER' }, { channel: 'x'.repeat(33) }, { channel: 5 },
@@ -130,6 +135,7 @@ describe('fleet_bus_dead_letters argument parsing', () => {
       { before: 'never' }, { before: 5 }, { before: '' }, { before: '1960-01-01T00:00:00.000Z' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 42 },
       { key: 'bogus' }, { key: 'repo:' }, { key: 'queue:has space' }, { key: '' }, { key: 5 }, { key: null },
+      { repo: 'bogus' }, { repo: 'repo:' }, { repo: 'has space' }, { repo: '' }, { repo: 'a/b/c' }, { repo: 5 }, { repo: null },
     ]) expect(parseFleetBusDeadLettersArgs(bad)).toBeNull();
   });
 });
@@ -198,6 +204,13 @@ describe('fleet_bus_dead_letters MCP tool', () => {
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
     expect(tool?.inputSchema.properties?.['job'])
       .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['thread'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['inReplyTo'])
+      .toMatchObject({ type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' });
+    expect(tool?.inputSchema.properties?.['result'])
+      .toMatchObject({ type: 'string', enum: expect.arrayContaining(['reserved', 'admitted', 'complete', 'failed']) });
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['before']).toMatchObject({ type: 'string' });
   });
 
@@ -209,7 +222,11 @@ describe('fleet_bus_dead_letters MCP tool', () => {
     [{ since: 'never' }], [{ before: 'never' }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ id: 'has space' }], [{ from: 5 }], [{ extra: 1 }], [{ agent: 'worker' }],
     [{ job: 'has space' }], [{ job: '' }], [{ job: 5 }],
+    [{ thread: 'has space' }], [{ thread: '' }], [{ thread: 5 }],
+    [{ inReplyTo: 'has space' }], [{ inReplyTo: '' }], [{ inReplyTo: 5 }],
+    [{ result: 'bogus' }], [{ result: 'FAILED' }], [{ result: '' }], [{ result: 5 }],
     [{ key: 'bogus' }], [{ key: 'repo:' }], [{ key: 'queue:has space' }], [{ key: '' }], [{ key: 5 }],
+    [{ repo: 'bogus' }], [{ repo: 'repo:' }], [{ repo: 'has space' }], [{ repo: '' }], [{ repo: 'a/b/c' }], [{ repo: 5 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const busDeadLetters = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), busDeadLetters });

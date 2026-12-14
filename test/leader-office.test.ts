@@ -1,5 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -20,6 +20,39 @@ import {
   readLeaderOutbox,
   type LeaderOfficeDeps,
 } from '../src/core/agents/leader-office.js';
+
+// Each case posts to and reads back a real bus store, whose every path must
+// hold an exact-private DACL on Windows. Two fixture facts decide that there:
+// the store sits under the relocated profile (homedir()), because production
+// only makes a directory private inside its trust anchor and a sibling of the
+// profile in %TEMP% is refused as `invalid-anchor`, leaving the bus
+// `unavailable` and every inbox empty; and, as in comms-bus-contains-filter,
+// Windows answers each cold powershell.exe check with the semantic harness so
+// the unit-lane budget holds. The production adapter still builds,
+// authenticates and validates every request against on-disk path facts; real
+// DACL behaviour stays covered by private-directory-windows.test.ts. POSIX
+// keeps the untouched path.
+vi.mock('../src/core/util/private-storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/util/private-storage.js')>();
+  const { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } =
+    await import('./helpers/semantic-private-storage.js');
+  let semantic: ReturnType<typeof createSemanticPrivateStorageHarness> | undefined;
+  const harness = () => semantic ??= createSemanticPrivateStorageHarness({
+    systemRoot: trustedWindowsSystemRootForTest(),
+  });
+  const modeled = (runner: unknown) => process.platform === 'win32' && runner === undefined;
+  return {
+    ...actual,
+    assurePrivateStoragePath: (...args: Parameters<typeof actual.assurePrivateStoragePath>) =>
+      modeled(args[3]?.runner)
+        ? actual.assurePrivateStoragePath(args[0], args[1], args[2], { ...args[3], runner: harness().runner })
+        : actual.assurePrivateStoragePath(...args),
+    assurePrivateStoragePaths: (...args: Parameters<typeof actual.assurePrivateStoragePaths>) =>
+      modeled(args[1]?.runner)
+        ? actual.assurePrivateStoragePaths(args[0], { ...args[1], runner: harness().runner })
+        : actual.assurePrivateStoragePaths(...args),
+  };
+});
 
 const NOW = Date.parse('2026-11-09T07:10:00.000Z');
 let root: string;
@@ -98,7 +131,7 @@ describe('leader office escalation', () => {
 
 describe('leader office decisions', () => {
   it('routes ordinary work on the bus through the org lane and reads the world once', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const options = deps();
     const decision = await leaderAsk({ text: 'fix the flaky test' }, options);
     expect(options.reads).toBe(1);
@@ -113,7 +146,7 @@ describe('leader office decisions', () => {
   });
 
   it('reports an unreadable claims store as an unknown working count, never zero', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     mkdirSync(join(root, 'coordination'), { mode: 0o700 });
     writeFileSync(join(root, 'coordination', 'claims.json'), '{not json');
     const decision = await leaderAsk({ text: 'fix the flaky test' }, deps());
@@ -122,7 +155,7 @@ describe('leader office decisions', () => {
   });
 
   it('assigns an RQ with owner, due, status and outcome, and claims it', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const decision = await leaderAssign({
       rq: 'RQ-LEADER-CEO-1', owner: 'engineering', summary: 'Build the leader office',
       due: '2026-11-10', outcome: 'panel merged',
@@ -140,7 +173,7 @@ describe('leader office decisions', () => {
   });
 
   it('escalates a hard limit to the owner and does not hand it to a worker', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const decision = await acceptOwnerMessage({ text: 'rotate the API key sk-TEST-abcdefghijklmnopqrst' }, deps());
     expect(decision.status).toBe('escalated');
     expect(decision.escalation?.category).toBe('secrets');
@@ -154,7 +187,7 @@ describe('leader office decisions', () => {
   });
 
   it('escalates wording the hard-limit regex does not recognize', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const phrases = [
       'wire a little extra to the vendor',
       'pass the note along to the client',
@@ -173,7 +206,7 @@ describe('leader office decisions', () => {
   });
 
   it('reports the office store state on the inbox and outbox reads', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     // A verified-absent office file is a real empty inbox and outbox.
     expect(readLeaderOfficeInbox({ root })).toMatchObject({ source: 'missing', entries: [] });
     expect(readLeaderOutbox({ root })).toMatchObject({ source: 'missing', entries: [] });
@@ -190,7 +223,7 @@ describe('leader office decisions', () => {
   });
 
   it('stops ask and assign when KILL is on, without writing or posting', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const options = deps({ killed: () => true });
     const asked = await leaderAsk({ text: 'fix the flaky test' }, options);
     const assigned = await leaderAssign({ rq: 'RQ-LEADER-CEO-1', owner: 'engineering', summary: 'Build it' }, options);
@@ -203,7 +236,7 @@ describe('leader office decisions', () => {
   });
 
   it('a KILL set after entry blocks the bus post and the office write', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     let checks = 0;
     const decision = await leaderAsk({ text: 'fix the flaky test' }, deps({
       killed: () => { checks += 1; return checks > 1; },
@@ -215,7 +248,7 @@ describe('leader office decisions', () => {
   });
 
   it('a KILL set after entry blocks the office write when nothing is posted', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     let checks = 0;
     const decision = await leaderAssign({
       rq: 'RQ-LEADER-CEO-1', owner: 'engineering', summary: 'fix the test',
@@ -230,7 +263,7 @@ describe('leader office decisions', () => {
   });
 
   it('stores an AWS-shaped key through scrubSecrets', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const token = 'AKIAIOSFODNN7EXAMPLE';
     const decision = await leaderAsk({ text: `note ${token} in the log` }, deps());
     expect(classifyEscalation(`note ${token} in the log`)).toBeNull();
@@ -241,7 +274,7 @@ describe('leader office decisions', () => {
   });
 
   it('records a proposal and stays off the bus without a standing grant', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const decision = await leaderAsk({ text: 'fix the flaky test RQ-OFFICE-GRANT-1' }, deps({
       grant: () => ({ mode: 'propose', reason: 'no-standing-grant' }),
     }));
@@ -252,7 +285,7 @@ describe('leader office decisions', () => {
   });
 
   it('does not take a work key another lane already holds', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     expect(acquireWorkClaim({ workKey: 'RQ-HELD-1', lane: 'review', root, now: NOW }).status).toBe('acquired');
     const decision = await leaderAssign({ rq: 'RQ-HELD-1', owner: 'engineering', summary: 'fix the test' }, deps());
     expect(decision.status).toBe('blocked');
@@ -261,7 +294,7 @@ describe('leader office decisions', () => {
   });
 
   it('refuses an unknown role and an invalid org file', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     expect((await leaderAssign({ rq: 'RQ-NO-ROLE-1', owner: 'finance', summary: 'fix the test' }, deps())).status).toBe('refused');
     writeFileSync(join(root, 'org.json'), '{', { mode: 0o600 });
     expect(loadLeaderOrg({ root })).toMatchObject({ ok: false, reason: 'invalid-org' });
@@ -269,7 +302,7 @@ describe('leader office decisions', () => {
   });
 
   it('prints the org as json and rejects a bare assign', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const logs: string[] = [];
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logs.push(String(line)); });
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -282,7 +315,7 @@ describe('leader office decisions', () => {
   });
 
   it('ships the declarative org chart the bundled file describes', () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     const loaded = loadLeaderOrg({ root: join(root, 'missing') });
     expect(loaded.ok).toBe(true);
     if (!loaded.ok) return;
@@ -296,7 +329,7 @@ describe('leader office decisions', () => {
 
 describe('leader office pending read', () => {
   it('reports missing without an office file and ok with only the open rows', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     expect(readLeaderOfficePending({ root })).toEqual({ status: 'missing' });
     await leaderAssign({ rq: 'RQ-PEND-1', owner: 'engineering', summary: 'fix the test' }, deps());
     await leaderAssign({ rq: 'RQ-PEND-2', owner: 'engineering', summary: 'fix the build', status: 'done' }, deps());
@@ -313,7 +346,7 @@ describe('leader office pending read', () => {
   });
 
   it('reports unavailable on an office file that cannot be parsed', async () => {
-    root = mkdtempSync(join(tmpdir(), 'leader-office-'));
+    root = mkdtempSync(join(homedir(), 'leader-office-'));
     writeFileSync(join(root, 'office.json'), '{not json', { mode: 0o600 });
     expect(readLeaderOfficePending({ root })).toEqual({ status: 'unavailable' });
     writeFileSync(join(root, 'office.json'), JSON.stringify({ schema: 'other/v9', assignments: [], messages: [] }), { mode: 0o600 });

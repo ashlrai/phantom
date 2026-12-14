@@ -19,10 +19,15 @@
  * and drift verdict, work feed, mailbox, owner-chat receipts, task board,
  * seat store, peer dispatch/ledger/bindings/policy/inbox, dead letters,
  * the fleet-wide worker-handoff assignment backlog, context-reply spool,
- * session handoffs, fleet coordination, org outbox, the subagent record
+ * session handoffs, fleet coordination, the agent-to-agent conversation
+ * backlog, org outbox, the subagent record
  * store, the stigmergy trail store, the dispatch→bus mirror lag, channel
- * adapters, the owner-channel bridge health verdicts and the outbound
- * send gate — had to shell out to
+ * adapters, the owner-channel bridge health verdicts, the resumable
+ * agent-session store's retained/rescheduling/degraded counts, the
+ * Comms role's store health (pending depths, ledger depths, the
+ * approvals verdict, the last completed pass and per-store damaged-row
+ * counts) and the
+ * outbound send gate — had to shell out to
  * `phm agents bus status` or reach for the isolated fleet server.
  *
  * Served twice off this one implementation: `fleet_bus_status` on the
@@ -63,9 +68,10 @@ export interface AgentBusStatusDeps {
   /** The shared probe read — sync or async; the default is the
    * `readUnifiedBusStatusWithChannelHealth` composition `phm agents bus
    * status` serves, so this tool and the CLI report the same sections
-   * including `channelHealth`. A synchronous `readUnifiedBusStatus`
+   * including `channelHealth`, `agentSessions` and `commsAgent`. A synchronous
+   * `readUnifiedBusStatus`
    * substitute stays assignable: its result simply lacks the optional
-   * section, the same absent-section contract the sync read keeps. */
+   * sections, the same absent-section contract the sync read keeps. */
   status?: () => UnifiedBusStatus | Promise<UnifiedBusStatus>;
 }
 
@@ -85,8 +91,9 @@ export type AgentBusStatusResult = AgentBusStatusMeta & (
 /**
  * One health probe through the shared `readUnifiedBusStatusWithChannelHealth`
  * read — the identical probe `phm agents bus status` runs, so per-section
- * states, null-count honesty, the owner-channel health verdicts and the
- * send-gate verdict can never diverge between the CLI and this tool. The
+ * states, null-count honesty, the owner-channel health verdicts, the
+ * agent-session census counts and the send-gate verdict can never
+ * diverge between the CLI and this tool. The
  * probe composes its own section reads and never throws by contract;
  * `asOf` stays the probe's internally consistent read time beside the
  * envelope's `generatedAt`.

@@ -42,8 +42,7 @@ export interface AgentBusFollowFilters {
   before?: number;
   /** Keep only mail addressed to `group:<name>:*` of one registry channel the agent belongs to. */
   channel?: string;
-  /** Keep only mail addressed under that exact topic component of a well-formed `group:<room>:<topic>` address. */
-  /** Keep only mail addressed to a well-formed `group:<room>:<topic>` label carrying that exact topic component. */
+  /** Keep only mail whose `to` label is a well-formed `group:<room>:<topic>` address carrying that exact topic component — the same `groupAddressTopicOf` verdict every bus read's shared group-topic filter applies. */
   topic?: string;
   /** Keep only mail whose scrubbed one-line summary carries the needle. */
   contains?: string;
@@ -57,6 +56,8 @@ export interface AgentBusFollowFilters {
   result?: WorkResultOutcome;
   /** Keep only mail whose body declares a claim key overlapping this v2 claim key under `claimKeysOverlap`. */
   key?: string;
+  /** Keep only mail whose body provably scopes to this `owner/name` repo — the normalized lowercase key `busWorkFeedRepoKey` returns. */
+  repo?: string;
 }
 
 export interface AgentBusFollowRequest extends AgentBusFollowFilters {
@@ -196,7 +197,7 @@ export async function followAgentBus(
     contains: request.contains,
        
     inReplyTo: request.inReplyTo, id: request.id, bodyKind: request.bodyKind, result: request.result,
-    key: request.key,
+    key: request.key, repo: request.repo,
   };
   let cursor = request.after ?? 0, delivered = 0, status: AgentBusFollowStatus = 'expired';
   // The damaged-row count the latest ok page verified; absent until one runs

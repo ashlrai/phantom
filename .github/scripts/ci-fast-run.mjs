@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* global AbortController, process, console */
+/* global AbortController, process, console, URL */
 // Runs the tests chosen by ci-fast-select.mjs (RQ-CI-FASTGATE-1). Vitest goes
 // through scripts/test-ci.mjs (hermetic HOME, watchdog). Fallback shards still
 // select the same tests, but run in one worker pool. Failing files are written for merge-group
@@ -272,14 +272,21 @@ export function run(command, args, signal) {
   });
 }
 
-function runQuiet(command, args) {
+function runQuiet(command, args, signal) {
   return new Promise((done) => {
     let log = '';
+    let settled = false;
     const child = spawn(command, args, { env: runEnv(), stdio: ['ignore', 'pipe', 'pipe'] });
+    const finish = (result) => { if (!settled) { settled = true; done(result); } };
+    const stop = () => { child.kill('SIGTERM'); };
+    if (signal) {
+      if (signal.aborted) stop();
+      else signal.addEventListener('abort', stop, { once: true });
+    }
     child.stdout.on('data', (chunk) => { log += chunk; });
     child.stderr.on('data', (chunk) => { log += chunk; });
-    child.on('error', (error) => done({ code: 1, log: `${log}\nspawn error: ${error.message}` }));
-    child.on('close', (code) => done({ code: code ?? 1, log }));
+    child.on('error', (error) => finish({ code: 1, log: `${log}\nspawn error: ${error.message}` }));
+    child.on('close', (code) => finish({ code: code ?? 1, log }));
   });
 }
 
@@ -303,10 +310,55 @@ function reusedPriorGreen() {
   }
 }
 
-export function commandsFor(plan, cpus = availableParallelism()) {
-  const jobs = [];
+export function parseShardSpec(raw) {
+  if (raw == null || String(raw).trim() === '') return null;
+  const match = /^(\d+)\/(\d+)$/.exec(String(raw).trim());
+  if (!match) {
+    throw new Error(`Invalid CI_SHARD ${JSON.stringify(raw)}; expected <index>/<total>`);
+  }
+  const index = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isInteger(index) || !Number.isInteger(total) || total < 1 || index < 1 || index > total) {
+    throw new Error(`Invalid CI_SHARD ${JSON.stringify(raw)}; index must be within 1..total`);
+  }
+  return { index, total };
+}
+
+function partitionFiles(files, shard) {
+  const sorted = [...(files ?? [])].sort();
+  if (!shard || shard.total === 1) return sorted;
+  return sorted.filter((_, idx) => (idx % shard.total) === (shard.index - 1));
+}
+
+export function shardPlan(plan, shardSpec) {
+  const shard = typeof shardSpec === 'string' || shardSpec == null
+    ? parseShardSpec(shardSpec)
+    : shardSpec;
+  if (!shard || shard.total === 1) return plan;
   if (plan.mode === 'fallback') {
-    const live = (plan.shards ?? []).filter((shard) => shard.length);
+    const flat = (plan.shards ?? []).flat();
+    const slice = partitionFiles(flat, shard);
+    return {
+      ...plan,
+      tests: slice,
+      shards: slice.length > 0 ? [slice] : [],
+      web: partitionFiles(plan.web, shard),
+      node: partitionFiles(plan.node, shard),
+    };
+  }
+  return {
+    ...plan,
+    tests: partitionFiles(plan.tests, shard),
+    web: partitionFiles(plan.web, shard),
+    node: partitionFiles(plan.node, shard),
+  };
+}
+
+export function commandsFor(plan, cpus = availableParallelism(), shardSpec = null) {
+  const effectivePlan = shardPlan(plan, shardSpec);
+  const jobs = [];
+  if (effectivePlan.mode === 'fallback') {
+    const live = (effectivePlan.shards ?? []).filter((shard) => shard.length);
     if (live.length > 0) {
       // Share startup/transforms and let the runner dynamically assign the
       // remaining files. Preserve the selected files and the old aggregate
@@ -314,32 +366,35 @@ export function commandsFor(plan, cpus = availableParallelism()) {
       const workers = Math.max(1, Math.min(cpus, shardWorkers(cpus, live.length) * live.length));
       jobs.push({ command: process.execPath, args: withBail(['scripts/test-ci.mjs', `--maxWorkers=${workers}`, ...live.flat()]) });
     }
-  } else if (plan.tests?.length) {
-    jobs.push({ command: process.execPath, args: withBail(['scripts/test-ci.mjs', ...plan.tests]) });
+  } else if (effectivePlan.tests?.length) {
+    jobs.push({ command: process.execPath, args: withBail(['scripts/test-ci.mjs', ...effectivePlan.tests]) });
   }
-  if (plan.web?.length) {
-    jobs.push({ command: process.execPath, args: withBail(['scripts/test-ci.mjs', '--config', 'vitest.config.web.ts', ...plan.web]) });
+  if (effectivePlan.web?.length) {
+    jobs.push({ command: process.execPath, args: withBail(['scripts/test-ci.mjs', '--config', 'vitest.config.web.ts', ...effectivePlan.web]) });
   }
-  if (plan.node?.length) jobs.push({ command: process.execPath, args: ['--test', ...plan.node] });
+  if (effectivePlan.node?.length) jobs.push({ command: process.execPath, args: ['--test', ...effectivePlan.node] });
   return jobs;
 }
 
-export async function main(planPath, outPath) {
+export async function main(planPath, outPath, shardSpec = process.env.CI_SHARD) {
   if (reusedPriorGreen()) {
     writeFileSync(outPath, JSON.stringify({ failed: [], ok: true, reused: true }, null, 2));
     console.log('reused a prior green affected-test result');
     return 0;
   }
-  const plan = JSON.parse(readFileSync(planPath, 'utf8'));
+  const shard = parseShardSpec(shardSpec);
+  const rawPlan = JSON.parse(readFileSync(planPath, 'utf8'));
+  const plan = shardPlan(rawPlan, shard);
   const bail = process.env.CI_FAST_BAIL === '1';
   const jobs = commandsFor(plan);
+  if (jobs.length === 0 && shard) {
+    writeFileSync(outPath, JSON.stringify({ failed: [], ok: true, shard: `${shard.index}/${shard.total}` }, null, 2));
+    console.log(`fast-gate shard ${shard.index}/${shard.total}: 0 files assigned (covered by peer shards)`);
+    return 0;
+  }
   const results = [];
   if (bail) {
-    for (const job of jobs) {
-      const result = await runQuiet(job.command, job.args);
-      results.push(result);
-      if (result.code !== 0) break;
-    }
+    results.push(...await settleJobs(jobs, runQuiet));
   } else {
     results.push(...await settleJobs(jobs));
   }
@@ -350,7 +405,8 @@ export async function main(planPath, outPath) {
   writeFileSync(outPath, JSON.stringify({ failed, ok: !bad }, null, 2));
   if (bad) {
     if (bail) {
-      const lastLog = results.at(-1).log;
+      const failedResult = results.find((result) => result.code !== 0) ?? results.at(-1);
+      const lastLog = failedResult.log;
       const tapSummary = tapFailureSummary(lastLog);
       if (tapSummary) console.error(tapSummary);
       const tail = lastLog.trimEnd().split('\n').slice(-FAILURE_LOG_LINES).join('\n').slice(-FAILURE_LOG_CHARS);

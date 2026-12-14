@@ -1,5 +1,6 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
+import { capSpellSuggestions } from '../core/drive/nodes/cap-suggest.js';
 import { unverifiedCliCaps, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { isLocalModelCap } from '../core/local-runtime/omlx/models.js';
 import { probeOmlxEndpoint, type OmlxEndpointDeps } from '../core/drive/nodes/local-model-caps.js';
@@ -43,6 +44,10 @@ One row per known computer: reachable or not, whether Phantom is running there,
 free memory, CPU headroom, lanes, free slots, running jobs, open work its live
 sessions could claim, the fenced work waiting behind cap, auth or decline
 fences and a plain-words state.
+Every row also names an advertised cap that looks like a misspelling of a
+known lane ("cap suggestions claudee->claude") — the same pure vocabulary
+check the join reply's capSuggestions runs; it reads only the advertised
+names, so unlike the self-only checks below it is exact for peer rows too.
 This computer's row also names advertised agent-CLI caps whose binary is not at
 Phantom's checked install paths (unverified caps ...) — the same live check
 phm node status/list re-run — and, when it advertises local-model caps while
@@ -76,7 +81,8 @@ peers' endpoints live on their own machines), which ashlrai repo clones
 exist and free disk. Fix
 lines and the "ready for jobs" verdict cover advertised lanes only — a lane
 the computer never advertised is listed but never counted as a gap; caveat
-lines name unverified sign-ins, ready lanes left unadvertised, and installed
+lines name unverified sign-ins, ready lanes left unadvertised, advertised caps
+that look like misspellings of known lanes, and installed
 community CLIs a re-join --caps could claim. A computer that never joined
 this pool gets the enrollment command as its one fix line (or one unknown
 line when this computer has no pool) instead of per-check unknowns.
@@ -112,7 +118,15 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     const kinds = [fenced.caps > 0 ? 'caps' : null, fenced.auth > 0 ? 'auth' : null,
       fenced.declined > 0 ? 'declined' : null].filter((c): c is string => c !== null);
     const needed = fenced.capsNeeded.length > 0 ? ` needs ${fenced.capsNeeded.join(',')}` : '';
-    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}`;
+    // capsLanePlan names the local-model caps capsNeeded excludes — the lane
+    // plan owns them, so the fix is `phm node lanes`, not a --caps rejoin.
+    const lanePlan = fenced.capsLanePlan !== undefined && fenced.capsLanePlan.length > 0
+      ? `; local-model caps ${fenced.capsLanePlan.join(',')} — \`phm node lanes\`` : '';
+    // capsVersion names the build caps capsNeeded excludes the same way —
+    // the node must run that phm build, which no --caps rejoin advertises.
+    const version = fenced.capsVersion !== undefined && fenced.capsVersion.length > 0
+      ? `; build caps ${fenced.capsVersion.join(',')} — \`phm node self-update\`` : '';
+    return `fenced ${fenced.jobs}${kinds.length ? ` (${kinds.join(', ')})` : ''}${needed}${lanePlan}${version}`;
   })() : null;
   return [
     `${node.name}${node.isSelf ? ' (this computer)' : ''}: ${node.state}`,
@@ -120,6 +134,17 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     `disk free ${unknownOr(node.diskFreeBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
+    // Advertised caps that near-miss a known lane spelling — the same pure
+    // vocabulary check the join reply's capSuggestions and `phm node status`'s
+    // cap-suggest= clause run. It reads only the advertised names, so unlike
+    // the self-only machine checks it is exact for peer rows too: a peer's
+    // typo'd cap claims a lane no job requires on that computer, and this
+    // machine's binary probes could never see it.
+    ...(() => {
+      if (node.lanes === UNKNOWN) return [];
+      const pairs = Object.entries(capSpellSuggestions(node.lanes)).map(([typed, fix]) => `${typed}->${fix}`);
+      return pairs.length === 0 ? [] : [`cap suggestions ${pairs.join(',')}`];
+    })(),
     // This computer's advertised agent-CLI caps re-checked against the
     // binaries actually present — the join's unverifiedCaps warning is a
     // one-shot reply, so without this tag a cap installed nowhere would read
@@ -170,6 +195,14 @@ function planText(plan: NodesPlan): string {
   return [...rows, '', ...jobs, ...waiting, ...plan.reasons.map(reason => `note: ${reason}`)].join('\n');
 }
 
+/** The `phm nodes` subcommands that only read state — the view, plan, doctor
+ * and pool reports all carry `readOnly: true` on their --json replies, the
+ * same marker the sibling fleet read reports set, so a consumer tells a
+ * report from an actionable reply without a verb table. `offload` can write
+ * the setting or record move events and `dispatch` hands work to another
+ * computer, so their replies stay unmarked. */
+const READ_ONLY_COMMANDS = new Set(['nodes', 'plan', 'doctor', 'pool']);
+
 /** Argument-shape failures: exit 2. Under --json the caller gets the same error
  * envelope `phm node` emits — {"schemaVersion":1,"command","error":{"code",
  * "message","fix"}} on stdout — so an agent scripting the computers view never
@@ -178,6 +211,7 @@ function planText(plan: NodesPlan): string {
  * value, because valued flags refuse '-' led tokens. */
 function nodesUsage(json: boolean, command: string, message: string): number {
   if (json) console.log(JSON.stringify({ schemaVersion: 1, command,
+    ...(READ_ONLY_COMMANDS.has(command) ? { readOnly: true } : {}),
     error: { code: 'usage', message, fix: 'Run: phm nodes --help' } }));
   else console.error(USAGE);
   return 2;
@@ -356,12 +390,33 @@ async function cmdNodesView(args: string[], deps: NodesCliDeps): Promise<number>
     console.log(JSON.stringify({ ...view, ...(discover ? { discovered } : {}), ...(lane === null ? {} : { canTake: lane, placement }), nodes }, null, 2));
     return 0;
   }
-  const empty = lane === null ? 'No computers known.' : `No computer can take a ${lane} job now. Run \`phm nodes\` to see why.`;
+  // `view.nodes` always carries this computer — buildNodesView seeds self — so
+  // the lane-less overview can never render an empty list; only `--can-take`
+  // <lane> leaves `nodes` empty, which is the one case `empty` covers.
+  const empty = lane === null ? null : `No computer can take a ${lane} job now. Run \`phm nodes\` to see why.`;
   const choice = placement?.node ? [`Suggested computer: ${placement.node}. ${placement.explanation}`] : [];
+  // --discover already prints every unjoined computer under "Not joined" with
+  // the command that joins it; leaving those rows in the fleet list too would
+  // print the same machine twice — once as a row of unknowns, once as the
+  // actionable step. The main list keeps joined computers only in that mode;
+  // --json `nodes` still carries every known computer (the desktop Computers
+  // panel renders the unjoined rows grey from it). `only` keeps counting every
+  // known computer, so "Only this computer." never prints beside a "Not joined"
+  // list that names others.
+  const shown = discover ? nodes.filter(node => node.joined) : nodes;
   const only = lane === null && nodes.length === 1 && nodes[0]!.isSelf ? ['Only this computer.'] : [];
+  // An offline computer's state words already carry its last sighting
+  // ("offline since <clock>") — the same line its fleet row would show — so
+  // the discover line keeps it rather than a bare "(offline)" that reads as
+  // if it just dropped. `state` is offline-prefixed by construction for
+  // reachable === false (nodes-view.ts builds it in the offline branch);
+  // online and unknown keep their parenthetical reachability.
   const found = discover ? ['', discovered.length ? 'Not joined (on your Tailscale network):' : 'No computers waiting to join.',
-    ...discovered.map(node => `${node.name} (${node.reachable === true ? 'online' : node.reachable === false ? 'offline' : 'unknown'}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`)] : [];
-  console.log([...choice, ...(nodes.length ? nodes.map(node => line(node, unverified, omlxEndpointDown)) : [empty]), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
+    ...discovered.map(node => {
+      const reach = node.reachable === true ? 'online' : node.reachable === false ? node.state : 'unknown';
+      return `${node.name} (${reach}): ${node.joinCommand === null ? 'not joined; this computer has no node pool to join it' : `not joined. On ${node.name}, run: ${node.joinCommand}`}`;
+    })] : [];
+  console.log([...choice, ...(shown.length ? shown.map(node => line(node, unverified, omlxEndpointDown)) : empty ? [empty] : []), ...found, ...only, ...view.reasons.map(reason => `note: ${reason}`)].join('\n'));
   return 0;
 }
 

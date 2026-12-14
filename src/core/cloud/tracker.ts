@@ -48,9 +48,52 @@ import {
   type CloudTaskV1,
 } from './types.js';
 
+/**
+ * One refresh pass's outcome tallies, delivered to `CloudTrackerDeps.onPass`
+ * exactly once after the sweep — the evidence the cloud-refresh pass journal
+ * (src/core/improve/cloud-refresh-pass-journal.ts) records. Every field is a
+ * count the pass itself measured; a pass that cannot even list the store
+ * reports nothing (onPass is not called — unknown stays unknown, never zeroed).
+ */
+export interface CloudRefreshPassStats {
+  /** Task records the store listed this pass, before watched-cohort rotation. */
+  tasks: number;
+  /** Watched-cohort tasks the pass attempted (the result's `checked`). */
+  checked: number;
+  /** Tasks whose state the pass committed (the result's `updated`). */
+  updated: number;
+  /**
+   * `gh pr list` lookups that produced no verifiable answer — the call threw,
+   * exited non-zero or returned unparseable output (PR_LOOKUP_UNAVAILABLE
+   * class). Recurring across passes means the gh channel itself is degraded
+   * (auth, host, API) or specific task repos are unreadable.
+   */
+  lookupsUnavailable: number;
+  /**
+   * Deliveries whose evidence stayed unverifiable — an ambiguous PR list
+   * (multiple matches, or results with no exact match) or a watched pr-open
+   * task whose PR vanished from GitHub (PR_UNVERIFIED class).
+   */
+  unverified: number;
+  /**
+   * Delivery pins replaced because a DIFFERENT PR now matches the task's
+   * branch (PR_REPLACEMENT class) — the recorded delivery was superseded by
+   * something else on the same head.
+   */
+  replaced: number;
+  /** Task-state commits that threw — the store refused a write mid-pass. */
+  writeFailed: number;
+}
+
 export interface CloudTrackerDeps {
   gh?: (args: string[]) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
   now?: () => Date;
+  /**
+   * Called once per completed pass with its outcome tallies — evidence
+   * capture for the pass journal, never a control path. A throwing callback
+   * is swallowed: evidence must never break the sweep.
+   */
+  onPass?: (stats: CloudRefreshPassStats) => void;
 }
 
 const HOUR = 60 * 60 * 1000;
@@ -227,13 +270,14 @@ function deliveryPin(task: CloudTaskV1): CloudDeliveryPin | null {
 }
 
 /** Keep the task watched, but stop surfacing an unverified PR or its old report. */
-function clearUnverifiedDelivery(task: CloudTaskV1, reason: string): boolean {
+function clearUnverifiedDelivery(task: CloudTaskV1, reason: string, onWriteFailed?: () => void): boolean {
   const pin = deliveryPin(task);
   if (task.state !== 'pr-open'
     || (task.pr === null && task.report === null && task.stateReason === reason && same(task.deliveryPin ?? null, pin))) return false;
   try {
     return commit(task, { ...task, pr: null, report: null, stateReason: reason, ...(pin ? { deliveryPin: pin } : {}) });
   } catch {
+    onWriteFailed?.();
     return false;
   }
 }
@@ -294,6 +338,7 @@ async function followSupersedingPr(
   task: CloudTaskV1,
   gh: NonNullable<CloudTrackerDeps['gh']>,
   nowMs: number,
+  onWriteFailed?: () => void,
 ): Promise<boolean> {
   const by = task.supersededBy;
   if (!by) return false;
@@ -319,6 +364,7 @@ async function followSupersedingPr(
   try {
     return commit(task, patch);
   } catch {
+    onWriteFailed?.();
     return false;
   }
 }
@@ -352,21 +398,35 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
     // presentation cap. Rotate across the full watched set, not just that cap.
     tasks = listCloudTasks(Number.MAX_SAFE_INTEGER);
   } catch {
+    // The pass measured nothing — onPass stays uncalled so the journal records
+    // unknown tallies rather than a fabricated zero sweep.
     return { checked, updated };
   }
+
+  // Per-pass outcome tallies for deps.onPass (the cloud-refresh pass journal's
+  // evidence). Failure classes mirror the stateReason constants below: a
+  // lookup that produced no verifiable answer, an ambiguous or vanished
+  // delivery, a replaced pin, and a commit that threw.
+  const stats: CloudRefreshPassStats = {
+    tasks: tasks.length, checked: 0, updated: 0,
+    lookupsUnavailable: 0, unverified: 0, replaced: 0, writeFailed: 0,
+  };
+  const noteWriteFailed = (): void => { stats.writeFailed += 1; };
 
   for (const task of tasks) {
     if ((task.state === 'queued' || task.state === 'launching') && nowMs - Date.parse(task.createdAt) > STALE_LAUNCH_MS) {
       try {
         if (commit(task, { ...task, state: 'failed', failure: 'unknown', stateReason: 'The launch was interrupted before a cloud session started.' })) updated += 1;
-      } catch { /* never throw into callers */ }
+      } catch {
+        stats.writeFailed += 1;
+      }
     }
   }
 
   for (const task of watchedForRefresh(tasks, nowMs)) {
     checked += 1;
     if (task.supersededBy) {
-      if (await followSupersedingPr(task, gh, nowMs)) updated += 1;
+      if (await followSupersedingPr(task, gh, nowMs, noteWriteFailed)) updated += 1;
       continue;
     }
     let result: { ok: boolean; stdout: string; stderr: string };
@@ -375,23 +435,27 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
         '--json', GH_PR_LIST_FIELDS,
         '--limit', String(GH_PR_LIMIT)]);
     } catch {
-      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON)) updated += 1;
+      stats.lookupsUnavailable += 1;
+      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON, noteWriteFailed)) updated += 1;
       continue;
     }
     if (!result.ok) {
-      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON)) updated += 1;
+      stats.lookupsUnavailable += 1;
+      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON, noteWriteFailed)) updated += 1;
       continue;
     }
     const results = parseGhPrList(result.stdout);
     if (results === undefined) {
-      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON)) updated += 1;
+      stats.lookupsUnavailable += 1;
+      if (clearUnverifiedDelivery(task, PR_LOOKUP_UNAVAILABLE_REASON, noteWriteFailed)) updated += 1;
       continue;
     }
     const matches = results.filter((pr) => matchesTask(pr, task));
     // A non-empty result with no exact match is an ambiguous lookup, not
     // evidence that the cloud session failed to deliver a PR.
     if (matches.length > 1 || (results.length > 0 && matches.length === 0)) {
-      if (clearUnverifiedDelivery(task, PR_UNVERIFIED_REASON)) updated += 1;
+      stats.unverified += 1;
+      if (clearUnverifiedDelivery(task, PR_UNVERIFIED_REASON, noteWriteFailed)) updated += 1;
       continue;
     }
     const ghPr = matches[0];
@@ -401,7 +465,8 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
       const pr = prFrom(ghPr);
       const pin = deliveryPin(task);
       if (pin && (pin.number !== pr.number || pin.url.toLowerCase() !== pr.url.toLowerCase())) {
-        if (clearUnverifiedDelivery(task, PR_REPLACEMENT_REASON)) updated += 1;
+        stats.replaced += 1;
+        if (clearUnverifiedDelivery(task, PR_REPLACEMENT_REASON, noteWriteFailed)) updated += 1;
         continue;
       }
       const { state, reason } = stateFor(pr);
@@ -426,7 +491,8 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
     } else if (task.state === 'running' && nowMs - Date.parse(task.launchedAt ?? task.createdAt) > CLOUD_TASK_EXPIRY_MS) {
       next = { ...task, state: 'expired', stateReason: `No pull request arrived within ${Math.round(CLOUD_TASK_EXPIRY_MS / HOUR)} hours. The session link still works.` };
     } else if (task.state === 'pr-open') {
-      if (clearUnverifiedDelivery(task, PR_UNVERIFIED_REASON)) updated += 1;
+      stats.unverified += 1;
+      if (clearUnverifiedDelivery(task, PR_UNVERIFIED_REASON, noteWriteFailed)) updated += 1;
       continue;
     }
     if (!next) continue;
@@ -443,7 +509,14 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
             .catch(() => undefined);
         }
       }
-    } catch { /* a failed write leaves the task as it was */ }
+    } catch {
+      stats.writeFailed += 1;
+    }
   }
+  stats.checked = checked;
+  stats.updated = updated;
+  try {
+    deps.onPass?.(stats);
+  } catch { /* evidence capture must never break the sweep */ }
   return { checked, updated };
 }

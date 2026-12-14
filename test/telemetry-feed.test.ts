@@ -1,5 +1,5 @@
 /** Inert fixtures only. No provider calls, native profiles or credentials. */
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -190,6 +190,53 @@ describe('syncTelemetryEventsFromLedgers', () => {
     await syncTelemetryEventsFromLedgers({ jobsText, now: () => NOW_MS });
     const pr = events().find((e) => e.sessionId === 'RQ-K' && e.kind === 'pr.merged');
     expect(pr?.ts).toBe('2026-10-28T15:30:00.000Z');
+  });
+
+  it('reports the jobs ledger state it observed: injected, missing or read', async () => {
+    const jobsText = [launch('RQ-L'), finish('RQ-L'), merged('RQ-L', 108)].join('\n');
+    const injected = await syncTelemetryEventsFromLedgers({ jobsText, now: () => NOW_MS });
+    expect(injected.jobsState).toBe('injected');
+
+    // A runs dir with no jobs.jsonl is the designed ledger-free absence.
+    const emptyRuns = join(directory, 'empty-runs');
+    mkdirSync(emptyRuns, { recursive: true });
+    const absent = await syncTelemetryEventsFromLedgers({ runsDir: emptyRuns, now: () => NOW_MS });
+    expect(absent.state).toBe('ok');
+    expect(absent.jobsState).toBe('missing');
+    expect(absent.detail).toBe('jobs ledger absent');
+
+    // A real ledger tail read reports 'read'.
+    const runsDir = join(directory, 'runs');
+    mkdirSync(join(runsDir, 'metrics'), { recursive: true });
+    writeFileSync(join(runsDir, 'metrics', 'jobs.jsonl'), `${jobsText}\n`, { mode: 0o600 });
+    const read = await syncTelemetryEventsFromLedgers({ runsDir, now: () => NOW_MS });
+    expect(read.jobsState).toBe('read');
+    expect(read.jobsTruncated).toBe(false);
+  });
+
+  it('counts recordEvent refusals at the write boundary instead of dropping them silently', async () => {
+    // A credential-shaped lane flows into every planned event's agent
+    // field: assertNoSecrets refuses each write, the events stay
+    // unmarked for retry, and the pass still reports 'ok' — the
+    // refusal tally is the only evidence the channel is dropping
+    // rows. Before `refused` existed this looked identical to a quiet
+    // window.
+    const token = '123456789:AAAABBBBCCCCDDDDEEEEFFFFGGGGHHHHJ';
+    // finish() stamps lane:'devin' by default and the fold's lane is
+    // newest-recognized-wins, so the credential shape must ride the
+    // finish row (and the launch row for the dispatch scan) to reach
+    // the emitted events' agent field.
+    const jobsText = [launch('RQ-R', token), finish('RQ-R', { lane: token }), merged('RQ-R', 109)].join('\n');
+    const result = await syncTelemetryEventsFromLedgers({ jobsText, now: () => NOW_MS });
+    expect(result.state).toBe('ok');
+    expect(result.resolved).toBe(1);
+    expect(result.refused).toBe(4); // session.started, usage, session.ended, pr.merged
+    expect(result.emitted).toEqual({ started: 0, usage: 0, ended: 0, merged: 0, reverted: 0 });
+    expect(result.deferred).toBe(0);
+    expect(events().some((e) => e.sessionId === 'RQ-R')).toBe(false);
+    // Nothing was marked — every refused event retries next pass, so
+    // the marker journal is never even created.
+    expect(existsSync(telemetryFeedMarkerPath())).toBe(false);
   });
 });
 

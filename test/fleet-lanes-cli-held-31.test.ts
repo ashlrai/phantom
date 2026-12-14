@@ -3,6 +3,7 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdFleet } from '../src/cli/fleet-entry.js';
+import { cmdFleetLanes } from '../src/cli/fleet-lanes.js';
 import { getFleetLaneSnapshot } from '../src/core/fleet/lane-console.js';
 
 let root: string;
@@ -65,5 +66,22 @@ describe('fleet lane hold projection', () => {
     expect(snapshot.holdSource).toBe('degraded');
     expect(snapshot.notes).toEqual(['holds: degraded']);
     expect(snapshot.lanes.every(lane => lane.hold === null)).toBe(true);
+  });
+
+  it('answers a --json snapshot failure with the typed envelope on stdout', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const read = async () => { throw new Error('private queue path'); };
+    expect(await cmdFleetLanes(['--json'], read)).toBe(1);
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      schema: 'fleet.lanes.v1', readOnly: true, error: 'lane snapshot unavailable',
+    });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledWith('error: fleet lanes failed; check the queue directory');
+    expect(String(log.mock.calls[0]![0])).not.toContain('private queue path');
+    // Text mode keeps the prose sentence and emits no JSON.
+    log.mockClear();
+    expect(await cmdFleetLanes([], read)).toBe(1);
+    expect(log).not.toHaveBeenCalled();
   });
 });

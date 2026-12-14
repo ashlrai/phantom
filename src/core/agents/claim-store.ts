@@ -293,23 +293,23 @@ type TokenAddressed =
  * Resolve the one live row a fencing token names among the claims sharing an
  * origin and key. The same owner may hold several live rows on one key — the
  * team-claim exemption in acquireCoordination admits them — so store order
- * cannot pick the lease: only the token can. With a single candidate the
- * original check order is kept (expiry before token); with several, the token
- * selects the row first so a valid token on a later row still resolves, an
- * expired row it names answers 'expired', and a token no row holds answers
- * 'mismatched-token'.
+ * cannot pick the lease: only the token can. The token selects the row before
+ * liveness in every case, so a presented token no live-state row holds
+ * answers 'mismatched-token' whether the rows it might have named are live or
+ * lapsed — the verdict never depends on how many same-key rows the store
+ * keeps, and a wrong token learns nothing about any row's lease state. A
+ * token that does select a row answers 'expired' when that row's lease has
+ * lapsed, 'ok' while it is live.
  */
 function claimForToken(data: StoreFile, origin: CoordinationOrigin, key: string, token: string, now: number): TokenAddressed {
   const candidates = data.claims
     .map((item, index) => ({ item, index }))
     .filter(({ item }) => item.origin === origin && item.key === key && item.state === 'live');
   if (candidates.length === 0) return { status: 'lost' };
-  const held = candidates.length === 1 ? candidates[0]! :
-    candidates.find(({ item }) => tokensMatch(item.token, token));
+  const held = candidates.find(({ item }) => tokensMatch(item.token, token));
   if (!held) return { status: 'mismatched-token' };
   const row = held.item;
   if (!live(row, now)) return { status: 'expired' };
-  if (!tokensMatch(row.token, token)) return { status: 'mismatched-token' };
   return { status: 'ok', row, index: held.index };
 }
 
@@ -327,7 +327,14 @@ function directoryFor(root: string): string {
   if (!isAbsolute(root) || root.includes('\0')) throw new Error('Unavailable');
   ensurePrivateDirectory(root);
   const directory = join(root, 'coordination');
-  try { mkdirSync(directory, { mode: 0o700 }); } catch (error) {
+  try {
+    mkdirSync(directory, { mode: 0o700 });
+    // Windows mkdir inherits a DACL; mode 0700 alone does not make it private.
+    // Secure only a directory we created. Existing paths remain inspection-only.
+    if (!assurePrivateStoragePath(directory, 'directory', 'secure-created', { anchorPath: root }).ok) {
+      throw new Error('Unavailable');
+    }
+  } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
   }
   privateDirectory(directory, root);

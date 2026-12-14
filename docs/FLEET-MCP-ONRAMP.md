@@ -105,14 +105,17 @@ invented count.
 `fleet_imessage_tasks` accepts `limit` 1–100 (default 20) and optional exact
 `jobId`, `peer`, `state` and `kind` selectors, all ANDed; selection happens
 before truncation, and the page reports `matched` (the filtered total) and
-`omitted` (the collected rows beyond the shown page). These tools return local
+`omitted` (the collected rows beyond the shown page). `fleet_imessage_doctor`
+takes no arguments and serves the same `phm imessage doctor` readiness checks.
+These tools return local
 metadata without message bodies, handles or task correlation tokens.
 Acknowledgement records do not establish delivery, and peer-reported results
 remain unverified. The same reads are also served to agents on the native
 `phm mcp` gateway — `ashlr_comms_imessage_path` and
 `ashlr_comms_imessage_acks` off the shared
-`src/core/comms/imessage-evidence-mcp.ts` adapter and
-`ashlr_comms_imessage_tasks` off `src/core/comms/imessage-tasks-mcp.ts` — so
+`src/core/comms/imessage-evidence-mcp.ts` adapter,
+`ashlr_comms_imessage_tasks` off `src/core/comms/imessage-tasks-mcp.ts` and
+`ashlr_comms_imessage_doctor` off `src/core/comms/imessage-doctor-mcp.ts` — so
 the argument rule, the fixed-code states, the selector semantics, the
 coverage markers and the honest verdicts can never diverge. See
 [iMessage](IMESSAGE.md) and [fleet coordination](FLEET-COORDINATION.md).

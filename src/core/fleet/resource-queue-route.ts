@@ -60,6 +60,11 @@ export async function routeExpiringCapacity(runsDir: string, plan: Plan, now: ()
         needed--;
         receipts.push({ schema: 'work-market.v1', event: 'queue_reroute', ts: tickAt / 1000, job: row.id,
           preferred_lane: row.hint, target_lane: dest.lane, deadline_at: dest.deadline,
+          // The rewrite pins the spec's cost ceiling to 'included', revoking
+          // metered fallback the row's declared ceiling (null = the market's
+          // metered default) may have allowed — record the transition so the
+          // receipt binds the whole spec mutation, not just the lane move.
+          max_cost_class_before: row.maxCostClass, max_cost_class_after: 'included',
           running: dest.running, target, reason_codes: ['resource_plan_under_target', dest.reason] });
       }
     }

@@ -24,7 +24,10 @@
  * `phm fleet coordination` and the unified inbox coordination source
  * read, the claim-store
  * drift verdict comparing the claim journal with the coordination table it
- * is dual-written to, the stigmergy trail marker store `work mine`'s
+ * is dual-written to, the agent-to-agent conversation projection
+ * (`agents.conversations.v1`) `agents conversations`, `work mine`'s
+ * thread sections and the unified inbox conversations source read, the
+ * stigmergy trail marker store `work mine`'s
  * trail section, the unified inbox trail source and the `phm trail`
  * verbs read, the channel adapter registry every channel-addressed
  * send's delivery decision consults, and the outbound send gate `localWriteGate` applies
@@ -46,7 +49,7 @@ import { homedir } from 'node:os';
 import { z } from 'zod';
 import { inspectBusInbox, busPathMissing, scanBusInbox,
   type BusInboxInspection } from '../fleet/bus-inbox.js';
-import { inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
+import { busWorkClaimState, inspectBusWorkClaims } from '../fleet/bus-work-claims.js';
 import { readClaimStoreDrift } from '../fleet/claim-store-drift.js';
 import { readFleetCoordinationPending } from '../fleet/coordination.js';
 import { createBusMailbox } from '../fleet/bus-mailbox.js';
@@ -68,6 +71,7 @@ import { inspectForumStore } from '../fleet/forum/store.js';
 import { forumRoot } from '../fleet/forum/view.js';
 import { inspectSeatStore } from '../bots/seats.js';
 import { readBusWorkFeed, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
+import { readAgentConversations } from '../fleet/agent-conversations.js';
 import { ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts } from './chat-owner-receipts.js';
 import { readWorkDispatchJournal, workDispatchResultBody } from '../agentnet/work-dispatch-journal.js';
 import { inspectPeerDispatchPolicy } from '../agentnet/work-dispatch.js';
@@ -83,7 +87,11 @@ import { readTrailClaims, type TrailClaimsRead } from '../stigmergy.js';
 import type { ChannelHealth as OwnerChannelHealth } from '../fleet/channel-health.js';
 import { orgRunsRoot } from '../org/agent-plane-reader.js';
 import { previewOrgOutbox } from '../org/agent-plane-outbox.js';
-import { readBusMirrorLagSync } from '../fleet/bus-mirror-dispatch.js';
+import { probeBusMirrorLagSync, type BusMirrorLagProbe } from '../fleet/bus-mirror-dispatch.js';
+import { readChannelReceipts } from '../fleet/channel-dedupe-store.js';
+import { CHANNEL_DEDUPE_WINDOW_MS } from '../fleet/channel-envelope.js';
+import { readOwnerMirrorPending } from '../comms/owner-thread.js';
+import type { CommsRunSummary, CommsStandingApprovals } from '../comms-agent/run.js';
 import type { BusWorkMineBoardOptions } from './bus-work-mine.js';
 
 export interface UnifiedBusStatusOptions {
@@ -124,6 +132,19 @@ export interface UnifiedBusStatusOptions {
    * checkpoints and resume stay with the `phm trail`, `work mine` and
    * inbox reads. */
   trail?: { dir?: string };
+  /** Agent-session store directory override for the `agentSessions`
+   * section — the same `agentSessions.dir` seam `work mine`'s
+   * agentSessions section (`BusWorkMineOptions.agentSessions.dir`) and
+   * the unified inbox's `agentSessionsDir` option resolve; default
+   * `sessionsDir()`'s `<ASHLR_HOME>/agent-sessions`, the host-enrolled
+   * store the `phm sessions` verbs and `work mine`'s agentSessions
+   * section read — never relocated by the bus `root` override. The
+   * section is async-only like `channelHealth`: the synchronous
+   * `readUnifiedBusStatus` leaves it absent, and the async composition
+   * runs the full `inspectAgentSessions` census (session-log folds
+   * joined against each session's queue) the `phm sessions list`,
+   * `work mine` and unified inbox agent-sessions surfaces share. */
+  agentSessions?: { dir?: string };
   /** Peer bindings path override — the same `PeerBusOptions.bindings`
    * `peers list` and every authenticated peer verb resolves; default
    * `agentnetPaths().bindings` under `realHome()`. A `root` override does
@@ -210,6 +231,15 @@ export interface UnifiedBusStatus {
     /** Claim records retained in the journal; null unless it was read, the
      * same convention the coordination section uses for an unprobed store. */
     claims: number | null;
+    /** Retained rows whose lease is still open at the probe clock; same
+     * null rule as `claims` — the journal read once, classified once. */
+    live: number | null;
+    /** Retained rows settled by a `completedAt` tombstone; same null rule. */
+    completed: number | null;
+    /** Retained rows whose lease lapsed without a completion — the
+     * expired-unsettled set `work claims --state expired` and the
+     * `work mine` digest surface; same null rule. */
+    expired: number | null;
   };
   /** Cross-store consistency verdict between the message-id claim journal
    * (`workClaims`) and the coordination table (`coordination`) — the two
@@ -252,6 +282,38 @@ export interface UnifiedBusStatus {
      * means `jobs` is a floor: a skipped `work.post`/`work.status`/
      * `work.result` receipt could have announced or moved a job the
      * projection never saw. */
+    skipped: number | null;
+  };
+  /** Agent-to-agent conversation threads behind `agents conversations`,
+   * `work mine`'s threads/awaiting/blocked sections, the unified inbox
+   * conversations source and both conversations MCP tools — the shared
+   * `agents.conversations.v1` projection `readAgentConversations`
+   * computes over the same bus store `store`/`feed` read, so the probe
+   * names the coordination backlog those surfaces itemize instead of
+   * leaving status green while agents wait on each other's replies. These
+   * are the projection's own state counts — every thread the unfiltered
+   * read grouped, split waiting/blocked — never the inbox's deduplicated
+   * pending items, so a thread whose ask is also a claimable envelope
+   * still counts here. Counts only — never subjects, participants,
+   * message ids or bodies. `source` 'missing' is a verified-empty store
+   * (real zeros); 'unavailable' means the projection could not read the
+   * bus — null counts, never an invented empty rollup. */
+  conversations: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Threads the unfiltered projection computed — waiting, answered,
+     * blocked and done alike; 0 on a verified-missing store, null when
+     * the bus could not be read. */
+    threads: number | null;
+    /** Threads waiting on an unanswered ask or handoff — the
+     * pending-reply backlog; same null rule as `threads`. */
+    waiting: number | null;
+    /** Threads whose latest state is a reported block nothing answered —
+     * pending work like an unanswered ask; same null rule. */
+    blocked: number | null;
+    /** Damaged retained rows the tolerant scan skipped while reading —
+     * the same verified count `agents conversations` reports as
+     * `skipped`; null when the store could not be scanned, so partial
+     * coverage never passes as complete. */
     skipped: number | null;
   };
   /** Legacy `phm bus` mailbox store (`$ASHLR_HOME/bus-mailbox`) behind the
@@ -701,7 +763,9 @@ export interface UnifiedBusStatus {
      * are a floor; null when the store state is unknown. */
     truncated: boolean | null;
   };
-  /** Dispatch→bus mirror lag (`readBusMirrorLagSync` over
+  /** Dispatch→bus mirror lag (`probeBusMirrorLagSync` — the shared
+   * `readBusMirrorLagSync` projection `work mine`'s `busMirror` section
+   * serves too — over
    * `<runsRoot>/dispatch-events.log` joined against
    * `<runsRoot>/queue/bus-mirror.cursor` — the same read the unified
    * inbox's `bus-mirror` source itemizes and whose `bus-mirror-lag` item's
@@ -715,36 +779,52 @@ export interface UnifiedBusStatus {
    * so it and the async read the inbox serves can never disagree about
    * which events are uncovered. Counts and the cursor's own state only —
    * never event text, job ids, envelope ids or bodies. */
-  busMirror: {
-    /** 'missing' a verified feed with no complete dispatch events (nothing
-     * to mirror), 'unavailable' the feed or its coverage could not be
-     * proven, 'ok' the pending set was counted. */
-    state: 'missing' | 'unavailable' | 'ok';
-    /** Feed events the cursor has not covered inside the scanned window —
-     * the same proven-floor count the inbox reports when coverage was
-     * partial; 0 on a verified-missing feed (nothing to mirror), null when
-     * the pending set could not be proven. */
-    pending: number | null;
-    /** Pending events whose timestamp proves them older than the stale
-     * bound — the debt a live mirror would already have cleared; 0 on a
-     * verified-missing feed, null when the pending set could not be
-     * proven. */
-    stale: number | null;
-    /** The cursor file's state — 'present' a parsed position, 'missing' a
-     * verified-absent file, 'unreadable' present-but-invalid; null unless
-     * ok. */
-    cursor: 'present' | 'missing' | 'unreadable' | null;
-    /** ISO instant the oldest pending event proves — when the unmirrored
-     * debt began; null when nothing pending carries a parseable time or
-     * the read is not ok. */
-    pendingSince: string | null;
-    /** Parsed dispatch events beyond the shown page inside the scanned
-     * tail — the same proven-in-window count the feed reports; null when
-     * the file's coverage was not observed or the read is not ok. */
-    omitted: number | null;
-    /** The events file exceeded its read window, so older events were
-     * never observed; null when unobserved or the read is not ok. */
-    windowed: boolean | null;
+  busMirror: BusMirrorLagProbe;
+  /** Inbound→bus mirror debt — the two accepted-message→bus-mirror
+   * ledgers `busMirror`'s dispatch direction does not cover: owner-thread
+   * messages whose `ot-<key>` bus post never confirmed
+   * (`readOwnerMirrorPending` — the same read the unified inbox's
+   * `owner-mirror` source itemizes and `phm comms status` counts as
+   * `pendingMirrors`) and channel-receiver receipts whose `mirror.pending`
+   * bus interjection still owes a post (`readChannelReceipts` — the same
+   * read the unified inbox's `channel-mirror` source itemizes). Until the
+   * mirror lands, the inbound traffic is invisible to every bus-only read
+   * — `work mine`, the feed, conversations — even though the owning store
+   * recorded it fine, so the health probe names the debt directly under
+   * the same runs root the wake, session-handoff and `busMirror` probes
+   * resolve (`options.runsRoot`, else `ASHLR_RUNS_DIR` or
+   * `~/.ashlr-runs`). Each ledger keeps its own read verdict so one
+   * unreadable store degrades only its own half; counts only — never
+   * message text, idempotency keys, channel names or handles. */
+  inboundMirror: {
+    ownerThread: {
+      /** 'ok' the thread read (a verified-absent thread is an empty debt
+       * list, real zeros); 'unavailable' it could not be read — never an
+       * invented empty list. */
+      source: 'ok' | 'unavailable';
+      /** `pendingMirror` keys recorded — the count `phm comms status`
+       * reports as `pendingMirrors`; null when unreadable. */
+      pending: number | null;
+      /** Of those, still backed by a live message — the next thread
+       * write's `flushPendingMirrors` retries these; the remainder are
+       * rotated residue the next write drops unposted. null when
+       * unreadable. */
+      live: number | null;
+    };
+    channelReceipts: {
+      /** 'ok' the receipts read; 'missing' a verified-absent store (real
+       * zeros); 'unavailable' a file the dedupe transaction would refuse —
+       * the pending set is unknown, never an empty list passed off as
+       * fact. */
+      source: 'ok' | 'missing' | 'unavailable';
+      /** Receipts whose `mirror.pending` bus interjection still owes a
+       * post; 0 on a verified-missing store, null when unreadable. */
+      pending: number | null;
+      /** Of those, still provably republishable — a recorded
+       * `envelopeDigest` inside the dedupe window an identical resend
+       * could still prove; the rest can never post. null when unreadable. */
+      retryable: number | null;
+    };
   };
   /** Channel adapter registry (`listChannelRegistry`, the same read
    * `agents bus channels list`, `agents bus channels test` and the
@@ -794,6 +874,131 @@ export interface UnifiedBusStatus {
      * `readChannelHealth` reports it; null when the read could not
      * complete. */
     channels: OwnerChannelHealth[] | null;
+  };
+  /** Resumable `agent-session.v1` store (`<dir>/sesn_*.jsonl` under
+   * `sessionsDir()`'s `<ASHLR_HOME>/agent-sessions` resolution or the
+   * probe's `agentSessions.dir` override — the same store `phm sessions
+   * list`, `work mine`'s `agentSessions` section and the unified inbox
+   * `agent-sessions` source read) behind those surfaces: sessions whose
+   * latest observed state is `rescheduling` wait on `phm sessions
+   * resume`, and a session whose queue cannot be read keeps its last
+   * observed status with degraded evidence. The probe runs the same
+   * `inspectAgentSessions` census those consumers share — session-log
+   * folds joined against each session's queue — so a store that cannot
+   * be trusted is named here instead of leaving status green while
+   * `phm comms inbox` reports the agent-sessions source unavailable.
+   * Counts only, never session ids, agent identities, queue job ids or
+   * error text. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read — the same optional-section contract
+   * `channelHealth` keeps. `source` 'missing' is a verified-absent
+   * store (real zeros), 'available' carries the counts, 'unavailable'
+   * means the census itself could not complete — null counts, never an
+   * invented healthy report. */
+  agentSessions?: {
+    source: 'missing' | 'available' | 'unavailable';
+    /** Folded `agent-session.v1` sessions retained across every status
+     * — idle, running, rescheduling and terminated; 0 on a
+     * verified-missing store, null when the census cannot inspect the
+     * store. */
+    sessions: number | null;
+    /** Sessions whose latest observed status is `rescheduling` — the
+     * pending-work class `phm sessions resume` and the unified inbox
+     * agent-sessions source itemize; same null rule as `sessions`. */
+    rescheduling: number | null;
+    /** Degraded evidence inside an otherwise readable census — session
+     * logs that failed to parse plus sessions whose queue could not be
+     * read (the same `errors.length + queueError` count `work mine`'s
+     * agentSessions section reports); same null rule as `sessions`. */
+    degraded: number | null;
+  };
+  /** Comms-agent role store health — the same `commsStatus` read `phm
+   * comms-agent status` and `fleet_comms_agent_status` serve, run over
+   * the probe's `runsRoot` runs dir (`<runsRoot>/comms-agent/` — the
+   * inbox, drafts, send-log, run-journal and owner-notice stores plus
+   * the fixed owner standing-approvals file), so this probe and those
+   * surfaces can never disagree about whether the Comms role is running
+   * or its stores are sick. The unified inbox already itemizes pending
+   * comms mail, drafts and the approvals gate, but a stalled or failed
+   * pass — the run journal's `lastRun` going stale or unreadable — had
+   * no fleet-health surface: pending work piled up drafted while every
+   * bus section read green. `inbox`/`drafts` are the pending counts
+   * `phm comms-agent status` reports (inbox messages awaiting a pass,
+   * pending drafts awaiting the owner), `sendsLogged` the completed-send
+   * ledger depth, `ownerNotices` the journaled owner-attention records,
+   * `archived` the verified resolved-mail depth, `standingApprovals` the
+   * send gate's trust verdict (accepted, fixed
+   * reason code, config counts — never approval or owner handles),
+   * `lastRun` the newest completed pass's summary — `source` 'missing'
+   * on a verified-empty journal, 'available' carrying `at`, `lane`,
+   * `laneReason`, triage counts and per-outcome send counts (the
+   * per-message `summaries` stay with `phm comms-agent runs` — mail-
+   * derived text never enters the probe), 'unavailable' when the
+   * journal cannot be read or holds no readable record — a pass may
+   * have run, the answer is unknown, never reported as never-ran —
+   * `archived` the verified resolved-mail depth the archive journal
+   * retains, and `skipped` the damaged-row count each tolerant store
+   * dropped while the counts were read (null per store when that store
+   * could not be read, so partial coverage is named, never passed off
+   * as complete).
+   * Every count is null when its store cannot be read — unknown stays
+   * unknown, never an invented zero. Present only on the async
+   * `readUnifiedBusStatusWithChannelHealth` read the `status` verb and
+   * both bus-status MCP tools serve; the synchronous
+   * `readUnifiedBusStatus` leaves it absent rather than reporting a
+   * section it never read — the same optional-section contract
+   * `channelHealth`/`agentSessions` keep. `source` 'available' means
+   * the status read completed (per-field nulls still mark unreadable
+   * stores), 'unavailable' means the read itself could not complete —
+   * never an invented healthy report. */
+  commsAgent?: {
+    source: 'available' | 'unavailable';
+    /** Pending inbox messages awaiting a Comms pass — null when
+     * `inbox.json` cannot be read. */
+    inbox: number | null;
+    /** Pending drafts awaiting the owner — null when `drafts.jsonl`
+     * cannot be read. */
+    drafts: number | null;
+    /** Completed sends the send log retains — null when
+     * `send-log.jsonl` cannot be read. */
+    sendsLogged: number | null;
+    /** Owner-thread draft notices journaled — null when
+     * `owner-thread.jsonl` cannot be read. */
+    ownerNotices: number | null;
+    /** Verified resolved-mail records the archive journal retains —
+     * null when `archive.jsonl` cannot be read. */
+    archived: number | null;
+    /** The standing-approvals send gate's trust verdict — `accepted`,
+     * the fixed `reason` code and the config `approvalCount`/`ownerCount`
+     * `commsStatus` reports; null when the owner file cannot be read —
+     * the verdict is unknown, never guessed. */
+    standingApprovals: CommsStandingApprovals | null;
+    /** The last pass that completed, from the run journal — 'missing'
+     * a verified-empty journal, 'available' carrying the pass summary,
+     * 'unavailable' an unreadable or recordless journal. */
+    lastRun: {
+      source: 'missing' | 'available' | 'unavailable';
+      /** The pass summary minus its per-message `summaries` — `at`,
+       * `lane`, `laneReason`, the `kept`/`archived`/`drafted` triage
+       * counts and the `sent`/`drafted`/`refused` send-outcome counts;
+       * null unless `source` is 'available'. */
+      run: Omit<CommsRunSummary, 'summaries'> | null;
+    };
+    /** Damaged rows each tolerant append-only store skipped while the
+     * counts above were read — `drafts`, `sendLog`, `runJournal`,
+     * `ownerNotices` and `archive`; a nonzero count means the matching
+     * count covers verified rows only — a floor, never the complete
+     * store; null per store when it could not be read (its count is
+     * already null). */
+    skipped: {
+      drafts: number | null;
+      sendLog: number | null;
+      runJournal: number | null;
+      ownerNotices: number | null;
+      archive: number | null;
+    };
   };
   /** Outbound send gate behind every bus write verb — the kill-switch
    * sentinel and the comms soft-pause flag `localWriteGate` consults
@@ -1243,10 +1448,25 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   let workClaims: UnifiedBusStatus['workClaims'];
   try {
     busClaimsRead = inspectBusWorkClaims(options.root);
-    workClaims = { source: busClaimsRead.source,
-      claims: busClaimsRead.source === 'available' ? busClaimsRead.claims.length : null };
+    if (busClaimsRead.source === 'available') {
+      // One read, one clock: the lifecycle split classifies every retained
+      // row against the probe's own `now`, the same instant the drift
+      // verdict below joins on — never a second journal read.
+      const claimsNow = now();
+      let live = 0, completed = 0, expired = 0;
+      for (const claim of busClaimsRead.claims) {
+        const state = busWorkClaimState(claim, claimsNow);
+        if (state === 'live') live += 1;
+        else if (state === 'completed') completed += 1;
+        else expired += 1;
+      }
+      workClaims = { source: 'available', claims: busClaimsRead.claims.length,
+        live, completed, expired };
+    } else {
+      workClaims = { source: busClaimsRead.source, claims: null, live: null, completed: null, expired: null };
+    }
   } catch {
-    workClaims = { source: 'unavailable', claims: null };
+    workClaims = { source: 'unavailable', claims: null, live: null, completed: null, expired: null };
   }
 
   // The drift verdict joins the same two snapshots the sections above
@@ -1283,6 +1503,36 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
         : { status: read.status, jobs: null, skipped: null };
   } catch {
     feed = { status: 'unavailable', jobs: null, skipped: null };
+  }
+
+  // The shared agent-to-agent conversation projection behind `agents
+  // conversations`, `work mine`'s thread sections and the unified inbox
+  // conversations source — the coordination backlog the per-store counts
+  // above cannot show: threads waiting on an unanswered ask or handoff
+  // and threads whose latest state is an unanswered block report. The
+  // unfiltered read groups every agent-to-agent thread the tolerant bus
+  // scan retains; its own `skipped` damaged-row count rides through so a
+  // partial rollup never passes as complete. Counts only — never
+  // subjects, participants or message ids.
+  let conversations: UnifiedBusStatus['conversations'];
+  try {
+    const read = readAgentConversations({}, { root: options.root, now });
+    if (read.source === 'unavailable' || read.conversations === null) {
+      conversations = { source: 'unavailable', threads: null, waiting: null, blocked: null, skipped: null };
+    } else if (read.source === 'missing') {
+      conversations = { source: 'missing', threads: 0, waiting: 0, blocked: 0, skipped: read.skipped };
+    } else {
+      let waiting = 0;
+      let blocked = 0;
+      for (const thread of read.conversations) {
+        if (thread.state === 'waiting') waiting += 1;
+        else if (thread.state === 'blocked') blocked += 1;
+      }
+      conversations = { source: 'available',
+        threads: read.matched ?? read.conversations.length, waiting, blocked, skipped: read.skipped };
+    }
+  } catch {
+    conversations = { source: 'unavailable', threads: null, waiting: null, blocked: null, skipped: null };
   }
 
   // The mailbox home is the fleet root's parent — the same derivation
@@ -1590,33 +1840,57 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   }
 
   // The dispatch→bus mirror lag the unified inbox's `bus-mirror` source
-  // itemizes — `readBusMirrorLagSync` joins the feed's newest dispatch
-  // events against the persisted cursor under the same runs root the wake
-  // and session-handoff probes resolve (`options.runsRoot`, else
+  // itemizes and `work mine`'s `busMirror` section reports — the shared
+  // `probeBusMirrorLagSync` projection of `readBusMirrorLagSync`, joined
+  // against the persisted cursor under the same runs root the wake and
+  // session-handoff probes resolve (`options.runsRoot`, else
   // `ASHLR_RUNS_DIR` or `~/.ashlr-runs`), through the synchronous events
   // read and shared verdict the async `readBusMirrorLag` the inbox serves
-  // also runs, so the two surfaces can never disagree about which events
-  // are uncovered. Its own try keeps a throwing read from hiding the
-  // channel verdict or vice versa; counts and cursor state only — never
-  // event text, job ids, envelope ids or bodies.
-  let busMirror: UnifiedBusStatus['busMirror'];
+  // also runs, so every surface can never disagree about which events
+  // are uncovered. Its own try inside the probe keeps a throwing read
+  // from hiding the channel verdict or vice versa; counts and cursor
+  // state only — never event text, job ids, envelope ids or bodies.
+  const busMirror = probeBusMirrorLagSync({ runsDir: options.runsRoot, now });
+
+  // Inbound→bus mirror debt — the accepted-message→bus-mirror ledgers
+  // `busMirror`'s dispatch direction does not cover, read through the same
+  // projections the unified inbox's `owner-mirror`/`channel-mirror`
+  // sources itemize so this probe and those surfaces can never disagree
+  // about which inbound traffic the bus never saw. Both resolve the same
+  // runs root the wake, session-handoff and `busMirror` probes use
+  // (`options.runsRoot`, else `ASHLR_RUNS_DIR` or `~/.ashlr-runs`); each
+  // keeps its own try so one unreadable store degrades only its own half,
+  // and counts only — never message text, idempotency keys, channel names
+  // or handles.
+  const inboundRunsDir = options.runsRoot ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
+  let ownerThreadMirror: UnifiedBusStatus['inboundMirror']['ownerThread'];
   try {
-    const lag = readBusMirrorLagSync({ runsDir: options.runsRoot, now });
-    busMirror = lag.status === 'ok'
-      ? { state: 'ok', pending: lag.pending, stale: lag.stale, cursor: lag.cursor,
-          pendingSince: lag.pendingSince, omitted: lag.omitted, windowed: lag.windowed }
-      : lag.status === 'missing'
-        // A verified feed with no complete events proves nothing pends —
-        // real zeros, the same verified-missing convention the sibling
-        // sections keep; the cursor was never evaluated.
-        ? { state: 'missing', pending: 0, stale: 0, cursor: null,
-            pendingSince: null, omitted: null, windowed: null }
-        : { state: 'unavailable', pending: null, stale: null, cursor: null,
-            pendingSince: null, omitted: null, windowed: null };
+    const read = readOwnerMirrorPending({ runsDir: inboundRunsDir });
+    ownerThreadMirror = read.status === 'ok'
+      ? { source: 'ok', pending: read.entries.length,
+          live: read.entries.filter(entry => entry.message !== null).length }
+      : { source: 'unavailable', pending: null, live: null };
   } catch {
-    busMirror = { state: 'unavailable', pending: null, stale: null, cursor: null,
-      pendingSince: null, omitted: null, windowed: null };
+    ownerThreadMirror = { source: 'unavailable', pending: null, live: null };
   }
+  let channelMirror: UnifiedBusStatus['inboundMirror']['channelReceipts'];
+  try {
+    const read = readChannelReceipts(inboundRunsDir);
+    if (read.status === 'ok') {
+      const nowMs = now();
+      const pending = read.receipts.filter(entry => entry.receipt.mirror?.pending === true);
+      channelMirror = { source: 'ok', pending: pending.length,
+        retryable: pending.filter(entry => entry.receipt.mirror?.envelopeDigest !== undefined &&
+          nowMs - entry.receipt.at < CHANNEL_DEDUPE_WINDOW_MS).length };
+    } else {
+      channelMirror = { source: read.status, pending: read.status === 'missing' ? 0 : null,
+        retryable: read.status === 'missing' ? 0 : null };
+    }
+  } catch {
+    channelMirror = { source: 'unavailable', pending: null, retryable: null };
+  }
+  const inboundMirror: UnifiedBusStatus['inboundMirror'] =
+    { ownerThread: ownerThreadMirror, channelReceipts: channelMirror };
 
   // The channel adapter registry behind every channel-addressed send's
   // delivery decision — `agents bus channels list`/`test` answer it on a
@@ -1644,5 +1918,147 @@ export function readUnifiedBusStatus(options: UnifiedBusStatusOptions = {}): Uni
   // fail-closed rule the send path itself applies.
   const sendGate = probeLocalWriteGate();
 
-  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, channels, sendGate };
+  return { asOf, store, registry, wakes, hoplog, coordination, workClaims, claimDrift, feed, conversations, mailbox, ownerChat, board, seats, peerDispatch, peerLedger, peerBindings, peerDispatchPolicy, peerInbox, deadLetters, workerHandoffs, contextReplies, sessionHandoffs, fleetCoordination, orgOutbox, forum, subagents, trail, busMirror, inboundMirror, channels, sendGate };
+}
+
+/**
+ * The shared human rendering of the unified bus health probe — one
+ * `section state key=value` line per dependency `readUnifiedBusStatus`
+ * (and the async `readUnifiedBusStatusWithChannelHealth` composition)
+ * reports, with `unknown` standing in for every count a section could
+ * not prove. `phm agents bus status`, `phm fleet bus-status` and the
+ * bus-status MCP adapters print exactly these lines, so the surfaces
+ * can never disagree about what the probe saw; `--frame <cli>` wraps
+ * them through `frameBusStatus` at the CLI edge.
+ */
+export function formatUnifiedBusStatus(result: UnifiedBusStatus): string[] {
+  const unknown = 'unknown';
+  return [
+    `store ${result.store.source} retained=${result.store.retainedCount ?? unknown}/${result.store.maxMessages} ` +
+      `bytes=${result.store.retainedBytes ?? unknown}/${result.store.maxBytes} ` +
+      `live=${result.store.liveCount ?? unknown} expired=${result.store.expiredCount ?? unknown} ` +
+      `skipped=${result.store.skipped ?? unknown}`,
+    `registry ${result.registry.source} identities=${result.registry.identities ?? unknown} channels=${result.registry.channels ?? unknown}`,
+    `wakes ${result.wakes.state} hints=${result.wakes.hints ?? unknown} skipped=${result.wakes.skipped ?? unknown} truncated=${result.wakes.truncated ?? unknown}`,
+    `hoplog ${result.hoplog.state} bytes=${result.hoplog.bytes ?? unknown} ` +
+      `hops=${result.hoplog.hops ?? unknown} skipped=${result.hoplog.skippedRows ?? unknown} ` +
+      `truncated=${result.hoplog.truncated ?? unknown}`,
+    `coordination ${result.coordination.source} liveClaims=${result.coordination.liveClaims ?? unknown} statuses=${result.coordination.statuses ?? unknown}`,
+    `workClaims ${result.workClaims.source} claims=${result.workClaims.claims ?? unknown} ` +
+      `live=${result.workClaims.live ?? unknown} completed=${result.workClaims.completed ?? unknown} ` +
+      `expired=${result.workClaims.expired ?? unknown}`,
+    `claimDrift ${result.claimDrift.state} matched=${result.claimDrift.matched ?? unknown} ` +
+      `busOnly=${result.claimDrift.busOnly ?? unknown} coordOnly=${result.claimDrift.coordOnly ?? unknown} ` +
+      `ownerMismatch=${result.claimDrift.ownerMismatch ?? unknown}`,
+    `feed ${result.feed.status}${result.feed.reason === undefined ? '' : `:${result.feed.reason}`} ` +
+      `jobs=${result.feed.jobs ?? unknown} skipped=${result.feed.skipped ?? unknown}` +
+      `${result.feed.receipt === undefined ? '' : ` receipt=${result.feed.receipt}`}`,
+    `conversations ${result.conversations.source} threads=${result.conversations.threads ?? unknown} ` +
+      `waiting=${result.conversations.waiting ?? unknown} blocked=${result.conversations.blocked ?? unknown} ` +
+      `skipped=${result.conversations.skipped ?? unknown}`,
+    `mailbox ${result.mailbox.source} pending=${result.mailbox.pending ?? unknown}`,
+    `ownerChat ${result.ownerChat.source} receipts=${result.ownerChat.receipts ?? unknown}`,
+    `board ${result.board.source} threads=${result.board.threads ?? unknown} ` +
+      `tasks=${result.board.tasks ?? unknown} pending=${result.board.pendingDeliveries ?? unknown} ` +
+      `claims=${result.board.claims ?? unknown}`,
+    `seats ${result.seats.source} seats=${result.seats.seats ?? unknown} ` +
+      `states=${result.seats.states ?? unknown} handoffs=${result.seats.handoffs ?? unknown} ` +
+      `notices=${result.seats.notices ?? unknown}`,
+    `peerDispatch ${result.peerDispatch.source} receipts=${result.peerDispatch.receipts ?? unknown} ` +
+      `unpublished=${result.peerDispatch.unpublished ?? unknown}`,
+    `peerLedger ${result.peerLedger.source} liveRows=${result.peerLedger.liveRows ?? unknown}`,
+    `peerBindings ${result.peerBindings.source} peers=${result.peerBindings.peers ?? unknown} ` +
+      `active=${result.peerBindings.active ?? unknown}`,
+    `peerDispatchPolicy ${result.peerDispatchPolicy.source} peers=${result.peerDispatchPolicy.peers ?? unknown} ` +
+      `repositories=${result.peerDispatchPolicy.repositories ?? unknown}`,
+    `peerInbox ${result.peerInbox.source} pending=${result.peerInbox.pending ?? unknown} ` +
+      `skipped=${result.peerInbox.skipped ?? unknown} ` +
+      `truncated=${result.peerInbox.truncated ?? unknown}`,
+    `deadLetters ${result.deadLetters.source} pending=${result.deadLetters.pending ?? unknown} ` +
+      `exhausted=${result.deadLetters.reasons?.exhausted ?? unknown} ` +
+      `expired=${result.deadLetters.reasons?.expired ?? unknown} ` +
+      `noRoute=${result.deadLetters.reasons?.noRoute ?? unknown} ` +
+      `other=${result.deadLetters.reasons?.other ?? unknown} ` +
+      `skipped=${result.deadLetters.skipped ?? unknown} ` +
+      `truncated=${result.deadLetters.truncated ?? unknown}`,
+    `workerHandoffs ${result.workerHandoffs.source} pending=${result.workerHandoffs.pending ?? unknown} ` +
+      `answered=${result.workerHandoffs.answered ?? unknown} ` +
+      `skipped=${result.workerHandoffs.skipped ?? unknown} ` +
+      `truncated=${result.workerHandoffs.truncated ?? unknown}`,
+    `contextReplies ${result.contextReplies.source} pending=${result.contextReplies.pending ?? unknown} ` +
+      `expired=${result.contextReplies.expired ?? unknown} ` +
+      `corrupt=${result.contextReplies.corrupt ?? unknown} ` +
+      `truncated=${result.contextReplies.truncated ?? unknown}`,
+    `sessionHandoffs ${result.sessionHandoffs.source} journals=${result.sessionHandoffs.journals ?? unknown} ` +
+      `open=${result.sessionHandoffs.open ?? unknown} ` +
+      `awaitingFailover=${result.sessionHandoffs.awaitingFailover ?? unknown} ` +
+      `unreadable=${result.sessionHandoffs.unreadable ?? unknown} ` +
+      `truncated=${result.sessionHandoffs.truncated ?? unknown}`,
+    `fleetCoordination ${result.fleetCoordination.source} messages=${result.fleetCoordination.messages ?? unknown} ` +
+      `proposals=${result.fleetCoordination.proposals ?? unknown} returns=${result.fleetCoordination.returns ?? unknown}`,
+    `orgOutbox ${result.orgOutbox.source} pending=${result.orgOutbox.pending ?? unknown}`,
+    `forum ${result.forum.source} posts=${result.forum.posts ?? unknown} ` +
+      `threads=${result.forum.threads ?? unknown} channels=${result.forum.channels ?? unknown} ` +
+      `wakes=${result.forum.wakes ?? unknown}`,
+    `subagents ${result.subagents.source} records=${result.subagents.records ?? unknown} ` +
+      `unsettled=${result.subagents.unsettled ?? unknown} ` +
+      `unreadable=${result.subagents.unreadable ?? unknown} ` +
+      `truncated=${result.subagents.truncated ?? unknown}`,
+    `trail ${result.trail.source} claims=${result.trail.claims ?? unknown} ` +
+      `live=${result.trail.live ?? unknown} expired=${result.trail.expired ?? unknown} ` +
+      `unreadable=${result.trail.unreadable ?? unknown} ` +
+      `truncated=${result.trail.truncated ?? unknown}`,
+    `busMirror ${result.busMirror.state} pending=${result.busMirror.pending ?? unknown} ` +
+      `stale=${result.busMirror.stale ?? unknown} ` +
+      `cursor=${result.busMirror.cursor ?? unknown}` +
+      `${result.busMirror.pendingSince === null ? '' : ` since=${result.busMirror.pendingSince}`}` +
+      `${result.busMirror.omitted === null ? '' : ` omitted=${result.busMirror.omitted}`}` +
+      `${result.busMirror.windowed === null ? '' : ` windowed=${result.busMirror.windowed}`}`,
+    `inboundMirror ownerThread=${result.inboundMirror.ownerThread.source} ` +
+      `pending=${result.inboundMirror.ownerThread.pending ?? unknown} ` +
+      `live=${result.inboundMirror.ownerThread.live ?? unknown} ` +
+      `channelReceipts=${result.inboundMirror.channelReceipts.source} ` +
+      `pending=${result.inboundMirror.channelReceipts.pending ?? unknown} ` +
+      `retryable=${result.inboundMirror.channelReceipts.retryable ?? unknown}`,
+    `channels ${result.channels.adapters === null ? 'unavailable' : result.channels.adapters.map(a =>
+      `${a.id}=${a.adapterRegistered ? (a.healthy === 'unknown' ? 'unknown' : a.healthy ? 'ok' : 'down') : 'no-adapter'}`).join(' ')}`,
+    // The async read always sets channelHealth and agentSessions;
+    // the guards keep a hand-built probe result from printing an
+    // invented verdict.
+    ...(result.channelHealth === undefined ? [] : [
+      `channelHealth ${result.channelHealth.channels === null ? 'unavailable' :
+        result.channelHealth.channels.map(c => `${c.channel}=${c.state}`).join(' ')}`,
+    ]),
+    ...(result.agentSessions === undefined ? [] : [
+      `agentSessions ${result.agentSessions.source === 'unavailable' ? 'unavailable' :
+        `${result.agentSessions.source} sessions=${result.agentSessions.sessions ?? unknown} ` +
+        `rescheduling=${result.agentSessions.rescheduling ?? unknown} ` +
+        `degraded=${result.agentSessions.degraded ?? unknown}`}`,
+    ]),
+    // The async read always sets commsAgent; the guard keeps a
+    // hand-built probe result from printing an invented verdict.
+    ...(result.commsAgent === undefined ? [] : [
+      `commsAgent ${result.commsAgent.source === 'unavailable' ? 'unavailable' :
+        `${result.commsAgent.source} inbox=${result.commsAgent.inbox ?? unknown} ` +
+        `drafts=${result.commsAgent.drafts ?? unknown} ` +
+        `sends=${result.commsAgent.sendsLogged ?? unknown} ` +
+        `notices=${result.commsAgent.ownerNotices ?? unknown} ` +
+        `archived=${result.commsAgent.archived ?? unknown} ` +
+        `lastRun=${result.commsAgent.lastRun.source}` +
+        `${result.commsAgent.lastRun.run === null ? '' : ` at=${result.commsAgent.lastRun.run.at}`}` +
+        ` approvals=${result.commsAgent.standingApprovals === null ? unknown :
+          `${result.commsAgent.standingApprovals.accepted ? 'accepted' : 'refused'}:` +
+          `${result.commsAgent.standingApprovals.reason}`}` +
+        ` skippedDrafts=${result.commsAgent.skipped.drafts ?? unknown} ` +
+        `skippedSends=${result.commsAgent.skipped.sendLog ?? unknown} ` +
+        `skippedRuns=${result.commsAgent.skipped.runJournal ?? unknown} ` +
+        `skippedNotices=${result.commsAgent.skipped.ownerNotices ?? unknown} ` +
+        `skippedArchive=${result.commsAgent.skipped.archive ?? unknown}`}`,
+    ]),
+    `sendGate ${result.sendGate.state} kill=${result.sendGate.kill.state}:${result.sendGate.kill.reason} ` +
+      `pause=${result.sendGate.pause.state}` +
+      `${result.sendGate.pause.reason === null ? '' : `:${result.sendGate.pause.reason}`}` +
+      `${result.sendGate.pause.since === null ? '' : ` since=${result.sendGate.pause.since}`}`,
+    `as-of=${result.asOf}`,
+  ];
 }

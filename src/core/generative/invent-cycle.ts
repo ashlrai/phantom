@@ -246,6 +246,25 @@ function enqueueToBacklog(
 // runInventCycle
 // ---------------------------------------------------------------------------
 
+/**
+ * What one runInventCycle pass concluded — the bounded verdict state the
+ * daemon's invent pass journal (src/core/improve/invent-pass-journal.ts)
+ * classifies signals from. `{invented:0, enqueued:0}` alone cannot tell a
+ * healthy quiet cycle from a disabled flag, a refused authority check, an
+ * empty enrollment, a goal-focus hold, per-repo producer failures the loop
+ * swallows by design, or a thrown pass; this field carries that
+ * distinction. 'disabled', 'no-repos' and 'goal-deferred' are designed
+ * absences/holds; 'ran' is the real verdict (the counters carry its
+ * degraded shapes); the rest are the refused or failed shapes.
+ */
+export type InventCycleObservation =
+  | 'disabled'
+  | 'unauthorized'
+  | 'no-repos'
+  | 'goal-deferred'
+  | 'ran'
+  | 'error';
+
 export interface InventCycleResult {
   /** Total fresh items invented (post per-repo dedup, pre cap) this cycle. */
   invented: number;
@@ -258,6 +277,22 @@ export interface InventCycleResult {
     activeThreshold: number;
     actionableActiveGoalCount: number;
   };
+  /** The bounded verdict state every return path sets. */
+  observation: InventCycleObservation;
+  /** 'ran' only: repos whose per-repo invent/enqueue block threw — the loop
+   *  swallows them by design, so without the count a cycle where every
+   *  producer failed reads identical to a quiet one. */
+  repoErrors?: number;
+  /** 'ran' only: repos skipped because outward authority or enrollment
+   *  lapsed mid-cycle (fence lost, KILL armed, phase aborted, unenrolled). */
+  authoritySkips?: number;
+  /** 'ran' only: backlog enqueues the shared queue refused or failed
+   *  (enqueueToBacklog's ok:false — the persist check declined on lapsed
+   *  authority/enrollment, or the backlog write itself failed). */
+  persistRefusals?: number;
+  /** 'error' only: bounded failure text for the pass journal; absent on
+   *  every other path — the tallies there are real measurements. */
+  error?: string;
 }
 
 export interface InventCycleOptions {
@@ -312,7 +347,7 @@ export async function runInventCycle(
 
     // Flag gate — default OFF (inventing spends a frontier model; opt-in).
     if (foundry['generative'] !== true) {
-      return { invented: 0, enqueued: 0 };
+      return { invented: 0, enqueued: 0, observation: 'disabled' };
     }
 
     lifecycle = inventCycleAuthority(opts);
@@ -320,7 +355,7 @@ export async function runInventCycle(
       ownsOutwardMutationFence(lifecycle?.authority) && !killSwitchOn() && !opts.signal?.aborted;
     const authorizedRepo = (repo: string): boolean =>
       authorizedCycle() && isEnrolled(repo);
-    if (!authorizedCycle()) return { invented: 0, enqueued: 0 };
+    if (!authorizedCycle()) return { invented: 0, enqueued: 0, observation: 'unauthorized' };
 
     // Per-cycle cap (items enqueued across all repos this cycle).
     const rawCap = foundry['inventPerCycle'];
@@ -331,7 +366,7 @@ export async function runInventCycle(
 
     const repos = withoutFleetMirrors(listEnrolled()).slice(0, MAX_REPOS_PER_CYCLE);
     if (repos.length === 0) {
-      return { invented: 0, enqueued: 0 };
+      return { invented: 0, enqueued: 0, observation: 'no-repos' };
     }
 
     const focus = goalFocusSnapshot(listGoals({ status: 'active' }), cfg, {
@@ -347,6 +382,7 @@ export async function runInventCycle(
           activeThreshold: focus.activeThreshold,
           actionableActiveGoalCount: focus.actionableActiveGoalCount,
         },
+        observation: 'goal-deferred',
       };
     }
 
@@ -361,15 +397,18 @@ export async function runInventCycle(
     let invented = 0;
     let enqueued = 0;
     let ledgerChanged = false;
+    let repoErrors = 0;
+    let authoritySkips = 0;
+    let persistRefusals = 0;
     const ledgerRepos = new Set<string>();
 
     for (const repo of repos) {
       if (enqueued >= cap) break;
       try {
-        if (!authorizedRepo(repo)) continue;
+        if (!authorizedRepo(repo)) { authoritySkips++; continue; }
         const remaining = cap - enqueued;
         const repoState = await buildRepoState(repo);
-        if (!authorizedRepo(repo)) continue;
+        if (!authorizedRepo(repo)) { authoritySkips++; continue; }
 
         // Ask invent for a little extra so cycle-ledger dedup still leaves
         // enough to hit the cap; invent has its own dedup + maintenance filter.
@@ -378,7 +417,7 @@ export async function runInventCycle(
           { cfg },
           { n: Math.max(remaining + 2, 3) },
         );
-        if (!authorizedRepo(repo)) continue;
+        if (!authorizedRepo(repo)) { authoritySkips++; continue; }
 
         // Cycle-ledger dedup + accumulate toward the global cap.
         const fresh: WorkItem[] = [];
@@ -394,6 +433,10 @@ export async function runInventCycle(
         const persisted = enqueueToBacklog(fresh, () =>
           authorizedRepo(repo) && fresh.every((item) => authorizedRepo(item.repo)));
         enqueued += persisted.enqueued;
+        // ok:false with nothing fresh loses nothing — the persist gate
+        // declined on lapsed authority, which the skip counters already
+        // name; count only refusals that dropped invented work.
+        if (!persisted.ok && fresh.length > 0) persistRefusals++;
         if (persisted.ok && !opts.skipDedup) {
           for (const item of fresh) {
             recordEnqueued(ledger, repo, item.title);
@@ -402,7 +445,9 @@ export async function runInventCycle(
           ledgerChanged ||= fresh.length > 0;
         }
       } catch {
-        // Per-repo errors never abort the cycle.
+        // Per-repo errors never abort the cycle — but they are counted so
+        // the pass journal can tell a producer outage from a quiet cycle.
+        repoErrors++;
       }
     }
 
@@ -413,9 +458,14 @@ export async function runInventCycle(
       saveLedger(ledger);
     }
 
-    return { invented, enqueued };
-  } catch {
-    return { invented: 0, enqueued: 0 };
+    return { invented, enqueued, observation: 'ran', repoErrors, authoritySkips, persistRefusals };
+  } catch (err) {
+    return {
+      invented: 0,
+      enqueued: 0,
+      observation: 'error',
+      error: (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim().slice(0, 200),
+    };
   } finally {
     if (lifecycle && !lifecycle.borrowed) releaseOutwardMutationFence(lifecycle.authority);
   }

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -55,6 +55,42 @@ describe('team peer mesh', () => {
     expect(() => readPeerFleet('mesh', { ...session(), token: 'wrong' }, options())).toThrow();
     now += 3600_000;
     expect(() => readPeerFleet('work-feed', session(), options())).toThrow();
+  });
+  it('frames the mesh read for session CLIs exactly like agents mesh status', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    // --frame attaches the same bounded untrusted block agents mesh status
+    // --frame produces — the AGENT BUS MESH markers around the formatted
+    // agent-mesh.v1 rows — as framed on the JSON page; without it the page
+    // is the bare projection.
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude', '--json'], options(), session())).toBe(0);
+    const framed = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; framed?: string };
+    expect(framed.status).toBe('ok');
+    expect(framed.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESH');
+    expect(framed.framed).toContain('END UNTRUSTED AGENT BUS MESH');
+    expect(framed.framed).toContain('No known agents.');
+    expect(await cmdAgentnet(['peers', 'mesh', '--json'], options(), session())).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0] as string).framed).toBeUndefined();
+    // mesh stays filterless and --matched stays a read flag: every filter,
+    // feed flag and matched on mesh is a usage error, as is a bad CLI name
+    // or a missing frame value.
+    for (const args of [
+      ['--from', 'agent0'], ['--key', 'repo:a/b'], ['--status', 'queued'], ['--claims'],
+      ['--matched'], ['--after', '0'], ['--reply-to', 'peer-x'], ['--thread', 't1'],
+    ]) {
+      expect(await cmdAgentnet(['peers', 'mesh', ...args, '--frame', 'claude', '--json'], options(), session())).toBe(2);
+    }
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'bogus', '--json'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame'], options(), session())).toBe(2);
+    expect(await cmdAgentnet(['peers', 'mesh', '--apply', '--frame', 'claude', '--json'], options(), session())).toBe(2);
+    // A mesh read that cannot complete holds no observation fields to mark:
+    // it answers its own unavailable status and frames nothing, like the
+    // local agents mesh status read.
+    mkdirSync(join(root, 'agent-identities'), { recursive: true });
+    writeFileSync(join(root, 'agent-identities', 'registry.json'), '{broken', { mode: 0o600 });
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude', '--json'], options(), session())).toBe(1);
+    const unavailable = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; framed?: string };
+    expect(unavailable.status).toBe('unavailable');
+    expect(unavailable.framed).toBeUndefined();
   });
   it('serves the shared work-feed query to authenticated peers and refuses feed flags elsewhere', async () => {
     const announce = (id: string, jobId: string, body: Record<string, unknown>, at = now, to = 'leaders',
@@ -165,6 +201,14 @@ describe('team peer mesh', () => {
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'agent0', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ status: 'ok', jobs: [] });
     expect(await cmdAgentnet(['peers', 'work-feed', '--exclude-owner', 'bad owner', '--json'], options(), session())).toBe(2);
+    // --holder maps to the same holder query key the other feed surfaces take —
+    // it implies the claims join, and with no live holds the view is honestly empty.
+    expect(await cmdAgentnet(['peers', 'work-feed', '--holder', 'agent0', '--json'], options(), session())).toBe(0);
+    const heldFeed = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; jobs: unknown[]; claims?: { source: string } };
+    expect(heldFeed.status).toBe('ok');
+    expect(heldFeed.jobs).toEqual([]);
+    expect(heldFeed.claims?.source).toBe('missing');
+    expect(await cmdAgentnet(['peers', 'work-feed', '--holder', 'bad owner', '--json'], options(), session())).toBe(2);
     // --key maps to the same claimKey query key the other feed surfaces take.
     expect(await cmdAgentnet(['peers', 'work-feed', '--key', 'repo:fake/repo', '--json'], options(), session())).toBe(0);
     expect(JSON.parse(log.mock.calls.at(-1)![0] as string).jobs.map((job: { id: string }) => job.id))
@@ -177,7 +221,15 @@ describe('team peer mesh', () => {
     expect(await cmdAgentnet(['peers', 'work-feed', '--thread', 't1', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--after', '0', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'mesh', '--status', 'queued', '--json'], options(), session())).toBe(2);
-    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude', '--json'], options(), session())).toBe(2);
+    // --frame is a read flag on mesh too: the identical agent-mesh.v1
+    // projection agents mesh status --frame marks rides as framed on the
+    // page — a bogus CLI stays a usage error.
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'claude', '--json'], options(), session())).toBe(0);
+    const framedMesh = JSON.parse(log.mock.calls.at(-1)![0] as string) as { status: string; framed?: string };
+    expect(framedMesh.status).toBe('ok');
+    expect(framedMesh.framed).toContain('BEGIN UNTRUSTED AGENT BUS MESH');
+    expect(framedMesh.framed).toContain('END UNTRUSTED AGENT BUS MESH');
+    expect(await cmdAgentnet(['peers', 'mesh', '--frame', 'bogus', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'work-feed', '--frame', 'bogus', '--json'], options(), session())).toBe(2);
     expect(await cmdAgentnet(['peers', 'read', '--status', 'queued', '--json'], options(1), session(1))).toBe(2);
     expect(await cmdAgentnet(['peers', 'list', '--claims', '--json'], options(), session())).toBe(2);
@@ -218,6 +270,10 @@ describe('team peer mesh', () => {
     expect(appendBusInbox({ ...page.messages[0]!.envelope, id: 'forged-peer' }, { root }).status).toBe('posted');
     const inbox = readPeerInbox(session(1), 0, options(1));
     expect(inbox.status === 'ok' && inbox.messages).toHaveLength(1);
+    // The read self-identifies the enrolled callsign its admission proofs ran as —
+    // the same identity `peers whoami` reports, echoed so a multi-identity host
+    // confirms which inbox the page belongs to without a second call.
+    expect(inbox.callsign).toBe('agent1');
     expect(() => readPeerInbox({ ...session(1), token: session(2).token }, 0, options(1))).toThrow();
   });
   it.each(['fromAgent', 'origin', 'hopCount', 'sessionToken'])('refuses forged %s metadata', async field => {

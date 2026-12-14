@@ -9,7 +9,9 @@
  * reviewer count, review decision), merge size (`diff`: additions,
  * deletions, changed files — null when gh returned no parseable fields)
  * and the bounded per-PR `gh pr view` check-rollup verdict (`ci`) when
- * the read returned one.
+ * the read returned one, plus the recorded base branch (`baseRefName`)
+ * and its default-branch verdict (`baseIsDefault`) the deployment
+ * stamp downstream reads.
  * Read-only: it runs `gh pr
  * list` and reads the local revert ledger; it never merges, records or
  * dispatches. Agent is recorded attribution (branch/login convention
@@ -28,9 +30,10 @@ Per repo: merged PRs outside work touched, each marked reverted yes/no/
 unknown against the standing revert ledger (unreadable ledger → unknown,
 never "not reverted") plus its recorded open→merge minutes, review
 evidence, diff size and check-rollup CI verdict when gh returned them.
-Per author and per agent: merged counts split by revert verdict —
-reverted/kept/unknown ('unknown' is missing ledger evidence, never a
-kept merge). The agent rollup is attributed by recorded evidence —
+Per author and per agent: merged counts split by standing verdict —
+reverted/kept/unknown ('unknown' is unverifiable standing — missing
+ledger evidence or a merge recorded into a non-default branch the
+default-branch revert ledger cannot check — never a kept merge). The agent rollup is attributed by recorded evidence —
 branch/login convention first, else the body's declared "Agent used:"
 line (nothing recorded matched → unattributed, never guessed); model is
 the declared model label that line recorded in parentheses when it
@@ -107,6 +110,7 @@ function renderText(r: OutsidePrOutcomesV1): string {
       }
       if (pr.ci !== null) bits.push(`ci ${pr.ci}`);
       if (pr.diff !== null) bits.push(`+${pr.diff.additions}/-${pr.diff.deletions} in ${pr.diff.changedFiles} files`);
+      if (pr.baseRefName !== null) bits.push(`base ${pr.baseRefName}${pr.baseIsDefault === true ? ' (default)' : pr.baseIsDefault === false ? ' (non-default)' : ''}`);
       lines.push(`  #${pr.number} ${pr.title} — ${pr.author ?? 'unknown author'}${pr.agent !== null ? ` [${pr.agent}${pr.model !== null ? `/${pr.model}` : ''}]` : ''} — ${bits.join(' — ')}`);
     }
   }
@@ -126,7 +130,13 @@ export async function cmdFleetOutsideOutcomes(
   deps: { list?: typeof listOutsidePrOutcomes } = {},
 ): Promise<number> {
   const parsed = parseArgs(args);
-  if (parsed === null) { console.error(usage); return 2; }
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the unfed/lane-starve report family
+  // follows. The report envelope is the one the sibling read reports emit.
+  if (parsed === null) {
+    if (args.includes('--json')) console.log(JSON.stringify({ schema: 'fleet.outside-outcomes.v1', readOnly: true, error: usage.split('\n')[0] }));
+    console.error(usage); return 2;
+  }
   if (parsed.help) { console.log(usage); return 0; }
   try {
     const report = await (deps.list ?? listOutsidePrOutcomes)({

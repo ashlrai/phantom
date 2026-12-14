@@ -800,8 +800,8 @@ jobs:
           MAC_SHARD_INPUT: ${{ github.event.inputs.mac_shard }}
         run: node .github/scripts/ci-mac-rotation.mjs plan
 
-  fast-windows:
-    name: Fast gate (windows)
+  fast-windows-1:
+    name: Fast gate (windows 1/2)
     needs: classify
     if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
     runs-on: windows-latest
@@ -813,6 +813,7 @@ jobs:
       ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       CI_FAST_BAIL: '1'
+      CI_SHARD: '1/2'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -854,6 +855,73 @@ jobs:
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
+      - name: Set up Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run affected tests (shard 1/2)
+        if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
+        run: node .github/scripts/ci-fast-run.mjs
+      - name: Run Windows regression suites (shard 1/2)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          tests=$(node .github/scripts/ci-os-paths.mjs --windows-tests | sort | awk 'NR % 2 == 1')
+          mapfile -t windows_tests <<< "$tests"
+          if [ "${#windows_tests[@]}" -gt 0 ] && [ -n "${windows_tests[0]}" ]; then
+            node scripts/test-ci.mjs "${windows_tests[@]}"
+          fi
+
+  fast-windows-2:
+    name: Fast gate (windows 2/2)
+    needs: classify
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
+    runs-on: windows-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    env:
+      ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+      ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+      CI_FAST_BAIL: '1'
+      CI_SHARD: '2/2'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          persist-credentials: false
+      - name: Fetch the candidate range
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+        run: node .github/scripts/ci-fetch-range.mjs
+      - name: Restore dependency graph
+        id: dep_graph
+        if: github.event_name != 'workflow_dispatch'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.temp }}/dep-graph.json
+          key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          restore-keys: phantom-dep-graph-v2-
+      - name: Update dependency graph
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
+        run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
+      - name: Select affected tests
+        id: select
+        if: github.event_name != 'workflow_dispatch'
+        env:
+          CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
+        run: node .github/scripts/ci-fast-select.mjs
       - name: Hash typecheck inputs
         id: inputs
         if: github.event_name != 'workflow_dispatch'
@@ -871,15 +939,17 @@ jobs:
         env:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
-      - name: Run affected tests
+      - name: Run affected tests (shard 2/2)
         if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
-      - name: Run Windows regression suites
+      - name: Run Windows regression suites (shard 2/2)
         if: github.event_name == 'workflow_dispatch'
         run: |
-          tests=$(node .github/scripts/ci-os-paths.mjs --windows-tests)
+          tests=$(node .github/scripts/ci-os-paths.mjs --windows-tests | sort | awk 'NR % 2 == 0')
           mapfile -t windows_tests <<< "$tests"
-          node scripts/test-ci.mjs "${windows_tests[@]}"
+          if [ "${#windows_tests[@]}" -gt 0 ] && [ -n "${windows_tests[0]}" ]; then
+            node scripts/test-ci.mjs "${windows_tests[@]}"
+          fi
 
   fast-macos:
     name: Fast gate (macos)
@@ -1048,7 +1118,7 @@ jobs:
   gate-windows:
     name: Gate (windows)
     if: always()
-    needs: [fast-windows, install-smoke-windows]
+    needs: [classify, fast-windows-1, fast-windows-2, install-smoke-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1060,6 +1130,7 @@ jobs:
       - name: Require Windows jobs
         env:
           GATE_NEEDS: ${{ toJSON(needs) }}
+          GATE_REQUIRED_JOBS: ${{ ((github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')) && 'fast-windows-1,fast-windows-2' || '' }}
         run: node .github/scripts/ci-os-gate.mjs
 
   gate-macos:

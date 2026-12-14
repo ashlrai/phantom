@@ -48,11 +48,23 @@ export async function readGitMergeLatency(root: string, ledger: string, now: num
     if (phase === 'MERGED' || phase === 'CLOSED') continue;
     if (phase === 'PUBLISHED' || ledgerEventName(row) === 'publish') add(ledgerPrUrl(row), at);
   }
-  const files = (await readdir(root).catch(() => [])).filter(f => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.publish$/.test(f)).slice(-200);
-  for (const name of files) {
-    const file = join(root, name), source = await readSource(file, 4096, true);
-    const info = source.state === 'healthy' ? await lstat(file).catch(() => null) : null;
-    if (info?.isFile()) add(source.text.match(/^RESULT PR (\S+)(?:\s|$)/m)?.[1] ?? null, info.mtimeMs);
+  const names = (await readdir(root).catch(() => []))
+    .filter(f => /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.publish$/.test(f));
+  // readdir order is arbitrary, so receipt mtime picks the inspected files:
+  // a deterministic sample of at most 200 spread across the whole age range
+  // keeps fresh publishes (pairable with recent merges) and the oldest receipts
+  // (the stuck-PR age signal) in view. Statting every candidate is the same
+  // glob+mtime sweep dispatchd's own status projection runs each tick.
+  const receipts = (await Promise.all(names.map(async name => {
+    const file = join(root, name), info = await lstat(file).catch(() => null);
+    return info?.isFile() ? { file, mtimeMs: info.mtimeMs } : null;
+  }))).filter((r): r is { file: string; mtimeMs: number } => r !== null)
+    .sort((a, b) => a.mtimeMs - b.mtimeMs || a.file.localeCompare(b.file));
+  const picked = receipts.length <= 200 ? receipts
+    : Array.from({ length: 200 }, (_, i) => receipts[Math.round(i * (receipts.length - 1) / 199)]!);
+  for (const receipt of picked) {
+    const source = await readSource(receipt.file, 4096, true);
+    if (source.state === 'healthy') add(source.text.match(/^RESULT PR (\S+)(?:\s|$)/m)?.[1] ?? null, receipt.mtimeMs);
   }
   const feed = readMergedPrFeed({ repoRoot, now, since: publishes.reduce((since, p) => Math.min(since, p.publishedAt * 1000), now - 86_400_000) });
   const result = mergeLatencyFromGit(publishes, feed.prs.map(p => ({ subject: `(#${p.number})`, committedAt: Date.parse(p.mergedAt) / 1000 })), now / 1000);

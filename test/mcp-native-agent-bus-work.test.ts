@@ -71,7 +71,12 @@ describe('ashlr_agent_bus_work registration', () => {
         agent: { type: 'string' },
         priority: { enum: ['P0', 'P1', 'P2', 'P3'] },
         result: { enum: ['reserved', 'admitted', 'complete', 'failed'] },
+        diverged: { type: 'boolean' },
         seats: { type: 'boolean' },
+        repo: { type: 'string' },
+        status: { type: 'string', enum: ['queued', 'running', 'idle', 'rescheduled', 'blocked', 'done', 'failed', 'terminated'] },
+        provider: { type: 'string', enum: ['grokbot', 'openai-dot', 'codex-cmp', 'codex-personal', 'devin', 'cursor-cloud', 'claude', 'glm', 'stacksync', 'local'] },
+        tier: { type: 'string', enum: ['fast', 'mid', 'work', 'frontier'] },
       },
     });
   });
@@ -108,6 +113,18 @@ describe('ashlr_agent_bus_work argument gates', () => {
     expect((await callNativeTool(NAME, { agent: 'worker-a', contains: 42 })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'bogus' })).isError).toBe(true);
     expect((await callNativeTool(NAME, { agent: 'worker-a', key: 'repo:a/b' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'bad repo' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', repo: 'a/b' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 'yes' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: 1 })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: true })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', diverged: false })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', status: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', status: 'queued' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', provider: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', provider: 'claude' })).isError).not.toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', tier: 'bogus' })).isError).toBe(true);
+    expect((await callNativeTool(NAME, { agent: 'worker-a', tier: 'fast' })).isError).not.toBe(true);
   });
 
   it('keeps reading while the kill switch is engaged — reads are never KILL-gated', async () => {
@@ -166,6 +183,70 @@ describe('ashlr_agent_bus_work digest', () => {
     expect(keyed['status']).toBe('ok');
     expect(keyed['key']).toBe('repo:a/b');
     expect((keyed['next'] as { matched: number }).matched).toBe(0);
+
+    // `repo` applies the shared owner/name rule and echoes the normalized
+    // key — claimable work bodies declare no repo, so the pending-work
+    // sections come back honestly empty under it too.
+    const repod = payload(await callNativeTool(NAME, { agent: 'worker-a', repo: 'A/B' }));
+    expect(repod['status']).toBe('ok');
+    expect(repod['repo']).toBe('a/b');
+    expect((repod['next'] as { matched: number }).matched).toBe(0);
+
+    // `status`/`provider`/`tier` apply the shared feed-job attribute rules
+    // and echo back — `jobStatus` because `status` is the result's own
+    // discriminant. The fixture announces no work, so the job-derived
+    // sections come back honestly empty under them.
+    const attr = payload(await callNativeTool(NAME,
+      { agent: 'worker-a', status: 'queued', provider: 'claude', tier: 'fast' }));
+    expect(attr['status']).toBe('ok');
+    expect(attr['jobStatus']).toBe('queued');
+    expect(attr['provider']).toBe('claude');
+    expect(attr['tier']).toBe('fast');
+    expect((attr['jobs'] as { open: number }).open).toBe(0);
+    expect((attr['announced'] as { matched: number }).matched).toBe(0);
+  });
+
+  it('serves the diverged verdict on feed-job items and narrows under diverged:true', async () => {
+    register('worker-a');
+    // Deterministic receipt times: the work.post lands at t0 and each
+    // work.result at t0+1s, so RQ-M-1's complete report postdates its last
+    // status move (the announcement itself) while RQ-M-2's admitted report
+    // is in-flight evidence that never diverges.
+    const t0 = Date.now();
+    const postAt = (id: string, body: Record<string, unknown>, at: number) => {
+      const envelope: BusEnvelope = { id, from: 'agent:nova', to: 'agent:worker-a',
+        priority: 'P2', ttl: 120_000, body: body as BusEnvelope['body'] };
+      expect(appendBusInbox(envelope, { root: fleetRoot, now: () => at }).status).toBe('posted');
+    };
+    postAt('wp-div', { kind: 'work.post', jobId: 'RQ-M-1', title: 'Diverged job', repo: 'a/b',
+      claimKeys: ['queue:RQ-M-1'], provider: 'claude' }, t0);
+    postAt('wp-ok', { kind: 'work.post', jobId: 'RQ-M-2', title: 'Plain job', repo: 'a/b',
+      claimKeys: ['queue:RQ-M-2'], provider: 'claude' }, t0);
+    postAt('res-div', { kind: 'work.result', jobId: 'RQ-M-1', claimKey: 'queue:RQ-M-1',
+      queueId: 'peer-work-cccccccccccccccccccccccccccccccc',
+      receiptId: 'pw-dddddddddddddddddddddddddddddddd',
+      outcome: 'complete' }, t0 + 1_000);
+    postAt('res-ok', { kind: 'work.result', jobId: 'RQ-M-2', claimKey: 'queue:RQ-M-2',
+      queueId: 'peer-work-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee',
+      receiptId: 'pw-ffffffffffffffffffffffffffffffff',
+      outcome: 'admitted' }, t0 + 1_000);
+
+    const digest = payload(await callNativeTool(NAME, { agent: 'worker-a' }));
+    expect(digest['status']).toBe('ok');
+    expect(digest['diverged']).toBeUndefined();
+    const jobs = digest['jobs'] as { status: string; jobs: { id: string; diverged?: boolean }[] };
+    expect(jobs.status).toBe('ok');
+    const byId = new Map(jobs.jobs.map(item => [item.id, item]));
+    expect(byId.get('RQ-M-1')?.diverged).toBe(true);
+    expect(byId.get('RQ-M-2')?.diverged).toBeUndefined();
+
+    const filtered = payload(await callNativeTool(NAME, { agent: 'worker-a', diverged: true }));
+    expect(filtered['status']).toBe('ok');
+    expect(filtered['diverged']).toBe(true);
+    const fJobs = filtered['jobs'] as { open: number; jobs: { id: string; diverged?: boolean }[] };
+    expect(fJobs.open).toBe(1);
+    expect(fJobs.jobs.map(item => item.id)).toEqual(['RQ-M-1']);
+    expect(fJobs.jobs[0]!.diverged).toBe(true);
   });
 
   it('maps seats:false onto includeSeats:false — the seat plan is skipped, forum stays', async () => {

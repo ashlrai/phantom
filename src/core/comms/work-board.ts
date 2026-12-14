@@ -11,9 +11,10 @@
  * calls. */
 import { agentPendingAddressMatcher, agentRefAddressMatcher, readAgentRegistry } from '../agents/bus-identity.js';
 import { busBodyJobMatch, busReadContains, busReadContainsMatch } from '../agents/bus-unified.js';
-import { busBodyClaimKeyMatch, busBodyKind, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
+import { busBodyClaimKeyMatch, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import type { BusPriority } from '../fleet/bus-envelope.js';
 import { groupAddressTopicOf, isGroupPresenceBody } from '../fleet/bus-group.js';
+import { handoffAnswerScope } from '../fleet/handoff-body.js';
 import { inspectBusWorkClaims, type BusWorkClaimView, type BusWorkClaimsInspection } from '../fleet/bus-work-claims.js';
 import type { BusInboxReceipt } from '../fleet/bus-inbox.js';
 import { deriveBusWorkItemEvidence, readBusClaimAuthority, readBusInboxEvidence,
@@ -276,6 +277,17 @@ export function listWorkBoard(opts: {
    * `parseClaimKey` grammar and a well-formed key nothing overlaps is an
    * honest empty match, never an error. */
   key?: string;
+  /** Keep only requests whose body provably scopes to this one
+   * `owner/name` repo — the shared `busBodyRepoMatch` rule every bus
+   * read's `--repo` applies: a `work.post` body's own `repo` slug equal
+   * case-insensitively, or any claim key the body declares repo-scoped to
+   * it. Every other body kind — notes, contexts, statuses, handoffs,
+   * claimable work — names no repo and never matches, so unknown repo
+   * scope stays out of the match. The value is normalized to the
+   * lowercase key inside the read, so callers may pass the slug as
+   * spelled; a value no body can equal is an honest empty match, never
+   * an error. */
+  repo?: string;
   /** Keep only requests whose scrubbed one-line summary carries this
    * needle as a case-insensitive substring — the shared
    * `busReadContainsMatch` rule every bus read's `--contains` applies,
@@ -319,16 +331,20 @@ export function listWorkBoard(opts: {
     // churning scan reports 'unavailable', never a partial listing.
     const read = readBusInboxEvidence(opts.root);
     if (read.status !== 'ok') return empty;
-    // The shared bus-read address matchers resolve once per read, and only
-    // when an address ref is present: the registry sits beside the bus
-    // store under the same root, an unresolvable ref or an unreadable
-    // registry keeps exact-label matching, so unknown identity state never
-    // widens the board. `to` takes the pending-address rule `bus next`
-    // claims by; `from`/`excludeFrom` the sender-label rule every bus
-    // read's sender filters share.
-    const registry = opts.to === undefined && opts.with === undefined && opts.from === undefined && opts.excludeFrom === undefined
-      ? undefined
-      : (() => { const r = readAgentRegistry({ root: opts.root }); return r.status === 'ok' ? r.registry : undefined; })();
+    // The shared bus-read address matchers resolve once per read: the
+    // registry sits beside the bus store under the same root, an
+    // unresolvable ref or an unreadable registry keeps exact-label
+    // matching, so unknown identity state never widens the board. `to`
+    // takes the pending-address rule `bus next` claims by; `from`/
+    // `excludeFrom` the sender-label rule every bus read's sender filters
+    // share. The same registry read also binds the reply-correlation
+    // scope every item's evidence derives under — a reply under any label
+    // of either participant identity, or from a member of a
+    // group-addressed room, counts exactly as the handoff/awaiting
+    // surfaces already credit it.
+    const registryRead = readAgentRegistry({ root: opts.root });
+    const registry = registryRead.status === 'ok' ? registryRead.registry : undefined;
+    const answerScope = handoffAnswerScope(registry);
     // `with`+`to` is the exchange read, not an addressed-to narrowing: the
     // pairwise rule `work mine --with`, the reply-thread read and the
     // dead-letters read share replaces the `to` pending-address predicate,
@@ -349,6 +365,7 @@ export function listWorkBoard(opts: {
     // through the shared `busReadContains` rule so the match compares the
     // same normalized form every other bus read applies.
     const containsNeedle = busReadContains(opts.contains) ?? undefined;
+    const repoNeedle = opts.repo === undefined ? undefined : opts.repo.toLowerCase();
     const requests: BusInboxReceipt[] = [];
     const channelPrefix = opts.channel === undefined ? undefined : `group:${opts.channel}:`;
     for (const row of read.receipts) {
@@ -378,6 +395,7 @@ export function listWorkBoard(opts: {
       if (opts.bodyKind !== undefined && busBodyKind(row.envelope.body) !== opts.bodyKind) continue;
       if (opts.result !== undefined && busBodyResultOutcome(row.envelope.body) !== opts.result) continue;
       if (opts.key !== undefined && !busBodyClaimKeyMatch(row.envelope.body, opts.key)) continue;
+      if (repoNeedle !== undefined && !busBodyRepoMatch(row.envelope.body, repoNeedle)) continue;
       if (containsNeedle !== undefined && !busReadContainsMatch(row.envelope.body, containsNeedle)) continue;
       requests.push(row);
     }
@@ -386,7 +404,7 @@ export function listWorkBoard(opts: {
     const asOf = new Date(now).toISOString();
     const toItem = (row: BusInboxReceipt): WorkBoardItem => {
       const id = row.envelope.id;
-      const { evidence } = deriveBusWorkItemEvidence(id, index.receiptsFor(id), index.claimsFor(id), now, authority);
+      const { evidence } = deriveBusWorkItemEvidence(id, index.receiptsFor(id), index.claimsFor(id), now, authority, answerScope);
       const classified = classifyWorkItem(evidence, asOf);
       const result = resultFor(classified.state, evidence);
       return {
@@ -415,7 +433,7 @@ export function listWorkBoard(opts: {
       || opts.to !== undefined || opts.with !== undefined || opts.from !== undefined || opts.excludeFrom !== undefined
       || opts.priority !== undefined || opts.job !== undefined
       || opts.bodyKind !== undefined || opts.result !== undefined || opts.key !== undefined
-      || opts.contains !== undefined;
+      || opts.repo !== undefined || opts.contains !== undefined;
     if (opts.state === undefined) {
       const kept = requests.slice(0, limit(opts));
       return { items: kept.map(toItem), inbox: 'ok', truncated: requests.length > kept.length,

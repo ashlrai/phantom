@@ -1,13 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { chmodSync, lstatSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes } from 'node:crypto';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import {
   generateAuthenticationOptions, generateRegistrationOptions,
   type AuthenticationResponseJSON, type RegistrationResponseJSON,
   type VerifiedAuthenticationResponse, type VerifiedRegistrationResponse,
 } from '@simplewebauthn/server';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 import { createRemoteDeviceStore, type RemoteDevice } from '../src/core/web/remote-device-store.js';
 import { createRemotePairing } from '../src/core/web/remote-pairing.js';
 
@@ -19,10 +20,20 @@ const CRED_ID = randomBytes(32).toString('base64url');
 let roots: string[] = [];
 afterEach(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); roots = []; });
 
+/**
+ * A registry root the store creates itself, as it does for `~/.ashlr/verse`,
+ * inside the isolated test home. Windows needs both: the store seals only a
+ * directory it created, and the DACL adapter walks ancestors up to the profile.
+ */
 function root() {
-  const path = mkdtempSync(join(tmpdir(), 'ashlr-remote-device-test-'));
+  const path = mkdtempSync(join(homedir(), 'ashlr-remote-device-test-'));
   roots.push(path);
-  return path;
+  return join(path, 'verse');
+}
+/** Mode bits on POSIX; on Windows, where they prove nothing, the exact protected DACL. */
+function expectPrivate(path: string, kind: 'file' | 'directory') {
+  if (process.platform !== 'win32') expect(lstatSync(path).mode & 0o077).toBe(0);
+  else expect(assurePrivateStoragePath(path, kind, 'inspect-existing', { anchorPath: homedir() })).toEqual({ ok: true, reason: 'exact-private-dacl' });
 }
 function identity(subject = SUBJECT, expiresAt = 1_000_000) {
   return { subject, email: 'owner@example.com', expiresAt };
@@ -40,7 +51,7 @@ function assertion(id = CRED_ID, challenge = 'ignored', origin = ORIGIN, rp = 'p
   const clientDataJSON = Buffer.from(JSON.stringify({ type: 'webauthn.get', challenge, origin })).toString('base64url');
   const authData = Buffer.concat([createHash('sha256').update(rp).digest(), Buffer.from([0x05, 0, 0, 0, 1])]);
   return { id, rawId: id, type: 'public-key', clientExtensionResults: {},
-    response: { clientDataJSON, authenticatorData: authData.toString('base64url'), signature: randomBytes(64).toString('base64url'), userHandle: null } };
+    response: { clientDataJSON, authenticatorData: authData.toString('base64url'), signature: randomBytes(64).toString('base64url') } };
 }
 function webauthnStub() {
   const verifyRegistrationResponse = vi.fn(async () => ({ verified: true, registrationInfo: {
@@ -62,8 +73,8 @@ describe('private device registry', () => {
     store.onRevoked((id) => seen.push(id));
     store.add(device());
     const file = join(dir, 'remote-devices.json');
-    expect(lstatSync(dir).mode & 0o077).toBe(0);
-    expect(lstatSync(file).mode & 0o077).toBe(0);
+    expectPrivate(dir, 'directory');
+    expectPrivate(file, 'file');
     expect(readFileSync(file, 'utf8')).not.toContain('x-ashlr-token');
     expect(createRemoteDeviceStore(dir).getActive(device().id, SUBJECT)?.id).toBe(device().id);
     expect(store.revoke(device().id, 100)).toBe(true);
@@ -75,14 +86,67 @@ describe('private device registry', () => {
   it('denies malformed, publicly readable, and symlinked registry state', () => {
     const dir = root();
     const file = join(dir, 'remote-devices.json');
-    writeFileSync(file, '{bad', { mode: 0o600 });
-    expect(() => createRemoteDeviceStore(dir).list()).toThrow();
+    createRemoteDeviceStore(dir).add(device());
+    expect(createRemoteDeviceStore(dir).list()).toHaveLength(1);
+    writeFileSync(file, '{bad'); // in place: still private, no longer JSON
+    expect(() => createRemoteDeviceStore(dir).list()).toThrow('Remote device registry is unreadable');
+    // A replacement the store did not seal: 0644 on POSIX, an inherited DACL on Windows.
+    rmSync(file);
     writeFileSync(file, JSON.stringify({ v: 1, devices: [] }));
     chmodSync(file, 0o644);
-    expect(() => createRemoteDeviceStore(dir).list()).toThrow();
+    expect(() => createRemoteDeviceStore(dir).list()).toThrow('Remote device registry is not private');
     rmSync(file);
     symlinkSync(join(dir, 'missing'), file);
-    expect(() => createRemoteDeviceStore(dir).list()).toThrow();
+    expect(() => createRemoteDeviceStore(dir).list()).toThrow('Remote device registry is not private');
+  });
+
+  it('refuses a directory it did not create unless that directory is already private', () => {
+    const dir = root();
+    mkdirSync(dir, { mode: 0o755 });
+    chmodSync(dir, 0o755);
+    expect(() => createRemoteDeviceStore(dir).add(device())).toThrow('Remote device registry is not private');
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it('keeps the readable registry when the replacement cannot be made private', async () => {
+    const dir = root();
+    createRemoteDeviceStore(dir).add(device());
+    const file = join(dir, 'remote-devices.json');
+    const before = readFileSync(file, 'utf8');
+    // An ordinary refusal from the host adapter, seen through the real shared writer.
+    const assure = vi.fn((path: string) => ({ ok: false, reason: `injected at ${lstatSync(path).size} bytes in ${dirname(path)}` }));
+    vi.resetModules();
+    vi.doMock('../src/core/util/private-storage.js', async (actual) => ({ ...await actual<object>(), assurePrivateStoragePath: assure }));
+    try {
+      // The write path the store takes on Windows: refused while the temporary is still empty.
+      const { replacePrivateFileSealed } = await import('../src/core/web/remote-access.js');
+      expect(() => replacePrivateFileSealed(file, `${JSON.stringify({ v: 1, devices: [] })}\n`, 'Remote device registry'))
+        .toThrow(`Remote device registry is unsafe: injected at 0 bytes in ${dir}`);
+    } finally { vi.doUnmock('../src/core/util/private-storage.js'); vi.resetModules(); }
+    expect(assure).toHaveBeenCalledTimes(1);
+    expect(readdirSync(dir)).toEqual(['remote-devices.json']);
+    expect(readFileSync(file, 'utf8')).toBe(before);
+    expectPrivate(file, 'file');
+    expect(createRemoteDeviceStore(dir).getActive(device().id, SUBJECT)?.id).toBe(device().id);
+  });
+
+  // Mode bits alone, on a Windows host (simulated from POSIX): this registry never got the protected DACL.
+  it('never accepts POSIX mode bits as proof on a Windows host', async () => {
+    const dir = root();
+    mkdirSync(dir, { mode: 0o700 });
+    writeFileSync(join(dir, 'remote-devices.json'), JSON.stringify({ v: 1, devices: [] }), { mode: 0o600 });
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    vi.resetModules();
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const windows = await import('../src/core/web/remote-device-store.js');
+      expect(() => windows.createRemoteDeviceStore(dir).list()).toThrow('Remote device registry is not private');
+      expect(() => windows.createRemoteDeviceStore(dir).add(device())).toThrow('Remote device registry is not private');
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      vi.resetModules();
+    }
+    expect(readdirSync(dir)).toEqual(['remote-devices.json']);
   });
 
   it('rejects duplicate credentials and counter rollback', () => {

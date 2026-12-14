@@ -2,7 +2,7 @@
 // Metadata-only cycle backfill. The collector never reads the PostHog key.
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { homedir } from 'node:os';
@@ -215,11 +215,18 @@ function readJson(path, fallback) {
   }
 }
 
+function writeDurably(path, text, flags) {
+  // Flush the writing descriptor: Windows rejects fsync on read-only handles.
+  const fd = openSync(path, flags, 0o600);
+  try {
+    writeFileSync(fd, text, 'utf8');
+    fsyncSync(fd);
+  } finally { closeSync(fd); }
+}
+
 function saveCursor(path, state) {
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(state)}\n`, { mode: 0o600 });
-  const fd = openSync(temporary, 'r');
-  try { fsyncSync(fd); } finally { closeSync(fd); }
+  writeDurably(temporary, `${JSON.stringify(state)}\n`, 'w');
   renameSync(temporary, path);
 }
 
@@ -310,9 +317,7 @@ export function collect(options, { query, run = runCommand } = {}) {
       if (last) state.repos[repo] = last;
     }
     if (fresh.length) {
-      appendFileSync(spool, fresh.map(event => JSON.stringify(event)).join('\n') + '\n', { mode: 0o600 });
-      const fd = openSync(spool, 'r');
-      try { fsyncSync(fd); } finally { closeSync(fd); }
+      writeDurably(spool, fresh.map(event => JSON.stringify(event)).join('\n') + '\n', 'a');
     } else if (!existsSync(spool)) {
       writeFileSync(spool, '', { mode: 0o600 });
     }

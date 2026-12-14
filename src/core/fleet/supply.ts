@@ -138,6 +138,25 @@ export interface SupplyCandidate {
    * page bound kept off the list.
    */
   landedRefs?: readonly number[];
+  /**
+   * The pull requests that referenced this issue and closed without merging —
+   * the prior-attempt evidence --contributor surfaces as `unmergedRefs`
+   * marks. Only the --lane command sets it, from the same per-issue timeline
+   * read: a closed-unmerged reference is a completed attempt that landed
+   * nothing through that PR, so for a still-open issue the work either
+   * arrived another way or the approach was rejected — check-first evidence,
+   * never a demotion (nothing landed, so the candidate keeps its tier).
+   * planSupply reads it for the emitted line's in-band note only: a line
+   * naming the PRs appends a prior-attempt note so the worker checks master
+   * and the closed PR before assuming untouched supply. A candidate whose
+   * timeline check did not complete carries none — unknown stays unknown,
+   * never a guessed verdict. The contributor item path does not read the
+   * field: supplyContributorItems never emits it — the command repeats the
+   * references on the emitted item as `unmergedRefs` and keeps the
+   * report-wide `unmergedRefs` coverage for checked candidates the page
+   * bound kept off the list.
+   */
+  unmergedRefs?: readonly number[];
 }
 export type SupplySource = {
   status: 'ok' | 'unknown';
@@ -307,6 +326,18 @@ function landedPrs(candidate: SupplyCandidate): number[] {
   return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
 }
 
+/** The deduped, sorted, positive-integer closed-unmerged PR numbers a
+ *  candidate's unmergedRefs carries — the prior-attempt evidence the
+ *  emitted-line note reads, under the same validation landedPrs applies:
+ *  an absent or empty list is no attempt verdict and entries that are not
+ *  positive integers never count, so unknown stays unknown rather than a
+ *  guessed note. */
+function unmergedPrs(candidate: SupplyCandidate): number[] {
+  const refs = candidate.unmergedRefs;
+  if (refs === undefined) return [];
+  return [...new Set(refs.filter(pr => Number.isInteger(pr) && pr > 0))].sort((a, b) => a - b);
+}
+
 export function planSupply(candidates: SupplyCandidate[], queue: string, lane: string, n: number) {
   const seen = new Set<string>();
   for (const line of queue.split(/\r?\n/)) {
@@ -398,7 +429,16 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
     const marks = supplyVettingMarks(candidate);
     const flaggedNote = marks === null ? ''
       : ` Note: tracker vetting marks (${vettingMarksSummary(marks)}) may be stale — verify the issue is still open, unowned and workable before implementing.`;
-    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}`);
+    // An emitted prior-attempt line names its evidence in-band the same
+    // way: pull requests that referenced the issue and closed without
+    // merging are completed attempts that landed nothing through them —
+    // check-first evidence, never a demotion, so the candidate keeps its
+    // tier and the note tells the worker to check whether the work landed
+    // another way or the approach was rejected before implementing.
+    const attempted = unmergedPrs(candidate);
+    const unmergedNote = attempted.length === 0 ? ''
+      : ` Note: pull request${attempted.length === 1 ? '' : 's'} ${attempted.slice(0, 3).map(pr => `#${pr}`).join(', ')}${attempted.length > 3 ? ` +${attempted.length - 3} more` : ''} referenced this issue but closed without merging — a prior attempt that landed nothing; check whether the work landed another way or was rejected before implementing.`;
+    lines.push(`- READY RQ-SUPPLY-${hash} (P1, ${laneAttrs}, tier=work, repo=phantom${dataClass}, size<=200): ${title} Acceptance: Complete the work described in ${clean(candidate.source)} and add or update relevant tests.${guidance}${landedNote}${flaggedNote}${unmergedNote}`);
     if (isStarter(candidate)) {
       promoted++;
       // The leading tier is the unlanded, unflagged partition `ranked`
@@ -413,38 +453,167 @@ export function planSupply(candidates: SupplyCandidate[], queue: string, lane: s
   return { lines, promoted, promotedLeading };
 }
 
-export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
-  let text: string;
-  try {
-    text = await readFile(join(root, 'ROADMAP.md'), 'utf8');
-  } catch (error) {
-    // An absent ROADMAP.md is a positive read — the checkout has no roadmap
-    // items — so the source reports ok with count 0, the same missing-vs-
-    // degraded split the queue file gets. Any other failure (permissions, a
-    // directory at the path) still leaves the count unverifiable: unknown.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    throw error;
-  }
+/** One roadmap file's unchecked `- [ ]` items as supply candidates; `refFor`
+ *  spells each item's `source` from its 1-based line so the root file keeps
+ *  its historical `ROADMAP.md:N` spelling while docs files carry their
+ *  repo-relative `docs/<name>:N` path — the same file:line shape readTodos
+ *  emits, which checkoutItemUrl resolves to a blob URL. */
+function roadmapFileItems(text: string, refFor: (line: number) => string): SupplyCandidate[] {
   return text.split(/\r?\n/).flatMap((line, i) => {
     const match = line.match(/^\s*[-*]\s+\[ \]\s+(.+?)\s*$/);
-    return match ? [{ title: match[1]!, source: `ROADMAP.md:${i + 1}` }] : [];
+    return match ? [{ title: match[1]!, source: refFor(i + 1) }] : [];
   });
 }
 
-/** Bound on the marker prefilter's git call: it returns file names only —
- *  a few hundred bytes even on a tree where every source file carries the
- *  marker — so the same 8 MiB ceiling the gh transport uses is generous,
- *  and the 10 s spawn bound keeps a wedged git from holding the scan. */
-const TODO_GREP_TIMEOUT_MS = 10_000;
-const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
+/** The docs/ filenames the roadmap scan reads — the same `ROADMAP*.md`
+ *  basename set bets-propose's readRoadmapItems scans, so both fleet work
+ *  surfaces agree on which files are the project's roadmap. */
+const ROADMAP_DOC = /^ROADMAP.*\.md$/;
+
+/** The `.code` the checkout-local supply readers stamp on the error they
+ *  throw when sparseExcludedFiles proves scanned files are marked
+ *  skip-worktree — sparse-checkout (or a manual
+ *  `git update-index --skip-worktree`) keeps them in the repo's index but
+ *  off this disk, so the filesystem reads would report a verified count
+ *  for items the checkout cannot see: the documented
+ *  `git clone --sparse` / `git sparse-checkout set examples/first-verified-change`
+ *  first-run flow produces exactly this tree. supply-command maps the
+ *  code to the sparse-checkout fix text; every other rejection keeps the
+ *  generic unreadable-source fix. */
+export const SUPPLY_SPARSE_EXCLUDED = 'SUPPLY_SPARSE_EXCLUDED';
+
+/** sparseExcludedFiles' rejection: the scan's files exist in the repo but
+ *  skip-worktree keeps them off disk, so no filesystem read can verify
+ *  them — the coded error tells gatherSupplyCandidates to name the sparse
+ *  remedy rather than a readability check. */
+function sparseExcludedError(detail: string): NodeJS.ErrnoException {
+  const error = new Error(`${detail} are marked skip-worktree in this checkout's index`) as NodeJS.ErrnoException;
+  error.code = SUPPLY_SPARSE_EXCLUDED;
+  return error;
+}
+
+/** The checkout-local readers' sparse-exclusion probe: one bounded
+ *  `git ls-files -t -z` names every tracked file under `pathspecs` carrying
+ *  git's skip-worktree tag — 'S' in the `<tag> <path>` records — the state
+ *  sparse-checkout and `git update-index --skip-worktree` leave behind.
+ *  ls-files lists index entries regardless of worktree presence, so the
+ *  tag tells sparse exclusion apart from a file genuinely absent from the
+ *  repo (which reads as a positive absence, not unknown). `keep` narrows
+ *  the pathspec's over-matches to exactly the paths the filesystem scan
+ *  would read — the pathspec glob's `*` crosses '/', so `docs/ROADMAP*.md`
+ *  also names nested paths like docs/ROADMAP.d/x.md the basename filter
+ *  never scans. Returns the excluded paths `keep` accepts — empty is a
+ *  positive "nothing scanned is excluded" read — or null when git cannot
+ *  answer (no binary, not a worktree, a wedged call), whereupon the caller
+ *  keeps the filesystem-only verdict, the same degrade todoMarkerFiles
+ *  applies. */
+async function sparseExcludedFiles(root: string, pathspecs: readonly string[], keep: (path: string) => boolean): Promise<Set<string> | null> {
+  try {
+    const { stdout } = await execFileAsync('git', ['-C', root, 'ls-files', '-t', '-z', '--', ...pathspecs],
+      { timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: GIT_PROBE_MAX_BUFFER });
+    const excluded = new Set<string>();
+    for (const entry of stdout.split('\0')) {
+      if (entry.startsWith('S ')) {
+        const path = entry.slice(2);
+        if (keep(path)) excluded.add(path);
+      }
+    }
+    return excluded;
+  } catch {
+    return null;
+  }
+}
+
+/** sparseExcludedFiles' keep predicate for the roadmap scan: the same set
+ *  the fs reads cover — the root ROADMAP.md plus direct docs/ children
+ *  whose basename matches ROADMAP_DOC — so a skip-worktree tag on a path
+ *  the scan would never open cannot false-positive the verdict. */
+function isRoadmapScanPath(path: string): boolean {
+  if (path === 'ROADMAP.md') return true;
+  if (!path.startsWith('docs/')) return false;
+  const name = path.slice(5);
+  return !name.includes('/') && ROADMAP_DOC.test(name);
+}
+
+/** The extension set the TODO walk reads — .ts/.tsx/.js/.jsx plus the .mts/
+ *  .cts/.mjs/.cjs variants — shared by the walk's entry filter and the
+ *  sparse probe's keep predicate so a skip-worktree tag only counts on a
+ *  file the scan would actually open. */
+const TODO_SCAN_FILE = /\.[cm]?[jt]sx?$/;
+
+export async function readRoadmap(root: string): Promise<SupplyCandidate[]> {
+  const items: SupplyCandidate[] = [];
+  // A sparse checkout never materializes skip-worktree files, so a
+  // roadmap file the index excludes reads as absent on disk while its
+  // items still exist on the repo's default branch — the fs reads below
+  // would report ok:0 for work the checkout cannot see (the
+  // examples/first-verified-change sparse clone excludes docs/ exactly
+  // this way). Any excluded scanned path makes the whole source
+  // unverifiable — unknown, never a guessed-empty count. A git that
+  // cannot answer leaves the filesystem-only verdict untouched.
+  const excluded = await sparseExcludedFiles(root, ['ROADMAP.md', 'docs/ROADMAP*.md'], isRoadmapScanPath);
+  if (excluded !== null && excluded.size > 0) throw sparseExcludedError('the roadmap files (ROADMAP.md or docs/ROADMAP*.md)');
+  // The root ROADMAP.md stays first — the spelling the source has always
+  // emitted — then the docs/ROADMAP*.md files the repo's own roadmap
+  // convention actually uses: this checkout keeps its roadmap under docs/
+  // (docs/ROADMAP.md, docs/ROADMAP-NEXT.md), so a root-only read can never
+  // see an unchecked item written where the project puts its roadmap, while
+  // bets-propose's roadmap source already does.
+  try {
+    items.push(...roadmapFileItems(await readFile(join(root, 'ROADMAP.md'), 'utf8'),
+      line => `ROADMAP.md:${line}`));
+  } catch (error) {
+    // An absent ROADMAP.md is a positive read of that one file — the
+    // docs/ scan below still runs, so absence here is not the source's
+    // verdict. Any other failure (permissions, a directory at the path)
+    // still leaves the count unverifiable: unknown.
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+  }
+  let docs: string[];
+  try {
+    docs = await readdir(join(root, 'docs'));
+  } catch (error) {
+    // No docs/ directory is the same positive absence an absent ROADMAP.md
+    // is; any other listing failure means the roadmap set cannot be
+    // verified — unknown, never a guessed-empty count.
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return items;
+    throw error;
+  }
+  for (const name of docs.filter(file => ROADMAP_DOC.test(file)).sort()) {
+    let text: string;
+    try {
+      text = await readFile(join(root, 'docs', name), 'utf8');
+    } catch (error) {
+      // A file that vanished between the listing and the read is absent;
+      // any other failure (permissions, a directory at the path) leaves
+      // that file's items unverifiable — unknown, the same split the root
+      // read keeps.
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw error;
+    }
+    items.push(...roadmapFileItems(text, line => `docs/${name}:${line}`));
+  }
+  return items;
+}
+
+/** Bound on the checkout-local scans' git calls — the TODO marker
+ *  prefilter's `git grep` and the sparse-exclusion probe's `git ls-files`:
+ *  both return names-only output — a few hundred bytes for the grep, one
+ *  `<tag> <path>` record per tracked file under a bounded pathspec for
+ *  ls-files — so the same 8 MiB ceiling the gh transport uses is
+ *  generous, and the 10 s spawn bound keeps a wedged git from holding the
+ *  scan. */
+const GIT_PROBE_TIMEOUT_MS = 10_000;
+const GIT_PROBE_MAX_BUFFER = 8 * 1024 * 1024;
 
 /** readTodos' file prefilter: one bounded `git grep -l` names every file
- *  under src/ that even contains the literal `TODO(` — a necessary
- *  substring of the TODO(owner) line pattern, so a file it does not list
- *  can never match — collapsing the ~80 MB tree read to the handful of
- *  files worth opening. `--untracked --no-exclude-standard` keeps the
- *  candidate set equal to the directory walk's file set (committed, new
- *  and ignored files alike), and `-z` keeps unusual filenames unquoted.
+ *  under src/ that even contains the literal `TODO(` or `FIXME(` — a
+ *  necessary substring of the owner-attributed marker line pattern, so a
+ *  file it does not list can never match — collapsing the ~80 MB tree read
+ *  to the handful of files worth opening. `--untracked
+ *  --no-exclude-standard` keeps the candidate set equal to the directory
+ *  walk's file set (committed, new and ignored files alike), and `-z` keeps
+ *  unusual filenames unquoted.
  *  Returns the candidates as root-relative '/'-separated paths — the
  *  spelling relative() produces once separators normalize — or null when
  *  git cannot answer (no binary, a checkout outside any worktree, a grep
@@ -455,8 +624,8 @@ const TODO_GREP_MAX_BUFFER = 8 * 1024 * 1024;
  *  errno string) which all degrade to the full walk. */
 async function todoMarkerFiles(root: string): Promise<Set<string> | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', 'TODO(', '--', 'src/'],
-      { timeout: TODO_GREP_TIMEOUT_MS, maxBuffer: TODO_GREP_MAX_BUFFER });
+    const { stdout } = await execFileAsync('git', ['-C', root, 'grep', '-l', '-z', '--untracked', '--no-exclude-standard', '-F', '-e', 'TODO(', '-e', 'FIXME(', '--', 'src/'],
+      { timeout: GIT_PROBE_TIMEOUT_MS, maxBuffer: GIT_PROBE_MAX_BUFFER });
     const files = new Set<string>();
     for (const path of stdout.split('\0')) if (path !== '') files.add(path);
     return files;
@@ -469,22 +638,40 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
   const results: SupplyCandidate[] = [];
   // The marker prefilter names the only files that can match; null means
   // git could not answer and every file is read — the scan this function
-  // ran before the prefilter existed.
-  const markers = await todoMarkerFiles(root);
+  // ran before the prefilter existed. The sparse probe runs beside it:
+  // a skip-worktree src/ file exists in the repo but not on disk, so the
+  // walk below would count only the materialized subset and report it as
+  // the whole — non-cone sparse patterns and cone exclusions of src/
+  // subtrees both produce that under-count. Any excluded source file
+  // makes the count unverifiable — unknown, the same verdict an
+  // unreadable src/ already throws; a git that cannot answer leaves the
+  // filesystem-only verdict untouched.
+  const [markers, excluded] = await Promise.all([
+    todoMarkerFiles(root),
+    sparseExcludedFiles(root, ['src/'], path => TODO_SCAN_FILE.test(path)),
+  ]);
+  if (excluded !== null && excluded.size > 0) throw sparseExcludedError('the src/ files carrying TODO markers');
   async function visit(dir: string): Promise<void> {
     const entries = await readdir(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       const path = join(dir, entry.name);
       if (entry.isDirectory()) { await visit(path); continue; }
-      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      if (!entry.isFile() || !TODO_SCAN_FILE.test(entry.name)) continue;
       // A file the marker set does not name cannot contain the TODO(
-      // substring the line pattern requires, so its read is skipped. The
-      // traversal itself is unchanged — same order, same candidates.
+      // or FIXME( substring the line pattern requires, so its read is
+      // skipped. The traversal itself is unchanged — same order, same
+      // candidates.
       if (markers !== null && !markers.has(relative(root, path).split(sep).join('/'))) continue;
       const text = await readFile(path, 'utf8');
       text.split(/\r?\n/).forEach((line, i) => {
-        const match = line.match(/^\s*\/\/\s*TODO\([^)]+\)\s*:?\s*(.+?)\s*$/);
+        // The fleet's work-marker convention is the owner-attributed
+        // TODO(owner)/FIXME(owner) line — bets-propose's todo source reads
+        // the same pair, so supply must not miss the FIXME half. The `)`
+        // must be followed by ':' or whitespace before the title: prose
+        // that names both markers back to back — like this comment — is
+        // not a work item.
+        const match = line.match(/^\s*\/\/\s*(?:TODO|FIXME)\([^)]+\)(?=[\s:])\s*:?\s*(.+?)\s*$/);
         if (match) results.push({ title: match[1]!, source: `${relative(root, path)}:${i + 1}` });
       });
     }
@@ -732,9 +919,9 @@ const ISSUES_ENDPOINT = 'search/issues';
  * contributor can pick up, rendered from the same candidates the queue
  * suggestion emits — never queue syntax. */
 export interface SupplyContributorItem {
-  /** Which scan produced it: a public issue, a ROADMAP.md checkbox or a TODO comment. */
+  /** Which scan produced it: a public issue, a roadmap-file checkbox or a TODO comment. */
   kind: 'issue' | 'roadmap' | 'todo';
-  /** Where the work lives: 'GitHub issue #N', 'ROADMAP.md:N' or a repo file:line. */
+  /** Where the work lives: 'GitHub issue #N', a `ROADMAP*.md` file:line ('ROADMAP.md:N' at the root, 'docs/<name>:N' under docs/) or a repo file:line. */
   ref: string;
   title: string;
   /** Where the work lives, fetchable without a clone: the issue's page on
@@ -897,12 +1084,23 @@ export interface SupplyContributorItem {
 const ISSUE_REF = /^GitHub issue #(\d+)$/;
 
 /** The issue number a contributor item's `GitHub issue #N` ref names, or
- * null for checkout-local refs (ROADMAP.md lines, file:line pointers). The
+ * null for checkout-local refs (roadmap-file lines, file:line pointers). The
  * command layer uses it to join emitted items to the open-PR closing
  * references readOpenPrIssueRefs reports. */
 export function supplyIssueNumber(ref: string): number | null {
   const match = ISSUE_REF.exec(ref);
   return match ? Number(match[1]) : null;
+}
+
+/** True when a checkout-local ref names a roadmap file — the basename rule
+ * readRoadmap emits (`ROADMAP.md:N` at the root, `docs/<name>:N` under
+ * docs/, both basenames matching `ROADMAP*.md`), so the `roadmap` kind a
+ * --json consumer reads always agrees with the scan that produced the
+ * item. Matched on the basename so a `src/` TODO file can never collide
+ * with a same-named roadmap doc. */
+function isRoadmapRef(ref: string): boolean {
+  const base = ref.split(/[\\/]/).pop() ?? ref;
+  return /^ROADMAP.*\.md:\d+$/.test(base);
 }
 
 /** The starter-queue label whose meaning includes scope: docs/COMMUNITY.md
@@ -1168,6 +1366,22 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
   // link that may not carry it. Issue links are unaffected — they name the
   // tracker page the scan read, not the checkout.
   const checkoutUrls = options?.checkoutItemUrls !== false;
+  // Issue items are the authoritative tracker rows: they dedupe on their
+  // number and always emit, while a checkout-local item carrying the same
+  // title names the same work and collapses into the issue. That collapse
+  // must not depend on scan order — the candidate gather happens to emit
+  // issues first, but a caller-built list could place a ROADMAP line or
+  // TODO comment ahead of its issue twin, where a single forward pass would
+  // list the same work twice (once as the local item, once as the issue).
+  // Collect every issue candidate's title hash up front so the local item's
+  // title check sees the whole issue set, emitted or not; only the local
+  // side consults it, since issues still dedupe on number alone.
+  const issueTitleHashes = new Set<string>();
+  for (const candidate of candidates) {
+    if (ISSUE_REF.exec(clean(candidate.source)) === null) continue;
+    const title = clean(candidate.title);
+    if (title) issueTitleHashes.add(titleHash(title));
+  }
   for (const candidate of candidates) {
     const title = clean(candidate.title);
     if (!title) continue;
@@ -1177,10 +1391,11 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
     const hash = titleHash(title);
     // Issue items dedupe on their tracker number — the scan never emits the
     // same row twice, so only a hand-built list can repeat one — while
-    // checkout-local items dedupe on title against every emitted item, so a
-    // ROADMAP line or TODO comment matching an issue's (or another local
-    // item's) title still collapses into the work already listed.
-    if (issueNumber === null ? seenTitles.has(hash) : seenIssues.has(issueNumber)) continue;
+    // checkout-local items dedupe on title against every emitted item and
+    // every issue candidate, so a ROADMAP line or TODO comment matching an
+    // issue's (or another local item's) title still collapses into the work
+    // already listed, whichever side scanned first.
+    if (issueNumber === null ? seenTitles.has(hash) || issueTitleHashes.has(hash) : seenIssues.has(issueNumber)) continue;
     seenTitles.add(hash);
     if (issueNumber !== null) seenIssues.add(issueNumber);
     const guidance = candidate.guidance ? clean(candidate.guidance) : '';
@@ -1199,7 +1414,7 @@ export function supplyContributorItems(candidates: SupplyCandidate[], n: number,
     const reactionCount = issue ? activityCount(candidate.reactionCount) : undefined;
     const excerpt = issue ? boundExcerpt(candidate.excerpt) : undefined;
     const item: SupplyContributorItem = {
-      kind: issue ? 'issue' : ref.startsWith('ROADMAP.md:') ? 'roadmap' : 'todo',
+      kind: issue ? 'issue' : isRoadmapRef(ref) ? 'roadmap' : 'todo',
       ref,
       title,
       ...(url === undefined ? {} : { url }),

@@ -18,15 +18,18 @@
  * router-queue.md `(attrs)` envelope for a spec-less row — wins over the
  * lane column, an explicit `null` or empty lane cell is lane-open shared
  * supply reported once as `openRows` and split into `openFiller`/`openReal`
- * under the same FILLER_ID rule the per-lane counts use, and a row the
+ * under the same FILLER_ID rule the per-lane counts use, a hint naming no
+ * lane in the status set is open-equivalent supply the market routes under
+ * an `unknown_preference` override and counts the same way, and a row the
  * market would reject is dead work, never counted. Rows in any other dialect keep the tolerant
  * lane-column read: they are not dispatcher jobs the market governs.
  * Each job contributes supply once, using its first valid row.
  */
 import { KNOWN_STATUSES } from './lane-console.js';
+import { fleetStopVerdict, stopWhy, type FleetStopCode } from './fleet-stop.js';
 import { dispatcherAdmissionHeadroom, laneLaunchTarget } from './lane-launch-target.js';
 import {
-  admissionLocalGates, derivedRowCodes, marketContext, marketLaneView, readyMarketLine,
+  admissionLocalGates, bumpMarketCode, derivedRowCodes, marketContext, marketHintIsOpen, marketLaneView, readyMarketLine,
   type ReadyMarketRow, type UnfedMarketInputs,
 } from './unfed-market.js';
 
@@ -117,6 +120,35 @@ export interface StarvedLanes {
    * read. Per-lane detail lives on each lane's `diskguarded`.
    */
   diskGuardedRows: number | null;
+  /**
+   * The fleet-wide stop this tick's status.json records, in the dispatcher's
+   * own codes — the same verdict `fleet.unfed.v1` reports as `fleetStop`:
+   * `admission_stopped` when the launch gate kept the market from running,
+   * `global_admission` when the fleet cap or launch budget was spent. An
+   * `admission_stopped` tick suppresses every lane verdict below, so an
+   * empty `lanes` under it is the stop's verdict, not an evaluated
+   * all-clear; `global_admission` can coincide with evaluated lanes (a
+   * spent launch budget does not close admission). Null when the tick
+   * recorded no stop.
+   */
+  fleetStop: FleetStopCode | null;
+  /**
+   * Why the recorded fleet stop fired, assembled only from status.json's
+   * own fields (the PAUSE file's parsed reasons, the admission gate's
+   * reasons, or the cap/launch-budget comparison) — the same text
+   * `fleet.unfed.v1` reports as `fleetStopWhy`. Null when no stop was
+   * recorded or the stop kept no readable detail.
+   */
+  fleetStopWhy: string | null;
+  /**
+   * True when the tick's pause/admission evidence closed fleet admission —
+   * the predicate that suppresses every lane verdict below (a pause, an
+   * explicit admission stop, a tripped gate or a full shared cap). A
+   * recorded `fleetStop` can be non-null without this: a spent launch
+   * budget (`global_admission`) leaves the lanes evaluated. When true,
+   * `lanes: []` is the stop's verdict, not an evaluated all-clear.
+   */
+  admissionClosed: boolean;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -190,6 +222,14 @@ export function findStarvedLanes(
     ...market, nowMs: market.nowMs ?? now, routerQueue: routerQueue ?? market.routerQueue,
     ...admissionLocalGates(data.admission, data.last_tick),
   });
+  // The lanes this report counts supply for — status.json's set, which
+  // mirrors the dispatcher's view. A market-resolved hint naming none of
+  // them is open-equivalent supply (marketHintIsOpen): the market routes it
+  // like lane-open work under an unknown_preference override, so it joins
+  // openRows instead of matching no lane and vanishing. Tolerant-dialect
+  // rows keep their raw lane read — they are not dispatcher jobs the
+  // market routes.
+  const knownLanes = new Set(Object.keys(data.lanes));
   const split = new Map<string, { filler: number; real: number }>();
   const marketRows = new Map<string, ReadyMarketRow[]>();
   const diskCounts = new Map<string, number>();
@@ -200,6 +240,7 @@ export function findStarvedLanes(
   const attribute = (id: string, lane: string | null, row?: ReadyMarketRow): void => {
     if (countedJobs.has(id)) return;
     countedJobs.add(id);
+    if (row !== undefined && lane !== null && marketHintIsOpen(lane, knownLanes)) lane = null;
     // Only market-evaluated rows can carry the dispatcher's disk mark: the
     // diskguard check runs on dispatcher jobs before market selection, and
     // tolerant ready.tsv dialects are not dispatcher jobs at all.
@@ -260,7 +301,7 @@ export function findStarvedLanes(
       scored = rows.length;
       blocked = {};
       for (const row of rows) {
-        for (const code of derivedRowCodes(row, lane, view)) blocked[code] = (blocked[code] ?? 0) + 1;
+        for (const code of derivedRowCodes(row, lane, view)) bumpMarketCode(blocked, code, 1, null);
       }
     }
     out.push({
@@ -272,11 +313,15 @@ export function findStarvedLanes(
       diskguarded: diskGuarded == null ? null : diskCounts.get(lane) ?? 0,
     });
   }
+  const fleetStop = fleetStopVerdict(data);
   return {
     lanes: out.sort((a, b) => a.lane.localeCompare(b.lane)),
     openRows: readyTsv === null ? null : openFiller + openReal,
     openFiller: readyTsv === null ? null : openFiller,
     openReal: readyTsv === null ? null : openReal,
     diskGuardedRows: diskGuarded == null ? null : diskGuardedTotal,
+    fleetStop,
+    fleetStopWhy: fleetStop === null ? null : stopWhy(data),
+    admissionClosed,
   };
 }

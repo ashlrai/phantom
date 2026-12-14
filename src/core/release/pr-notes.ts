@@ -238,7 +238,7 @@ export const ghPrSource: PrSource = {
       const search = await mergedPrsViaSearch(cwd, slug, stamp);
       if (search === null) {
         const who = await runGhAsync(cwd, ['api', 'user', '--jq', '.login'], undefined, GH_READ_TIMEOUT_MS);
-        if (who === null) throw new Error('gh cannot reach GitHub — it is not installed, not signed in, offline, or its token was rejected; install gh, then run `gh auth login` or set GH_TOKEN');
+        if (who === null) throw new Error('gh cannot reach GitHub — it is not installed, not signed in, offline, or its token was rejected; install gh from https://cli.github.com, then run `gh auth login` or set GH_TOKEN');
         throw new Error('Cannot read merged PRs from GitHub');
       }
       items = search.items;

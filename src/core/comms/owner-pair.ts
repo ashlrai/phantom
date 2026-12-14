@@ -23,8 +23,8 @@ import { parseMasonIdentities } from '../agents/leader-network.js';
 import { IMESSAGE_HANDLE_RE, detectOwnIMessageHandles, pollPairReplies, readMaxRowId, sendIMessage } from '../integrations/imessage.js';
 import type { AshlrConfig } from '../types.js';
 import { readCommsLimits } from './comms-confirm.js';
-import { loadOwnerThreadSettings } from './owner-channel.js';
-import { OWNER_PAIR_STATE_FILE, PAIR_MAX_HANDLES, parsePendingRecord, type PairPending } from './owner-pair-pending.js';
+import { OWNER_PAIR_STATE_FILE, PAIR_MAX_HANDLES, type PairPending } from './owner-pair-pending.js';
+import { PAIR_AUTO_MAX_UNANSWERED, boundHandle, readPairState, type PairState } from './owner-pair-status.js';
 
 // The pending-record read lives in owner-pair-pending.ts — a leaf module the
 // unified inbox can import without pulling this file's bridge, network-rewrite
@@ -33,15 +33,15 @@ import { OWNER_PAIR_STATE_FILE, PAIR_MAX_HANDLES, parsePendingRecord, type PairP
 export { PAIR_MAX_HANDLES };
 export type { PairPending };
 export { readOwnerPairPending, type OwnerPairPendingRead, type OwnerPairPendingSummary } from './owner-pair-pending.js';
+// The status read and the state-file read live in owner-pair-status.ts — the
+// same leaf-module split, so the MCP surfaces can serve `phm owner pair
+// status` without pulling this file's bridge, network-rewrite and
+// confirm-route edges into the Tier-1 authority closure either.
+export { PAIR_AUTO_MAX_UNANSWERED, readOwnerPairStatus, readPairState } from './owner-pair-status.js';
+export type { OwnerPairStatusV1, PairState, PairStateRead } from './owner-pair-status.js';
 
 export const PAIR_TEXT = 'Phantom: reply YES to get fleet updates here.';
 export const PAIR_TTL_MS = 24 * 60 * 60 * 1000;
-/** Automatic invitations that may expire unanswered before the self-tick stops until Mason pairs by hand. */
-export const PAIR_AUTO_MAX_UNANSWERED = 2;
-
-export interface PairState { pending: PairPending | null; lastStartAt: number | null; /** Set by unpair or by an unanswered automatic invitation: auto pairing sends at most once per install; after that only an explicit pair sends. */ autoOff: boolean;
-  /** Automatic invitations that expired with no reply; at PAIR_AUTO_MAX_UNANSWERED the self-tick stops. A manual start or a bind resets it. */
-  autoUnanswered: number }
 
 /** `fromMe` is a row Mason's own Apple ID sent, e.g. his YES typed on the phone into the self-chat. */
 export interface PairInbound { rowid: number; text: string; handle: string; fromMe?: boolean }
@@ -55,22 +55,6 @@ export interface PairBridge {
 }
 export interface PairDeps { configDir: string; bridge: PairBridge; now?: () => number; bridgeDeadlineMs?: number }
 
-export interface OwnerPairStatusV1 {
-  schema: 'owner-pair.status.v1';
-  /** 'unknown' when the pairing state file exists but cannot be read or
-   * parsed: a pending YES wait or auto-invite guard it may hide stays
-   * unknown — never reported as 'not-paired'. A bound owner still reads
-   * 'paired' because the binding lives in agent-network.toml, not here. */
-  state: 'not-paired' | 'waiting' | 'paired' | 'unknown';
-  /** One plain line: "not paired", "not paired (invitation expired)", "waiting for YES (sent to N)", "paired (**ab)" or "pairing state unreadable". */
-  line: string;
-  since?: string;
-  /** How many own handles the pairing text went to (waiting only). */
-  sent?: number;
-  /** False when the handle is bound but comms.toml does not confirm it yet. */
-  confirmed?: boolean;
-}
-
 export type PairStartResult =
   | { status: 'pending'; handles: string[]; since: number; uncertainSend?: true }
   | { status: 'send-failed'; uncertainSend?: true }
@@ -83,7 +67,6 @@ export type PairCheckResult =
   | { status: 'none' | 'waiting' | 'expired' | 'unreadable' | 'state-unavailable' }
   | { status: 'bound'; confirmed: boolean; reason?: string };
 
-const mask = (handle: string): string => `**${handle.slice(-2)}`;
 const clock = (deps: PairDeps): number => (deps.now ?? Date.now)();
 
 /** Maximum time spent waiting on Messages during one pairing pass. */
@@ -111,36 +94,6 @@ function bridgeBudget(deps: PairDeps): <T>(operation: () => Promise<T>) => Promi
 // ---------------------------------------------------------------------------
 // State file
 // ---------------------------------------------------------------------------
-
-/** Honest store states for the pair control path, the same rule
- * `readOwnerPairPending` applies to this file: 'ok' a readable file, 'missing'
- * a verified-absent one (emptyState is fact — nothing was ever written), and
- * 'unavailable' a file that exists but cannot be read or parsed — a pending
- * YES wait or an auto-invite guard it may be hiding stays unknown, never an
- * empty state passed off as fact and never a guard reset that re-invites. */
-export type PairStateRead =
-  | { status: 'ok' | 'missing'; state: PairState }
-  | { status: 'unavailable' };
-
-function emptyState(): PairState { return { pending: null, lastStartAt: null, autoOff: false, autoUnanswered: 0 }; }
-
-export function readPairState(configDir: string): PairStateRead {
-  const file = join(configDir, 'comms', OWNER_PAIR_STATE_FILE);
-  let text: string;
-  try { text = readFileSync(file, 'utf8'); }
-  catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'ENOENT'
-      ? { status: 'missing', state: emptyState() }
-      : { status: 'unavailable' };
-  }
-  let raw: unknown;
-  try { raw = JSON.parse(text); } catch { return { status: 'unavailable' }; }
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return { status: 'unavailable' };
-  const record = raw as Record<string, unknown>;
-  return { status: 'ok', state: { pending: parsePendingRecord(record.pending),
-    lastStartAt: Number.isFinite(record.lastStartAt) ? record.lastStartAt as number : null, autoOff: record.autoOff === true,
-    autoUnanswered: Number.isInteger(record.autoUnanswered) && (record.autoUnanswered as number) >= 0 ? record.autoUnanswered as number : 0 } };
-}
 
 function atomicWrite(file: string, text: string, mode: number): void {
   mkdirSync(join(file, '..'), { recursive: true });
@@ -223,25 +176,6 @@ function writeNetwork(configDir: string, edit: (text: string, section: Section) 
 // ---------------------------------------------------------------------------
 // Start, check, status, unpair
 // ---------------------------------------------------------------------------
-
-const boundHandle = (configDir: string): string | undefined => loadOwnerThreadSettings(configDir).owners.imessage;
-
-export function readOwnerPairStatus(configDir: string, now: number = Date.now()): OwnerPairStatusV1 {
-  const bound = boundHandle(configDir);
-  if (bound) {
-    const confirmed = readCommsLimits(configDir).state === 'confirmed';
-    return { schema: 'owner-pair.status.v1', state: 'paired', line: `paired (${mask(bound)})`, confirmed };
-  }
-  const read = readPairState(configDir);
-  if (read.status === 'unavailable') {
-    return { schema: 'owner-pair.status.v1', state: 'unknown', line: 'pairing state unreadable' };
-  }
-  const { pending, autoUnanswered } = read.state;
-  if (pending && pending.expiresAt <= now) return { schema: 'owner-pair.status.v1', state: 'not-paired', line: 'not paired (invitation expired)' };
-  if (pending) return { schema: 'owner-pair.status.v1', state: 'waiting', line: `waiting for YES (sent to ${pending.handles.length})`, since: new Date(pending.startedAt).toISOString(), sent: pending.handles.length };
-  return { schema: 'owner-pair.status.v1', state: 'not-paired',
-    line: autoUnanswered >= PAIR_AUTO_MAX_UNANSWERED ? `not paired (automatic invitations stopped after ${PAIR_AUTO_MAX_UNANSWERED} unanswered; run phm owner pair imessage)` : 'not paired' };
-}
 
 const starts = new Map<string, Promise<PairStartResult>>();
 

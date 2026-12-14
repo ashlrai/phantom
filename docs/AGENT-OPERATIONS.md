@@ -480,7 +480,15 @@ body's `claimKeys` entry or a `work.claim`/`work.release`/`work.result`
 body's own `claimKey` matches, every other body kind and a body declaring
 no key never does, and the value takes the `parseClaimKey` grammar — wider
 than the printable-label bound a `path:` glob needs — so a value it
-rejects is a usage error, never a widened or emptied page. `hasMore`
+rejects is a usage error, never a widened or emptied page. `--repo` keeps
+only mail whose body provably scopes to that owner/name repo — the same
+`busBodyRepoMatch` verdict under `busWorkFeedRepoKey` normalization every
+other bus read's `--repo` applies: a `work.post` body's own `repo` slug
+equal case-insensitively, or any claim key the body declares repo-scoped
+to it (a `repo:`, `path:` or `pr:` key; a `queue:` key names no repo)
+stays, every other body kind and a body naming no repo never matches, and
+a value outside the repo-slug grammar is a usage error, never a widened or
+emptied page. `hasMore`
 reports truncation of
 the filtered set. `--matched` adds `matched`, the true pending total across
 the whole filtered set — the same count `agents bus inbox --matched` and
@@ -1290,8 +1298,11 @@ standing enrolled checkouts (the enrollment registry's repos, scanned in
 the budget the active set leaves and rotated across passes so every
 enrolled repo is covered over time), it lists
 recently-merged PRs whose head is not `codex-bridge/*` and whose author is not
-the fleet App, joins each `owner/name#N` against the standing revert ledger
-(`improve/revert-outcomes.jsonl`), and rolls up per-author and per-agent
+the fleet App, joins each `owner/name#N` against the standing revert set (the
+`improve/revert-outcomes.jsonl` scan journal plus the authority ledger's
+chain-verified `merge:landed`/`revert:landed` landing evidence — the join a
+community PR carries when it lands and is reverted through the sanctioned
+pipeline), and rolls up per-author and per-agent
 merged counts split by revert verdict — `reverted`, `kept` (a 'no'
 standing verdict) and `unknown` (the ledger could not support a verdict,
 never counted as kept; `reverted + kept + unknown === prs`). `--author`
@@ -1336,7 +1347,9 @@ recorded merge size — `additions`, `deletions` and `changedFiles`,
 frozen at merge; `null` when gh returned no parseable triple, an honest
 unknown distinct from a real empty diff). An
 unreadable revert ledger
-marks every verdict `unknown`, never "not reverted"; a missing `gh` reports
+keeps every verdict without positive authority-ledger evidence `unknown`,
+never "not reverted" (a chain-verified `revert:landed` record still reports
+`yes` — recorded evidence is not a guess); a missing `gh` reports
 `sourceState: 'missing'`. Read-only — `gh pr list`, bounded `gh pr view`
 and the local ledger
 only; see
@@ -1346,18 +1359,35 @@ The cloud scheduler's hourly improve tick also journals each read into
 `fleet.outside-pr-closed.v1` / `fleet.outside-pr-scan.v1` rows via
 [core/fleet/outside-outcome-sync.ts](../src/core/fleet/outside-outcome-sync.ts);
 the sync re-journals a PR only when its recorded evidence — verdict, open
-timestamp, review evidence, CI verdict, merge-size triple or surface-area
-labels — changes,
+timestamp, review evidence, CI verdict, merge-size triple, surface-area
+labels or the recorded base branch and its default-branch verdict —
+changes,
 so steady state costs one scan row
 per pass),
 and `phm improve discover` folds repos whose outside merges keep carrying
 standing revert verdicts into self-targeted backlog items — see
 [core/improve/outside-pr-backlog.ts](../src/core/improve/outside-pr-backlog.ts).
+Every fold over these rows applies the same standing-verdict rule the
+community-seat report documents: a merge journaled `baseIsDefault: false`
+— recorded evidence it merged into a non-default branch — tallies its
+revert verdict `unknown`, never `kept`, because the standing revert
+ledger scans only default-branch history; `baseIsDefault: null` keeps
+the journaled verdict, absent evidence never reclassifying recorded
+evidence.
 The same journal is also folded per recorded agent attribution, so an
 agent product whose outside merges recurently revert across repos — too
 spread out for any single repo cell to reach the bar — becomes a
 fleet-repo backlog item; see
 [core/improve/outside-pr-agent-backlog.ts](../src/core/improve/outside-pr-agent-backlog.ts).
+Each row's `model` field — the parenthesized label the body's declared
+"Agent used:" line records, resolved only when exactly one product and
+one label parse — is folded per declared label as well, so a model
+label whose outside merges keep being reverted across repos and agent
+products — too spread out for any per-repo or per-agent cell to reach
+the bar — becomes a fleet-repo backlog item; undeclared rows form no
+cell and the label is quoted as author-declared evidence, never a
+gh-verified claim. See
+[core/improve/outside-pr-model-backlog.ts](../src/core/improve/outside-pr-model-backlog.ts).
 Each row's `ci` field — the bounded per-PR check-rollup verdict — is
 folded per repository too, so outside merges that keep landing without a
 completed green check verdict (failed checks, checks still incomplete, or
@@ -1434,6 +1464,26 @@ merges. The stale item honors the same deliberate-silence gates the
 scheduler applies (self-improvement disabled or an unattended hold
 means expected silence, not a stall). See
 [core/improve/outside-pr-scan-backlog.ts](../src/core/improve/outside-pr-scan-backlog.ts).
+The sync's own per-pass verdicts — distinct from the receipts it
+writes into the outcome journal — are journaled too: every completed
+pass appends one bounded row to
+`metrics/improve-outside-pr-syncs.jsonl` (healthy passes included, so
+the journal doubles as the sync's heartbeat), recording the
+journal-gate state, the outcomes read's `sourceState`, the append
+tallies and the dedup-tail truncation flag, plus `pass-error` rows for
+passes that threw. `phm improve discover` folds recurring adverse
+signals — an unreadable, non-file or oversized outcome journal that
+skips every pass before its gh read, an absent `gh`, a failed append,
+a truncated dedup tail — into fleet-repo items at the usual recurring
+bars, and a stall item when the newest row ages past the staleness
+bound (gated on no unattended hold only: the improve job runs and
+journals the sync even with self-improvement off). Per-repo read
+health and degraded source coverage stay with the scan-receipt feed —
+this feed owns the pass-level axis the receipts cannot see, since a
+pass that skips before its gh read writes no receipt at all. See
+[core/improve/outside-pr-sync-pass-journal.ts](../src/core/improve/outside-pr-sync-pass-journal.ts)
+and
+[core/improve/outside-pr-sync-pass-backlog.ts](../src/core/improve/outside-pr-sync-pass-backlog.ts).
 
 `phm fleet pr-hygiene [--repo <owner/name>] [--stale-days <n>] [--limit <n>] [--json]`
 audits one repo's open PRs and emits the `fleet.pr-hygiene.v1` triage report

@@ -229,7 +229,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
   outcome learning — recurring breakage, revert, dirty, fixup,
   empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-  empty-cause, review-reject and low-merge
+  empty-cause, review-reject, ci-failure, low-merge and slow-merge
   patterns the
   jobs ledger and dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
@@ -674,10 +674,14 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   current-state stall tally; in-window `measured` events that keep
   returning no value become an item at three recorded events across
   two distinct proposals, quoting the recorded reasons; measured
-  regressions (declared metric worse at head than merge base) and
-  merged-then-reverted observations become items at three distinct
+  regressions (declared metric worse at head than merge base),
+  merged-then-reverted observations and recorded red-master
+  breakages (`broke-master` observations — the carrier PR named a
+  merge-bisect culprit) become items at three distinct
   proposals whose establishing event lands inside the 7-day window,
-  the re-land rule clearing a revert a later merge supersedes. A
+  the re-land rule clearing a revert a later merge supersedes and a
+  recorded breakage never double-counting under the regression cell.
+  A
   missing ledger reads as empty while a broken chain emits nothing,
   proposals whose last observation is a revert never count as
   measurement stalls, and rows emit only for the fleet's own
@@ -736,6 +740,63 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   an unreadable one emits the degraded-source item alone, and
   items emit only for the fleet's own repository since the
   machinery is this install's scheduler —
+  and the improve launch pick's own degraded states and stalls,
+  the per-pick rows `appendImproveLaunchPass` /
+  `appendImproveLaunchPassError` in
+  `src/core/improve/improve-launch-pass-journal.ts` append to
+  `metrics/improve-launch-passes.jsonl` under the runs dir for
+  every completed pick of the scheduler's hourly improve job —
+  `runSelfImprove`'s `{launched, skipped}` result, the scheduled
+  producer that turns backlog items into cloud sessions (otherwise
+  the pick's result was returned to the tick wrapper and dropped,
+  so a pick that kept refusing every item — a missing or
+  signed-out seat, sessions disabled on the account, a provider
+  limit, a checkout that never prepares, launches that time out
+  or parse nothing, or an uncoded refusal — looked identical to a
+  healthy idle one, and a permanently-refused or starved lane left
+  no durable record). A signal cell becomes an item at three
+  adverse rows across two distinct UTC days inside the 7-day
+  window AND only while the signal's last sighting sits inside
+  the 24-hour recency bound with no clean pick after it — a
+  recovered condition never queues a session — a stall item emits
+  when the newest row outlives the six-hour bound and only while
+  no unattended hold is active (the improve job runs and journals
+  its pick even with self-improvement off — budget refusals and
+  satisfied skips are designed, never adverse; deliberate silence
+  is expected, not a stall), a missing journal reads as empty
+  while an unreadable one emits the degraded-source item alone,
+  and items emit only for the fleet's own repository since the
+  machinery is this install's scheduler —
+  and the cloud delivery refresh's own degraded states and stalls,
+  the per-pass rows `appendCloudRefreshPass` /
+  `appendCloudRefreshPassError` in
+  `src/core/improve/cloud-refresh-pass-journal.ts` append to
+  `metrics/improve-cloud-refresh.jsonl` under the runs dir for
+  every completed pass of the scheduler's ten-minute refresh job —
+  `refreshCloudTasks` in `src/core/cloud/tracker.ts`, the sweep
+  that asks GitHub whether each watched cloud task's branch produced
+  its PR (otherwise the pass's `{checked, updated}` result was
+  returned to the tick wrapper and dropped, and the tracker is a
+  total function that never throws, so a pass whose `gh pr list`
+  lookups kept failing, whose deliveries kept coming back ambiguous
+  or vanished, whose delivery pins kept being replaced by different
+  PRs, or whose task commits kept failing looked identical to a
+  healthy pass with nothing new to record, and the task store froze
+  while the tracker looked alive). The tallies come from
+  `CloudTrackerDeps.onPass`, which the tracker calls once per sweep
+  with the failure classes it counted at each site; a signal cell
+  becomes an item at three adverse rows across two distinct UTC
+  days inside the 7-day window AND only while the signal's last
+  sighting sits inside the 24-hour recency bound with no clean pass
+  after it — a recovered condition never queues a session — a stall
+  item emits when the newest row outlives the two-hour bound with
+  NO deliberate-silence gate (the refresh tick is bookkeeping — gh
+  reads and task-file writes — and runs under Stop/Pause by design,
+  so a live stall is always real evidence; the designed silences —
+  scheduler refusal, a down server — are named in the item text), a
+  missing journal reads as empty while an unreadable one emits the
+  degraded-source item alone, and items emit only for the fleet's
+  own repository since the machinery is this install's scheduler —
   and the typed-routing decision journal's recurring unavailability
   and degradation, the per-tick `route.explain.v1` rows dispatchd's
   observe_typed_route appends to `metrics/route.explain.jsonl` after
@@ -1797,7 +1858,8 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
   handoff save` — rate-limit, quota-exhausted and budget signals
   beside plain checkpoints and completions (otherwise only visible
-  through `phm checkpoint handoff list|show`, the
+  through `phm checkpoint handoff list|show`,
+  `ashlr fleet session-handoffs list|show`, the
   fleet_session_handoffs MCP tool, unified-inbox, bus-status and
   bus-work-mine — point-in-time surfaces answering what one
   checkpoint says now, never what keeps happening). A (lane, signal)
@@ -1857,11 +1919,13 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   tails count as coverage, and items emit only for the fleet's own
   repository since the journals describe this install's host and
   maintenance policy and carry no repo column — and the research
-  intake's two unwired stages, the fleet mirror's docs/research
-  corpus read against the runs dir's retained queue/router-queue.md
-  window: TOPICS.md's declared DRIVER-3 topics with zero recorded
-  RQ-RESEARCH- job ids (the restockQueue/generateResearchLines seam
-  has no production caller) and digest `## Proposals` bullets that
+  intake's two stages no cadence consumes, the fleet mirror's
+  docs/research corpus read against the runs dir's retained
+  queue/router-queue.md window: TOPICS.md's declared DRIVER-3 topics
+  with zero recorded RQ-RESEARCH- job ids (the
+  restockQueue/generateResearchLines seam's only caller is the
+  reviewed `phm fleet research-restock` gate — nothing runs it on a
+  cadence) and digest `## Proposals` bullets that
   planResearchDigest admits against the queue and shipped corpora
   today (the research-digest review gate installs no timer and
   dispatches nothing) — otherwise only visible by reading the mirror
@@ -1871,13 +1935,14 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   repository since the corpus describes this install's phantom
   checkout — and the regression-test supply seam's dormancy, the
   DRIVER-3 restockTestQueue/generateTestSupply pair that mints
-  RQ-TESTSUPPLY- P1 missing-case batches but has no production caller
-  and no candidate producer (candidates are caller-supplied {repo,
-  file, title} triples no journal records), read against the runs
-  dir's retained queue/router-queue.md window: zero recorded
-  RQ-TESTSUPPLY- job ids means the designed supply never queued work,
-  otherwise only visible by reading the seam's source and the queue
-  by hand. A degraded queue yields no items, a truncated tail is
+  RQ-TESTSUPPLY- P1 missing-case batches behind the reviewed
+  `phm fleet test-supply` gate, which now has one candidate producer
+  (--emit-candidates covers the vitest todo-declaration class) but no
+  producer for the other evidence classes and no scheduled consumer,
+  read against the runs dir's retained queue/router-queue.md window:
+  zero recorded RQ-TESTSUPPLY- job ids means the designed supply never
+  queued work, otherwise only visible by reading the seam's source and
+  the queue by hand. A degraded queue yields no items, a truncated tail is
   stated as a lower bound, and the item emits only for the fleet's own
   repository since the runs dir describes this install's phantom
   checkout.
@@ -2504,8 +2569,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   ledger). Most discovered items declare no metric, so their areas never
   leave "unmeasured"; for those, merge/revert evidence folded from the
   tasks' own post-merge records (merged task outcomes, fleet merge state,
-  the revert journal — the same checkout-free evidence `improve observe`
-  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  the revert journal and the standing revert set `phm improve outcomes`
+  joins — the same checkout-free evidence `improve observe` syncs)
+  orders the unmeasured tier: areas whose carrier PRs still stand
   ahead of areas with none, and an area whose items keep ending in
   standing reverts drops behind the clean ones. Then built-in order.
 

@@ -9,9 +9,12 @@ import {
   channelKindForSource,
 } from '../src/core/fleet/channels.js';
 import { appendInboxEntry } from '../src/core/fleet/mason-inbox.js';
+import { replyTextHash } from '../src/core/fleet/mason-outbox.js';
 import { writeEmailDropConfig } from '../src/core/comms/email-drop-config.js';
 import { loadConfig } from '../src/core/config.js';
 import { cmdChannels } from '../src/cli/channels.js';
+// Load the real Slack dependency graph during collection, outside each help case's timeout.
+import '../src/cli/channels-slack.js';
 
 const roots: string[] = [];
 let home: string | undefined;
@@ -226,6 +229,26 @@ describe('channels status', () => {
       ],
       attempts: { dot: [], instinct: [] },
     }));
+    // The responder's own receipt store owes one outbound reply per open
+    // row; sent/suppressed rows are settled bookkeeping, never outbound
+    // queue — the same open set the unified inbox's teammate-responder
+    // source itemizes.
+    const reply = (rowid: number, state: string, extra: Record<string, unknown> = {}) => ({
+      rowid, senderId: 'imessage:0123456789abcdef', state,
+      at: 1763000000000 + rowid, claimUntil: 1763000000000 + rowid + 120000,
+      ...extra,
+    });
+    writeFileSync(join(ledger, 'teammate-replies.json'), JSON.stringify({
+      v: 1,
+      replies: [
+        reply(1, 'claimed'),
+        reply(2, 'drafted'),
+        reply(3, 'sending', { attemptedAt: 1763000003000 }),
+        reply(4, 'sent'),
+        reply(5, 'suppressed'),
+      ],
+      jobs: [{ hash: 'a'.repeat(64), id: 'RQ-DOT-phantom-1', repo: 'phantom', lane: 'devin', at: 1763000000000, state: 'prepared' }],
+    }));
     const status = await buildChannelsStatus({ homeDir: root, runsDir });
     const imessage = status.channels.find((c) => c.kind === 'imessage')!;
     expect(imessage.configured).toBe(true);
@@ -233,12 +256,92 @@ describe('channels status', () => {
     expect(imessage.paired).toBe(true);
     expect(imessage.ready).toBe(true);
     expect(imessage.next).toBeUndefined();
-    // queued + sending are still outbound; pending already sent, replied settled.
-    expect(imessage.pendingOutbound).toBe(2);
+    // queued + sending tasks and claimed/drafted/sending replies are still
+    // outbound; pending/replied tasks and sent/suppressed replies settled,
+    // and a prepared work receipt is a queue append, not an outbound
+    // message, so it never counts.
+    expect(imessage.pendingOutbound).toBe(5);
     // A corrupt ledger is unknown, never a guessed zero.
     writeFileSync(join(ledger, 'teammate-tasks.json'), '{broken');
     const degraded = await buildChannelsStatus({ homeDir: root, runsDir });
     expect(degraded.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+    // A corrupt responder store is unknown the same way — the tasks count
+    // alone would pass a floor off as the whole.
+    writeFileSync(join(ledger, 'teammate-tasks.json'), JSON.stringify({
+      v: 1,
+      tasks: [task('JOB-A', 1, 'queued')],
+      attempts: { dot: [], instinct: [] },
+    }));
+    writeFileSync(join(ledger, 'teammate-replies.json'), '{broken');
+    const degradedReplies = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(degradedReplies.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+  });
+
+  it('counts leader replies owed an iMessage send in pendingOutbound', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    const hash = replyTextHash;
+    const fresh = new Date().toISOString();
+    const stale = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const rows = [
+      { at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' },
+      // Last row 'failed' — the next live pass retries it: queued outbound.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('the deploy is green'), status: 'pending' },
+      { at: '2026-11-07T10:05:00.000Z', hash: hash('the deploy is green'), status: 'failed' },
+      // Resolved 'sent' claim — never outbound queue.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('already sent'), status: 'pending' },
+      { at: '2026-11-07T10:01:00.000Z', hash: hash('already sent'), status: 'sent' },
+      // Stale 'pending' — orphaned: claimed forever, no pass retries it.
+      { at: stale, hash: hash('standup moved to 9'), status: 'pending' },
+      // Fresh 'pending' — a send mid-flight, not queued.
+      { at: fresh, hash: hash('mid-send reply'), status: 'pending' },
+      // 'baseline' rows are resolved bookkeeping.
+      { at: '2026-11-07T10:00:00.000Z', hash: hash('baselined reply'), status: 'baseline' },
+    ];
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'), rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+    mkdirSync(join(runsDir, 'leader'), { recursive: true });
+    writeFileSync(join(runsDir, 'leader', 'MASON-OUTBOX.md'),
+      '## 2026-11-07T09:30:00Z\nalready sent\n\n## 2026-11-07T11:00:00Z\nfresh reply never attempted\n\n## 2026-11-07T09:00:00Z\nstandup moved to 9\n');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    const imessage = status.channels.find((c) => c.kind === 'imessage')!;
+    // One failed retry plus one never-claimed outbox reply; sent, baseline,
+    // orphaned and in-flight pending rows never count as outbound queue.
+    expect(imessage.pendingOutbound).toBe(2);
+  });
+
+  it('reports unknown iMessage pendingOutbound when the leader-replies ledger cannot be proven', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    // A torn row degrades the fold — owed counts become floors the bare
+    // pendingOutbound cannot express, so the leg reports unknown.
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'),
+      JSON.stringify({ at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' }) + '\n' +
+      'this line is not json\n');
+    let status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+    // An unreadable ledger is unknown the same way.
+    rmSync(join(imessageDir, 'leader-sent.jsonl'));
+    mkdirSync(join(imessageDir, 'leader-sent.jsonl'), { recursive: true });
+    status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
+  });
+
+  it('reports unknown iMessage pendingOutbound when unclaimed coverage is partial', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    const imessageDir = join(runsDir, 'imessage');
+    mkdirSync(imessageDir, { recursive: true });
+    writeFileSync(join(imessageDir, 'leader-sent.jsonl'),
+      JSON.stringify({ at: '2026-11-07T10:00:00.000Z', hash: 'start', status: 'baseline' }) + '\n');
+    // `leader` as a file makes both outbox journal reads fail ENOTDIR — the
+    // outbox coverage degrades, so the unclaimed set is only a proven floor.
+    writeFileSync(join(runsDir, 'leader'), 'not a directory');
+    const status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'imessage')!.pendingOutbound).toBe('unknown');
   });
 
   it('marks iMessage not-ready with the honest next step when chat.db is absent', async () => {
@@ -339,6 +442,28 @@ describe('channels add', () => {
     expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(2);
   });
 
+  it('counts the outbox sibling of inboxDir when the config leaves outboxDir unset', async () => {
+    const root = useHome();
+    const runsDir = join(root, '.ashlr-runs');
+    // `phm channels add email <inboxDir>` writes no outboxDir by default;
+    // every other consumer resolves the `outbox` sibling of inboxDir, so
+    // pendingOutbound must measure that directory instead of reporting
+    // 'unknown' on a queue `phm fleet email-outbox` reads fine.
+    const inbox = join(root, 'mail-in');
+    await addChannel('email', { runsDir, inboxDir: inbox, from: ['a@b.c'] });
+    const outbox = join(root, 'outbox');
+    mkdirSync(outbox, { recursive: true });
+    writeFileSync(join(outbox, 'ack.reply.eml'), 'x');
+    writeFileSync(join(outbox, 'result-1.result.eml'), 'x');
+    writeFileSync(join(outbox, 'note.txt'), 'x');
+    let status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(2);
+    // A verified-absent sibling outbox is a real zero, never 'unknown'.
+    rmSync(outbox, { recursive: true, force: true });
+    status = await buildChannelsStatus({ homeDir: root, runsDir });
+    expect(status.channels.find((c) => c.kind === 'email')!.pendingOutbound).toBe(0);
+  });
+
   it('reports a paused email-drop config as configured but not ready', async () => {
     const root = useHome();
     const runsDir = join(root, '.ashlr-runs');
@@ -399,6 +524,21 @@ describe('channelKindForSource', () => {
     expect(channelKindForSource('phone (phone-a1b2c3d4e5f60718)')).toBe('mobile');
     expect(channelKindForSource('cli (cli-a1b2c3d4e5f60718)')).toBe('cli');
   });
+
+  it('maps compound iMessage source labels the way its siblings already map', () => {
+    // Every other kind has a substring fallback for compound labels
+    // ("Phantom desktop task" -> desktop, "Phantom mobile task" -> mobile);
+    // iMessage had none, so a source like these slugged to
+    // `phantom-imessage`/`imessage-teammate-task` and counted as 'other',
+    // dropping real inbound traffic from received/lastSeenAt/messages24h.
+    expect(channelKindForSource('Phantom iMessage')).toBe('imessage');
+    expect(channelKindForSource('iMessage teammate task')).toBe('imessage');
+    expect(channelKindForSource('phantom-imessage (phantom-imessage-a1b2c3d4e5f60718)')).toBe('imessage');
+    // The substring names no other channel, so non-iMessage sources still
+    // fall through to 'other'.
+    expect(channelKindForSource('Phantom workbench')).toBe('other');
+    expect(channelKindForSource('Agent via MCP unverified')).toBe('other');
+  });
 });
 
 describe('phm channels CLI', () => {
@@ -430,16 +570,16 @@ describe('phm channels CLI', () => {
     expect(err).not.toHaveBeenCalled();
   });
 
-  it('honors help for Slack verbs and their advertised direct aliases', async () => {
+  it.each(['map', 'probe', 'run'].flatMap((verb) =>
+    ['--help', '-h'].flatMap((flag) =>
+      [[verb, flag], ['slack', verb, flag]].map((args) => ({ args, command: args.join(' ') })),
+    ),
+  ))('honors Slack help: phm channels $command', async ({ args }) => {
     useHome();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const err = vi.spyOn(console, 'error').mockImplementation(() => {});
-    for (const verb of ['map', 'probe', 'run']) {
-      for (const flag of ['--help', '-h']) {
-        expect(await cmdChannels([verb, flag])).toBe(0);
-        expect(await cmdChannels(['slack', verb, flag])).toBe(0);
-      }
-    }
+    expect(await cmdChannels(args)).toBe(0);
+    expect(log).toHaveBeenCalledTimes(1);
     expect(log.mock.calls.every(([line]) => String(line).includes('usage:'))).toBe(true);
     expect(err).not.toHaveBeenCalled();
   });

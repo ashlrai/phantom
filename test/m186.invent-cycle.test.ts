@@ -43,7 +43,7 @@ vi.mock('../src/core/generative/invent.js', () => ({
 }));
 
 const mockListEnrolled = vi.fn();
-const mockIsEnrolled = vi.fn(() => true);
+const mockIsEnrolled = vi.fn((..._args: unknown[]) => true);
 const mockKillSwitchOn = vi.fn(() => false);
 vi.mock('../src/core/sandbox/policy.js', () => ({
   listEnrolled: () => mockListEnrolled(),
@@ -51,18 +51,18 @@ vi.mock('../src/core/sandbox/policy.js', () => ({
   killSwitchOn: () => mockKillSwitchOn(),
 }));
 
-const mockLoadLatestBriefing = vi.fn(() => null);
+const mockLoadLatestBriefing = vi.fn((..._args: unknown[]) => null);
 vi.mock('../src/core/vision/strategist.js', () => ({
   loadLatestBriefing: (...args: unknown[]) => mockLoadLatestBriefing(...args),
 }));
 
-const mockListGoals = vi.fn((_filter?: { status?: string }) => [] as Goal[]);
+const mockListGoals = vi.fn((..._args: unknown[]) => [] as Goal[]);
 vi.mock('../src/core/goals/store.js', async (importOriginal) => ({
   DEFAULT_STALE_GOAL_MILESTONE_MS: (await importOriginal<typeof import('../src/core/goals/store.js')>()).DEFAULT_STALE_GOAL_MILESTONE_MS,
   listGoals: (...args: unknown[]) => mockListGoals(...args),
 }));
 
-const mockLoadProposal = vi.fn(() => null as unknown);
+const mockLoadProposal = vi.fn((..._args: unknown[]) => null as unknown);
 vi.mock('../src/core/inbox/store.js', () => ({
   loadProposal: (...args: unknown[]) => mockLoadProposal(...args),
 }));
@@ -183,7 +183,7 @@ describe('runInventCycle — flag gate (default OFF)', () => {
   it('returns zeroed result when generative flag is absent', async () => {
     mockListEnrolled.mockReturnValue(['/tmp/repo-a']);
     const result = await runInventCycle(makeCfg());
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({ invented: 0, enqueued: 0, observation: 'disabled' });
     // Gate short-circuits before touching enrollment.
     expect(mockListEnrolled).not.toHaveBeenCalled();
     expect(mockInventWorkItems).not.toHaveBeenCalled();
@@ -192,7 +192,7 @@ describe('runInventCycle — flag gate (default OFF)', () => {
   it('returns zeroed result when generative is explicitly false', async () => {
     mockListEnrolled.mockReturnValue(['/tmp/repo-a']);
     const result = await runInventCycle(makeCfg({ generative: false }));
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({ invented: 0, enqueued: 0, observation: 'disabled' });
     expect(mockInventWorkItems).not.toHaveBeenCalled();
   });
 
@@ -234,7 +234,10 @@ describe('runInventCycle — invents for active repos and enqueues', () => {
     releaseInvent([makeItem(repo, 'Raced invention')]);
 
     const result = await cycle;
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({
+      invented: 0, enqueued: 0, observation: 'ran',
+      repoErrors: 0, authoritySkips: 1, persistRefusals: 0,
+    });
     expect(readBacklog()).toBeNull();
 
     mockKillSwitchOn.mockReturnValue(false);
@@ -262,7 +265,10 @@ describe('runInventCycle — invents for active repos and enqueues', () => {
     releaseInvent([makeItem(repo, 'Unenrolled invention')]);
 
     const result = await cycle;
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({
+      invented: 0, enqueued: 0, observation: 'ran',
+      repoErrors: 0, authoritySkips: 1, persistRefusals: 0,
+    });
     expect(readBacklog()).toBeNull();
   });
 
@@ -339,7 +345,7 @@ describe('runInventCycle — invents for active repos and enqueues', () => {
   it('no-op when enrollment is empty', async () => {
     mockListEnrolled.mockReturnValue([]);
     const result = await runInventCycle(makeCfg({ generative: true }));
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({ invented: 0, enqueued: 0, observation: 'no-repos' });
     expect(mockInventWorkItems).not.toHaveBeenCalled();
   });
 
@@ -362,6 +368,7 @@ describe('runInventCycle — invents for active repos and enqueues', () => {
         activeThreshold: 4,
         actionableActiveGoalCount: 4,
       },
+      observation: 'goal-deferred',
     });
     expect(mockInventWorkItems).not.toHaveBeenCalled();
     expect(readBacklog()).toBeNull();
@@ -525,6 +532,8 @@ describe('runInventCycle — never throws', () => {
     await expect(runInventCycle(makeCfg({ generative: true }))).resolves.toEqual({
       invented: 0,
       enqueued: 0,
+      observation: 'error',
+      error: 'registry corrupt',
     });
   });
 
@@ -537,14 +546,23 @@ describe('runInventCycle — never throws', () => {
 
     const result = await runInventCycle(makeCfg({ generative: true, inventPerCycle: 5 }));
 
-    // repo-a failed but repo-b still produced + enqueued.
+    // repo-a failed but repo-b still produced + enqueued — and the
+    // swallowed failure is counted so the pass journal can tell a
+    // producer outage from a quiet cycle.
     expect(result.enqueued).toBe(1);
+    expect(result.observation).toBe('ran');
+    expect(result.repoErrors).toBe(1);
+    expect(result.authoritySkips).toBe(0);
+    expect(result.persistRefusals).toBe(0);
   });
 
   it('returns zeroed result when invent returns []', async () => {
     mockListEnrolled.mockReturnValue(['/tmp/repo-a']);
     mockInventWorkItems.mockResolvedValue([]);
     const result = await runInventCycle(makeCfg({ generative: true }));
-    expect(result).toEqual({ invented: 0, enqueued: 0 });
+    expect(result).toEqual({
+      invented: 0, enqueued: 0, observation: 'ran',
+      repoErrors: 0, authoritySkips: 0, persistRefusals: 0,
+    });
   });
 });
