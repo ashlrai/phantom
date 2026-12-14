@@ -86,6 +86,11 @@ describe('fleet idle-slots', () => {
       ['--hours='], ['--hours=0'], ['--hours=x'], ['--hours==3'], ['--hours', '3', '--hours=4'], ['--hours=3', '--hours', '4']]) {
       expect(await cmdFleetIdleSlots(bad, { now })).toBe(2);
     }
+    // A --json refusal answers with the typed envelope on stdout, usage on stderr.
+    expect(await cmdFleetIdleSlots(['--json', '--nope'], { now })).toBe(2);
+    const envelope = JSON.parse(log.mock.calls.at(-1)![0] as string);
+    expect(envelope).toMatchObject({ schema: 'fleet.idle-slots.v1', readOnly: true });
+    expect(envelope.error).toContain('Usage: phm fleet idle-slots');
     expect(err).toHaveBeenCalled();
   });
   it('answers a missing dispatchd.log with the classified error — envelope under --json, sentence in text, exit 2', async () => {

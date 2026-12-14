@@ -47,11 +47,23 @@ export function projectHarnessOutcomes(
       const dispatch = { key: nextDispatchKey++, row, at };
       dispatches.set(dispatch.key, dispatch);
       events.push({ type: 'dispatch', at, order, dispatch });
-    } else if (row.proposalId) {
+    } else if (row.proposalId || (row.kind === 'revert' && row.revertsLandingId)) {
       events.push({ type: 'landing', at, order, row });
     }
   });
   events.sort((a, b) => a.at - b.at || a.order - b.order);
+
+  // A revert names the merge landing it undoes through revertsLandingId; index
+  // merge landings by landingId so the fold can resolve a revert back to the
+  // proposal whose merge credit it clears (the same join the authority-ledger
+  // retro feed makes). Merge landings carry their proposalId; reverts carry
+  // none, so only merges are indexed.
+  const landingProposal = new Map<string, string>();
+  for (const event of events) {
+    if (event.type === 'landing' && event.row.kind === 'merge' && event.row.proposalId && event.row.landingId) {
+      landingProposal.set(event.row.landingId, event.row.proposalId);
+    }
+  }
 
   // A merge is caused by the latest real dispatch before it. A revert clears
   // that outcome; a redispatch does not inherit a merge that preceded it.
@@ -62,11 +74,16 @@ export function projectHarnessOutcomes(
       if (event.dispatch.row.proposalId) latestDispatch.set(event.dispatch.row.proposalId, event.dispatch.key);
       continue;
     }
-    const proposalId = event.row.proposalId!;
     if (event.row.kind === 'revert') {
-      credited.delete(proposalId);
+      // Resolve through revertsLandingId to the undone merge's proposal; a row
+      // carrying the proposal id directly still clears by it.
+      const target = event.row.revertsLandingId
+        ? landingProposal.get(event.row.revertsLandingId) ?? event.row.proposalId
+        : event.row.proposalId;
+      if (target) credited.delete(target);
       continue;
     }
+    const proposalId = event.row.proposalId!;
     const dispatchKey = latestDispatch.get(proposalId);
     if (dispatchKey !== undefined) credited.set(proposalId, { dispatchKey, mergedAt: event.at });
   }

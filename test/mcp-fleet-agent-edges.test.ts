@@ -76,6 +76,11 @@ describe('fleet_agent_edges argument parsing', () => {
       .toEqual({ key: 'path:ashlrai/phantom:src/my dir/**' });
     expect(parseFleetAgentEdgesArgs({ key: 'queue:build' })).toEqual({ key: 'queue:build' });
     expect(parseFleetAgentEdgesArgs({ key: 'pr:ashlrai/phantom#12' })).toEqual({ key: 'pr:ashlrai/phantom#12' });
+    // `repo` takes the owner/name slug grammar busWorkFeedRepoKey normalizes —
+    // stored lowercase, the key busBodyRepoMatch compares under, the same
+    // rule every other bus read's repo filter applies.
+    expect(parseFleetAgentEdgesArgs({ repo: 'ashlrai/phantom' })).toEqual({ repo: 'ashlrai/phantom' });
+    expect(parseFleetAgentEdgesArgs({ repo: 'AshlrAI/Phantom' })).toEqual({ repo: 'ashlrai/phantom' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1, from: 'a', to: 'b' }))
       .toEqual({ windowMinutes: 1, from: 'a', to: 'b' });
     expect(parseFleetAgentEdgesArgs({ windowMinutes: 1440 })).toEqual({ windowMinutes: 1440 });
@@ -143,6 +148,9 @@ describe('fleet_agent_edges argument parsing', () => {
       'path:ashlrai/phantom:../escape', 'pr:ashlrai/phantom#0', 'x'.repeat(300), 5, null, true]) {
       expect(parseFleetAgentEdgesArgs({ key: bad })).toBeNull();
     }
+    for (const bad of ['', 'has space', 'single', 'a/b/c', '/leading', 'trailing/', 'x'.repeat(300), 5, null, true]) {
+      expect(parseFleetAgentEdgesArgs({ repo: bad })).toBeNull();
+    }
     for (const bad of ['', '   ', 'x'.repeat(513), 5, null, true]) {
       expect(parseFleetAgentEdgesArgs({ contains: bad })).toBeNull();
     }
@@ -169,14 +177,14 @@ describe('fleet_agent_edges reader', () => {
         excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
         since: '2026-01-01T00:00:00.000Z', before: '1700000000000', priority: 'P1', kind: 'handoff',
         job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note', result: 'complete',
-        key: 'repo:ashlrai/phantom', contains: 'Deploy' })!,
+        key: 'repo:ashlrai/phantom', repo: 'AshlrAI/Phantom', contains: 'Deploy' })!,
       { read },
     );
     expect(seen).toEqual([{ windowMinutes: 30, from: 'agent:sender', to: 'ops', with: 'peer',
       excludeFrom: 'agent:bot', channel: 'ops', topic: 'alerts',
       since: Date.parse('2026-01-01T00:00:00.000Z'), before: 1_700_000_000_000,
       priority: 'P1', kind: 'handoff', job: 'RQ-1', thread: 'rollout-7', bodyKind: 'note',
-      result: 'complete', key: 'repo:ashlrai/phantom', contains: 'deploy' }]);
+      result: 'complete', key: 'repo:ashlrai/phantom', repo: 'ashlrai/phantom', contains: 'deploy' }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       schema: 'fleet.edges.v1', source: 'available',
@@ -239,6 +247,7 @@ describe('fleet_agent_edges MCP tool', () => {
     expect(tool?.inputSchema.properties?.['result'])
       .toMatchObject({ type: 'string', enum: ['reserved', 'admitted', 'complete', 'failed'] });
     expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
@@ -259,6 +268,8 @@ describe('fleet_agent_edges MCP tool', () => {
     [{ result: 'done' }], [{ result: 'COMPLETE' }], [{ result: '' }], [{ result: 5 }],
     [{ key: 'has space' }], [{ key: '' }], [{ key: 'repo:' }], [{ key: 'repo:single' }],
     [{ key: 'queue:' }], [{ key: 'path:ashlrai/phantom:/abs' }], [{ key: 5 }], [{ key: null }],
+    [{ repo: 'has space' }], [{ repo: '' }], [{ repo: 'single' }], [{ repo: 'a/b/c' }],
+    [{ repo: '/leading' }], [{ repo: 'trailing/' }], [{ repo: 5 }], [{ repo: null }],
     [{ contains: '' }], [{ contains: '   ' }], [{ contains: 'x'.repeat(513) }], [{ contains: 5 }],
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ limit: 5 }], [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {

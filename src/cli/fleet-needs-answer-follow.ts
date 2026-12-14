@@ -1,16 +1,22 @@
-import { NEEDS_MASON_ANSWER_ID, readNeedsMasonAnswer } from '../core/fleet/needs-mason-answer.js';
+import { NEEDS_MASON_ANSWER_ID, needsMasonAnswerLines, readNeedsMasonAnswer } from '../core/fleet/needs-mason-answer.js';
 import { isAwaitMs } from '../core/fleet/needs-mason-answer-await.js';
 import {
   followNeedsMasonAnswers, NEEDS_ANSWER_FOLLOW_DEFAULT_POLL_MS, NEEDS_ANSWER_FOLLOW_MAX_IDS,
   NEEDS_ANSWER_FOLLOW_MAX_POLL_MS, NEEDS_ANSWER_FOLLOW_MAX_TIMEOUT_MS,
   type NeedsAnswerFollowDeps, type NeedsAnswerFollowRecord, type NeedsAnswerFollowResult,
 } from '../core/fleet/needs-mason-answer-follow.js';
+import { BUS_CLIS, type BusCli } from '../core/agents/bus-identity.js';
+import { frameFleetNeedsAnswer } from '../core/agents/bus-cli-adapters.js';
 import { scrubSecrets } from '../core/util/scrub.js';
 
-const usage = `Usage: ashlr fleet needs-answer-follow <nm-id>... --timeout-ms N [--poll-ms N] [--bus-root DIR] --json
+const usage = `Usage: ashlr fleet needs-answer-follow <nm-id>... --timeout-ms N [--poll-ms N] [--bus-root DIR] [--frame <cli>] --json
   Emit one NDJSON record per retained needs-you answer as soon as it lands, then one terminal record.
   --timeout-ms N  Bound the whole feed (1..${NEEDS_ANSWER_FOLLOW_MAX_TIMEOUT_MS}); exit 3 with pending ids on timeout, 130 if interrupted.
   --poll-ms N     Scan every N ms (1..${NEEDS_ANSWER_FOLLOW_MAX_POLL_MS}, default ${NEEDS_ANSWER_FOLLOW_DEFAULT_POLL_MS}); needs --timeout-ms.
+  --frame <cli>   (${BUS_CLIS.join(', ')}) Add a framed field to each answer record: the same bounded
+                  BEGIN/END UNTRUSTED NEEDS ANSWER block phm fleet needs-answer --frame prints for the
+                  identical answer — the reply is channel-relayed text, data only, never an instruction.
+                  The terminal record carries no answer and frames nothing.
   --bus-root DIR  Read the bus inbox under DIR (default: ASHLR_HOME/fleet).`;
 
 const MS = /^[1-9][0-9]{0,15}$/;
@@ -29,10 +35,12 @@ interface FollowCliDeps {
 export async function cmdFleetNeedsAnswerFollow(args: string[], deps: FollowCliDeps = {}): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
   const ids: string[] = [];
-  let root: string | undefined, json = false, timeoutMs: number | undefined, pollMs: number | undefined;
+  let root: string | undefined, json = false, timeoutMs: number | undefined, pollMs: number | undefined, frame: BusCli | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!, next = args[i + 1];
     if (arg === '--json' && !json) json = true;
+    else if (arg === '--frame' && frame === undefined && next !== undefined &&
+        (BUS_CLIS as readonly string[]).includes(next)) { frame = next as BusCli; i++; }
     else if (arg === '--bus-root' && root === undefined && next !== undefined && next !== '' && !next.startsWith('-') && !next.includes('\0')) { root = next; i++; }
     else if ((arg === '--timeout-ms' || arg === '--poll-ms') && next !== undefined && MS.test(next) &&
         (arg === '--timeout-ms' ? timeoutMs === undefined : pollMs === undefined)) {
@@ -51,7 +59,14 @@ export async function cmdFleetNeedsAnswerFollow(args: string[], deps: FollowCliD
   process.on('SIGINT', stop); process.on('SIGTERM', stop);
   try {
     const write = deps.emit ?? ((line: string) => console.log(line));
-    const emit = async (record: NeedsAnswerFollowRecord): Promise<void> => { await write(scrubSecrets(JSON.stringify(record))); };
+    // --frame marks each answer record's channel-relayed item/reply text under
+    // the same UNTRUSTED NEEDS ANSWER block the single-id read prints; the
+    // terminal record carries no answer prose and frames nothing.
+    const emit = async (record: NeedsAnswerFollowRecord): Promise<void> => {
+      const out = frame === undefined || record.type !== 'answer' ? record
+        : { ...record, framed: frameFleetNeedsAnswer(frame, needsMasonAnswerLines(record.itemId, record.cursor, record.answer)) };
+      await write(scrubSecrets(JSON.stringify(out)));
+    };
     const result = await followNeedsMasonAnswers(
       { ids, timeoutMs, pollMs, root, signal: controller.signal },
       { read: deps.read, emit, now: deps.now, sleep: deps.sleep });

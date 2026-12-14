@@ -264,6 +264,24 @@ describe('outsidePrCiBacklogItems', () => {
     expect(prompt).not.toContain('3 of the adverse merges now stand reverted');
   });
 
+  it('quotes a non-default-base merge\'s unverifiable \'no\' on adverse examples', async () => {
+    const dir = await runsDir('runs-nondefault', [
+      outcomeLine('acme/widgets', 11, 'failure', 2, { reverted: 'yes' }),
+      // #12 merged into a feature branch: its journaled 'no' cannot be
+      // verified against default-branch history — quoted unverifiable,
+      // never implied standing.
+      outcomeLine('acme/widgets', 12, 'failure', 4, { reverted: 'no', baseRefName: 'feature/parent', baseIsDefault: false }),
+      // #13's 'no' on the recorded default base stays a plain example.
+      outcomeLine('acme/widgets', 13, 'none', 6, { reverted: 'no', baseRefName: 'master', baseIsDefault: true }),
+      scanLine(),
+    ]);
+    const items = await outsidePrCiBacklogItems({ runsDir: dir, now: new Date(NOW) });
+    expect(items).toHaveLength(1);
+    const prompt = items[0]!.prompt;
+    expect(prompt).toContain('now standing reverted');
+    expect(prompt.match(/unverifiable \(non-default base\)/g)).toHaveLength(1);
+  });
+
   it('emits nothing below the bar, for a missing journal, or an unreadable one', async () => {
     expect(OUTSIDE_PR_CI_RECURRING).toBe(3);
     const quiet = await runsDir('runs-quiet', [

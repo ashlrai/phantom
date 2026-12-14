@@ -37,7 +37,7 @@
  * authored, wherever that envelope was addressed — the room analog of
  * every other bus read's `--with`, since a subscription has no addressed
  * agent for the pairwise `to`↔peer rule to bind — and `id`, `inReplyTo`,
- * `priority`, `kind`, `thread`, `job`, `key`, `bodyKind`, `result`,
+ * `priority`, `kind`, `thread`, `job`, `key`, `repo`, `bodyKind`, `result`,
  * `since`/`before` and `contains` map onto the same `busPageRowMatch`
  * fields the CLI flags fill. `after` resumes the shared durable cursor
  * (default 0) and `limit` caps scanned live records before filtering
@@ -64,10 +64,13 @@
  * transcript.
  */
 import { agentChannelNameSchema } from './bus-identity.js';
+import { busWorkFeedRepoKey } from './bus-work-feed-read.js';
 import { busReadContains } from './bus-unified.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from './bus-v2-schema.js';
 import { parseSince } from '../fleet/agent-messages.js';
-import { BUS_INBOX_MAX_READ, type BusInboxPage, type BusInboxReceipt } from '../fleet/bus-inbox.js';
+import {
+  BUS_INBOX_MAX_READ, type BusInboxOptions, type BusInboxPage, type BusInboxReceipt,
+} from '../fleet/bus-inbox.js';
 import {
   BUS_PRIORITIES, BUS_PROTOCOL_KINDS, validateBusEnvelope,
   type BusPriority, type BusProtocolKind,
@@ -90,7 +93,7 @@ export const AGENT_BUS_GROUP_LIMIT_DEFAULT = 50;
 const GROUP_KEYS = new Set([
   'room', 'topic', 'after', 'limit', 'matched',
   'from', 'excludeFrom', 'with', 'id', 'inReplyTo', 'priority', 'kind',
-  'thread', 'job', 'key', 'bodyKind', 'result', 'since', 'before', 'contains',
+  'thread', 'job', 'key', 'repo', 'bodyKind', 'result', 'since', 'before', 'contains',
 ]);
 /** The printable-label rule `from`, `excludeFrom`, `with`, `id`, `inReplyTo`, `thread`, `job` and `bodyKind` share. */
 const BUS_LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -183,6 +186,17 @@ export function parseAgentBusGroupArgs(args: Record<string, unknown>): AgentBusG
     if (typeof key !== 'string' || parseClaimKey(key) === undefined) return null;
     filters.key = key;
   }
+  // `repo` takes the owner/name slug grammar every other bus read's repo
+  // filter shares — `busWorkFeedRepoKey` owns the normalization (a bad slug
+  // is an argument error, never a silently widened or emptied page), and
+  // the filter stores the lowercase key `busBodyRepoMatch` compares under.
+  const repo = args.repo;
+  if (repo !== undefined) {
+    if (typeof repo !== 'string') return null;
+    const normalized = busWorkFeedRepoKey(repo);
+    if (normalized === undefined) return null;
+    filters.repo = normalized;
+  }
   const priority = args.priority;
   if (priority !== undefined) {
     if (typeof priority !== 'string' || !(BUS_PRIORITIES as readonly string[]).includes(priority)) return null;
@@ -227,6 +241,10 @@ export interface AgentBusGroupDeps {
   /** The identity-registry address-matcher builder `busPageAddressMatchers`
    * is — injected so tests never touch a registry. */
   addressMatchers?: typeof busPageAddressMatchers;
+  /** Bus store and registry root retarget — the fleet CLI's `--root`
+   * spelling; absent keeps the server-owned default root every MCP
+   * surface uses, so the two MCP callers can never widen scope. */
+  options?: BusInboxOptions;
 }
 
 export interface AgentBusGroupResult {
@@ -265,7 +283,10 @@ export interface AgentBusGroupResult {
  * `matched` counts through the matching `countGroupMatches`/
  * `countGroupExchangeMatches` walk — a pure addition that never alters the
  * page or its resume cursor, exactly as `comms bus group read --matched`
- * keeps it. Non-ok pages pass through with their own status and reason:
+ * keeps it. `deps.options` retargets the bus store and identity-registry
+ * roots the fleet CLI's `--root <absolute>` spelling passes — the two MCP
+ * callers pass nothing and keep their server-owned roots. Non-ok pages
+ * pass through with their own status and reason:
  * `invalid` for a room or topic the group grammar refuses, the store's own
  * `unavailable`/`retryable`/`full`/`conflict` otherwise — never an invented
  * empty transcript.
@@ -285,16 +306,17 @@ export async function readAgentBusGroup(
   if (args.excludeFrom !== undefined) refs.excludeFrom = args.excludeFrom;
   const filters = args.filters ?? {};
   const bare = Object.keys(refs).length === 0 && Object.values(filters).every(value => value === undefined);
-  const matchers = bare ? {} : addressMatchers(refs);
+  const store = deps.options ?? {};
+  const matchers = bare ? {} : addressMatchers(refs, { root: store.root });
   const match = bare ? undefined : (row: BusInboxReceipt) => busPageRowMatch(row, filters, matchers);
 
   const page: BusInboxPage = args.with === undefined
-    ? subscribe(args.room, args.topic, args.after, args.limit, {}, match)
-    : subscribeExchange(args.room, args.topic, args.with, args.after, args.limit, {}, match);
+    ? subscribe(args.room, args.topic, args.after, args.limit, store, match)
+    : subscribeExchange(args.room, args.topic, args.with, args.after, args.limit, store, match);
   const count = !args.matched ? undefined
     : args.with === undefined
-      ? countMatches(args.room, args.topic, args.after, match)
-      : countExchangeMatches(args.room, args.topic, args.with, args.after, match);
+      ? countMatches(args.room, args.topic, args.after, match, store)
+      : countExchangeMatches(args.room, args.topic, args.with, args.after, match, store);
 
   const base = {
     schemaVersion: 1 as const, snapshotKind: 'local-persisted' as const, authority: 'none' as const,

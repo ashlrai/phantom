@@ -37,7 +37,7 @@ describe('parseBusPageQuery', () => {
     const parsed = parseBusPageQuery({
       after: '10', limit: '5', matched: 'true', to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c',
       id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-      thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
+      thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', repo: 'Acme/Widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
       result: 'failed', since: '60000', before: '120000', contains: 'Deploy  Parser',
     });
     expect(parsed).toEqual({
@@ -45,7 +45,7 @@ describe('parseBusPageQuery', () => {
       refs: { to: 'agent-b', from: 'agent-a', excludeFrom: 'agent-c' },
       filters: {
         id: 'm-1', inReplyTo: 'm-0', priority: 'P2', kind: 'task', topic: 'fleet.*',
-        thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
+        thread: 't-1', job: 'RQ-1', key: 'repo:acme/widgets', repo: 'acme/widgets', channel: 'eng', groupTopic: 'general', bodyKind: 'work.post',
         result: 'failed', since: 60_000, before: 120_000, contains: 'deploy parser',
       },
     });
@@ -65,6 +65,7 @@ describe('parseBusPageQuery', () => {
       { priority: 'P9' }, { kind: 'bogus' }, { topic: 'not a topic' }, { topic: 'fleet' },
       { thread: 'has space' }, { job: '' }, { bodyKind: 'bad kind' },
       { key: 'not a claim key' }, { key: '' }, { key: 'repo:' }, { key: 'path:acme/widgets:../escape' },
+      { repo: 'not a repo' }, { repo: 'a/b/c' }, { repo: '' }, { repo: '/leading' }, { repo: 'trailing/' }, { repo: 'has space/name' },
       { result: 'maybe' }, { channel: 'Bad_Channel' },
       { groupTopic: 'Bad_Channel' }, { groupTopic: 'has space' }, { groupTopic: '' },
       { since: 'garbage' }, { since: '-5' }, { before: 'yesterdayish' },
@@ -186,6 +187,49 @@ describe('busPageRowMatch / filterBusInboxPage', () => {
     expect(ids('path:acme/widgets:nope/**')).toEqual(['k-1']);
     expect(ids('path:acme/other:tests/**')).toEqual([]);
     expect(ids('queue:missing')).toEqual([]);
+  });
+  it('keeps only rows whose body provably scopes to the repo filter', () => {
+    const repoRows = [
+      receipt(20, 20_000, envelope('r-1', {
+        body: { kind: 'work.post', jobId: 'RQ-1', title: 't', repo: 'Acme/Widgets',
+          claimKeys: ['repo:acme/widgets'] },
+      })),
+      receipt(21, 21_000, envelope('r-2', {
+        body: { kind: 'work.release', claimKey: 'pr:acme/widgets#7', token: 'tok', outcome: 'released' },
+      })),
+      receipt(22, 22_000, envelope('r-3', {
+        body: { kind: 'work.claim', op: 'acquire', claimKey: 'queue:deploy', owner: 'alice', leaseMs: 60_000 },
+      })),
+      receipt(23, 23_000, envelope('r-4', {
+        body: { kind: 'work.post', jobId: 'RQ-2', title: 't', repo: 'acme/other',
+          claimKeys: ['path:acme/other:src/**'] },
+      })),
+      receipt(24, 24_000, envelope('r-5', {
+        body: { kind: 'note', thread: 't-1', text: 'repo:acme/widgets is busy' },
+      })),
+      receipt(25, 25_000, envelope('r-6', {
+        body: { kind: 'work.post', jobId: 'RQ-3', title: 't' },
+      })),
+    ];
+    // The page filter takes the normalized key parseBusPageQuery returns —
+    // the same path the verse API and job-bus read run — so a mixed-case
+    // query value resolves to the same scope.
+    const ids = (repo: string) => {
+      const parsed = parseBusPageQuery({ repo });
+      if (!parsed.ok) return [];
+      const page = filterBusInboxPage(okPage(repoRows), parsed.filters);
+      return page.status === 'ok' ? page.messages.map(r => r.envelope.id) : [];
+    };
+    // A work.post body's own repo slug matches case-insensitively; a
+    // repo-scoped claim key (repo:, path:, pr:) proves the same scope — the
+    // same busBodyRepoMatch verdict every other bus read's --repo applies.
+    expect(ids('acme/widgets')).toEqual(['r-1', 'r-2']);
+    expect(ids('ACME/WIDGETS')).toEqual(['r-1', 'r-2']);
+    // A queue: claim key names no repo and never matches; a path: key only
+    // counts under its own repo; bodies naming no repo stay out.
+    expect(ids('acme/other')).toEqual(['r-4']);
+    expect(ids('acme/missing')).toEqual([]);
+    expect(ids('deploy')).toEqual([]);
   });
   it('applies address matchers to the envelope routing labels', () => {
     expect(ids({}, { to: (v: string) => v === 'dave' })).toEqual(['m-2']);
@@ -396,6 +440,11 @@ describe('GET /api/verse/agent-bus filters', () => {
     expect(ids((await get(`${PATH}?result=failed`)).wire)).toEqual(['m-2']);
     expect(ids((await get(`${PATH}?key=repo:acme/widgets`)).wire)).toEqual([]);
     expect((await get(`${PATH}?key=not%20a%20key`)).status).toBe(400);
+    // repo takes the same owner/name slug grammar — no seeded body provably
+    // scopes to it, so the page is an honest empty match, and a malformed
+    // slug is a 400 like every other bad filter value.
+    expect(ids((await get(`${PATH}?repo=acme/widgets`)).wire)).toEqual([]);
+    expect((await get(`${PATH}?repo=not%20a%20repo`)).status).toBe(400);
     expect(ids((await get(`${PATH}?contains=parser`)).wire)).toEqual(['m-1']);
     expect(ids((await get(`${PATH}?since=2000`)).wire)).toEqual(['m-2', 'm-3']);
     expect(ids((await get(`${PATH}?before=2000`)).wire)).toEqual(['m-1']);

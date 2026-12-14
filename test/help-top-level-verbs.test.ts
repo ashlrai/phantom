@@ -6,10 +6,11 @@ import { buildCommandCatalog } from '../src/core/commands/catalog.js';
 import { createHelpFixture, helpFixtureSnapshot, removeHelpFixture, runHelp } from './helpers/top-level-help.mjs';
 
 const commands = [...new Set(buildCommandCatalog(HELP_ENTRIES).map(command => command.name.split(' ')[0]!))];
-// Exact parsers refuse --help with usage and exit 2. The existing
-// cli-help-no-side-effects suite pins the first four; owner-live also
+// Exact parsers refuse --help with usage and exit 2 (route answers --help with
+// usage and exit 0 since src/cli/route.ts:142). The existing
+// cli-help-no-side-effects suite pins the first three; owner-live also
 // requires one of its documented verbs before it accepts any flags.
-const strictUsage = new Set(['improve', 'skills', 'signals', 'route', 'owner-live']);
+const strictUsage = new Set(['improve', 'skills', 'signals', 'owner-live']);
 const fixture = createHelpFixture();
 afterAll(() => removeHelpFixture(fixture));
 

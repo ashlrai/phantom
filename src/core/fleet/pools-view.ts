@@ -270,7 +270,7 @@ export function buildPoolsView(ledger: ResourceLedgerV1, now: number, samples: r
 }
 
 /** Describe the model cap alongside the independently observed plan usage. */
-export function describeCap(cap: Pick<ModelCap, 'model' | 'capped_at'>, planUsedPct: number | null = null): string {
+function describeCap(cap: Pick<ModelCap, 'model' | 'capped_at'>, planUsedPct: number | null = null): string {
   const label = cap.model.charAt(0).toUpperCase() + cap.model.slice(1);
   return `${label} capped since ${cap.capped_at} (plan ${planUsedPct === null ? 'unknown' : `at ${Math.round(planUsedPct)}%`})`;
 }

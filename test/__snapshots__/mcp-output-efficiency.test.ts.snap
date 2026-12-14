@@ -409,7 +409,15 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "read",
     },
     {
+      "name": "ashlr_comms_agent_archive",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_comms_agent_runs",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_comms_agent_sends",
       "safety": "read",
     },
     {
@@ -693,6 +701,14 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
       "safety": "append",
     },
     {
+      "name": "ashlr_agent_bus_bots",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_bot",
+      "safety": "read",
+    },
+    {
       "name": "ashlr_agent_bus_thread",
       "safety": "read",
     },
@@ -722,6 +738,10 @@ exports[`MCP CLI JSON inventory > keeps the inventory fields and native classifi
     },
     {
       "name": "ashlr_agent_bus_edges",
+      "safety": "read",
+    },
+    {
+      "name": "ashlr_agent_bus_message_graph",
       "safety": "read",
     },
     {
@@ -2786,6 +2806,9 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "limit": {
           "type": "number",
         },
+        "mirrorPending": {
+          "type": "boolean",
+        },
         "replyTo": {
           "type": "string",
         },
@@ -2891,6 +2914,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "inbound",
             "outbound",
           ],
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "since": {
@@ -3498,6 +3526,56 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "class": {
+          "enum": [
+            "owner",
+            "person",
+            "bulk",
+            "bot",
+            "unknown",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_archive",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
         "limit": {
           "maximum": 200,
           "minimum": 1,
@@ -3511,6 +3589,40 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_comms_agent_runs",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "limit": {
+          "maximum": 200,
+          "minimum": 1,
+          "type": "integer",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "transport": {
+          "description": "<description>",
+          "type": "string",
+        },
+      },
+      "type": "object",
+    },
+    "name": "ashlr_comms_agent_sends",
   },
   {
     "inputSchema": {
@@ -3567,6 +3679,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "type": "integer",
         },
         "priority": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "repo": {
           "description": "<description>",
           "type": "string",
         },
@@ -3678,6 +3794,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "maxLength": 512,
           "minLength": 1,
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "limit": {
@@ -4683,7 +4804,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "announcer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "channel": {
           "description": "<description>",
           "type": "string",
         },
@@ -4697,9 +4827,19 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "boolean",
         },
+        "excludeAnnouncer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "job": {
@@ -4736,11 +4876,80 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
         "repo": {
           "description": "<description>",
           "type": "string",
         },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
         "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
           "description": "<description>",
           "type": "string",
         },
@@ -4754,6 +4963,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "announcer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "before": {
           "description": "<description>",
           "type": "string",
@@ -4773,6 +4987,15 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minLength": 1,
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "excludeAnnouncer": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
         "excludeFrom": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
@@ -4789,6 +5012,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "type": "string",
         },
         "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
@@ -4813,6 +5041,46 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[\\x21-\\x7e]{1,256}$",
           "type": "string",
         },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
           "type": "string",
@@ -4823,6 +5091,35 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "live",
             "completed",
             "expired",
+          ],
+          "type": "string",
+        },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
           ],
           "type": "string",
         },
@@ -4854,6 +5151,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "channel": {
+          "description": "<description>",
+          "type": "string",
+        },
         "claims": {
           "description": "<description>",
           "type": "boolean",
@@ -4864,6 +5165,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "minLength": 1,
           "type": "string",
         },
+        "diverged": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "excludeOwner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
@@ -4872,6 +5177,11 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "holder": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
         "job": {
@@ -4892,6 +5202,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "owner": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,256}$",
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
           "type": "string",
         },
         "provider": {
@@ -4915,6 +5235,16 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$",
           "type": "string",
         },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
         "since": {
           "description": "<description>",
           "type": "string",
@@ -4931,6 +5261,30 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "failed",
             "terminated",
           ],
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
           "type": "string",
         },
       },
@@ -5001,6 +5355,26 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -5019,8 +5393,32 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "status": {
+          "description": "<description>",
+          "enum": [
+            "queued",
+            "running",
+            "idle",
+            "rescheduled",
+            "blocked",
+            "done",
+            "failed",
+            "terminated",
+          ],
+          "type": "string",
+        },
         "thread": {
           "description": "<description>",
+          "type": "string",
+        },
+        "tier": {
+          "description": "<description>",
+          "enum": [
+            "fast",
+            "mid",
+            "work",
+            "frontier",
+          ],
           "type": "string",
         },
         "topic": {
@@ -5672,6 +6070,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -5803,6 +6205,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "replyTo": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -5957,6 +6363,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -6094,6 +6504,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -6237,6 +6651,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -6368,6 +6786,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -6492,6 +6914,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -6644,6 +7070,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -6771,6 +7201,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -6918,6 +7352,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -7051,6 +7489,7 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "thread-hops",
             "thread-receipts",
             "tasks",
+            "capacity",
           ],
           "type": "string",
         },
@@ -7161,7 +7600,41 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {},
+      "properties": {
+        "cli": {
+          "description": "<description>",
+          "enum": [
+            "claude",
+            "codex",
+            "devin",
+            "cursor",
+            "grok",
+          ],
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "provider": {
+          "description": "<description>",
+          "enum": [
+            "grokbot",
+            "openai-dot",
+            "codex-cmp",
+            "codex-personal",
+            "devin",
+            "cursor-cloud",
+            "claude",
+            "glm",
+            "stacksync",
+            "local",
+          ],
+          "type": "string",
+        },
+      },
       "type": "object",
     },
     "name": "ashlr_agent_bus_identities",
@@ -7173,6 +7646,12 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "agent": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
           "type": "string",
         },
       },
@@ -7259,6 +7738,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -7391,6 +7874,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "acceptsNewWork": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "key": {
           "description": "<description>",
           "type": "string",
@@ -7398,6 +7885,15 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
         "seat": {
           "description": "<description>",
           "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "state": {
+          "description": "<description>",
+          "enum": [
+            "active",
+            "draining",
+            "idle",
+          ],
           "type": "string",
         },
       },
@@ -7410,6 +7906,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
         "contains": {
           "description": "<description>",
           "maxLength": 512,
@@ -7433,9 +7933,17 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "boolean",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "seat": {
           "description": "<description>",
           "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
           "type": "string",
         },
         "state": {
@@ -7505,6 +8013,36 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
   {
     "inputSchema": {
       "additionalProperties": false,
+      "properties": {},
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_bots",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "explain": {
+          "description": "<description>",
+          "type": "boolean",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[a-z][a-z0-9-]{1,23}$",
+          "type": "string",
+        },
+      },
+      "required": [
+        "id",
+      ],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_bot",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
       "properties": {
         "before": {
           "description": "<description>",
@@ -7569,6 +8107,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "P2",
             "P3",
           ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
           "type": "string",
         },
         "result": {
@@ -8013,6 +8555,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           ],
           "type": "string",
         },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
         "result": {
           "description": "<description>",
           "enum": [
@@ -8058,6 +8604,129 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
       "type": "object",
     },
     "name": "ashlr_agent_bus_edges",
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "before": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "bodyKind": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "channel": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "contains": {
+          "description": "<description>",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string",
+        },
+        "excludeFrom": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "from": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "id": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "inReplyTo": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "job": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "key": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "kind": {
+          "description": "<description>",
+          "enum": [
+            "ask",
+            "reply",
+            "handoff",
+            "status",
+            "blocker",
+          ],
+          "type": "string",
+        },
+        "priority": {
+          "description": "<description>",
+          "enum": [
+            "P0",
+            "P1",
+            "P2",
+            "P3",
+          ],
+          "type": "string",
+        },
+        "repo": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "result": {
+          "description": "<description>",
+          "enum": [
+            "reserved",
+            "admitted",
+            "complete",
+            "failed",
+          ],
+          "type": "string",
+        },
+        "since": {
+          "description": "<description>",
+          "type": "string",
+        },
+        "thread": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "to": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+        "topic": {
+          "description": "<description>",
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$",
+          "type": "string",
+        },
+        "with": {
+          "description": "<description>",
+          "pattern": "^[\\x21-\\x7e]{1,128}$",
+          "type": "string",
+        },
+      },
+      "required": [],
+      "type": "object",
+    },
+    "name": "ashlr_agent_bus_message_graph",
   },
   {
     "inputSchema": {

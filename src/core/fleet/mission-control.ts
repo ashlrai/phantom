@@ -69,7 +69,7 @@ const record = (value: unknown): Record<string, unknown> | null =>
   value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 const enoent = (error: unknown): boolean => record(error)?.code === 'ENOENT';
 
-export function resourceLabel(id: string): string {
+function resourceLabel(id: string): string {
   return LABELS[id] ?? id.replace(/[-_]+/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
 }
 
@@ -110,7 +110,7 @@ function identity(value: string): string | null {
   return RESOURCE_ID.test(id) ? id : null;
 }
 
-export function parseResources(value: unknown, source: MissionResource['source']): MissionResource[] {
+function parseResources(value: unknown, source: MissionResource['source']): MissionResource[] {
   const rows: { id: string; row: Record<string, unknown> }[] = [];
   const take = (idRaw: unknown, row: Record<string, unknown>) => {
     const id = typeof idRaw === 'string' ? identity(idRaw) : null;
@@ -165,7 +165,7 @@ export function parseResources(value: unknown, source: MissionResource['source']
   return out.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-export function parseSupervisorStatus(filename: string, text: string): MissionMain | null {
+function parseSupervisorStatus(filename: string, text: string): MissionMain | null {
   const named = STATUS_FILE.exec(filename);
   if (!named) return null;
   const repoField = /^repo:\s*([a-z0-9_.-]+\/[a-z0-9_.-]+)\s*$/im.exec(text);
@@ -200,7 +200,7 @@ function incidentTitle(raw: string): string {
   return prose(raw.replace(/^(?:OPEN|FIXED|UNKNOWN)\b\s*/i, ''), 120);
 }
 
-export function parseIncidents(text: string): MissionIncident[] {
+function parseIncidents(text: string): MissionIncident[] {
   const headed = text.split(/\n(?=##\s+)/).filter((chunk) => /^##\s+/m.test(chunk));
   const chunks = headed.length ? headed : text.split(/\n/).filter((line) => /^\s*-\s+/.test(line));
   const incidents: MissionIncident[] = [];
@@ -288,7 +288,7 @@ function modelFor(hints: readonly MissionModelHint[], lane: string, tier: string
   return null;
 }
 
-export function projectJobs(
+function projectJobs(
   lanes: readonly Pick<FleetRunsLane, 'lane' | 'running' | 'queued'>[],
   claimed: readonly Pick<FleetRunsClaim, 'lane' | 'tier'>[],
   hints: readonly MissionModelHint[],
@@ -442,8 +442,10 @@ async function readText(path: string, limit: number, tail: boolean): Promise<{ s
     const info = await file.stat();
     if (!info.isFile()) return { state: 'degraded', text: '' };
     if (!tail && info.size > limit) return { state: 'degraded', text: '' };
-    const start = tail ? Math.max(0, info.size - limit) : 0;
-    const bytes = Buffer.alloc(Math.min(info.size, limit));
+    // Read one byte before a tail window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = tail ? Math.max(0, info.size - limit - 1) : 0;
+    const bytes = Buffer.alloc(info.size - start);
     let offset = 0;
     while (offset < bytes.length) {
       const read = await file.read(bytes, offset, bytes.length - offset, start + offset);

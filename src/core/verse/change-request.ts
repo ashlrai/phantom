@@ -90,7 +90,9 @@ async function readStatusRows(root: string): Promise<ChangeRequestStatusRow[]> {
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error('Change-request journal must be a regular file');
-    const start = Math.max(0, stat.size - MAX_STATUS_READ_BYTES);
+    // Read one byte before the window: a '\n' proof byte means the window
+    // opens on a line boundary and the first retained line is complete.
+    const start = Math.max(0, stat.size - MAX_STATUS_READ_BYTES - 1);
     const buffer = Buffer.alloc(stat.size - start);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, start);
     let text = buffer.subarray(0, bytesRead).toString('utf8');

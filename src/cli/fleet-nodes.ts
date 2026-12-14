@@ -4,7 +4,7 @@
  * caps and gh-auth. The same document GET /api/nodes serves; read-only.
  */
 import { formatAge } from '../core/nodes/age.js';
-import { buildNodesSnapshot } from '../core/nodes/view.js';
+import { buildNodesSnapshot, NODES_SCHEMA } from '../core/nodes/view.js';
 import { readConfiguredNodeProfiles } from '../core/drive/nodes/profiles.js';
 
 const usage = 'Usage: ashlr fleet nodes [--json] [--now <ISO-8601>]';
@@ -23,7 +23,12 @@ export async function cmdFleetNodes(args: string[]): Promise<number> {
       if (Number.isFinite(nowMs)) continue;
     }
     const error = `Invalid arguments. ${usage}`;
-    if (json) console.log(JSON.stringify({ error })); else console.error(error);
+    // --json answers with the snapshot's own envelope — schema, readOnly and
+    // a string error, the same fields a degraded snapshot carries — while
+    // stderr keeps the human line, so a --json consumer never parses prose
+    // for the usage verdict.
+    if (json) console.log(JSON.stringify({ schema: NODES_SCHEMA, readOnly: true, error }));
+    console.error(error);
     return 2;
   }
   const snap = buildNodesSnapshot({ nowMs, profiles: readConfiguredNodeProfiles() });

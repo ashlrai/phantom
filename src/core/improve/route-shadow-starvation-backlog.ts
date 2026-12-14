@@ -43,6 +43,20 @@
  * is starving relative to fleet routing pace and emits ONE fleet-level
  * item.
  *
+ * The same fold also watches the per-policy direction the channel item
+ * cannot see: every registered policy's records are tallied by support
+ * verdict, and a non-default policy whose in-window records never reach
+ * 'supported' — insufficient_support echoes the live pick and
+ * no_candidates has none, so neither is promotion-gate evidence — is
+ * starved by its own evidence requirements even while the shared
+ * request→sync chain delivers on time. Those policies emit their own
+ * items (shadowPolicyStarvation), the default policy excepted because
+ * the channel item already owns its supply. The sufficiency feed
+ * (shadow-policy-evidence-backlog) fires only once matched pairs reach
+ * its bar and the divergence feed (shadow-route-backlog) needs
+ * supported disagreements — a policy stuck at zero supported records is
+ * invisible to both, which is exactly the gap this direction closes.
+ *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. Both journals are read through bounded tails (the same
  *    8 MiB bound the shadow report itself uses for route.shadow.jsonl;
@@ -98,6 +112,7 @@ import {
   SHADOW_POLICY_LEDGER_LIMIT,
   SHADOW_POLICY_LEDGER_RELATIVE,
   SHADOW_POLICY_RECORD_SCHEMA,
+  type ShadowPolicyName,
 } from '../router/shadow-policy.js';
 
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the shadow journal stamps ISO `at`. */
@@ -123,6 +138,16 @@ export const ROUTE_SHADOW_WITNESS_MIN_SPAN_S = 12 * 3_600;
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
+/**
+ * Per-policy support-starvation bars: a non-default policy needs this many
+ * valid in-window records spread across this many distinct UTC days before
+ * a zero-'supported' run reads as structural rather than a young policy's
+ * first records, and the feed emits at most this many policy items so a
+ * journal full of starved policies cannot flood discovery.
+ */
+export const ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS = 10;
+export const ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS = 3;
+export const ROUTE_SHADOW_POLICY_STARVATION_MAX_ITEMS = 5;
 
 export interface RouteShadowStarvationItemsOptions {
   /** Backlog target in owner/name form; the item emits only for the fleet's own repository. */
@@ -165,6 +190,26 @@ interface ShadowSupplyPending {
   repo: string;
 }
 
+/**
+ * One registered policy's own supply tallies inside the window — every
+ * valid in-window record counts here regardless of the default-policy
+ * scope the feed's headline fields keep. `supported === 0` across the
+ * record/day bars means the policy never formed an independent pick:
+ * insufficient_support echoes the live lane and no_candidates has no
+ * shadow lane, so neither is promotion-gate evidence — the policy is
+ * structurally starved even while the shared request→sync channel
+ * delivers its records on time.
+ */
+export interface ShadowPolicySupplyTally {
+  records: number;
+  supported: number;
+  insufficientSupport: number;
+  noCandidates: number;
+  days: Set<string>;
+  firstMs: number | null;
+  lastMs: number | null;
+}
+
 export interface ShadowSupplyFold {
   /** Valid in-window shadow records (rows that passed the producer contract). */
   records: number;
@@ -187,12 +232,25 @@ export interface ShadowSupplyFold {
   days: Set<string>;
   firstMs: number | null;
   lastMs: number | null;
+  /**
+   * Per-policy supply tallies over every valid in-window record — all
+   * registered policies, including the default one. The headline fields
+   * above stay scoped to DEFAULT_SHADOW_POLICY (the promotion channel
+   * this feed's item describes); this map is the additive per-policy
+   * view the support-starvation items read. Keyed by policy name.
+   */
+  byPolicy: Map<ShadowPolicyName, ShadowPolicySupplyTally>;
 }
+
+const emptyPolicyTally = (): ShadowPolicySupplyTally => ({
+  records: 0, supported: 0, insufficientSupport: 0, noCandidates: 0,
+  days: new Set(), firstMs: null, lastMs: null,
+});
 
 const emptySupplyFold = (): ShadowSupplyFold => ({
   records: 0, invalidRows: 0, supported: 0, insufficientSupport: 0, noCandidates: 0,
   disagreedSupported: 0, supportedWithJob: 0, supportedNoJob: 0, pending: [],
-  days: new Set(), firstMs: null, lastMs: null,
+  days: new Set(), firstMs: null, lastMs: null, byPolicy: new Map(),
 });
 
 const isLane = (value: unknown): value is string => typeof value === 'string' && routeIdSchema.safeParse(value).success;
@@ -255,6 +313,21 @@ export function foldShadowSupplyJournal(text: string, nowMs: number, windowMs: n
       continue;
     }
     if (atMs < since || atMs > until) continue;
+    // Every registered policy's own supply tallies accrue here, before the
+    // default-policy scope below: a policy whose records never reach
+    // 'supported' starves its own promotion channel even while the shared
+    // request→sync chain delivers on time — the per-policy starvation
+    // items read this map.
+    const day = dayOf(atMs);
+    let tally = fold.byPolicy.get(policy);
+    if (tally === undefined) { tally = emptyPolicyTally(); fold.byPolicy.set(policy, tally); }
+    tally.records += 1;
+    if (support === 'supported') tally.supported += 1;
+    else if (support === 'insufficient_support') tally.insufficientSupport += 1;
+    else tally.noCandidates += 1;
+    tally.days.add(day);
+    tally.firstMs = tally.firstMs === null ? atMs : Math.min(tally.firstMs, atMs);
+    tally.lastMs = tally.lastMs === null ? atMs : Math.max(tally.lastMs, atMs);
     // This feed watches the class-failure-avoidance promotion channel —
     // the policy whose matched-evidence supply the item text describes.
     // Other registered policies' records (tune-weights and kin) accrue
@@ -273,7 +346,6 @@ export function foldShadowSupplyJournal(text: string, nowMs: number, windowMs: n
     } else {
       fold.noCandidates += 1;
     }
-    const day = dayOf(atMs);
     fold.days.add(day);
     fold.firstMs = fold.firstMs === null ? atMs : Math.min(fold.firstMs, atMs);
     fold.lastMs = fold.lastMs === null ? atMs : Math.max(fold.lastMs, atMs);
@@ -376,6 +448,86 @@ export function routeShadowWitnessActive(
 }
 
 // ---------------------------------------------------------------------------
+// Per-policy support starvation — a policy that never reaches 'supported'
+// ---------------------------------------------------------------------------
+
+export interface ShadowPolicyStarvation {
+  policy: ShadowPolicyName;
+  tally: ShadowPolicySupplyTally;
+}
+
+/**
+ * Pure: the non-default policies whose in-window records never produced a
+ * 'supported' pick. The default policy is excluded — the channel item
+ * above already owns its matched-evidence supply. A policy qualifies only
+ * past both bars (records and distinct days), so a newly registered or
+ * conditionally quiet policy's first records never read as starvation;
+ * supported === 0 is the whole test — any supported record means the
+ * policy can form an independent pick and thin-evidence accrual is the
+ * sibling feeds' concern, not this one's. Sorted by record count desc
+ * then name, capped at ROUTE_SHADOW_POLICY_STARVATION_MAX_ITEMS.
+ */
+export function shadowPolicyStarvation(fold: ShadowSupplyFold): ShadowPolicyStarvation[] {
+  const starved: ShadowPolicyStarvation[] = [];
+  for (const [policy, tally] of fold.byPolicy) {
+    if (policy === DEFAULT_SHADOW_POLICY) continue;
+    if (tally.supported !== 0) continue;
+    if (tally.records < ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS ||
+        tally.days.size < ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS) continue;
+    starved.push({ policy, tally });
+  }
+  return starved
+    .sort((a, b) => b.tally.records - a.tally.records || a.policy.localeCompare(b.policy))
+    .slice(0, ROUTE_SHADOW_POLICY_STARVATION_MAX_ITEMS);
+}
+
+const POLICY_EVIDENCE = 'Each policy is replayed by the daemon\'s route-shadow-eval-sync off-tick job over metrics/route.shadow-requests.jsonl into advisory route.shadow.v1 records on metrics/route.shadow.jsonl (recordShadowPolicyDecision, src/core/router/shadow-policy.ts). support_status \'supported\' is the only verdict carrying an independent shadow pick the promotion gate could score; \'insufficient_support\' echoes the live lane when the policy\'s per-(repo, work_class, lane) outcome stats are too sparse to rank confidently, and \'no_candidates\' means no eligible lane had stats at all. A policy at zero supported records across a sustained window is starved by its own evidence requirements, not by the channel — the fix is a support-bar or evidence-depth decision, never a live-routing change.';
+
+function policyStarvationPrompt(starved: ShadowPolicyStarvation, fold: ShadowSupplyFold, lowerBound: boolean): string {
+  const { policy, tally } = starved;
+  const span = tally.firstMs !== null && tally.lastMs !== null ? tally.lastMs - tally.firstMs : 0;
+  return [
+    `Phantom's route shadow journal records ${tally.records} route.shadow.v1 evaluation(s) for the '${policy}' shadow policy inside the 7-day window across ${tally.days.size} UTC day(s) spanning ${hoursText(span / 1000)} — and not one reached support_status 'supported'.`,
+    '',
+    `Every record resolved '${tally.insufficientSupport > 0 ? `insufficient_support (${tally.insufficientSupport})` : 'no supported pick'}${tally.noCandidates > 0 ? `, no_candidates (${tally.noCandidates})` : ''}' — the policy never formed an independent shadow pick, so it can never accumulate the prospective matched evidence buildShadowPolicyReport's promotion_gate requires. This is per-policy evidence starvation, distinct from the channel starvation the sibling item describes: the shared request→sync chain delivered all ${tally.records} of this policy's records on time — the starvation is inside the policy's own support verdict, not in record supply.`,
+    '',
+    `First recorded ${tally.firstMs === null ? 'unknown' : new Date(tally.firstMs).toISOString()}, last ${tally.lastMs === null ? 'unknown' : new Date(tally.lastMs).toISOString()}.${lowerBound ? ' The shadow journal tail was truncated at the bounded read, so these counts cover only the retained window — a lower bound, not the full window.' : ''} The class-failure-avoidance channel held ${fold.records} record(s) in the same window.`,
+    '',
+    POLICY_EVIDENCE,
+    '',
+    `Decide whether '${policy}' should keep running: read its support bar and the cohort stats it ranks on (evaluateShadowPolicy, src/core/router/shadow-policy.ts), check \`phm route shadow report --policy ${policy}\` for the per-policy tallies and off-policy estimate, and weigh whether its evidence requirements fit the outcome depth the fleet actually produces. If the policy is redundant with a better-supported sibling or its signal cannot transfer, retire or retune it; if it is young and the window is just too short, report no-change and let the next window decide. ${NO_CHANGE}`,
+  ].join('\n');
+}
+
+function policyStarvationItem(policy: ShadowPolicyName, prompt: string, repo: string): CloudBacklogItem {
+  return {
+    // Stable per-policy identity: a refresh re-derives the same id however
+    // the tallies move, so appendUserBacklogItems adds only what is new.
+    id: `route-shadow-policy-starvation-${sha(`policy:${policy}`)}`,
+    title: `Shadow policy '${policy}' never reaches supported — evidence starved`.slice(0, MAX_TITLE_CHARS),
+    prompt,
+    area: 'route-shadow',
+    priority: 3,
+    ...(CLOUD_REPO_PATTERN.test(repo) ? { repo } : {}),
+  };
+}
+
+/**
+ * The per-policy support-starvation items — pure over the supply fold, no
+ * I/O. Emits one item per qualifying non-default policy, capped; the
+ * default policy is excluded (the channel item owns it) and any policy
+ * with even one 'supported' record is left to the sibling feeds.
+ */
+export function shadowPolicyStarvationItems(
+  fold: ShadowSupplyFold,
+  repo: string,
+  lowerBound: boolean,
+): CloudBacklogItem[] {
+  return shadowPolicyStarvation(fold).map((s) =>
+    policyStarvationItem(s.policy, policyStarvationPrompt(s, fold, lowerBound), repo));
+}
+
+// ---------------------------------------------------------------------------
 // Item builder
 // ---------------------------------------------------------------------------
 
@@ -473,6 +625,12 @@ export async function routeShadowStarvationBacklogItems(
     const tail = await readLedgerTail(path, ROUTE_SHADOW_STARVATION_TAIL_BYTES);
     if (tail.state === 'unreadable' || tail.state === 'not-file') return [];
     const fold = tail.state === 'read' ? foldShadowSupplyJournal(tail.text, nowMs, windowMs) : emptySupplyFold();
+    // Per-policy support starvation needs no outcome join — a policy at
+    // zero 'supported' records starves on its own evidence requirements
+    // regardless of how the channel's matched pairs resolve. Compute it
+    // once so every early return below still carries the policy items.
+    const lowerBound = tail.state === 'read' && tail.truncated;
+    const policyItems = shadowPolicyStarvationItems(fold, repo, lowerBound);
 
     // The outcome join runs only when joinable supported records exist —
     // a journal of job-less evals or non-supported rows can never match
@@ -484,21 +642,22 @@ export async function routeShadowStarvationBacklogItems(
       const outcomesRead = await readRouterOutcomes({ runsDir });
       // 'read' is the only trustworthy state; 'missing' means no outcome
       // was ever recorded so matched is truly zero. Anything else leaves
-      // the join unverifiable — unknown stays unknown, no item.
-      if (outcomesRead.state !== 'read' && outcomesRead.state !== 'missing') return [];
+      // the join unverifiable — unknown stays unknown for the channel
+      // item, while the policy items (which never join outcomes) still emit.
+      if (outcomesRead.state !== 'read' && outcomesRead.state !== 'missing') return policyItems;
       const outcomeMap = new Map<string, ShadowSupplyOutcomeRef>(
         outcomesRead.outcomes.map((o) => [o.job_id, { merged: o.merged, reverted: o.reverted, repo: o.repo }]),
       );
       verdict = shadowSupplyVerdict(fold, outcomeMap);
     }
 
-    if (verdict.matched >= ROUTE_SHADOW_MIN_MATCHED_EVIDENCE) return [];
+    if (verdict.matched >= ROUTE_SHADOW_MIN_MATCHED_EVIDENCE) return policyItems;
     const kind = tail.state === 'missing' ? 'missing'
       : fold.records === 0 ? 'no-in-window-records'
       : verdict.matched === 0 ? 'no-matched-evidence'
       : 'thin-evidence';
-    const prompt = starvationPrompt(kind, fold, verdict, witness, nowMs, tail.state === 'read' && tail.truncated);
-    return [starvationItem(prompt, repo)];
+    const prompt = starvationPrompt(kind, fold, verdict, witness, nowMs, lowerBound);
+    return [starvationItem(prompt, repo), ...policyItems];
   } catch {
     return [];
   }

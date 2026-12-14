@@ -48,12 +48,20 @@ describe('fleet repo-rate', () => {
   });
 
   it('offers help without reading and handles read failures without leaking errors', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const read = vi.fn().mockRejectedValue(new Error('private detail'));
     expect(await cmdFleetRepoRate(['--help'], { read, now: () => now })).toBe(0);
     expect(read).not.toHaveBeenCalled();
     expect(await cmdFleetRepoRate(['--json'], { read, now: () => now })).toBe(1);
     expect(error).toHaveBeenCalledWith('Unable to read jobs ledger.');
+    // --json failure answers with the typed envelope — a fixed reason, never
+    // the thrown error's text; text mode still prints nothing to stdout.
+    expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({
+      schema: 'fleet.repo-rate.v1', readOnly: true, error: 'unable to read jobs ledger',
+    });
+    log.mockClear();
+    expect(await cmdFleetRepoRate([], { read, now: () => now })).toBe(1);
+    expect(log).not.toHaveBeenCalled();
   });
 });

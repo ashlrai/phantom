@@ -22,6 +22,7 @@ import {
 import { commsEnabled, imessageAllowlist, probeChatDb } from '../integrations/imessage.js';
 import { listTeammateTasks } from '../comms/imessage-teammate-tasks.js';
 import { readTeammateResponderReceipts, TEAMMATE_RESPONDER_OPEN_REPLY_STATES } from '../comms/imessage-teammate-receipts.js';
+import { readLeaderRepliesLedger, type LeaderRepliesLedgerRead } from '../comms/leader-replies-ledger.js';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 import { INBOUND_CHANNELS, type InboundChannel } from './channel-envelope.js';
 import { readInboxEntries } from './mason-inbox.js';
@@ -95,6 +96,14 @@ export function channelKindForSource(source: string): InboundChannel | 'other' {
   if (value.includes('page') || value.includes('7790')) return 'page';
   if (value.includes('cli') || value.includes('terminal')) return 'cli';
   if (value.includes('desktop') || value.includes('composer')) return 'desktop';
+  // iMessage keeps the same compound-label fallback its siblings have: a
+  // source like "Phantom iMessage" or "iMessage teammate task" slugs to
+  // `phantom-imessage`/`imessage-teammate-task`, which the exact-match table
+  // above cannot name — without this the entry counts as 'other' and the
+  // channel's received/lastSeenAt and the overview's messages24h lose real
+  // inbound traffic. 'imessage' names no other channel, so the substring
+  // cannot steal another kind's entries.
+  if (value.includes('imessage')) return 'imessage';
   return 'other';
 }
 
@@ -185,15 +194,57 @@ function telegramPendingOutbound(homeDir: string): CountOrUnknown {
   }
 }
 
-/** Reply `.eml` files waiting in the configured email outbox. */
+/**
+ * `.eml` artifacts waiting in the email outbox — reply `.eml` acks and
+ * `.result.eml` COS deliveries alike; the suffix-broad match counts every
+ * artifact type a mail path could still pick up, never just the send
+ * pass's `*.reply.eml` claim set. The directory resolves like every other
+ * consumer (`phm fleet email-outbox`, the unified inbox's email-outbox
+ * source, `phm comms email-cycle`): the configured `outboxDir`, else the
+ * `outbox` sibling of `inboxDir` — `phm channels add email` leaves
+ * `outboxDir` unset by default, so requiring it reported 'unknown' on a
+ * queue those reads all measure fine. Only the top level counts: `sent/`
+ * is settled, `sending/` is an in-flight claim and `drafted/` waits on the
+ * approval path, not this queue. A missing outbox holds no artifacts; any
+ * other read failure is 'unknown', never a guessed 0.
+ */
 function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnknown {
-  if (!config?.outboxDir) return 'unknown';
+  if (!config) return 'unknown';
+  const outboxDir = config.outboxDir ?? join(config.inboxDir, '..', 'outbox');
   try {
-    return readdirSync(config.outboxDir).filter((name) => name.endsWith('.eml')).length;
+    return readdirSync(outboxDir).filter((name) => name.endsWith('.eml')).length;
   } catch (error) {
     // A missing outbox holds no replies; any other read failure is unknown.
     return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : 'unknown';
   }
+}
+
+/**
+ * Leader replies still queued for the iMessage outbound path — the
+ * `<imessageStateDir>/leader-sent.jsonl` send ledger `sendLeaderReplies`
+ * appends, read through `readLeaderRepliesLedger`'s last-status-per-hash
+ * fold, the same read the unified inbox's `leader-replies` source serves.
+ * A `failed` last row is retried on the next live pass and an outbox reply
+ * no ledger row has ever claimed is attempted on one — both are queued
+ * outbound work. Orphaned claims (a stale `pending` no pass retries),
+ * in-flight fresh `pending` rows and resolved `sent`/`baseline` rows are
+ * not queued: the first gave up, the second is mid-send, the last two are
+ * done. The count is exact only under a complete ledger fold AND a
+ * complete unclaimed projection — a degraded, truncated or windowed read
+ * leaves a proven floor the bare count cannot express, so it reports
+ * 'unknown' like every other leg; a missing ledger is a verified zero
+ * (the first live pass baselines every fresh reply, so nothing is owed).
+ */
+async function leaderRepliesPendingOutbound(runsDir: string, now: () => Date): Promise<CountOrUnknown> {
+  let read: LeaderRepliesLedgerRead;
+  try {
+    read = await readLeaderRepliesLedger({ runsDir, now: () => now().getTime() });
+  } catch {
+    return 'unknown';
+  }
+  if (read.state === 'missing') return 0;
+  if (read.state !== 'healthy' || read.unclaimedCoverage !== 'complete') return 'unknown';
+  return read.items.filter((item) => item.state === 'failed').length + read.unclaimed.length;
 }
 
 /**
@@ -203,14 +254,16 @@ function emailPendingOutbound(config: EmailDropConfig | undefined): CountOrUnkno
  * source serve — plus the teammate responder's own reply receipts still
  * owed a send outcome (`claimed`/`drafted`/`sending`, the same open set the
  * unified inbox's `teammate-responder` source itemizes) in
- * `<imessageStateDir>/teammate-replies.json`. 'pending' tasks were already
+ * `<imessageStateDir>/teammate-replies.json`, plus the leader replies the
+ * `leader-sent.jsonl` send ledger still owes a proven delivery
+ * (`leaderRepliesPendingOutbound`). 'pending' tasks were already
  * sent and await the peer's result and 'sent'/'suppressed' replies are
  * settled bookkeeping, so neither is outbound queue; a missing store on
  * either side is a verified zero and an unreadable or invalid one is
  * 'unknown', never a guessed 0 — one leg's proven count alone would pass
  * a floor off as the whole.
  */
-function imessagePendingOutbound(runsDir: string): CountOrUnknown {
+async function imessagePendingOutbound(runsDir: string, now: () => Date): Promise<CountOrUnknown> {
   let tasks: number;
   try {
     tasks = listTeammateTasks({ runsDir }).tasks
@@ -220,7 +273,9 @@ function imessagePendingOutbound(runsDir: string): CountOrUnknown {
   }
   const replies = readTeammateResponderReceipts({ runsDir });
   if (replies.state === 'unavailable') return 'unknown';
-  return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length;
+  const leader = await leaderRepliesPendingOutbound(runsDir, now);
+  if (leader === 'unknown') return 'unknown';
+  return tasks + replies.replies.filter((row) => TEAMMATE_RESPONDER_OPEN_REPLY_STATES.has(row.state)).length + leader;
 }
 
 const BUILT_IN: ReadonlySet<InboundChannel> = new Set(['cli', 'desktop', 'page']);
@@ -322,7 +377,7 @@ export async function buildChannelsStatus(opts: ChannelsStatusOptions = {}): Pro
       paired: imessagePaired,
       received: receivedOf('imessage'),
       lastSeenAt: lastSeenOf('imessage'),
-      pendingOutbound: imessagePendingOutbound(runsDir),
+      pendingOutbound: await imessagePendingOutbound(runsDir, now),
       ready: imessageReady,
       ...(imessageReady ? {} : {
         next: !imessageConfigured

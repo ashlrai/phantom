@@ -30,6 +30,13 @@ describe('desktop typecheck recovery', () => {
       mkdirSync(resolve(root, 'node_modules/typescript/bin'), { recursive: true });
       cpSync(resolve('test/config'), resolve(root, 'test/config'), { recursive: true });
       for (const file of ['typecheck-fast.mjs', 'verify-changed.mjs', 'realio-lane-inventory.mjs']) copyFileSync(resolve('scripts', file), resolve(root, 'scripts', file));
+      // verify-changed.mjs imports gate.mjs and ci-fast-select's
+      // related-test selection; typecheck-fast loads it in this fixture,
+      // so carry the closure too.
+      copyFileSync(resolve('scripts/gate.mjs'), resolve(root, 'scripts/gate.mjs'));
+      writeFileSync(resolve(root, 'scripts/gate-text-reads.json'), '{}');
+      cpSync(resolve('.github/scripts'), resolve(root, '.github/scripts'), { recursive: true });
+      cpSync(resolve('.github/fast-gate-budget.json'), resolve(root, '.github/fast-gate-budget.json'));
       writeFileSync(resolve(root, 'node_modules/typescript/bin/tsc'), "require('node:fs').appendFileSync('args.jsonl', JSON.stringify(process.argv.slice(2)) + '\\n');\n");
       execFileSync('git', ['init', '-q'], { cwd: root });
       execFileSync(process.execPath, ['scripts/typecheck-fast.mjs', '--project', 'all', '--no-seed', '--slots', '1'], {

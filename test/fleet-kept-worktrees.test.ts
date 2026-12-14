@@ -30,7 +30,7 @@ it('joins fixture files through injected readers and chooses the newest outcome'
   ]);
   const report = await readKeptWorktrees({ home, now: () => created + 7_200_000,
     readText: path => readFile(path, 'utf8'), stat: lstat });
-  expect(report).toMatchObject({ doneCount: 1, red: false, jobs: [
+  expect(report).toMatchObject({ readOnly: true, doneCount: 1, red: false, jobs: [
     { job: 'RQ-A', ageHours: 2, state: 'CLOSED', done: true },
     { job: 'RQ-B', ageHours: null, state: 'OPEN', done: false },
     { job: 'RQ-C', ageHours: null, state: 'none', done: false },
@@ -42,7 +42,7 @@ it.each([9, 10, 11])('returns red and exit 1 only at ten done jobs (count %i)', 
   await fixture(jobs, jobs.map((job, i) => ({ job, event: 'outcome', state: i % 2 ? 'CLOSED' : 'MERGED' })));
   const log = out();
   expect(await cmdFleetKeptWorktrees(['--json'], { home })).toBe(count >= 10 ? 1 : 0);
-  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ doneCount: count, red: count >= 10 });
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ readOnly: true, doneCount: count, red: count >= 10 });
 });
 
 it('prints plain words and uses the last outcome when timestamps are absent', async () => {
@@ -57,7 +57,7 @@ it('reports none when the outcome file is absent and handles an empty list', asy
   await rm(join(home, '.ashlr-runs/metrics/jobs.jsonl'));
   expect((await readKeptWorktrees({ home })).jobs[0]?.state).toBe('none');
   await writeFile(statusPath(), '{"kept_worktrees":[]}');
-  expect(await readKeptWorktrees({ home })).toMatchObject({ jobs: [], red: false });
+  expect(await readKeptWorktrees({ home })).toMatchObject({ readOnly: true, jobs: [], red: false });
 });
 
 it('rejects invalid status, unsafe job paths, and bad arguments without reading files', async () => {
@@ -67,8 +67,12 @@ it('rejects invalid status, unsafe job paths, and bad arguments without reading 
     expect(await cmdFleetKeptWorktrees(['--json'], { home })).toBe(1);
   }
   const readText = vi.fn();
+  const log = out();
   expect(await cmdFleetKeptWorktrees(['--wat'], { readText })).toBe(2);
-  out();
+  // --json can sit after the flag that fails, so the refusal answers with the
+  // typed envelope the sibling fleet read reports emit.
+  expect(await cmdFleetKeptWorktrees(['--wat', '--json'], { readText })).toBe(2);
+  expect(JSON.parse(String(log.mock.calls[0]![0]))).toMatchObject({ schema: 'fleet.kept-worktrees.v1', readOnly: true });
   expect(await cmdFleetKeptWorktrees(['--help'], { readText })).toBe(0);
   expect(readText).not.toHaveBeenCalled();
 });

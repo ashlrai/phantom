@@ -3,8 +3,11 @@
  *
  * Requests are persisted as newline-delimited JSON (JSONL) at
  * ~/.ashlr/comms/requests.jsonl. Appends are atomic (single writeSync of one
- * line). Mutations (markSent, resolveRequest) rewrite the file after loading
- * all records.
+ * line). Reads see only the newest STORE_READ_BYTES tail of a larger file
+ * (reported windowed); mutations load the whole store and rewrite it
+ * compacted — every non-terminal row kept wherever it sits, resolved
+ * history bounded to the read window — so a rewrite never drops live queue
+ * state.
  *
  * Protocol invariant: only ONE question/approval may be 'sent' (awaiting
  * reply) at a time. Reports are informational: dispatch delivers them
@@ -27,7 +30,7 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { readPrivateFileTailCapped } from '../verse/preferences.js';
+import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/preferences.js';
 import type { AshlrConfig } from '../types.js';
 
 // ---------------------------------------------------------------------------
@@ -94,6 +97,15 @@ function ensureDir(): void {
 /** Only the newest records are live queue state; oldest rows are resolved history. */
 const STORE_READ_BYTES = 8 * 1024 * 1024;
 
+/**
+ * Ceiling for the whole-store read a mutation needs before it may rewrite.
+ * A healthy store self-limits to ~STORE_READ_BYTES plus its live rows on
+ * every rewrite, so exceeding this means the file is far past anything the
+ * queue contract produces; the mutation then fails closed (no write) rather
+ * than rewriting a prefix whose unseen tail could hold live rows.
+ */
+const STORE_FULL_READ_BYTES = 256 * 1024 * 1024;
+
 function readStore(): { text: string; truncated: boolean } | null {
   try {
     return readPrivateFileTailCapped(storePath(), STORE_READ_BYTES);
@@ -140,6 +152,28 @@ function loadAll(): CommsRequest[] {
     const read = readStore();
     if (read === null) return [];
     return parseRequests(read.text, read.truncated).requests;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The whole store for a mutation path. Reads are windowed (loadAll), but a
+ * rewrite must account for every row it could drop: live queue state is
+ * preserved wherever it sits, so the mutation reads the full file up to
+ * STORE_FULL_READ_BYTES and parses from the first byte — no torn-line drop,
+ * the head is intact. An oversized or unreadable store returns [] so the
+ * mutation finds nothing and writes nothing: the file is preserved whole,
+ * never truncated to a window the rewrite could not account for.
+ */
+function loadAllForWrite(): CommsRequest[] {
+  try {
+    // Cheap size gate first: an oversized store fails closed without
+    // allocating the ceiling-sized read buffer on every cycle.
+    if (lstatSync(storePath()).size > STORE_FULL_READ_BYTES) return [];
+    const read = readPrivateFileCapped(storePath(), STORE_FULL_READ_BYTES);
+    if (read === null || read.truncated) return [];
+    return parseRequests(read.text, false).requests;
   } catch {
     return [];
   }
@@ -192,10 +226,33 @@ export function readCommsRequests(): CommsRequestsRead {
   }
 }
 
+/**
+ * Statuses that mark resolved history — the only rows compaction may drop.
+ * Every other status (pending, sent, and anything a newer writer invented)
+ * is live queue state a rewrite keeps unconditionally: a row this build
+ * does not recognize is preserved, never silently destroyed.
+ */
+const TERMINAL_REQUEST_STATUSES: ReadonlySet<string> = new Set(['answered', 'expired']);
+
 function saveAll(requests: CommsRequest[]): void {
   try {
     ensureDir();
-    const content = requests.map((r) => JSON.stringify(r)).join('\n') + '\n';
+    const lines = requests.map((r) => JSON.stringify(r));
+    // Compaction, walked newest→oldest: keep every non-terminal row — live
+    // queue state is never expendable history — plus the newest terminal
+    // rows that fit the read window, so the journal stays bounded without a
+    // rewrite ever dropping work still owed an answer. Kept rows write back
+    // in their original order: a row's position remains its creation order.
+    let budget = STORE_READ_BYTES;
+    const keep = new Array<boolean>(lines.length).fill(false);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const cost = Buffer.byteLength(lines[i], 'utf8') + 1;
+      if (!TERMINAL_REQUEST_STATUSES.has(requests[i].status) || cost <= budget) {
+        keep[i] = true;
+        budget -= cost;
+      }
+    }
+    const content = lines.filter((_, i) => keep[i]).join('\n') + '\n';
     writeFileSync(storePath(), content, 'utf8');
   } catch {
     // best-effort
@@ -372,10 +429,131 @@ export function readCommsRequestsView(query: CommsRequestsQuery | undefined, lim
   };
 }
 
+/**
+ * The live send-failure count a still-pending request carries, or 0.
+ * `noteSendFailure` increments `sendFailures` on each rejected send of a
+ * pending request and expires it once the count reaches the dispatch
+ * budget, so a positive count on a `pending` row is the only state where
+ * the transport is actively refusing delivery right now — a `sent`,
+ * `answered` or `expired` row's count is resolved history (an expiry
+ * already records it in `expiredReason`). A malformed value (non-number,
+ * non-finite, non-positive) reads as 0: unknown stays unknown, never an
+ * invented failure count. Every human surface that renders a pending
+ * request reads this one rule so they cannot disagree.
+ */
+export function pendingSendFailures(r: CommsRequest): number {
+  if (r === null || typeof r !== 'object' || r.status !== 'pending') return 0;
+  const n = r.sendFailures;
+  return typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+}
+
+/** Human one-line description of an applied view filter, e.g. `status=sent type=question since=2026-11-07T11:45:00.000Z`. */
+export function describeCommsRequestsQuery(query: CommsRequestsQuery | undefined): string {
+  if (query === undefined) return '';
+  return [
+    ...(query.status === undefined ? [] : [`status=${query.status.join(',')}`]),
+    ...(query.type === undefined ? [] : [`type=${query.type.join(',')}`]),
+    ...(query.kind === undefined ? [] : [`kind=${query.kind}`]),
+    ...(query.id === undefined ? [] : [`id=${query.id}`]),
+    ...(query.sinceMs === undefined ? [] : [`since=${new Date(query.sinceMs).toISOString()}`]),
+    ...(query.beforeMs === undefined ? [] : [`before=${new Date(query.beforeMs).toISOString()}`]),
+    ...(query.contains === undefined ? [] : [`contains=${query.contains}`]),
+  ].join(' ');
+}
+
+/** One ledger row as the scannable block the read prints: headline fields, then only the detail lines that carry real information. */
+export function commsRequestLines(r: CommsRequest): string[] {
+  const lines: string[] = [];
+  const text = typeof r.text === 'string' ? r.text.replace(/\s+/g, ' ').trim() : '';
+  const id = typeof r.id === 'string' ? r.id.slice(0, 8) : '?';
+  const createdAt = typeof r.createdAt === 'string' ? r.createdAt : 'unknown';
+  const kind = typeof r.kind === 'string' && r.kind !== '' ? r.kind : '?';
+  const type = typeof r.type === 'string' ? r.type : '?';
+  const status = typeof r.status === 'string' ? r.status : '?';
+  lines.push(`${createdAt}  ${status}  ${type}  ${kind}  ${id}  ${text === '' ? '(no text)' : text}`);
+  const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
+  if (options.length > 0) lines.push(`         options: ${options.map((o, i) => `${i + 1}. ${o}`).join('  ')}`);
+  if (typeof r.sentAt === 'string') lines.push(`         sent ${r.sentAt}`);
+  // A pending request the transport keeps rejecting carries the live
+  // sendFailures count `noteSendFailure` records — it is still queued, but
+  // not merely waiting: each rejection counts toward the expiry budget, so
+  // the count lists here (and in the unified inbox) rather than staying
+  // visible only in --json. Resolved rows' counts are history and stay off.
+  const sendFailures = pendingSendFailures(r);
+  if (sendFailures > 0) {
+    lines.push(`         send failed ${sendFailures} ${sendFailures === 1 ? 'time' : 'times'} — still pending, expires at the send-failure budget`);
+  }
+  if (r.status === 'answered') {
+    const answer = typeof r.answerText === 'string' && r.answerText !== ''
+      ? `"${r.answerText}"${typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? ` (option ${r.answerIndex + 1})` : ''}`
+      : typeof r.answerIndex === 'number' && r.answerIndex >= 0 ? `option ${r.answerIndex + 1}` : '(recorded)';
+    lines.push(`         answer: ${answer}${typeof r.answeredAt === 'string' ? ` at ${r.answeredAt}` : ''}`);
+  }
+  if (r.status === 'expired') {
+    lines.push(`         expired${typeof r.expiredAt === 'string' ? ` ${r.expiredAt}` : ''}${typeof r.expiredReason === 'string' && r.expiredReason !== '' ? ` — ${r.expiredReason}` : ''}`);
+  }
+  return lines;
+}
+
+/**
+ * The one human rendering of a `CommsRequestsView`: one scannable block per
+ * request — headline fields, then the options/sent/send-failures/answer/
+ * expired detail lines that carry real information — then the
+ * `N requests matching …` summary and the store coverage lines, exactly the
+ * lines `phm comms requests` prints and `--frame` wraps, so the fleet
+ * spelling `ashlr fleet comms-requests` renders through this same helper
+ * and the two surfaces can never disagree. An unreadable store answers its
+ * own unavailable line — never an invented empty ledger.
+ */
+export function commsRequestsViewLines(view: CommsRequestsView, query: CommsRequestsQuery | undefined): string[] {
+  if (view.status === 'unavailable') {
+    return ['requests store unavailable — the ledger could not be read'];
+  }
+  const lines = view.requests.flatMap(commsRequestLines);
+  const filter = describeCommsRequestsQuery(query);
+  const match = filter === '' ? '' : ` matching ${filter}`;
+  if (view.matched === null || view.matched === 0) {
+    lines.push(filter === '' ? 'No requests.' : `No requests${match}.`);
+  } else {
+    const shown = view.requests.length;
+    lines.push(`${view.matched} request${view.matched === 1 ? '' : 's'}${match}${shown < view.matched ? ` — showing newest ${shown}` : ''}`);
+  }
+  // The store read's own coverage lines, the same phrasing `phm comms status`
+  // uses: a windowed read saw only the newest tail and a skipped-row read
+  // dropped damaged records, so every count below is a proven floor, never
+  // the whole ledger passed off as fact.
+  if (view.windowed === true) {
+    lines.push('  coverage:          newest store tail only — older request records unobserved');
+  }
+  if ((view.skipped ?? 0) > 0) {
+    lines.push(`  coverage:          ${view.skipped} damaged request record${view.skipped === 1 ? '' : 's'} skipped — counts are a floor`);
+  }
+  return lines;
+}
+
+/**
+ * The JSON snapshot one comms-requests read or one watch sample prints —
+ * the same object either way, so a streamed page and a single `--json`
+ * read never disagree. `windowed`/`skipped` stay absent on a clean
+ * complete read, matching readCommsQueue's optional passthrough.
+ */
+export function commsRequestsViewPayload(view: CommsRequestsView): Record<string, unknown> {
+  return {
+    schemaVersion: 1,
+    status: view.status,
+    matched: view.matched,
+    limit: view.limit,
+    truncated: view.matched !== null && view.matched > view.requests.length,
+    ...(view.windowed === true ? { windowed: true } : {}),
+    ...(view.skipped !== undefined ? { skipped: view.skipped } : {}),
+    requests: view.requests,
+  };
+}
+
 /** Mark a request as sent (in-flight, awaiting reply). */
 export function markSent(id: string): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id) return r;
@@ -394,7 +572,7 @@ export function markSent(id: string): void {
  */
 export function resolveRequest(id: string, answerIndex: number, answerText?: string): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id) return r;
@@ -529,7 +707,7 @@ export function expireStaleRequests(nowMs: number, ttlMs: number): ExpireResult 
   const result: ExpireResult = { expiredSent: 0, expiredPending: 0 };
   if (!Number.isFinite(ttlMs) || ttlMs <= 0 || !Number.isFinite(nowMs)) return result;
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const expiredAt = new Date(nowMs).toISOString();
     const updated = all.map((r) => {
       const awaitingReply = r.status === 'sent' && (r.type === 'question' || r.type === 'approval');
@@ -560,7 +738,7 @@ export function expireRequestsWhere(
 ): CommsRequest[] {
   const expired: CommsRequest[] = [];
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const expiredAt = new Date(nowMs).toISOString();
     const updated = all.map((r) => {
       if (r.status !== 'pending' && r.status !== 'sent') return r;
@@ -585,7 +763,7 @@ export function expireRequestsWhere(
 export function noteSendFailure(id: string, nowMs: number, maxFailures: number): boolean {
   let expired = false;
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     let found = false;
     const updated = all.map((r) => {
       if (r.id !== id || r.status !== 'pending') return r;
@@ -617,7 +795,7 @@ export function noteSendFailure(id: string, nowMs: number, maxFailures: number):
  */
 export function markReportDelivered(id: string, nowMs = Date.now()): void {
   try {
-    const all = loadAll();
+    const all = loadAllForWrite();
     const iso = new Date(nowMs).toISOString();
     let found = false;
     const updated = all.map((r) => {

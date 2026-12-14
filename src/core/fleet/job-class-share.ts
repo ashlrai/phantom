@@ -10,13 +10,19 @@ export interface JobClassShareRow {
 }
 export interface JobClassShareReport {
   schema: 'fleet.job-class-share.v1';
+  readOnly: true;
   hours: number;
   generatedAt: string;
   malformed: number;
   rows: JobClassShareRow[];
 }
 
-const AUTHOR = /^RQ-(?:LOCUS|LEXICON|MD|STACK|PLUGIN|PS)\d+A\d{6}Q8$/;
+// The A<digits>Q8 stamp takes any digit run — a time (A111623), a date
+// (A251031, A20261031) or a short sequence (A2, A11180) — the same shape the
+// canonical FILLER_ID in slot-yield.ts and `phm fleet filler`'s identical
+// prefix pattern match, so an author job the fleet's other filler reads
+// count must not read 'real' here and inflate the real-work share.
+const AUTHOR = /^RQ-(?:LOCUS|LEXICON|MD|STACK|PLUGIN|PS)\d+A\d+Q8$/;
 const CLASS_KEYS: readonly JobShareClass[] = ['author', 'drain', 'real'];
 
 /** Auto-authored filler and maintenance drains vs real work, by job id. */
@@ -80,5 +86,5 @@ export function jobClassShare(input: string | readonly unknown[], hours = 6, now
   total.author_pct = pct(totalByClass.author, total.tokens);
   total.drain_pct = pct(totalByClass.drain, total.tokens);
   total.real_pct = pct(totalByClass.real, total.tokens);
-  return { schema: 'fleet.job-class-share.v1', hours, generatedAt: new Date(now).toISOString(), malformed, rows: [...laneRows, total] };
+  return { schema: 'fleet.job-class-share.v1', readOnly: true, hours, generatedAt: new Date(now).toISOString(), malformed, rows: [...laneRows, total] };
 }

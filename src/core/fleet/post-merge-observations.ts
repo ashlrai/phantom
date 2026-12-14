@@ -61,8 +61,8 @@ const KNOWN_KEYS = new Set([
 ]);
 
 export type PostMergeOutcome = 'regressed' | 'followed-up' | 'reverted';
-export type PostMergeObservationBasis = 'bisect-first-bad' | 'git-revert-reference' | 'overlapping-fix';
-export type PostMergeObservationConfidence = 'deterministic' | 'heuristic';
+type PostMergeObservationBasis = 'bisect-first-bad' | 'git-revert-reference' | 'overlapping-fix';
+type PostMergeObservationConfidence = 'deterministic' | 'heuristic';
 
 /** Fixed metadata-only v1 persistence schema. */
 export interface PostMergeObservation {
@@ -98,7 +98,7 @@ export type PostMergeObservationInput = Omit<
   attestation?: string;
 };
 
-export interface PostMergeObservationWriteResult {
+interface PostMergeObservationWriteResult {
   attempted: number;
   recorded: number;
   upgraded: number;
@@ -109,7 +109,7 @@ export interface PostMergeObservationWriteResult {
   failed: number;
 }
 
-export type PostMergeObservationStopReason =
+type PostMergeObservationStopReason =
   | 'byte-limit'
   | 'file-limit'
   | 'row-limit'
@@ -117,7 +117,7 @@ export type PostMergeObservationStopReason =
   | 'conflict'
   | 'io-error';
 
-export interface PostMergeObservationReadOptions {
+interface PostMergeObservationReadOptions {
   maxFiles?: number;
   maxBytes?: number;
   maxRows?: number;
@@ -528,7 +528,7 @@ function appendObservation(
   }
 }
 
-export function recordPostMergeObservations(
+function recordPostMergeObservations(
   input: PostMergeObservationInput | PostMergeObservationInput[],
   options: { lockWaitMs?: number } = {},
 ): PostMergeObservationWriteResult {

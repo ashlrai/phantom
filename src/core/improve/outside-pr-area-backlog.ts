@@ -44,21 +44,28 @@
  *    cells are "submissions touching the area", not a partition, so
  *    per-area counts can sum past the repo totals the sibling feeds
  *    report.
- *  - 'unknown' never counts. A merge's revert verdict is 'yes' only
- *    when the standing revert ledger positively matched the PR; an
- *    unreadable revert ledger marks every verdict 'unknown' and those
- *    merges tally as context, never toward the bar and never as
- *    kept. A non-superseded closure is a recorded closed-unmerged
- *    event — gh records no who-or-why, so it counts as a failure to
- *    land, never a rejection verdict.
+ *  - 'unknown' never counts. A merge's standing revert verdict is
+ *    'yes' only when the standing revert ledger positively matched
+ *    the PR; an unreadable revert ledger marks every verdict
+ *    'unknown' and those merges tally as context, never toward the
+ *    bar and never as kept. The ledger scans default-branch history
+ *    only, so a merge journaled `baseIsDefault: false` — recorded
+ *    evidence it targeted a non-default branch — leaves even a 'no'
+ *    verdict unverifiable: outsidePrStandingVerdict tallies it
+ *    'unknown', never 'kept', while `baseIsDefault: null` never
+ *    reclassifies the journaled verdict — absent evidence is not
+ *    counter-evidence. A non-superseded closure is a recorded
+ *    closed-unmerged event — gh records no who-or-why, so it counts
+ *    as a failure to land, never a rejection verdict.
  *  - Recurring means recorded across the cohort. A cell emits only at
  *    OUTSIDE_PR_AREA_RECURRING failed submissions (reverted merges
  *    plus non-superseded closures) inside the window — the fleet's
  *    RECURRING_FAILURES convention applied to the area unit, where the
  *    per-repo and per-agent siblings would each see the same failures
- *    diluted below their own bars. Kept merges quote as the landed
- *    denominator: the signal is the failure share of what outside
- *    work touched the surface, not the raw count.
+ *    diluted below their own bars. Kept merges — verifiable 'no'
+ *    standings — quote as the landed denominator: the signal is the
+ *    failure share of what outside work touched the surface, not the
+ *    raw count.
  *  - Superseded closures never count. A PR closed-unmerged then
  *    reopened and merged carries both a closure row and an outcome
  *    row; the merge is the later truth, so the closure drops when the
@@ -93,6 +100,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import {
   outsidePrJournalKey,
   outsidePrOutcomeJournalPath,
+  outsidePrStandingVerdict,
   parseOutsidePrOutcomeJournal,
   type OutsidePrClosedJournalRow,
   type OutsidePrJournalParse,
@@ -167,9 +175,9 @@ export interface OutsidePrAreaBacklogCell {
   closed: number;
   /** Failed submissions — reverted + closed; the recurring bar's numerator. */
   failures: number;
-  /** Of submissions, merges standing without a revert verdict ('no'). */
+  /** Of submissions, merges standing without a revert verdict whose journaled `baseIsDefault` is not false — a non-default-base merge's 'no' is unverifiable and tallies `unknown`. */
   kept: number;
-  /** Of submissions, merges whose revert verdict the ledger could not support ('unknown'). */
+  /** Of submissions, merges whose standing revert verdict is unverifiable — journaled 'unknown', or a recorded non-default base the default-branch revert ledger cannot check. */
   unknown: number;
   /** Failed submissions by journaled agent attribution (null = unattributed), most failures first. */
   agents: Array<{ agent: string | null; failures: number }>;
@@ -250,7 +258,8 @@ export function foldOutsidePrAreaCells(
     const ms = mergedMs(row);
     if (!inWindow(ms)) continue;
     if (row.areas === null || row.areas.length === 0) continue;
-    const reverted = row.reverted === 'yes';
+    const standing = outsidePrStandingVerdict(row);
+    const reverted = standing === 'reverted';
     const failure: OutsidePrAreaFailure = {
       kind: 'reverted', number: row.number,
       title: fieldText(row.title, MAX_TITLE_FIELD_CHARS),
@@ -263,7 +272,7 @@ export function foldOutsidePrAreaCells(
       if (reverted) {
         acc.reverted += 1;
         noteFailure(acc, failure, row.agent);
-      } else if (row.reverted === 'unknown') acc.unknown += 1;
+      } else if (standing === 'unknown') acc.unknown += 1;
       else acc.kept += 1;
     }
   }
@@ -334,7 +343,7 @@ function seenText(cell: OutsidePrAreaBacklogCell): string {
 function tallyText(cell: OutsidePrAreaBacklogCell): string {
   const parts = [`${cell.submissions} recorded submissions touching the area`];
   if (cell.kept > 0) parts.push(`${cell.kept} merges standing without a revert`);
-  if (cell.unknown > 0) parts.push(`${cell.unknown} merges with an 'unknown' revert verdict (the revert ledger could not be read — they never count toward the bar)`);
+  if (cell.unknown > 0) parts.push(`${cell.unknown} merges without a verifiable standing verdict (journaled 'unknown', or merged into a non-default branch the default-branch revert ledger cannot check — they never count toward the bar)`);
   return parts.join(', ') + '.';
 }
 

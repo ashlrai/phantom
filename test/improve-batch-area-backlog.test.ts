@@ -6,11 +6,13 @@ import {
   BATCH_AREA_BACKLOG_MAX_ITEMS,
   BATCH_AREA_EMPTY_MIN_KNOWN,
   BATCH_AREA_MAX_CELLS,
+  BATCH_AREA_MAX_EXAMPLES,
   BATCH_AREA_MIN_EMPTY,
   BATCH_AREA_MIN_RESOLVED,
   BATCH_AREA_MIN_REVERTED,
   batchAreaBacklogItems,
   batchAreaSignals,
+  foldBatchAreaJobExamples,
   foldBatchAreaOutcomes,
   type BatchAreaBacklogOptions,
   type BatchAreaOutcomeTally,
@@ -200,6 +202,66 @@ describe('batchAreaSignals', () => {
   });
 });
 
+describe('foldBatchAreaJobExamples', () => {
+  it('collects each signal\'s adverse job_ids per area and excludes unlabeled work', () => {
+    const examples = foldBatchAreaJobExamples([
+      // No-diff finishes in src/core/improve.
+      outcome('E1', { area: 'src/core/improve', empty: true }),
+      outcome('E2', { area: 'src/core/improve', empty: true, merged: true }),
+      outcome('E3', { area: 'src/core/improve', empty: false }),
+      outcome('E4', { area: 'src/core/improve', empty: null }),
+      // Merged-then-reverted in test/fixtures.
+      outcome('R1', { area: 'test/fixtures', merged: true, reverted: true }),
+      outcome('R2', { area: 'test/fixtures', merged: true, reverted: null }),
+      outcome('R3', { area: 'test/fixtures', merged: false, reverted: true }),
+      outcome('R4', { area: 'test/fixtures', merged: null, reverted: true }),
+      // A job can be both an empty finish and a reverted merge.
+      outcome('X1', { area: 'docs/guide', empty: true, merged: true, reverted: true }),
+      // Unlabeled solo work joins no list.
+      outcome('S1', { area: null, empty: true, merged: true, reverted: true }),
+    ]);
+    expect(examples.get('src/core/improve')).toEqual({ empty: ['E1', 'E2'], reverted: [] });
+    expect(examples.get('test/fixtures')).toEqual({ empty: [], reverted: ['R1'] });
+    expect(examples.get('docs/guide')).toEqual({ empty: ['X1'], reverted: ['X1'] });
+    expect(examples.has('')).toBe(false);
+    expect([...examples.keys()].sort()).toEqual(['docs/guide', 'src/core/improve', 'test/fixtures']);
+  });
+
+  it('caps each list at BATCH_AREA_MAX_EXAMPLES in first-seen order', () => {
+    const outcomes = Array.from({ length: BATCH_AREA_MAX_EXAMPLES + 2 }, (_, i) =>
+      outcome(`J${i + 1}`, { area: 'src/core/improve', empty: true }));
+    const ex = foldBatchAreaJobExamples(outcomes).get('src/core/improve')!;
+    expect(ex.empty).toHaveLength(BATCH_AREA_MAX_EXAMPLES);
+    expect(ex.empty).toEqual(['J1', 'J2', 'J3']);
+  });
+
+  it('never quotes an unsafe-shaped job_id but still counts it in the tallies', () => {
+    const examples = foldBatchAreaJobExamples([
+      outcome('bad id with spaces', { area: 'src/core/improve', empty: true }),
+      outcome('ok-id_2.3', { area: 'src/core/improve', empty: true }),
+      outcome('also/bad', { area: 'src/core/improve', empty: true }),
+    ]);
+    // Only the safe-shaped id is named; the unsafe ones still count in
+    // the cell tallies the prompt quotes beside the pointers.
+    expect(examples.get('src/core/improve')).toEqual({ empty: ['ok-id_2.3'], reverted: [] });
+    const [cell] = foldBatchAreaOutcomes([
+      outcome('bad id with spaces', { area: 'src/core/improve', empty: true }),
+      outcome('ok-id_2.3', { area: 'src/core/improve', empty: true }),
+      outcome('also/bad', { area: 'src/core/improve', empty: true }),
+    ]);
+    expect(cell).toMatchObject({ jobs: 3, empty: 3 });
+  });
+
+  it('never quotes a repeated job_id twice', () => {
+    const dup = foldBatchAreaJobExamples([
+      outcome('D1', { area: 'a', empty: true, merged: true, reverted: true }),
+      outcome('D1', { area: 'a', empty: true }),
+    ]).get('a')!;
+    expect(dup.empty).toEqual(['D1']);
+    expect(dup.reverted).toEqual(['D1']);
+  });
+});
+
 describe('batchAreaBacklogItems', () => {
   let home: string;
   let saved: { HOME?: string; ASHLR_HOME?: string; ASHLR_RUNS_DIR?: string };
@@ -272,11 +334,15 @@ describe('batchAreaBacklogItems', () => {
     expect(empty!.prompt).toContain('batch_claim');
     expect(empty!.prompt).toContain('phm router outcomes');
     expect(empty!.prompt).toContain('no-change');
+    // The prompt quotes the recorded adverse job ids as ledger pointers.
+    expect(empty!.prompt).toContain('Recorded adverse job ids: E1, E2, E3');
+    expect(empty!.prompt).toContain('grep metrics/jobs.jsonl');
     expect(reverted!.title).toContain('test/fixtures');
     expect(reverted!.prompt).toContain('reverted');
     expect(reverted!.prompt).toContain('resolved=6');
     expect(reverted!.prompt).toContain('reverted=2');
     expect(reverted!.prompt).toContain('merge_rate=0.5(6 known)');
+    expect(reverted!.prompt).toContain('Recorded adverse job ids: R1, R2');
     // The healthy area and the unlabeled solo cohort produce nothing.
     expect(items.some((i) => i.prompt.includes('docs/guide'))).toBe(false);
     expect(items.some((i) => i.prompt.includes('S1') || i.prompt.includes('solo'))).toBe(false);

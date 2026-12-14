@@ -125,6 +125,68 @@ describe('appendTuneWeightsPass', () => {
     expect(row!['detail']).toContain('state=skipped');
   });
 
+  it('signals present-but-broken side sources in fold order and keeps designed absences silent', async () => {
+    appendTuneWeightsPass(pass({
+      sources: {
+        // Adverse: present-but-broken reads signal in TUNE_WEIGHTS_SOURCE_NAMES order.
+        authority: { state: 'broken', truncated: false },
+        eval: { state: 'degraded', truncated: false },
+        revertLedger: { state: 'unreadable', truncated: false },
+        // Designed absences and clean reads never signal.
+        spend: { state: 'missing', truncated: false },
+        market: { state: 'read', truncated: true },
+        emptyTags: { state: 'missing', truncated: false },
+        routeShadow: { state: 'read', truncated: false },
+      },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row).toMatchObject({ state: 'degraded' });
+    expect(row!['signals']).toEqual([
+      'src-eval-degraded',
+      'src-revertLedger-unreadable',
+      'src-authority-broken',
+    ]);
+    // The detail records every reported source state — the +T marker
+    // flags the clipped market tail — plus 'unreported' for the keys
+    // the fold never reported.
+    const detail = row!['detail'] as string;
+    expect(detail).toContain('eval:degraded');
+    expect(detail).toContain('authority:broken');
+    expect(detail).toContain('revertLedger:unreadable');
+    expect(detail).toContain('spend:missing');
+    expect(detail).toContain('market:read+T');
+    expect(detail).toContain('routeShadow:read');
+    expect(detail).toContain('jobCost:unreported');
+  });
+
+  it('records src=unreported when the pass never reached a reporting fold', async () => {
+    appendTuneWeightsPass(pass(), { journalPath });
+    const [row] = await rows();
+    expect(row!['detail']).toContain('src=unreported');
+  });
+
+  it('suppresses empty-cohorts when the work-market attribution read is present-but-broken', async () => {
+    // Zero cohorts over a dark workMarket read may be an attribution
+    // artifact — the src-workMarket-* signal names the real cause and
+    // empty-cohorts stays silent.
+    appendTuneWeightsPass(pass({
+      cohorts: 0, weightsProposed: 0, appended: 0, deduplicated: 0,
+      sources: { workMarket: { state: 'not-file', truncated: false } },
+    }), { journalPath });
+    const [row] = await rows();
+    expect(row!['signals']).toEqual(['src-workMarket-not-file']);
+
+    // A 'missing' workMarket read is a designed absence — the fallback
+    // simply has nothing to offer — so empty-cohorts still signals.
+    await rm(journalPath);
+    appendTuneWeightsPass(pass({
+      cohorts: 0, weightsProposed: 0, appended: 0, deduplicated: 0,
+      sources: { workMarket: { state: 'missing', truncated: false } },
+    }), { journalPath });
+    const [row2] = await rows();
+    expect(row2!['signals']).toEqual(['empty-cohorts']);
+  });
+
   it('does not signal zero proposals when cohorts exist — refused cohorts are the fold working', async () => {
     // Every cohort below min_sample or a zero pool merge rate emits no
     // weight by design; cohorts > 0 means the fold saw real evidence.

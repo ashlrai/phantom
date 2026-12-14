@@ -86,7 +86,7 @@ export interface LaneMergesRow {
   limit: number | null;
 }
 export interface LaneMergesReport {
-  schema: 'fleet.lane-merges.v1'; generatedAt: string; hours: number;
+  schema: 'fleet.lane-merges.v1'; readOnly: true; generatedAt: string; hours: number;
   source: LaneSourceState; limits: LaneSourceState; malformed: number;
   /** True when the jobs-ledger read kept only its newest tail; the counts are
    * a lower bound on the window, not whole history. */
@@ -260,43 +260,53 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
   let hours = 24;
   let json = false;
   const seen = new Set<string>();
+  // --json can sit after the flag that fails, so the usage refusal reads it
+  // off raw argv — the same rule the sibling fleet read verbs follow. The
+  // report is read-only, so the envelope carries readOnly.
+  const refuse = (message: string): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'lane-merges', readOnly: true,
+      error: { code: 'usage', message, fix: 'Run: phm fleet lane-merges --help' } }));
+    console.error(`error: ${message}\n${usage}`);
+    return 2;
+  };
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     if (seen.has(arg) || !['--json', '--hours', '--root'].includes(arg)) {
-      console.error(`error: invalid fleet lane-merges arguments\n${usage}`);
-      return 2;
+      return refuse('invalid fleet lane-merges arguments');
     }
     seen.add(arg);
     if (arg === '--json') json = true;
     else if (arg === '--hours') {
       const value = args[++i];
       if (!value || !/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 168) {
-        console.error(`error: --hours must be within 1..168\n${usage}`);
-        return 2;
+        return refuse('--hours must be within 1..168');
       }
       hours = Number(value);
     } else {
       const value = args[++i];
       if (!value || !isAbsolute(value)) {
-        console.error(`error: --root needs an absolute directory\n${usage}`);
-        return 2;
+        return refuse('--root needs an absolute directory');
       }
       root = value;
     }
   }
   const now = deps.now ?? Date.now;
   const nowMs = now();
-  if (!Number.isFinite(nowMs)) {
+  // --json still answers with the report envelope: no lanes key, an error
+  // reason, exit 1 — the same shape the unfed/lane-starve/dead-heads family
+  // uses, so a script never parses prose on stderr for the failure verdict.
+  const unavailable = (): number => {
+    if (json) console.log(JSON.stringify({ schema: 'fleet.lane-merges.v1', readOnly: true, error: 'metrics unavailable' }));
     console.error('fleet lane-merges: metrics unavailable');
     return 1;
-  }
+  };
+  if (!Number.isFinite(nowMs)) return unavailable();
   let ledgerRead: { text: string; truncated: boolean } | null = null;
   try {
     const read = await (deps.readJobs ?? readLaneMergesJobs)(root);
     ledgerRead = read === null ? null : jobsLedgerTail(read);
   } catch {
-    console.error('fleet lane-merges: metrics unavailable');
-    return 1;
+    return unavailable();
   }
   const text = ledgerRead?.text ?? null;
   const truncated = ledgerRead?.truncated ?? false;
@@ -316,6 +326,7 @@ export async function cmdFleetLaneMerges(args: string[], deps: FleetLaneMergesDe
   for (const row of folded.lanes) row.limit = limitsRead.limits.get(row.lane) ?? null;
   const report: LaneMergesReport = {
     schema: 'fleet.lane-merges.v1',
+    readOnly: true,
     generatedAt: new Date(nowMs).toISOString(),
     hours,
     source: text === null ? 'missing' : folded.malformed > 0 ? 'degraded' : 'healthy',

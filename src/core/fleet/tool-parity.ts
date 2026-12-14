@@ -61,7 +61,7 @@ const MCP_RE = /^[a-zA-Z][a-zA-Z0-9_.-]{0,79}$/;
 const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /** The router's declared capabilities in parity vocabulary. */
-export function routerToolSource(): ToolSource {
+function routerToolSource(): ToolSource {
   const lanes: Record<string, LaneToolDeclaration> = {};
   for (const [lane, caps] of Object.entries(DECLARED_LANE_CAPABILITIES)) {
     // Parity takes the router's proven gaps only; a lane's "yes" comes from its own declaration (connectors, lane-tools.json).
@@ -203,7 +203,7 @@ async function readSmall(path: string): Promise<string | null> {
  * `{ "v": 1, "lanes": { "<lane>": { "github-read": true, "browser": false, "mcp": ["context7"], "skill": ["review"] } } }`.
  * Fields other than booleans (or a string array for mcp, cli, skill, plugin) are ignored, not guessed.
  */
-export function parseLaneTools(raw: unknown): ToolSource['lanes'] | null {
+function parseLaneTools(raw: unknown): ToolSource['lanes'] | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const { v, lanes } = raw as { v?: unknown; lanes?: unknown };
   if (v !== 1 || !lanes || typeof lanes !== 'object' || Array.isArray(lanes)) return null;

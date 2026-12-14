@@ -356,8 +356,10 @@ async function readLedger(runsDir: string, relativeFile: string): Promise<RecutL
     try {
       const info = await file.stat();
       if (!info.isFile()) throw new Error('invalid source');
-      const start = Math.max(0, info.size - LEDGER_TAIL_BYTES);
-      const bytes = Buffer.alloc(Math.min(info.size, LEDGER_TAIL_BYTES));
+      // Read one byte before the window: a '\n' proof byte means the window
+      // opens on a line boundary and the first retained line is complete.
+      const start = Math.max(0, info.size - LEDGER_TAIL_BYTES - 1);
+      const bytes = Buffer.alloc(Math.min(info.size, LEDGER_TAIL_BYTES + 1));
       let offset = 0;
       while (offset < bytes.length) {
         const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, start + offset);

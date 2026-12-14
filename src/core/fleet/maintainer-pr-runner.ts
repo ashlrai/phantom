@@ -96,7 +96,7 @@ function validatePins(input: MaintainerRunPins): void {
       git(input.mirrorPath, ['rev-parse', '--verify', `${input.headSha}^{commit}`]).trim() !== input.headSha ||
       git(input.mirrorPath, ['rev-parse', `${input.headSha}^{tree}`]).trim() !== input.treeSha) throw new Error('Git pins do not match actual objects');
 }
-export function readMaintainerGitBinding(input: MaintainerRunPins): { mergeBaseSha: string; diffSha256: string } {
+function readMaintainerGitBinding(input: MaintainerRunPins): { mergeBaseSha: string; diffSha256: string } {
   validatePins(input);
   const mergeBaseSha = git(input.mirrorPath, ['merge-base', input.baseSha, input.headSha]).trim();
   if (!OID.test(mergeBaseSha)) throw new Error('ambiguous or missing merge base');
@@ -121,7 +121,7 @@ function freezeCommands(commands: readonly VerifyCommand[]): readonly VerifyComm
  * the detector's canonical source metadata and the required merge command sequence.
  * Absolute scratch paths never enter the digest. Reject invalid or unreadable contracts.
  */
-export function calculateMaintainerVerificationContract(baseWorktree: string): { contractSha256: string; commands: readonly VerifyCommand[] } {
+function calculateMaintainerVerificationContract(baseWorktree: string): { contractSha256: string; commands: readonly VerifyCommand[] } {
   const opts = { trustedGitRead: (args: readonly string[]) => git(baseWorktree, args) };
   const profile = detectRepoExecutionProfile(baseWorktree, opts);
   if (profile.mergeVerifyContractSource.inputState !== 'complete' ||

@@ -15,7 +15,7 @@ const NOW = Date.parse('2026-11-19T10:00:00Z');
 const minutesAgo = (m: number): string => new Date(NOW - m * 60_000).toISOString();
 const input = (over: Partial<LaneHealthInput> = {}): LaneHealthInput => ({
   lane: 'claude', remainingPct: 60, drained: false, held: false, heldReason: null, slotTarget: 8, starved: false, freeSlots: 0,
-  readyRows: 2, starvedSince: null, starts: 2, merged: 2, windowMinutes: 60, liveJobs: 3, ...over,
+  readyRows: 2, starvedSince: null, starts: 2, merged: 2, windowMinutes: 60, liveJobs: 3, queueDepth: 2, ...over,
 });
 
 describe('laneHealthFor', () => {
@@ -61,6 +61,37 @@ describe('laneHealthFor', () => {
     expect(laneHealthFor({ ...all, remainingPct: 40, held: false }, NOW).state).toBe('starved');
     expect(laneHealthFor({ ...all, remainingPct: 40, held: false, starved: false }, NOW).state).toBe('wasteful');
   });
+
+  it('unknown: no measured queue, live-job, launch or merge activity', () => {
+    const bare = { liveJobs: null, queueDepth: null, starts: null, merged: null };
+    expect(laneHealthFor(input(bare), NOW))
+      .toEqual({ state: 'unknown', reason: 'unknown: no queue, live-job, launch or merge evidence for this lane', number: null });
+  });
+
+  it('ok is earned by any one measured signal, not all of them', () => {
+    const bare = { liveJobs: null, queueDepth: null, starts: null, merged: null };
+    expect(laneHealthFor(input({ ...bare, liveJobs: 0 }), NOW).state).toBe('ok');
+    expect(laneHealthFor(input({ ...bare, queueDepth: 0 }), NOW).state).toBe('ok');
+    expect(laneHealthFor(input({ ...bare, starts: 0 }), NOW).state).toBe('ok');
+    expect(laneHealthFor(input({ ...bare, merged: 0 }), NOW).state).toBe('ok');
+  });
+
+  it('evidence-backed verdicts still win when no activity was measured', () => {
+    const bare = { liveJobs: null, queueDepth: null, starts: null, merged: null };
+    expect(laneHealthFor(input({ ...bare, remainingPct: 0 }), NOW).state).toBe('drained');
+    expect(laneHealthFor(input({ ...bare, held: true }), NOW).state).toBe('held');
+    expect(laneHealthFor(input({ ...bare, starved: true, freeSlots: 2, readyRows: 0 }), NOW).state).toBe('starved');
+  });
+
+  it('held with no known slot target keeps the count and number unknown', () => {
+    expect(laneHealthFor(input({ held: true, slotTarget: null, heldReason: 'rate limit' }), NOW))
+      .toEqual({ state: 'held', reason: 'held: keeps its launch slots and refuses to run (rate limit)', number: null });
+  });
+
+  it('ok omits the ready count when ready rows were not measured', () => {
+    expect(laneHealthFor(input({ readyRows: null }), NOW))
+      .toEqual({ state: 'ok', reason: 'ok: 3 running', number: 3 });
+  });
 });
 
 describe('narrowLaneHealth', () => {
@@ -68,6 +99,8 @@ describe('narrowLaneHealth', () => {
     expect(narrowLaneHealth({ state: 'held', reason: 'held: x', number: 2 })).toEqual({ state: 'held', reason: 'held: x', number: 2 });
     expect(narrowLaneHealth({ state: 'fine', reason: 'x', number: 1 })).toBeUndefined();
     expect(narrowLaneHealth({ state: 'ok', reason: '' })).toBeUndefined();
+    expect(narrowLaneHealth({ state: 'unknown', reason: 'unknown: x', number: null }))
+      .toEqual({ state: 'unknown', reason: 'unknown: x', number: null });
     expect(narrowLaneHealth(null)).toBeUndefined();
   });
 });

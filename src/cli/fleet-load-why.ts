@@ -115,6 +115,11 @@ export async function cmdFleetLoadWhy(args: string[], deps: FleetLoadWhyDeps = {
     return 0;
   }
   if (args.some(a => a !== '--json')) {
+    // --json still answers with the standard command envelope — read off raw
+    // argv since the failing token can precede the --json flag — so a --json
+    // consumer never parses the stderr usage text for the verdict.
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'load-why', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet load-why --help' } }));
     console.error(usage.split('\n')[0]);
     return 2;
   }
@@ -123,6 +128,8 @@ export async function cmdFleetLoadWhy(args: string[], deps: FleetLoadWhyDeps = {
   try {
     out = await (deps.runner ?? defaultRunner)();
   } catch {
+    if (json) console.log(JSON.stringify({ schemaVersion: 1, command: 'load-why', readOnly: true,
+      error: { code: 'error', message: 'Could not read the process list (ps failed).', fix: 'Check that ps is available and retry.' } }));
     console.error('Could not read the process list (ps failed).');
     return 2;
   }

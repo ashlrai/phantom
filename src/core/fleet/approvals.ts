@@ -26,8 +26,8 @@ import { join } from 'node:path';
 
 export const APPROVALS_SCHEMA = 'approvals.asks.v1';
 export const APPROVAL_ANSWER_SCHEMA = 'approvals.answer.v1';
-export const APPROVAL_QUESTION_MAX = 160;
-export const APPROVAL_OPTIONS_MAX = 6;
+const APPROVAL_QUESTION_MAX = 160;
+const APPROVAL_OPTIONS_MAX = 6;
 const OPTION = /^[a-z][a-z0-9 '-]{0,23}$/;
 const ASKER = /^[A-Za-z0-9._:@-]{1,48}$/;
 const ISO = '(\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z)';
@@ -37,7 +37,7 @@ const LEDGER_LINE_MAX = 300;
 
 /** Surfaces an answer can come from; agent relays ('leader') are never Mason. */
 export type ApprovalChannel = Exclude<NonNullable<NeedsMasonOptions['source']>, 'leader'>;
-export const APPROVAL_CHANNELS: readonly ApprovalChannel[] = ['desktop', 'phone', 'telegram', 'cli', 'email'];
+const APPROVAL_CHANNELS: readonly ApprovalChannel[] = ['desktop', 'phone', 'telegram', 'cli', 'email'];
 
 export interface Approval {
   /** Ledger item id, `nm-` + 12 hex. */
@@ -327,7 +327,7 @@ export const DECISIONS_VERSION = 1;
 /** The one-word answers a decision takes; `y` and `n` count as yes and no. */
 export const DECISION_ANSWERS = ['yes', 'no', 'later'] as const;
 export type DecisionAnswer = typeof DECISION_ANSWERS[number];
-export const SAY_WHICH_ONE = 'Say which one';
+const SAY_WHICH_ONE = 'Say which one';
 
 export interface DecisionRecord {
   id: string;
@@ -457,7 +457,7 @@ const clip = (text: string): string => {
 };
 
 /** The ledger's open asks as decision records; an agent's own-option approvals stay in `phm approvals`. */
-export function decisionRecordsOf(list: ApprovalsList): DecisionRecord[] {
+function decisionRecordsOf(list: ApprovalsList): DecisionRecord[] {
   return list.approvals.flatMap((a): DecisionRecord[] => a.kind === 'approval' ? [] : [{
     id: a.id, code: a.ref, kind: a.kind, question: a.question, asked_at: a.created, source: a.askedBy ?? 'needs-you ledger', expires_at: a.expires,
   }]);

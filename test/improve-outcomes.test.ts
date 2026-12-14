@@ -37,6 +37,7 @@ describe('outcome ledger', () => {
   it('refuses short SHAs, unknown values without a reason, unsafe runners and alias models', () => {
     expect(() => appendLedger(m('0123456789', 'base', 'abc123', 1), { path: ledger })).toThrow(/40-hex/);
     expect(() => appendLedger({ type: 'measured', proposalId: '0123456789', phase: 'base', sha: A, value: null, reason: null }, { path: ledger })).toThrow(/reason/);
+    expect(() => appendLedger({ type: 'observed', proposalId: '0123456789', observation: 'bogus' as never, sha: A }, { path: ledger })).toThrow(/Invalid observation/);
     for (const path of ['../x.mjs', '/abs.mjs', '-r.mjs', 'a//b.mjs', 'x.sh']) expect(() => validateMetricSpec({ ...metric, runner: { kind: 'node', path } })).toThrow();
     expect(() => validateMetricSpec({ ...metric, runner: { kind: 'npm', script: 'test; rm -rf /' } })).toThrow();
     expect(() => validateSource({ kind: 'model', engine: 'claude', model: 'auto' })).toThrow(/exact model/);
@@ -52,6 +53,39 @@ describe('scoring', () => {
     expect(down).toMatchObject({ status: 'regressed', effect: -2 });
     const [same] = write(reg('3333333333'), m('3333333333', 'base', A, 1), m('3333333333', 'head', A, 2)).filter((o) => o.proposalId === '3333333333');
     expect(same.status).toBe('unknown');
+  });
+
+  it('marks a recorded red-master culprit as a regression beside the merge state', () => {
+    const obs = (id: string, observation: 'merged' | 'reverted' | 'broke-master', sha: string): LedgerEvent =>
+      ({ type: 'observed', proposalId: id, observation, sha });
+    const out = write(
+      // Measured improvement that still broke master: harm overrides gain.
+      reg('8888888888'), m('8888888888', 'base', A, 10), m('8888888888', 'head', B, 14),
+      obs('8888888888', 'merged', A), obs('8888888888', 'broke-master', C),
+      // A standing revert and a breakage are both recorded harms.
+      reg('9999999999'), m('9999999999', 'base', A, 10), m('9999999999', 'head', B, 14),
+      obs('9999999999', 'merged', A), obs('9999999999', 'reverted', B), obs('9999999999', 'broke-master', C),
+      // Breakage alone still asserts the merge landed and broke main.
+      reg('7777777777'), obs('7777777777', 'broke-master', C),
+      // A re-land clears the revert but never the recorded incident.
+      reg('6666666666'), obs('6666666666', 'merged', A), obs('6666666666', 'reverted', B),
+      obs('6666666666', 'merged', C), obs('6666666666', 'broke-master', A),
+    );
+    const by = Object.fromEntries(out.map((o) => [o.proposalId, o]));
+    expect(by['8888888888']).toMatchObject({
+      status: 'regressed', merged: { sha: A }, reverted: null, brokeMaster: { sha: C },
+      reasons: expect.arrayContaining(['broke-master-after-merge']),
+    });
+    expect(by['9999999999']).toMatchObject({
+      status: 'regressed', reverted: { sha: B }, brokeMaster: { sha: C },
+      reasons: expect.arrayContaining(['reverted-after-merge', 'broke-master-after-merge']),
+    });
+    expect(by['7777777777']).toMatchObject({ status: 'regressed', merged: null, reverted: null, brokeMaster: { sha: C } });
+    expect(by['6666666666']).toMatchObject({
+      status: 'regressed', merged: { sha: C }, reverted: null, brokeMaster: { sha: A },
+      reasons: expect.arrayContaining(['broke-master-after-merge']),
+    });
+    expect(by['6666666666']!.reasons).not.toContain('reverted-after-merge');
   });
 
   it('keeps missing, failed and nondeterministic measurements unknown, never zero', () => {
@@ -198,8 +232,10 @@ describe('phm improve CLI', () => {
     expect(report.sources[0]).toMatchObject({ key: 'model:claude/claude-opus-5-5', improvementRate: null });
     // The pick-order evidence the backlog ordering ranks on: the registered
     // kind has no measured outcome, so it reports unmeasured with unknown
-    // (null) merge/revert cells — never zeroed.
-    expect(report.pickOrder).toEqual([{ kind: 'team-feedback', tier: 1, leverage: null, held: null, reverted: null }]);
+    // (null) merge/revert cells — never zeroed. Its cost cell joins the same
+    // kind's delivery-cost evidence: one scored outcome, none priced.
+    expect(report.pickOrder).toEqual([{ kind: 'team-feedback', tier: 1, leverage: null, held: null, reverted: null,
+      cost: expect.objectContaining({ kind: 'team-feedback', outcomes: 1, priced: 0 }) }]);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     fs.writeFileSync(file, JSON.stringify({ title: 'x', kind: 'k', source: { kind: 'deterministic', rule: 'k' }, metric: { ...metric, runner: { kind: 'node', path: '../escape.mjs' } } }));
     expect(await cmdImprove(['register', file])).toBe(1);

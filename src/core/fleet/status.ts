@@ -203,7 +203,7 @@ import {
 } from './automerge-canary-observer.js';
 import { resolveAutoMergeScopePolicy } from '../foundry/automerge-scope-policy.js';
 
-export interface FleetBackendResourceStatus {
+interface FleetBackendResourceStatus {
   availability: BackendAvailability | 'not-sensed';
   usedPct: number | null;
   cap: number | null;
@@ -215,7 +215,7 @@ export interface FleetBackendResourceStatus {
 }
 
 /** A single backend's recent activity + quota standing. */
-export interface FleetBackendStatus {
+interface FleetBackendStatus {
   /** The backend id (e.g. 'builtin', 'claude', 'codex'). */
   backend: EngineId;
   /** Dispatches recorded for this backend in the recent window (last 24h). */
@@ -226,7 +226,7 @@ export interface FleetBackendStatus {
   resource?: FleetBackendResourceStatus;
 }
 
-export interface FleetGoalFocusStatus {
+interface FleetGoalFocusStatus {
   enabled: boolean;
   activeThreshold: number;
   activeGoalCount: number;
@@ -239,7 +239,7 @@ export interface FleetGoalFocusStatus {
 }
 
 /** Shared filesystem queue health, when multi-machine queueing is enabled. */
-export interface FleetSharedQueueStatus extends SharedQueueHealth {
+interface FleetSharedQueueStatus extends SharedQueueHealth {
   enabled: boolean;
   mode: 'filesystem';
   machineId: string;
@@ -247,9 +247,9 @@ export interface FleetSharedQueueStatus extends SharedQueueHealth {
   authorityReady: boolean;
 }
 
-export type FleetPhantomState = 'ready' | 'not-installed' | 'not-initialized' | 'degraded';
+type FleetPhantomState = 'ready' | 'not-installed' | 'not-initialized' | 'degraded';
 
-export interface FleetPhantomStatus {
+interface FleetPhantomStatus {
   observedAt: string;
   state: FleetPhantomState;
   installed: boolean;
@@ -288,7 +288,7 @@ export interface FleetPhantomStatus {
   error?: string;
 }
 
-export interface FleetAutonomyEvidenceSummary {
+interface FleetAutonomyEvidenceSummary {
   proposalId: string;
   generatedAt: string;
   title: string;
@@ -303,7 +303,7 @@ export interface FleetAutonomyEvidenceSummary {
   reason: string | null;
 }
 
-export interface FleetAutonomyStatus {
+interface FleetAutonomyStatus {
   evidencePacks: number;
   latestAt: string | null;
   allowed: number;
@@ -319,7 +319,7 @@ export interface FleetAutonomyStatus {
   sourceQuality: AutonomyEvidenceSourceQuality;
 }
 
-export interface FleetAutonomyDirectionSummary {
+interface FleetAutonomyDirectionSummary {
   generatedAt: string;
   mode: ResourceStrategyReport['mode'];
   confidence: ResourceStrategyReport['confidence'];
@@ -339,7 +339,7 @@ export interface FleetAutonomyDirectionSummary {
 
 export type FleetAutonomyControlMode = 'disabled' | 'advisory' | 'executable';
 
-export interface FleetAutoMergeBlockerSummary {
+interface FleetAutoMergeBlockerSummary {
   proposalId: string;
   title: string;
   tier: string | null;
@@ -347,7 +347,7 @@ export interface FleetAutoMergeBlockerSummary {
   riskClass: string | null;
 }
 
-export interface FleetAutoMergeVerifierContractGap {
+interface FleetAutoMergeVerifierContractGap {
   proposalId: string;
   title: string;
   repo: string;
@@ -357,14 +357,14 @@ export interface FleetAutoMergeVerifierContractGap {
   reason: string;
 }
 
-export interface FleetAutoMergeVerifierContractStatus {
+interface FleetAutoMergeVerifierContractStatus {
   pendingNeedingVerification: number;
   withoutVerifyCommands: number;
   withoutExplicitMergeContract: number;
   recentGaps: FleetAutoMergeVerifierContractGap[];
 }
 
-export interface FleetAutoMergeReadinessStatus {
+interface FleetAutoMergeReadinessStatus {
   enabled: boolean;
   trustBasis: AutoMergeTrustBasis;
   pending: number;
@@ -398,7 +398,7 @@ export interface FleetAutoMergeReadinessStatus {
   };
 }
 
-export interface FleetProposalSourceQuality {
+interface FleetProposalSourceQuality {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
   complete: boolean;
@@ -409,7 +409,7 @@ export interface FleetProposalSourceQuality {
   unreadableFiles: number;
 }
 
-export interface FleetProposalAuthoritySource {
+interface FleetProposalAuthoritySource {
   gate: 'ready' | 'unavailable';
   detail: string;
 }
@@ -446,7 +446,7 @@ function remoteProtectionAuthorityReady(readiness: FleetAutoMergeReadinessStatus
   );
 }
 
-export type FleetNextActionCommandSafety =
+type FleetNextActionCommandSafety =
   | 'read-only'
   | 'control-plane'
   | 'autonomous-dispatch'
@@ -473,7 +473,7 @@ export interface FleetNextAction {
   commands?: FleetNextActionCommand[];
 }
 
-export type FleetAutonomyEffectivenessPhase =
+type FleetAutonomyEffectivenessPhase =
   | 'control-blocked'
   | 'host-handoff'
   | 'merge-ready'
@@ -484,7 +484,7 @@ export type FleetAutonomyEffectivenessPhase =
   | 'cooldown-gated'
   | 'idle';
 
-export interface FleetAutonomyEffectivenessStatus {
+interface FleetAutonomyEffectivenessStatus {
   phase: FleetAutonomyEffectivenessPhase;
   canAutoMergeNow: boolean;
   bottleneck:
@@ -517,25 +517,25 @@ export interface FleetAutonomyEffectivenessStatus {
   };
 }
 
-export type FleetAutonomousShipReadinessVerdict = 'ready' | 'blocked' | 'degraded' | 'idle' | 'unknown';
-export type FleetAutonomousShipReadinessConfidence = 'high' | 'medium' | 'low';
-export type FleetReadinessSourceStatus = 'healthy' | 'degraded' | 'blocked' | 'unavailable' | 'unknown';
-export type FleetReadinessFreshness = 'fresh' | 'stale' | 'unknown' | 'not-applicable';
-export type FleetReadinessSourceQualityBadge =
+type FleetAutonomousShipReadinessVerdict = 'ready' | 'blocked' | 'degraded' | 'idle' | 'unknown';
+type FleetAutonomousShipReadinessConfidence = 'high' | 'medium' | 'low';
+type FleetReadinessSourceStatus = 'healthy' | 'degraded' | 'blocked' | 'unavailable' | 'unknown';
+type FleetReadinessFreshness = 'fresh' | 'stale' | 'unknown' | 'not-applicable';
+type FleetReadinessSourceQualityBadge =
   | 'healthy-source'
   | 'healthy-zero'
   | 'degraded-source'
   | 'missing-source'
   | 'stale-source'
   | 'unknown-source';
-export type FleetReadinessSourceCategory = 'operations' | 'evidence';
-export type FleetReadinessEvidenceEligibility =
+type FleetReadinessSourceCategory = 'operations' | 'evidence';
+type FleetReadinessEvidenceEligibility =
   | 'eligible' | 'cold-start' | 'withheld' | 'observational' | 'not-applicable';
-export type FleetReadinessEvidenceRole =
+type FleetReadinessEvidenceRole =
   | 'merge-authority' | 'merge-gate' | 'learning' | 'analytics' | 'forensics';
-export type FleetReadinessEvidenceApplicability = 'required' | 'optional' | 'disabled';
+type FleetReadinessEvidenceApplicability = 'required' | 'optional' | 'disabled';
 
-export interface FleetReadinessEvidenceQuality {
+interface FleetReadinessEvidenceQuality {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
   complete: boolean;
@@ -547,7 +547,7 @@ export interface FleetReadinessEvidenceQuality {
   unreadableFiles: number;
 }
 
-export interface FleetDetachedPostMergeVerificationReadiness {
+interface FleetDetachedPostMergeVerificationReadiness {
   version: 1;
   authority: 'observation-only';
   policyEligible: false;
@@ -571,7 +571,7 @@ export interface FleetDetachedPostMergeVerificationReadiness {
   summary: DetachedPostMergeVerificationSummary;
 }
 
-export interface FleetPostMergeCompositeProjection {
+interface FleetPostMergeCompositeProjection {
   source: FleetReadinessEvidenceQuality;
   cohort?: NonNullable<FleetStatus['postMergeCohort']>;
 }
@@ -584,7 +584,7 @@ export interface FleetReadinessSourceQuality {
   detail: string;
 }
 
-export interface FleetSkillCorpusReadiness {
+interface FleetSkillCorpusReadiness {
   version: 1;
   mode: 'shadow';
   policyVersion: string;
@@ -609,7 +609,7 @@ export interface FleetSkillCorpusReadiness {
   };
 }
 
-export interface FleetSkillCorpusReadinessInput {
+interface FleetSkillCorpusReadinessInput {
   corpusState: FleetSkillCorpusReadiness['corpus']['state'];
   corpusSourceQuality: FleetReadinessSourceQuality;
   eligibleSignedCards: FleetSkillCorpusReadiness['eligibleSignedCards'];
@@ -733,7 +733,7 @@ async function readSkillCorpusReadiness(
   }
 }
 
-export interface FleetReadinessSourceHealth {
+interface FleetReadinessSourceHealth {
   id:
     | 'daemon' | 'guard' | 'auto-merge' | 'queue' | 'lane-locks' | 'resources' | 'direction' | 'phantom'
     | 'decisions' | 'judge-traces' | 'agent-actions' | 'dispatch-production'
@@ -754,7 +754,7 @@ export interface FleetReadinessSourceHealth {
   evidenceQuality?: FleetReadinessEvidenceQuality;
 }
 
-export interface FleetAutonomousShipReadinessBlocker {
+interface FleetAutonomousShipReadinessBlocker {
   id: string;
   label: string;
   detail: string;
@@ -787,7 +787,7 @@ export interface FleetAutonomousShipReadinessStatus {
   };
 }
 
-export interface FleetMissionBriefEvidence {
+interface FleetMissionBriefEvidence {
   readinessVerdict: FleetAutonomousShipReadinessVerdict | null;
   effectivenessPhase: FleetAutonomyEffectivenessPhase | null;
   bottleneck: FleetAutonomyEffectivenessStatus['bottleneck'] | null;
@@ -798,7 +798,7 @@ export interface FleetMissionBriefEvidence {
   guardBlocked: boolean;
 }
 
-export interface FleetMissionBrief {
+interface FleetMissionBrief {
   generatedAt: string;
   directive: string;
   confidence: FleetAutonomousShipReadinessConfidence;
@@ -809,12 +809,12 @@ export interface FleetMissionBrief {
   evidence: FleetMissionBriefEvidence;
 }
 
-export interface FleetProposalProductionReasonSummary {
+interface FleetProposalProductionReasonSummary {
   reason: string;
   count: number;
 }
 
-export interface FleetProposalProductionDispatchSummary {
+interface FleetProposalProductionDispatchSummary {
   ts: string;
   itemId: string;
   title: string;
@@ -825,7 +825,7 @@ export interface FleetProposalProductionDispatchSummary {
   reason: string;
 }
 
-export interface FleetProposalProductionStatus {
+interface FleetProposalProductionStatus {
   windowHours: number;
   selected: number;
   claimed: number;
@@ -843,19 +843,19 @@ export interface FleetProposalProductionStatus {
   recentDiagnosticNoProposalDispatches: FleetProposalProductionDispatchSummary[];
 }
 
-export type FleetDispatchYieldDiagnosticVerdict =
+type FleetDispatchYieldDiagnosticVerdict =
   | 'actionable'
   | 'healthy'
   | 'insufficient-sample'
   | 'policy-suppressed';
 
-export type FleetDispatchYieldDiagnosticAction =
+type FleetDispatchYieldDiagnosticAction =
   | 'route-same-tier-alternative'
   | 'tighten-context-or-reslice'
   | 'collect-more-samples'
   | 'keep-routing';
 
-export interface FleetDispatchYieldDiagnosticCandidate {
+interface FleetDispatchYieldDiagnosticCandidate {
   scope: 'fleet' | 'backend' | 'backend-model' | 'backend-source';
   key: string;
   backend?: EngineId | null;
@@ -875,7 +875,7 @@ export interface FleetDispatchYieldDiagnosticCandidate {
   generatedRepairAttempts?: DispatchProductionYieldSummary['generatedRepairAttempts'];
 }
 
-export interface FleetDispatchYieldDiagnostics {
+interface FleetDispatchYieldDiagnostics {
   windowHours: number;
   minAttempts: number;
   lowYieldRate: number;
@@ -895,7 +895,7 @@ export interface FleetDispatchYieldDiagnostics {
   candidates: FleetDispatchYieldDiagnosticCandidate[];
 }
 
-export interface FleetDispatchManifestRecent {
+interface FleetDispatchManifestRecent {
   manifestId: string;
   ts: string;
   assigned: number;
@@ -904,7 +904,7 @@ export interface FleetDispatchManifestRecent {
   resourceSnapshotAt?: string;
 }
 
-export interface FleetDispatchManifestStatus {
+interface FleetDispatchManifestStatus {
   events: number;
   latestAt: string | null;
   assigned: number;
@@ -913,7 +913,7 @@ export interface FleetDispatchManifestStatus {
   recent: FleetDispatchManifestRecent[];
 }
 
-export interface FleetQueueNextItem {
+interface FleetQueueNextItem {
   id: string;
   title: string;
   repo: string;
@@ -921,7 +921,7 @@ export interface FleetQueueNextItem {
   score: number;
 }
 
-export interface FleetQueueInventorySourceStatus {
+interface FleetQueueInventorySourceStatus {
   provenance: 'persisted-backlog' | 'queued-autonomy';
   sourceState: 'complete' | 'missing' | 'unavailable';
   freshness: 'fresh' | 'stale' | 'unknown' | 'empty';
@@ -941,7 +941,7 @@ export interface FleetQueueGeneratedWorkStatus {
   invent: number;
 }
 
-export interface FleetGeneratedRepairRouteStatus {
+interface FleetGeneratedRepairRouteStatus {
   scope: 'eligible-claim-candidates';
   authority: 'observation-only';
   trustedItems: number;
@@ -967,7 +967,7 @@ function boundedRepairRouteItemId(itemId: string): string {
   return `sha256:${digest}`;
 }
 
-export interface FleetQueueScannerEvidenceStatus {
+interface FleetQueueScannerEvidenceStatus {
   state: 'healthy' | 'degraded' | 'unknown';
   observations: number;
   present: number;
@@ -976,12 +976,12 @@ export interface FleetQueueScannerEvidenceStatus {
   scannerDomains: number;
 }
 
-export interface FleetResolutionObserverStatus extends ResolutionObserverStatus {
+interface FleetResolutionObserverStatus extends ResolutionObserverStatus {
   freshness: 'missing' | 'current' | 'stale' | 'degraded';
   lagMs: number | null;
 }
 
-export interface FleetActiveWorkStatus {
+interface FleetActiveWorkStatus {
   source: 'daemon-spend-guard';
   path: string;
   exists: true;
@@ -995,7 +995,7 @@ export interface FleetActiveWorkStatus {
   error?: string;
 }
 
-export interface FleetDiagnosticResliceDrainStatus {
+interface FleetDiagnosticResliceDrainStatus {
   mode: 'diagnostic-reslices';
   latestAt: string;
   available: number;
@@ -1013,7 +1013,7 @@ export interface FleetDiagnosticResliceDrainStatus {
   topReasons?: Array<{ reason: string; count: number }>;
 }
 
-export interface FleetRepairHandoffRolloutStatus {
+interface FleetRepairHandoffRolloutStatus {
   summaryAvailable: boolean;
   writerConfigured: boolean;
   writerEnabled: boolean;
@@ -1154,7 +1154,7 @@ export function repairHandoffProjectionTick(
   return null;
 }
 
-export interface FleetQueueRepoCoverage {
+interface FleetQueueRepoCoverage {
   enrolled: number;
   existing: number;
   withBacklog: number;
@@ -1191,7 +1191,7 @@ export interface FleetQueueRepoCoverage {
 }
 
 /** Bounded non-authoritative projection of the shadow canary store. */
-export interface FleetAutoMergeCanaryTelemetry {
+interface FleetAutoMergeCanaryTelemetry {
   shadowCounters: AutoMergeCanaryShadowCountersV1 | null;
   outcomeRates: {
     eligible: number | null;
@@ -1218,7 +1218,7 @@ export interface FleetAutoMergeCanaryTelemetry {
   } | null;
 }
 
-export interface FleetAutoMergeCanaryStatus {
+interface FleetAutoMergeCanaryStatus {
   authority: 'observation-only';
   policyEligible: false;
   enforceSupported: false;
@@ -1494,7 +1494,7 @@ export function buildAutoMergeCanaryPromotionReadiness(
   return evaluateAutoMergeCanaryPromotionReadiness(input);
 }
 
-export type FleetLearningSourceName =
+type FleetLearningSourceName =
   | 'dispatch-production'
   | 'agent-actions'
   | 'outcomes'
@@ -1505,16 +1505,16 @@ export type FleetLearningSourceName =
   | 'judge-traces'
   | 'skill-use';
 
-export type FleetLearningWithholdingReason = `${FleetLearningSourceName}-source-missing` |
+type FleetLearningWithholdingReason = `${FleetLearningSourceName}-source-missing` |
   `${FleetLearningSourceName}-source-degraded`;
 
-export interface FleetLearningSourceAvailability {
+interface FleetLearningSourceAvailability {
   source: FleetLearningSourceName;
   sourceState: 'missing' | 'healthy' | 'degraded';
   complete: boolean;
 }
 
-export interface FleetLearningMetricAvailability {
+interface FleetLearningMetricAvailability {
   state: 'available' | 'partial' | 'withheld';
   reasons: FleetLearningWithholdingReason[];
   sources: FleetLearningSourceAvailability[];
@@ -1527,7 +1527,7 @@ export interface FleetLearningMetricAvailability {
  * only the census an operator can act on. `unavailableReason` names why no
  * projection was produced; the measured fields are then null, never zeroed.
  */
-export interface FleetTrajectoryEligibility {
+interface FleetTrajectoryEligibility {
   authority: 'observation-only';
   policyEligible: false;
   recursiveLearningEligible: false;
@@ -2476,7 +2476,7 @@ export function projectPostMergeComposite(
   };
 }
 
-export interface FleetDaemonStatusRead {
+interface FleetDaemonStatusRead {
   daemon: FleetStatus['daemon'];
   recentTicks: DaemonTick[];
 }

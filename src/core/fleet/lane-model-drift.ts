@@ -10,12 +10,12 @@ import type { LaneModelSnapshot } from './lane-models.js';
 
 /** The catalog fields classification needs — KNOWN_MODELS satisfies it. */
 export interface DriftCatalogEntry { id: string; apiModelId?: string; historical?: boolean }
-export type LaneModelStatus = 'known' | 'historical' | 'unknown';
-export interface LaneModelDriftRow {
+type LaneModelStatus = 'known' | 'historical' | 'unknown';
+interface LaneModelDriftRow {
   lane: string; tier: string; model: string; via: string; status: LaneModelStatus;
 }
 export interface LaneModelDriftReport {
-  schema: 'fleet.lane-model-drift.v1'; generatedAt: string;
+  schema: 'fleet.lane-model-drift.v1'; readOnly: true; generatedAt: string;
   rows: LaneModelDriftRow[];
   counts: Record<LaneModelStatus, number>;
   /** Passed through from the lane-models snapshot unchanged. */
@@ -82,7 +82,7 @@ export function laneModelDrift(
     }
   }
   return {
-    schema: 'fleet.lane-model-drift.v1', generatedAt: snapshot.generatedAt,
+    schema: 'fleet.lane-model-drift.v1', readOnly: true, generatedAt: snapshot.generatedAt,
     rows, counts, sources: snapshot.sources,
   };
 }
