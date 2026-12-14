@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { replaceQueueText, replaceQueueTextPortable } from '../src/core/queue/dedupe.js';
+import { lockfileReady } from '../src/core/queue/order.js';
 
 // replaceQueueText is python3 + fcntl on POSIX and the portable exclusive-lockfile
 // path on Windows; the same contract is asserted through both entry points, so the
@@ -51,4 +52,26 @@ describe('replaceQueueTextPortable lock', () => {
     expect(readFileSync(queue, 'utf8')).toBe('# Router queue\n- CLAIMED 09:15 a RQ-ONE (P1): one.\n');
     expect(leftovers()).toEqual(['router-queue.md.writer-lock']);
   }, 15_000);
+});
+
+describe('lockfileReady', () => {
+  it('takes and releases ready.lock.node, waits for a holder, and breaks a stale lock', async () => {
+    const path = join(dir, 'ready.lock.node');
+    const first = await lockfileReady(dir);
+    expect(first.quiet).toBe(true);
+    expect(readdirSync(dir)).toContain('ready.lock.node');
+    setTimeout(() => { void first.release(); }, 150);
+    const started = Date.now();
+    const second = await lockfileReady(dir);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+    await second.release();
+    expect(readdirSync(dir)).not.toContain('ready.lock.node');
+    writeFileSync(path, '');
+    const old = new Date(Date.now() - 120_000); utimesSync(path, old, old);
+    await (await lockfileReady(dir)).release();
+    expect(readdirSync(dir)).not.toContain('ready.lock.node');
+  });
+  it('reports queue-missing when the queue directory is gone', async () => {
+    await expect(lockfileReady(join(dir, 'nope'))).rejects.toMatchObject({ code: 'queue-missing' });
+  });
 });
