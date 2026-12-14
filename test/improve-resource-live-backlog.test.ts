@@ -14,6 +14,7 @@ import {
 } from '../src/core/improve/resource-live-backlog.js';
 import { discoverBacklog } from '../src/core/improve/discover.js';
 import { readCustomResources } from '../src/core/usage/resource-live/custom.js';
+import { RESOURCE_LIVE_STALE_MS } from '../src/core/usage/resource-live/types.js';
 import { appendUserBacklogItems, readUserBacklogItems, validBacklogItem } from '../src/core/cloud/backlog.js';
 
 const MIN = 60_000;
@@ -364,7 +365,7 @@ describe('resourceLiveBacklogItems', () => {
     const stale = await runsDir('runs-reset-stale', {
       sidecar: sidecarDoc(),
       evidence: evidenceDoc({
-        'codex-personal-reset-status': { observed_at: iso(NOW_MS - 20 * MIN), unknown_reason: 'codex-cli-too-old (<0.172.0)' },
+        'codex-personal-reset-status': { observed_at: iso(NOW_MS - RESOURCE_LIVE_STALE_MS - 5 * MIN), unknown_reason: 'codex-cli-too-old (<0.172.0)' },
       }),
     });
     expect(await items(stale)).toEqual([]);
@@ -446,8 +447,8 @@ describe('resourceLiveBacklogItems', () => {
 
   it('appends the item through discovery and dedupes on refresh', async () => {
     // discoverBacklog reads the real clock: the sidecar must be fresh at
-    // real now, and the reset-status row must sit inside the 15-minute
-    // currency bound.
+    // real now, and the reset-status row must sit inside the consumer's
+    // RESOURCE_LIVE_STALE_MS currency bound.
     const runs = join(home, '.ashlr-runs');
     await mkdir(join(runs, 'state'), { recursive: true });
     const generated = Date.now() - 60_000;

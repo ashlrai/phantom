@@ -306,7 +306,8 @@ describe('readPrivateFileTailCapped', () => {
     expect(read).not.toBeNull();
     expect(read!.truncated).toBe(true);
     expect(read!.bytes).toBe(body.length);
-    expect(read!.text).toBe(body.slice(-32));
+    // The window is the last 32 bytes plus one proof byte (see readPrivateFileTailCapped).
+    expect(read!.text).toBe(body.slice(-33));
     expect(read!.text.endsWith('newest line\n')).toBe(true);
   });
 
@@ -351,7 +352,7 @@ describe('capped readers where the platform has no O_NOFOLLOW', () => {
     writeFileSync(file, 'old\nnew\n');
     const prefs = await loadWithoutNoFollow();
     expect(prefs.readPrivateFileCapped(file, 1024)).toMatchObject({ text: 'old\nnew\n', bytes: 8, truncated: false });
-    expect(prefs.readPrivateFileTailCapped(file, 4)).toMatchObject({ text: 'new\n', bytes: 8, truncated: true });
+    expect(prefs.readPrivateFileTailCapped(file, 4)).toMatchObject({ text: '\nnew\n', bytes: 8, truncated: true });
   });
 
   it('refuses an absent name and a directory without opening them', async () => {
