@@ -288,6 +288,11 @@ describe('M30 CI workflow', () => {
     expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', 'fast-gate': 'skipped' }, undefined, revertRef)).toThrow();
     expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', ci: 'success' }, undefined, revertRef)).toThrow();
     expect(execute('workflow_dispatch', 'full', complete, undefined, 'refs/heads/revert/selftest-7')).toThrow();
+    // A workflow_dispatch of a merge queue ref (auto-revert kick for a GITHUB_TOKEN enqueue) is the same fast gate.
+    const queueRef = `refs/heads/gh-readonly-queue/master/pr-9-${'b'.repeat(40)}`;
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success' }, undefined, queueRef)).not.toThrow();
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', 'fast-gate': 'skipped' }, undefined, queueRef)).toThrow();
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', ci: 'success' }, undefined, queueRef)).toThrow();
   });
 
   it('is reusable as the canonical release verification authority', () => {
@@ -918,7 +923,7 @@ echo pending=true; exit 2
     expect(job.permissions).toBeUndefined();
     expect(job['continue-on-error']).toBeUndefined();
     expect(job['timeout-minutes']).toBeLessThanOrEqual(8);
-    expect(job.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))");
+    expect(job.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/')))");
     expect(job.env?.ASHLR_CI_BASE_SHA).toBe('${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}');
     expect(job.env?.ASHLR_CI_FAST_SCOPE).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'master-union' || '' }}");
     const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
@@ -1251,7 +1256,7 @@ echo pending=true; exit 2
     expect(jobs.classify?.needs).toBeUndefined();
     expect(jobs.classify?.if).toBeUndefined();
     expect(jobs.site?.needs).toBe('classify');
-    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')");
+    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')");
     expect(shared, 'shared Mac still requires its own complete named gate').toBeDefined();
     // Each Mac gate queues straight after classify: chaining one Mac job behind
     // another adds a whole Mac queue wait to the PR's wall clock.
@@ -1265,7 +1270,7 @@ echo pending=true; exit 2
     for (const id of ['ci', 'ci-shared-macos', 'mac-general', 'mac-isolated', 'native-macos-broker-foundation', 'windows-service-authority']) {
       expect(jobs[id]!.needs).toBe('classify');
       const push = id === 'ci' ? " && !(github.event_name == 'push' && github.ref == 'refs/heads/master')" : " && github.event_name != 'push'";
-      expect(jobs[id]!.if).toBe(`needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')`);
+      expect(jobs[id]!.if).toBe(`needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/')`);
     }
     expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 11 * * *' }]);
     expect(jobs['mac-general']!.strategy!.matrix.shard).toEqual([1, 2, 3, 4]);

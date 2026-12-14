@@ -242,6 +242,48 @@ export function settleDecision(pull) {
   return { action: 'wait', reason: String(pull.mergeStateStatus ?? 'unknown').toLowerCase() };
 }
 
+const QUEUE_BASE = 'master';
+const QUEUE_REFS_QUERY = 'query($owner:String!,$name:String!,$prefix:String!){repository(owner:$owner,name:$name){refs(refPrefix:$prefix,first:20){nodes{name target{oid}}}}}';
+
+export function queueRefsArgs(repo, number, base = QUEUE_BASE) {
+  if (!Number.isInteger(number) || number < 1) throw new Error('pull request number missing');
+  const [owner, name] = assertRepo(repo).split('/');
+  const prefix = 'refs/heads/gh-readonly-queue/' + base + '/pr-' + number + '-';
+  return ['api', 'graphql', '--raw-field', 'query=' + QUEUE_REFS_QUERY, '--raw-field', 'owner=' + owner, '--raw-field', 'name=' + name, '--raw-field', 'prefix=' + prefix];
+}
+
+/** The merge queue ref gh-readonly-queue/<base>/pr-<number>-<sha> of this pull request, or null. */
+export function queueRefFor(payload, number, base = QUEUE_BASE) {
+  const nodes = payload?.data?.repository?.refs?.nodes;
+  if (!Array.isArray(nodes) || !Number.isInteger(number) || number < 1) return null;
+  const pattern = new RegExp('^(?:refs/heads/)?gh-readonly-queue/' + base + '/pr-' + number + '-[0-9a-f]{40}$');
+  for (const node of nodes) {
+    const name = String(node?.name ?? '');
+    const sha = node?.target?.oid;
+    if (pattern.test(name) && /^[0-9a-f]{40}$/.test(sha ?? '')) {
+      return { ref: name.startsWith('refs/heads/') ? name.slice(11) : name, sha };
+    }
+  }
+  return null;
+}
+
+/** True when a merge_group or workflow_dispatch ci.yml run already exists on the queue sha. */
+export function queueChecksStarted(payload, sha) {
+  const rows = Array.isArray(payload) ? payload : payload?.workflow_runs;
+  if (!Array.isArray(rows)) return false;
+  return rows.some((run) => run?.head_sha === sha &&
+    String(run?.path ?? '').split('@')[0] === '.github/workflows/ci.yml' &&
+    (run.event === 'merge_group' || run.event === 'workflow_dispatch'));
+}
+
+export function dispatchQueueArgs(repo, ref, base = QUEUE_BASE) {
+  assertRepo(repo);
+  if (!new RegExp('^gh-readonly-queue/' + base + '/pr-[1-9][0-9]*-[0-9a-f]{40}$').test(ref ?? '')) {
+    throw new Error('refusing to dispatch outside a merge queue ref');
+  }
+  return ['workflow', 'run', 'ci.yml', '--repo', repo, '--ref', ref];
+}
+
 const MAX_ENQUEUE_TRIES = 8;
 
 /**
@@ -252,6 +294,40 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
   assertRepo(repo);
   let enqueues = 0;
   let last = 'no poll';
+  let queued = false;
+  let dispatches = 0;
+  const kicked = new Set();
+  const kickQueueChecks = async () => {
+    let entry = null;
+    try {
+      entry = queueRefFor(await read(queueRefsArgs(repo, number)), number);
+    } catch (error) {
+      log('queue ref read failed: ' + error.message);
+    }
+    if (!entry || kicked.has(entry.sha)) return;
+    let started = true;
+    try {
+      started = queueChecksStarted(await read(headRunsArgs(repo, entry.sha)), entry.sha);
+    } catch (error) {
+      log('queue run list failed: ' + error.message);
+      return;
+    }
+    kicked.add(entry.sha);
+    if (started) {
+      log('queue checks already started on ' + entry.sha);
+      return;
+    }
+    const args = dispatchQueueArgs(repo, entry.ref);
+    assertSafeCommand('gh', args);
+    try {
+      await run('gh', args);
+      dispatches += 1;
+      log('dispatched ci.yml on ' + entry.ref + ' at ' + entry.sha);
+    } catch (error) {
+      kicked.delete(entry.sha);
+      log('dispatch ci.yml on ' + entry.ref + ' failed: ' + error.message);
+    }
+  };
   const read = async (args) => JSON.parse(await run('gh', args));
   for (const delay of delays) {
     if (delay > 0) await sleep(delay * 1000);
@@ -263,9 +339,17 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
     }
     const decision = settleDecision(pull);
     last = decision.reason;
+    if (decision.action === 'done' && decision.reason === 'merged') {
+      log('settled: pull ' + number + ' merged');
+      return { result: 'merged', enqueues, dispatches };
+    }
     if (decision.action === 'done') {
-      log('settled: pull ' + number + ' ' + decision.reason);
-      return { result: decision.reason, enqueues };
+      // In the merge queue. A GITHUB_TOKEN enqueue does not start merge_group
+      // runs, so dispatch ci.yml on the queue ref when no checks started there.
+      queued = true;
+      await kickQueueChecks();
+      last = 'in-merge-queue';
+      continue;
     }
     if (decision.action === 'stop') {
       log('stopped: pull ' + number + ' ' + decision.reason);
@@ -299,6 +383,10 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
         log('enqueuePullRequest failed: ' + error.message);
       }
     }
+  }
+  if (queued) {
+    log('settled: pull ' + number + ' in-merge-queue, queue watch ended');
+    return { result: 'in-merge-queue', enqueues, dispatches };
   }
   log('timeout: pull ' + number + ' not queued, last state ' + last);
   return { result: 'timeout', enqueues, failed: true };
