@@ -11,7 +11,7 @@ import { HUB_REPOSITORY_IDENTITY } from '../src/core/authority/repository-bindin
 import { enqueueTask, readTaskQueue, recordTaskDispatch, taskQueuePath } from '../src/core/fleet/task-source.js';
 import { configureReleaseArticles, importProposedRelease, publicArticleDraft, readReleaseArticles, releaseArticlePaths,
   RELEASE_ARTICLE_REPO, RELEASE_TEASER_REPO, defaultReleaseArticlesDeps, syncReleaseArticles, type ReleaseArticlesDeps } from '../src/core/release-articles.js';
-import { parseProposedRelease, RELEASE_CI_JOBS, releaseRequiredSteps, releaseRequiredLabels, verifyPublishedRelease, verifyLatestWorkbenchRelease, publicWorkbenchRelease, defaultReleasePublicReader, type ReleasePublicReader } from '../src/core/release-public-facts.js';
+import { parseProposedRelease, RELEASE_CI_JOBS, WITHHOLD_REASONS, withholdReason, releaseRequiredSteps, releaseRequiredLabels, verifyPublishedRelease, verifyLatestWorkbenchRelease, publicWorkbenchRelease, defaultReleasePublicReader, type ReleasePublicReader } from '../src/core/release-public-facts.js';
 import { releaseGapReport, runReleaseArticlesCli } from '../src/cli/release-articles.js';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -275,7 +275,9 @@ function fixtureReader(change?: (endpoint: string, value: unknown) => unknown,
     else if (endpoint.endsWith(`/git/commits/${SOURCE}`)) value = { sha: SOURCE, tree: { sha: TREE } };
     else if (endpoint === `repos/${repository}/git/trees/${TREE}`) value = source.tree;
     else if (endpoint === `repos/${repository}/git/blobs/${source.blob.sha}`) value = source.blob;
-    else if (endpoint.includes('/actions/workflows/')) value = { total_count: 1, workflow_runs: [{ id: endpoint.includes('dependency-audit') ? 21 : 20, run_attempt: 1, head_sha: SOURCE }] };
+    else if (endpoint.includes('/actions/workflows/')) value = { total_count: 1, workflow_runs: [{ id: endpoint.includes('dependency-audit') ? 21 : 20, run_attempt: 1, head_sha: SOURCE,
+      path: endpoint.includes('dependency-audit') ? '.github/workflows/dependency-audit.yml' : '.github/workflows/ci.yml',
+      status: 'completed', conclusion: 'success', event: 'pull_request' }] };
     else if (endpoint.includes('/jobs?')) {
       const audit = endpoint.includes('/runs/21/'); const names = audit ? ['Dependency audit (root + Raycast)'] : RELEASE_CI_JOBS;
       value = { total_count: names.length, jobs: names.map((name, index) => ({ id: 100 + index, name, run_id: audit ? 21 : 20,
@@ -569,6 +571,14 @@ describe('fresh public facts are data, not saved release authority', () => {
   it('binds the exact current complete source while retaining all fifteen full qualification jobs', async () => {
     const reader = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: readFileSync(join(process.cwd(), '.github/workflows/ci.yml')) });
     expect(await verifyPublishedRelease(proposed, reader, NOW)).toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
+  });
+  it('the reviewed v4.0.0 ci.yml (sha e3a91a3b) is accepted as an exact-bytes addition', async () => {
+    const bytes = readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe('e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258');
+    const accepted = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: bytes });
+    expect(await verifyPublishedRelease(proposed, accepted, NOW)).toMatchObject({ ci: { id: 20, attempt: 1 } });
+    const edited = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: Buffer.concat([bytes, Buffer.from('# edited\n')]) });
+    expect(withholdReason(await verifyPublishedRelease(proposed, edited, NOW).catch((caught: unknown) => caught))).toBe('ci_workflow_unpinned');
   });
   it('retains the immutable C22 separate-producer workflow and its complete 24-job inventory', async () => {
     const bytes = readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-complete-c22-94ba873.yml'));
@@ -929,7 +939,7 @@ describe('fresh public facts are data, not saved release authority', () => {
       await expect(verifyPublishedRelease(proposed, reader, NOW)).rejects.toThrow(); expect(reader.npm).not.toHaveBeenCalled();
     });
   it('refuses ancillary jobs when the exact historical source does not declare them', async () => {
-    await expect(verifyPublishedRelease(proposed, fixtureReader(withAncillaryJobs), NOW)).rejects.toThrow('Unexpected qualification job inventory');
+    await expect(verifyPublishedRelease(proposed, fixtureReader(withAncillaryJobs), NOW)).rejects.toThrow('job_inventory_mismatch');
   });
   it.each(['path', 'type', 'size', 'base64', 'digest', 'utf8', 'duplicate-key', 'incomplete-pair', 'site-condition', 'classifier-command'])('refuses unbound or incompatible source workflow %s', async (kind) => {
       const current = qualificationWorkflowBytes();
@@ -1569,5 +1579,73 @@ describe('release gap report', () => {
     } });
     await expect(releaseGapReport(directory, undefined, '1.2.4')).rejects.toThrow();
     await expect(releaseGapReport(directory, undefined, '../bad')).rejects.toThrow();
+  });
+});
+
+
+describe('full CI run selection and withheld reason codes', () => {
+  const FAKE_TOKEN = ['ghp', 'FAKE'.repeat(9)].join('_');
+  const roleJobs = (runId: number, conclusion: string) => ({ total_count: RELEASE_CI_JOBS.length, jobs: RELEASE_CI_JOBS.map((name, index) => ({
+    id: 500 + index, name, run_id: runId, head_sha: SOURCE, status: 'completed', conclusion, labels: ['ubuntu-latest'], steps: [] })) });
+  const gateRun = { id: 30, run_attempt: 1, head_sha: SOURCE, path: '.github/workflows/ci.yml', status: 'completed', conclusion: 'success', event: 'workflow_dispatch' };
+  function withReleaseGateRun(extra?: (endpoint: string, value: unknown) => unknown, keepFull = true) {
+    return (endpoint: string, raw: unknown): unknown => {
+      const value = raw as Record<string, unknown>;
+      if (endpoint.includes('/actions/workflows/ci.yml/runs')) {
+        value['workflow_runs'] = [gateRun, ...(keepFull ? value['workflow_runs'] as unknown[] : [])]; value['total_count'] = (value['workflow_runs'] as unknown[]).length;
+        return value;
+      }
+      if (endpoint.includes('/runs/30/') && endpoint.includes('/jobs?')) return roleJobs(30, 'skipped');
+      return extra ? extra(endpoint, value) : value;
+    };
+  }
+  it('(a) a newer release-gate run does not hide the older full run', async () => {
+    const facts = await verifyPublishedRelease(proposed, fixtureReader(withReleaseGateRun()), NOW);
+    expect(facts.ci).toEqual({ id: 20, attempt: 1 });
+  });
+  it('(b) a release-gate run alone is withheld with no_full_ci_run and never substituted', async () => {
+    const reader = fixtureReader(withReleaseGateRun(undefined, false));
+    const error = await verifyPublishedRelease(proposed, reader, NOW).catch((caught: unknown) => caught);
+    expect(withholdReason(error)).toBe('no_full_ci_run');
+    expect(reader.npm).not.toHaveBeenCalled();
+    const ports = deps(fixtureReader(withReleaseGateRun(undefined, false), { repository: 'ashlrai/phantom', packageName: '@ashlr/phantom' })); const print = vi.fn();
+    expect(await runReleaseArticlesCli(['metadata', '--json'], ports, print)).toBe(1);
+    expect(JSON.parse(print.mock.calls[0]![0])).toMatchObject({ ok: false, code: 'no_full_ci_run' });
+  });
+  it('(c) a full run missing one inventory job is withheld with job_inventory_mismatch', async () => {
+    const reader = fixtureReader((endpoint, raw) => {
+      const value = raw as Record<string, unknown>;
+      if (endpoint.includes('/runs/20/') && endpoint.includes('/jobs?')) { (value['jobs'] as unknown[]).pop(); value['total_count'] = (value['jobs'] as unknown[]).length; }
+      return value;
+    });
+    expect(withholdReason(await verifyPublishedRelease(proposed, reader, NOW).catch((caught: unknown) => caught))).toBe('job_inventory_mismatch');
+  });
+  it('a failed newer full run is not hidden by an older green one', async () => {
+    const failedFull = { ...gateRun, id: 40, conclusion: 'failure', event: 'push' };
+    const reader = fixtureReader((endpoint, raw) => {
+      const value = raw as Record<string, unknown>;
+      if (endpoint.includes('/actions/workflows/ci.yml/runs')) { value['workflow_runs'] = [failedFull, ...(value['workflow_runs'] as unknown[])]; value['total_count'] = 2; return value; }
+      if (endpoint.includes('/runs/40/') && endpoint.includes('/jobs?')) return roleJobs(40, 'failure');
+      return value;
+    });
+    expect(withholdReason(await verifyPublishedRelease(proposed, reader, NOW).catch((caught: unknown) => caught))).toBe('full_ci_not_green');
+  });
+  it('an unreviewed ci.yml is withheld with ci_workflow_unpinned before any run is read', async () => {
+    const reader = fixtureReader(undefined, { workflowBytes: Buffer.from('name: CI\njobs:\n  classify:\n    name: Classify PR site lane\n') });
+    expect(withholdReason(await verifyPublishedRelease(proposed, reader, NOW).catch((caught: unknown) => caught))).toBe('ci_workflow_unpinned');
+  });
+  it('CLI output carries only a fixed reason code, never a thrown message or a token-shaped string', async () => {
+    const reader: ReleasePublicReader = { github: vi.fn(async () => { throw new Error(['Bearer', FAKE_TOKEN, 'https://api.github.com/x?token=' + FAKE_TOKEN].join(' ')); }),
+      npm: vi.fn(async () => { throw new Error(FAKE_TOKEN); }) };
+    for (const args of [['metadata', '--json'], ['metadata']]) {
+      const print = vi.fn();
+      expect(await runReleaseArticlesCli(args, deps(reader), print)).toBe(1);
+      const output = print.mock.calls.map(call => String(call[0])).join('\n');
+      expect(output).not.toContain(FAKE_TOKEN); expect(output).not.toContain('Bearer'); expect(output).not.toContain('https://');
+      expect(output).toContain('unknown');
+    }
+    expect(withholdReason(new Error('no_full_ci_run'))).toBe('unknown');
+    expect(withholdReason(Object.assign(new Error('x'), { reason: 'no_full_ci_run' }))).toBe('unknown');
+    expect(WITHHOLD_REASONS).toEqual(['ci_workflow_unpinned', 'no_full_ci_run', 'full_ci_not_green', 'job_inventory_mismatch', 'unknown']);
   });
 });
