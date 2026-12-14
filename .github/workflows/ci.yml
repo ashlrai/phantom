@@ -932,6 +932,9 @@ jobs:
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 1/4)
         if: needs.classify.outputs.release_pr == 'true'
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
@@ -1055,6 +1058,9 @@ jobs:
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 2/4)
         if: needs.classify.outputs.release_pr == 'true'
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
@@ -1123,6 +1129,9 @@ jobs:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Run full Windows suite (shard 3/4)
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
@@ -1183,6 +1192,9 @@ jobs:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Run full Windows suite (shard 4/4)
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
         run: |
           mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
           node scripts/test-ci.mjs "${files[@]}"
