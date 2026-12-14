@@ -24,6 +24,9 @@ on:
     # Daily install smokes only. Distinct from the six-hour cron so the full
     # matrix can require that exact schedule and stay off this run.
     - cron: "17 11 * * *"
+    # Daily full-shard native coverage (macOS and Windows), independent of the
+    # release_pr classifier. Only the fast-windows and fast-macos jobs opt in.
+    - cron: "41 5 * * *"
   # Release-gate runs (Desktop release smoke + Release suites) are started by
   # release-prep.yml once per master sha and by Auto-tag on a tag, both via
   # workflow_dispatch release_gate=true. The old half-hour schedule duplicated
@@ -826,7 +829,7 @@ jobs:
   fast-windows-1:
     name: Fast gate (windows 1/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
     # 2x the measured full-suite shard p90 (622s). A pull request that only
     # runs its affected shard finishes well inside this cap.
@@ -840,6 +843,8 @@ jobs:
       CI_FAST_BAIL: '1'
       CI_SHARD: '1/2'
       WINDOWS_FULL_SHARD: '1/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -848,7 +853,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -856,7 +861,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -864,12 +869,12 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Save dependency graph
-        if: github.event_name != 'workflow_dispatch' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -877,7 +882,7 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       - name: Select affected tests
         id: select
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
@@ -888,23 +893,23 @@ jobs:
           WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
         run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
-        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
       - name: Restore node_modules
         id: modules
-        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Save node_modules
-        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -912,16 +917,16 @@ jobs:
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Restore Windows build
         id: dist
-        if: steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Build
-        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
       - name: Save Windows build
-        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -931,7 +936,7 @@ jobs:
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 1/4)
-        if: needs.classify.outputs.release_pr == 'true'
+        if: needs.classify.outputs.release_pr == 'true' || github.event_name == 'schedule'
         env:
           # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
           ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
@@ -950,7 +955,7 @@ jobs:
   fast-windows-2:
     name: Fast gate (windows 2/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -962,6 +967,8 @@ jobs:
       CI_FAST_BAIL: '1'
       CI_SHARD: '2/2'
       WINDOWS_FULL_SHARD: '2/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -970,7 +977,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -978,7 +985,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -986,13 +993,13 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Select affected tests
         id: select
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
@@ -1009,23 +1016,23 @@ jobs:
           WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
         run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
-        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
       - name: Restore node_modules
         id: modules
-        if: github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
-        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Save node_modules
-        if: (github.event_name == 'workflow_dispatch' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1033,16 +1040,16 @@ jobs:
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Restore Windows build
         id: dist
-        if: steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        if: github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Build
-        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         run: npm run build
       - name: Save Windows build
-        if: (steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -1057,7 +1064,7 @@ jobs:
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
       - name: Run full Windows suite (shard 2/4)
-        if: needs.classify.outputs.release_pr == 'true'
+        if: needs.classify.outputs.release_pr == 'true' || github.event_name == 'schedule'
         env:
           # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
           ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
@@ -1076,7 +1083,7 @@ jobs:
   fast-windows-3:
     name: Fast gate (windows 3/4)
     needs: classify
-    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -1084,6 +1091,8 @@ jobs:
         shell: bash
     env:
       WINDOWS_FULL_SHARD: '3/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1139,7 +1148,7 @@ jobs:
   fast-windows-4:
     name: Fast gate (windows 4/4)
     needs: classify
-    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
     timeout-minutes: 21
     defaults:
@@ -1147,6 +1156,8 @@ jobs:
         shell: bash
     env:
       WINDOWS_FULL_SHARD: '4/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1202,9 +1213,10 @@ jobs:
   fast-macos:
     name: Fast gate (macos)
     needs: classify
-    if: github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true'
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: macos-latest
-    timeout-minutes: 8
+    # The daily macOS rotation slices, with the build, need more than the 8 minute release-PR cap.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 30 || 8 }}
     env:
       ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -1263,8 +1275,24 @@ jobs:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests
-        if: steps.select.outputs.mode != 'docs'
+        if: github.event_name != 'schedule' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
+      - name: Build for the daily macOS suites
+        if: github.event_name == 'schedule'
+        run: npm run build
+      - name: Run daily Mac rotation slice (general)
+        if: github.event_name == 'schedule' && needs.classify.outputs.mac_slice != ''
+        env:
+          MAC_SLICE: ${{ needs.classify.outputs.mac_slice }}
+        run: node .github/scripts/ci-mac-rotation.mjs run general
+      - name: Run daily Mac rotation slice (isolated)
+        if: github.event_name == 'schedule' && needs.classify.outputs.mac_slice != ''
+        env:
+          MAC_SLICE: ${{ needs.classify.outputs.mac_slice }}
+        run: node .github/scripts/ci-mac-rotation.mjs run isolated
+      - name: Clean disposable native launchd fixture
+        if: always() && github.event_name == 'schedule'
+        run: node scripts/cleanup-launchd-test.mjs
 
   install-smoke-linux:
     name: install smoke (linux)
@@ -1393,7 +1421,7 @@ jobs:
       - name: Require Windows jobs
         env:
           GATE_NEEDS: ${{ toJSON(needs) }}
-          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true') && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) && 'fast-windows-1,fast-windows-2' || '' }}
+          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true' || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')) && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) && 'fast-windows-1,fast-windows-2' || '' }}
         run: node .github/scripts/ci-os-gate.mjs
 
   gate-macos:
