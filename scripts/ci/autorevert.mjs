@@ -104,9 +104,27 @@ export function revertPullTitle(originalTitle) {
   return next.length <= 240 ? next : `${next.slice(0, 233).trimEnd()} (auto)`;
 }
 
-export function revertPullBody({ sha, runUrl, originalUrl }) {
+export const ROTATION_NOTICE = 'rotation required: a revert does not un-leak a key';
+
+const SECRET_SCAN_JOBS = new Set(['Secret-shape scan', 'Secret scan (diff)']);
+
+/** True when this run's secret-shape or secret-scan job failed. */
+export function secretScanFailed(payload) {
+  const rows = Array.isArray(payload) ? payload : payload?.jobs;
+  if (!Array.isArray(rows)) return false;
+  return rows.some((job) => SECRET_SCAN_JOBS.has(job?.name) && job?.conclusion === 'failure');
+}
+
+/** Accept the Actions job token from either env name gh reads. */
+export function assertRunToken(env = process.env) {
+  const token = env?.GH_TOKEN || env?.GITHUB_TOKEN;
+  if (!token) throw new Error('GITHUB_TOKEN is required');
+  return token;
+}
+
+export function revertPullBody({ sha, runUrl, originalUrl, secretLeak = false }) {
   assertSha(sha);
-  return [
+  const lines = [
     `Auto-revert of ${sha} after CI failed on master.`,
     '',
     `Failed run: ${runUrl}`,
@@ -115,7 +133,9 @@ export function revertPullBody({ sha, runUrl, originalUrl }) {
     `Autorevert-Of: ${sha}`,
     '',
     'This pull request uses the merge queue and the required checks.',
-  ].join('\n');
+  ];
+  if (secretLeak) lines.push('', ROTATION_NOTICE);
+  return lines.join('\n');
 }
 
 export function revertCommitMessage(sha, subject) {
@@ -249,6 +269,7 @@ export function planAutorevert(input) {
     sha: failedSha,
     runUrl,
     originalUrl: input.originalPull?.url ?? null,
+    secretLeak: input.secretLeak === true,
   });
   return {
     action: 'revert',
@@ -357,7 +378,7 @@ async function main() {
   const server = process.env.GITHUB_SERVER_URL ?? 'https://github.com';
   const runUrl = `${server}/${repo}/actions/runs/${runId}`;
   const mode = process.env.AUTOREVERT_MODE === 'selftest' ? 'selftest' : 'revert';
-  if (!process.env.GITHUB_TOKEN && !process.env.GH_TOKEN) throw new Error('GITHUB_TOKEN is required');
+  assertRunToken(process.env);
 
   await runCommand('gh', ['auth', 'setup-git']);
   await runCommand('git', ['config', 'user.name', 'github-actions[bot]']);
@@ -402,6 +423,7 @@ async function main() {
       originalPull: original ? { ...original, branchExists } : null,
       newerConclusion,
       existingPullNumber: await openPullNumber(repo, branch),
+      secretLeak: secretScanFailed(await runJobs(repo, runId)),
     };
   }
 
@@ -412,6 +434,14 @@ async function main() {
   }
   const done = await executePlan(plan, runCommand);
   console.log(`${done.action}: ${done.branch} pull ${done.number}`);
+}
+
+async function runJobs(repo, runId) {
+  if (!/^[0-9]+$/.test(String(runId))) return [];
+  const listed = JSON.parse(await runCommand('gh', [
+    'api', `repos/${repo}/actions/runs/${runId}/jobs?per_page=100`,
+  ]));
+  return Array.isArray(listed?.jobs) ? listed.jobs : [];
 }
 
 async function openPullNumber(repo, branch) {

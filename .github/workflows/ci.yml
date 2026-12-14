@@ -2829,23 +2829,19 @@ jobs:
           {"ref":"master","inputs":{"sha":"${GITHUB_SHA}"}}
           EOF
 
-  # Final job of this workflow. It runs only after a push to master has a
-  # failed job. The built-in GITHUB_TOKEN opens the revert pull request.
+  # Final job of this workflow. It runs only after Merge Gate fails on a
+  # push to master. The built-in GITHUB_TOKEN opens the revert pull request.
   # That push does not fire pull_request, so the job dispatches ci.yml on
   # revert/<sha>. The dispatch reports the same required check names, then
   # auto-merge enters the merge queue. No admin merge, force-push, or push
   # to master.
   autorevert:
     name: Auto-revert red master
-    needs:
-      [secret-shape, quick, clean-tree, authority-drift, fast-gate, classify,
-       fast-windows-1, fast-windows-2, fast-windows-3, fast-windows-4, fast-macos,
-       install-smoke-linux, install-smoke-windows, install-smoke-macos,
-       gate-linux, gate-windows, gate-macos, site, docs, ci, ci-shared-macos,
-       mac-general, mac-isolated, native-macos-broker-foundation, windows-service-authority,
-       secret-scan, security-gate, merge-gate, master-full, fixup-queue,
-       release-build, release-suites, release-gate-autotag]
-    if: ${{ always() && !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master' && contains(needs.*.result, 'failure') }}
+    needs: [merge-gate]
+    if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.merge-gate.result == 'failure' }}
+    concurrency:
+      group: autorevert-${{ github.sha }}
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
@@ -2861,6 +2857,7 @@ jobs:
       - name: Revert the failed master commit
         env:
           AUTOREVERT_MODE: revert
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/autorevert.mjs
 
   # Manual proof of the same pipeline. An empty commit is pushed to
@@ -2883,4 +2880,5 @@ jobs:
       - name: Open the empty-commit self-test pull request
         env:
           AUTOREVERT_MODE: selftest
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/ci/autorevert.mjs

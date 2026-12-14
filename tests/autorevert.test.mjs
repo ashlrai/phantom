@@ -5,6 +5,7 @@ import { URL } from 'node:url';
 import { parse } from 'yaml';
 import {
   applyFix,
+  assertRunToken,
   assertSafeCommand,
   autoMergeArgs,
   executePlan,
@@ -13,7 +14,10 @@ import {
   planAutorevert,
   planFixFollowUp,
   revertGitArgs,
+  revertPullBody,
   revertPullTitle,
+  ROTATION_NOTICE,
+  secretScanFailed,
   selectRevert,
   workflowDispatchArgs,
 } from '../scripts/ci/autorevert.mjs';
@@ -179,6 +183,37 @@ test('fix follow-up reopens, opens a new pull request, or comments', () => {
   });
 });
 
+test('the run token is GH_TOKEN or GITHUB_TOKEN', () => {
+  assert.equal(assertRunToken({ GH_TOKEN: 'app-token' }), 'app-token');
+  assert.equal(assertRunToken({ GITHUB_TOKEN: 'job-token' }), 'job-token');
+  assert.equal(assertRunToken({ GH_TOKEN: 'preferred', GITHUB_TOKEN: 'other' }), 'preferred');
+  assert.throws(() => assertRunToken({}), /GITHUB_TOKEN is required/);
+  assert.throws(() => assertRunToken({ GH_TOKEN: '', GITHUB_TOKEN: '' }), /GITHUB_TOKEN is required/);
+});
+
+test('a failed secret scan tells the revert pull request that rotation is required', () => {
+  const clean = revertPullBody({ sha: failed, runUrl, originalUrl: null, secretLeak: false });
+  assert.equal(clean.includes(ROTATION_NOTICE), false);
+  const leaked = revertPullBody({ sha: failed, runUrl, originalUrl: null, secretLeak: true });
+  assert.equal(leaked.includes(ROTATION_NOTICE), true);
+  assert.equal(secretScanFailed({ jobs: [
+    { name: 'Secret-shape scan', conclusion: 'failure' },
+    { name: 'Merge Gate', conclusion: 'failure' },
+  ] }), true);
+  assert.equal(secretScanFailed({ jobs: [
+    { name: 'Secret scan (diff)', conclusion: 'failure' },
+  ] }), true);
+  assert.equal(secretScanFailed({ jobs: [
+    { name: 'Secret-shape scan', conclusion: 'success' },
+    { name: 'Secret scan (diff)', conclusion: 'success' },
+    { name: 'Fast gate (typecheck + affected tests)', conclusion: 'failure' },
+  ] }), false);
+  const plan = planAutorevert({ ...base, secretLeak: true });
+  assert.match(plan.pullArgs.join('\n'), /rotation required: a revert does not un-leak a key/);
+  const quiet = planAutorevert(base);
+  assert.equal(quiet.pullArgs.join('\n').includes(ROTATION_NOTICE), false);
+});
+
 test('executePlan runs push, create, dispatch, then auto-merge', async () => {
   const plan = planAutorevert(base);
   const seen = [];
@@ -219,8 +254,16 @@ test('ci.yml dispatches revert branches through the same check names and keeps t
   assert.equal(job.name, 'Auto-revert red master');
   assert.deepEqual(job.permissions, { contents: 'write', 'pull-requests': 'write', actions: 'write' });
   assert.equal(job.environment, undefined);
-  assert.match(job.if, /contains\(needs\.\*\.result, 'failure'\)/);
+  assert.deepEqual(job.needs, ['merge-gate']);
+  assert.match(job.if, /needs\.merge-gate\.result == 'failure'/);
+  assert.match(job.if, /github\.event_name == 'push'/);
   assert.match(job.if, /github\.ref == 'refs\/heads\/master'/);
+  assert.equal(job.concurrency.group, 'autorevert-${{ github.sha }}');
+  assert.equal(job.concurrency['cancel-in-progress'], false);
+  const revertStep = job.steps.find((step) => step.name === 'Revert the failed master commit');
+  assert.equal(revertStep.env.GH_TOKEN, '${{ github.token }}');
+  const selftestStep = workflow.jobs['autorevert-selftest'].steps.find((step) => step.name === 'Open the empty-commit self-test pull request');
+  assert.equal(selftestStep.env.GH_TOKEN, '${{ github.token }}');
   assert.equal(job.steps.some((step) => String(step.uses ?? '').includes('create-github-app-token')), false);
   const checkout = job.steps.find((step) => String(step.uses ?? '').startsWith('actions/checkout@'));
   assert.match(checkout.uses, /@[0-9a-f]{40}$/);
