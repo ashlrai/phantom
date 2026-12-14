@@ -1022,6 +1022,10 @@ export function selectChangedFiles(changedPaths, existingPaths) {
       path.startsWith(CAPS_GENERATOR_PREFIX) ||
       CAPS_GENERATOR_INPUTS.has(path)),
     versionSyncCheck: changed.some((path) => VERSION_SYNC_INPUTS.has(path) || path === VERSION_SYNC_FILE),
+    // Either root manifest can stale the other's packages[''] mirror —
+    // the same pair `npm ci` compares before it installs. Deletions
+    // count: an absent manifest fails the install the same way.
+    lockfileConsistencyCheck: changed.some((path) => SHARED_MANIFEST_FILE.test(path)),
     docFactsCheck: changed.some(affectsDocFacts),
   };
 }
@@ -1756,16 +1760,22 @@ export function selectConflictScanFiles(changedPaths, existingPaths) {
  * `docs/CLI-REFERENCE.md.backup` beside the doc it copies. The class:
  * `.orig`/`.rej` from patch(1) and merge tools, `.bak`/`.backup`/`.save`
  * editor copies, vim `.swp`/`.swo`/`.swn` swaps, `.tmp`/`.temp`/`.old`
- * scratch renames, a trailing `~`, and the `<ext>-<letter><digits>` tag
- * (`foo.ts-E`, `foo.md-W2`). `git ls-files` shows the class is otherwise
+ * scratch renames, a trailing `~`, the `<ext>-<letter><digits>` tag
+ * (`foo.ts-E`, `foo.md-W2`), and the `.pre-<word>` snapshot suffix agents
+ * leave behind when they freeze a file before editing it
+ * (`docs/CLI-REFERENCE.md.pre-mods` sat committed and unreferenced —
+ * invisible to the markdown checks its `.md` twin gets). `git ls-files`
+ * shows the class is otherwise
  * empty in this repo, and .gitignore's lone `*.bak` rule cannot stop a
  * force-added or bridge-committed file. `test/fixtures/` payloads are
  * exempt — a fixture may legitimately carry a `.orig`/`.rej` name as tool
  * input — and deletions pass: removing a stray is the fix, not the
  * offense. The `-[a-z]` clause requires a dotted extension before it, so
- * extensionless names like `plan-E` stay untouched.
+ * extensionless names like `plan-E` stay untouched, and the `pre-` clause
+ * needs the literal dash plus a trailing word, so names like `foo.prepare`
+ * or `foo.premium` stay untouched.
  */
-const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old)|~|\.[^/.]+-[a-z]\d*)$/i;
+const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old|pre-[a-z][a-z0-9-]*)|~|\.[^/.]+-[a-z]\d*)$/i;
 const STRAY_BACKUP_EXEMPT = /^test\/fixtures\//;
 
 /**
@@ -2546,6 +2556,145 @@ export function runJsonlSyntaxCheck(root, files, read = readFileSync) {
     return false;
   }
   console.log('PASS jsonl syntax check');
+  return true;
+}
+
+/**
+ * The dependency sections package-lock.json's root entry mirrors from
+ * package.json — npm writes packages[''].<section> verbatim when it
+ * records the manifest, so a name→specifier map compare is the same
+ * consistency verdict `npm ci` renders before it installs.
+ */
+const LOCK_DEP_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+/** Drift lines printed before the remainder collapses to a count. */
+const LOCK_DRIFT_MAX_LINES = 12;
+
+function isJsonObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * One dependency section's manifest↔lock mirror compare. `pkg`/`lock`
+ * are the raw section values (undefined when absent — an absent section
+ * declares nothing). Every asymmetry is drift `npm ci` rejects: a spec
+ * the manifest declares that the lock root does not record, a spec the
+ * lock root records that the manifest no longer declares, or the same
+ * name pinned to different specifiers on the two sides.
+ */
+function depSectionDrift(failures, section, pkgValue, lockValue) {
+  const specs = (value, side) => {
+    if (value === undefined) return new Map();
+    if (!isJsonObject(value)) {
+      failures.push(`${side} ${section} is not an object`);
+      return null;
+    }
+    const map = new Map();
+    for (const [name, spec] of Object.entries(value)) {
+      if (typeof spec !== 'string') {
+        failures.push(`${side} ${section}.${name} spec is not a string`);
+        return null;
+      }
+      map.set(name, spec);
+    }
+    return map;
+  };
+  const pkgSpecs = specs(pkgValue, 'package.json');
+  const lockSpecs = specs(lockValue, "package-lock.json packages['']");
+  if (pkgSpecs === null || lockSpecs === null) return;
+  for (const [name, spec] of pkgSpecs) {
+    if (!lockSpecs.has(name)) failures.push(`${section}.${name} declared in package.json but absent from the lock root`);
+    else if (lockSpecs.get(name) !== spec) failures.push(`${section}.${name} spec drift: package.json "${spec}" vs lock "${lockSpecs.get(name)}"`);
+  }
+  for (const name of lockSpecs.keys()) {
+    if (!pkgSpecs.has(name)) failures.push(`${section}.${name} recorded in the lock root but absent from package.json`);
+  }
+}
+
+/**
+ * bundleDependencies/bundledDependencies are name lists, not spec
+ * maps — npm records them on the lock root as `bundleDependencies`.
+ * Compared as sorted name sets so ordering never false-fails; the
+ * pkg side accepts either spelling (they are aliases).
+ */
+function bundleDrift(failures, pkgValue, lockValue) {
+  const names = (value, side) => {
+    if (value === undefined) return new Set();
+    if (!Array.isArray(value) || value.some((name) => typeof name !== 'string')) {
+      failures.push(`${side} bundleDependencies is not a string array`);
+      return null;
+    }
+    return new Set(value);
+  };
+  const pkgNames = names(pkgValue ?? undefined, 'package.json');
+  const lockNames = names(lockValue, "package-lock.json packages['']");
+  if (pkgNames === null || lockNames === null) return;
+  for (const name of pkgNames) {
+    if (!lockNames.has(name)) failures.push(`bundleDependencies.${name} declared in package.json but absent from the lock root`);
+  }
+  for (const name of lockNames) {
+    if (!pkgNames.has(name)) failures.push(`bundleDependencies.${name} recorded in the lock root but absent from package.json`);
+  }
+}
+
+/**
+ * package.json ↔ package-lock.json dependency consistency — the install
+ * verdict `npm ci` renders ("your package.json and package-lock.json
+ * are in sync") that no grammar step covered: the .json check proves
+ * each file parses, and the version-sync check compares version
+ * fields, but a dependency edit that never ran `npm install` leaves
+ * the lock's packages[''] mirror stale and passes every local check
+ * green until CI's first `npm ci` fails — or worse, an `npm install`
+ * elsewhere silently resolves the drift. The lock root mirrors the
+ * manifest's declared specifiers verbatim, so the check is a pure
+ * JSON compare of the two files' name→spec maps (plus the
+ * bundleDependencies name list) — no npm invocation, no network, no
+ * node_modules read. It runs when either manifest changes (or is
+ * deleted — an absent manifest fails `npm ci` the same way). A
+ * missing or unparseable file, a lock with no packages[''] object,
+ * or a non-string spec is drift too: the check fails closed rather
+ * than skip, matching every sibling verdict. Locked resolved versions
+ * and integrity hashes are npm's own bookkeeping — only the declared
+ * specifiers are compared, so a lock regenerated by any npm version
+ * passes.
+ */
+export function runLockfileConsistencyCheck(root, read = readFileSync) {
+  const failures = [];
+  const load = (path) => {
+    try {
+      return { doc: JSON.parse(read(resolve(root, path), 'utf8')) };
+    } catch (error) {
+      return { error: `${path}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  };
+  const pkg = load('package.json');
+  const lock = load('package-lock.json');
+  if (pkg.error !== undefined) failures.push(pkg.error);
+  if (lock.error !== undefined) failures.push(lock.error);
+  if (failures.length === 0) {
+    if (!isJsonObject(pkg.doc)) {
+      failures.push('package.json: root is not a JSON object');
+    } else {
+      const rootEntry = isJsonObject(lock.doc) && isJsonObject(lock.doc.packages) ? lock.doc.packages[''] : undefined;
+      if (!isJsonObject(rootEntry)) {
+        failures.push("package-lock.json: packages[''] root entry is missing or not an object");
+      } else {
+        for (const section of LOCK_DEP_SECTIONS) {
+          depSectionDrift(failures, section, pkg.doc[section], rootEntry[section]);
+        }
+        bundleDrift(failures, pkg.doc.bundleDependencies ?? pkg.doc.bundledDependencies, rootEntry.bundleDependencies);
+      }
+    }
+  }
+  if (failures.length) {
+    for (const failure of failures.slice(0, LOCK_DRIFT_MAX_LINES)) {
+      console.error(`FAIL lockfile consistency check: ${failure}`);
+    }
+    if (failures.length > LOCK_DRIFT_MAX_LINES) {
+      console.error(`FAIL lockfile consistency check: … and ${failures.length - LOCK_DRIFT_MAX_LINES} more drift(s)`);
+    }
+    return false;
+  }
+  console.log('PASS lockfile consistency check');
   return true;
 }
 
@@ -5463,6 +5612,11 @@ async function main() {
     run('version sync check', 'scripts/sync-candidate-version.mjs', ['--check']);
   } else {
     console.log('PASS version sync check skipped: no version metadata or checker change');
+  }
+  if (!selection.lockfileConsistencyCheck) {
+    console.log('PASS lockfile consistency check skipped: no package manifest or lockfile change');
+  } else if (!runLockfileConsistencyCheck(root)) {
+    process.exitCode = 1;
   }
   if (githubContractTests.length === 0) {
     console.log('PASS github contract tests skipped: no .github script or contract-suite change');

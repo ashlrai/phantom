@@ -575,7 +575,11 @@ With `--json`, a failed `phm org` call prints
 `code` is `usage` (exit 2), `rejected` (the org file, join or queue was refused,
 exit 1), `not-configured` (no org.toml exists to act on — `join` and `show`
 exit 1 with `error.file` naming the probed path, the same missing-setup state
-`plan` reports as `state: "not-configured"`) or `error` (operational failure,
+`plan` reports as `state: "not-configured"`, and the envelope carries plan's
+self-serve contributor pointer fields — `repo`/`repoUrl`, `workDiscovery`,
+`readiness`, `nodeJoin`, `guide`/`guideUrl` — at top level so a first run that
+lands on join or show gets the same runnable pointers without parsing
+`error.message`) or `error` (operational failure,
 exit 1). Without `--json` the same failure is `phm org: <message>` on stderr.
 
 The leader reads `phm org plan --json` each planning pass and applies it within each

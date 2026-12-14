@@ -110,6 +110,7 @@ import { ROUTER_LINE } from '../queue/supersede.js';
 import {
   authorizedCandidatePermille,
   experimentJournalPath,
+  experimentKindHasPolicyConsumer,
   experimentKindIsPerJob,
   experimentRecordDigest,
   experimentStates,
@@ -275,6 +276,17 @@ export interface ExperimentObserveReport {
      * stays 0 by construction, not by starvation.
      */
     jobSurface: boolean;
+    /**
+     * Whether the kind's stamped arm labels reach a landed policy
+     * consumer (experiments.ts EXPERIMENT_POLICY_CONSUMER_KINDS) — a
+     * path that resolves the arm's pinned policyDigest and applies the
+     * document to the job's behavior before dispatch. jobSurface says
+     * the cohort is stamped and measured; this says the two arms
+     * actually run different policy. When false on a per-job kind the
+     * arms' deltas are task-mix noise, not a policy effect — the same
+     * distinction experiment-backlog.ts's live-exposure cell draws.
+     */
+    hasPolicyConsumer: boolean;
     /** authorizedCandidatePermille(record) — live exposure right now, 0 outside canary/expanded. */
     candidatePermille: number;
     /** experimentRecordDigest — the value the active-policy pointer pins. */
@@ -783,6 +795,7 @@ export async function observeExperiment(opts: {
       ownerScope: record.ownerScope,
       dataClass: record.dataClass,
       jobSurface: experimentKindIsPerJob(record.kind),
+      hasPolicyConsumer: experimentKindHasPolicyConsumer(record.kind),
       candidatePermille: authorizedCandidatePermille(record),
       digest: experimentRecordDigest(record),
       metric: { ...record.metric },

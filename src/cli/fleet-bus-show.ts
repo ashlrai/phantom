@@ -42,7 +42,16 @@ export async function cmdFleetBusShow(args: string[]): Promise<number> {
   // the agents bus dispatcher and the sibling fleet bus reads run before
   // their own parsers.
   if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
-  const invalid = (): number => { console.error(usage); return 2; };
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'bus-show', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet bus-show --help' } }));
+    console.error(usage); return 2;
+  };
   let json = false;
   let root: string | undefined;
   let frame: BusCli | undefined;
