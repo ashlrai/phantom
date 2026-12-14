@@ -114,7 +114,7 @@ describe('ashlr_comms_teammate_latency registration', () => {
 
   it('is advertised on the isolated fleet server in tools/list order', () => {
     const index = FLEET_MCP_TOOL_NAMES.indexOf(FLEET_TOOL_NAME);
-    expect(index).toBe(FLEET_MCP_TOOL_NAMES.indexOf('fleet_imessage_tasks') + 1);
+    expect(index).toBe(FLEET_MCP_TOOL_NAMES.indexOf('fleet_imessage_doctor') + 1);
     expect(FLEET_MCP_TOOL_NAMES[index + 1]).toBe('fleet_ci_resume_inputs');
   });
 });

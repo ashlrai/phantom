@@ -8,6 +8,7 @@ import { delimiter, dirname, join, resolve, sep, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Script } from 'node:vm';
 import { brotliDecompressSync, crc32, gunzipSync } from 'node:zlib';
+import { selectRelated } from '../.github/scripts/ci-fast-select.mjs';
 import { REAL_IO_TEST_FILES } from '../test/config/realio-lane-membership.mjs';
 import { SERIAL_CPU_TEST_FILES } from '../test/config/serial-cpu-lane-membership.mjs';
 import { colocatedBackendTestFiles, colocatedSuiteImporters, relativeImportSpecifiers } from './realio-lane-inventory.mjs';
@@ -1021,6 +1022,10 @@ export function selectChangedFiles(changedPaths, existingPaths) {
       path.startsWith(CAPS_GENERATOR_PREFIX) ||
       CAPS_GENERATOR_INPUTS.has(path)),
     versionSyncCheck: changed.some((path) => VERSION_SYNC_INPUTS.has(path) || path === VERSION_SYNC_FILE),
+    // Either root manifest can stale the other's packages[''] mirror —
+    // the same pair `npm ci` compares before it installs. Deletions
+    // count: an absent manifest fails the install the same way.
+    lockfileConsistencyCheck: changed.some((path) => SHARED_MANIFEST_FILE.test(path)),
     docFactsCheck: changed.some(affectsDocFacts),
   };
 }
@@ -1090,6 +1095,43 @@ export function selectTextReaderTests(changed, deps = {}) {
     else if (WEB_TEST_FILE.test(file)) web.push(file);
   }
   return { unit, web };
+}
+
+/**
+ * Merge Gate's related-test selection for the changed sources, minus the
+ * dependency graph verify-changed does not build locally: ci-fast-select's
+ * no-graph path — stem-name matches (`<stem>.test.ts` suites beside each
+ * changed source's name) plus direct test-file importers found by git
+ * grep, the same set preflight-fixer runs. Until this selection existed a
+ * changed `src/`, `test/` helper or `desktop/` source got a typecheck but
+ * no behavioral verdict locally — its suites ran only on the hosted
+ * gate. The result keeps ci-fast-select's own lane split and deferrals:
+ * real-I/O, serial-CPU and dist-bound suites stay in `deferred` for the
+ * lanes that own them (verify-changed never builds `dist/`), the
+ * `.github/tests` and repo `*.test.mjs` picks (`node`) stay with the
+ * contract selections this script already runs, and only existing
+ * unit-lane and web-lane vitest suites come back. The git-grep path
+ * covers direct importers only — transitive reach and the smoke set stay
+ * with Merge Gate — so the count is a floor, not the gate's full
+ * closure. `select` and `exists` are injectable for tests; a selection
+ * error propagates so the caller can warn and continue — the
+ * changed-file checks stand on their own.
+ */
+export function selectRelatedImportTests(changed, deps = {}) {
+  const paths = [...new Set(changed)].filter(Boolean);
+  if (paths.length === 0) return { unit: [], web: [], deferred: 0 };
+  const select = deps.select ?? ((paths) => selectRelated({ cwd: repoRoot, paths }));
+  const selected = select(paths);
+  const exists = deps.exists ?? ((path) => existsSync(resolve(repoRoot, path)));
+  const unit = [];
+  const web = [];
+  for (const file of selected.tests ?? []) {
+    if (UNIT_TEST_FILE.test(file) && !NON_UNIT_TEST_FILES.has(file) && exists(file)) unit.push(file);
+  }
+  for (const file of selected.web ?? []) {
+    if (WEB_TEST_FILE.test(file) && exists(file)) web.push(file);
+  }
+  return { unit, web, deferred: (selected.deferred ?? []).length };
 }
 
 /**
@@ -1718,16 +1760,22 @@ export function selectConflictScanFiles(changedPaths, existingPaths) {
  * `docs/CLI-REFERENCE.md.backup` beside the doc it copies. The class:
  * `.orig`/`.rej` from patch(1) and merge tools, `.bak`/`.backup`/`.save`
  * editor copies, vim `.swp`/`.swo`/`.swn` swaps, `.tmp`/`.temp`/`.old`
- * scratch renames, a trailing `~`, and the `<ext>-<letter><digits>` tag
- * (`foo.ts-E`, `foo.md-W2`). `git ls-files` shows the class is otherwise
+ * scratch renames, a trailing `~`, the `<ext>-<letter><digits>` tag
+ * (`foo.ts-E`, `foo.md-W2`), and the `.pre-<word>` snapshot suffix agents
+ * leave behind when they freeze a file before editing it
+ * (`docs/CLI-REFERENCE.md.pre-mods` sat committed and unreferenced —
+ * invisible to the markdown checks its `.md` twin gets). `git ls-files`
+ * shows the class is otherwise
  * empty in this repo, and .gitignore's lone `*.bak` rule cannot stop a
  * force-added or bridge-committed file. `test/fixtures/` payloads are
  * exempt — a fixture may legitimately carry a `.orig`/`.rej` name as tool
  * input — and deletions pass: removing a stray is the fix, not the
  * offense. The `-[a-z]` clause requires a dotted extension before it, so
- * extensionless names like `plan-E` stay untouched.
+ * extensionless names like `plan-E` stay untouched, and the `pre-` clause
+ * needs the literal dash plus a trailing word, so names like `foo.prepare`
+ * or `foo.premium` stay untouched.
  */
-const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old)|~|\.[^/.]+-[a-z]\d*)$/i;
+const STRAY_BACKUP_FILE = /(?:\.(?:orig|rej|bak|backup|save|swp|swo|swn|tmp|temp|old|pre-[a-z][a-z0-9-]*)|~|\.[^/.]+-[a-z]\d*)$/i;
 const STRAY_BACKUP_EXEMPT = /^test\/fixtures\//;
 
 /**
@@ -2508,6 +2556,145 @@ export function runJsonlSyntaxCheck(root, files, read = readFileSync) {
     return false;
   }
   console.log('PASS jsonl syntax check');
+  return true;
+}
+
+/**
+ * The dependency sections package-lock.json's root entry mirrors from
+ * package.json — npm writes packages[''].<section> verbatim when it
+ * records the manifest, so a name→specifier map compare is the same
+ * consistency verdict `npm ci` renders before it installs.
+ */
+const LOCK_DEP_SECTIONS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];
+/** Drift lines printed before the remainder collapses to a count. */
+const LOCK_DRIFT_MAX_LINES = 12;
+
+function isJsonObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/**
+ * One dependency section's manifest↔lock mirror compare. `pkg`/`lock`
+ * are the raw section values (undefined when absent — an absent section
+ * declares nothing). Every asymmetry is drift `npm ci` rejects: a spec
+ * the manifest declares that the lock root does not record, a spec the
+ * lock root records that the manifest no longer declares, or the same
+ * name pinned to different specifiers on the two sides.
+ */
+function depSectionDrift(failures, section, pkgValue, lockValue) {
+  const specs = (value, side) => {
+    if (value === undefined) return new Map();
+    if (!isJsonObject(value)) {
+      failures.push(`${side} ${section} is not an object`);
+      return null;
+    }
+    const map = new Map();
+    for (const [name, spec] of Object.entries(value)) {
+      if (typeof spec !== 'string') {
+        failures.push(`${side} ${section}.${name} spec is not a string`);
+        return null;
+      }
+      map.set(name, spec);
+    }
+    return map;
+  };
+  const pkgSpecs = specs(pkgValue, 'package.json');
+  const lockSpecs = specs(lockValue, "package-lock.json packages['']");
+  if (pkgSpecs === null || lockSpecs === null) return;
+  for (const [name, spec] of pkgSpecs) {
+    if (!lockSpecs.has(name)) failures.push(`${section}.${name} declared in package.json but absent from the lock root`);
+    else if (lockSpecs.get(name) !== spec) failures.push(`${section}.${name} spec drift: package.json "${spec}" vs lock "${lockSpecs.get(name)}"`);
+  }
+  for (const name of lockSpecs.keys()) {
+    if (!pkgSpecs.has(name)) failures.push(`${section}.${name} recorded in the lock root but absent from package.json`);
+  }
+}
+
+/**
+ * bundleDependencies/bundledDependencies are name lists, not spec
+ * maps — npm records them on the lock root as `bundleDependencies`.
+ * Compared as sorted name sets so ordering never false-fails; the
+ * pkg side accepts either spelling (they are aliases).
+ */
+function bundleDrift(failures, pkgValue, lockValue) {
+  const names = (value, side) => {
+    if (value === undefined) return new Set();
+    if (!Array.isArray(value) || value.some((name) => typeof name !== 'string')) {
+      failures.push(`${side} bundleDependencies is not a string array`);
+      return null;
+    }
+    return new Set(value);
+  };
+  const pkgNames = names(pkgValue ?? undefined, 'package.json');
+  const lockNames = names(lockValue, "package-lock.json packages['']");
+  if (pkgNames === null || lockNames === null) return;
+  for (const name of pkgNames) {
+    if (!lockNames.has(name)) failures.push(`bundleDependencies.${name} declared in package.json but absent from the lock root`);
+  }
+  for (const name of lockNames) {
+    if (!pkgNames.has(name)) failures.push(`bundleDependencies.${name} recorded in the lock root but absent from package.json`);
+  }
+}
+
+/**
+ * package.json ↔ package-lock.json dependency consistency — the install
+ * verdict `npm ci` renders ("your package.json and package-lock.json
+ * are in sync") that no grammar step covered: the .json check proves
+ * each file parses, and the version-sync check compares version
+ * fields, but a dependency edit that never ran `npm install` leaves
+ * the lock's packages[''] mirror stale and passes every local check
+ * green until CI's first `npm ci` fails — or worse, an `npm install`
+ * elsewhere silently resolves the drift. The lock root mirrors the
+ * manifest's declared specifiers verbatim, so the check is a pure
+ * JSON compare of the two files' name→spec maps (plus the
+ * bundleDependencies name list) — no npm invocation, no network, no
+ * node_modules read. It runs when either manifest changes (or is
+ * deleted — an absent manifest fails `npm ci` the same way). A
+ * missing or unparseable file, a lock with no packages[''] object,
+ * or a non-string spec is drift too: the check fails closed rather
+ * than skip, matching every sibling verdict. Locked resolved versions
+ * and integrity hashes are npm's own bookkeeping — only the declared
+ * specifiers are compared, so a lock regenerated by any npm version
+ * passes.
+ */
+export function runLockfileConsistencyCheck(root, read = readFileSync) {
+  const failures = [];
+  const load = (path) => {
+    try {
+      return { doc: JSON.parse(read(resolve(root, path), 'utf8')) };
+    } catch (error) {
+      return { error: `${path}: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  };
+  const pkg = load('package.json');
+  const lock = load('package-lock.json');
+  if (pkg.error !== undefined) failures.push(pkg.error);
+  if (lock.error !== undefined) failures.push(lock.error);
+  if (failures.length === 0) {
+    if (!isJsonObject(pkg.doc)) {
+      failures.push('package.json: root is not a JSON object');
+    } else {
+      const rootEntry = isJsonObject(lock.doc) && isJsonObject(lock.doc.packages) ? lock.doc.packages[''] : undefined;
+      if (!isJsonObject(rootEntry)) {
+        failures.push("package-lock.json: packages[''] root entry is missing or not an object");
+      } else {
+        for (const section of LOCK_DEP_SECTIONS) {
+          depSectionDrift(failures, section, pkg.doc[section], rootEntry[section]);
+        }
+        bundleDrift(failures, pkg.doc.bundleDependencies ?? pkg.doc.bundledDependencies, rootEntry.bundleDependencies);
+      }
+    }
+  }
+  if (failures.length) {
+    for (const failure of failures.slice(0, LOCK_DRIFT_MAX_LINES)) {
+      console.error(`FAIL lockfile consistency check: ${failure}`);
+    }
+    if (failures.length > LOCK_DRIFT_MAX_LINES) {
+      console.error(`FAIL lockfile consistency check: … and ${failures.length - LOCK_DRIFT_MAX_LINES} more drift(s)`);
+    }
+    return false;
+  }
+  console.log('PASS lockfile consistency check');
   return true;
 }
 
@@ -5195,6 +5382,7 @@ async function main() {
   let repoNodeTests = [];
   let colocatedUnitTests = [];
   let textReaderTests = { unit: [], web: [] };
+  let relatedImportTests = { unit: [], web: [], deferred: 0 };
   let conflictFiles = [];
   try {
     changed = collectChangedPaths(root, comparison);
@@ -5263,6 +5451,15 @@ async function main() {
     // gate.mjs's grep discovery and curated map give a docs or src diff
     // here the same suite verdict Merge Gate's related selection gives.
     textReaderTests = selectTextReaderTests(changed);
+    // Merge Gate's related-test selection on the git-grep path — see
+    // selectRelatedImportTests. A changed source now gets a local
+    // behavioral verdict instead of only a typecheck; selection failure
+    // warns rather than fails because the checks above stand alone.
+    try {
+      relatedImportTests = selectRelatedImportTests(changed);
+    } catch (error) {
+      console.log(`WARN related import test selection failed: ${error.message}; Merge Gate's related-test selection covers the diff`);
+    }
     console.log('PASS file selection');
     const emptyTests = emptyChangedTests(existing.map((path) => resolve(root, path)));
     if (emptyTests.length) {
@@ -5416,6 +5613,11 @@ async function main() {
   } else {
     console.log('PASS version sync check skipped: no version metadata or checker change');
   }
+  if (!selection.lockfileConsistencyCheck) {
+    console.log('PASS lockfile consistency check skipped: no package manifest or lockfile change');
+  } else if (!runLockfileConsistencyCheck(root)) {
+    process.exitCode = 1;
+  }
   if (githubContractTests.length === 0) {
     console.log('PASS github contract tests skipped: no .github script or contract-suite change');
   } else if (!run('github contract tests', '--test', githubContractTests, 600)) {
@@ -5430,12 +5632,26 @@ async function main() {
   // keep the text-reader merge from queueing it a second time there.
   const textReaderUnitFiles = textReaderTests.unit.filter(
     (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
+  // Same doc-facts dedupe as the text-reader merge: the suite already ran
+  // as its own step when docFactsCheck is on.
+  const relatedUnitFiles = relatedImportTests.unit.filter(
+    (file) => !(selection.docFactsCheck && file === DOC_FACTS_SUITE));
   // Snap-resolved suites are pure path candidates — keep only the ones
   // with a file on disk (a snapshot module can outlive its suite).
   const snapUnitFiles = snapSuitesOnDisk(root, selection.snapUnitFiles);
   const snapWebFiles = snapSuitesOnDisk(root, selection.snapWebFiles);
-  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0 && snapUnitFiles.length === 0) {
-    console.log('PASS changed unit tests skipped: no changed or text-reading vitest unit-lane suite');
+  // selectRelated re-pins the diff's own test files, so count only the
+  // suites the earlier selections did not already queue — the log lines
+  // name marginal additions, not the selector's raw output size.
+  const queuedUnitFiles = new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles, ...snapUnitFiles]);
+  const relatedAddedUnit = relatedUnitFiles.filter((file) => !queuedUnitFiles.has(file));
+  const queuedWebFiles = new Set([...selection.changedWebTestFiles, ...snapWebFiles, ...textReaderTests.web]);
+  const relatedAddedWeb = relatedImportTests.web.filter((file) => !queuedWebFiles.has(file));
+  if (relatedImportTests.deferred > 0) {
+    console.log(`PASS related import tests deferred: ${relatedImportTests.deferred} suite(s) stay with Merge Gate's real-I/O, serial-CPU or dist-bound lanes`);
+  }
+  if (selection.changedUnitTestFiles.length === 0 && colocatedUnitTests.length === 0 && textReaderUnitFiles.length === 0 && snapUnitFiles.length === 0 && relatedUnitFiles.length === 0) {
+    console.log('PASS changed unit tests skipped: no changed, text-reading or related vitest unit-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
@@ -5450,7 +5666,10 @@ async function main() {
       if (textReaderUnitFiles.length > 0) {
         console.log(`changed unit tests: ${textReaderUnitFiles.length} suite(s) read a changed file as text or walk its corpus`);
       }
-      const unitFiles = [...new Set([...selection.changedUnitTestFiles, ...colocatedUnitTests, ...textReaderUnitFiles, ...snapUnitFiles])];
+      if (relatedAddedUnit.length > 0) {
+        console.log(`changed unit tests: ${relatedAddedUnit.length} suite(s) import or name-match a changed source (Merge Gate related-test selection, no dep graph)`);
+      }
+      const unitFiles = [...new Set([...queuedUnitFiles, ...relatedAddedUnit])];
       const runFiles = unitFiles.slice(0, MAX_CHANGED_UNIT_TESTS);
       if (unitFiles.length > runFiles.length) {
         console.log(`WARN changed unit tests: running first ${runFiles.length} of ${unitFiles.length}; the rest stay with Merge Gate's related-test selection`);
@@ -5460,9 +5679,9 @@ async function main() {
       }
     }
   }
-  const webTestFiles = [...new Set([...selection.changedWebTestFiles, ...snapWebFiles, ...textReaderTests.web])];
+  const webTestFiles = [...new Set([...queuedWebFiles, ...relatedAddedWeb])];
   if (webTestFiles.length === 0) {
-    console.log('PASS changed web tests skipped: no changed or text-reading web-lane suite');
+    console.log('PASS changed web tests skipped: no changed, text-reading or related web-lane suite');
   } else {
     const vitest = vitestPreflight(root);
     if (!vitest.ok) {
@@ -5473,6 +5692,9 @@ async function main() {
       }
       if (textReaderTests.web.length > 0) {
         console.log(`changed web tests: ${textReaderTests.web.length} suite(s) read a changed file as text or walk its corpus`);
+      }
+      if (relatedAddedWeb.length > 0) {
+        console.log(`changed web tests: ${relatedAddedWeb.length} suite(s) colocate with a changed web source (Merge Gate related-test selection, no dep graph)`);
       }
       const runFiles = webTestFiles.slice(0, MAX_CHANGED_WEB_TESTS);
       if (webTestFiles.length > runFiles.length) {

@@ -426,6 +426,7 @@
 /test/enroll-secrets-offer.test.ts @masonwyatt23
 /test/enrollment-read-directory-churn.test.ts @masonwyatt23
 /test/episodic-memory.test.ts @masonwyatt23
+/test/evidence-tail-boundary.test.ts @masonwyatt23
 /test/execution-feedback-case.test.ts @masonwyatt23
 /test/execution-leases-310b.test.ts @masonwyatt23
 /test/external-skill-audit-trust-roots.test.ts @masonwyatt23
@@ -761,6 +762,7 @@
 /test/improve-genome-hub-backlog.test.ts @masonwyatt23
 /test/improve-git-contention-backlog.test.ts @masonwyatt23
 /test/improve-goal-drift-backlog.test.ts @masonwyatt23
+/test/improve-grokbot-watch-backlog.test.ts @masonwyatt23
 /test/improve-growth-backlog.test.ts @masonwyatt23
 /test/improve-guardian-repair-backlog.test.ts @masonwyatt23
 /test/improve-harness-backlog.test.ts @masonwyatt23

@@ -33,7 +33,7 @@ import type { SessionKind, SessionNode, SessionState } from './session-tree.js';
 export { sessionReply, type SessionThreadReply } from './session-reply.js';
 export { sessionTask, type SessionThreadTask } from './session-task.js';
 
-export const SESSION_THREAD_SCHEMA = 'fleet.session-thread.v1';
+const SESSION_THREAD_SCHEMA = 'fleet.session-thread.v1';
 /** Session ids: `leader`, a job id such as `RQ-FIX-1`, or a subagent id such as `sa-0123abcd`. */
 export const SESSION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** The newest bus messages, commands, changed files and leader replies a thread shows. */

@@ -429,8 +429,10 @@ same marking under their own families: `phm fleet needs --frame <cli>`
 wraps the open items and the needs-you reply-delivery receipts — every
 item and pending-reply text is agent-authored — under BEGIN/END
 UNTRUSTED NEEDS-MASON ITEMS markers with `--json` carrying it as
-`framed` beside the full view, and `phm needs-you` (list, `batch` and
-`log`; `resolve` is the action verb and takes none) wraps its rows —
+`framed` beside the full view, and `phm needs-you` — with `ashlr fleet
+needs-you` serving the same list, `batch` and `log` reads through the
+same projections and renderers (`resolve` is the action verb and takes
+none; it stays on `phm needs-you resolve --auto`) — wraps its rows —
 item titles, classifier reasons, one-tap answers and audit records —
 under BEGIN/END UNTRUSTED NEEDS-YOU LIST markers the same way, an
 unreadable ledger naming its state inside the block or answering its own
@@ -5222,7 +5224,9 @@ as `CLAUDECODE` or `CODEX_SANDBOX`), maps it to a v2 provider, and records the
 session as a runtime of the `PHM_AGENT_ID` identity. Codex, Devin and Grok name
 their existing engine runner in `src/core/fleet/bus-adapters/`; Claude Code and
 Cursor read their inbox in the live session on wake. Adapters never spawn a
-CLI. `phm agents bus adapters --json` prints the table.
+CLI. `phm agents bus adapters --json` or `phm fleet bus-adapters --json`
+prints the table — both spellings read the same `listBusCliAdapters`
+projection and `busCliAdapterLines` text.
 
 ### Migration from existing bus directories
 
@@ -6129,7 +6133,17 @@ authenticated identities; a seat message grants no claim, release,
 dispatch or execution authority, and a seat-to-seat send still needs
 both participantIds registered as bus identities — the same
 unknown-sender/unknown-recipient verdicts `ashlr_agent_bus_send`'s dm
-reports.
+reports. `ashlr fleet seat-message` is the fleet-CLI spelling of the
+same send — the verb an agent confined to `ashlr fleet` uses to speak
+AS a configured seat without shelling out to `phm` — and it dispatches
+to the same `runAgentBusSeatMessage` runner this tool does, so the
+roster pre-check, resolution, owner-notice leg, scrub and every honest
+verdict can never disagree: the identical `agent-bus.seat-message.v1`
+receipt prints as one JSON line, `--root <absolute>` retargets only the
+fleet root the send resolves while the seat store, runs dir and
+owner-thread settings stay server-owned, and the fleet exit convention
+applies — 0 on posted/duplicate/accepted/sent, 2 on invalid or usage,
+1 on any other refused or failed status.
 
 `ashlr_agent_bus_bots` and `ashlr_agent_bus_bot` (the native `phm mcp`
 gateway, read-class) close the last unserved bots read: `phm bots

@@ -23,8 +23,8 @@ export interface CommsDigestFeedItem {
 }
 
 /** Mason's target: both Gmail inboxes at 100 unread or fewer. */
-export const UNREAD_TARGET = 100;
-export const DRAFT_ALERT_MS = 12 * 60 * 60 * 1000;
+const UNREAD_TARGET = 100;
+const DRAFT_ALERT_MS = 12 * 60 * 60 * 1000;
 
 export interface CommsDigestInbox {
   address: string;

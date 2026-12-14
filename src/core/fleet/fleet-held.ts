@@ -75,10 +75,10 @@ export interface NotRunningInput {
   now: number; limit?: number;
 }
 
-export const LAUNCH_NO_FINISH_MS = 60 * 60_000;
+const LAUNCH_NO_FINISH_MS = 60 * 60_000;
 /** A finish needs this long before a missing publish counts, and stops counting after a day. */
-export const PUBLISH_GRACE_MS = 10 * 60_000;
-export const PUBLISH_WINDOW_MS = 24 * 3_600_000;
+const PUBLISH_GRACE_MS = 10 * 60_000;
+const PUBLISH_WINDOW_MS = 24 * 3_600_000;
 const KINDS: NotRunningKind[] = ['held_launch', 'idle_lane', 'launched_no_finish', 'finished_no_publish'];
 
 const named = (lane: string | null): string => lane ? lane[0]!.toUpperCase() + lane.slice(1) : 'this lane';

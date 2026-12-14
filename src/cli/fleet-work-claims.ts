@@ -20,6 +20,16 @@ const OWNER_LABEL = /^[\x21-\x7e]{1,256}$/;
 
 export async function cmdFleetWorkClaims(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'work-claims', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet work-claims --help' } }));
+    console.error(usage); return 2;
+  };
   let root: string | undefined, state: string | undefined, envelopeId: string | undefined,
     owner: string | undefined, excludeOwner: string | undefined, jobId: string | undefined,
     claimKey: string | undefined, bodyKind: string | undefined, repo: string | undefined,
@@ -41,14 +51,14 @@ export async function cmdFleetWorkClaims(args: string[]): Promise<number> {
       '--topic', '--priority', '--thread', '--in-reply-to', '--result', '--provider',
       '--status', '--tier', '--announcer', '--exclude-announcer', '--since', '--before',
       '--contains', '--limit', '--frame'].includes(key)) {
-      console.error(usage); return 2;
+      return invalid();
     }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return invalid(); }
     if (key === '--limit' && limit === undefined && /^[0-9]+$/.test(value)) {
       const parsed = Number(value);
       if (Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= BUS_WORK_CLAIMS_LIMIT_MAX) limit = parsed;
-      else { console.error(usage); return 2; }
+      else { return invalid(); }
       continue;
     }
     if (key === '--root' && root === undefined) root = value;
@@ -66,7 +76,7 @@ export async function cmdFleetWorkClaims(args: string[]): Promise<number> {
     else if (key === '--body-kind' && bodyKind === undefined && ID_LABEL.test(value)) bodyKind = value;
     else if (key === '--repo' && repo === undefined) {
       const normalized = busWorkFeedRepoKey(value);
-      if (normalized === undefined) { console.error(usage); return 2; }
+      if (normalized === undefined) { return invalid(); }
       repo = normalized;
     } else if (key === '--from' && from === undefined && ID_LABEL.test(value)) from = value;
     else if (key === '--exclude-from' && excludeFrom === undefined && ID_LABEL.test(value)) excludeFrom = value;
@@ -90,26 +100,26 @@ export async function cmdFleetWorkClaims(args: string[]): Promise<number> {
     else if (key === '--exclude-announcer' && excludeAnnouncer === undefined && ID_LABEL.test(value)) excludeAnnouncer = value;
     else if (key === '--frame' && frame === undefined && (BUS_CLIS as readonly string[]).includes(value)) {
       frame = value as BusCli;
-    } else { console.error(usage); return 2; }
+    } else { return invalid(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return invalid(); }
   // `with`+`to` is the exchange read: with no addressed agent there is no
   // exchange for the peer to pair with — the same rule every bus `--with`
   // surface enforces before any store read.
-  if (withPeer !== undefined && to === undefined) { console.error(usage); return 2; }
+  if (withPeer !== undefined && to === undefined) { return invalid(); }
   // The same --since/--before grammar every bus read takes — 15m, 2h, 1d,
   // epoch ms or an ISO time — resolved once at read start; --before is the
   // exclusive upper bound on the same receivedAt field.
   const since = sinceRaw === undefined ? undefined : parseSince(sinceRaw);
-  if (sinceRaw !== undefined && since === null) { console.error(usage); return 2; }
+  if (sinceRaw !== undefined && since === null) { return invalid(); }
   const before = beforeRaw === undefined ? undefined : parseSince(beforeRaw);
-  if (beforeRaw !== undefined && before === null) { console.error(usage); return 2; }
+  if (beforeRaw !== undefined && before === null) { return invalid(); }
   const result = listBusWorkClaims({ root, state, id: envelopeId, owner, excludeOwner, job: jobId,
     key: claimKey, bodyKind, repo, from, excludeFrom, to, with: withPeer, channel, topic,
     priority, thread, inReplyTo, result: resultOutcome, diverged: diverged || undefined,
     provider, status: jobStatus, tier, announcer, excludeAnnouncer,
     since: since ?? undefined, before: before ?? undefined, contains, limit });
-  if (result.status === 'invalid') { console.error(usage); return 2; }
+  if (result.status === 'invalid') { return invalid(); }
   if (result.status !== 'ok') {
     if (json) console.log(JSON.stringify(result));
     else for (const line of formatBusWorkClaims(result)) console.log(line);

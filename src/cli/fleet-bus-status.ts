@@ -39,20 +39,30 @@ reports its own unavailable/unknown inside the block), so it always frames.`;
 
 export async function cmdFleetBusStatus(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  // --json answers the standard read-only command envelope on stdout —
+  // {schemaVersion, command, readOnly, error:{code,message,fix}} — the same
+  // refusal shape the fleet-read verbs print, read off raw argv since the
+  // failing token can precede the flag; stderr keeps the prose usage and
+  // exit stays 2.
+  const invalid = (): number => {
+    if (args.includes('--json')) console.log(JSON.stringify({ schemaVersion: 1, command: 'bus-status', readOnly: true,
+      error: { code: 'usage', message: usage.split('\n')[0], fix: 'Run: phm fleet bus-status --help' } }));
+    console.error(usage); return 2;
+  };
   let root: string | undefined, frame: BusCli | undefined, json = false;
   for (let i = 0; i < args.length; i++) {
     const key = args[i]!;
     if (key === '--json' && !json) { json = true; continue; }
-    if (!key.startsWith('-')) { console.error(usage); return 2; }
-    if (!['--root', '--frame'].includes(key)) { console.error(usage); return 2; }
+    if (!key.startsWith('-')) { return invalid(); }
+    if (!['--root', '--frame'].includes(key)) { return invalid(); }
     const value = args[++i];
-    if (!value || value.startsWith('--')) { console.error(usage); return 2; }
+    if (!value || value.startsWith('--')) { return invalid(); }
     if (key === '--root' && root === undefined) root = value;
     else if (key === '--frame' && frame === undefined && (BUS_CLIS as readonly string[]).includes(value)) {
       frame = value as BusCli;
-    } else { console.error(usage); return 2; }
+    } else { return invalid(); }
   }
-  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { console.error(usage); return 2; }
+  if (root !== undefined && (!isAbsolute(root) || root.includes('\0'))) { return invalid(); }
   const result = await readUnifiedBusStatusWithChannelHealth(root === undefined ? {} : { root });
   const lines = formatUnifiedBusStatus(result);
   const framed = frame === undefined ? undefined : frameBusStatus(frame, lines);

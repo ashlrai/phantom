@@ -3759,6 +3759,28 @@
  *     keeps and moved drops stay context, and items emit only for
  *     the fleet's own repository since the journals describe this
  *     install's arm gate and carry no repo column;
+ *   - the Grok Bot changelog watch's recurring adverse cells: the
+ *     `<local-ts> GROKBOT_WATCH <msg>` lines
+ *     contrib/mac/grokbot_changelog_watch.py's log() appends through
+ *     the com.ashlr.grokbot-changelog-watch launchd StandardOutPath to
+ *     <runs>/logs/grokbot-changelog-watch.out.log — one deterministic
+ *     daily tick reading the public changelog RSS/HTML and docs
+ *     sources and filing new (url, heading) pairs as staged
+ *     RQ-GROKBOT-IDEA drafts under ~/.ashlr-runs/staged/changelog-ideas/
+ *     (grokbotWatchBacklogItems below). Until now nothing read the
+ *     journal: a watch whose fetches kept failing, whose RSS feed
+ *     broke shape, or whose docs pages kept failing looked identical
+ *     to a healthy quiet day while the idea intake went dark. Cells
+ *     key on the pinned adverse kinds — every-source failure, the
+ *     changelog leg's terminal failure, the docs index failure, RSS
+ *     degradation under the HTML fallback, and skipped docs pages —
+ *     and emit at three adverse rows across two distinct UTC days
+ *     inside the 7-day window; deferred filings stay designed
+ *     backpressure, healthy telemetry and off-contract lines never
+ *     become evidence, truncated tails are stated as lower bounds,
+ *     recorded text is scrubbed and capped, and items emit only for
+ *     the fleet's own repository since the journal describes this
+ *     install's idea intake and carries no repo column;
  *   - the merge-outcome reconciler's run journal: the untimestamped
  *     lines dispatchd's detached metrics-outcomes.sh spawn appends to
  *     metrics/outcomes.log under the fleet runs directory — one
@@ -4867,6 +4889,7 @@ import { restockPrecheckParkBacklogItems } from './restock-precheck-park-backlog
 import { admissionRankingBacklogItems } from './admission-ranking-backlog.js';
 import { stagedDrainBacklogItems } from './staged-drain-backlog.js';
 import { armGateBacklogItems } from './arm-gate-backlog.js';
+import { grokbotWatchBacklogItems } from './grokbot-watch-backlog.js';
 import { outcomesReconcileBacklogItems } from './outcomes-reconcile-backlog.js';
 import { recutSweepBacklogItems } from './recut-sweep-backlog.js';
 import { releaseTamperBacklogItems } from './release-tamper-backlog.js';
@@ -11092,6 +11115,18 @@ export async function discoverBacklog(repo: string, deps: DiscoverDeps = {}): Pr
   // repository inherits the items since the journals describe this
   // install's arm gate.
   await feed('armGateBacklogItems', () => armGateBacklogItems({ repo }));
+
+  // Grok Bot changelog-watch tick journal (logs/grokbot-changelog-watch.out.log
+  // under the runs dir): the com.ashlr.grokbot-changelog-watch launchd unit's
+  // daily deterministic tick — public changelog RSS/HTML + docs fetches that
+  // file new (url, heading) pairs as staged RQ-GROKBOT-IDEA drafts. Until now
+  // nothing read the journal, so a dark or degraded watch looked identical to
+  // a healthy quiet day. grokbotWatchBacklogItems emits a cell at three adverse
+  // rows across two distinct UTC days inside the 7-day window; deferred filings
+  // stay designed backpressure, healthy telemetry never becomes evidence, and
+  // only the fleet's own repository inherits the items since the journal
+  // describes this install's idea intake and carries no repo column.
+  await feed('grokbotWatchBacklogItems', () => grokbotWatchBacklogItems({ repo }));
 
   // Merge-outcome reconciler run journal (metrics/outcomes.log under
   // the runs dir): dispatchd's detached metrics-outcomes.sh spawn —
