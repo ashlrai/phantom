@@ -23,10 +23,10 @@ export const LANE_AUTH_SCHEMA = 'lanes.auth.v1';
 const LANE_AUTH_WINDOW_HOURS = 24;
 /** A blocked lane raises an Asks card only when at least this many percent of its plan would go unused. */
 const LANE_AUTH_UNUSED_PCT = 25;
-export type LaneAuthState = 'ok' | 'missing_signin' | 'expired' | 'unknown';
+type LaneAuthState = 'ok' | 'missing_signin' | 'expired' | 'unknown';
 export type Presence = 'present' | 'absent' | 'unknown';
 
-export interface LaneAuthRow {
+interface LaneAuthRow {
   lane: string;
   label: string;
   state: LaneAuthState;
@@ -43,7 +43,7 @@ export interface LaneAuthRow {
   /** True when the lane is blocked on sign-in and enough plan is going unused to raise an Asks card. */
   needs_mason: boolean;
 }
-export interface LaneAuthV1 {
+interface LaneAuthV1 {
   schema: typeof LANE_AUTH_SCHEMA;
   generated_at: string;
   window_hours: number;
@@ -52,7 +52,7 @@ export interface LaneAuthV1 {
 }
 
 export interface LaneFinish { lane: string; at: number; empty: boolean; authFailed: boolean }
-export interface LaneAuthInput {
+interface LaneAuthInput {
   nowMs: number;
   lanes: ReadonlyArray<{ lane: string; heldReason?: string | null }>;
   presence: Readonly<Record<string, Presence>>;
@@ -157,7 +157,7 @@ export async function raiseLaneAuthAsks(data: LaneAuthV1, options: { runsDir?: s
   return ids;
 }
 
-export interface PresenceProbes {
+interface PresenceProbes {
   exists?: (path: string) => boolean;
   hasEnv?: (name: string) => boolean;
   hasDevinKey?: () => Promise<boolean>;

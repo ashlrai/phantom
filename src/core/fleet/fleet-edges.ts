@@ -261,7 +261,7 @@ export interface FleetEdgesAggregate {
 }
 
 /** Routing labels are claims, not authenticated identities. Never expose message bodies. */
-export function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.now(), windowMinutes?: number,
+function projectFleetEdgesAggregate(rows: BusInboxReceipt[], now = Date.now(), windowMinutes?: number,
   addressFilter?: FleetEdgeAddressFilter, roomFilter?: FleetEdgeRoomFilter, slice?: FleetEdgeSlice): FleetEdgesAggregate {
   if (windowMinutes !== undefined) {
     if (!Number.isInteger(windowMinutes) || windowMinutes < 1 || windowMinutes > 1440) throw new Error('Minutes must be 1..1440');

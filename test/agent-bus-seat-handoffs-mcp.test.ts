@@ -258,7 +258,7 @@ describe('ashlr_agent_bus_seat_handoffs read', () => {
     const byPending = payload(await callNativeTool(NAME, { pending: true }));
     expect(byPending['seats']).toHaveLength(1);
     // eligible is the --eligible/--ineligible verdict as one JSON boolean:
-    // the draining seat apply would accept survives true, misses false.
+    // the draining seat a work handoff would accept survives true, misses false.
     const byEligible = payload(await callNativeTool(NAME, { eligible: true }));
     expect(byEligible['seats']).toHaveLength(1);
     const byIneligible = payload(await callNativeTool(NAME, { eligible: false }));
@@ -286,9 +286,9 @@ describe('ashlr_agent_bus_seat_handoffs read', () => {
     expect(byMissedRepo['filter']).toEqual({ repo: 'other/repo' });
   });
 
-  it('keeps the seats apply would refuse under eligible false — the --ineligible slice', async () => {
+  it('keeps the seats a work handoff would refuse under eligible false — the --ineligible slice', async () => {
     // helper drains with a live claim (eligible); reviewer stays active —
-    // apply refuses it, so it reports eligible false and no records.
+    // a work handoff refuses it, so it reports eligible false and no records.
     writeSeats([devinSeat(), {
       id: 'reviewer', kind: 'local', displayName: 'Rev', participantId: 'rev-bot',
       capabilities: ['review'], quota: { source: 'none' },

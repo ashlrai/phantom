@@ -409,7 +409,10 @@ export function readDispatchProductionFileTail(
     if (!safeDispatchProductionBigIntFile(before) || !sameBigIntFileSnapshot(pathBefore, before)) return null;
     const fileSize = Number(before.size);
     if (!Number.isSafeInteger(fileSize) || fileSize < 0) return null;
-    const bytes = Math.min(fileSize, maxBytes);
+    // Read one byte before the window: buffer[0] is then the proof byte —
+    // '\n' means the window opens on a line boundary and the first retained
+    // line is complete, any other byte still drops the partial prefix.
+    const bytes = Math.min(fileSize, maxBytes + 1);
     const start = Math.max(0, fileSize - bytes);
     const readPass = (): Buffer | null => {
       const buffer = Buffer.alloc(bytes);

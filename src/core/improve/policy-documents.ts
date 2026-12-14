@@ -86,8 +86,11 @@ import {
   experimentStateDir,
   experimentStates,
   readExperimentJournal,
+  readExperimentStatus,
   type ExperimentKind,
   type ExperimentRecord,
+  type ExperimentStatusEntry,
+  type ExperimentStatusReport,
 } from './experiments.js';
 
 export const POLICY_DOCUMENT_SCHEMA = 'improve.policy-document.v1' as const;
@@ -379,6 +382,76 @@ export interface PolicyArmResolution {
   revision?: string;
 }
 
+/**
+ * Whether the resolved base/candidate pair can underwrite a policy-effect
+ * reading of the arms' outcome deltas — the consistency half of the
+ * referent check resolution alone cannot supply. A digest that resolves
+ * 'stored' still names content; whether that content is a policy FOR this
+ * experiment's kind is a separate question, and a 'stored' document of a
+ * different kind belongs to another surface family entirely — the arm's
+ * measured behavior cannot be this experiment's policy effect no matter
+ * how the delta reads.
+ */
+export interface PolicyPairAssessment {
+  /** The experiment kind the pair is assessed against. */
+  kind: ExperimentKind;
+  /**
+   * Arms ('base' | 'candidate') whose stored document names a different
+   * kind than the record's — the resolved "policy" is for another surface
+   * family. Arms that did not resolve 'stored' are unresolved evidence,
+   * never counted as matches or mismatches.
+   */
+  kind_mismatch: Array<'base' | 'candidate'>;
+  /**
+   * Whether both stored documents name the same policy surface; null
+   * unless both arms resolved 'stored'. Reported, never gated — a
+   * candidate may deliberately activate a different surface of the same
+   * kind (a different weight table, a different prompt fragment).
+   */
+  surface_match: boolean | null;
+  /**
+   * Whether the resolved pair can underwrite a policy-effect reading:
+   * both digests resolve 'stored' to documents of the record's kind with
+   * no kind mismatch. false when the question is answerable but the pair
+   * fails — an arm 'missing' (its policy content does not exist, so the
+   * cohort ran the dispatch default) or a kind-mismatched document;
+   * null when the store did not read — unknown stays unknown, never a
+   * guessed verdict.
+   */
+  policy_effect_basis: boolean | null;
+}
+
+/**
+ * Assess one experiment's resolved arm pair against the record's kind.
+ * Pure: derives only from the two PolicyArmResolution values and the
+ * kind — it reads no store and writes nothing.
+ */
+export function policyPairAssessment(
+  kind: ExperimentKind,
+  base: PolicyArmResolution,
+  candidate: PolicyArmResolution,
+): PolicyPairAssessment {
+  const kindMismatch = (['base', 'candidate'] as const).filter((arm) => {
+    const r = arm === 'base' ? base : candidate;
+    return r.state === 'stored' && r.kind !== undefined && r.kind !== kind;
+  });
+  const bothStored = base.state === 'stored' && candidate.state === 'stored';
+  const surfaceMatch = bothStored && base.surface !== undefined && candidate.surface !== undefined
+    ? base.surface === candidate.surface
+    : null;
+  // 'unknown' arms mean the store read did not land — the question is
+  // unanswerable, so the verdict stays null rather than guessing. Every
+  // other non-'stored' state ('missing') is answerable evidence that the
+  // pair cannot underwrite a policy effect.
+  const assessable = base.state !== 'unknown' && candidate.state !== 'unknown';
+  return {
+    kind,
+    kind_mismatch: [...kindMismatch],
+    surface_match: surfaceMatch,
+    policy_effect_basis: !assessable ? null : bothStored && kindMismatch.length === 0,
+  };
+}
+
 export interface ExperimentPolicyResolution {
   schema: 'improve.experiment-policy-resolution.v1';
   experimentId: string;
@@ -389,13 +462,22 @@ export interface ExperimentPolicyResolution {
   store: { state: PolicyDocumentStoreRead['state']; corrupt: number };
   base: PolicyArmResolution;
   candidate: PolicyArmResolution;
+  /** The resolved pair's consistency against the record's kind — see PolicyPairAssessment. */
+  assessment: PolicyPairAssessment;
 }
 
 export type ExperimentPolicyResolutionResult =
   | { ok: true; resolution: ExperimentPolicyResolution }
   | { ok: false; reason: string };
 
-function resolveDigest(store: PolicyDocumentStoreRead, digest: string): PolicyArmResolution {
+/**
+ * Resolve one policyDigest against an already-read store — the per-arm
+ * half of experimentPolicyResolution for callers that already hold the
+ * record and the store read (experiment-observe folds it into the
+ * observe report without a second journal pass). A store that did not
+ * read leaves the digest 'unknown', never guessed.
+ */
+export function resolvePolicyDigest(store: PolicyDocumentStoreRead, digest: string): PolicyArmResolution {
   if (store.state !== 'read') return { policyDigest: digest, state: 'unknown' };
   const entry = store.entries.find((e) => e.digest === digest);
   if (!entry) return { policyDigest: digest, state: 'missing' };
@@ -425,6 +507,8 @@ export function experimentPolicyResolution(
   const record = experimentStates(journal).get(id);
   if (!record) return { ok: false, reason: 'unknown-experiment' };
   const store = readPolicyDocumentStore({ dir });
+  const base = resolvePolicyDigest(store, record.base.policyDigest);
+  const candidate = resolvePolicyDigest(store, record.candidate.policyDigest);
   return {
     ok: true,
     resolution: {
@@ -434,8 +518,71 @@ export function experimentPolicyResolution(
       kind: record.kind,
       journal: { state: 'read', rows: journal.rows.length },
       store: { state: store.state, corrupt: store.corrupt },
-      base: resolveDigest(store, record.base.policyDigest),
-      candidate: resolveDigest(store, record.candidate.policyDigest),
+      base,
+      candidate,
+      assessment: policyPairAssessment(record.kind, base, candidate),
     },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Status overview — every experiment's pinned digests resolved at once
+// ---------------------------------------------------------------------------
+
+export interface ExperimentStatusPolicyEntry extends ExperimentStatusEntry {
+  /** Per-arm resolution of the entry's pinned policyDigests against the store. */
+  policy_documents: {
+    base: PolicyArmResolution;
+    candidate: PolicyArmResolution;
+    /** The resolved pair's consistency against the entry's kind — see PolicyPairAssessment. */
+    assessment: PolicyPairAssessment;
+  };
+}
+
+export type ExperimentStatusWithPolicies = Omit<ExperimentStatusReport, 'experiments'> & {
+  /** Health of the store every policy_documents resolution read. */
+  policy_document_store: {
+    state: PolicyDocumentStoreRead['state'];
+    path: string;
+    corrupt: number;
+    documents: number;
+  };
+  experiments: ExperimentStatusPolicyEntry[];
+};
+
+/**
+ * readExperimentStatus plus the per-arm policy-document resolution
+ * experiment-observe folds for one experiment — the overview answer to
+ * "which experiments pin digests the store can name". One store read
+ * serves every entry; a store that did not read leaves every arm
+ * 'unknown', never guessed. The store sits beside the journal, resolved
+ * from the same journalPath override tests and callers pass. Read-only.
+ */
+export function readExperimentStatusWithPolicyDocuments(
+  opts: { journalPath?: string; pointerPath?: string } = {},
+): ExperimentStatusWithPolicies {
+  const journalPath = opts.journalPath ?? experimentJournalPath();
+  const report = readExperimentStatus({ journalPath, pointerPath: opts.pointerPath });
+  const store = readPolicyDocumentStore({ dir: dirname(journalPath) });
+  return {
+    ...report,
+    policy_document_store: {
+      state: store.state,
+      path: store.path,
+      corrupt: store.corrupt,
+      documents: store.entries.length,
+    },
+    experiments: report.experiments.map((entry) => {
+      const base = resolvePolicyDigest(store, entry.policyDigests.base);
+      const candidate = resolvePolicyDigest(store, entry.policyDigests.candidate);
+      return {
+        ...entry,
+        policy_documents: {
+          base,
+          candidate,
+          assessment: policyPairAssessment(entry.kind, base, candidate),
+        },
+      };
+    }),
   };
 }

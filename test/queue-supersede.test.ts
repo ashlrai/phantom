@@ -119,7 +119,8 @@ describe('phm queue supersede', () => {
       expect(await cmdQueue(['supersede', '--help'])).toBe(0);
       await rm(queue, { recursive: true });
       expect(await cmdQueue(['supersede', '--json'])).toBe(1);
-      expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({ error: 'Queue unavailable' });
+      expect(JSON.parse(String(log.mock.calls.at(-1)![0]))).toEqual({ schemaVersion: 1, command: 'supersede',
+        error: { code: 'error', message: 'Queue unavailable', fix: 'Run: phm queue supersede --help' } });
     } finally { log.mockRestore(); err.mockRestore(); }
   });
 });

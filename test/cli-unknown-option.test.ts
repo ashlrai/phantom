@@ -192,6 +192,36 @@ describe('CLI verbs refuse unknown options before side effects', () => {
     expect(r.homeEntries).toEqual([]);
   });
 
+  // The comms read verbs gated by COMMS_OPTIONS — diagnose, health, status —
+  // answer the same option-spec refusal with the same command envelope under
+  // --json, read off raw argv so it counts after the failing token; a verb
+  // without a --json mode (send-test) keeps the text refusal.
+  const commsJsonUsage: Array<{ verb: string; args: string[]; flag: string }> = [
+    { verb: 'diagnose', args: ['comms', 'diagnose', '--bogus', '--json'], flag: '--bogus' },
+    { verb: 'health', args: ['comms', 'health', '--json', '--bogus'], flag: '--bogus' },
+    { verb: 'status', args: ['comms', 'status', '--bogus', '--json'], flag: '--bogus' },
+  ];
+  for (const { verb, args, flag } of commsJsonUsage) {
+    it(`phm ${args.join(' ')} -> exit 2, typed usage envelope on stdout`, () => {
+      const r = run(args);
+      expect(r.status, r.stderr).toBe(2);
+      const envelope = JSON.parse(r.stdout);
+      expect(envelope).toMatchObject({ schemaVersion: 1, command: verb, readOnly: true,
+        error: { code: 'usage', fix: expect.stringContaining('--help') } });
+      expect(envelope.error.message).toContain(flag);
+      expect(r.stderr).not.toContain(flag);
+      expect(r.homeEntries).toEqual([]);
+    });
+  }
+
+  it('comms send-test --json keeps the text refusal — it has no --json mode', () => {
+    const r = run(['comms', 'send-test', '--json']);
+    expect(r.status, r.stderr).toBe(2);
+    expect(r.stderr).toContain('--json');
+    expect(r.stdout).toBe('');
+    expect(r.homeEntries).toEqual([]);
+  });
+
   it('enroll add --json refuses with one JSON object on stdout', () => {
     const r = run(['enroll', 'add', 'some-repo', '--locus-frm', '--json']);
     expect(r.status, r.stderr).toBe(2);

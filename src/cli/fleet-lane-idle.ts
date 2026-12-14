@@ -102,7 +102,7 @@ export async function cmdFleetLaneIdle(
   reader: LaneIdleReader = path => readFile(path, 'utf8'),
   now: number = Date.now(),
 ): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) {
+  if (args.includes('--help') || args.includes('-h')) {
     console.log(usage);
     return 0;
   }

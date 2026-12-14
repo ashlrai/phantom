@@ -8,7 +8,7 @@ import { collectFrictionTop, frictionLedgerPath, type FrictionItem } from '../co
 import { syncPickGrades } from '../core/fleet/pick-grade-sync.js';
 import { censorFromConfig, learnFleetOutcomes } from '../core/routing/outcome-learning.js';
 import { MERGE_BISECT_TAIL_BYTES, redMasterBreakageKeys, RED_MASTER_JOURNAL_RELATIVE } from '../core/improve/merge-bisect-backlog.js';
-import { readStandingRevertKeys } from '../core/improve/revert-ledger.js';
+import { standingRevertedPrKeys } from '../core/improve/reverted.js';
 import { readLedgerTail, readTerminationOutcomeRows, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../core/router/outcomes.js';
 import {
   DEFAULT_FUND_COUNT, fundedIds, parseCandidates, pickRecords, rankCandidates, readyLine,
@@ -146,7 +146,7 @@ export async function cmdSelect(args: string[], deps: SelectDeps = {}): Promise<
   // pipeline still counts as a finished attempt in the cells ranked on.
   const terminationRows = await readTerminationOutcomeRows(root, ledger, now.getTime());
   const jobsText = terminationRows === null ? ledger : ledger === null ? terminationRows : `${terminationRows}\n${ledger}`;
-  const learning = learnFleetOutcomes(events, jobsText, censorFromConfig(loadConfigReadOnly().router, now.getTime()), readStandingRevertKeys(), undefined, breakagePrKeys);
+  const learning = learnFleetOutcomes(events, jobsText, censorFromConfig(loadConfigReadOnly().router, now.getTime()), standingRevertedPrKeys(), undefined, breakagePrKeys);
   const result: SelectorResult = rankCandidates(candidates, learning, {
     count: parsed.top, rejected, exclude: fundedIds(await readCapped(picksPath) ?? ''),
   });

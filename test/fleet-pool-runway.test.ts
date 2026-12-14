@@ -160,4 +160,21 @@ describe('phm fleet pools', () => {
       expect(await cmdFleetPools(['--help'])).toBe(0);
     } finally { await rm(root, { recursive: true, force: true }); }
   });
+
+  it('answers --json usage refusals with the fleet.pools.v1 envelope on stdout', async () => {
+    const logs: string[] = [];
+    const errs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((line: unknown) => { logs.push(String(line)); });
+    vi.spyOn(console, 'error').mockImplementation((line: unknown) => { errs.push(String(line)); });
+    for (const args of [['--json', '--bogus'], ['--bogus', '--json'], ['--json', '--runs-dir', 'relative']]) {
+      logs.length = 0; errs.length = 0;
+      expect(await cmdFleetPools(args)).toBe(2);
+      expect(JSON.parse(logs[0]!)).toMatchObject({ schema: 'fleet.pools.v1', readOnly: true, error: expect.any(String) });
+      expect(errs.join('\n')).toContain('Usage: ashlr fleet pools');
+    }
+    logs.length = 0; errs.length = 0;
+    expect(await cmdFleetPools(['--bogus'])).toBe(2);
+    expect(logs).toHaveLength(0);
+    expect(errs.join('\n')).toContain('Usage: ashlr fleet pools');
+  });
 });

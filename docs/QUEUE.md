@@ -1354,6 +1354,17 @@ retry, promotion of HOLD/PROPOSED, dispatch, or merge.
 missing operands fail before mutation. All commands support `--json`, including
 errors; failures return exit code 1. `list` and JSON export do not create files.
 
+Under `--json`, a failure prints the standard command envelope
+`{schemaVersion:1, command, error:{code, message, fix}}` on stdout — the same
+shape the node, fleet and org verbs answer — for the job commands and every
+other `phm queue` verb (`stuck`, `supply`, `stats`, `report`, `yield`, `wait`,
+`batches`, `autofill`, `visits-sync`, `dedupe`, `dupcheck`, `coalesce`,
+`supersede`, `top`, `lane`, `drop`). Argument refusals carry `code: "usage"`;
+the steering verbs keep their refusal vocabulary (`job-not-found`,
+`lane-closed`, `queue-missing`, `queue-busy`, `queue-too-large`) as
+`error.code`. Text mode is unchanged: the message on stderr, the same exit
+code.
+
 ## Contract and interoperability
 
 The canonical TypeScript contract and runtime validator are in
@@ -1835,7 +1846,18 @@ holds take effect before the next dispatcher tick. A missing `HOLD` file
 means no operator holds. An unreadable file produces an error and exit 2.
 A dispatcher pause, an explicit admission stop, or a full shared fleet cap
 suppresses all lane verdicts and yields exit 0. The lane-open row count is
-still reported. Legacy snapshots without usable fleet admission evidence
+still reported. The report names the recorded stop so the empty lane list
+never reads as an evaluated all-clear: `fleet_stop`/`fleet_stop_why` carry
+the same verdict `phm fleet unfed` reports as `fleetStop`/`fleetStopWhy`
+(`admission_stopped` for a pause or tripped launch gate, `global_admission`
+for a spent fleet cap, launch budget, explicit stop or declined admission,
+with the reason assembled only from status.json's own fields), and
+`admission_closed` marks the ticks whose pause or admission evidence
+actually suppressed the verdicts — a spent launch budget records
+`global_admission` while leaving the lanes evaluated, so `lanes: []` is the
+stop's verdict only when `admission_closed` is true. Text mode prints the
+stop line in place of `No starved lanes.` whenever verdicts were
+suppressed. Legacy snapshots without usable fleet admission evidence
 retain lane-local verdicts. If admission publishes a timestamp, it must
 match `last_tick` to affect the verdict.
 `lane-starve` requires a readable `last_tick` at most 60 seconds old and no
@@ -2129,10 +2151,15 @@ unknown unless another source supplies a current reading, so it cannot keep a
 lane marked drained after reset.
 
 Each lane in the `fleet.lanes.v1` read also carries one `health` verdict:
-`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`
-or `drained` and a one-line reason that starts with the state, for example
-`starved: 5 free slots, 0 ready rows for 40 min`. When two apply the order is
-drained, held, starved, wasteful. A lane is drained when its credit is spent —
+`{ state, reason, number }` with `state` one of `ok`, `held`, `starved`, `wasteful`,
+`drained` or `unknown` and a one-line reason that starts with the state, for
+example `starved: 5 free slots, 0 ready rows for 40 min`. When two apply the
+order is drained, held, starved, wasteful. `ok` is earned by measured activity —
+a lane whose queue depth, live jobs, launches and merges all read absent has no
+evidence any detector could run on, so its verdict is `unknown` rather than a
+green ok the missing sources cannot support; any one measured signal is enough
+to earn `ok`, and the evidence-backed verdicts above still win on partial
+reads. A lane is drained when its credit is spent —
 the display percent at zero, or the launch gate's own quota verdict: the
 `status.budget` entry's `weekly_used_pct` remainder or `credits_remaining` at
 zero, the same minimum the market applies without a freshness gate of its own,

@@ -666,3 +666,42 @@ export function selectVerifiedSkills(
 
 /** Explicit alias for callers naming the rollout mode rather than the policy. */
 export const selectShadowSkills = selectVerifiedSkills;
+
+/**
+ * The exact (skillId, revision, contentHash) identities retrieval could
+ * legitimately select from this corpus right now — one proof per
+ * currently-eligible latest revision, nothing else.
+ *
+ * The shadow observer binds every recorded selection event to one of these
+ * proofs, so a selection that did not come from the verified-eligible set —
+ * a substituted selector, a stale or forged claim — records nothing. The
+ * proof carries no card content: it is the release/eligibility verdict
+ * re-derived from the same parseCard + isEligibleCard fold the selector
+ * itself applies, including the signed labelBasis credit-release token
+ * hasReleasedPostMergeCredit verifies. While
+ * POST_MERGE_CREDIT_OPERATIONAL_RELEASE stays closed every card's
+ * creditReleased parses false and this returns [] — the same dormant
+ * verdict selectVerifiedSkills reports, never a guessed proof.
+ */
+export interface SkillReleaseProof {
+  skillId: string;
+  revision: number;
+  contentHash: string;
+}
+
+export function verifiedSkillReleaseProofs(
+  cards: readonly SkillCard[] | readonly unknown[] | null | undefined,
+): SkillReleaseProof[] {
+  if (!Array.isArray(cards)) return [];
+  try {
+    return inspectCurrentCards(cards).cards
+      .filter(isEligibleCard)
+      .map((card) => ({
+        skillId: card.skillId,
+        revision: card.revision,
+        contentHash: card.contentHash,
+      }));
+  } catch {
+    return [];
+  }
+}

@@ -6,7 +6,11 @@ import {
   foldShadowSupplyJournal,
   routeShadowStarvationBacklogItems,
   routeShadowWitnessActive,
+  shadowPolicyStarvation,
+  shadowPolicyStarvationItems,
   ROUTE_SHADOW_MIN_MATCHED_EVIDENCE,
+  ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS,
+  ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS,
   ROUTE_SHADOW_STARVATION_WINDOW_MS,
   ROUTE_SHADOW_WITNESS_MIN_OBSERVED,
   shadowSupplyVerdict,
@@ -217,6 +221,84 @@ describe('routeShadowWitnessActive', () => {
   });
 });
 
+describe('per-policy support starvation', () => {
+  /**
+   * `count` insufficient_support records for `policy`, cycled across four
+   * UTC days inside the 7-day window (the window is shorter than the
+   * record bar, so records must share days) — enough distinct days to
+   * clear ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS.
+   */
+  function starvedRows(policy: string, count: number, dayOffset = 0): string[] {
+    const rows: string[] = [];
+    for (let i = 0; i < count; i++) {
+      rows.push(shadowRow(iso((dayOffset + (i % 4)) * DAY + HOUR + (i % 3) * HOUR), {
+        policy,
+        support_status: 'insufficient_support',
+        shadow_lane: 'claude',
+      }));
+    }
+    return rows;
+  }
+
+  it('tallies every registered policy in byPolicy while headline fields stay default-scoped', () => {
+    const rows = [
+      shadowRow(iso(0), { job: 'RQ-D1' }),
+      ...starvedRows('tune-weights', 3),
+      ...starvedRows('revert-rate', 2),
+    ].join('\n');
+    const fold = foldShadowSupplyJournal(rows, NOW_MS, ROUTE_SHADOW_STARVATION_WINDOW_MS);
+    // Headline supply metrics still count only class-failure-avoidance.
+    expect(fold.records).toBe(1);
+    expect(fold.supported).toBe(1);
+    expect(fold.insufficientSupport).toBe(0);
+    // byPolicy sees all three policies with their own support tallies.
+    expect(fold.byPolicy.get('class-failure-avoidance')).toMatchObject({ records: 1, supported: 1 });
+    expect(fold.byPolicy.get('tune-weights')).toMatchObject({ records: 3, supported: 0, insufficientSupport: 3 });
+    expect(fold.byPolicy.get('revert-rate')).toMatchObject({ records: 2, supported: 0, insufficientSupport: 2 });
+  });
+
+  it('flags only non-default policies past both bars with zero supported records', () => {
+    const rows = [
+      // Default policy starved too — excluded, the channel item owns it.
+      ...starvedRows('class-failure-avoidance', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS + 2, 0),
+      // tune-weights: enough records across enough days, never supported → starved.
+      ...starvedRows('tune-weights', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS, 0),
+      // revert-rate: records but one supported pick → not starved.
+      ...starvedRows('revert-rate', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS, 0),
+      shadowRow(iso(DAY), { policy: 'revert-rate', support_status: 'supported', job: 'RQ-RR1' }),
+      // publish-yield: enough days but too few records → below the bar.
+      ...starvedRows('publish-yield', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS - 1, 0),
+      // merge-latency: enough records but only one distinct day → burst, not sustained.
+      ...starvedRows('merge-latency', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS + 4, 0).map((r) =>
+        r.replace(/"at":"[^"]+"/, `"at":"${iso(HOUR)}"`)),
+    ].join('\n');
+    const fold = foldShadowSupplyJournal(rows, NOW_MS, ROUTE_SHADOW_STARVATION_WINDOW_MS);
+    const starved = shadowPolicyStarvation(fold);
+    expect(starved.map((s) => s.policy)).toEqual(['tune-weights']);
+    expect(starved[0]!.tally.records).toBe(ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS);
+    expect(starved[0]!.tally.days.size).toBeGreaterThanOrEqual(ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS);
+  });
+
+  it('emits stable per-policy items naming the policy and its tallies', () => {
+    const fold = foldShadowSupplyJournal(
+      starvedRows('tune-weights', ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS, 0).join('\n'),
+      NOW_MS, ROUTE_SHADOW_STARVATION_WINDOW_MS,
+    );
+    const items = shadowPolicyStarvationItems(fold, 'ashlrai/phantom', false);
+    expect(items).toHaveLength(1);
+    const item = items[0]!;
+    expect(validBacklogItem(item)).not.toBeNull();
+    expect(item.id).toMatch(/^route-shadow-policy-starvation-[0-9a-f]{16}$/);
+    expect(item.area).toBe('route-shadow');
+    expect(item.prompt).toContain("'tune-weights'");
+    expect(item.prompt).toContain('never formed an independent shadow pick');
+    expect(item.prompt).toContain('insufficient_support');
+    expect(item.prompt).toContain('route shadow report --policy tune-weights');
+    // A refresh over the same fold re-derives the same id.
+    expect(shadowPolicyStarvationItems(fold, 'ashlrai/phantom', false)[0]!.id).toBe(item.id);
+  });
+});
+
 describe('routeShadowStarvationBacklogItems', () => {
   let home: string;
   let saved: { HOME?: string; ASHLR_HOME?: string; ASHLR_RUNS_DIR?: string };
@@ -371,5 +453,32 @@ describe('routeShadowStarvationBacklogItems', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('emits a per-policy item even while the default channel supply is healthy', async () => {
+    // Default policy reaches the matched bar (no channel item), while
+    // tune-weights never reaches 'supported' across a sustained window.
+    const starvedTw: string[] = [];
+    for (let i = 0; i < ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS; i++) {
+      starvedTw.push(shadowRow(iso((i % 4) * DAY + HOUR + (i % 3) * HOUR), {
+        policy: 'tune-weights', support_status: 'insufficient_support', shadow_lane: 'claude',
+      }));
+    }
+    const dir = await runsDir('runs-policy-starved', {
+      explain: witnessRows(),
+      shadow: [
+        shadowRow(iso(0), { job: 'RQ-P1' }),
+        shadowRow(iso(HOUR), { job: 'RQ-P2' }),
+        shadowRow(iso(2 * HOUR), { job: 'RQ-P3' }),
+        ...starvedTw,
+      ],
+      jobs: outcomeRows({ 'RQ-P1': 'good', 'RQ-P2': 'fail', 'RQ-P3': 'good' }),
+    });
+    const items = await routeShadowStarvationBacklogItems({ repo: 'ashlrai/phantom', runsDir: dir, now: new Date(NOW_MS) });
+    // No channel item (matched evidence at the bar) — only the policy item.
+    expect(items).toHaveLength(1);
+    expect(items[0]!.id).toMatch(/^route-shadow-policy-starvation-[0-9a-f]{16}$/);
+    expect(items[0]!.prompt).toContain("'tune-weights'");
+    expect(items[0]!.prompt).toContain('never formed an independent shadow pick');
   });
 });

@@ -7,7 +7,7 @@ const usage = 'Usage: phm fleet queue-age --events <events.json> [--json]\nRead-
 const labels = { creation_to_queue: 'creation to queue', queue_to_merge: 'queue to merge', creation_to_merge: 'creation to merge' };
 
 export async function cmdFleetQueueAge(args: string[]): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }
+  if (args.includes('--help') || args.includes('-h')) { console.log(usage); return 0; }
   // A refused invocation or unreadable events file answers --json with the
   // report's own schema'd error envelope, never bare text a parser cannot read.
   const usageFail = (): number => {

@@ -57,6 +57,23 @@
  * the read src/core/improve/experiment-backlog.ts's queue-stamps cell
  * applies to every live experiment.
  *
+ * Policy referents: `policy_documents` resolves the record's pinned
+ * base/candidate policyDigests against the sibling
+ * improve.policy-document.v1 store (policy-documents.ts
+ * readPolicyDocumentStore, read from the journal's own state dir). The
+ * arm tallies measure outcome differences between stamped cohorts, but
+ * a delta is only a POLICY effect when each arm's digest names stored
+ * canonical content a consumer could apply — 'missing' or 'unknown'
+ * arms ran the dispatch default, so their delta is task-mix noise.
+ * This is the same resolution `phm improve experiment policy resolve`
+ * prints, folded into the observe report so the expand evidence an
+ * operator reads carries its own referent check. `assessment` is the
+ * referent check's second half: resolution says a digest names stored
+ * content, assessment says whether that content is a policy FOR this
+ * experiment's kind (policyPairAssessment) — a 'stored' document of
+ * another kind, or an arm whose digest never resolved, means the pair
+ * cannot underwrite a policy-effect reading of arms.deltas.
+ *
  * Honesty rules, same as every other outcome consumer:
  *  - Read-only. This module writes nothing, journals nothing, and
  *    touches no ledger — it folds evidence already recorded.
@@ -72,7 +89,7 @@
  *    same floor `expand` enforces — so an under-powered canary reads
  *    false rather than implying readiness.
  */
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import {
   foldExperimentArms,
@@ -93,6 +110,7 @@ import { ROUTER_LINE } from '../queue/supersede.js';
 import {
   authorizedCandidatePermille,
   experimentJournalPath,
+  experimentKindHasPolicyConsumer,
   experimentKindIsPerJob,
   experimentRecordDigest,
   experimentStates,
@@ -102,6 +120,14 @@ import {
   type ExperimentRecord,
   type ExperimentState,
 } from './experiments.js';
+import {
+  policyPairAssessment,
+  readPolicyDocumentStore,
+  resolvePolicyDigest,
+  type PolicyArmResolution,
+  type PolicyDocumentStoreRead,
+  type PolicyPairAssessment,
+} from './policy-documents.js';
 
 export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
@@ -171,6 +197,39 @@ export interface ExperimentArmDelta {
   control_n: number;
 }
 
+/**
+ * Per-arm policy-document resolution for the record's pinned digests —
+ * the referent check the arm tallies cannot supply. arms.deltas measures
+ * outcome differences between the stamped cohorts, but a delta only
+ * means a POLICY effect when each arm's policyDigest resolves to a
+ * stored improve.policy-document.v1 document (src/core/improve/
+ * policy-documents.ts): a 'missing' or 'unknown' arm has no canonical
+ * content for any consumer to apply, so its cohort ran whatever the
+ * dispatch default was and the delta is task-mix noise, not evidence.
+ * `store_state`/`corrupt` report the store read itself — only 'read'
+ * resolves digests; every other state leaves both arms 'unknown',
+ * never guessed.
+ */
+export interface ExperimentPolicyDocuments {
+  /** Health of the improve.policy-document.v1 store read; only 'read' resolves digests. */
+  store_state: PolicyDocumentStoreRead['state'];
+  /** Corrupt store lines the read skipped; 0 on non-'read' states. */
+  corrupt: number;
+  /** record.base.policyDigest resolved against the store. */
+  base: PolicyArmResolution;
+  /** record.candidate.policyDigest resolved against the store. */
+  candidate: PolicyArmResolution;
+  /**
+   * The resolved pair's consistency against the record's kind — the
+   * referent check's second half. Resolution says a digest names stored
+   * content; assessment says whether that content is a policy FOR this
+   * experiment's surface family, so a 'stored' document of another kind
+   * or a missing arm reads as no policy-effect basis rather than a
+   * silent pass. See PolicyPairAssessment.
+   */
+  assessment: PolicyPairAssessment;
+}
+
 export interface ExperimentObserveReport {
   schema: typeof EXPERIMENT_OBSERVE_SCHEMA;
   experiment: {
@@ -187,6 +246,17 @@ export interface ExperimentObserveReport {
      * stays 0 by construction, not by starvation.
      */
     jobSurface: boolean;
+    /**
+     * Whether the kind's stamped arm labels reach a landed policy
+     * consumer (experiments.ts EXPERIMENT_POLICY_CONSUMER_KINDS) — a
+     * path that resolves the arm's pinned policyDigest and applies the
+     * document to the job's behavior before dispatch. jobSurface says
+     * the cohort is stamped and measured; this says the two arms
+     * actually run different policy. When false on a per-job kind the
+     * arms' deltas are task-mix noise, not a policy effect — the same
+     * distinction experiment-backlog.ts's live-exposure cell draws.
+     */
+    hasPolicyConsumer: boolean;
     /** authorizedCandidatePermille(record) — live exposure right now, 0 outside canary/expanded. */
     candidatePermille: number;
     /** experimentRecordDigest — the value the active-policy pointer pins. */
@@ -270,6 +340,17 @@ export interface ExperimentObserveReport {
     deltas: ExperimentArmDelta[];
     metric_delta: ExperimentArmDelta | null;
   } | null;
+  /**
+   * Per-arm policy-document resolution for the record's pinned
+   * base/candidate policyDigests against the sibling
+   * improve.policy-document.v1 store — see ExperimentPolicyDocuments.
+   * Read from the same state dir the journal resolved under (the
+   * journalPath's parent), so a custom --journal path still finds its
+   * own store. Always present on a 'read' result: the store read is
+   * bounded and total, and a degraded store reports its own state with
+   * both arms 'unknown' rather than dropping the field.
+   */
+  policy_documents: ExperimentPolicyDocuments;
 }
 
 export type ExperimentObserveResult =
@@ -616,8 +697,17 @@ export async function observeExperiment(opts: {
   const read = await readRouterOutcomes({ runsDir: opts.runsDir });
   const labeled = read.state === 'read' ? read.outcomes.filter((o) => o.ab === opts.id) : [];
   const queueStamps = await queueStampCoverage({ experimentId: opts.id, runsDir: opts.runsDir }).catch(() => EMPTY_QUEUE_STAMPS);
+  // The policy-document store sits beside the journal (policy-documents.ts
+  // policyDocumentStorePath under the same state dir); resolving the
+  // record's pinned digests against it is what tells an operator whether
+  // the measured arms even have distinct stored policy content — a
+  // precondition for any arms.deltas row to be a policy effect rather
+  // than task-mix noise. The read is bounded and total.
+  const docStore = readPolicyDocumentStore({ dir: dirname(journalPath) });
 
   const metricColumn = experimentMetricColumn(record.metric.name);
+  const basePolicy = resolvePolicyDigest(docStore, record.base.policyDigest);
+  const candidatePolicy = resolvePolicyDigest(docStore, record.candidate.policyDigest);
   let arms: ExperimentObserveReport['arms'] = null;
   if (read.state === 'read') {
     const cells = foldExperimentArms(labeled);
@@ -643,6 +733,7 @@ export async function observeExperiment(opts: {
       ownerScope: record.ownerScope,
       dataClass: record.dataClass,
       jobSurface: experimentKindIsPerJob(record.kind),
+      hasPolicyConsumer: experimentKindHasPolicyConsumer(record.kind),
       candidatePermille: authorizedCandidatePermille(record),
       digest: experimentRecordDigest(record),
       metric: { ...record.metric },
@@ -679,6 +770,13 @@ export async function observeExperiment(opts: {
       queue_stamps: queueStamps,
     },
     arms,
+    policy_documents: {
+      store_state: docStore.state,
+      corrupt: docStore.corrupt,
+      base: basePolicy,
+      candidate: candidatePolicy,
+      assessment: policyPairAssessment(record.kind, basePolicy, candidatePolicy),
+    },
   };
   return { state: 'read', ...base, report };
 }

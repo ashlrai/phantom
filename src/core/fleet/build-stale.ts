@@ -10,8 +10,8 @@
  */
 import type { BuildLiveReport } from './build-live.js';
 
-export const BUILD_STALE_COMMITS = 50;
-export const BUILD_STALE_HOURS = 24;
+const BUILD_STALE_COMMITS = 50;
+const BUILD_STALE_HOURS = 24;
 export interface BuildStaleLimits { commits: number; hours: number }
 export const DEFAULT_BUILD_STALE_LIMITS: BuildStaleLimits = { commits: BUILD_STALE_COMMITS, hours: BUILD_STALE_HOURS };
 

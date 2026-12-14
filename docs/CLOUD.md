@@ -229,7 +229,7 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rights labelled `phantom`, evidence-backed proposals, the fleet's own
   outcome learning — recurring breakage, revert, dirty, fixup,
   empty-failure, launch-death, publish-death, pool-cap, provider-wall,
-  empty-cause, review-reject, ci-failure and low-merge
+  empty-cause, review-reject, ci-failure, low-merge and slow-merge
   patterns the
   jobs ledger and dispatch log already prove become items
   whose ids embed the stable `improve-<hash>` job id, so refreshes add only new
@@ -1858,7 +1858,8 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   rewrites to <runs>/handffs/<job>.jsonl on every `phm checkpoint
   handoff save` — rate-limit, quota-exhausted and budget signals
   beside plain checkpoints and completions (otherwise only visible
-  through `phm checkpoint handoff list|show`, the
+  through `phm checkpoint handoff list|show`,
+  `ashlr fleet session-handoffs list|show`, the
   fleet_session_handoffs MCP tool, unified-inbox, bus-status and
   bus-work-mine — point-in-time surfaces answering what one
   checkpoint says now, never what keeps happening). A (lane, signal)
@@ -2568,8 +2569,9 @@ Phantom keeps a backlog of work on itself and can hand items to cloud sessions.
   ledger). Most discovered items declare no metric, so their areas never
   leave "unmeasured"; for those, merge/revert evidence folded from the
   tasks' own post-merge records (merged task outcomes, fleet merge state,
-  the revert journal — the same checkout-free evidence `improve observe`
-  syncs) orders the unmeasured tier: areas whose carrier PRs still stand
+  the revert journal and the standing revert set `phm improve outcomes`
+  joins — the same checkout-free evidence `improve observe` syncs)
+  orders the unmeasured tier: areas whose carrier PRs still stand
   ahead of areas with none, and an area whose items keep ending in
   standing reverts drops behind the clean ones. Then built-in order.
 

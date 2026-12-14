@@ -119,8 +119,10 @@ async function readHead(path: string, bytes: number, fromEnd = false): Promise<s
   if (!info.isFile()) throw new Error('not a file');
   const handle = await open(path, 'r');
   try {
-    const start = fromEnd ? Math.max(0, info.size - bytes) : 0;
-    const buf = Buffer.alloc(Math.min(bytes, info.size - start));
+    // Read one byte before a from-end window: a '\n' proof byte means the
+    // window opens on a line boundary and the first retained line is complete.
+    const start = fromEnd ? Math.max(0, info.size - bytes - 1) : 0;
+    const buf = Buffer.alloc(fromEnd ? info.size - start : Math.min(bytes, info.size - start));
     const { bytesRead } = await handle.read(buf, 0, buf.length, start);
     const text = buf.subarray(0, bytesRead).toString('utf8');
     return fromEnd && start > 0 ? text.slice(text.indexOf('\n') + 1) : text;

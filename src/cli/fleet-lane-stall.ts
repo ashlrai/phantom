@@ -126,11 +126,18 @@ export async function cmdFleetLaneStall(args: string[], deps: FleetLaneStallDeps
   const seen = new Set<string>();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i]!;
-    if (!['--json', '--min-minutes'].includes(flag) || seen.has(flag)) { console.error(USAGE); return 2; }
+    // --json still answers with the report envelope — read off raw argv since
+    // the refusal can fire before a later --json token is consumed — so a
+    // --json consumer never parses the stderr usage text for the verdict.
+    if (!['--json', '--min-minutes'].includes(flag) || seen.has(flag)) {
+      if (args.includes('--json')) console.log(JSON.stringify({ v: 1, readOnly: true, error: USAGE.split('\n')[0] }));
+      console.error(USAGE); return 2;
+    }
     seen.add(flag);
     if (flag === '--json') { json = true; continue; }
     const raw = args[++i];
     if (raw === undefined || !/^\d+(\.\d+)?$/.test(raw) || !Number.isFinite(Number(raw))) {
+      if (args.includes('--json')) console.log(JSON.stringify({ v: 1, readOnly: true, error: '--min-minutes needs a finite nonnegative number' }));
       console.error(`error: --min-minutes needs a finite nonnegative number\n${USAGE}`); return 2;
     }
     minMinutes = Number(raw);
