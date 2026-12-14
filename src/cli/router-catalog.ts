@@ -18,6 +18,28 @@ interface Deps {
   installUnits: typeof installScheduleUnits;
   refresh: typeof refreshCatalog;
 }
+
+/** Every argument-shape refusal lands here. --json can sit after the flag
+ * that fails, so the refusal reads it off raw argv — the same rule the node
+ * and fleet dispatchers follow — and a --json caller gets the standard
+ * command envelope on stdout ({schemaVersion, command, error:{code,message,
+ * fix}}) instead of prose alone on stderr; the usage text stays on stderr
+ * and the exit code stays 2. refresh and status accept --json; schedule does
+ * not, so there --json is itself the rejected option and the refusal keeps
+ * the text form (the fleet init precedent); an unknown or missing verb gets
+ * the family envelope. status is a read report and carries readOnly; refresh
+ * can --apply and schedule --install, so their envelopes do not. */
+function catalogUsage(deps: Deps, verb: string | undefined, args: readonly string[]): number {
+  if (verb !== 'schedule' && args.includes('--json')) {
+    deps.out(JSON.stringify({ schemaVersion: 1,
+      command: verb === 'refresh' || verb === 'status' ? `router catalog ${verb}` : 'router catalog',
+      ...(verb === 'status' ? { readOnly: true } : {}),
+      error: { code: 'usage', message: ROUTER_CATALOG_USAGE, fix: 'Run: phm router catalog --help' } }));
+  }
+  deps.err(ROUTER_CATALOG_USAGE);
+  return 2;
+}
+
 export async function cmdRouterCatalog(args: string[], overrides: Partial<Deps> = {}): Promise<number> {
   const deps: Deps = {
     out: console.log, err: console.error,
@@ -32,18 +54,18 @@ export async function cmdRouterCatalog(args: string[], overrides: Partial<Deps> 
   const allowed = verb === 'schedule' ? ['--install', ...values]
     : verb === 'refresh' ? ['--json', '--apply', '--include-seats', ...values]
     : ['--json'];
-  if (!['schedule', 'refresh', 'status'].includes(verb ?? '')) { deps.err(ROUTER_CATALOG_USAGE); return 2; }
+  if (!['schedule', 'refresh', 'status'].includes(verb ?? '')) return catalogUsage(deps, verb, args);
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i]!;
-    if (!allowed.includes(flag) || flags.has(flag)) { deps.err(ROUTER_CATALOG_USAGE); return 2; }
+    if (!allowed.includes(flag) || flags.has(flag)) return catalogUsage(deps, verb, args);
     let value = '';
     if (values.includes(flag)) {
       value = rest[++i] ?? '';
-      if (!value || value.startsWith('-')) { deps.err(ROUTER_CATALOG_USAGE); return 2; }
+      if (!value || value.startsWith('-')) return catalogUsage(deps, verb, args);
     }
     flags.set(flag, value);
   }
-  if (flags.has('--hour') && (!/^\d{1,2}$/.test(flags.get('--hour')!) || Number(flags.get('--hour')) > 23)) { deps.err(ROUTER_CATALOG_USAGE); return 2; }
+  if (flags.has('--hour') && (!/^\d{1,2}$/.test(flags.get('--hour')!) || Number(flags.get('--hour')) > 23)) return catalogUsage(deps, verb, args);
   try {
     if (verb === 'schedule') {
       const units = catalogSchedule({ phmPath: deps.phmPath, platform: deps.platform, hour: flags.has('--hour') ? Number(flags.get('--hour')) : undefined });

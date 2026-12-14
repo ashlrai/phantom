@@ -7,7 +7,7 @@ import { CATALOG_SOURCE_SPECS, collectCatalogSources } from '../src/core/routing
 import { MODEL_CATALOG_PATTERNS, type CatalogPattern } from '../src/core/run/model-catalog-patterns.js';
 import { modelModeTier } from '../src/core/run/model-catalog.js';
 import { catalogSchedule } from '../src/core/routing/catalog-schedule.js';
-import { cmdRouterCatalog } from '../src/cli/router-catalog.js';
+import { cmdRouterCatalog, ROUTER_CATALOG_USAGE } from '../src/cli/router-catalog.js';
 
 const now = '2026-11-17T00:00:00.000Z';
 const empty: CatalogData = { tiers: {}, unassigned: [], unseen: {} };
@@ -209,5 +209,38 @@ describe('router catalog refresh', () => {
     expect(await cmdRouterCatalog(['schedule', '--install'], { ...deps, built: () => false })).toBe(1);
     vi.spyOn(process, 'getuid').mockReturnValue(0);
     expect(await cmdRouterCatalog(['schedule', '--install'], deps)).toBe(1);
+  });
+  it('answers --json usage failures with the typed command envelope', async () => {
+    const out = vi.fn(); const err = vi.fn();
+    const deps = { out, err, refresh: vi.fn() };
+    const envelope = (command: string, readOnly?: boolean) => JSON.stringify({
+      schemaVersion: 1, command, ...(readOnly ? { readOnly: true } : {}),
+      error: { code: 'usage', message: ROUTER_CATALOG_USAGE, fix: 'Run: phm router catalog --help' },
+    });
+    // --json can sit after the flag that fails.
+    expect(await cmdRouterCatalog(['refresh', '--bad', '--json'], deps)).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router catalog refresh'));
+    expect(err).toHaveBeenLastCalledWith(ROUTER_CATALOG_USAGE);
+    // status is a read report, so its envelope carries readOnly; refresh can
+    // --apply, so its does not.
+    expect(await cmdRouterCatalog(['status', 'extra', '--json'], deps)).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router catalog status', true));
+    // An unknown or missing verb gets the family envelope.
+    expect(await cmdRouterCatalog(['bogus', '--json'], deps)).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router catalog'));
+    expect(await cmdRouterCatalog(['--json'], deps)).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router catalog'));
+    // schedule has no --json mode, so --json there is itself the rejected
+    // option and the refusal stays text (the fleet init precedent).
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouterCatalog(['schedule', '--json'], deps)).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(ROUTER_CATALOG_USAGE);
+    // Without --json every refusal stays prose on stderr with empty stdout.
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouterCatalog(['refresh', '--bad'], deps)).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(ROUTER_CATALOG_USAGE);
+    expect(deps.refresh).not.toHaveBeenCalled();
   });
 });
