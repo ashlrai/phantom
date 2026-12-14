@@ -5,6 +5,23 @@ import { URL } from 'node:url';
 import { parse } from 'yaml';
 import {
   applyFix,
+  assessParentGate,
+  decideRevertGuard,
+  findFlagIssue,
+  flagAnnotation,
+  flagTitle,
+  collectGateHistory,
+  gateChainArgs,
+  gateStatesArgs,
+  parseGateChain,
+  parseGateStates,
+  openIssuesArgs,
+  openRevertPulls,
+  openRevertRefsArgs,
+  planFlag,
+  pushGateState,
+  flagBody,
+  flagSummary,
   approveRunArgs,
   assertRunToken,
   assertSafeCommand,
@@ -39,6 +56,12 @@ const master = sha('b');
 const repo = 'ashlrai/phantom';
 const runUrl = 'https://github.com/ashlrai/phantom/actions/runs/42';
 
+const parent = sha('c');
+const greenHistory = [
+  { sha: failed, parent, state: 'failure' },
+  { sha: parent, parent: sha('d'), state: 'success' },
+];
+
 const base = {
   mode: 'revert',
   repo,
@@ -53,6 +76,8 @@ const base = {
   newerConclusion: null,
   originalPull: null,
   existingPullNumber: null,
+  gateHistory: greenHistory,
+  openReverts: [],
 };
 
 function commandsOf(plan) {
@@ -633,6 +658,233 @@ test('a queue ref of another pull request or a malformed one is never dispatched
   }
 });
 
+// ---- revert guard ------------------------------------------------------------
+
+const suite = (event, conclusion, status = 'COMPLETED', name = 'Merge Gate', workflow = 'CI', resourcePath = '/ashlrai/phantom/actions/workflows/ci.yml') => ({
+  workflowRun: { event, workflow: { name: workflow, resourcePath } },
+  checkRuns: { nodes: [{ name, status, conclusion }] },
+});
+const node = (oid, parentOid, suites) => ({ oid, parents: { nodes: parentOid ? [{ oid: parentOid }] : [] }, checkSuites: { nodes: suites } });
+// A fake gh over a commit list: the chain query returns oids and parents, the state query returns suites.
+function fakeGh(nodes, calls = []) {
+  return async (tool, args) => {
+    assert.equal(tool, 'gh');
+    const query = args.find((arg) => arg.startsWith('query='));
+    calls.push(query);
+    if (query.includes('history(first:')) {
+      return JSON.stringify({ data: { repository: { object: { history: { nodes: nodes.map((n) => ({ oid: n.oid, parents: n.parents })) } } } } });
+    }
+    const repository = {};
+    [...query.matchAll(/(c\d+):object\(oid:"([0-9a-f]{40})"\)/g)].forEach(([, alias, oid]) => {
+      const found = nodes.find((n) => n.oid === oid);
+      repository[alias] = found ? { oid, checkSuites: found.checkSuites } : null;
+    });
+    return JSON.stringify({ data: { repository } });
+  };
+}
+const hist = (...rows) => rows.map(([s, p, state]) => ({ sha: s, parent: p, state }));
+
+test('push gate state reads only the push run of the CI Merge Gate job', () => {
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'SUCCESS')])), 'success');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('merge_group', 'SUCCESS')])), 'missing');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('workflow_dispatch', 'SUCCESS')])), 'missing');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'SUCCESS', 'COMPLETED', 'Other job')])), 'missing');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'SUCCESS', 'COMPLETED', 'Merge Gate', 'Release')])), 'missing');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'SUCCESS', 'COMPLETED', 'Merge Gate', 'CI', '/ashlrai/phantom/actions/workflows/other.yml')])), 'missing');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'FAILURE')])), 'failure');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'TIMED_OUT')])), 'failure');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'CANCELLED')])), 'cancelled');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'SKIPPED')])), 'cancelled');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', null, 'IN_PROGRESS')])), 'pending');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', null, 'QUEUED')])), 'pending');
+  assert.equal(pushGateState(node(sha('1'), null, [suite('push', 'FAILURE'), suite('push', 'SUCCESS')])), 'success');
+  assert.equal(pushGateState({}), 'missing');
+});
+
+test('the parent gate must be a completed push success, each other state skips with its own reason', () => {
+  const ok = assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure'], [parent, sha('d'), 'success']) });
+  assert.deepEqual(ok, { ok: true, lastGreen: parent });
+  for (const [state, reason] of [['failure', 'parent-gate-red'], ['missing', 'parent-gate-missing'], ['cancelled', 'parent-gate-cancelled'], ['pending', 'parent-gate-pending']]) {
+    const got = assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure'], [parent, sha('d'), state]) });
+    assert.equal(got.ok, false, state);
+    assert.equal(got.reason, reason, state);
+    assert.equal(got.flag, undefined, state + ' parent with no green ancestor in the window has no range to flag');
+  }
+  assert.equal(assessParentGate({ failedSha: failed, history: null }).reason, 'gate-history-unreadable');
+  assert.equal(assessParentGate({ failedSha: failed, history: [] }).reason, 'gate-history-unreadable');
+  assert.equal(assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure']) }).reason, 'gate-history-unreadable');
+  assert.equal(assessParentGate({ failedSha: failed, history: hist([failed, null, 'failure']) }).reason, 'no-parent-commit');
+});
+
+test('a red parent over a green ancestor is master already red: skip, no flag', () => {
+  const got = assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure'], [parent, sha('d'), 'failure'], [sha('d'), sha('e'), 'success']) });
+  assert.deepEqual(got, { ok: false, reason: 'parent-gate-red', lastGreen: sha('d') });
+});
+
+test('a push run gap between the last green sha and the failure flags the range', () => {
+  const got = assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure'], [parent, sha('d'), 'missing'], [sha('d'), sha('e'), 'success']) });
+  assert.equal(got.reason, 'culprit-unclear');
+  assert.deepEqual(got.flag, { lastGreen: sha('d'), sha: failed, suspects: [{ sha: parent, state: 'missing' }, { sha: failed, state: 'failed-here' }] });
+  const cancelled = assessParentGate({ failedSha: failed, history: hist([failed, parent, 'failure'], [parent, sha('d'), 'cancelled'], [sha('d'), null, 'success']) });
+  assert.equal(cancelled.reason, 'culprit-unclear');
+});
+
+test('the open revert cap counts every revert/ pull request except this commit own branch', () => {
+  const history = greenHistory;
+  assert.deepEqual(decideRevertGuard({ failedSha: failed, history, openReverts: [] }), { action: 'revert', lastGreen: parent });
+  const capped = decideRevertGuard({ failedSha: failed, history, openReverts: [{ number: 9, headRefName: 'revert/' + sha('f') }] });
+  assert.deepEqual(capped, { action: 'skip', reason: 'revert-pr-open', openNumbers: [9] });
+  assert.equal(decideRevertGuard({ failedSha: failed, history, openReverts: [{ number: 9, headRefName: 'revert/selftest-5' }] }).reason, 'revert-pr-open');
+  assert.equal(decideRevertGuard({ failedSha: failed, history, openReverts: [{ number: 9, headRefName: 'revert/' + failed }] }).action, 'revert');
+  assert.equal(decideRevertGuard({ failedSha: failed, history, openReverts: null }).reason, 'open-reverts-unreadable');
+  assert.equal(decideRevertGuard({ failedSha: failed, history: null, openReverts: [] }).reason, 'gate-history-unreadable');
+});
+
+test('the plan reverts only after a green parent push run and fails closed without the guard inputs', () => {
+  assert.equal(planAutorevert(base).action, 'revert');
+  const red = planAutorevert({ ...base, gateHistory: hist([failed, parent, 'failure'], [parent, sha('d'), 'failure']) });
+  assert.deepEqual([red.action, red.reason, red.prepare], ['skip', 'parent-gate-red', []]);
+  assert.equal(planAutorevert({ ...base, gateHistory: hist([failed, parent, 'failure'], [parent, sha('d'), 'pending']) }).reason, 'parent-gate-pending');
+  assert.equal(planAutorevert({ ...base, gateHistory: undefined }).reason, 'gate-history-unreadable');
+  assert.equal(planAutorevert({ ...base, openReverts: undefined }).reason, 'open-reverts-unreadable');
+  const capped = planAutorevert({ ...base, openReverts: [{ number: 3, headRefName: 'revert/' + sha('f') }] });
+  assert.deepEqual([capped.action, capped.reason, capped.pullArgs], ['skip', 'revert-pr-open', null]);
+  const reuse = planAutorevert({ ...base, existingPullNumber: 15, openReverts: [{ number: 15, headRefName: 'revert/' + failed }] });
+  assert.equal(reuse.action, 'reuse');
+  const loop = planAutorevert({ ...base, message: 'revert: fix: landing gear (auto)\n', gateHistory: null });
+  assert.equal(loop.reason, 'auto-revert-loop');
+  const moved = planAutorevert({ ...base, masterSha: master, newerConclusion: 'success', gateHistory: null });
+  assert.equal(moved.reason, 'superseded-by-green-master');
+});
+
+test('a culprit with no push run and four red commits after it gives 0 reverts and 1 flag', async () => {
+  // Newest first: d4 d3 d2 d1 are red, culprit c never got a push run, g is the last green.
+  const [g, c, d1, d2, d3, d4] = ['1', '2', '3', '4', '5', '6'].map(sha);
+  const nodes = [
+    node(d4, d3, [suite('merge_group', 'SUCCESS'), suite('push', 'FAILURE')]),
+    node(d3, d2, [suite('merge_group', 'SUCCESS'), suite('push', 'FAILURE')]),
+    node(d2, d1, [suite('merge_group', 'SUCCESS'), suite('push', 'FAILURE')]),
+    node(d1, c, [suite('merge_group', 'SUCCESS'), suite('push', 'FAILURE')]),
+    node(c, g, [suite('merge_group', 'SUCCESS')]),
+    node(g, sha('0'), [suite('merge_group', 'SUCCESS'), suite('push', 'SUCCESS')]),
+  ];
+  const history = await collectGateHistory({ repo, failedSha: d4, run: fakeGh(nodes) });
+  assert.deepEqual(history.map((row) => row.state), ['failure', 'failure', 'failure', 'failure', 'missing', 'success']);
+  let reverts = 0;
+  const issues = [];
+  let opened = 0;
+  for (const failedSha of [d1, d2, d3, d4]) {
+    const plan = planAutorevert({ ...base, failedSha, masterSha: d4, newerConclusion: 'failure', gateHistory: history, openReverts: [] });
+    if (plan.action === 'revert') reverts += 1;
+    assert.equal(plan.action, 'skip', failedSha);
+    assert.equal(plan.reason, 'culprit-unclear', failedSha);
+    assert.equal(plan.flag.lastGreen, g);
+    const outcome = planFlag(plan.flag, issues, runUrl);
+    if (outcome.action === 'open') {
+      opened += 1;
+      issues.push({ number: 100 + opened, title: outcome.title });
+    } else {
+      assert.equal(outcome.number, 101);
+    }
+  }
+  assert.equal(reverts, 0);
+  assert.equal(opened, 1);
+  assert.equal(issues[0].title, 'auto-revert: master red, culprit unclear (' + g.slice(0, 12) + '..' + d1.slice(0, 12) + ')');
+  const plan = planAutorevert({ ...base, failedSha: d4, masterSha: d4, gateHistory: history, openReverts: [] });
+  assert.deepEqual(plan.flag.suspects.map((row) => row.sha), [d3, d2, d1, c, d4]);
+  assert.match(flagAnnotation(plan.flag), /^::error::auto-revert skipped, culprit unclear: last green push Merge Gate is 1{40}, suspect range 1{12}\.\.6{12} \(5 commits\)$/);
+});
+
+test('flag issue text names the last green sha and the suspects, and dedupes on the last green sha', () => {
+  const flag = { lastGreen: sha('1'), sha: failed, suspects: [{ sha: parent, state: 'missing' }, { sha: failed, state: 'failed-here' }] };
+  assert.equal(flagTitle(flag), 'auto-revert: master red, culprit unclear (111111111111..aaaaaaaaaaaa)');
+  const body = flagBody(flag, runUrl);
+  assert.match(body, new RegExp('Last green push Merge Gate: ' + sha('1')));
+  assert.match(body, new RegExp('- ' + parent + ' push Merge Gate: missing'));
+  assert.match(body, new RegExp('- ' + failed + ' failed in this run'));
+  assert.match(body, /actions\/runs\/42/);
+  const summary = flagSummary(flag, { action: 'exists', number: 7 });
+  assert.match(summary, /issue #7 already open/);
+  assert.match(flagSummary(flag, { action: 'open' }), /issue opened/);
+  for (const text of [body, summary, flagAnnotation(flag), flagTitle(flag)]) assert.equal(text.includes('\u2014'), false);
+  assert.equal(findFlagIssue([{ number: 5, title: 'other' }], flag), null);
+  assert.equal(findFlagIssue([{ number: 9, title: flagTitle({ ...flag, sha: sha('9') }) }, { number: 6, title: flagTitle(flag) }], flag).number, 6);
+  assert.equal(findFlagIssue([{ number: 9, title: flagTitle({ lastGreen: sha('2'), sha: failed }) }], flag), null);
+  const open = planFlag(flag, [], runUrl);
+  assert.deepEqual(open.args.slice(0, 3), ['issue', 'create', '--title']);
+  assert.equal(planFlag(flag, [{ number: 4, title: flagTitle(flag) }], runUrl).action, 'exists');
+  for (const args of [open.args]) assertSafeCommand('gh', args);
+});
+
+test('guard queries are GraphQL with a bounded window and the revert refs prefix', () => {
+  const chain = gateChainArgs(repo, failed);
+  assert.deepEqual(chain.slice(0, 3), ['api', 'graphql', '--raw-field']);
+  assert.match(chain[3], /history\(first:\$n\)/);
+  assert.equal(chain.includes('sha=' + failed), true);
+  assert.equal(chain.includes('n=26'), true);
+  assert.throws(() => gateChainArgs(repo, 'nothex'));
+  const states = gateStatesArgs(repo, [failed, parent]);
+  assert.match(states[3], /c0:object\(oid:"a{40}"\)/);
+  assert.match(states[3], /c1:object\(oid:"c{40}"\)/);
+  assert.match(states[3], /filterBy:\{checkName:"Merge Gate"\}/);
+  assert.throws(() => gateStatesArgs(repo, []));
+  assert.throws(() => gateStatesArgs(repo, Array(6).fill(failed)));
+  assert.throws(() => gateStatesArgs(repo, ['x" ) { id }']));
+  const refs = openRevertRefsArgs(repo);
+  assert.match(refs[3], /refPrefix:"refs\/heads\/revert\/"/);
+  assert.equal(refs.some((arg) => arg.startsWith('after=')), false);
+  assert.equal(openRevertRefsArgs(repo, 'abc').includes('after=abc'), true);
+  assert.match(openIssuesArgs(repo)[3], /issues\(states:OPEN/);
+  for (const args of [chain, states, refs, openIssuesArgs(repo)]) {
+    assert.equal(args.some((arg) => arg.startsWith('/') || arg.includes('repos/')), false);
+    assertSafeCommand('gh', args);
+  }
+});
+
+test('gate history reads the parent first and stops at the first green push gate', async () => {
+  const mk = (n) => sha(String(n));
+  const nodes = [
+    node(mk(1), mk(2), [suite('push', 'FAILURE')]),
+    node(mk(2), mk(3), [suite('push', 'SUCCESS')]),
+    node(mk(3), mk(4), [suite('push', 'SUCCESS')]),
+    node(mk(4), null, [suite('push', 'SUCCESS')]),
+  ];
+  const calls = [];
+  const rows = await collectGateHistory({ repo, failedSha: mk(1), run: fakeGh(nodes, calls) });
+  assert.deepEqual(rows.map((row) => row.sha), [mk(1), mk(2)]);
+  assert.equal(calls.length, 2, 'one chain read and one state read');
+  assert.equal(decideRevertGuard({ failedSha: mk(1), history: rows, openReverts: [] }).action, 'revert');
+  assert.equal(await collectGateHistory({ repo, failedSha: sha('9'), run: fakeGh(nodes) }), null);
+  assert.equal(await collectGateHistory({ repo, failedSha: mk(1), run: async () => '{"data":{"repository":{"object":null}}}' }), null);
+  assert.deepEqual([...parseGateStates({ data: { repository: { c0: null, c1: { oid: mk(2), checkSuites: { nodes: [suite('push', 'SUCCESS')] } } } } })], [[mk(2), 'success']]);
+  assert.deepEqual(parseGateChain({ data: { repository: { object: { history: { nodes: [{ oid: mk(1), parents: { nodes: [{ oid: mk(2) }] } }] } } } } }), [{ sha: mk(1), parent: mk(2) }]);
+  assert.equal(parseGateChain({}), null);
+});
+
+test('gate history walks past a batch of five and stops at the window end without a green', async () => {
+  const mk = (n) => sha(n.toString(16));
+  const nodes = Array.from({ length: 9 }, (_, i) => node(mk(i + 1), i === 8 ? null : mk(i + 2), [suite('push', 'FAILURE')]));
+  const calls = [];
+  const rows = await collectGateHistory({ repo, failedSha: mk(1), run: fakeGh(nodes, calls) });
+  assert.equal(rows.length, 9);
+  assert.equal(calls.length, 3, 'chain read plus two batches (5 then 3)');
+  const got = decideRevertGuard({ failedSha: mk(1), history: rows, openReverts: [] });
+  assert.deepEqual([got.action, got.reason, got.flag], ['skip', 'parent-gate-red', undefined]);
+});
+
+test('open revert pull requests come from the revert refs pages and ignore other branches', () => {
+  const page = (nodes) => ({ data: { repository: { refs: { nodes } } } });
+  const pulls = openRevertPulls([
+    page([
+      { name: failed, associatedPullRequests: { nodes: [{ number: 12, headRefName: 'revert/' + failed }] } },
+      { name: sha('e'), associatedPullRequests: { nodes: [] } },
+    ]),
+    page([{ name: 'x', associatedPullRequests: { nodes: [{ number: 13, headRefName: 'feature/x' }] } }]),
+  ]);
+  assert.deepEqual(pulls, [{ number: 12, headRefName: 'revert/' + failed }]);
+  assert.deepEqual(openRevertPulls([null, {}]), []);
+});
+
 test('ci.yml dispatches revert branches through the same check names and keeps the token job narrow', () => {
   const workflow = parse(readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8'));
   assert.equal(workflow.permissions.contents, 'read');
@@ -655,7 +907,7 @@ test('ci.yml dispatches revert branches through the same check names and keeps t
   assert.match(gate, /refs\/heads\/revert\//);
   const job = workflow.jobs.autorevert;
   assert.equal(job.name, 'Auto-revert red master');
-  assert.deepEqual(job.permissions, { contents: 'write', 'pull-requests': 'write', actions: 'write' });
+  assert.deepEqual(job.permissions, { contents: 'write', 'pull-requests': 'write', actions: 'write', issues: 'write' });
   assert.equal(job.environment, undefined);
   assert.equal(job['timeout-minutes'], 60);
   assert.equal(workflow.jobs['autorevert-selftest']['timeout-minutes'], 60);

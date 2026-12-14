@@ -2881,6 +2881,7 @@ jobs:
       contents: write
       pull-requests: write
       actions: write
+      issues: write
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
