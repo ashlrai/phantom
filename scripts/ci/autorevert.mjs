@@ -167,7 +167,7 @@ export function parsePullNumber(text) {
 /** Seconds to wait before each settle poll: about 36 minutes in total. */
 export const SETTLE_DELAYS = [0, ...Array(5).fill(10), ...Array(6).fill(15), ...Array(8).fill(30), ...Array(30).fill(60)];
 
-const PULL_QUERY = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id state merged headRefOid mergeStateStatus isInMergeQueue mergeQueueEntry{state position}}}}';
+const PULL_QUERY = 'query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){id state merged headRefOid mergeStateStatus isInMergeQueue isCrossRepository headRefName author{login} mergeQueueEntry{state position}}}}';
 const ENQUEUE_MUTATION = 'mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{id state position}}}';
 
 export function pullStateArgs(number, repo) {
@@ -193,14 +193,36 @@ export function approveRunArgs(repo, runId) {
   return ['api', '-X', 'POST', 'repos/' + repo + '/actions/runs/' + runId + '/approve'];
 }
 
-/** Run ids on headSha that wait for approval: action_required, or status waiting. */
-export function runsNeedingApproval(payload, headSha) {
+/**
+ * Run ids on headSha that wait for approval: action_required, or status waiting.
+ * Only same-repo pull_request runs on a revert/ branch started by github-actions[bot].
+ */
+export function runsNeedingApproval(payload, headSha, repo) {
   const rows = Array.isArray(payload) ? payload : payload?.workflow_runs;
-  if (!Array.isArray(rows)) return [];
+  if (!Array.isArray(rows) || typeof repo !== 'string' || !repo.includes('/')) return [];
   return rows
     .filter((run) => run?.head_sha === headSha && Number.isInteger(run?.id) &&
-      (run.status === 'waiting' || run.conclusion === 'action_required'))
+      (run.status === 'waiting' || run.conclusion === 'action_required') &&
+      isOwnRevertRun(run, repo))
     .map((run) => run.id);
+}
+
+function isOwnRevertRun(run, repo) {
+  return run.event === 'pull_request' &&
+    run.head_repository?.full_name === repo &&
+    run.repository?.full_name === repo &&
+    run.actor?.login === 'github-actions[bot]' &&
+    /^revert\//.test(run.head_branch ?? '');
+}
+
+const BOT_AUTHORS = new Set(['github-actions', 'app/github-actions', 'github-actions[bot]']);
+
+/** Why a pull request is not the bot's own same-repo revert pull request, or null. */
+export function revertPullMismatch(pull) {
+  if (pull.isCrossRepository !== false) return 'cross-repository';
+  if (!/^revert\//.test(pull.headRefName ?? '')) return 'not-revert-branch';
+  if (!BOT_AUTHORS.has(pull.author?.login)) return 'not-bot-author';
+  return null;
 }
 
 /**
@@ -210,6 +232,8 @@ export function runsNeedingApproval(payload, headSha) {
  */
 export function settleDecision(pull) {
   if (!pull) return { action: 'wait', reason: 'pull request not readable' };
+  const mismatch = revertPullMismatch(pull);
+  if (mismatch) return { action: 'stop', reason: mismatch };
   if (pull.merged === true || pull.state === 'MERGED') return { action: 'done', reason: 'merged' };
   if (pull.state === 'CLOSED') return { action: 'stop', reason: 'closed' };
   if (pull.isInMergeQueue === true) return { action: 'done', reason: 'in-merge-queue' };
@@ -250,7 +274,7 @@ export async function settlePull({ repo, number, run, sleep = defaultSleep, log 
     if (/^[0-9a-f]{40}$/.test(pull?.headRefOid ?? '')) {
       let pending = [];
       try {
-        pending = runsNeedingApproval(await read(headRunsArgs(repo, pull.headRefOid)), pull.headRefOid);
+        pending = runsNeedingApproval(await read(headRunsArgs(repo, pull.headRefOid)), pull.headRefOid, repo);
       } catch (error) {
         log('run list failed: ' + error.message);
       }
