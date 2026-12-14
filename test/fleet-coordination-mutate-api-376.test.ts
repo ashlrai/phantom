@@ -19,6 +19,7 @@ import {
 } from '../src/core/verse/fleet-coordination-mutate-api.js';
 import type { ApiModule } from '../src/core/verse/api-modules.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 const AGENT = 'dot-example';
 const HEAD = 'deadbeefcafe';
@@ -60,7 +61,13 @@ async function claimed(api: ApiModule, task = 'ship the example') {
   return { id: r.body.claim.id as string, lease: r.body.lease as string, r };
 }
 
-describe('coordination-claims claim/return over HTTP (real ledger)', () => {
+function sealLedger(path: string, anchor: string): void {
+  if (process.platform !== 'win32') return;
+  const secured = assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath: anchor });
+  expect(secured.ok, secured.reason).toBe(true);
+}
+
+describe('coordination-claims claim/return over HTTP (real ledger)', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
   it('claims, returns a PR result, and the GET view drops the claim; no lease leaks', async () => {
     const api = createFleetCoordinationClaimsApi();
     const { id, lease, r } = await claimed(api);
@@ -114,6 +121,7 @@ describe('coordination-claims claim/return over HTTP (real ledger)', () => {
       { claimId: 'claim-missing-example', agent: AGENT, lease: 'lease-example', result: { artifact: 'out.txt' } });
     expect(absent.status).toBe(404);
     writeFileSync(process.env['PHANTOM_FLEET_LEDGER_PATH']!, '', { mode: 0o600 });
+    sealLedger(process.env['PHANTOM_FLEET_LEDGER_PATH']!, dir);
     const r = await post(createFleetCoordinationClaimsApi(), RETURN,
       { claimId: 'claim-missing-example', agent: AGENT, lease: 'lease-example', result: { artifact: 'out.txt' } });
     expect(r.status).toBe(404);
@@ -165,6 +173,7 @@ describe('coordination-claims claim/return over HTTP (real ledger)', () => {
 
   it('GET claims output on an empty ledger is byte-identical with and without the chain', async () => {
     writeFileSync(process.env['PHANTOM_FLEET_LEDGER_PATH']!, '', { mode: 0o600 });
+    sealLedger(process.env['PHANTOM_FLEET_LEDGER_PATH']!, dir);
     const now = () => new Date('2026-11-14T12:00:00.000Z');
     const unchained = createFleetCoordinationClaimsApi({ now, mutate: async () => false });
     const chained = createFleetCoordinationClaimsApi({ now });

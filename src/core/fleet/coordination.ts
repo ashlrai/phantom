@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { acquireLocalStoreLock, ownsLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { fsyncDirectory } from '../util/durability.js';
+import { assurePrivateStoragePath, type PrivateStorageMode } from '../util/private-storage.js';
 import { reapExpiredClaims } from './claim-lease-reap.js';
 
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -84,20 +85,31 @@ function parseEvent(value: unknown): Event {
   if (value.kind === 'assign' && exact(value, ['version', 'kind', 'at', 'proposal']) && assignmentShape(value.proposal)) return value as unknown as Event;
   throw new Error('Invalid ledger');
 }
-function privateFile(fd: number): Stats {
+function privateFile(fd: number, path: string, windowsMode: PrivateStorageMode): Stats {
   const stat = fstatSync(fd);
-  if (!stat.isFile() || stat.nlink !== 1 || (typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0 || stat.size > MAX_BYTES) throw new Error('Unsafe ledger');
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_BYTES) throw new Error('Unsafe ledger');
+  // Windows reports mode 0o666 for every ordinary file, so the POSIX group/other
+  // mask cannot tell a private ledger from a public one. Keep that mask on
+  // POSIX. On Windows the private-storage ACL helper is the privacy check:
+  // secure-created applies the DACL when this process creates the file, and
+  // inspect-existing requires that same DACL on every later open.
+  if (process.platform === 'win32') {
+    const absolute = resolve(path);
+    if (!assurePrivateStoragePath(absolute, 'file', windowsMode, { anchorPath: dirname(absolute) }).ok) throw new Error('Unsafe ledger');
+    return fstatSync(fd);
+  }
+  if ((typeof process.getuid === 'function' && stat.uid !== process.getuid()) || (stat.mode & 0o077) !== 0) throw new Error('Unsafe ledger');
   return stat;
 }
 function readEvents(path: string, allowMissing = false): { events: Event[]; stat: Stats | null } {
   let fd: number | undefined;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const before = privateFile(fd);
+    const before = privateFile(fd, path, 'inspect-existing');
     const bytes = Buffer.alloc(before.size);
     let offset = 0;
     while (offset < bytes.length) { const n = readSync(fd, bytes, offset, bytes.length - offset, offset); if (!n) throw new Error('Short ledger'); offset += n; }
-    const after = privateFile(fd);
+    const after = privateFile(fd, path, 'inspect-existing');
     const named = lstatSync(path);
     if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || named.ino !== before.ino || named.dev !== before.dev || named.isSymbolicLink()) throw new Error('Changing ledger');
     const raw = bytes.toString('utf8');
@@ -170,11 +182,11 @@ function compactLedger(path: string, expected: Stats, events: Event[], lock: Non
   try {
     fd = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
     created = true;
-    const opened = privateFile(fd);
+    const opened = privateFile(fd, temporary, 'secure-created');
     writeAll(fd, bytes);
     fsyncSync(fd);
     const named = lstatSync(temporary);
-    if (named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino || privateFile(fd).size !== bytes.length) throw new Error('Changing compacted ledger');
+    if (named.isSymbolicLink() || named.dev !== opened.dev || named.ino !== opened.ino || privateFile(fd, temporary, 'inspect-existing').size !== bytes.length) throw new Error('Changing compacted ledger');
     closeSync(fd); fd = undefined;
     requireUnchangedLedger(path, expected);
     if (!ownsLocalStoreLock(lock)) throw new Error('Lost ledger lock');
@@ -272,7 +284,7 @@ function mutate<T>(options: FleetCoordinationOptions, operation: (state: State, 
     }
     if (ledger.events.length + pending.length > MAX_ROWS) return { ok: false, error: 'unavailable' };
     fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK, 0o600);
-    const stat = privateFile(fd);
+    const stat = privateFile(fd, path, ledger.stat ? 'inspect-existing' : 'secure-created');
     if (ledger.stat) {
       requireUnchangedLedger(path, ledger.stat);
       if (stat.ino !== ledger.stat.ino || stat.dev !== ledger.stat.dev) throw new Error('Changing ledger');

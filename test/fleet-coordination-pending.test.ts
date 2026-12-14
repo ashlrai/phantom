@@ -40,7 +40,7 @@ function pendingReturn(options: { path: string; now: number }, agent = 'agent-d'
   return { claimId: id, agent };
 }
 
-describe('readFleetCoordinationPending', () => {
+describe('readFleetCoordinationPending', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
   it('reports a verified-absent ledger as missing, never an invented backlog', () => {
     const { path, now } = fixture();
     expect(readFleetCoordinationPending({ path, now }))

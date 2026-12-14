@@ -76,11 +76,7 @@ async function seed() {
   return { claimA, claimB };
 }
 
-// The ledger refuses any file whose mode has group or other bits (privateFile,
-// src/core/fleet/coordination.ts:87-90), and Windows reports 0o666 for every file,
-// so the real CLI answers 'unavailable' there. POSIX-only until the ledger gets a
-// Windows ACL check.
-describe.skipIf(process.platform === 'win32')('fleet coordination board read filters', () => {
+describe('fleet coordination board read filters', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
   it('serves the whole board unfiltered, then narrows each collection by its own fields', async () => {
     const { claimA, claimB } = await seed();
 
