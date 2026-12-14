@@ -299,6 +299,8 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // master ci.yml after #13870 and #13877 (strict merge queue ref, macOS and
   // Windows jobs off pull_request and merge_group). Exact bytes only.
   '65edce70f9760c9a94de39d5603ab00de3b7d162567421974cfb62a049400116',
+  // master ci.yml after #13888 (Windows release-PR full shards get the 30s vitest timeout). Exact bytes only.
+  '40070937c2b2fed4d88c48db1cd58605b2c19933f539d5748db2fc57c435eb93',
 ]);
 const completeSkippedJobs = (topology: CiAncillaryTopology): readonly string[] => isCombinedTopology(topology)
   ? COMPLETE_SKIPPED_JOBS.filter(name => name !== 'Prepare unsigned desktop release') : COMPLETE_SKIPPED_JOBS;
