@@ -58,10 +58,41 @@ env:
   BUN_VERSION: "1.3.14"
   TAURI_CLI_VERSION: "2.11.4"
 jobs:
+  ci-gate:
+    name: Full CI gate green on this SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      checks: read
+    steps:
+      - name: Require Merge Gate success on this exact SHA (fail closed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          GATE: Merge Gate
+          MAX_POLLS: "10"
+        run: |
+          set -euo pipefail
+          # Fail closed: the full gate check run must be completed + success on this exact SHA.
+          # Bounded wait for a gate that has not finished; any non-success stops at once.
+          url="repos/${REPO}/commits/${SHA}/check-runs?filter=latest&app_id=15368&per_page=100"
+          for attempt in $(seq 0 "${MAX_POLLS}"); do
+            summary="$(gh api --paginate "$url" | jq -s -r --arg n "$GATE" '[.[].check_runs[] | select(.name == $n and .app.id == 15368)] | "\(length) \([.[] | select(.status != "completed")] | length) \([.[] | select(.status == "completed" and .conclusion != "success")] | length)"')" || { echo "::error::check-run lookup failed; refusing to proceed"; exit 1; }
+            read -r total pending bad <<<"$summary"
+            if [ "$bad" != 0 ]; then echo "::error::${GATE} is not green on ${SHA}"; exit 1; fi
+            if [ "$total" != 0 ] && [ "$pending" = 0 ]; then echo "${GATE} green on ${SHA}"; exit 0; fi
+            echo "${GATE} not finished on ${SHA} (runs=${total} pending=${pending}); waiting"
+            if [ "$attempt" -lt "${MAX_POLLS}" ]; then sleep 30; fi
+          done
+          echo "::error::${GATE} did not report success on ${SHA} in time; refusing to proceed"
+          exit 1
+
   # Build only admitted desktop targets. Linux is independently blocked again
   # in desktop/src-tauri/build.rs so fresh local, debug, and direct Cargo source
   # builds cannot bypass this release-matrix quarantine.
   build:
+    needs: ci-gate
     name: Build (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
 
