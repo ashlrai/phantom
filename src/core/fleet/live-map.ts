@@ -16,6 +16,7 @@
  * kind then id, and every node and edge carries the same keys in the same
  * order, so the same inputs and clock always print byte-identical JSON.
  */
+import { LIVE_MAP_LEVEL } from './live-map-level.js';
 import { fleetOrgTree, orgLaneCounts, orgLive, type FleetOrgTree, type OrgTreeJob } from './org-tree.js';
 import type { FleetOrgMap } from './org-map.js';
 import { orgLayoutOf, type FleetOrgLayout3D } from './org-layout-3d.js';
@@ -41,7 +42,7 @@ export { messageLineWidth } from './live-map-style.js';
 export type LiveMapNodeKind = 'leader' | 'lane' | 'job' | 'computer' | 'resource' | 'planner';
 export type LiveMapEdgeKind = 'reports-to' | 'runs-on' | 'uses-resource' | 'messaged-in-last-15-min';
 /** Rows of the 2D view, top to bottom: leader, lanes, jobs, computers, resources. */
-export const LIVE_MAP_LEVEL: Readonly<Record<LiveMapNodeKind, number>> = { leader: 0, lane: 1, job: 2, computer: 3, resource: 4, planner: 1 };
+export { LIVE_MAP_LEVEL } from './live-map-level.js';
 const EDGE_ORDER: readonly LiveMapEdgeKind[] = ['reports-to', 'runs-on', 'uses-resource', 'messaged-in-last-15-min'];
 
 /** Key order is the JSON contract. */

@@ -1462,6 +1462,7 @@
     "src/core/fleet/outside-prs.ts",
     "src/core/fleet/oversight-export.ts",
     "src/core/fleet/pace-verdict.ts",
+    "src/core/fleet/pace-words.ts",
     "src/core/fleet/path-job-history.ts",
     "src/core/fleet/pause-state.ts",
     "src/core/fleet/pick-grade-sync.ts",

@@ -31,9 +31,12 @@ const CLOSURE_FILES = [
 describe('Tier-1 closure snapshot after the ui-settings mount', () => {
   const snapshot = JSON.parse(readFileSync(SNAPSHOT_PATH, 'utf8')) as { roots: string[]; closure: string[] };
 
-  it('covers every file the /api/ui-settings mount pulled into the closure', () => {
+  it('leaves the ui-settings mount out of the closure while src/core/web/api.ts is outside it', () => {
+    // #6864 regenerated the snapshot after api.ts left the Tier-1 closure, and
+    // authority-tier1-closure-310b agrees, so the mount's files are not authority code.
+    expect(snapshot.closure).not.toContain('src/core/web/api.ts');
     for (const file of CLOSURE_FILES) {
-      expect(snapshot.closure, `${file} missing from regenerated snapshot`).toContain(file);
+      expect(snapshot.closure, `${file} unexpectedly in the Tier-1 snapshot`).not.toContain(file);
     }
   });
 
