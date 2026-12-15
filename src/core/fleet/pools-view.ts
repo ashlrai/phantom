@@ -12,6 +12,7 @@ import { poolLabel } from '../usage/runway.js';
 import type { ModelCap } from './model-caps.js';
 import { effectivePoolReading, type PoolReadingState } from './pool-reading.js';
 import type { ResourceLaneRow, ResourceLedgerV1 } from './runs-resource-ledger.js';
+import type { PublishedPoolUsage } from './published-pool-usage.js';
 
 export const POOLS_SCHEMA = 'pools.v1';
 export const POOLS_PATH = '/api/app/pools';
@@ -51,6 +52,8 @@ export interface PoolScope {
   hoursLeft: number | null;
 }
 export interface PoolRow {
+  /** Native measured amounts; local model counts have no quota percentage. */
+  usage?: Pick<PublishedPoolUsage, 'used' | 'limit' | 'unit'>;
   id: string;
   label?: string;
   kind: 'subscription' | 'credits' | 'unmetered';
@@ -171,6 +174,38 @@ function burnTarget(usedPct: number, hoursLeft: number): number | null {
   return hoursLeft > 0 ? Math.round((100 - usedPct) / hoursLeft * 100) / 100 : null;
 }
 
+/** Published allowances need no assumed duration, refill, burn rate or account-wide model quota. */
+function publishedRow(base: PoolRow, usage: PublishedPoolUsage, name: string, now: number): PoolRow {
+  const deadline = [usage.resetAt, usage.expiresAt].filter((at): at is string => at !== null)
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+  const row: PoolRow = { ...base, source: usage.source, asOf: usage.observedAt,
+    kind: usage.unit === 'models' ? 'unmetered' : usage.unit === 'percent' ? 'subscription' : 'credits',
+    resetAt: deadline, creditsRemaining: null };
+  delete row.windowHours;
+  delete row.creditUnit;
+  delete row.creditAsOf;
+  if (usage.unit !== 'usd') delete row.creditClosed;
+  const unknown = (reason: string): PoolRow => ({ ...row, reason, summary: `${name}: unknown: ${reason}` });
+  if (now >= Date.parse(usage.staleAfter)) return unknown(`no current reading since ${usage.observedAt}`);
+  if ([usage.resetAt, usage.expiresAt].some(at => at !== null && Date.parse(at) <= now)) return unknown('window ended; no reading for the new window');
+  row.scopes = (usage.scopes ?? []).map(scope => ({ ...scope,
+    usedPct: Date.parse(scope.resetAt) > now ? round1(scope.usedPct) : null,
+    hoursLeft: Date.parse(scope.resetAt) > now ? round1((Date.parse(scope.resetAt) - now) / HOUR_MS) : null }));
+  if (usage.scopes && !row.scopes.some(scope => scope.usedPct !== null)) return unknown('model windows ended; no new reading');
+  row.state = 'measured';
+  row.usage = { used: usage.used, limit: usage.limit, unit: usage.unit };
+  row.usedPct = usage.unit !== 'models' && usage.used !== null && usage.limit !== null && usage.limit > 0
+    ? round1(clampPct(100 * usage.used / usage.limit)) : null;
+  if (row.kind === 'credits' && usage.used !== null && usage.limit !== null) row.creditsRemaining = Math.max(0, usage.limit - usage.used);
+  if (usage.unit === 'usd') { row.creditUnit = 'usd'; row.creditAsOf = usage.observedAt; }
+  row.hoursLeft = row.resetAt === null ? null : round1((Date.parse(row.resetAt) - now) / HOUR_MS);
+  row.reason = 'usage measured; burn rate not measured for this allowance';
+  row.summary = `${name}: ${usage.scopes ? 'measured model quotas; account-wide usage unknown'
+    : usage.unit === 'models' ? `${usage.limit} models available; no usage quota`
+    : `${usage.used}${usage.limit === null ? '' : ` of ${usage.limit}`} ${usage.unit} used`}`;
+  return row;
+}
+
 function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSample[]): PoolRow {
   const evidence = lane.quotaEvidence;
   const asOf = evidence?.measuredQuota?.observedAt ?? lane.observation?.asOf ?? evidence?.statusQuota?.observedAt ?? null;
@@ -190,6 +225,10 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
     reason: null, summary: '',
   };
   const unknown = (reason: string): PoolRow => ({ ...row, reason, summary: `${name}: unknown: ${reason}` });
+  const published = lane.publishedUsage;
+  if (published && (lane.usedPct === null || !(Date.parse(asOf ?? '') <= now) ||
+      (lane.resetAt !== null && Date.parse(lane.resetAt) <= now) ||
+      Date.parse(published.observedAt) > Date.parse(asOf!))) return publishedRow(row, published, name, now);
   if (row.kind === 'unmetered') return unknown('no usage window reported');
   if (row.kind === 'credits' && row.creditUnit === 'usd') return giftRow(row, name, now);
   if (row.kind === 'credits') return unknown('credit balance has no total or expiry, so percent used is not known');
@@ -300,7 +339,9 @@ export function buildPoolsView(ledger: ResourceLedgerV1, now: number, samples: r
     (a.verdict === 'slow down' ? -1 : RISK_RANK[a.wasteRisk]) - (b.verdict === 'slow down' ? -1 : RISK_RANK[b.wasteRisk])
     || (resetOrder(a) === resetOrder(b) ? 0 : resetOrder(a) < resetOrder(b) ? -1 : 1)
     || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const gaps = ['API credit grants and cloud credits with an expiry are not in the resource ledger yet; credits rows show a balance only.'];
+  const gaps = [ledger.lanes.some(lane => lane.publishedUsage)
+    ? 'Pools without current publications remain unknown; local capacity and per-model quotas have no account-wide percentage.'
+    : 'API credit grants and cloud credits with an expiry are not in the resource ledger yet; credits rows show a balance only.'];
   if (ledger.sources.status !== 'healthy') gaps.unshift(`dispatcher status is ${ledger.sources.status}; lanes it would report may be absent.`);
   return { schema: POOLS_SCHEMA, generatedAt: new Date(now).toISOString(), staleAfterMinutes: POOLS_STALE_AFTER_MINUTES, pools, gaps };
 }

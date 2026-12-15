@@ -39,6 +39,22 @@ const props = { visible: true } as PaneProps;
 beforeEach(() => { evictAll(); vi.spyOn(Date, 'now').mockReturnValue(NOW); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('renders published ACUs, dollar credit and local capacity with their capture source', async () => {
+  const published = { observedAt: at(0), staleAfter: at(1), resetAt: at(24), expiresAt: null, source: 'fixture-usage-endpoint' };
+  serve(view(lane('devin', { publishedUsage: { ...published, used: 30, limit: 200, unit: 'acu' } }),
+    lane('claude-api', { publishedUsage: { ...published, used: 12, limit: 50, unit: 'usd' } }),
+    lane('codex-local', { publishedUsage: { ...published, resetAt: null, used: null, limit: 3, unit: 'models' } })));
+  render(<FleetPoolsPane {...props} />);
+  const devin = await screen.findByRole('listitem', { name: 'devin pool' });
+  expect(fact(devin, 'Used')).toBe('30 of 200 acu');
+  expect(fact(screen.getByRole('listitem', { name: 'claude-api pool' }), 'Used')).toBe('12 of 50 usd');
+  const local = screen.getByRole('listitem', { name: 'codex-local pool' });
+  expect(fact(local, 'Models available')).toBe('3');
+  expect(fact(local, 'Read')).toBe('just now');
+  expect(within(local).getByText('fixture-usage-endpoint')).toBeInTheDocument();
+  expect(screen.getByText('Usage is measured for 3 of 3 resources; pace is unknown.')).toBeInTheDocument();
+});
+
 it('shows the GLM Lite five-hour pace and its separate weekly window', async () => {
   serve(view(lane('zai', { window: '5h', usedPct: 25, resetAt: at(2), burnPctPerHour: 1,
     observation: { source: 'zai-lane-resources', asOf: at(-0.1) },

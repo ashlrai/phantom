@@ -9,9 +9,11 @@ import { buildCodexResourceReport, collectCodexSessionUsages } from './codex-ses
 import { readClaudeQuotaReading, usableClaudeWeekly } from './claude-quota-reading.js';
 import { currentZaiUsage, readZaiUsage, ZAI_USAGE_SOURCE } from '../usage/zai-usage.js';
 import { redactHomePaths, scrubPrivateText } from '../util/scrub.js';
+import { readPublishedPoolUsage, type PublishedPoolUsage } from './published-pool-usage.js';
 
 export const VERSE_LEADER_RESOURCES_PATH = '/api/verse/leader/resources';
 export interface ResourceLaneRow {
+  publishedUsage?: PublishedPoolUsage;
   lane: string; running: number | null; target: number | null; held: boolean | null;
   window: QuotaMeasurement['window'];
   usedPct: number | null; creditsRemaining: number | null; resetAt: string | null;
@@ -295,6 +297,16 @@ export async function readResourceLedger(opts: { runsDir?: string; now?: () => n
     lane.quotaEvidence = quotaEvidence(null, { lane: lane.lane, window: lane.window,
       usedPct: zai.used, resetAt: zai.resetsAt, source: ZAI_USAGE_SOURCE, observedAt: zai.asOf }, lane.held, now);
     if (zai.weekly) lane.quotaScopes = [{ id: 'weekly', usedPct: zai.weekly.used, resetAt: zai.weekly.resetsAt }];
+  }
+  for (const [id, publishedUsage] of await readPublishedPoolUsage(root, now)) {
+    let lane = result.lanes.find(row => row.lane === id);
+    if (!lane) {
+      lane = { lane: id, running: null, target: null, held: null, window: 'none', usedPct: null,
+        creditsRemaining: null, resetAt: null, burnPctPerHour: null, tokensPerHour6h: null,
+        projectedExhaustion: null, source: null, deadSignal: null };
+      result.lanes.push(lane);
+    }
+    lane.publishedUsage = publishedUsage;
   }
   if (signals !== null) {
     const byLane = new Map((signals as ReturnType<typeof laneDeadSignals>).lanes.map(signal => [signal.lane, signal]));
