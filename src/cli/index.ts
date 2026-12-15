@@ -842,6 +842,13 @@ const loadPlaybookCmd = lazyCmd(
   'playbook command requires a current build of src/cli/playbook.ts (3.15 playbooks).',
 );
 
+// ─── code mode: compiled, replayable job scripts ───────────────────
+const loadCodemodeCmd = lazyCmd(
+  () => import('./codemode.js'),
+  (m) => m.runCodemodeCli as Cmd,
+  'codemode command requires a current build of src/cli/codemode.ts (code mode).',
+);
+
 // ─── 3.11 cloud lane ────────────────────────────────────────────────
 const loadCloudCmd = lazyCmd(
   () => import('./cloud.js'),
@@ -3475,6 +3482,14 @@ async function main(): Promise<void> {
         // services and every gate they hold; nothing merges from here.
         const cmdPlaybook = await loadPlaybookCmd();
         process.exitCode = await cmdPlaybook(rest);
+        break;
+      }
+
+      case 'codemode': {
+        // Code mode (docs/CODE-MODE.md): recurring jobs compiled into
+        // versioned scripts of read-only probes; replay never calls a model.
+        const cmdCodemode = await loadCodemodeCmd();
+        process.exitCode = await cmdCodemode(rest);
         break;
       }
 
