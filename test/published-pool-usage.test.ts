@@ -43,6 +43,7 @@ describe('published pool usage in the shared desktop/CLI ledger', () => {
     expect(rows['codex-cmp']).toMatchObject({ usedPct: 40, source: 'queue/codex-cmp-reading.json' });
     expect(rows['claude-api']).toMatchObject({ usedPct: 24, creditsRemaining: 38, creditUnit: 'usd', resetAt: at(100) });
     expect(rows.devin).toMatchObject({ usedPct: 15, usage: { used: 30, limit: 200, unit: 'acu' } });
+    expect(rows.zai).toMatchObject({ resetAt: at(2), asOf: at(-0.1), hoursLeft: 2, usedPct: 25 });
     expect(rows['codex-local']).toMatchObject({ usedPct: null, usage: { used: null, limit: 3, unit: 'models' } });
     expect(rows.agy).toMatchObject({ usedPct: null, scopes: [{ id: 'Model A / pro / 5h', usedPct: 60, resetAt: at(1) }] });
     expect(result.pools.every(row => row.burnPctPerHour === null && row.elapsedPct === null && !row.wasteAlert)).toBe(true);

@@ -264,6 +264,8 @@ describe('pools over a runs directory', () => {
     expect(JSON.parse(log.mock.calls.at(-1)![0]).pools).toContainEqual(expect.objectContaining(expected));
     expect(await cmdPools(['--text'])).toBe(0);
     expect(log.mock.calls.at(-1)![0]).toContain('Z.ai GLM Coding Lite');
+    expect(log.mock.calls.at(-1)![0]).toContain(`resets ${at(2)} (2h left)`);
+    expect(log.mock.calls.at(-1)![0]).toContain(`as of ${at(-0.1)}`);
     const end = vi.fn();
     const res = { writeHead: vi.fn(), setHeader: vi.fn(), end } as unknown as ServerResponse;
     await handleApi({ url: POOLS_PATH, method: 'GET', headers: {} } as IncomingMessage, res, {} as never,
@@ -276,8 +278,17 @@ describe('pools over a runs directory', () => {
       publication(observed, reset);
       const view = buildPoolsView(await readResourceLedger({ now: () => NOW }), NOW);
       expect(view.pools).toContainEqual(expect.objectContaining({ id: 'zai', kind: 'subscription',
-        usedPct: null, resetAt: null, running: 1, target: 3, state: 'unknown' }));
+        usedPct: null, resetAt: null, asOf: null, running: 1, target: 3, state: 'unknown' }));
     }
+    // A stale publication recycles no times on either rendered surface.
+    expect(await cmdPools(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0]).pools).toContainEqual(expect.objectContaining(
+      { id: 'zai', state: 'unknown', usedPct: null, resetAt: null, asOf: null }));
+    expect(await cmdPools(['--text'])).toBe(0);
+    const stale = log.mock.calls.at(-1)![0] as string;
+    expect(stale).toContain('Z.ai GLM Coding Lite: unknown: no reading');
+    expect(stale).toContain('resets unknown');
+    expect(stale).toContain('as of unknown');
   });
 
   it('shows published account usage identically on the CLI and desktop endpoint', async () => {
