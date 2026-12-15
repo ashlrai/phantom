@@ -1622,7 +1622,11 @@ merge-latency`, `phm queue wait` and the router's `merge_queue` outcome join
 read) with the transitions it sampled: `eligible`, `queued` and
 `checks_passed` at most once per PR, `conflict` once per observed head,
 `blocked` when the dominant blocker reason changes (`conflict` > `review` >
-`required_checks`; a stale-branch-only wait records nothing), `check_observed`
+`required_checks`; a stale-branch-only wait records nothing; a head that was
+queued last cycle and is now out of the queue, unmerged and free of those
+blockers records `queue` — the queue dropped it, typically after a merge-group
+run — which stays until it is queued again or a stronger blocker appears, and
+a new head never inherits it), `check_observed`
 on each head-rollup change (`required` is never claimed — the rollup does not
 identify required checks), and `auto_merge_enabled`/`auto_merge_disabled` on
 observed auto-merge toggles tracked across heads — including drops caused by
