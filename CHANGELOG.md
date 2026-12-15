@@ -18,6 +18,38 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ## [Unreleased]
 
+### Since v4.0.0
+
+Merged after the v4.0.0 release (#13849 to #13928). Test-only renames, CI plumbing, release-fact pins and bridge bookkeeping are left out; the release PR carries the commit-level list.
+
+**Fleet**
+
+- Add `phm pools --watch [--interval <seconds>] [--json]`, the pools view re-read every 5 to 3600 seconds (default 30) so usage can be spent down as it happens. Each frame opens with one `ALERT` line per pool that projects over 10% unused at its reset, with the burn it has and the burn it needs. `phm pools` rows now carry `burnTargetPctPerHour` and `wasteAlert`, and the desktop Pools pane shows a Needs reading and the same alert ([#13927](https://github.com/ashlrai/phantom/pull/13927)). See `docs/ZERO-WASTE.md` and `docs/RESOURCE-POOLS.md`.
+- Add `--provider` to the `phm agents` and `phm fleet` roster commands, and a `provider` argument to the `fleet_agent_roster` and `phm_agent_roster` MCP tools, to keep one source's probed sessions. Source health, mesh members and the claims rollup stay whole, and an unknown source name is a usage error ([#13858](https://github.com/ashlrai/phantom/pull/13858)). See `docs/AGENT-ROSTER.md`.
+- Expose the `open` and `claimable` filters on the work-status MCP reads, matching what the durable status registry already filtered on ([#13857](https://github.com/ashlrai/phantom/pull/13857)). See `docs/MCP-TOOLS.md`.
+- Join verified policy-assignment receipts into the fleet learning-eligibility census, so selection propensity is assembled from receipts ([#13859](https://github.com/ashlrai/phantom/pull/13859)).
+- Name an unexplained unfed stop in `phm fleet unfed` when the desktop-update interlock is held ([#13856](https://github.com/ashlrai/phantom/pull/13856)).
+- Refuse node job ids the runner cannot execute at enqueue. Stored jobs keep the wider id charset so a legacy id can still be read and withdrawn ([#13855](https://github.com/ashlrai/phantom/pull/13855)).
+
+**Desktop**
+
+- Keep the chat and phone first-paint bundles inside their budgets after the spend-down wording moved to browser-safe modules ([#13917](https://github.com/ashlrai/phantom/pull/13917), [#13918](https://github.com/ashlrai/phantom/pull/13918)).
+
+**Fixes**
+
+- Treat a label missing from `launchctl print-disabled` as enabled, which is launchd's default, so the resident stop preflight no longer fails on hosts with no override entry. More than one mention, or one that is not exactly one enabled or disabled state, still fails closed ([#13872](https://github.com/ashlrai/phantom/pull/13872)).
+- Accept a private coordination ledger on Windows and secure an empty one before the first claim append ([#13850](https://github.com/ashlrai/phantom/pull/13850)).
+- Exclude the proof byte from the dispatch ledger tail read's reported `bytesRead` ([#13888](https://github.com/ashlrai/phantom/pull/13888)).
+- Take the `anthropic-version` header for the pools balance read from the shared helper ([#13903](https://github.com/ashlrai/phantom/pull/13903)).
+- Record no usage ping for help requests ([#13916](https://github.com/ashlrai/phantom/pull/13916)).
+- Regenerate the fleet subcommand registry and `docs/cli.md` ([#13890](https://github.com/ashlrai/phantom/pull/13890)), and pin the install, rollback and desktop upgrade examples to 4.0.0 ([#13873](https://github.com/ashlrai/phantom/pull/13873)).
+
+**CI**
+
+- Auto-revert a red `master` push through the merge queue, only when the commit's own push run turned it red ([#13854](https://github.com/ashlrai/phantom/pull/13854), [#13904](https://github.com/ashlrai/phantom/pull/13904)).
+- Require the full gate green on the exact SHA before a production deploy or publish, failing closed ([#13868](https://github.com/ashlrai/phantom/pull/13868)).
+- Keep macOS and Windows jobs off `pull_request` and `merge_group`, run native legs for coordination and private-storage changes, and scan the Windows npm closure in parallel on a daily native schedule ([#13877](https://github.com/ashlrai/phantom/pull/13877), [#13853](https://github.com/ashlrai/phantom/pull/13853), [#13913](https://github.com/ashlrai/phantom/pull/13913)).
+
 ### Since v3.30.40
 
 Merged after v3.30.40 (#7245 to #7384). Bridge and recovery bookkeeping is left out.
