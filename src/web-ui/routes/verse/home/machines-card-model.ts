@@ -4,6 +4,7 @@
  * and memory in use is only the report's own free share turned round, so a Mac with no share gets no bar.
  */
 import { seenWords, type NodesPool, type PoolNode, type PoolStatus } from '../../../../core/fleet/nodes-pool-types.js';
+import { nodeAppsText } from '../../../../core/drive/nodes/app-status.js';
 
 /** Job names shown on one tile; the rest are counted. */
 export const JOB_CHIPS = 6;
@@ -50,6 +51,7 @@ export function macTile(node: PoolNode, asOf: string): MacTile {
       fact('Disk free', disk === null ? null : `${disk} GB`),
       // Each Mac keeps its own offload setting, so the report only knows this Mac's.
       fact('Offload', node.offload === 'unknown' ? null : node.offload),
+      ...(node.apps === undefined ? [] : [fact('Apps running', nodeAppsText(node.apps))]),
     ],
   };
 }

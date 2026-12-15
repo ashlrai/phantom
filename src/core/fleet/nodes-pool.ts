@@ -8,6 +8,7 @@
  * The offload setting lives on each Mac's own disk, so only this Mac's is known here.
  */
 import { readOffloadEnabled } from './nodes-offload.js';
+import { nodeAppsText } from '../drive/nodes/app-status.js';
 import { planNode } from './nodes-plan.js';
 import { readNodesView, registryDiskFree, type NodeRow, type NodesView, type NodesViewDeps } from './nodes-view.js';
 import { UNKNOWN } from './runtime-identity.js';
@@ -31,6 +32,7 @@ export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<stri
       freeSlots: planNode(row).suggested_slots, jobsRunning: row.jobsRunning,
       load: row.load, freeMemoryBytes: row.freeMemoryBytes, freeMemoryPercent: row.freeMemoryPercent,
       freeDiskGb: disk === null ? UNKNOWN : gb(disk),
+      ...(row.apps === undefined ? {} : { apps: row.apps }),
       offload: row.isSelf ? (extra.selfOffload === null ? UNKNOWN : extra.selfOffload ? 'on' : 'off') : UNKNOWN,
       lastSeen: row.lastSeen, state: row.state,
     };
@@ -75,6 +77,7 @@ export function poolParts(node: PoolNode, asOf: string | Unknown): string[] {
   return [
     node.freeSlots === UNKNOWN ? 'free slots unknown' : plural(node.freeSlots, 'free slot'),
     jobsWords(node.jobsRunning),
+    ...(node.apps === undefined ? [] : [`apps ${nodeAppsText(node.apps)}`]),
     `load ${unknownOr(node.load, String)}`,
     `memory free ${unknownOr(node.freeMemoryBytes, b => `${(b / 1024 ** 3).toFixed(1)} GB`)}`,
     `disk free ${unknownOr(node.freeDiskGb, g => `${g} GB`)}`,

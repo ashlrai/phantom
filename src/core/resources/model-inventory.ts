@@ -9,6 +9,8 @@ const exec = promisify(execFile);
 export { MODEL_TIER_TABLE, modelTiers } from './model-tiers.js';
 export type { ModelTier, ModelTierInput } from './model-tiers.js';
 import { modelTiers, type ModelTier } from './model-tiers.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
+import { OLLAMA_KEEP_ALIVE } from '../run/ollama-lifecycle.js';
 export type ModelEngine = 'ollama' | 'omlx';
 export interface ModelInventoryRow {
   id: string; engine: ModelEngine; contextLength: number | null; quantization: string | null;
@@ -86,6 +88,7 @@ class EnginesBusyError extends Error {}
 let running = false;
 export async function measureModelInventory(config: ModelInventoryConfig, deps: InventoryDependencies = {}): Promise<ModelInventory> {
   if (config.enabled !== true) throw new Error('Model inventory is disabled; enable model-inventory.json explicitly');
+  if (restrictedModelMac()) throw new Error('Model calibration is held on this pool Mac');
   const endpoints = {
     ollama: inventoryEndpoint(config.ollama ?? 'http://127.0.0.1:11434'),
     omlx: inventoryEndpoint(config.omlx ?? 'http://127.0.0.1:8000'),
@@ -168,7 +171,7 @@ export async function measureModelInventory(config: ModelInventoryConfig, deps: 
             try {
               if (engine === 'ollama') {
                 const data = await request(engine, '/api/generate', { model: id, prompt: ' hello'.repeat(repeats),
-                  raw: true, stream: false, keep_alive: '5m', options: { num_predict: 64, temperature: 0, num_ctx: 4096, seed: 0 } });
+                  raw: true, stream: false, keep_alive: OLLAMA_KEEP_ALIVE, options: { num_predict: 64, temperature: 0, num_ctx: 4096, seed: 0 } });
                 const count = number(data.prompt_eval_count);
                 if (!count) return false;
                 if (count !== 512) { if (rates.length) return false; repeats += 512 - count; if (repeats < 1 || repeats > 1024) return false; return true; }

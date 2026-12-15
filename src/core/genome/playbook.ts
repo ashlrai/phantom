@@ -18,6 +18,8 @@ import { selectedOutcomeAdmissionCurrent } from '../run/outcome-admission.js';
 import type { AshlrConfig, Playbook, RecallHit } from '../types.js';
 import { recall } from './recall.js';
 import { assertPermitted, endpointPermitted } from '../policy/local-only.js';
+import { leaseOllamaModel, OLLAMA_KEEP_ALIVE } from '../run/ollama-lifecycle.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -171,8 +173,11 @@ async function tryLocalSynthesis(
     // Make the synthesis call with a bounded timeout.
     const chatController = new AbortController();
     const chatTimer = setTimeout(() => chatController.abort(), SYNTHESIS_TIMEOUT_MS);
+    let releaseApp: (() => void) | undefined;
 
     try {
+      if (!selectedOutcomeAdmissionCurrent(selectedOutcomeAdmission)) return null;
+      releaseApp = await leaseOllamaModel(ollamaBase, modelName, chatController.signal);
       if (!selectedOutcomeAdmissionCurrent(selectedOutcomeAdmission)) return null;
       const res = await fetch(chatUrl, {
         method: 'POST',
@@ -182,6 +187,7 @@ async function tryLocalSynthesis(
           model: modelName,
           messages: [{ role: 'user', content: prompt }],
           stream: false,
+          keep_alive: OLLAMA_KEEP_ALIVE,
         }),
       });
 
@@ -199,6 +205,7 @@ async function tryLocalSynthesis(
       return null;
     } finally {
       clearTimeout(chatTimer);
+      releaseApp?.();
     }
   } catch {
     return null;
@@ -220,6 +227,7 @@ async function tryLmStudioSynthesis(
 ): Promise<string | null> {
   try {
     if (!selectedOutcomeAdmissionCurrent(selectedOutcomeAdmission)) return null;
+    if (restrictedModelMac()) return null;
     const lmBase = (cfg.models?.lmstudio ?? 'http://localhost:1234').replace(/\/+$/, '');
     const modelsUrl = `${lmBase}/v1/models`;
     const chatUrl = `${lmBase}/v1/chat/completions`;

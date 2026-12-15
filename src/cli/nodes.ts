@@ -1,5 +1,6 @@
 /** `phm nodes [--json] [--can-take <lane>]`: one read-only row per known computer. Thin: core/fleet/nodes-view.ts does the work. */
 import { validCap } from '../core/drive/nodes/state.js';
+import { nodeAppsText } from '../core/drive/nodes/app-status.js';
 import { capSpellSuggestions } from '../core/drive/nodes/cap-suggest.js';
 import { unverifiedCliCaps, type ProviderBinaryDeps } from '../core/drive/nodes/provider-binary.js';
 import { isLocalModelCap } from '../core/local-runtime/omlx/models.js';
@@ -133,6 +134,7 @@ function line(node: NodeRow, unverified?: ReadonlyMap<string, readonly string[]>
     `memory free ${unknownOr(node.freeMemoryBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `disk free ${unknownOr(node.diskFreeBytes, bytes => `${(bytes / 1024 ** 3).toFixed(1)} GB`)}`,
     `CPU free ${unknownOr(node.cpuHeadroomPercent, percent => `${percent}%`)}`,
+    ...(node.apps === undefined ? [] : [`apps ${nodeAppsText(node.apps)}`]),
     `lanes ${unknownOr(node.lanes, lanes => lanes.join(',') || 'none')}`,
     // Advertised caps that near-miss a known lane spelling — the same pure
     // vocabulary check the join reply's capSuggestions and `phm node status`'s

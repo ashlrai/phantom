@@ -172,6 +172,22 @@ a disagreement over 5 points (or $5) marks the pool `estimated`, keeps the highe
 value for admission and logs a `reader_disagreement` outcome that lowers the losing
 reader's reliability score. Reliability per (reader, node) feeds the next ranking.
 
+**App lifecycle:** a local Ollama request can start the installed macOS app in the
+background when the node admits it. Phantom records the process it actually launches
+and leases that process until its callers finish. After 10 idle minutes, or 3 on Macs
+with less than 16 GiB of RAM, Phantom can request a normal quit. Active leases,
+frontmost apps, recent foreground use, and unreadable focus evidence all defer quit.
+Headless usage watch commands open their dedicated browser on the first fallback read
+and close it after the same idle window. Visible sign-in uses the headed browser.
+
+The named Mac pool uses `main` or `macbook-pro` for larger weights. `air` or
+`georgebryantcronk` admits only the local Ollama `qwen3:4b` tool model when the
+existing CPU, memory, swap, disk, and slot checks allow it. `muse` holds local inference.
+Native Ollama calls send `keep_alive: 2m`. App status and ownership are observed on
+each Mac and travel in the existing node heartbeat. `phm nodes --json`,
+`phm nodes pool --json`, and the Machines card show running apps and measured idle
+seconds. Upgrade the pool witness before workers whose beats include app observations.
+
 ### Adding a machine: one command, one key
 
 A new computer joins Phantom in three steps that the same command sequence covers; none needs a second tool:

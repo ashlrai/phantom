@@ -44,6 +44,8 @@ import { resolveProviderKey } from '../integrations/secrets.js';
 import { adaptivePromptsEnabled, pickBestLocalModel, resolveModelProfile } from './model-profile.js';
 import { GEMINI_API_DEFAULT_MODEL, KNOWN_MODELS } from './model-catalog.js';
 import { normalizeNumericLoopbackOllamaBaseUrl } from './ollama-identity.js';
+import { AIR_OLLAMA_MODEL, coldPoolOllamaModel, leaseOllamaModel, OLLAMA_KEEP_ALIVE } from './ollama-lifecycle.js';
+import { pooledModelMac, restrictedModelMac } from '../drive/nodes/pool-config.js';
 import { redactKnownValues, scrubSecrets } from '../util/scrub.js';
 import { ENFORCED_PROVIDER_AUTHORITY } from './model-call-authority.js';
 import {
@@ -489,6 +491,7 @@ export function buildOllamaClient(
         model,
         messages: ollamaMessages,
         stream: false,
+        keep_alive: OLLAMA_KEEP_ALIVE,
       };
 
       if (temperature !== undefined || maxOutputTokens !== undefined) body['options'] = {
@@ -504,6 +507,7 @@ export function buildOllamaClient(
 
       let response: Response;
       let cleanupResponse = () => {};
+      const releaseApp = await leaseOllamaModel(baseUrl, model, requestSignal);
       try {
         const opened = await fetchWithTimeout(chatUrl, {
           method: 'POST',
@@ -513,6 +517,7 @@ export function buildOllamaClient(
         response = opened.response;
         cleanupResponse = opened.cleanup;
       } catch (err: unknown) {
+        releaseApp();
         const msg = err instanceof Error ? err.message : String(err);
         throw new Error(`Ollama fetch failed: ${msg}`);
       }
@@ -539,6 +544,7 @@ export function buildOllamaClient(
         }
       } finally {
         cleanupResponse();
+        releaseApp();
       }
 
       const d = data as Record<string, unknown>;
@@ -583,6 +589,7 @@ export function buildOllamaClient(
         supportsTools && tools && tools.length > 0 ? tools : undefined;
       // Attempt streaming; fall back to chat() on any error.
       let cleanupStream = () => {};
+      const releaseApp = await leaseOllamaModel(baseUrl, model, requestSignal);
       try {
         const ollamaMessages = toOllamaMessages(messages);
 
@@ -590,6 +597,7 @@ export function buildOllamaClient(
           model,
           messages: ollamaMessages,
           stream: true,
+          keep_alive: OLLAMA_KEEP_ALIVE,
         };
 
         if (temperature !== undefined || maxOutputTokens !== undefined) body['options'] = {
@@ -731,6 +739,7 @@ export function buildOllamaClient(
         return result;
       } finally {
         cleanupStream();
+        releaseApp();
       }
     },
   };
@@ -1502,7 +1511,7 @@ export async function getActiveClient(
   // Honor an explicitly-requested provider (router decision) over the chain's
   // first-up provider. This is what makes a cloud escalation actually route to
   // the cloud provider instead of falling through to the local active one.
-  const activeId = opts.provider ?? registry.activeProvider;
+  const activeId = opts.provider ?? registry.activeProvider ?? (coldPoolOllamaModel(cfg.models.ollama, opts.model) ? 'ollama' : null);
 
   if (activeId === null) {
     // Honest reporting: under local-only, "pass --allow-cloud" is advice that
@@ -1577,14 +1586,15 @@ export async function getActiveClient(
   // ---- Local provider: Ollama ----
   if (activeId === 'ollama') {
     const endpoint = registry.providers.find((p) => p.id === 'ollama');
-    if (!endpoint?.up) {
+    const cold = endpoint?.up ? null : coldPoolOllamaModel(cfg.models.ollama, opts.model);
+    if (!endpoint?.up && !cold) {
       throw new Error(
         `local-first: Ollama was selected as the active provider but is not reachable at ${cfg.models.ollama}. ` +
           `Ensure Ollama is running ('ollama serve').`,
       );
     }
 
-    const model = pickModel(endpoint.models, opts.model);
+    const model = cold ?? pickModel(endpoint?.models ?? [], opts.model ?? (pooledModelMac() === 'air' ? AIR_OLLAMA_MODEL : undefined));
     const supportsTools = modelSupportsTools(model);
     const baseUrl = cfg.models.ollama.replace(/\/+$/, '');
 
@@ -1593,6 +1603,7 @@ export async function getActiveClient(
 
   // ---- Local provider: LM Studio ----
   if (activeId === 'lmstudio') {
+    if (restrictedModelMac()) throw new Error('LM Studio inference is held on this pool Mac');
     const endpoint = registry.providers.find((p) => p.id === 'lmstudio');
     if (!endpoint?.up) {
       throw new Error(
@@ -1621,6 +1632,7 @@ export async function getActiveClient(
   // `buildOpenAICompatibleClient`'s endpoint gate covers it exactly as it
   // covers every other dispatch in the hub.
   if (activeId === LLAMA_SERVER_PROVIDER_ID) {
+    if (restrictedModelMac()) throw new Error('llama-server inference is held on this pool Mac');
     const endpoint = registry.providers.find((p) => p.id === LLAMA_SERVER_PROVIDER_ID);
     const baseUrl = resolveLlamaServerBaseUrl(cfg);
     if (!endpoint?.up) {

@@ -8,10 +8,10 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
   absolutePathOrUndefined,
-  openUsageBrowserSession,
   playwrightLauncher,
   type BrowserSession,
 } from '../core/usage/live/browser.js';
+import { openLifecycleUsageBrowser } from '../core/usage/live/browser-lifecycle.js';
 import { renderFirstReadings, runLiveUsageTick, type LiveTickResult } from '../core/usage/live/engine.js';
 import { isCodexHomePath } from '../core/usage/resource-usage-types.js';
 
@@ -53,10 +53,11 @@ export async function cmdUsageLive(args: string[], deps: UsageLiveDeps = {}): Pr
 
   let session: BrowserSession | null = null;
   if (browser) {
-    const opened = await openUsageBrowserSession({ home, headed, launch: deps.launch });
+    const onUnavailable = () => console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official readouts only.');
+    const opened = await openLifecycleUsageBrowser({ home, headed, launch: deps.launch, onUnavailable });
     if (opened.ok) session = opened.session;
     else if (opened.reason === 'profile-refused') { console.error('Usage browser profile path refused.'); return 1; }
-    else console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official readouts only.');
+    else onUnavailable();
   }
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)));

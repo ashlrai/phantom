@@ -28,6 +28,8 @@ import { scrubSecrets as scrubSharedSecrets } from '../util/scrub.js';
 import { writePrivateFileAtomically } from '../verse/session-store.js';
 import { localOllamaBase } from '../providers.js';
 import { isPlainRecord } from './wiki/store.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
+import { leaseOllamaModel, OLLAMA_KEEP_ALIVE } from '../run/ollama-lifecycle.js';
 
 /**
  * 3.10: drop the fleet's own mirror clones from a DEFAULT scan set. A standing
@@ -513,12 +515,15 @@ export async function fetchEmbedding(
 ): Promise<number[] | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? EMBED_TIMEOUT_MS);
+  let releaseApp: (() => void) | undefined;
   try {
+    if (restrictedModelMac()) return null;
+    releaseApp = await leaseOllamaModel(ollamaBase, model, controller.signal);
     const res = await fetch(`${ollamaBase.replace(/\/+$/, '')}/api/embeddings`, {
       method: 'POST',
       signal: controller.signal,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, prompt: text.slice(0, EMBED_TEXT_LIMIT) }),
+      body: JSON.stringify({ model, prompt: text.slice(0, EMBED_TEXT_LIMIT), keep_alive: OLLAMA_KEEP_ALIVE }),
     });
     if (!res.ok) return null;
     const body = (await res.json()) as unknown;
@@ -530,6 +535,7 @@ export async function fetchEmbedding(
     return null;
   } finally {
     clearTimeout(timer);
+    releaseApp?.();
   }
 }
 

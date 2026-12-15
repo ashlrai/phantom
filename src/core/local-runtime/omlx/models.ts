@@ -228,7 +228,7 @@ export interface OmlxLanePlan {
   ramBytes: number;
   budgetBytes: number;
   /** Why no lane is advertised; null when the node may advertise. */
-  backoff: 'disabled' | 'unsupported-platform' | 'telemetry-unavailable' | 'memory-pressure' | 'no-fitting-model' | null;
+  backoff: 'disabled' | 'unsupported-platform' | 'telemetry-unavailable' | 'memory-pressure' | 'no-fitting-model' | 'pool-model-policy' | null;
   backoffReason: string | null;
   slots: number;
   caps: string[];

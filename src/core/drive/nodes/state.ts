@@ -2,6 +2,7 @@ import { scrubSecrets } from '../../util/scrub.js';
 import { validNodeTask } from './task.js';
 import type { NodeCapacity } from './capacity.js';
 import type { LeaderLease, NodeSession, QueueJobV1 } from './queue-v1.js';
+import { isNodeAppList, type NodeAppStatus } from './app-status.js';
 
 /** Local-auth status as observed by the node itself; never a credential. */
 export type NodeAuth = 'ok' | 'missing' | 'unknown';
@@ -155,14 +156,16 @@ export interface HostStats {
   ramUsed: number;
   diskFree: number | null;
   cores: Array<{ total: number; idle: number }>;
+  apps?: NodeAppStatus[];
 }
 const number = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 
-/** Closed numeric schema prevents remote beats carrying arbitrary text or credential fields. */
+/** A closed schema prevents remote beats carrying arbitrary text or credentials. */
 export function isHostStats(v: unknown): v is HostStats {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const s = v as HostStats;
-  return Object.keys(s).sort().join() === 'cores,diskFree,load,ramTotal,ramUsed,sampledAtMs,uptimeSeconds' &&
+  return Object.keys(s).filter(key => key !== 'apps').sort().join() === 'cores,diskFree,load,ramTotal,ramUsed,sampledAtMs,uptimeSeconds' &&
+    (!Object.hasOwn(s, 'apps') || isNodeAppList(s.apps)) &&
     number(s.sampledAtMs) && s.sampledAtMs <= 8.64e15 && number(s.uptimeSeconds) && number(s.ramTotal) &&
     number(s.ramUsed) && s.ramUsed <= s.ramTotal && (s.diskFree === null || number(s.diskFree)) &&
     Array.isArray(s.load) && s.load.length === 3 && s.load.every(v => v === null || number(v)) &&

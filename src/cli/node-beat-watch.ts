@@ -26,7 +26,9 @@
  * claims a hold it did not measure.
  */
 import { join } from 'node:path';
-import { readNodeCapacity, sampleHostStats, type NodeCapacity } from '../core/drive/nodes/capacity.js';
+import { readNodeCapacity, type NodeCapacity } from '../core/drive/nodes/capacity.js';
+import { sampleNodeHostStats } from '../core/drive/nodes/host-stats.js';
+import { sweepNodeApps } from '../core/drive/nodes/app-lifecycle.js';
 import { nodeBeatCapacity } from '../core/drive/nodes/capacity-sample.js';
 import { readLocalNodesState } from '../core/drive/nodes/local-store.js';
 import { sessionClaims } from '../core/drive/nodes/router.js';
@@ -217,7 +219,8 @@ function measureBeatPass(has: (name: string) => boolean, deps: NodeBeatWatchDeps
   }
   if (!has('--host-stats')) {
     try {
-      const stats = (deps.hostStats ?? sampleHostStats)();
+      if (!deps.hostStats) sweepNodeApps();
+      const stats = (deps.hostStats ?? sampleNodeHostStats)();
       const encoded = JSON.stringify(stats);
       if (isHostStats(stats) && encoded.length <= HOST_STATS_MAX_BYTES) flags.push(['--host-stats', encoded]);
     } catch { /* host stats are advisory; a failed sample is simply not sent */ }

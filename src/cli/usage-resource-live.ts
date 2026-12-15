@@ -8,10 +8,10 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
   absolutePathOrUndefined,
-  openUsageBrowserSession,
   playwrightLauncher,
   type BrowserSession,
 } from '../core/usage/live/browser.js';
+import { openLifecycleUsageBrowser } from '../core/usage/live/browser-lifecycle.js';
 import { isCodexHomePath } from '../core/usage/resource-usage-types.js';
 import { ResourceLiveBusyError, runResourceLiveTick, type ResourceLiveTickResult } from '../core/usage/resource-live/engine.js';
 import type { ResourceLiveSources } from '../core/usage/resource-live/source-types.js';
@@ -113,10 +113,11 @@ export async function cmdUsageResourceLive(args: string[], deps: UsageResourceLi
 
   let session: BrowserSession | null = null;
   if (browser) {
-    const opened = await openUsageBrowserSession({ home, headed, launch: deps.launch });
+    const onUnavailable = () => console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official sources only.');
+    const opened = await openLifecycleUsageBrowser({ home, headed, launch: deps.launch, onUnavailable });
     if (opened.ok) session = opened.session;
     else if (opened.reason === 'profile-refused') { console.error('Usage browser profile path refused.'); return 1; }
-    else console.error('Usage browser is unavailable (Playwright is not installed or the profile could not open). Official sources only.');
+    else onUnavailable();
   }
   const sources = deps.sources ?? defaultResourceLiveSources({
     ...liveSourceOptions(loadConfigReadOnly()),

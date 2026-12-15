@@ -8,6 +8,7 @@ import { resolveLlamaServerBaseUrl } from '../local-runtime/llama/config.js';
 import { resolveOllamaModelBlob } from '../local-runtime/llama/ollama-blob.js';
 import { buildOpenAICompatibleClient } from '../run/provider-client.js';
 import { readKillSwitch } from '../sandbox/policy.js';
+import { restrictedModelMac } from '../drive/nodes/pool-config.js';
 import type { LeaderCallOptions, LeaderComplete } from './leader-seat.js';
 
 export interface LocalLeaderRuntime { baseUrl: string; servingModel: string; contextWindow: number }
@@ -122,6 +123,7 @@ export function llamaLeaderTransport(inputBinding: LocalLeaderBinding, cfg: Ashl
     watch.unref(); const started = performance.now();
     const onAbort = () => controller.abort(signal?.reason);
     try {
+      if (restrictedModelMac()) throw new Error('llama-server inference is held on this pool Mac');
       signal?.addEventListener('abort', onAbort, { once: true });
       if (signal?.aborted) onAbort();
       controller.signal.throwIfAborted();

@@ -303,7 +303,7 @@ describe('warmLocalModel', () => {
       }) as unknown as typeof fetch,
     });
     expect(url).toBe('http://127.0.0.1:11434/api/generate');
-    expect(body).toMatchObject({ model: 'qwen3.6:27b', stream: false, keep_alive: '30m' });
+    expect(body).toMatchObject({ model: 'qwen3.6:27b', stream: false, keep_alive: '2m' });
     expect(res).toMatchObject({ ok: true, tokPerSec: 48, loadMs: 7250, error: null });
     expect(lastThroughput({ seatId: 'local:q', model: 'qwen3.6:27b', endpoint: 'http://127.0.0.1:11434', contextWindow: 65_536 })).toMatchObject({ tokPerSec: 48, source: 'warm' });
   });
