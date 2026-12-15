@@ -179,7 +179,11 @@ function git(cwd: string, args: readonly string[]): GitResult {
       shell: false,
       windowsHide: true,
     });
-    observe(run.status === 0 ? undefined : run.stderr);
+    observe({
+      stderr: run.status === 0 ? undefined : run.stderr,
+      timedOut: (run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
+      retries: args[0] === 'fetch' && (run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? 1 : null,
+    });
     return {
       ok: run.status === 0 && run.error === undefined,
       status: run.status ?? -1,
