@@ -62,6 +62,7 @@ export const REAL_IO_TEST_FILES = [
   'test/ui-settings-recut-c196.test.ts', // Binds a real settings API server.
   'test/ui-settings-recut-c206.test.ts', // Binds a real settings API server.
   'test/ui-settings.test.ts', // Binds a real settings API server.
+  'test/onboard-detect.test.ts', // Binds loopback fixtures for the Connect runtime probes.
   'test/web-ui-redfix-5262.test.ts', // Binds a real web API server.
   'test/work-trace-restart-proof-319s.test.ts', // Restarts real work trace child processes.
   'test/auto-tag-gate-split.test.ts', // Executes the auto-tag workflow step in real Bash children.
