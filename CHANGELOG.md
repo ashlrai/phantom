@@ -3,8 +3,8 @@
 <!-- fresh:begin version-table -->
 | Version source | Version |
 | --- | --- |
-| Source package | 4.0.2 |
-| Latest dated changelog release (2026-12-15) | 4.0.2 |
+| Source package | 4.0.3 |
+| Latest dated changelog release (2026-12-15) | 4.0.3 |
 <!-- fresh:end -->
 
 All notable changes to Phantom are documented in this file.
@@ -15,31 +15,6 @@ Versions map to milestone series: **2.1.0** = v2.1 "Harden & Prove" (H1–H8),
 hub (M1–M20). Entries below detail each milestone; dates are merge dates into `master`.
 
 ---
-
-## [4.0.3](https://github.com/ashlrai/phantom/compare/v4.0.2...v4.0.3) (2026-12-15)
-
-
-### Features
-
-* **quota:** phm quota reconcile --stale moves a dead-owner pending marker aside ([#14027](https://github.com/ashlrai/phantom/issues/14027)) ([f4dc59f](https://github.com/ashlrai/phantom/commit/f4dc59f93e63a96b3b5c88a264898a4d9daff645))
-
-
-### Changes
-
-* **FIXUP-CI-phantom-release-train-472123:** FIXUP-CI release train (run 49531472123) ([#14034](https://github.com/ashlrai/phantom/issues/14034)) ([05fea52](https://github.com/ashlrai/phantom/commit/05fea52d7da99fd7e9fbd4bfffa3a0a4626a078f))
-* **RQ-AGYFEED-DRAIN-PHANTOM-121503250:** ([#14020](https://github.com/ashlrai/phantom/issues/14020)) ([3be8230](https://github.com/ashlrai/phantom/commit/3be82308f6bd8a41a6adec532aed806e6f7c4a6a))
-* **RQ-CONSOLIDATE-OAI-PHANTOM-1215:** RQ-CONSOLIDATE-OAI-PHANTOM-1215 ([#14013](https://github.com/ashlrai/phantom/issues/14013)) ([1cc58c3](https://github.com/ashlrai/phantom/commit/1cc58c3e63ccefefa9a875079f3302b3496d723c))
-* **RQ-DOT-PHX-4-WIN-ORG-CUSTODY-RECUT-1211R2:** RQ-DOT-PHX-4-WIN-ORG-CUSTODY-RECUT-1211R2 ([#14029](https://github.com/ashlrai/phantom/issues/14029)) ([f956d73](https://github.com/ashlrai/phantom/commit/f956d73f5ebd7b4557061a428b46449f5c321cc8))
-* **RQ-DRAIN-API-PHANTOM-AUTOMERGE-1215:** BRIDGE_NOTES: RQ-DRAIN-API-PHANTOM-AUTOMERGE-1215 ([#14018](https://github.com/ashlrai/phantom/issues/14018)) ([424009f](https://github.com/ashlrai/phantom/commit/424009f25e3d1698644e9289d0857c957019c898))
-* **RQ-DRAIN-phantom-963-R2:** RQ-DRAIN-phantom-963-R2 ([#14021](https://github.com/ashlrai/phantom/issues/14021)) ([3f140ee](https://github.com/ashlrai/phantom/commit/3f140eef1267ac1a567e4689f04e51a5b04854db))
-* **RQ-DRAIN-phantom-972-R2:** RQ-DRAIN-phantom-972-R2 ([#14019](https://github.com/ashlrai/phantom/issues/14019)) ([39d0c7c](https://github.com/ashlrai/phantom/commit/39d0c7c49551432bb9518a55e1ddf184450c63e2))
-* **RQ-DRAIN-phantom-981-R2:** RQ-DRAIN-phantom-981-R2 ([#14024](https://github.com/ashlrai/phantom/issues/14024)) ([ef93f2b](https://github.com/ashlrai/phantom/commit/ef93f2b8d0c1f2d0a9f44e34182fff9b253f0221))
-* **RQ-FIXUP-OAI-PHANTOM-REVIEW-1215:** RQ-FIXUP-OAI-PHANTOM-REVIEW-1215 ([#14012](https://github.com/ashlrai/phantom/issues/14012)) ([15a84a8](https://github.com/ashlrai/phantom/commit/15a84a87af304f1022f1a8160b9c770e891f46ef))
-* **RQ-GUARDIANFRESHQ8:** RQ-GUARDIANFRESHQ8 ([#14015](https://github.com/ashlrai/phantom/issues/14015)) ([1bda552](https://github.com/ashlrai/phantom/commit/1bda5522e26a0d702f2d1d70a0153c165590ba58))
-* **RQ-OUTCOMECLASSQ8:** RQ-OUTCOMECLASSQ8 ([#14026](https://github.com/ashlrai/phantom/issues/14026)) ([9275faa](https://github.com/ashlrai/phantom/commit/9275faa14050d10651f183c9b2df069a9d37876b))
-* **RQ-PHX-RW3-13136-CPR2:** RQ-PHX-RW3-13136-CPR2 notes ([#14039](https://github.com/ashlrai/phantom/issues/14039)) ([eb05de2](https://github.com/ashlrai/phantom/commit/eb05de28d87f0e0390baf18358e6ec211105a680))
-* **RQ-SELFOPT-FRICTION-PRUNE:** BRIDGE_NOTES ([#14037](https://github.com/ashlrai/phantom/issues/14037)) ([d8e1f7a](https://github.com/ashlrai/phantom/commit/d8e1f7a6c313c2034ebd20963ad4e369cac6d2d6))
-* **RQ-TEAM5Q8:** RQ-TEAM5Q8 — team setup guidance ([#14014](https://github.com/ashlrai/phantom/issues/14014)) ([482edb2](https://github.com/ashlrai/phantom/commit/482edb2c93f10d91908489a6bd7bbe63cb04e744))
 
 ## [Unreleased]
 
@@ -225,6 +200,31 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 ### Removed
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
+
+## [4.0.3] - 2026-12-15
+
+
+### Features
+
+* **quota:** phm quota reconcile --stale moves a dead-owner pending marker aside ([#14027](https://github.com/ashlrai/phantom/issues/14027)) ([f4dc59f](https://github.com/ashlrai/phantom/commit/f4dc59f93e63a96b3b5c88a264898a4d9daff645))
+
+
+### Changes
+
+* **FIXUP-CI-phantom-release-train-472123:** FIXUP-CI release train (run 49531472123) ([#14034](https://github.com/ashlrai/phantom/issues/14034)) ([05fea52](https://github.com/ashlrai/phantom/commit/05fea52d7da99fd7e9fbd4bfffa3a0a4626a078f))
+* **RQ-AGYFEED-DRAIN-PHANTOM-121503250:** ([#14020](https://github.com/ashlrai/phantom/issues/14020)) ([3be8230](https://github.com/ashlrai/phantom/commit/3be82308f6bd8a41a6adec532aed806e6f7c4a6a))
+* **RQ-CONSOLIDATE-OAI-PHANTOM-1215:** RQ-CONSOLIDATE-OAI-PHANTOM-1215 ([#14013](https://github.com/ashlrai/phantom/issues/14013)) ([1cc58c3](https://github.com/ashlrai/phantom/commit/1cc58c3e63ccefefa9a875079f3302b3496d723c))
+* **RQ-DOT-PHX-4-WIN-ORG-CUSTODY-RECUT-1211R2:** RQ-DOT-PHX-4-WIN-ORG-CUSTODY-RECUT-1211R2 ([#14029](https://github.com/ashlrai/phantom/issues/14029)) ([f956d73](https://github.com/ashlrai/phantom/commit/f956d73f5ebd7b4557061a428b46449f5c321cc8))
+* **RQ-DRAIN-API-PHANTOM-AUTOMERGE-1215:** BRIDGE_NOTES: RQ-DRAIN-API-PHANTOM-AUTOMERGE-1215 ([#14018](https://github.com/ashlrai/phantom/issues/14018)) ([424009f](https://github.com/ashlrai/phantom/commit/424009f25e3d1698644e9289d0857c957019c898))
+* **RQ-DRAIN-phantom-963-R2:** RQ-DRAIN-phantom-963-R2 ([#14021](https://github.com/ashlrai/phantom/issues/14021)) ([3f140ee](https://github.com/ashlrai/phantom/commit/3f140eef1267ac1a567e4689f04e51a5b04854db))
+* **RQ-DRAIN-phantom-972-R2:** RQ-DRAIN-phantom-972-R2 ([#14019](https://github.com/ashlrai/phantom/issues/14019)) ([39d0c7c](https://github.com/ashlrai/phantom/commit/39d0c7c49551432bb9518a55e1ddf184450c63e2))
+* **RQ-DRAIN-phantom-981-R2:** RQ-DRAIN-phantom-981-R2 ([#14024](https://github.com/ashlrai/phantom/issues/14024)) ([ef93f2b](https://github.com/ashlrai/phantom/commit/ef93f2b8d0c1f2d0a9f44e34182fff9b253f0221))
+* **RQ-FIXUP-OAI-PHANTOM-REVIEW-1215:** RQ-FIXUP-OAI-PHANTOM-REVIEW-1215 ([#14012](https://github.com/ashlrai/phantom/issues/14012)) ([15a84a8](https://github.com/ashlrai/phantom/commit/15a84a87af304f1022f1a8160b9c770e891f46ef))
+* **RQ-GUARDIANFRESHQ8:** RQ-GUARDIANFRESHQ8 ([#14015](https://github.com/ashlrai/phantom/issues/14015)) ([1bda552](https://github.com/ashlrai/phantom/commit/1bda5522e26a0d702f2d1d70a0153c165590ba58))
+* **RQ-OUTCOMECLASSQ8:** RQ-OUTCOMECLASSQ8 ([#14026](https://github.com/ashlrai/phantom/issues/14026)) ([9275faa](https://github.com/ashlrai/phantom/commit/9275faa14050d10651f183c9b2df069a9d37876b))
+* **RQ-PHX-RW3-13136-CPR2:** RQ-PHX-RW3-13136-CPR2 notes ([#14039](https://github.com/ashlrai/phantom/issues/14039)) ([eb05de2](https://github.com/ashlrai/phantom/commit/eb05de28d87f0e0390baf18358e6ec211105a680))
+* **RQ-SELFOPT-FRICTION-PRUNE:** BRIDGE_NOTES ([#14037](https://github.com/ashlrai/phantom/issues/14037)) ([d8e1f7a](https://github.com/ashlrai/phantom/commit/d8e1f7a6c313c2034ebd20963ad4e369cac6d2d6))
+* **RQ-TEAM5Q8:** RQ-TEAM5Q8 — team setup guidance ([#14014](https://github.com/ashlrai/phantom/issues/14014)) ([482edb2](https://github.com/ashlrai/phantom/commit/482edb2c93f10d91908489a6bd7bbe63cb04e744))
 
 ## [4.0.2] - 2026-12-15
 
