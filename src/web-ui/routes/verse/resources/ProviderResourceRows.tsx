@@ -49,7 +49,7 @@ function Meter({ row, size }: { row: ProviderRowView; size: 'bar' | 'hairline' }
   return (
     <span className={styles.meter} data-size={size} data-level={row.level} data-freshness={row.freshness}
       role="meter" aria-label={`${row.title} left`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(left)}
-      aria-valuetext={row.value}>
+      aria-valuetext={row.meterText ?? row.value}>
       <span className={styles.meterFill} style={{ inlineSize: `${left}%` }} />
     </span>
   );
