@@ -13,7 +13,7 @@ export interface ResetWindowResource {
   target: number | null;
   expiresUnused: boolean;
 }
-export interface ResetWindowPlanRow extends ResetWindowResource {
+interface ResetWindowPlanRow extends ResetWindowResource {
   projectedPercentLeftAtReset: number | null;
   /** null means unknown or no finite exhaustion at zero burn. */
   hoursToEmpty: number | null;

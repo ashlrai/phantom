@@ -19,7 +19,7 @@ export interface SuggestItem {
   disabledReason?: string | null;
 }
 
-export interface SuggestMenuProps {
+interface SuggestMenuProps {
   id: string;
   label: string;
   items: readonly SuggestItem[];

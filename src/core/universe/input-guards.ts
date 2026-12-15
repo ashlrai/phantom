@@ -2,14 +2,14 @@
 import type { Stats } from 'node:fs';
 import { isAbsolute, parse as parsePath, resolve } from 'node:path';
 
-export interface CanonicalAbsolutePathOptions {
+interface CanonicalAbsolutePathOptions {
   maxBytes?: number;
   maxLength?: number;
   asciiControlsOnly?: boolean;
   allowRoot?: boolean;
 }
 
-export interface BoundedJsonSnapshotOptions {
+interface BoundedJsonSnapshotOptions {
   maxNodes?: number;
   maxDepth?: number;
   maxArrayLength?: number;

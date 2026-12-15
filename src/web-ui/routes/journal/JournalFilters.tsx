@@ -28,7 +28,7 @@ const WINDOW_OPTIONS: { value: string; label: string; ms: number | null; dynamic
   { value: 'all', label: 'All available', ms: null },
 ];
 
-export interface JournalFiltersProps {
+interface JournalFiltersProps {
   sources: Set<JournalSource>;
   onSourcesChange: (next: Set<JournalSource>) => void;
   query: string;

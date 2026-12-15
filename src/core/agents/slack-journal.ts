@@ -24,7 +24,7 @@ import { isSlackRequestId } from './slack-reply-identity.js';
 export const SLACK_JOURNAL_MAX_BYTES = 256 * 1024;
 const SLACK_JOURNAL_KEEP_BYTES = 192 * 1024;
 
-export type SlackDecision = 'ingested' | 'ignored';
+type SlackDecision = 'ingested' | 'ignored';
 
 export interface SlackObservation {
   /** ISO receive time. */

@@ -67,7 +67,7 @@ const FLEET_REPO_NAME = 'phantom';
 
 const TESTSUPPLY_JOB_ID = /\bRQ-TESTSUPPLY-[A-Z0-9][A-Z0-9-]*/g;
 
-export interface TestSupplyItemsOptions {
+interface TestSupplyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/router-queue.md; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */

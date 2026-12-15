@@ -1,7 +1,7 @@
 /** Local driver stub contract. Pure routines consume snapshots, never send messages. */
 import { isDriveRecord, isNonNegativeSafeInt } from './pool-routing.js';
 
-export interface DriveStatus {
+interface DriveStatus {
   schemaVersion: 1;
   observedAt: string;
   main: 'green' | 'red' | 'unknown';

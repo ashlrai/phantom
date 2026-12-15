@@ -31,11 +31,11 @@ export interface FleetJobPrecheckArgs {
   jobId?: string;
 }
 
-export interface FleetJobPrecheckDeps {
+interface FleetJobPrecheckDeps {
   git?: JobPrecheckGit;
 }
 
-export interface FleetJobPrecheckV1 {
+interface FleetJobPrecheckV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

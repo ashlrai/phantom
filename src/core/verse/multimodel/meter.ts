@@ -68,7 +68,7 @@ export function threadOf(
   return out;
 }
 
-export interface MeterInput {
+interface MeterInput {
   sessionId: string;
   sessions: readonly ThreadSession[];
   links: readonly ThreadLink[];

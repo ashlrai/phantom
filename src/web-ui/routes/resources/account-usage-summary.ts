@@ -7,7 +7,7 @@ type SummaryReason =
   | 'unavailable-evidence'
   | 'unverified-quota';
 
-export interface AccountUsageSummary {
+interface AccountUsageSummary {
   state: 'known' | 'unavailable';
   headroomPercent: number | null;
   limitingWindowIds: string[];

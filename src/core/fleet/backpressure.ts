@@ -58,7 +58,7 @@ const WORK_JUDGING_GATES: ReadonlySet<GateId> = new Set<GateId>(['G1b', 'G2', 'G
 
 export type OutcomeKind = 'success' | 'reject' | 'revert';
 
-export interface RouteOf {
+interface RouteOf {
   engine: string;
   kind: string;
 }
@@ -252,7 +252,7 @@ export function saveBackpressureState(state: BackpressureStateV1, file: string =
 // Evaluation
 // ---------------------------------------------------------------------------
 
-export interface BackpressureInput {
+interface BackpressureInput {
   nowMs: number;
   /** Repos (nameWithOwner) in the grant's current stage. */
   repos: readonly string[];
@@ -271,13 +271,13 @@ export interface BackpressureInput {
   state: BackpressureStateV1;
 }
 
-export interface CooldownRequest {
+interface CooldownRequest {
   repo: string;
   reason: string;
   until: string;
 }
 
-export interface BackpressureVerdict {
+interface BackpressureVerdict {
   /** Non-null ⇒ start no new production this tick. */
   holdProduction: string | null;
   /** nameWithOwner → why that repo produces nothing this tick (open PR cap). */

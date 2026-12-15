@@ -7,7 +7,7 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
 /** Narrowest width any chart lays itself out for (a 375 px phone minus padding). */
-export const MIN_CHART_WIDTH = 280;
+const MIN_CHART_WIDTH = 280;
 
 export function useChartWidth(ref: RefObject<HTMLElement | null>, fixed: number | undefined, fallback = 640): number {
   const [measured, setMeasured] = useState<number | null>(null);

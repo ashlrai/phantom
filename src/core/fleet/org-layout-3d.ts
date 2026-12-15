@@ -16,7 +16,7 @@ import { fleetOrgGroups, type FleetOrgGroups, type OrgGroupCounts, type OrgGroup
 /** World units between two depths, the room one leaf needs, and the smallest ring. */
 export const ORG_LAYER = 130, ORG_LEAF = 36, ORG_MIN_RING = 90;
 
-export interface OrgPosition3D { id: string; role: OrgGroupRole; label: string; parent: string | null; depth: number; x: number; y: number; z: number }
+interface OrgPosition3D { id: string; role: OrgGroupRole; label: string; parent: string | null; depth: number; x: number; y: number; z: number }
 /** One per group and lane: its name, running count and how many of its nodes a collapse hides. */
 export interface OrgGroupLabel3D { id: string; label: string; running: number; unknown: number; hidden: number; text: string; depth: number; x: number; y: number; z: number }
 export interface FleetOrgLayout3D {
@@ -32,7 +32,7 @@ export interface FleetOrgLayout3D {
 }
 
 /** "claude: 2 running, 1 unknown, 3 hidden": unknown and hidden show only when above 0. */
-export function orgLabelText(label: string, counts: Pick<OrgGroupCounts, 'running' | 'unknown'>, hidden: number): string {
+function orgLabelText(label: string, counts: Pick<OrgGroupCounts, 'running' | 'unknown'>, hidden: number): string {
   return `${label}: ${counts.running} running${counts.unknown ? `, ${counts.unknown} unknown` : ''}${hidden ? `, ${hidden} hidden` : ''}`;
 }
 

@@ -24,7 +24,7 @@ const SEED_DOMAIN = 'ashlr.receipt.v1.ed25519-seed';
 // PKCS#8 DER prefix for an Ed25519 private key with a 32-byte seed (RFC 8410).
 const PKCS8_ED25519_PREFIX = Buffer.from('302e020100300506032b657004220420', 'hex');
 
-export interface ReceiptSigningKey { privateKey: KeyObject; publicKey: KeyObject; keyId: string }
+interface ReceiptSigningKey { privateKey: KeyObject; publicKey: KeyObject; keyId: string }
 
 /** Pure: Ed25519 key pair from a 32-byte provenance key. Exported for tests. */
 export function receiptKeyFromProvenanceKey(provenanceKey: Buffer): ReceiptSigningKey | null {

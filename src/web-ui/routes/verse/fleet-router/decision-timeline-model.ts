@@ -12,7 +12,7 @@ export const TIMELINE_COLUMNS = 24;
 /** A log read within its first minutes still gets columns wide enough to name. */
 const MIN_COLUMN_MS = 60_000;
 
-export interface TimelineColumn {
+interface TimelineColumn {
   startMs: number;
   endMs: number;
   total: number;
@@ -22,14 +22,14 @@ export interface TimelineColumn {
   records: number[];
 }
 
-export interface TimelineLane {
+interface TimelineLane {
   /** null = the decisions where the router found no seat. */
   seatId: string | null;
   counts: number[];
   moved: number[];
 }
 
-export interface DecisionTimeline {
+interface DecisionTimeline {
   startMs: number;
   endMs: number;
   columnMs: number;

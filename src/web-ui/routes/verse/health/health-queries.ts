@@ -14,7 +14,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
 export const VERSE_HEALTH_KEY = 'verse-health';
-export const VERSE_HEALTH_URL = '/api/verse/health';
+const VERSE_HEALTH_URL = '/api/verse/health';
 
 export const verseHealthQuery: QueryDef<VerseHealthResponse> = {
   key: VERSE_HEALTH_KEY,

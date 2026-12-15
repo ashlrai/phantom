@@ -37,7 +37,7 @@ import { keyHint } from '../shell/command-keys.js';
 /** The live line's dot breathing (easing: --ease-standard). */
 const LIVE_PULSE = pulse({ keyframes: [{ opacity: 1 }, { opacity: 0.3 }, { opacity: 1 }], duration: 1400, easing: 'cubic-bezier(0.2, 0, 0, 1)' });
 
-export interface LivePhase {
+interface LivePhase {
   phase: VerseProgressPhase;
   /** What the phase is about: the running command/path, when known. */
   detail: string | null;
@@ -84,7 +84,7 @@ export function formatLiveElapsed(ms: number): string {
   return formatElapsed(ms);
 }
 
-export interface LiveStatusLine {
+interface LiveStatusLine {
   phase: VerseProgressPhase;
   word: string;
   elapsedMs: number | null;
@@ -110,7 +110,7 @@ export function liveStatusLine(live: VerseLiveState, derived: LivePhase, now: nu
   return { phase, word: PHASE_WORD[phase], elapsedMs, detail, rate };
 }
 
-export interface LiveStatusProps {
+interface LiveStatusProps {
   live: VerseLiveState;
   derived: LivePhase;
   onStop?: () => void;

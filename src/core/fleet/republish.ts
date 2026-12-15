@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { z } from 'zod';
 import { findPublishAbort, PUBLISH_LOG_NAME, readPublishLogLines } from './publish-log.js';
 
-export interface RepublishJob {
+interface RepublishJob {
   job: string;
   status: 'ready' | 'skip' | 'unknown';
   reason: string;
@@ -12,8 +12,8 @@ export interface RepublishJob {
   /** PR lookup result; `unknown` whenever the lookup was skipped, failed or was incomplete. */
   pr_state: RepublishPrState;
 }
-export type RepublishPrState = 'none' | 'open' | 'merged' | 'closed' | 'unknown';
-export interface RepublishReport {
+type RepublishPrState = 'none' | 'open' | 'merged' | 'closed' | 'unknown';
+interface RepublishReport {
   schema: 'fleet.republish.v1';
   readOnly: true;
   status: 'ok' | 'unknown';

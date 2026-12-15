@@ -7,7 +7,7 @@ export interface RunsNow {
   leaders: Array<{ label: string; ageSeconds: number | null }>;
   sources: { workers: Source; merges: Source; codex: Source };
 }
-export interface RunsNowTile {
+interface RunsNowTile {
   id: 'workers' | 'merged' | 'codex' | 'leaders'; label: string; value: string; caption: string | null; degraded: boolean;
 }
 const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);

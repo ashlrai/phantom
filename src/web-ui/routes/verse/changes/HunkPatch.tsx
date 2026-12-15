@@ -39,9 +39,9 @@ import styles from './ChangesPanel.module.css';
 export type PatchLayout = 'unified' | 'split';
 
 /** Rows rendered before "Show all" (every row is DOM). */
-export const HUNK_ROW_LIMIT = 3_000;
+const HUNK_ROW_LIMIT = 3_000;
 
-export interface HunkPatchProps {
+interface HunkPatchProps {
   path: string;
   text: string;
   truncated: boolean;

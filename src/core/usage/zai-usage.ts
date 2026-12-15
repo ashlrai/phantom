@@ -24,9 +24,9 @@ const FIVE_HOURS_MS = 5 * 3_600_000;
 const WEEK_MS = 7 * 86_400_000;
 
 type WindowReading = { used: number; resetsAt: string | null };
-export type ZaiUsageReading = UsageResourceReading & WindowReading & { weekly?: WindowReading };
+type ZaiUsageReading = UsageResourceReading & WindowReading & { weekly?: WindowReading };
 
-export interface ZaiUsageDeps {
+interface ZaiUsageDeps {
   /** Runs dir; default ASHLR_RUNS_DIR then ~/.ashlr-runs. */
   runsDir?: string;
   env?: NodeJS.ProcessEnv;

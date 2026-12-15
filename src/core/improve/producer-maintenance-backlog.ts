@@ -115,7 +115,7 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell vocabulary is fixed at ten. */
-export const PRODUCER_MAINTENANCE_MAX_ITEMS = 8;
+const PRODUCER_MAINTENANCE_MAX_ITEMS = 8;
 const PRODUCER_MAINTENANCE_ITEM_HARD_MAX = 25;
 /**
  * Ticks inside the retained window a cell needs before it counts as
@@ -124,7 +124,7 @@ const PRODUCER_MAINTENANCE_ITEM_HARD_MAX = 25;
  */
 export const PRODUCER_MAINTENANCE_RECURRING = 3;
 /** Evidence window: the daemon maintains far more often than this, so it covers the whole retained history of a live install. */
-export const PRODUCER_MAINTENANCE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PRODUCER_MAINTENANCE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** daemon.json is metadata-only state; 4 MiB is many times the realistic size (100 ticks × bounded ledgers). */
 const PRODUCER_MAINTENANCE_MAX_STATE_BYTES = 4 * 1024 * 1024;
 /** The writer caps ticks at 100; the fold re-caps defensively. */
@@ -158,12 +158,12 @@ export const PRODUCER_MAINTENANCE_CELLS = [
   'reslice-parents-missing',
   'rejection-learning-incomplete',
 ] as const;
-export type ProducerMaintenanceCell = typeof PRODUCER_MAINTENANCE_CELLS[number];
+type ProducerMaintenanceCell = typeof PRODUCER_MAINTENANCE_CELLS[number];
 
 /** Which recorded denominator a cell's "N of M" evidence line quotes. */
 type CellScope = 'repair-pass' | 'maintenance-tick' | 'rejection-sweep';
 
-export interface ProducerMaintenanceItemsOptions {
+interface ProducerMaintenanceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the state file (default: ~/.ashlr, daemonStatePath()'s own resolution — ASHLR_HOME does not relocate daemon.json). */
@@ -417,7 +417,7 @@ function maintenanceTick(value: unknown, windowStartMs: number, windowEndMs: num
   };
 }
 
-export interface ProducerMaintenanceCellTally {
+interface ProducerMaintenanceCellTally {
   /** The adverse cell as recorded. */
   cell: ProducerMaintenanceCell;
   /** Distinct in-window ticks that carried this cell's evidence. */
@@ -429,7 +429,7 @@ export interface ProducerMaintenanceCellTally {
   stopReasons: Map<string, number>;
 }
 
-export interface ProducerMaintenanceFold {
+interface ProducerMaintenanceFold {
   /** In-window ticks the fold consumed. */
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */

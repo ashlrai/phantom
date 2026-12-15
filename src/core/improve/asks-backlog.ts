@@ -66,7 +66,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const ASKS_BACKLOG_MAX_ITEMS = 8;
 const ASKS_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const ASKS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const ASKS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds tolerate. */
 const ASKS_FUTURE_SKEW_MS = 60_000;
 /** Mason-sourced rows a cell needs before its ask kind counts as recurring. */
@@ -94,7 +94,7 @@ const ASKS_SCHEMA = 'asks.ledger.v1';
 /** Ledger-recorded types that carry a typed decision worth tallying in the prompt. */
 const DECISION_TYPES = new Set(['approval', 'credit-decision']);
 
-export interface AsksItemsOptions {
+interface AsksItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger override (default: join(runsDir, 'asks-ledger.jsonl')). */

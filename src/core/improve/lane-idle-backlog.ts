@@ -63,7 +63,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the lane vocabulary is a dozen names at most. */
-export const LANE_IDLE_BACKLOG_MAX_ITEMS = 8;
+const LANE_IDLE_BACKLOG_MAX_ITEMS = 8;
 const LANE_IDLE_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const LANE_IDLE_WINDOW_HOURS = 168;
@@ -80,11 +80,11 @@ const LANE_IDLE_TAIL_BYTES = 8 * 1024 * 1024;
  */
 export const LANE_IDLE_MIN_ELIGIBLE = 48;
 /** Idle share of eligible samples at which allocated capacity reads as lost, not bursty. */
-export const LANE_IDLE_MIN_RATE = 0.5;
+const LANE_IDLE_MIN_RATE = 0.5;
 /** Distinct UTC days the eligible evidence must span — the recurring bar every sibling feed applies. */
 export const LANE_IDLE_MIN_DAYS = 2;
 /** Journal path under the runs dir, mirroring ROUTER_MARKET_LEDGER_RELATIVE's convention. */
-export const LANE_IDLE_LEDGER_RELATIVE = join('metrics', 'fleet-ledger-idle-samples.jsonl');
+const LANE_IDLE_LEDGER_RELATIVE = join('metrics', 'fleet-ledger-idle-samples.jsonl');
 /** The fleet's own repository label: lane evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the sampler writes (dispatchd lane names). */
@@ -94,7 +94,7 @@ const MAX_TITLE_CHARS = 200;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface LaneIdleItemsOptions {
+interface LaneIdleItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/fleet-ledger-idle-samples.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -128,7 +128,7 @@ const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 // ---------------------------------------------------------------------------
 
 /** Per-lane occupancy evidence accumulated inside the window. */
-export interface LaneIdleCell {
+interface LaneIdleCell {
   lane: string;
   /** Samples where the lane row carried a valid name, finite target and finite non-negative running. */
   seen: number;
@@ -144,7 +144,7 @@ export interface LaneIdleCell {
   lastMs: number | null;
 }
 
-export interface LaneIdleFold {
+interface LaneIdleFold {
   lanes: Map<string, LaneIdleCell>;
 }
 

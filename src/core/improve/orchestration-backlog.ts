@@ -114,7 +114,7 @@ import { readLedgerFile } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Cells one call may emit: invalid journal, reserved, stale-admitted, capacity. */
-export const ORCHESTRATION_MAX_ITEMS = 4;
+const ORCHESTRATION_MAX_ITEMS = 4;
 const ORCHESTRATION_ITEM_HARD_MAX = 8;
 /**
  * Reserved receipts needed before the cell emits. Every 'reserved'
@@ -124,7 +124,7 @@ const ORCHESTRATION_ITEM_HARD_MAX = 8;
  * to surface the first one rather than wait for a pattern that can
  * never grow worse than "forever".
  */
-export const ORCHESTRATION_RESERVED_MIN = 1;
+const ORCHESTRATION_RESERVED_MIN = 1;
 /**
  * Stale 'admitted' receipts needed before the cell emits — distinct
  * assignments older than the staleness bound, so one legitimately
@@ -155,7 +155,7 @@ const PROMPT_RECEIPTS_MAX = 5;
 /** Candidate labels named inside the invalid-journal prompt before the remainder is elided. */
 const PROMPT_INVALID_MAX = 4;
 
-export interface OrchestrationItemsOptions {
+interface OrchestrationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal file override (default: the resolved candidate specialists directories). */

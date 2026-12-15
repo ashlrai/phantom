@@ -46,7 +46,7 @@ export interface ProviderLimitEntry {
   resetAt?: string;
 }
 
-export interface UsageWindowsResult {
+interface UsageWindowsResult {
   connected: boolean;
   windows: UsageWindow[];
   providers: ProviderLimitEntry[];

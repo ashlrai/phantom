@@ -19,7 +19,7 @@ import { PLANNER_CANDIDATES_FILE, readPlannerCandidates, type PlannerCandidatesS
 import { readResourceLedger } from './runs-resource-ledger.js';
 import { readUsageSamples } from './usage-history.js';
 
-export interface PlannerSlateProposalLane { provider: string; usedPct: number | null; resetAt: string | null; why: string }
+interface PlannerSlateProposalLane { provider: string; usedPct: number | null; resetAt: string | null; why: string }
 export interface PlannerSlateProposal {
   v: 1;
   /** State of the file today: the proposal never touches it. */

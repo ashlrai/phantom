@@ -33,7 +33,7 @@ export const REPORT_LEDGER_FILES_SCHEMA = 'ashlr.fleet-report-ledger-files/v1' a
 export const REPORT_SLOTS = ['0730', '2000'] as const;
 export type ReportSlot = (typeof REPORT_SLOTS)[number];
 /** Build times (America/New_York) and the read-time label the file is named for. */
-export const REPORT_SLOT_TIMES: Readonly<Record<ReportSlot, { buildHour: number; buildMinute: number; label: string }>> = {
+const REPORT_SLOT_TIMES: Readonly<Record<ReportSlot, { buildHour: number; buildMinute: number; label: string }>> = {
   '0730': { buildHour: 7, buildMinute: 25, label: '07:30' },
   '2000': { buildHour: 19, buildMinute: 55, label: '20:00' },
 };
@@ -90,7 +90,7 @@ export function reportLedgerMarker(content: string): { slot: string; day: string
 // ---------------------------------------------------------------------------
 
 /** Marker + heading + coverage line over the plain ledger summary. */
-export function renderReportLedgerFile(slot: ReportSlot, day: string, report: ReportLedger): string {
+function renderReportLedgerFile(slot: ReportSlot, day: string, report: ReportLedger): string {
   return [
     `<!-- ${REPORT_LEDGER_FILES_SCHEMA} slot=${slot} day=${day} generatedAt=${report.generatedAt} -->`,
     `# Recorded fleet activity — ${REPORT_SLOT_TIMES[slot].label} ET report · ${day}`,
@@ -102,9 +102,9 @@ export function renderReportLedgerFile(slot: ReportSlot, day: string, report: Re
   ].join('\n');
 }
 
-export type ReportFileOutcome = 'wrote' | 'skipped' | 'failed';
+type ReportFileOutcome = 'wrote' | 'skipped' | 'failed';
 
-export interface ReportFileEntry {
+interface ReportFileEntry {
   slot: ReportSlot;
   path: string;
   outcome: ReportFileOutcome;
@@ -113,7 +113,7 @@ export interface ReportFileEntry {
   bytes: number | null;
 }
 
-export interface BuildReportLedgerFilesOptions {
+interface BuildReportLedgerFilesOptions {
   runsDir: string;
   /** 'auto' builds every slot due today not yet built; a slot name builds it now. */
   slot?: ReportSlot | 'auto';

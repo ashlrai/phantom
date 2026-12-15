@@ -117,7 +117,7 @@ export interface ReleaseTipSettlementV1 {
   attestation: string;
 }
 
-export type ReleaseTipChainStopReason =
+type ReleaseTipChainStopReason =
   | ImmutablePrivateRecordReadStopReason
   | 'platform-unsupported'
   | 'bootstrap-required'
@@ -144,7 +144,7 @@ interface ReleaseTipAuthorityFields {
   rollbackPermitted: false;
 }
 
-export interface ReleaseTipSettlementReadResult extends ReleaseTipAuthorityFields {
+interface ReleaseTipSettlementReadResult extends ReleaseTipAuthorityFields {
   settlements: ReleaseTipSettlementV1[];
   currentTip: ReleaseTipSettlementV1 | null;
   sourceState: 'missing' | 'healthy' | 'degraded';
@@ -158,7 +158,7 @@ export interface ReleaseTipSettlementReadResult extends ReleaseTipAuthorityField
   limitExceeded: boolean;
 }
 
-export type ReleaseTipSettlementDisposition =
+type ReleaseTipSettlementDisposition =
   | 'recorded'
   | 'replayed'
   | 'conflicted'
@@ -167,7 +167,7 @@ export type ReleaseTipSettlementDisposition =
   | 'unavailable'
   | 'failed';
 
-export type ReleaseTipSettlementReason =
+type ReleaseTipSettlementReason =
   | 'recorded'
   | 'bootstrapped'
   | 'bootstrap-required'
@@ -193,7 +193,7 @@ export interface ReleaseTipSettlementResult extends ReleaseTipAuthorityFields {
   availability: ReleaseTipSettlementReadResult['availability'];
 }
 
-export interface ReleaseTipSettlementOperationOptions {
+interface ReleaseTipSettlementOperationOptions {
   lockWaitMs?: number;
   /** Test/bounded-operation seam. It may only lower the production limit. */
   maxSequence?: number;

@@ -12,7 +12,7 @@
  */
 import type { AppNotification } from './types.js';
 
-export type NotificationClickTarget =
+type NotificationClickTarget =
   | { kind: 'run' }
   | { kind: 'hash'; hash: string }
   | { kind: 'url'; url: string }

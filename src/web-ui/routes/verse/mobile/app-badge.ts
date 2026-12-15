@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 
-export interface BadgeNavigator {
+interface BadgeNavigator {
   setAppBadge?: (n?: number) => Promise<void>;
   clearAppBadge?: () => Promise<void>;
 }

@@ -66,17 +66,17 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Newest docs/research/*.md files one pass plans; the corpus is small but unbounded in principle. */
-export const RESEARCH_INTAKE_MAX_DIGESTS = 12;
+const RESEARCH_INTAKE_MAX_DIGESTS = 12;
 /** Per-digest byte cap, the same 1 MiB the harness-digest reader applies. */
-export const RESEARCH_INTAKE_DIGEST_MAX_BYTES = 1024 * 1024;
+const RESEARCH_INTAKE_DIGEST_MAX_BYTES = 1024 * 1024;
 /** TOPICS.md byte cap; the file is a topic list, never a document. */
-export const RESEARCH_INTAKE_TOPICS_MAX_BYTES = 256 * 1024;
+const RESEARCH_INTAKE_TOPICS_MAX_BYTES = 256 * 1024;
 /** router-queue.md retained window — the dedup corpus and the RQ-RESEARCH census share it. */
 export const RESEARCH_INTAKE_QUEUE_TAIL_BYTES = 8 * 1024 * 1024;
 /** jobs.jsonl retained window for the shipped-evidence corpus. */
-export const RESEARCH_INTAKE_JOBS_TAIL_BYTES = 8 * 1024 * 1024;
+const RESEARCH_INTAKE_JOBS_TAIL_BYTES = 8 * 1024 * 1024;
 /** Shipped lines one pass feeds planResearchDigest; recent landed work is what dedup needs. */
-export const RESEARCH_INTAKE_SHIPPED_MAX_LINES = 10_000;
+const RESEARCH_INTAKE_SHIPPED_MAX_LINES = 10_000;
 /** planResearchDigest's own per-digest bound; admitted totals stay exact past it. */
 const DIGEST_LIMIT = 20;
 const MIN_SCORE = 2;
@@ -93,7 +93,7 @@ const RESEARCH_JOB_ID = /\bRQ-RESEARCH-[A-Z0-9][A-Z0-9-]*/g;
 /** The topic-line grammar generateResearchLines accepts (src/core/driver/research-restock.ts). */
 const TOPIC_LINE = /^- ([A-Z][A-Z0-9-]{0,63}) \| (.+)$/;
 
-export interface ResearchIntakeItemsOptions {
+interface ResearchIntakeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/router-queue.md and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */

@@ -18,7 +18,7 @@ type ThinkingItem = Extract<TranscriptItem, { kind: 'thinking' }>;
 
 export type FileTouch = 'created' | 'edited' | 'deleted' | 'read';
 
-export interface TouchedFile {
+interface TouchedFile {
   path: string;
   /** The strongest thing done to it: created > edited > deleted > read. */
   touch: FileTouch;
@@ -113,7 +113,7 @@ export function chatSources(items: readonly TranscriptItem[]): Source[] {
 // Reasoning
 // ---------------------------------------------------------------------------
 
-export interface ReasoningTurn {
+interface ReasoningTurn {
   turnId: string;
   /** The operator's message that started the turn (first line), when it is in the log. */
   ask: string | null;

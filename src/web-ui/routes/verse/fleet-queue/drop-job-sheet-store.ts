@@ -14,7 +14,7 @@ import type { DropJobDraft } from './drop-job-model.js';
 
 export const dropJobDraftStorageKey = 'phantom.drop-job-draft.v1';
 
-export interface DropJobSheetRequest { seed: DropJobDraft | null }
+interface DropJobSheetRequest { seed: DropJobDraft | null }
 
 let request: DropJobSheetRequest | null = null;
 const listeners = new Set<() => void>();

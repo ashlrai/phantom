@@ -34,7 +34,7 @@ export const SETUP_TELEGRAM_USAGE = 'usage: phm comms setup-telegram';
 // Mirrors the doctor subcommand in src/cli/imessage.ts; the browser cannot import the CLI.
 export const IMESSAGE_DOCTOR_USAGE = 'usage: phm imessage doctor';
 
-export interface ChannelSetupHint {
+interface ChannelSetupHint {
   /** Verbatim CLI usage line shown under the row. */
   command: string;
   /** `command` without the `usage: ` prefix — the runnable line the copy button puts on the clipboard. */

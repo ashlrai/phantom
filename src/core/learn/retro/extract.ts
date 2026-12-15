@@ -162,7 +162,7 @@ export interface CloudEndInput {
   } | null;
 }
 
-export interface LeaderEndInput {
+interface LeaderEndInput {
   actionId: string;
   kind: string;
   status: 'vetoed' | 'failed' | 'refused';

@@ -183,8 +183,7 @@ export function writeCreditPoolObservation(value: unknown, options: {
 // which Masbot fills in; every value must carry as_of. Values are never logged.
 // ---------------------------------------------------------------------------
 
-export const AUTOPILOT_CODEX_TTL_MS = 30 * 60_000;
-export const AUTOPILOT_DEVIN_TTL_MS = 5 * 60_000;
+const AUTOPILOT_CODEX_TTL_MS = 30 * 60_000;
 
 function typedAsOf(entry: Record<string, unknown>): string | null {
   const at = entry['as_of'];

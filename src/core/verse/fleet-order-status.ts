@@ -14,17 +14,17 @@ import { IntentError, MAX_TITLE, validIntentId, type IntentStatus } from '../int
 import { readLedger } from '../intent/store.js';
 import { toOrderRow, type OrderRow } from './fleet-orders-view.js';
 
-export const ORDER_STATUS_TARGETS = ['done', 'dropped', 'queued'] as const;
-export type OrderStatusTarget = (typeof ORDER_STATUS_TARGETS)[number];
-export const ORDER_STATUS_MAP: Record<OrderStatusTarget, IntentStatus> = { done: 'closed', dropped: 'superseded', queued: 'queued' };
-export const ORDER_STATUS_MAX_NOTE = 300;
+const ORDER_STATUS_TARGETS = ['done', 'dropped', 'queued'] as const;
+type OrderStatusTarget = (typeof ORDER_STATUS_TARGETS)[number];
+const ORDER_STATUS_MAP: Record<OrderStatusTarget, IntentStatus> = { done: 'closed', dropped: 'superseded', queued: 'queued' };
+const ORDER_STATUS_MAX_NOTE = 300;
 const NOTE_REF = 'desktop-orders';
 
 export class OrderStatusError extends Error {
   constructor(readonly status: 400 | 404, message: string) { super(message); this.name = 'OrderStatusError'; }
 }
 
-export interface ApplyOrderStatusInput { id: string; status: string; note?: string }
+interface ApplyOrderStatusInput { id: string; status: string; note?: string }
 
 export async function applyOrderStatus(
   input: ApplyOrderStatusInput,

@@ -15,9 +15,9 @@ import { redactKnownValues, scrubSecrets } from '../util/scrub.js';
 import { assertPermitted, endpointPermitted } from '../policy/local-only.js';
 export type { VisualGroundingEvidence } from '../types.js';
 
-export type VisualGroundingProviderId = 'locateanything-http' | 'generic-openai-vision';
+type VisualGroundingProviderId = 'locateanything-http' | 'generic-openai-vision';
 
-export interface ResolvedVisualGroundingConfig {
+interface ResolvedVisualGroundingConfig {
   enabled: boolean;
   provider: VisualGroundingProviderId;
   endpoint?: string;
@@ -43,7 +43,7 @@ export interface ResolvedVisualGroundingConfig {
   localOnlyCfg: Pick<AshlrConfig, 'foundry'>;
 }
 
-export interface VisualGroundingBox {
+interface VisualGroundingBox {
   x1: number;
   y1: number;
   x2: number;
@@ -55,7 +55,7 @@ export interface VisualGroundingBox {
   sourceText?: string;
 }
 
-export interface VisualGroundingRequest {
+interface VisualGroundingRequest {
   imagePath: string;
   query: string;
   /** Optional context such as 'browser-verify', 'pdf-verify', or 'desktop-proposal'. */

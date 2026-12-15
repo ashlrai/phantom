@@ -49,8 +49,8 @@ const EXACT_KEYS = new Set([
   'decidedAt',
 ]);
 
-export type ResolutionWitnessDecision = 'no-change-required';
-export type ResolutionWitnessKind = 'merge-contract-satisfied';
+type ResolutionWitnessDecision = 'no-change-required';
+type ResolutionWitnessKind = 'merge-contract-satisfied';
 
 /** Fixed v1 persistence schema. Keep free-form execution data out of this type. */
 export interface ResolutionWitness {
@@ -77,7 +77,7 @@ export type ResolutionWitnessInput = Omit<ResolutionWitness, 'schemaVersion' | '
   witnessAttestation?: string;
 };
 
-export interface ResolutionWitnessWriteResult {
+interface ResolutionWitnessWriteResult {
   attempted: number;
   recorded: number;
   replayed: number;

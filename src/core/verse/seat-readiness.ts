@@ -39,9 +39,9 @@ import { isWindowlessEngine } from '../routing/tiers.js';
 export const SEAT_BLOCKING_CONNECTIONS: ReadonlySet<SeatConnection> = new Set<SeatConnection>(['signed-out', 'exhausted']);
 
 /** At most this many alternatives are offered — a list, not a directory. */
-export const SEAT_MAX_ALTERNATIVES = 5;
+const SEAT_MAX_ALTERNATIVES = 5;
 
-export interface SeatBlock {
+interface SeatBlock {
   connection: 'signed-out' | 'exhausted';
   /** One plain sentence naming the seat and the fact ("Personal Codex is out of usage — resets Fri 2:25 PM."). */
   reason: string;
@@ -75,7 +75,7 @@ export function describeResetAt(iso: string | null | undefined, now: number = Da
 }
 
 /** When a spent seat reopens, as a machine-readable instant and/or the provider's own words. */
-export interface SeatReopening {
+interface SeatReopening {
   /** ISO instant the LAST spent window resets; null when any spent window gave only prose (or nothing). */
   resetAt: string | null;
   /** Provider reset wording to show when `resetAt` is null (Claude publishes prose only). */

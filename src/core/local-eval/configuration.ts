@@ -166,7 +166,7 @@ async function resolveModelRef(modelPath: string): Promise<string> {
   return (await walk(root)) ?? UNKNOWN;
 }
 
-export interface CaptureOptions {
+interface CaptureOptions {
   /** Base URL the agent will be pointed at, e.g. `http://127.0.0.1:8090`. */
   readonly baseUrl: string;
   /** Origin llama-server itself is on, used for `/props`. */

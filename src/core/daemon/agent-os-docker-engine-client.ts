@@ -31,7 +31,7 @@ const CONTAINER_NAME_RE = /^ashlr-agent-os-[a-f0-9]{32}$/u;
 const API_VERSION_RE = /^1\.[0-9]{2}$/u;
 const MAX_REQUEST_TIMEOUT_MS = 6 * 60_000;
 
-export type AgentOsDockerEngineClientReasonV1 =
+type AgentOsDockerEngineClientReasonV1 =
   | 'disabled'
   | 'invalid-input'
   | 'unsafe-socket'
@@ -47,7 +47,7 @@ export type AgentOsDockerEngineClientReasonV1 =
   | 'attach-failed'
   | 'attach-truncated';
 
-export type AgentOsDockerEngineResultV1<T> =
+type AgentOsDockerEngineResultV1<T> =
   | { ok: true; value: T }
   | { ok: false; reason: AgentOsDockerEngineClientReasonV1 };
 
@@ -63,17 +63,17 @@ export interface AgentOsDockerEngineIdentityV1 {
   socketInode: string;
 }
 
-export interface AgentOsDockerContainerCreateResultV1 {
+interface AgentOsDockerContainerCreateResultV1 {
   containerId: string;
   engineCreateRequestDigest: string;
 }
 
-export type AgentOsDockerContainerCreateAttemptV1 =
+type AgentOsDockerContainerCreateAttemptV1 =
   | { ok: true; value: AgentOsDockerContainerCreateResultV1 }
   | { ok: false; reason: AgentOsDockerEngineClientReasonV1;
     disposition: 'definite-no-effect' | 'ambiguous' };
 
-export interface AgentOsDockerContainerInspectionV1 {
+interface AgentOsDockerContainerInspectionV1 {
   containerId: string;
   containerName: string;
   inspectionDigest: string;
@@ -86,12 +86,12 @@ export interface AgentOsDockerContainerInspectionV1 {
   finishedAt: string | null;
 }
 
-export interface AgentOsDockerContainerWaitResultV1 {
+interface AgentOsDockerContainerWaitResultV1 {
   statusCode: number;
   waitEvidenceDigest: string;
 }
 
-export interface AgentOsDockerAttachCaptureV1 {
+interface AgentOsDockerAttachCaptureV1 {
   stdout: Uint8Array;
   stderrBytes: number;
   stderrDigest: string;
@@ -105,7 +105,7 @@ export interface AgentOsDockerAttachmentV1 {
   completion: Promise<AgentOsDockerEngineResultV1<AgentOsDockerAttachCaptureV1>>;
 }
 
-export interface AgentOsDockerEngineClientDependenciesV1 {
+interface AgentOsDockerEngineClientDependenciesV1 {
   /** Existing trusted directory containing socketPath directly. */
   anchorPath: string;
   socketPath: string;
@@ -129,7 +129,7 @@ interface HttpResponse {
   body: Buffer;
 }
 
-export interface AgentOsDockerExpectedInspectionV1 {
+interface AgentOsDockerExpectedInspectionV1 {
   containerId: string;
   containerName: string;
   policy: AgentOsLocalContainerCreatePolicyV1;

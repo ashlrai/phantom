@@ -16,7 +16,7 @@ const SIGNAL_LABEL: Record<NextBetsReport['signals'][number]['name'], string> = 
 const WHY: Record<BetSuggestion['signal'], string> = { 'red-main': 'Red main', 'idle-lane': 'Idle lane', 'pool-waste': 'Usage expiring', release: 'Unreleased work' };
 
 /** Another shape means an older server: unreadable, not an empty list. */
-export const nextBetsQuery: QueryDef<NextBetsReport> = {
+const nextBetsQuery: QueryDef<NextBetsReport> = {
   key: 'ideas-next-bets',
   fetch: async signal => {
     const report = await apiGet<NextBetsReport>('/api/verse/fleet/control/ideas/bets', signal);

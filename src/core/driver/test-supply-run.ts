@@ -35,9 +35,9 @@ const MAX_INPUT_BYTES = 1024 * 1024;
  */
 const MAX_EXISTING_INPUT_BYTES = 32 * 1024 * 1024;
 
-export const TEST_SUPPLY_REPORT_SCHEMA = 'fleet.test-supply.v1';
+const TEST_SUPPLY_REPORT_SCHEMA = 'fleet.test-supply.v1';
 
-export interface TestSupplyRunInput {
+interface TestSupplyRunInput {
   /** JSON array of {repo, file, title} candidate cases — required evidence. */
   candidatesPath: string;
   /** JSON array of {repo, file, title} cases already in the repository. */

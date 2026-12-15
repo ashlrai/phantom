@@ -124,7 +124,7 @@ export const PASS_JOURNAL_CADENCE_DAEMON_ALIVE_HOURS = 6;
  * restarted moments ago has not yet been due a pass — its still-stale
  * journals are grace, not a stall.
  */
-export const PASS_JOURNAL_CADENCE_MIN_RECENT_TICKS = 20;
+const PASS_JOURNAL_CADENCE_MIN_RECENT_TICKS = 20;
 /** Most items one call may emit; the watch list is far smaller. */
 export const PASS_JOURNAL_CADENCE_BACKLOG_MAX_ITEMS = 25;
 /** Bounded tail read per journal; pass rows are small and the cadence is hours-to-days. */
@@ -207,7 +207,7 @@ export const PASS_JOURNAL_CADENCE_EXCLUDED: Readonly<Record<string, string>> = {
   'improve-swapout-sync.jsonl': 'resident-tick job on offTickMaintenance — outside the selfImprove+20 block',
 };
 
-export interface PassJournalCadenceItemsOptions {
+interface PassJournalCadenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-*.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */

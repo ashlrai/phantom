@@ -10,7 +10,7 @@ import coreStyles from './ui.module.css';
 
 const styles = { ...coreStyles, ...partStyles };
 
-export type MobileToastTone = 'neutral' | 'success' | 'danger';
+type MobileToastTone = 'neutral' | 'success' | 'danger';
 
 interface ToastItem {
   id: number;

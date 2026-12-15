@@ -97,31 +97,31 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the lane set is bounded by the fleet's lane table. */
-export const RUNS_HISTORY_MAX_ITEMS = 8;
+const RUNS_HISTORY_MAX_ITEMS = 8;
 const RUNS_HISTORY_ITEM_HARD_MAX = 25;
 /** Recorded adverse samples one lane cell needs inside the window. */
 export const RUNS_HISTORY_MIN_ADVERSE = 8;
 /** Paused samples one fleet-paused cell needs inside the window. */
-export const RUNS_HISTORY_MIN_PAUSED = 8;
+const RUNS_HISTORY_MIN_PAUSED = 8;
 /** Distinct UTC days every recurring cell needs inside the window. */
 export const RUNS_HISTORY_MIN_DAYS = 2;
 /** Paused samples with queued work the fleet-paused cell needs. */
-export const RUNS_HISTORY_MIN_PAUSED_QUEUED = 2;
+const RUNS_HISTORY_MIN_PAUSED_QUEUED = 2;
 /** Contract-failing lines one corrupt-lines cell needs inside the retained tail. */
-export const RUNS_HISTORY_CORRUPT_MIN = 3;
+const RUNS_HISTORY_CORRUPT_MIN = 3;
 /**
  * Analysis window: the store's own retention horizon — compaction keeps
  * only lines newer than seven days and readRunsHistory serves at most
  * 168 hours — plus the sibling feeds' one-minute future-skew tolerance.
  */
-export const RUNS_HISTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-export const RUNS_HISTORY_FUTURE_SKEW_MS = 60_000;
+const RUNS_HISTORY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RUNS_HISTORY_FUTURE_SKEW_MS = 60_000;
 /**
  * Bounded tail for the journal: the file compacts past 2 MiB and the
  * widest read serves the newest 2 MiB of 4 MiB, so 4 MiB sees every
  * row the store itself would ever return.
  */
-export const RUNS_HISTORY_TAIL_BYTES = 4 * 1024 * 1024;
+const RUNS_HISTORY_TAIL_BYTES = 4 * 1024 * 1024;
 /** The journal's file name under <ashlr-home>/fleet/, the writer's own layout. */
 const RUNS_HISTORY_FILE_NAME = 'runs-history.jsonl';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -136,7 +136,7 @@ const MAX_LANES_PER_SAMPLE = 64;
 const MAX_LANE_CHARS = 80;
 const MAX_AT_CHARS = 64;
 
-export interface RunsHistoryItemsOptions {
+interface RunsHistoryItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: the writer's own resolution — ASHLR_RUNS_HISTORY_FILE absolute, else <ashlr-home>/fleet/runs-history.jsonl). */
@@ -150,7 +150,7 @@ export interface RunsHistoryItemsOptions {
 }
 
 /** One validated lane row inside a sample. */
-export interface RunsHistoryFoldLane {
+interface RunsHistoryFoldLane {
   lane: string;
   running: number;
   target: number;
@@ -159,7 +159,7 @@ export interface RunsHistoryFoldLane {
 }
 
 /** One validated sample inside the analysis window. */
-export interface RunsHistoryFoldSample {
+interface RunsHistoryFoldSample {
   atMs: number;
   utcDay: string;
   lanes: RunsHistoryFoldLane[];
@@ -169,7 +169,7 @@ export interface RunsHistoryFoldSample {
 }
 
 /** The journal parse result: in-window samples plus the contract-failure count. */
-export interface RunsHistoryParse {
+interface RunsHistoryParse {
   samples: RunsHistoryFoldSample[];
   /** Non-blank lines the sample contract rejected inside the retained tail. */
   corrupt: number;
@@ -247,7 +247,7 @@ export function parseRunsHistoryJournal(
 }
 
 /** One lane's in-window occupancy evidence. */
-export interface RunsHistoryLaneFold {
+interface RunsHistoryLaneFold {
   lane: string;
   /** In-window samples that carried this lane. */
   samples: number;
@@ -272,7 +272,7 @@ export interface RunsHistoryLaneFold {
 }
 
 /** The fold's output. */
-export interface RunsHistoryFold {
+interface RunsHistoryFold {
   /** In-window validated samples. */
   samples: number;
   /** Contract-failing lines inside the retained tail. */

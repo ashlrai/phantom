@@ -5,7 +5,7 @@
  */
 import { readFleetMainHealth } from './main-health.js';
 
-export const GUARDIAN_STALE_MINUTES = 90;
+const GUARDIAN_STALE_MINUTES = 90;
 
 export interface GuardianGlanceRow {
   repo: string;

@@ -1,7 +1,7 @@
 import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export interface BusLite {
+interface BusLite {
   hops: number;
   inputTokens: number | null;
   outputTokens: number | null;

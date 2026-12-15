@@ -58,7 +58,7 @@ export interface FleetHeldFilterInput {
   before?: string;
 }
 
-export type FleetHeldQuery = { ok: true; filters: FleetHeldFilters } | { ok: false };
+type FleetHeldQuery = { ok: true; filters: FleetHeldFilters } | { ok: false };
 
 function containsNeedle(value: string | undefined): string | null | undefined {
   if (value === undefined) return undefined;

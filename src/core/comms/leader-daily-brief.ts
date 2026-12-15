@@ -7,7 +7,7 @@ import { getReleases, releaseDueLine, type ReleasesReport } from '../release/sta
 import { scrubSecrets } from '../util/scrub.js';
 import { gatherBriefFacts, type BriefFacts } from './leader-brief.js';
 
-export interface LeaderDailySources {
+interface LeaderDailySources {
   facts: () => Promise<BriefFacts>;
   needs: () => { status: string; items: Array<{ text: string }> };
   budgets: () => Promise<PoolBudgetSnapshot>;

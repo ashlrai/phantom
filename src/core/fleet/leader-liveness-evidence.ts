@@ -50,7 +50,7 @@ export function newYorkWallToEpoch(y: number, mo: number, d: number, h: number, 
 }
 
 /** Parse only explicitly zoned ISO timestamps; never falls back to machine-local interpretation. */
-export function parseZoned(text: string): number | null {
+function parseZoned(text: string): number | null {
   const m = ZONED.exec(text);
   if (!m) return null;
   const t = Date.parse(m[1]!.replace(' ', 'T').replace(/([+-]\d{2})(\d{2})$/, '$1:$2'));

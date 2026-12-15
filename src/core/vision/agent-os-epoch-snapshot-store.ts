@@ -92,12 +92,12 @@ export interface AgentOsAuthenticatedActiveEpochSnapshotClosureV1 {
   expectedAuthenticatorKeyGeneration: number;
 }
 
-export type AgentOsAuthenticatedActiveEpochSnapshotClosureReadV1 =
+type AgentOsAuthenticatedActiveEpochSnapshotClosureReadV1 =
   | { state: 'authenticated'; closure: AgentOsAuthenticatedActiveEpochSnapshotClosureV1 }
   | { state: 'missing' | 'uncommissioned' | 'unavailable' | 'degraded' };
 
 /** Selected only by the trusted composition root; never supplied by a write caller. */
-export interface AgentOsAuthenticatedActiveEpochSnapshotClosureProviderV1 {
+interface AgentOsAuthenticatedActiveEpochSnapshotClosureProviderV1 {
   readAuthenticatedClosure(): AgentOsAuthenticatedActiveEpochSnapshotClosureReadV1;
 }
 
@@ -113,12 +113,12 @@ export interface AgentOsEpochSnapshotHistoricalContextQueryV1 {
   authenticatorKeyGeneration: number;
 }
 
-export interface AgentOsAuthenticatedHistoricalEpochSnapshotContextV1
+interface AgentOsAuthenticatedHistoricalEpochSnapshotContextV1
   extends AgentOsEpochSnapshotHistoricalContextQueryV1 {
   snapshotBasePreviousEnvelopeDigest: string;
 }
 
-export type AgentOsAuthenticatedHistoricalEpochSnapshotContextReadV1 =
+type AgentOsAuthenticatedHistoricalEpochSnapshotContextReadV1 =
   | {
       state: 'authenticated';
       context: AgentOsAuthenticatedHistoricalEpochSnapshotContextV1;
@@ -133,7 +133,7 @@ export interface AgentOsEpochSnapshotHistoricalContextProviderV1 {
   ): AgentOsAuthenticatedHistoricalEpochSnapshotContextReadV1;
 }
 
-export interface AgentOsEpochSnapshotStartReceiptQueryV1 {
+interface AgentOsEpochSnapshotStartReceiptQueryV1 {
   epoch: number;
   anchoredHeadDigest: string;
   epochManifestDigest: string;
@@ -142,7 +142,7 @@ export interface AgentOsEpochSnapshotStartReceiptQueryV1 {
   durableTickDigest: string;
 }
 
-export type AgentOsAuthenticatedEpochSnapshotStartReceiptReadV1 =
+type AgentOsAuthenticatedEpochSnapshotStartReceiptReadV1 =
   | {
       state: 'authenticated';
       startReceiptDigest: string;
@@ -152,7 +152,7 @@ export type AgentOsAuthenticatedEpochSnapshotStartReceiptReadV1 =
   | { state: 'missing' | 'unavailable' | 'degraded' };
 
 /** Authenticates reciprocal existence of one exact M557 start receipt. */
-export interface AgentOsEpochSnapshotStartReceiptProviderV1 {
+interface AgentOsEpochSnapshotStartReceiptProviderV1 {
   readAuthenticatedStartReceipt(
     query: Readonly<AgentOsEpochSnapshotStartReceiptQueryV1>,
   ): AgentOsAuthenticatedEpochSnapshotStartReceiptReadV1;
@@ -187,7 +187,7 @@ export interface WriteAgentOsEpochSnapshotV2Input {
   observationLock: LocalStoreLock;
 }
 
-export type AgentOsEpochSnapshotStoreWriteReasonV1 =
+type AgentOsEpochSnapshotStoreWriteReasonV1 =
   | 'recorded'
   | 'snapshot-replay'
   | 'invalid-input'
@@ -206,7 +206,7 @@ export type AgentOsEpochSnapshotStoreWriteReasonV1 =
   | 'publication-conflict'
   | 'publication-failed';
 
-export interface AgentOsEpochSnapshotStoreAuthorityV1 {
+interface AgentOsEpochSnapshotStoreAuthorityV1 {
   authority: 'observation-only';
   writesAuthorized: false;
   pointerMutationAuthorized: false;
@@ -228,7 +228,7 @@ export interface AgentOsEpochSnapshotStoreAuthorityV1 {
   sameUserTamperResistant: false;
 }
 
-export interface AgentOsEpochSnapshotStoreWriteResultV1
+interface AgentOsEpochSnapshotStoreWriteResultV1
   extends AgentOsEpochSnapshotStoreAuthorityV1 {
   disposition: 'recorded' | 'replayed' | 'conflicted' | 'withheld' | 'unavailable' | 'failed';
   reason: AgentOsEpochSnapshotStoreWriteReasonV1;
@@ -239,7 +239,7 @@ export interface AgentOsEpochSnapshotStoreWriteResultV1
   durable: boolean;
 }
 
-export type AgentOsEpochSnapshotStoreStopReasonV1 =
+type AgentOsEpochSnapshotStoreStopReasonV1 =
   | ImmutablePrivateRecordReadStopReason
   | 'platform-unsupported'
   | 'closure-unavailable'
@@ -255,7 +255,7 @@ export type AgentOsEpochSnapshotStoreStopReasonV1 =
   | 'capacity-exhausted'
   | 'reentrant-operation';
 
-export interface AgentOsEpochSnapshotStoreReadResultV1
+interface AgentOsEpochSnapshotStoreReadResultV1
   extends AgentOsEpochSnapshotStoreAuthorityV1 {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;

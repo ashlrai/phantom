@@ -13,11 +13,11 @@ import { POOL_SHARE_STATES, poolLabel, type PoolShareState } from '../../../../c
 import { paceForecastText } from './usage-pace-text.js';
 
 /** The scheduler ticks every few seconds; older than this the report describes another moment. */
-export const PACE_FRESH_MS = 120_000;
+const PACE_FRESH_MS = 120_000;
 /** The fixed pools every scheduler budgets; one this read omits still gets a row, as unknown. */
 const CORE_POOLS: readonly string[] = ['zai', 'gemini', 'claude', 'codex-personal'];
 
-export type PaceEnding = 'unread' | 'unprojected' | 'dry' | 'unused' | 'even';
+type PaceEnding = 'unread' | 'unprojected' | 'dry' | 'unused' | 'even';
 
 export interface PaceRowView {
   pool: string;
@@ -40,9 +40,9 @@ export interface PaceRowView {
   slot: number;
 }
 
-export interface PaceSplitPart { pool: string; name: string; pct: number; slot: number }
+interface PaceSplitPart { pool: string; name: string; pct: number; slot: number }
 
-export interface PaceView {
+interface PaceView {
   /** `live`: a report from the last two minutes. `stale`: an older one. `none`: no report in the read. */
   state: 'live' | 'stale' | 'none';
   asOf: string | null;

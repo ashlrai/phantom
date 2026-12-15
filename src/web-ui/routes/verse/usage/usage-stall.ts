@@ -10,7 +10,7 @@ export type UsageSample = {
   workersRunning: number | null;
 };
 
-export type UsageStallResult = {
+type UsageStallResult = {
   stalled: boolean;
   unchangedMinutes: number | null;
   lastChangeAt: number | null;

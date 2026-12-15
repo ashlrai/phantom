@@ -89,14 +89,14 @@ import {
 } from './metrics-producer-pass-journal.js';
 
 /** Items one call may emit; the (producer × signal) space is bounded by the writer's vocabulary. */
-export const METRICS_PRODUCER_BACKLOG_MAX_ITEMS = 12;
+const METRICS_PRODUCER_BACKLOG_MAX_ITEMS = 12;
 const METRICS_PRODUCER_ITEM_HARD_MAX = 30;
 /** A cell emits only at this many adverse rows inside the window... */
 export const METRICS_PRODUCER_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
 export const METRICS_PRODUCER_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const METRICS_PRODUCER_WINDOW_HOURS = 168;
+const METRICS_PRODUCER_WINDOW_HOURS = 168;
 /**
  * A cell's last adverse row must sit inside this recency bound to emit
  * — "still occurring recently", not merely recurring somewhere in the
@@ -104,7 +104,7 @@ export const METRICS_PRODUCER_WINDOW_HOURS = 168;
  * day of silence already means many missed cadences or a recovered
  * condition.
  */
-export const METRICS_PRODUCER_SIGNAL_RECENT_HOURS = 24;
+const METRICS_PRODUCER_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read per journal; one row per cadence pass keeps months inside this. */
 const METRICS_PRODUCER_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -372,7 +372,7 @@ const PRODUCER_BY_NAME: ReadonlyMap<MetricsProducerName, ProducerSpec> = new Map
 // Options + row contract — one pass row exactly as the journal writes it
 // ---------------------------------------------------------------------------
 
-export interface MetricsProducerItemsOptions {
+interface MetricsProducerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding the improve-<job>.jsonl journals; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -456,7 +456,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface MetricsProducerFold {
+interface MetricsProducerFold {
   /** Per-(producer, signal) accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Per-producer newest-row verdicts: alive/dead and recovery evidence stay inside one journal. */
@@ -521,7 +521,7 @@ function foldProducerRows(
  * "keeps failing", not "failed repeatedly last week" and not
  * "recovered an hour ago".
  */
-export function metricsProducerCells(fold: MetricsProducerFold): SignalAccum[] {
+function metricsProducerCells(fold: MetricsProducerFold): SignalAccum[] {
   const recentFloorMs = fold.nowMs - METRICS_PRODUCER_SIGNAL_RECENT_HOURS * 3_600_000;
   return [...fold.cells.values()]
     .filter((accum) => {

@@ -14,18 +14,15 @@ import {
   parseAgentBusStreamArgs, readAgentBusStream,
 } from '../core/agents/bus-stream-mcp.js';
 import type {
-  AgentBusStreamArgs, AgentBusStreamDeps, AgentBusStreamOutcome,
-  AgentBusStreamRecord, AgentBusStreamReport,
+  AgentBusStreamArgs, AgentBusStreamDeps, AgentBusStreamReport,
 } from '../core/agents/bus-stream-mcp.js';
 
 export const MAX_FLEET_BUS_STREAM_MS = AGENT_BUS_STREAM_MAX_MS;
 export const MAX_FLEET_BUS_STREAM_RECORDS = AGENT_BUS_STREAM_MAX_RECORDS;
 
 export type FleetBusStreamArgs = AgentBusStreamArgs;
-export type FleetBusStreamDeps = AgentBusStreamDeps;
-export type FleetBusStreamOutcome = AgentBusStreamOutcome;
-export type FleetBusStreamRecord = AgentBusStreamRecord;
-export type FleetBusStreamResult = AgentBusStreamReport;
+type FleetBusStreamDeps = AgentBusStreamDeps;
+type FleetBusStreamResult = AgentBusStreamReport;
 
 /** Validate MCP arguments into the shared bounded watch — the shared core parser. */
 export function parseFleetBusStreamArgs(args: Record<string, unknown>): FleetBusStreamArgs | null {

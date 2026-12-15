@@ -32,7 +32,7 @@ export interface MaintainerPrPins {
   mergeBaseSha: string;
 }
 
-export interface MaintainerCommandEvidence {
+interface MaintainerCommandEvidence {
   command: VerifyCommand;
   result: VerifyCommandResult;
   startedAt: string;

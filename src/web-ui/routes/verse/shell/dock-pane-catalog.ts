@@ -11,19 +11,7 @@
  */
 import type { CommandId } from './command-catalog.js';
 
-export const DOCK_PANE_GROUPS = [
-  { id: 'fleet', label: 'Fleet' },
-  { id: 'shipping', label: 'Merging and shipping' },
-  { id: 'talk', label: 'Talking to the fleet' },
-  { id: 'agent', label: 'Agent' },
-] as const;
-
-export type DockPaneGroup = (typeof DOCK_PANE_GROUPS)[number]['id'];
-export interface DockPaneCatalogEntry {
-  readonly id: string;
-  readonly label: string;
-  readonly group?: DockPaneGroup;
-}
+type DockPaneGroup = 'fleet' | 'shipping' | 'talk' | 'agent';
 
 /** Groups for panes registered outside the built-in catalog. */
 export const REGISTERED_DOCK_PANE_GROUPS: Readonly<Record<string, DockPaneGroup>> = {

@@ -20,7 +20,7 @@ import type { InboxProposal } from '../../data/queries.js';
 import type { AppNotification, NotificationSeverity } from './types.js';
 import { deriveMergeStallNotification } from './deriveMergeStallNotification.js';
 
-export interface DeriveInputs {
+interface DeriveInputs {
   control?: ControlSnapshot;
   fleet?: FleetStatus;
   runs?: RunState[];

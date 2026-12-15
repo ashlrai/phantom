@@ -40,7 +40,7 @@ function link(value: string | null): string | null {
   } catch { return null; }
 }
 
-export interface FleetSessionOptions {
+interface FleetSessionOptions {
   queueDir?: string;
   follow?: boolean;
   signal?: AbortSignal;

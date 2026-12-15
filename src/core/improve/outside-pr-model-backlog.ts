@@ -110,7 +110,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Model cells one call may emit; the declared-label space is bounded by the attribution table's vocabulary in practice. */
-export const OUTSIDE_PR_MODEL_MAX_ITEMS = 8;
+const OUTSIDE_PR_MODEL_MAX_ITEMS = 8;
 const OUTSIDE_PR_MODEL_ITEM_HARD_MAX = 16;
 /**
  * Future-skew ceiling on mergedAt stamps, the sibling feeds' one-minute
@@ -143,7 +143,7 @@ function fleetRepoName(repo: string): string {
 }
 
 /** One declared-model label's in-window outside-merge cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrModelBacklogCell {
+interface OutsidePrModelBacklogCell {
   /** The journaled declared model label (never null — undeclared rows form no cell). */
   model: string;
   /** This label's outside merges inside the window (all verdicts). */
@@ -477,7 +477,7 @@ function outsidePrModelItem(
   };
 }
 
-export interface OutsidePrModelBacklogOptions {
+interface OutsidePrModelBacklogOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */

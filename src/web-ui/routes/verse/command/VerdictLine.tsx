@@ -28,7 +28,7 @@ export function VerdictLine(props: VerdictInputs) {
   );
 }
 
-export const LAST_LOOKED_KEY = 'ashlr.verse.command.lastLooked.v1';
+const LAST_LOOKED_KEY = 'ashlr.verse.command.lastLooked.v1';
 
 function readStored(): string | null {
   try {

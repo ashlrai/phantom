@@ -17,14 +17,14 @@ const BET_TIER_PREFIX = 'bet:';
 export type BetStatus = 'launched' | 'kept' | 'killed';
 export type BetDirection = 'up' | 'down';
 
-export interface BetBudget {
+interface BetBudget {
   /** Lane-hours (sum of launch-to-finish wall time of the bet's jobs) the bet may spend. */
   maxLaneHours: number;
   /** Scoring cycles the bet may run before it must show movement. */
   maxCycles: number;
 }
 
-export interface BetMeasured {
+interface BetMeasured {
   /** Metric value observed at the last scoring cycle, or null when the metric could not be read. */
   value: number | null;
   /** Signed improvement against baseline in the bet's direction (positive is better), or null. */
@@ -75,7 +75,7 @@ export interface BetObservation {
   jobs: number;
 }
 
-export type BetDecisionKind = 'hold' | 'kept' | 'killed';
+type BetDecisionKind = 'hold' | 'kept' | 'killed';
 export interface BetDecision {
   id: string;
   decision: BetDecisionKind;
@@ -226,7 +226,7 @@ export interface BetsShareConfig {
   /** False turns the reservation off (reserved 0). Default true. */
   enabled?: boolean;
 }
-export interface BetsCapacity {
+interface BetsCapacity {
   /** Slots free this cycle (cap minus running), or null when unknown. */
   freeSlots: number | null;
   /** Ready rows tagged as bets, or null when the queue was not read. */
@@ -268,7 +268,7 @@ export function betsShare(capacity: BetsCapacity, config: BetsShareConfig = {}):
   return { ...base, reserved, usable, reason: `${reserved} of ${free} free slots reserved (share ${share}, min ${minWhenFree})` };
 }
 
-export interface BetsCounts { launched: number; kept: number; killed: number }
+interface BetsCounts { launched: number; kept: number; killed: number }
 /** Morning-file counts: every bet ever launched, and how many reached each terminal state. */
 export function betsCounts(bets: readonly Bet[]): BetsCounts {
   return { launched: bets.length, kept: bets.filter(b => b.status === 'kept').length, killed: bets.filter(b => b.status === 'killed').length };

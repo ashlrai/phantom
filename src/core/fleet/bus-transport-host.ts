@@ -33,7 +33,7 @@ export const BUS_TRANSPORT_SEND_DEFAULT_TTL_MS = 24 * 60 * 60_000;
 
 const ROLE_TOKEN = /^[\x21-\x7e]+(?![\s\S])/;
 
-export interface BusTransportHostOptions extends BusInboxOptions {
+interface BusTransportHostOptions extends BusInboxOptions {
   /** Per-call health probe budget; the router's own 2000 ms default applies when absent. */
   healthTimeoutMs?: number;
   /** Attempts before dead-lettering, 1 to 20; the router's own default (5) applies when absent. */
@@ -68,7 +68,7 @@ export function createHostBusRouter(options: BusTransportHostOptions = {}): BusR
   });
 }
 
-export type BusTransportPlanResult =
+type BusTransportPlanResult =
   | { status: 'ok'; role: string; plan: CandidatePlan; asOf: string }
   | { status: 'invalid'; reason: string };
 
@@ -88,7 +88,7 @@ export async function planBusTransportRoute(role: string, options: BusTransportH
   return { status: 'ok', role, plan, asOf: new Date((options.now ?? Date.now)()).toISOString() };
 }
 
-export interface BusTransportSendInput {
+interface BusTransportSendInput {
   /** Sender routing label — required; the wire `from` token grammar decides validity. */
   from: string;
   /** Role or agent routing label the router matches transports against — required. */

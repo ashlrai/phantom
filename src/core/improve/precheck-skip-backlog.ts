@@ -93,7 +93,7 @@ export const PRECHECK_SKIP_RECURRING = 3;
 /** Evidence window: one week of skips gives recurring producer patterns room without letting stale evidence linger. */
 export const PRECHECK_SKIP_WINDOW_HOURS = 168;
 /** Tail bound on the skip ledger — the same 256 KiB readFleetQueue applies to this file. */
-export const PRECHECK_SKIPS_MAX_BYTES = 256 * 1024;
+const PRECHECK_SKIPS_MAX_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Reason strings are ledger-recorded text; flatten, scrub and cap before use. */
@@ -115,7 +115,7 @@ const UNSAFE_CELL = /[/\\\x00-\x1f\x7f]/;
 /** Same per-cell bound parseSkips enforces on at/code/reason. */
 const MAX_CELL_CHARS = 400;
 
-export interface PrecheckSkipItemsOptions {
+interface PrecheckSkipItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/precheck-skips.tsv; $ASHLR_RUNS_DIR wins when set. */
@@ -130,17 +130,17 @@ export interface PrecheckSkipItemsOptions {
   now?: Date;
 }
 
-export interface PrecheckSkipTally {
+interface PrecheckSkipTally {
   /** Sanitized recorded text (a reason or an exit code). */
   text: string;
   count: number;
 }
 
 /** The two recorded skip shapes; they need different fixes so they never share a cell. */
-export type PrecheckSkipKind = 'group' | 'repeat';
+type PrecheckSkipKind = 'group' | 'repeat';
 
 /** One recurring skip cell: a (code, reason-shape) group or one repeatedly-skipped job. */
-export interface PrecheckSkipCell {
+interface PrecheckSkipCell {
   kind: PrecheckSkipKind;
   /** group cells: the recorded exit code as written. */
   code: string;

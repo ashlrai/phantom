@@ -31,7 +31,7 @@ export function resolveExecutable(name: string, opts: {
   return null;
 }
 
-export function commonToolBinPaths(home = process.env.HOME ?? process.env.USERPROFILE ?? ''): string[] {
+function commonToolBinPaths(home = process.env.HOME ?? process.env.USERPROFILE ?? ''): string[] {
   return [
     ...(home ? [
       join(home, '.local', 'bin'),
@@ -71,7 +71,7 @@ export const JOB_MEMORY_LIMITS = Object.freeze({
   test: Object.freeze({ maxOldSpaceMiB: 1024 }),
 });
 
-export type MemoryJobClass = keyof typeof JOB_MEMORY_LIMITS;
+type MemoryJobClass = keyof typeof JOB_MEMORY_LIMITS;
 
 export interface JobMemoryUsage {
   jobClass: MemoryJobClass;
@@ -102,9 +102,9 @@ export function collectJobMemory(output: string, jobClass: MemoryJobClass, recei
 }
 
 // Reserve space for the coordinator and native allocations outside V8's heap.
-export const TEST_COORDINATOR_RESERVE_MIB = 512;
-export const TEST_WORKER_OVERHEAD_MIB = 256;
-export const TEST_MAX_WORKERS = 4;
+const TEST_COORDINATOR_RESERVE_MIB = 512;
+const TEST_WORKER_OVERHEAD_MIB = 256;
+const TEST_MAX_WORKERS = 4;
 const MIB = 1024 * 1024;
 
 /** One worker is the conservative floor, including when memory is unknown.

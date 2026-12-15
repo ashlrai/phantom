@@ -199,7 +199,7 @@ export function automaticCountsPatch(): VerseCapsPatch {
     concurrency: { local: null, cloud: null, total: null } };
 }
 
-export type CapValidation =
+type CapValidation =
   | { ok: true; stored: number; display: number }
   | { ok: false; error: string };
 

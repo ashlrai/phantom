@@ -24,7 +24,7 @@ import { bundleMatches, computerAppPolicy, COMPUTER_BROWSER_BUNDLES, type Comput
 import type { VerseMcpToolResult } from './verse-mcp-computer.js';
 
 export type DesktopAppId = 'devin' | 'claude' | 'codex';
-export type DesktopTaskState = 'idle' | 'working' | 'needs-input' | 'unknown';
+type DesktopTaskState = 'idle' | 'working' | 'needs-input' | 'unknown';
 
 export interface DesktopStatus {
   state: DesktopTaskState;
@@ -32,8 +32,8 @@ export interface DesktopStatus {
   signals: string[];
 }
 
-export type DesktopStartResult = { ok: true; handle: string } | { ok: false; error: string };
-export type DesktopCollectResult =
+type DesktopStartResult = { ok: true; handle: string } | { ok: false; error: string };
+type DesktopCollectResult =
   | { ok: true; text: string; truncated: boolean; untrusted: boolean }
   | { ok: false; error: string };
 
@@ -54,7 +54,7 @@ export const MAX_COLLECT_CHARS = 8000;
 // Per-app profiles
 // ---------------------------------------------------------------------------
 
-export interface DesktopAppProfile {
+interface DesktopAppProfile {
   id: DesktopAppId;
   /** Exact (case-insensitive) running-app names. */
   names: readonly string[];
@@ -85,7 +85,7 @@ export const DESKTOP_APP_PROFILES: Readonly<Record<DesktopAppId, DesktopAppProfi
 // Reading tool output
 // ---------------------------------------------------------------------------
 
-export interface AxEntry {
+interface AxEntry {
   ref: string;
   role: string;
   title: string;
@@ -167,14 +167,14 @@ function chatText(entries: readonly AxEntry[]): string {
 // App adapter
 // ---------------------------------------------------------------------------
 
-export interface DesktopAppAdapterOptions {
+interface DesktopAppAdapterOptions {
   /** Override the profile's bundle id (e.g. a beta channel). */
   bundleId?: string;
   /** Tree depth passed to computer_ax_tree (1-12). */
   maxDepth?: number;
 }
 
-export type TreeRead = { ok: true; entries: AxEntry[]; truncated?: boolean } | { ok: false; error: string };
+type TreeRead = { ok: true; entries: AxEntry[]; truncated?: boolean } | { ok: false; error: string };
 
 export async function readTree(call: ToolCall, bundle: string, maxDepth: number): Promise<TreeRead> {
   const res = await call('computer_ax_tree', { app: bundle, max_depth: maxDepth });
@@ -196,7 +196,7 @@ async function readTreeWithAccess(call: ToolCall, bundle: string, maxDepth: numb
 const NOT_RUNNING = (name: string): string => `${name} is not running (or is not granted to this chat). Open it, then ask the operator for access.`;
 
 /** Handle of an app task: the app's bundle id, since each app shows one live conversation. */
-export function createDesktopAppAdapter(profile: DesktopAppProfile, call: ToolCall, opts: DesktopAppAdapterOptions = {}): DesktopAdapter {
+function createDesktopAppAdapter(profile: DesktopAppProfile, call: ToolCall, opts: DesktopAppAdapterOptions = {}): DesktopAdapter {
   const name = profile.names[0]!;
   const maxDepth = opts.maxDepth ?? 10;
 
@@ -277,8 +277,8 @@ export function createDesktopAdapters(call: ToolCall, opts: Partial<Record<Deskt
 // focus go through an injected `AppLauncher` (the CLI supplies `/usr/bin/open -b` on
 // macOS when no desktop is connected); without one they refuse.
 
-export type AppControlAction = 'open' | 'quit' | 'focus' | 'status';
-export type AppControlCode = 'not-running' | 'unsupported' | 'denied' | 'unsaved-state' | 'unreadable' | 'failed';
+type AppControlAction = 'open' | 'quit' | 'focus' | 'status';
+type AppControlCode = 'not-running' | 'unsupported' | 'denied' | 'unsaved-state' | 'unreadable' | 'failed';
 
 export interface RunningApp {
   name: string;
@@ -298,7 +298,7 @@ export interface AppLauncher {
   activate(bundleId: string): Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
-export interface AppControl {
+interface AppControl {
   list(): Promise<{ ok: true; apps: RunningApp[] } | { ok: false; error: string }>;
   status(target: string): Promise<AppControlResult>;
   open(target: string): Promise<AppControlResult>;
@@ -307,7 +307,7 @@ export interface AppControl {
   quitResolved(app: RunningApp | null): Promise<AppControlResult>;
 }
 
-export interface AppControlOptions {
+interface AppControlOptions {
   launcher?: AppLauncher;
   /**
    * Let `open` start an app by bundle id when the desktop app list is unavailable.

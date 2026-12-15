@@ -10,7 +10,7 @@
  */
 import { appendLedger } from './ledger.js';
 
-export type DeployDecision =
+type DeployDecision =
   | { action: 'install'; reapprove: false }
   | { action: 'install'; reapprove: true }
   | { action: 'queue'; code: 'authority-bump' };

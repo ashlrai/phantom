@@ -79,28 +79,28 @@ import { LIVE_CONFIG_AUDIT_FILE, mutableKeySpec } from '../fleet/dynconfig.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the mutable-key set is small and closed. */
-export const LIVE_CONFIG_MAX_ITEMS = 8;
+const LIVE_CONFIG_MAX_ITEMS = 8;
 const LIVE_CONFIG_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const LIVE_CONFIG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const LIVE_CONFIG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on audit `at` stamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead than
  * the evaluation time is corrupt or replayed evidence and never reaches
  * a cell.
  */
-export const LIVE_CONFIG_FUTURE_SKEW_MS = 60_000;
+const LIVE_CONFIG_FUTURE_SKEW_MS = 60_000;
 /** Change rows one cell needs inside the window… */
-export const LIVE_CONFIG_MIN_ROWS = 3;
+const LIVE_CONFIG_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const LIVE_CONFIG_MIN_DAYS = 2;
+const LIVE_CONFIG_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal. Audit rows are ~250 bytes and writes
  * are deliberate operator acts — far below the landed-close cadence —
  * so 1 MiB retains far more than the 7-day window even in a heavy
  * retuning week.
  */
-export const LIVE_CONFIG_TAIL_BYTES = 1024 * 1024;
+const LIVE_CONFIG_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The writer's own key grammar (dynconfig classifyKey): dot-separated
@@ -123,7 +123,7 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export interface LiveConfigItemsOptions {
+interface LiveConfigItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/queue/live-config-audit.jsonl). */
@@ -139,7 +139,7 @@ export interface LiveConfigItemsOptions {
 }
 
 /** One validated audit row inside the journal. */
-export interface LiveConfigAuditRow {
+interface LiveConfigAuditRow {
   atMs: number;
   utcDay: string;
   op: 'set' | 'unset';
@@ -241,7 +241,7 @@ function trackRow(track: ChangeTrack, row: LiveConfigAuditRow): void {
 }
 
 /** The fold's output: per-key churn cells plus the global off-contract tally. */
-export interface LiveConfigFold {
+interface LiveConfigFold {
   /** mutable key → change track. */
   churn: Map<string, ChangeTrack>;
   /** Audit rows whose key is outside the current mutable vocabulary. */

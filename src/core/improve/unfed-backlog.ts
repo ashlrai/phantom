@@ -60,7 +60,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const UNFED_BACKLOG_MAX_ITEMS = 10;
 const UNFED_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const UNFED_WINDOW_HOURS = 168;
+const UNFED_WINDOW_HOURS = 168;
 /**
  * Bounded tail of the append-only journal. The unfed report reads the
  * same 32 MiB tail (unfed-read.ts HISTORY_TAIL_BYTES); route_decision
@@ -73,9 +73,9 @@ export const UNFED_LANE_MIN_DAYS = 2;
 /** ...with at least this many unfed ticks inside the window. */
 export const UNFED_LANE_MIN_TICKS = 6;
 /** Decision cells (rejections, unrouted, unknown-preference) emit at the fleet's recurring-failures bar of distinct jobs... */
-export const MARKET_CELL_MIN_JOBS = 3;
+const MARKET_CELL_MIN_JOBS = 3;
 /** ...across at least this many distinct UTC days. */
-export const MARKET_CELL_MIN_DAYS = 2;
+const MARKET_CELL_MIN_DAYS = 2;
 /** The fleet's own repository label: market evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the producer writes (dispatchd lane names). */
@@ -108,7 +108,7 @@ const MECHANICAL_REJECT_CODES: ReadonlySet<string> = new Set([
   'admission_stopped', 'global_admission',
 ]);
 
-export interface UnfedItemsOptions {
+interface UnfedItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */

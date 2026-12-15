@@ -83,7 +83,7 @@ export interface ActivityEngine {
 }
 
 /** Track B's producers (R1). `null` = the module has not landed in this build. */
-export type NeedsYouProducerSource = 'authority' | 'fleet' | 'leader';
+type NeedsYouProducerSource = 'authority' | 'fleet' | 'leader';
 export type NeedsYouProducers = Record<NeedsYouProducerSource, (() => NeedsYouItem[]) | null>;
 /**
  * A producer's own readiness (each module's `needsYouSourceState()`):
@@ -152,7 +152,7 @@ const CLOUD_ITEM_SOURCES: ReadonlySet<NeedsYouSource> = new Set(['fleet', 'chats
  */
 const CURSOR_RE = /^v1\.([0-9a-f]{8})\.([et])\.(\d{1,15})$/;
 
-export interface ParsedCursor {
+interface ParsedCursor {
   boot: string;
   mode: 'e' | 't';
   seq: number;
@@ -164,7 +164,7 @@ export function parseActivityCursor(raw: string): ParsedCursor | null {
   return { boot: m[1]!, mode: m[2] as 'e' | 't', seq: Number(m[3]) };
 }
 
-export function formatActivityCursor(c: ParsedCursor): string {
+function formatActivityCursor(c: ParsedCursor): string {
   return `v1.${c.boot}.${c.mode}.${c.seq}`;
 }
 
@@ -405,7 +405,7 @@ export function scarcestSeat(seats: readonly VerseSeat[]): VerseCapacityBadge | 
 // The fold
 // ===========================================================================
 
-export interface ActivityBuild {
+interface ActivityBuild {
   response: VerseActivityResponse;
   /** Items dropped at the producer boundary (malformed), per source — for tests and logs. */
   dropped: Partial<Record<NeedsYouSource, number>>;
@@ -725,7 +725,7 @@ export function approvalItem(p: ProposalSummary): NeedsYouItem {
 const PROPOSAL_ID_RE = /^[A-Za-z0-9._-]{1,160}$/;
 const MAX_PROPOSAL_BYTES = 16 * 1024 * 1024;
 /** The drawer shows this many approvals; `counts.needsYou` is still exact. */
-export const ACTIVITY_MAX_APPROVAL_ITEMS = 200;
+const ACTIVITY_MAX_APPROVAL_ITEMS = 200;
 
 function summarize(raw: unknown, file: string): ProposalSummary | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;

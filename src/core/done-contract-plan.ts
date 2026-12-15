@@ -183,7 +183,7 @@ export function loadDoneContract(worktree: string, opts: { contractPath?: string
 
 // ─── Plan (no execution) ───────────────────────────────────────────
 
-export interface PlannedCheck {
+interface PlannedCheck {
   id: string;
   from: 'floor-check' | 'floor-command' | 'verify';
   argv: string[] | null;

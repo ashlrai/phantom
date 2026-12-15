@@ -18,10 +18,10 @@ export const LEADER_HEALTH_COMMAND = 'phm fleet leader-health';
 /** The server shares one reading for 15 s; the notice asks once a minute while the pane is on screen. */
 export const LEADER_HEALTH_POLL_MS = 60_000;
 /** From this many failed passes in a row the Leader is treated as not reading. */
-export const LEADER_DOWN_FAILURES = 2;
+const LEADER_DOWN_FAILURES = 2;
 const MAX_CAUSE = 160;
 
-export interface LeaderHealthRead {
+interface LeaderHealthRead {
   /** Passes failed in a row; null when the log could not say. */
   failures: number | null;
   /** Hours since a pass succeeded; null when the log holds no good pass. */
@@ -47,7 +47,7 @@ export const leaderHealthQuery: QueryDef<LeaderHealthRead | null> = {
   fetch: async signal => narrowLeaderHealth(await apiGet<unknown>(LEADER_HEALTH_API, signal)),
 };
 
-export interface LeaderHealthNotice {
+interface LeaderHealthNotice {
   /** `failed`: one pass failed. `down`: two or more in a row. `recovered`: passes succeed again after a notice was on screen. */
   state: 'failed' | 'down' | 'recovered';
   headline: string;

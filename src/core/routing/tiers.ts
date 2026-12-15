@@ -71,7 +71,7 @@ export function isEliteLocalModel(modelId: string | null | undefined): boolean {
 }
 
 /** The built-in answer for a model; null = the engine's own tier. */
-export function defaultModelTier(engine: string, modelId: string | null | undefined): ResourceTier | null {
+function defaultModelTier(engine: string, modelId: string | null | undefined): ResourceTier | null {
   if (typeof modelId !== 'string') return null;
   if (engine === 'devin' && DEVIN_FAST_MODEL_RE.test(modelId.trim())) return 'fast';
   if (engine === 'local' && isEliteLocalModel(modelId)) return 'elite';
@@ -110,7 +110,7 @@ export function tierRank(tier: ResourceTier): number {
   return RESOURCE_TIERS.indexOf(tier);
 }
 
-export interface CostBasisHints {
+interface CostBasisHints {
   /** The seat runs in a hosted cloud lane on a credit balance (Claude cloud, Devin cloud ACUs). */
   cloud?: boolean;
   /** An API-key seat billed per token. */
@@ -155,15 +155,11 @@ export const LOCAL_LOOP_TASK_KINDS = Object.freeze(['edit', 'test', 'lint', 'dra
 /** Kinds the complexity policy understands. Any other kind fails closed to frontier. */
 export const COMPLEXITY_TASK_KINDS = Object.freeze(['edit', 'test', 'lint', 'draft', 'plan', 'architecture'] as const);
 
-export type ComplexityTaskKind = (typeof COMPLEXITY_TASK_KINDS)[number];
 
 /** Roles the complexity policy understands. Unknown roles fail closed to frontier. */
 export const COMPLEXITY_ROLES = Object.freeze(['implement', 'review', 'draft', 'merge', 'credential'] as const);
 
-export type ComplexityRole = (typeof COMPLEXITY_ROLES)[number];
 
-/** Local models never receive these roles. */
-export const FRONTIER_ONLY_ROLES = Object.freeze(['merge', 'credential'] as const);
 
 /**
  * Context tokens a local loop may hold. A record above this escalates.

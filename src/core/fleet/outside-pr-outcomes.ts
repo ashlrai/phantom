@@ -525,7 +525,7 @@ export interface OutsidePrOutcomeV1 {
   reverted: OutsidePrRevertVerdict;
 }
 
-export interface OutsidePrOutcomeRepoV1 {
+interface OutsidePrOutcomeRepoV1 {
   repo: string; state: 'healthy' | 'degraded';
   /** Merged PR rows gh returned before window/author filtering — coverage honesty. */
   listed: number;
@@ -541,7 +541,7 @@ export interface OutsidePrOutcomeRepoV1 {
   prs: OutsidePrOutcomeV1[];
 }
 
-export interface OutsidePrAuthorOutcomeV1 {
+interface OutsidePrAuthorOutcomeV1 {
   /** gh login, or null when gh recorded no author. */
   author: string | null;
   /**
@@ -570,7 +570,7 @@ export interface OutsidePrAuthorOutcomeV1 {
   unknown: number;
 }
 
-export interface OutsidePrAgentOutcomeV1 {
+interface OutsidePrAgentOutcomeV1 {
   /**
    * Agent product the recorded attribution (branch/login convention,
    * else the body's declared "Agent used:" line) attributes the PRs
@@ -624,7 +624,7 @@ export interface OutsidePrOutcomesV1 {
 }
 
 /** The standing enrolled checkout surface — repos fleet work is chartered for, busy or idle. */
-export interface EnrolledRepoSurface {
+interface EnrolledRepoSurface {
   /** Enrolled checkout paths in registry order (lensed); [] when none are enrolled. */
   repos: readonly string[];
   /** True when the enrollment registry could not be fully read — the standing surface is unknown. */
@@ -1190,7 +1190,7 @@ export interface OutsidePrClosureV1 {
   model: string | null;
 }
 
-export interface OutsidePrClosuresRepoV1 {
+interface OutsidePrClosuresRepoV1 {
   repo: string; state: 'healthy' | 'degraded';
   /** Closed PR rows gh returned before window/author filtering — coverage honesty. */
   listed: number;

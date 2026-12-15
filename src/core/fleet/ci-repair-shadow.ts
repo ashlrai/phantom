@@ -48,7 +48,7 @@ const surfaces = new Map<string, { surface: Surface; repairClass: RepairClass }>
   ['scripts/sync-candidate-version.mjs > (version-sync)', { surface: 'version-sync', repairClass: 'sync-candidate-version' }],
 ]);
 
-export interface CiRepairShadow {
+interface CiRepairShadow {
   schema: 'ci.repair-shadow.v1';
   advisory: true;
   candidates: Array<{

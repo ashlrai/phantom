@@ -1,6 +1,6 @@
 /** Compact agent activity for the phone. An unreadable payload is null, not an empty list. */
 
-export interface PhoneActivitySummary {
+interface PhoneActivitySummary {
   running: Array<{ sessionId: string; title: string }>;
   recent: Array<{ sessionId: string; title: string; outcome: string; at: string }>;
 }

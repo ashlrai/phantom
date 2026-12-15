@@ -9,7 +9,7 @@ import {
   writePrivateExclusive,
 } from './guardian-schema.js';
 
-export interface GuardianRetryOptions { manifest: string; sourceState: string; outputState: string; repo: string; sha: string }
+interface GuardianRetryOptions { manifest: string; sourceState: string; outputState: string; repo: string; sha: string }
 export interface GuardianRetrySummary { removed: number; retained: number; nextAction: string }
 
 export async function prepareGuardianRetryState(options: GuardianRetryOptions): Promise<GuardianRetrySummary> {

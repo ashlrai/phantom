@@ -116,7 +116,7 @@ export function activity(over: Partial<VerseActivityResponse> = {}): VerseActivi
   };
 }
 
-export type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+type FetchFn = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
 export interface ShellFetch {
   fetch: Mock<FetchFn>;

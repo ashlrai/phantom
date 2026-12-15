@@ -163,7 +163,7 @@ export interface AgentOsEpochSourceBundleV2 extends AgentOsEpochRecordAuthorityV
 
 type AgentOsEpochSourceBundleUnsignedV2 = Omit<AgentOsEpochSourceBundleV2, 'signature' | 'bundleDigest'>;
 
-export interface AgentOsEpochSourceSignerV2 {
+interface AgentOsEpochSourceSignerV2 {
   readonly keyId: AgentOsRawSha256DigestV1;
   readonly principalDigest: AgentOsPrefixedSha256DigestV1;
   sign(canonicalDomainSeparatedPayload: Uint8Array): Uint8Array | null;
@@ -193,7 +193,7 @@ export interface AgentOsEpochSourceClosureContextVerifierV1 {
   verify(context: Readonly<AgentOsEpochSourceClosureContextV1>): boolean;
 }
 
-export type AgentOsEpochSourceVerificationIssueV2 =
+type AgentOsEpochSourceVerificationIssueV2 =
   | 'invalid-input'
   | 'closure-context-unauthenticated'
   | 'closure-context-mismatch'
@@ -201,7 +201,7 @@ export type AgentOsEpochSourceVerificationIssueV2 =
   | 'role-separation-failed'
   | 'signature-invalid';
 
-export type AgentOsEpochSourceVerificationResultV2 =
+type AgentOsEpochSourceVerificationResultV2 =
   | (AgentOsEpochRecordAuthorityV1 & {
       ok: true;
       envelope: Readonly<AgentOsEpochSourceBundleV2>;
@@ -480,7 +480,7 @@ export function verifyAgentOsEpochSourceBundleV2(
   }
 }
 
-export interface AgentOsEpochAttemptIdInputV1 {
+interface AgentOsEpochAttemptIdInputV1 {
   epoch: number;
   attemptNamespaceDigest: AgentOsPrefixedSha256DigestV1;
   durableTickDigest: AgentOsPrefixedSha256DigestV1;

@@ -278,7 +278,7 @@ export function answeredQuestions(messages: readonly LeaderThreadMessage[]): Map
   return out;
 }
 
-export interface QuestionTarget {
+interface QuestionTarget {
   /** The thread's questionId, `<memoId>:<index>` (question-id.ts derives it from a Needs-you item). */
   questionId: string | null;
 }

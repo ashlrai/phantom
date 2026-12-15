@@ -35,7 +35,7 @@ export interface SourceActions {
   jumpToTool: (toolUseId: string) => void;
 }
 
-export interface SourceListProps extends SourceActions {
+interface SourceListProps extends SourceActions {
   citations: readonly VerseCitation[];
   /** Heading level context: the per-turn list says "Sources"; a pane may relabel. */
   label?: string;
@@ -51,12 +51,12 @@ const KIND_WORD: Record<VerseCitation['source']['kind'], string> = {
 };
 
 /** `Transcript.tsx:55-120` — the location half of a citation row. */
-export function citationLocation(citation: VerseCitation): string {
+function citationLocation(citation: VerseCitation): string {
   return citation.ranges.length > 0 ? `:${formatRanges(citation.ranges)}` : '';
 }
 
 /** The accessible name of a row, in words. */
-export function citationSentence(citation: VerseCitation, shownPath: string | null): string {
+function citationSentence(citation: VerseCitation, shownPath: string | null): string {
   const s = citation.source;
   switch (s.kind) {
     case 'url':

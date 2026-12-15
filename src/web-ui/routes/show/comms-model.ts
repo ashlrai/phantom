@@ -17,7 +17,7 @@
  */
 import type { AgentWorkspaceRecentAction, RunState } from '../../data/api-types.js';
 
-export const ACTION_KIND_LABEL: Record<AgentWorkspaceRecentAction['kind'], string> = {
+const ACTION_KIND_LABEL: Record<AgentWorkspaceRecentAction['kind'], string> = {
   tick: 'Tick',
   selection: 'Selected work',
   route: 'Routed',
@@ -32,7 +32,7 @@ export const ACTION_KIND_LABEL: Record<AgentWorkspaceRecentAction['kind'], strin
   reflection: 'Reflection',
 };
 
-export type CommsTone = 'good' | 'bad' | 'live' | 'muted';
+type CommsTone = 'good' | 'bad' | 'live' | 'muted';
 
 /** Outcome → tone, mapped to the design system's status semantics. */
 export function outcomeTone(outcome: AgentWorkspaceRecentAction['outcome']): CommsTone {
@@ -53,7 +53,7 @@ export function outcomeTone(outcome: AgentWorkspaceRecentAction['outcome']): Com
   }
 }
 
-export interface CommsMessage {
+interface CommsMessage {
   ts: string;
   actor: string;
   kindLabel: string;

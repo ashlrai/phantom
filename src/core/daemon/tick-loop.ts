@@ -33,12 +33,12 @@ import { isAbsolute, join, resolve } from 'node:path';
 /** The loop counts as stopped after this many intervals without moving past its expected wake. */
 export const TICK_LOOP_STALL_INTERVALS = 3;
 /** Floor for the interval used in the stall threshold (continuous mode idles for seconds). */
-export const TICK_LOOP_MIN_INTERVAL_MS = 60_000;
+const TICK_LOOP_MIN_INTERVAL_MS = 60_000;
 /** How often the in-process watchdog checks the loop. */
-export const TICK_LOOP_WATCHDOG_EVERY_MS = 60_000;
+const TICK_LOOP_WATCHDOG_EVERY_MS = 60_000;
 
 export type TickLoopStage = 'tick' | 'post-tick' | 'park';
-export type TickLoopState = 'ticking' | 'parked' | 'stalled' | 'unknown';
+type TickLoopState = 'ticking' | 'parked' | 'stalled' | 'unknown';
 
 export interface TickLoopBeaconV1 {
   v: 1;
@@ -81,7 +81,7 @@ function storageRoot(): string {
   return join(homedir(), '.ashlr');
 }
 
-export function tickLoopBeaconPath(): string {
+function tickLoopBeaconPath(): string {
   return join(storageRoot(), 'daemon-tick-loop.json');
 }
 
@@ -172,7 +172,7 @@ export function assessTickLoop(input: {
   };
 }
 
-export interface TickLoopWatchdogOptions {
+interface TickLoopWatchdogOptions {
   /** The beacon this process last wrote (in memory; no file read). */
   current: () => TickLoopBeaconV1 | null;
   /** First recovery step: wake the loop out of its park. */

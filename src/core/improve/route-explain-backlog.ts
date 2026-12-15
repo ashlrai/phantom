@@ -95,9 +95,9 @@ const TYPED_ROUTE_ITEM_HARD_MAX = 25;
  * recurring — and they must outnumber the window's observed rows, the
  * ci-rerun call-failure majority rule.
  */
-export const TYPED_ROUTE_UNAVAILABLE_RECURRING = 3;
+const TYPED_ROUTE_UNAVAILABLE_RECURRING = 3;
 /** In-window observed rows carrying one degraded code before it counts as recurring. */
-export const TYPED_ROUTE_REASON_RECURRING = 3;
+const TYPED_ROUTE_REASON_RECURRING = 3;
 /** Evidence window: the same 7 days every sibling source anchors on. */
 export const TYPED_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -127,7 +127,7 @@ const DEGRADED_REASONS: ReadonlyMap<string, string> = new Map([
   ['deterministic-fallback', 'no backend produced an accepted pick, so deterministic candidate ranking chose instead'],
 ]);
 
-export interface RouteExplainItemsOptions {
+interface RouteExplainItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Fleet runs dir holding metrics/route.explain.jsonl; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */

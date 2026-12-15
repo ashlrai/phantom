@@ -55,13 +55,13 @@ export interface ScatterDependencies extends RequestDependencies {
   request?: typeof requestBusRoundtrip;
 }
 
-export type BusScatterParse = { ok: true; requests: BusEnvelope[] } | { ok: false };
+type BusScatterParse = { ok: true; requests: BusEnvelope[] } | { ok: false };
 
 /**
  * Validate the whole batch before any transport write: exactly {"version":1,
  * "requests":[...]} with 1..16 envelopes, no unknown keys, no duplicate IDs.
  */
-export function validateBusScatterBatch(input: unknown): BusScatterParse {
+function validateBusScatterBatch(input: unknown): BusScatterParse {
   if (input === null || typeof input !== 'object' || Array.isArray(input) || isProxy(input)) return { ok: false };
   const prototype = Object.getPrototypeOf(input);
   if (prototype !== Object.prototype && prototype !== null) return { ok: false };

@@ -75,11 +75,11 @@ import type { RouterOutcome } from '../router/outcomes.js';
 import type { RouterEvalJob, RouterOutcome as EvalOutcome } from './router-eval.js';
 
 /** One emitted dataset line: the router-eval.v1 job shape plus its schema tag. */
-export interface RouterDatasetJobLine extends Omit<RouterEvalJob, 'arms'> {
+interface RouterDatasetJobLine extends Omit<RouterEvalJob, 'arms'> {
   v: 1;
 }
 
-export interface RouterDatasetComputation {
+interface RouterDatasetComputation {
   /** Job lines in job_id order — deterministic for a fixed outcome set. */
   jobs: RouterDatasetJobLine[];
   /** Outcome-class counts over emitted lines (held/pending stay non-terminal). */

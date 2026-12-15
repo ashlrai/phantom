@@ -81,7 +81,7 @@ export const CRUISE_SHADOW_MIN_SAMPLES = 3;
 /** ...across at least this many distinct UTC days. */
 export const CRUISE_SHADOW_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const CRUISE_SHADOW_WINDOW_HOURS = 168;
+const CRUISE_SHADOW_WINDOW_HOURS = 168;
 /** Newest-bytes bound on the shadow journal; a record is ~1-2 KB so this covers the whole window at the ~5-minute cadence. */
 const CRUISE_SHADOW_TAIL_BYTES = 8 * 1024 * 1024;
 /** Journal path under the runs root: metrics/cruise-shadow.jsonl, the writer's own location. */
@@ -120,7 +120,7 @@ const ADVERSE_ZONES: ReadonlySet<string> = new Set(['warn', 'danger']);
  * anything else is 'other'. Numbers and parameter dumps never reach
  * a prompt.
  */
-export type CruiseReasonClass =
+type CruiseReasonClass =
   | 'pressure_score'
   | 'foreign_pressure'
   | 'os_pressure'
@@ -174,7 +174,7 @@ export interface CruiseShadowSample {
 }
 
 /** One (zone, action) cell: the recurring verdict identity. */
-export interface CruiseShadowCell {
+interface CruiseShadowCell {
   zone: 'warn' | 'danger';
   action: string;
   /** In-window samples folded into the cell. */
@@ -445,7 +445,7 @@ function cruiseShadowItem(cell: CruiseShadowCell, repo: string): CloudBacklogIte
   };
 }
 
-export interface CruiseShadowItemsOptions {
+interface CruiseShadowItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/cruise-shadow.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */

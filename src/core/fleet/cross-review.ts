@@ -333,7 +333,7 @@ export function prUrl(repo: string, pr: number): string {
 // Reviewer selection: pool A's job is reviewed on pool B by another family
 // ---------------------------------------------------------------------------
 
-export type ReviewerSelection =
+type ReviewerSelection =
   | { ok: true; reviewer: CrossReviewer; producerFamily: ReviewModelFamily; reviewerFamily: ReviewModelFamily }
   | { ok: false; code: 'no-independent-reviewer' | 'producer-family-unknown' };
 
@@ -364,7 +364,7 @@ export const CROSS_REVIEW_ESCALATE_PATTERNS: readonly string[] = Object.freeze([
   'bin/**', '**/*.sh', '**/*.bash', '**/*.zsh', '**/*.ps1', '**/*.bat', '**/*.cmd',
 ]);
 
-export type ContentFlag = 'network-call' | 'env-or-credential-read' | 'process-exec' | 'download-exec';
+type ContentFlag = 'network-call' | 'env-or-credential-read' | 'process-exec' | 'download-exec';
 
 /**
  * Grep heuristics over ADDED lines. Deliberately generous: a false positive
@@ -385,7 +385,7 @@ const CONTENT_PATTERNS: readonly { flag: ContentFlag; re: RegExp }[] = [
 ];
 const PROSE_RE = /\.(?:md|mdx|markdown|rst|txt|adoc)$/i;
 
-export type ScanCode =
+type ScanCode =
   | 'diff-empty'
   | 'diff-unparseable'
   | 'diff-binary'
@@ -567,7 +567,7 @@ export const REVIEW_REASON_CODES = Object.freeze([
   'unreadable-diff',
   'other',
 ] as const);
-export type ReviewReasonCode = (typeof REVIEW_REASON_CODES)[number];
+type ReviewReasonCode = (typeof REVIEW_REASON_CODES)[number];
 const REASON_SET: ReadonlySet<string> = new Set(REVIEW_REASON_CODES);
 
 export interface ReviewVerdict {

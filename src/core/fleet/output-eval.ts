@@ -5,9 +5,9 @@ import { homedir } from 'node:os';
 import { scrubSecrets } from '../util/scrub.js';
 
 export type EvalOutcome = 'merged' | 'aborted' | 'empty';
-export interface EvalRecord { job: string; lane: string; model: string; outcome: EvalOutcome }
+interface EvalRecord { job: string; lane: string; model: string; outcome: EvalOutcome }
 const token = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(v) && scrubSecrets(v) === v;
-export const defaultEvalStore = () => join(homedir(), '.ashlr-runs', 'metrics', 'output-eval.json');
+const defaultEvalStore = () => join(homedir(), '.ashlr-runs', 'metrics', 'output-eval.json');
 
 // Dispatcher-vocabulary terminal rows use event 'outcome' with state MERGED|
 // CLOSED|OPEN; the metrics-outcomes reconciler appends the same evidence

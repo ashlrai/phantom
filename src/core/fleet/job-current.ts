@@ -22,7 +22,7 @@ export interface JobTreeEntry { mode: string; type: string; oid: string }
  * absent-at-both: the commit left none (e.g. a landed deletion) and current
  * master still has none — this is consistency evidence, never missing work.
  */
-export type JobCurrentStatus = 'unchanged' | 'changed' | 'absent-now' | 'absent-at-both';
+type JobCurrentStatus = 'unchanged' | 'changed' | 'absent-now' | 'absent-at-both';
 export interface JobCurrentEntry {
   path: string;
   status: JobCurrentStatus;

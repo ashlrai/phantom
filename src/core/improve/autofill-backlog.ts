@@ -98,7 +98,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by lane × kind diversity. */
-export const AUTOFILL_MAX_ITEMS = 10;
+const AUTOFILL_MAX_ITEMS = 10;
 const AUTOFILL_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const AUTOFILL_WINDOW_HOURS = 168;
@@ -113,7 +113,7 @@ export const AUTOFILL_MIN_ROWS = 3;
 /** …all inside this many distinct UTC days. */
 export const AUTOFILL_MIN_DAYS = 2;
 /** Journal path under the runs dir: queue/dispatch-events.log — the planner journal the AUTOFILL writer appends to (never the runs-ROOT file, a different stream). */
-export const AUTOFILL_EVENTS_RELATIVE = 'queue/dispatch-events.log';
+const AUTOFILL_EVENTS_RELATIVE = 'queue/dispatch-events.log';
 /** The event schema the producer pins (src/core/fleet/autofill-run.ts AUTOFILL_EVENT_SCHEMA). */
 const AUTOFILL_EVENT_SCHEMA = 'queue.autofill.event.v1';
 /** The producer's lane-name contract (autofill-run.ts LANE_NAME). */
@@ -134,7 +134,7 @@ const MAX_SAMPLE_CHARS = 160;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface AutofillItemsOptions {
+interface AutofillItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -152,17 +152,17 @@ export interface AutofillItemsOptions {
 }
 
 /** The cell-forming verdict kinds for starved lanes the pass could not feed; 'unrecognized' is the drift bucket. */
-export type AutofillKind = 'cap' | 'off' | 'state-unknown' | 'no-target' | 'failed' | 'unfed';
-export type AutofillDetail = AutofillKind | 'unrecognized';
+type AutofillKind = 'cap' | 'off' | 'state-unknown' | 'no-target' | 'failed' | 'unfed';
+type AutofillDetail = AutofillKind | 'unrecognized';
 
-export interface AutofillReasonTally {
+interface AutofillReasonTally {
   /** The recorded reason, scrubbed and capped. */
   reason: string;
   /** Rows carrying this reason inside the cell. */
   rows: number;
 }
 
-export interface AutofillCell {
+interface AutofillCell {
   /** '<lane>:<kind>' for typed cells — 'fleet:unrecognized' for rows outside the producer contract. */
   cellKey: string;
   kind: AutofillDetail;
@@ -187,7 +187,7 @@ export interface AutofillCell {
   samples: string[];
 }
 
-export interface AutofillFedLane {
+interface AutofillFedLane {
   /** Fed rows (applied>0) recorded for this lane inside the window. */
   rows: number;
   /** ISO bounds of those rows; null fields when none. */
@@ -195,7 +195,7 @@ export interface AutofillFedLane {
   lastSeen: string | null;
 }
 
-export interface AutofillFold {
+interface AutofillFold {
   cells: AutofillCell[];
   /**
    * Structurally broken timestamped rows, AUTOFILL rows with an

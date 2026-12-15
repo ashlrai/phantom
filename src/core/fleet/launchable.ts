@@ -128,7 +128,7 @@ export interface LaunchablePlan {
   marketMeasured: boolean;
 }
 
-export interface LaunchableInputs {
+interface LaunchableInputs {
   /** queue/status.json text: lanes with running, target and optional effective_target, held and healthy. */
   statusJson: string;
   /** queue/ready.tsv text; '' when absent. */
@@ -164,7 +164,7 @@ export interface LaunchableInputs {
   diskGate?: RunsDiskGate | null;
 }
 
-export interface LaunchableOptions {
+interface LaunchableOptions {
   /** queue/FILLER_HOLD exists: filler rows are held. */
   fillerHold?: boolean;
   /** Prompt path -> whether the file exists; the only IO the plan needs. */

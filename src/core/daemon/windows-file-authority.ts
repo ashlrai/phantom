@@ -284,7 +284,7 @@ const ENCODED_WINDOWS_FILE_AUTHORITY_SCRIPT = Buffer.from(
 export type WindowsFileAuthorityKind = 'file' | 'directory';
 export type WindowsFileAuthorityMode = 'validate' | 'harden';
 
-export interface WindowsFileAuthorityResult {
+interface WindowsFileAuthorityResult {
   ok: boolean;
   reason: string;
 }
@@ -297,7 +297,7 @@ export interface WindowsFileAuthorityInvocation {
   maxBuffer: number;
 }
 
-export type WindowsFileAuthorityRunner = (
+type WindowsFileAuthorityRunner = (
   invocation: WindowsFileAuthorityInvocation,
 ) => {
   status: number | null;
@@ -305,7 +305,7 @@ export type WindowsFileAuthorityRunner = (
   error?: Error;
 };
 
-export interface WindowsFileAuthorityOptions {
+interface WindowsFileAuthorityOptions {
   anchorPath: string;
   platform?: NodeJS.Platform;
   systemRoot?: string;
@@ -316,7 +316,7 @@ export const WINDOWS_FILE_AUTHORITY_TEST_CONTROL = Symbol.for(
   'ashlr.windows-file-authority.test-control.v1',
 );
 
-export interface WindowsFileAuthorityTestControl {
+interface WindowsFileAuthorityTestControl {
   runner?: WindowsFileAuthorityRunner;
   observeInvocation?: (invocation: WindowsFileAuthorityInvocation) => void;
 }

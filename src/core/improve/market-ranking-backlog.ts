@@ -95,7 +95,7 @@ export const MARKET_RANKING_WINDOW_HOURS = 168;
  * unfed and posture feeds read (route_decision rows dominate the
  * file). Prompts state any truncation as a lower bound.
  */
-export const MARKET_RANKING_TAIL_BYTES = 32 * 1024 * 1024;
+const MARKET_RANKING_TAIL_BYTES = 32 * 1024 * 1024;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const MARKET_RANKING_FUTURE_SKEW_SECONDS = 300;
 /**
@@ -107,7 +107,7 @@ const MARKET_RANKING_FUTURE_SKEW_SECONDS = 300;
  */
 export const RANKING_MIN_INSTANTS = 6;
 /** Distinct UTC days the adverse evidence must span — recurring means recorded across days. */
-export const RANKING_MIN_DAYS = 2;
+const RANKING_MIN_DAYS = 2;
 /**
  * The adverse share of the lane's known samples a cell needs before it
  * emits. The market samples every lane on every evaluated job, so a
@@ -121,7 +121,7 @@ export const RANKING_MIN_SHARE = 0.5;
  * with no recorded yield sorts exactly as a 0.5 lane would, so a
  * recorded yield below 0.5 is strictly worse than unmeasured.
  */
-export const RANKING_YIELD_NEUTRAL = 0.5;
+const RANKING_YIELD_NEUTRAL = 0.5;
 /**
  * latency_s adverse bars: the lane's recorded latency must reach both
  * LATENCY_FLOOR_SECONDS absolutely and LATENCY_FLEET_MULTIPLE times the
@@ -130,8 +130,8 @@ export const RANKING_YIELD_NEUTRAL = 0.5;
  * ranking with, with an absolute floor so a uniformly fast fleet never
  * flags a merely-average lane.
  */
-export const RANKING_LATENCY_FLOOR_SECONDS = 600;
-export const RANKING_LATENCY_FLEET_MULTIPLE = 2;
+const RANKING_LATENCY_FLOOR_SECONDS = 600;
+const RANKING_LATENCY_FLEET_MULTIPLE = 2;
 /** The fleet's own repository label: market evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the producer writes (dispatchd lane names) — the unfed feed's pattern. */
@@ -143,7 +143,7 @@ const MAX_NAME_CHARS = 60;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface MarketRankingItemsOptions {
+interface MarketRankingItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -204,7 +204,7 @@ interface LaneInstant {
   latencies: Set<number>;
 }
 
-export interface RankingFold {
+interface RankingFold {
   /** Valid in-window route_decision rows carrying a ranking_inputs record. */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -272,7 +272,7 @@ export function foldRankingJournal(text: string, nowMs: number, windowHours: num
 // Cells — recurring adverse ranking inputs only
 // ---------------------------------------------------------------------------
 
-export type RankingKind = 'yield-low' | 'empty-high' | 'latency-high';
+type RankingKind = 'yield-low' | 'empty-high' | 'latency-high';
 
 export interface RankingCell {
   kind: RankingKind;

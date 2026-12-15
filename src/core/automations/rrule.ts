@@ -22,9 +22,9 @@
 
 import { padTwo } from './types.js';
 
-export type RruleFreq = 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+type RruleFreq = 'HOURLY' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
 
-export interface ParsedRrule {
+interface ParsedRrule {
   freq: RruleFreq;
   interval: number;
   /** 0 = Sunday … 6 = Saturday (Date#getDay). */
@@ -34,7 +34,7 @@ export interface ParsedRrule {
   byMinute: number[];
 }
 
-export type RruleParse = { ok: true; rule: ParsedRrule } | { ok: false; error: string };
+type RruleParse = { ok: true; rule: ParsedRrule } | { ok: false; error: string };
 
 export const RRULE_DAY_CODES = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'] as const;
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;

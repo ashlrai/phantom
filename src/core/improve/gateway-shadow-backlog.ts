@@ -102,7 +102,7 @@ import { readTail } from '../metrics/loop-collect.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; two evidence kinds exist, so the cap is belt-and-braces. */
-export const GATEWAY_SHADOW_MAX_ITEMS = 8;
+const GATEWAY_SHADOW_MAX_ITEMS = 8;
 const GATEWAY_SHADOW_ITEM_HARD_MAX = 25;
 /**
  * Safety-relevant shadow rows inside the window before the would-dispatch
@@ -110,18 +110,18 @@ const GATEWAY_SHADOW_ITEM_HARD_MAX = 25;
  * convention. The stage-2/3 contract tolerates ZERO for the flip itself;
  * this bar only decides when the journal shows a pattern worth a session.
  */
-export const GATEWAY_SHADOW_SAFETY_MIN = 3;
+const GATEWAY_SHADOW_SAFETY_MIN = 3;
 /**
  * Shadowed decisions the window must hold before a divergence rate means
  * anything — well under the contract's own 200-decision minimum, since
  * the feed measures the rate, not flip readiness.
  */
-export const GATEWAY_SHADOW_MIN_DECISIONS = 50;
+const GATEWAY_SHADOW_MIN_DECISIONS = 50;
 /**
  * The CONTRACT-M334 stage-2 divergence tolerance: the shadow fails the
  * exit criteria at 2% or above, so the feed emits at the same bar.
  */
-export const GATEWAY_SHADOW_DIVERGENCE_RATE = 0.02;
+const GATEWAY_SHADOW_DIVERGENCE_RATE = 0.02;
 /**
  * The CONTRACT-M334 stage-2 exit criteria, mirrored from divergenceStats()
  * (src/core/fabric/gateway-shadow.ts): the soak passes at >=200 shadowed
@@ -129,14 +129,14 @@ export const GATEWAY_SHADOW_DIVERGENCE_RATE = 0.02;
  * the bar the stage-3 'gateway' default flip waits on. The safety bar is
  * the literal zero the contract names; no constant is needed for it.
  */
-export const GATEWAY_SHADOW_FLIP_MIN_DECISIONS = 200;
-export const GATEWAY_SHADOW_FLIP_MAX_DIVERGENCE_RATE = 0.02;
+const GATEWAY_SHADOW_FLIP_MIN_DECISIONS = 200;
+const GATEWAY_SHADOW_FLIP_MAX_DIVERGENCE_RATE = 0.02;
 /** Total bytes the cumulative verdict read may consume across all
  * day-files; beyond it the oldest rows are unreachable and the verdict
  * stays unknown rather than guessing from a partial journal. */
 const READINESS_TOTAL_BYTES = 64 * 1024 * 1024;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const GATEWAY_SHADOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const GATEWAY_SHADOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on row ts stamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead than
@@ -144,7 +144,7 @@ export const GATEWAY_SHADOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * a tally — the same bound every other windowed backlog fold applies to
  * its journal timestamps.
  */
-export const GATEWAY_SHADOW_FUTURE_SKEW_MS = 60_000;
+const GATEWAY_SHADOW_FUTURE_SKEW_MS = 60_000;
 /** Per-day file tail bound; a day of shadow rows is far smaller, the cap only guards a runaway file. */
 const SHADOW_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Day-file name the writer derives from the record's own UTC ts. */
@@ -158,7 +158,7 @@ const PROMPT_PAIRS_MAX = 3;
 /** The fleet's own repository label: shadow evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface GatewayShadowItemsOptions {
+interface GatewayShadowItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Fabric dir holding gateway-shadow-*.jsonl; default gatewayShadowDir() (~/.ashlr/fabric). */
@@ -291,7 +291,7 @@ function readinessRowFrom(line: string): ReadinessRow | null {
 /** The CONTRACT-M334 stage-2 verdict over the complete shadow journal.
  * readFlipVerdict returns null instead of an incomplete verdict: a partial
  * journal can neither prove the criteria met nor prove them failed. */
-export interface ShadowFlipVerdict {
+interface ShadowFlipVerdict {
   /** Rows the instrument's record contract accepted — divergenceStats()'s `decisions`. */
   decisions: number;
   divergences: number;

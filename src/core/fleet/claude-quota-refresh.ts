@@ -26,7 +26,7 @@ export function findClaude(pathEnv = process.env.PATH ?? ''): string | null {
   return null;
 }
 
-export type PeriodicClaudeQuotaState = 'planned' | 'skipped-fresh' | 'probed' | 'unavailable' | 'ledger';
+type PeriodicClaudeQuotaState = 'planned' | 'skipped-fresh' | 'probed' | 'unavailable' | 'ledger';
 export interface PeriodicClaudeQuotaReport {
   state: PeriodicClaudeQuotaState;
   /** Only meaningful for 'planned' (dry-run): whether --apply would probe. */

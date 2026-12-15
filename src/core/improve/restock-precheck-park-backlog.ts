@@ -91,13 +91,13 @@ import { scrubSecrets } from '../util/scrub.js';
 /** The fleet's own repository label: restock park evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit; parked signatures are a small set. */
-export const RESTOCK_PRECHECK_PARK_MAX_ITEMS = 8;
+const RESTOCK_PRECHECK_PARK_MAX_ITEMS = 8;
 /**
  * A job cell emits only at the writer's attempt cap: count is clamped
  * at seven and the retry interval is then the one-hour ceiling forever,
  * so a capped entry is a job cycling the ladder with no deeper rung.
  */
-export const RESTOCK_PRECHECK_PARK_CAP_COUNT = 7;
+const RESTOCK_PRECHECK_PARK_CAP_COUNT = 7;
 /**
  * A signature cell emits only when at least this many distinct jobs sit
  * at count >= RESTOCK_PRECHECK_PARK_CHRONIC_COUNT inside one
@@ -105,13 +105,13 @@ export const RESTOCK_PRECHECK_PARK_CAP_COUNT = 7;
  * "recurring, not incidental" bar the sibling feeds apply.
  */
 export const RESTOCK_PRECHECK_PARK_CHRONIC_COUNT = 5;
-export const RESTOCK_PRECHECK_PARK_MIN_CHRONIC_JOBS = 2;
+const RESTOCK_PRECHECK_PARK_MIN_CHRONIC_JOBS = 2;
 /**
  * The writer's backoff ladder, seconds: retry_at = park_time +
  * min(3600, 60 * 2^(count-1)). Count is capped at seven, so the deepest
  * rung is the one-hour ceiling.
  */
-export const RESTOCK_PRECHECK_PARK_BACKOFF_CAP_S = 3600;
+const RESTOCK_PRECHECK_PARK_BACKOFF_CAP_S = 3600;
 function parkBackoffSeconds(count: number): number {
   return Math.min(RESTOCK_PRECHECK_PARK_BACKOFF_CAP_S, 60 * 2 ** (count - 1));
 }
@@ -132,7 +132,7 @@ const MAX_PROMPT_TALLIES = 6;
 /** Park-count distribution quoted inside one prompt. */
 const MAX_COUNT_BUCKETS = 4;
 
-export interface RestockPrecheckParkItemsOptions {
+interface RestockPrecheckParkItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/restock-precheck-parked.json; $ASHLR_RUNS_DIR wins when set. */
@@ -165,7 +165,7 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : ne
 // ---------------------------------------------------------------------------
 
 /** One validated park entry: the last recorded pick-time precheck park for a job. */
-export interface RestockPrecheckParkEntry {
+interface RestockPrecheckParkEntry {
   /** The queue job id (the document's own key). */
   job: string;
   /** The writer's attempt counter, 1..7 — same-spec recurrence, capped. */
@@ -237,10 +237,10 @@ export function parseRestockPrecheckParkDocument(text: string): {
 // ---------------------------------------------------------------------------
 
 /** The two recorded park shapes; they need different fixes so they never share a cell. */
-export type RestockPrecheckParkKind = 'job' | 'reason';
+type RestockPrecheckParkKind = 'job' | 'reason';
 
 /** One emitted park cell: a job at the ladder cap, or a recurring (code, reason) signature. */
-export interface RestockPrecheckParkCell {
+interface RestockPrecheckParkCell {
   kind: RestockPrecheckParkKind;
   /** job cells: the job id parked at the cap. */
   job: string;

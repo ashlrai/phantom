@@ -133,7 +133,7 @@ export function stepText(text: string): string {
   return scrubSecrets(text);
 }
 
-export interface TimelineSummary {
+interface TimelineSummary {
   verified: number;
   claims: number;
   unknown: number;

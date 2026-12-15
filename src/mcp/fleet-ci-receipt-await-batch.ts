@@ -59,7 +59,7 @@ export interface FleetCiReceiptAwaitBatchArgs {
   pollMs: number;
 }
 
-export interface FleetCiReceiptAwaitBatchV1 {
+interface FleetCiReceiptAwaitBatchV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

@@ -8,7 +8,7 @@ import { newestLeaderPassMs, parseInboxAt } from '../fleet/interject-ack-model.j
 import { formatRelative } from '../autonomy/format.js';
 import { channelKey } from './fleet-channels-model.js';
 
-export interface ChannelPresence {
+interface ChannelPresence {
   channel: string;
   lastFromMasonMs: number | null;
   count24h: number;

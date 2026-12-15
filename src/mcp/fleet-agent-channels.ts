@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-channels-mcp.js';
 
 export type FleetAgentChannelsArgs = AgentBusChannelsArgs;
-export type FleetAgentChannelsDeps = AgentBusChannelsDeps;
-export type FleetAgentChannelsResult = AgentBusChannelsResult;
+type FleetAgentChannelsDeps = AgentBusChannelsDeps;
+type FleetAgentChannelsResult = AgentBusChannelsResult;
 
 /** Validate MCP arguments into the shared channel roster — the shared core parser. */
 export function parseFleetAgentChannelsArgs(args: Record<string, unknown>): FleetAgentChannelsArgs | null {

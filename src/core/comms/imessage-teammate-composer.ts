@@ -5,11 +5,11 @@
  */
 import { redactEmails, redactHomePaths, scrubPrivateText, scrubSecrets } from '../util/scrub.js';
 
-export const REPLY_MAX_CHARS = 600;
-export const RECORD_SOURCES = ['metrics/jobs.jsonl', 'queue/ready.tsv', 'dispatch-events.log'] as const;
+const REPLY_MAX_CHARS = 600;
+const RECORD_SOURCES = ['metrics/jobs.jsonl', 'queue/ready.tsv', 'dispatch-events.log'] as const;
 
-export interface MessageRefs { jobs: string[]; prs: string[]; shas: string[] }
-export interface OutboundOptions {
+interface MessageRefs { jobs: string[]; prs: string[]; shas: string[] }
+interface OutboundOptions {
   maxChars?: number;
   /** Returns the text with secret-shaped spans replaced; any change refuses the send. */
   detectSecrets?: (text: string) => string;

@@ -4,7 +4,7 @@ import type { QueryDef } from '../../../data/queries.js';
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-export function narrowDiskPlan(raw: unknown): DiskPlanReportV1 | null {
+function narrowDiskPlan(raw: unknown): DiskPlanReportV1 | null {
   if (!object(raw) || raw.schema !== 'disk.plan.v1' || typeof raw.sentence !== 'string' || !object(raw.runway) ||
       !object(raw.report) || !object(raw.report.plan) || typeof raw.report.plan.count !== 'number' ||
       !Array.isArray(raw.gaps)) return null;

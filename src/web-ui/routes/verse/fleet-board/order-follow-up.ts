@@ -18,7 +18,7 @@ export function orderFollowUpEligible(row: OrderRow): boolean {
 }
 
 /** `Nov 13 13:13` from `11-13 13:13`; null when the key is not a real date/time. */
-export function orderFollowUpWhen(key: string): string | null {
+function orderFollowUpWhen(key: string): string | null {
   const m = KEY.exec(key);
   if (m === null) return null;
   const month = Number(m[1]);

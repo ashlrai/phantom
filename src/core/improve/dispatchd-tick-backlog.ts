@@ -103,28 +103,28 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const DISPATCHD_TICK_MAX_ITEMS = 8;
+const DISPATCHD_TICK_MAX_ITEMS = 8;
 const DISPATCHD_TICK_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const DISPATCHD_TICK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DISPATCHD_TICK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on log timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead
  * than the evaluation time is corrupt or replayed evidence and never
  * reaches a cell.
  */
-export const DISPATCHD_TICK_FUTURE_SKEW_MS = 60_000;
+const DISPATCHD_TICK_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one recurring cell needs inside the window… */
-export const DISPATCHD_TICK_MIN_ROWS = 3;
+const DISPATCHD_TICK_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const DISPATCHD_TICK_MIN_DAYS = 2;
+const DISPATCHD_TICK_MIN_DAYS = 2;
 /**
  * Bounded tail for dispatchd.log — the same 8 MiB the postrun and
  * dispatchd-health folds use; the daemon writes tick lines continuously
  * so the tail is wider than a quiet journal's, and truncation is stated
  * as a lower bound when it is not.
  */
-export const DISPATCHD_TICK_TAIL_BYTES = 8 * 1024 * 1024;
+const DISPATCHD_TICK_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -148,9 +148,9 @@ const DEFER_PHASE = 'worktree_reap';
 /** Wall-trend bars: each half of the window needs this many tick samples… */
 export const WALL_TREND_MIN_HALF_SAMPLES = 6;
 /** …the recent half's median wall must reach this multiple of the earlier half's… */
-export const WALL_TREND_MIN_RATIO = 2;
+const WALL_TREND_MIN_RATIO = 2;
 /** …and exceed it by at least this many seconds, so trivial ticks trending up from 0s never emit. */
-export const WALL_TREND_MIN_DELTA_S = 10;
+const WALL_TREND_MIN_DELTA_S = 10;
 /** The late half must span this many distinct UTC days — a slowdown that lasts hours is not a trend. */
 const WALL_TREND_MIN_LATE_DAYS = 2;
 
@@ -171,12 +171,12 @@ const SLOW_KILLED_CANDIDATE_RE = /^SLOW (\S+) timeout (\d+(?:\.\d+)?)s, group ki
 /** `SLOW <name> <n>s` — a completed subprocess call over the writer's five-second bar. */
 const SLOW_CALL_RE = /^SLOW (\S+) (\d+(?:\.\d+)?)s$/;
 
-export type TickTelemetryEvent =
+type TickTelemetryEvent =
   | { kind: 'tick'; atMs: number; utcDay: string; wallSecs: number; queueDepth: number }
   | { kind: 'slow'; atMs: number; utcDay: string; name: string; secs: number; killed: boolean }
   | { kind: 'expired'; atMs: number; utcDay: string; phase: string };
 
-export interface DispatchdTickItemsOptions {
+interface DispatchdTickItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Log override (default: <runsDir>/dispatchd.log). */
@@ -304,7 +304,7 @@ interface WallSample {
 }
 
 /** The fold's output: per-phase expiry tracks, per-name slow tracks, tick wall samples. */
-export interface DispatchdTickFold {
+interface DispatchdTickFold {
   /** phase → expired= occurrences (worktree_reap included; it emits as its own cell). */
   expiredPhases: Map<string, CellTrack>;
   /** subprocess basename → completed/killed SLOW rows. */
@@ -413,7 +413,7 @@ const median = (values: number[]): number => {
  * WALL_TREND_MIN_LATE_DAYS distinct UTC days. Returns the quotable
  * stats or null when the evidence does not reproduce.
  */
-export interface WallTrend {
+interface WallTrend {
   earlyMedian: number;
   lateMedian: number;
   earlySamples: number;

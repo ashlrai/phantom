@@ -36,7 +36,7 @@ const RELEASES = 'growth-releases.jsonl';
 const COST = 'growth-cost-hourly.jsonl';
 const STATUS = 'growth-exports-status.json';
 
-export interface GrowthReadOptions {
+interface GrowthReadOptions {
   nowMs?: number;
   metricsDir?: string;
   pulls?: readonly PullFact[] | null;

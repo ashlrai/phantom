@@ -62,7 +62,7 @@ import {
 } from './claude.js';
 
 /** `--session-id <id>` or `--resume <id>` for a grok turn (see the file header). */
-export function grokNativeSessionArgs(session: VerseSession, launch: VerseSeatLaunch): string[] {
+function grokNativeSessionArgs(session: VerseSession, launch: VerseSeatLaunch): string[] {
   const id = session.nativeSessionId ?? '';
   const home = nativeStateDir(launch.launcher, 'grok', join(homedir(), '.grok'));
   const choice = chooseNativeSession(session, grokConversationState(home, session.projectPath, id), nativeSessionOverride(launch));

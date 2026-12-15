@@ -131,14 +131,14 @@ export interface SessionHandoffListFilter {
 }
 
 /** Every filter key `parseSessionHandoffListArgs` accepts. */
-export const SESSION_HANDOFF_LIST_FILTER_KEYS = [
+const SESSION_HANDOFF_LIST_FILTER_KEYS = [
   'state', 'job', 'lane', 'repo', 'signal', 'pressure', 'capabilities', 'model', 'tier', 'needs', 'since', 'before', 'key',
 ] as const;
 
 /** The owner/name slug rule `handoffDraftSchema.repo` enforces, shared by the filter's `repo` value. */
 const HANDOFF_REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
-export type SessionHandoffListArgsResult =
+type SessionHandoffListArgsResult =
   | { ok: true; filter?: SessionHandoffListFilter }
   | { ok: false; error: string };
 
@@ -404,7 +404,7 @@ export async function checkpointSession(input: {
   } finally { releaseLocalStoreLock(lock); }
 }
 
-export interface ResumeOptions {
+interface ResumeOptions {
   runs: string; worktree: string; job: string; attempt: string; repo: string;
   lane: string; model: string; tier: HandoffDraft['minTier']; owner: string; capabilities: string[]; claimsRoot?: string;
 }

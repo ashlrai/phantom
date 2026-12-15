@@ -121,7 +121,7 @@ function ReplyBox({ thread, onSent }: { thread: Thread; onSent: (line: SentLine)
   </form>;
 }
 
-export interface SessionThreadViewProps {
+interface SessionThreadViewProps {
   thread: Thread;
   sent: readonly SentLine[];
   onSent: (line: SentLine) => void;
@@ -173,7 +173,7 @@ export function SessionThreadView({ thread, sent, onSent, markKey = null, aboveR
   </>;
 }
 
-export interface SessionThreadProps {
+interface SessionThreadProps {
   id: string;
   visible: boolean;
   onBack: () => void;

@@ -11,7 +11,7 @@ import type { VerseGitPr } from '../../../data/api-types.js';
 import { prChip, type GitCheckCounts, type PrTone } from './git-model.js';
 import styles from './PrChip.module.css';
 
-export interface PrChipProps {
+interface PrChipProps {
   pr: VerseGitPr;
   counts?: GitCheckCounts | null;
   /** Show the PR title (wide layouts). */

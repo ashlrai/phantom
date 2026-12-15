@@ -38,7 +38,7 @@ const ED25519_SIGNATURE_BYTES = 64;
 const REVISION_RE = /^[a-f0-9]{40}$/;
 const KEY_ID_RE = /^ed25519-sha256:[a-f0-9]{64}$/;
 
-export interface RuntimeReleaseEvidenceCoverageV2 {
+interface RuntimeReleaseEvidenceCoverageV2 {
   artifactCoherence: 'two-complete-scans';
   artifactSet:
     | 'package-manifest-dependency-inventory-launcher-dist-verifier'
@@ -71,7 +71,7 @@ Readonly<RuntimeReleaseEvidenceCoverageV2> = Object.freeze({
   artifactSet: 'package-manifest-dependency-inventory-launcher-dist-verifier-scorecard-worker',
 });
 
-export interface RuntimeReleaseEvidencePayloadV2 {
+interface RuntimeReleaseEvidencePayloadV2 {
   assurance: 'signed-observation-only';
   coverage: RuntimeReleaseEvidenceCoverageV2;
   expiresAt: string;
@@ -82,7 +82,7 @@ export interface RuntimeReleaseEvidencePayloadV2 {
   schemaVersion: 2;
 }
 
-export interface SignedRuntimeReleaseEvidenceEnvelopeV2 {
+interface SignedRuntimeReleaseEvidenceEnvelopeV2 {
   algorithm: typeof RUNTIME_RELEASE_EVIDENCE_SIGNATURE_ALGORITHM_V2;
   domain: typeof RUNTIME_RELEASE_EVIDENCE_ENVELOPE_DOMAIN_V2;
   keyId: string;
@@ -91,7 +91,7 @@ export interface SignedRuntimeReleaseEvidenceEnvelopeV2 {
   signature: string;
 }
 
-export interface RuntimeReleaseEvidenceTrustKeyV2 {
+interface RuntimeReleaseEvidenceTrustKeyV2 {
   algorithm: typeof RUNTIME_RELEASE_EVIDENCE_SIGNATURE_ALGORITHM_V2;
   keyId: string;
   publicKeySpki: string;
@@ -99,7 +99,7 @@ export interface RuntimeReleaseEvidenceTrustKeyV2 {
   validUntil: string;
 }
 
-export interface RuntimeReleaseEvidenceTrustRootV2 {
+interface RuntimeReleaseEvidenceTrustRootV2 {
   assurance: 'caller-provided-public-key-trust-root';
   domain: typeof RUNTIME_RELEASE_EVIDENCE_TRUST_ROOT_DOMAIN_V2;
   keys: RuntimeReleaseEvidenceTrustKeyV2[];
@@ -107,7 +107,7 @@ export interface RuntimeReleaseEvidenceTrustRootV2 {
   schemaVersion: 2;
 }
 
-export interface BuildRuntimeReleaseEvidenceTrustRootOptions {
+interface BuildRuntimeReleaseEvidenceTrustRootOptions {
   keys: Array<{
     publicKey: KeyObject;
     validFrom: string;
@@ -115,7 +115,7 @@ export interface BuildRuntimeReleaseEvidenceTrustRootOptions {
   }>;
 }
 
-export type BuildRuntimeReleaseEvidenceTrustRootResult =
+type BuildRuntimeReleaseEvidenceTrustRootResult =
   | {
     ok: true;
     trustRoot: RuntimeReleaseEvidenceTrustRootV2;
@@ -123,14 +123,14 @@ export type BuildRuntimeReleaseEvidenceTrustRootResult =
   }
   | { ok: false; reason: string };
 
-export interface SignRuntimeReleaseEvidenceEnvelopeOptions {
+interface SignRuntimeReleaseEvidenceEnvelopeOptions {
   expiresAt: string;
   issuedAt: string;
   manifest: string | Buffer;
   privateKey: KeyObject;
 }
 
-export type SignRuntimeReleaseEvidenceEnvelopeResult =
+type SignRuntimeReleaseEvidenceEnvelopeResult =
   | {
     ok: true;
     envelope: SignedRuntimeReleaseEvidenceEnvelopeV2;
@@ -139,7 +139,7 @@ export type SignRuntimeReleaseEvidenceEnvelopeResult =
   }
   | { ok: false; reason: string };
 
-export type ParseRuntimeReleaseEvidenceEnvelopeResult =
+type ParseRuntimeReleaseEvidenceEnvelopeResult =
   | {
     ok: true;
     envelope: SignedRuntimeReleaseEvidenceEnvelopeV2;
@@ -147,7 +147,7 @@ export type ParseRuntimeReleaseEvidenceEnvelopeResult =
   }
   | { ok: false; reason: string };
 
-export type ParseRuntimeReleaseEvidenceTrustRootResult =
+type ParseRuntimeReleaseEvidenceTrustRootResult =
   | {
     ok: true;
     trustRoot: RuntimeReleaseEvidenceTrustRootV2;
@@ -155,7 +155,7 @@ export type ParseRuntimeReleaseEvidenceTrustRootResult =
   }
   | { ok: false; reason: string };
 
-export interface VerifyRuntimeReleaseEvidenceEnvelopeOptions {
+interface VerifyRuntimeReleaseEvidenceEnvelopeOptions {
   envelope: string | Buffer;
   manifest: string | Buffer;
   trustRoot: string | Buffer;

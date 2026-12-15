@@ -8,7 +8,7 @@ import { seenWords, type NodesPool, type PoolNode, type PoolStatus } from '../..
 /** Job names shown on one tile; the rest are counted. */
 export const JOB_CHIPS = 6;
 
-export interface MacFact { label: string; value: string; unknown: boolean }
+interface MacFact { label: string; value: string; unknown: boolean }
 export interface MacTile {
   name: string; isSelf: boolean; status: PoolStatus;
   /** "seen 3 min ago", against the report's own read time. */
@@ -38,7 +38,7 @@ function memory(node: PoolNode): Pick<MacTile, 'memoryUsed' | 'memoryWords'> {
   return { memoryUsed: used, memoryWords: [free, used === null ? 'share in use unknown' : `${used}% in use`].filter(Boolean).join(', ') };
 }
 
-export function macTile(node: PoolNode, asOf: string): MacTile {
+function macTile(node: PoolNode, asOf: string): MacTile {
   const jobs = Array.isArray(node.jobsRunning) ? node.jobsRunning : null;
   const load = amount(node.load), disk = amount(node.freeDiskGb);
   return {

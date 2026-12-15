@@ -2,7 +2,7 @@
  * Percentages below are points of the SAME overall Claude weekly allowance.
  * A model-specific usage-window percentage is not interchangeable with them. */
 export const FABLE_ORCHESTRATOR_MODEL = 'claude-fable-5-2';
-export type FableRole = 'leader' | 'intent-triage' | 'architecture' | 'bottlenecks' | 'review' | 'decomposition' | 'coding';
+type FableRole = 'leader' | 'intent-triage' | 'architecture' | 'bottlenecks' | 'review' | 'decomposition' | 'coding';
 export interface FableWork {
   role: FableRole;
   tier?: string;

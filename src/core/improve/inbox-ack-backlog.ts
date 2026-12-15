@@ -89,7 +89,7 @@ const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: ack evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export type InboxAckCellKind = 'no-channel' | 'no-sender' | 'stuck';
+type InboxAckCellKind = 'no-channel' | 'no-sender' | 'stuck';
 
 /** One (kind, channel) cell: the recurring non-ack identity. */
 export interface InboxAckCell {
@@ -107,7 +107,7 @@ export interface InboxAckCell {
   lowerBound: boolean;
 }
 
-export interface InboxAckItemsOptions {
+interface InboxAckItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding leader/MASON-INBOX.md and queue/inbox-acks.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */

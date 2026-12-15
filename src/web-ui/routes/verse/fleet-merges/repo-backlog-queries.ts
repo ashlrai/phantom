@@ -4,8 +4,8 @@ import type { MergeBacklogReadV1 } from '../../../../core/fleet/merge-backlog-re
 import type { VerseGithubSnapshot } from '../../../../core/verse/github-types.js';
 import type { RepoBacklog } from './repo-backlog-model.js';
 
-export const MAX_BACKLOG_REPOS = 12;
-export const MAX_BACKLOG_IN_FLIGHT = 3;
+const MAX_BACKLOG_REPOS = 12;
+const MAX_BACKLOG_IN_FLIGHT = 3;
 const OWNER_NAME_RE = /^[\w.-]+\/[\w.-]+$/;
 
 /** Distinct owner/name strings of the enrolled GitHub roots, in index order. */

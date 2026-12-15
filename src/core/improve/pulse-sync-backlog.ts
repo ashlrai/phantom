@@ -66,7 +66,7 @@ import {
 } from '../integrations/pulse-sync-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's cap. */
-export const PULSE_SYNC_BACKLOG_MAX_ITEMS = 6;
+const PULSE_SYNC_BACKLOG_MAX_ITEMS = 6;
 const PULSE_SYNC_ITEM_HARD_MAX = 12;
 /** A signal emits only at this many adverse rows inside the window... */
 export const PULSE_SYNC_MIN_PASSES = 3;
@@ -89,7 +89,7 @@ const MAX_EXAMPLE_CHARS = 160;
 /** Clock skew tolerated for rows timestamped just past the read instant. */
 const PULSE_SYNC_FUTURE_SKEW_MS = 60_000;
 
-export interface PulseSyncItemsOptions {
+interface PulseSyncItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/pulse-sync.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -170,7 +170,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface PulseSyncFold {
+interface PulseSyncFold {
   /** Per-signal accumulators for in-window pass rows. */
   signals: Map<string, SignalAccum>;
   /** Adverse rows seen inside the window (rows with a usable timestamp). */

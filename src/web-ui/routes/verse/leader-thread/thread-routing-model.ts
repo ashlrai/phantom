@@ -39,7 +39,7 @@ export type LineRouting =
   | { state: 'unrouted' | 'unknown'; jobs: []; summary: string };
 
 /** What the lookup needs of a thread line. */
-export interface RoutingLine { id: string; who: 'mason' | 'leader'; source: string; text: string }
+interface RoutingLine { id: string; who: 'mason' | 'leader'; source: string; text: string }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
 

@@ -150,7 +150,7 @@ export interface LeaderCloudBacklogDeps {
   append(items: readonly CloudBacklogItem[]): number;
 }
 
-export interface LeaderCloudSuggestResult {
+interface LeaderCloudSuggestResult {
   /** Items the memo produced. */
   proposed: number;
   /** Items the backlog accepted as new (the rest were duplicates). */

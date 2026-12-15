@@ -1,4 +1,4 @@
-export interface InboxPlannerFields { id?: string; channel?: string; ack?: 'acked' | 'skipped' | 'pending' }
+interface InboxPlannerFields { id?: string; channel?: string; ack?: 'acked' | 'skipped' | 'pending' }
 export interface InboxEntry {
   at: string; source: string; priority: string; text: string;
   id?: string; channel?: string; plannerAck?: InboxPlannerFields['ack'];

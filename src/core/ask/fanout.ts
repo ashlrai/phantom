@@ -17,7 +17,7 @@ import type { DriveQueueV1 } from '../drive/queue-v1.js';
 export const ASK_FANOUT_N = Object.freeze({ work: 1, mid: 2, frontier: 3 } as const);
 export type AskTier = keyof typeof ASK_FANOUT_N;
 
-export const ASK_LIMITS = Object.freeze({ taskChars: 8_000, repos: 7 });
+const ASK_LIMITS = Object.freeze({ taskChars: 8_000, repos: 7 });
 
 export interface AskV1 {
   schema: 'ask.v1';
@@ -35,7 +35,7 @@ export interface AskV1 {
 export type QueueJobV1 = DriveQueueV1['jobs'][number];
 
 /** queue.v1 job plus the task text its serialized row carries after the colon. */
-export interface AskFanoutJobV1 extends QueueJobV1 {
+interface AskFanoutJobV1 extends QueueJobV1 {
   status: 'READY';
   tier: AskTier;
   task: string;

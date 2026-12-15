@@ -36,7 +36,7 @@ const queueDigest = (job: QueueJob) => hash([job.id, job.repo, job.tier, job.pri
 /** What `inspectPeerDispatchPolicy` reports about the host-provisioned
  * dispatch policy `consumePeerWork` requires — retained counts only,
  * never the peer or repository names the policy carries. */
-export interface PeerDispatchPolicyInspection {
+interface PeerDispatchPolicyInspection {
   /** 'missing' when dispatch.json is verifiably absent — peer dispatch
    * was never provisioned and `consumePeerWork` refuses; 'unavailable'
    * when the file exists but fails the same custody or schema checks the

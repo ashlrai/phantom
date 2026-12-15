@@ -118,7 +118,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubPrivateText, scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell set is six aggregates. */
-export const REPO_REAP_MAX_ITEMS = 8;
+const REPO_REAP_MAX_ITEMS = 8;
 const REPO_REAP_ITEM_HARD_MAX = 25;
 /**
  * Journal-side recurrence bars. The writer is stamp-gated to at most one
@@ -126,16 +126,16 @@ const REPO_REAP_ITEM_HARD_MAX = 25;
  * 49 consecutive runs at least ~24 hours — the bars are stated in runs,
  * never as measured days.
  */
-export const REPO_REAP_WINDOW_RUNS = 12;
-export const REPO_REAP_BLIND_MIN_RUNS = 3;
-export const REPO_REAP_PUBLISH_MIN_RUNS = 3;
+const REPO_REAP_WINDOW_RUNS = 12;
+const REPO_REAP_BLIND_MIN_RUNS = 3;
+const REPO_REAP_PUBLISH_MIN_RUNS = 3;
 export const REPO_REAP_STRANDED_MIN_RUNS = 49;
 /** Snapshot-side bar: this many clone coverage holds in the latest run. */
 export const REPO_REAP_COVERAGE_MIN_CLONES = 3;
 /** The report's bounded whole-file read — the action list is every scanned entry. */
-export const REPO_REAP_STATE_MAX_BYTES = 8 * 1024 * 1024;
+const REPO_REAP_STATE_MAX_BYTES = 8 * 1024 * 1024;
 /** The log's bounded tail read — sibling state feeds' 8 MiB. */
-export const REPO_REAP_LOG_TAIL_BYTES = 8 * 1024 * 1024;
+const REPO_REAP_LOG_TAIL_BYTES = 8 * 1024 * 1024;
 /** Paths inside the fleet runs dir queue/ (restock.py Q + "/repo-reap.json" is the writer's state path). */
 export const REPO_REAP_STATE_RELATIVE = join('queue', 'repo-reap.json');
 export const REPO_REAP_LOG_RELATIVE = join('queue', 'repo-reap.log');
@@ -242,7 +242,7 @@ function fieldText(value: string, max: number): string {
 // ---------------------------------------------------------------------------
 
 /** One report action row, shape-validated for the fold. */
-export interface RepoReapAction {
+interface RepoReapAction {
   kind: string;
   path: string;
   action: string;
@@ -250,13 +250,13 @@ export interface RepoReapAction {
   reason: string | null;
 }
 
-export interface RepoReapRejectedRoot {
+interface RepoReapRejectedRoot {
   root: string;
   reason: string | null;
 }
 
 /** The writer's persisted report, shape-validated for the fold. */
-export interface RepoReapReport {
+interface RepoReapReport {
   /** 'live' | 'dry-run' | null — dispatchd's standing spawn is always dry-run. */
   mode: string | null;
   /** Writer's run timestamp in ms; null when absent. */
@@ -278,7 +278,7 @@ export interface RepoReapReport {
   droppedRoots: number;
 }
 
-export type RepoReapReportParse =
+type RepoReapReportParse =
   | { state: 'healthy'; report: RepoReapReport }
   | { state: 'corrupt'; detail: string };
 
@@ -463,7 +463,7 @@ const SUMMARY_RE =
 const ACTION_RE = /^ {2}(\S+)\s+(reaped|would-reap|hold|refused)\s+(.+?)\s*$/;
 
 /** One parsed action line: kind/action tokens plus the raw 'path reason' remainder. */
-export interface RepoReapLogAction {
+interface RepoReapLogAction {
   kind: string;
   action: string;
   /** The verbatim 'path reason' tail — the stable recurrence signature body. */
@@ -475,7 +475,7 @@ export interface RepoReapLogAction {
 }
 
 /** One run block: a summary line plus its action lines, oldest → newest. */
-export interface RepoReapRun {
+interface RepoReapRun {
   mode: string | null;
   reaped: number | null;
   wouldReap: number | null;
@@ -554,7 +554,7 @@ export function parseRepoReapLog(text: string): RepoReapRun[] {
 }
 
 /** The stable recurrence signature for one hold/refused action line. */
-export function repoReapSignature(kind: string, action: string, remainder: string): string {
+function repoReapSignature(kind: string, action: string, remainder: string): string {
   return `${kind}\t${action}\t${remainder}`;
 }
 
@@ -678,7 +678,7 @@ interface LatestView {
 // Main entry
 // ---------------------------------------------------------------------------
 
-export interface RepoReapItemsOptions {
+interface RepoReapItemsOptions {
   /** Backlog target in owner/name form; the journals describe the fleet repo only. */
   repo: string;
   /** Report override (default: <runsDir>/queue/repo-reap.json). */

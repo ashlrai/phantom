@@ -50,7 +50,7 @@ export function devinCliModelFor(model: string | null | undefined): string | nul
   return DEVIN_MODEL_ID_RE.test(id) ? id : null;
 }
 
-export function devinLaneOf(session: Pick<VerseSession, 'seatId'>, launch: Pick<VerseSeatLaunch, 'devin'>): VerseDevinLane {
+function devinLaneOf(session: Pick<VerseSession, 'seatId'>, launch: Pick<VerseSeatLaunch, 'devin'>): VerseDevinLane {
   const lane = launch.devin?.lane;
   if (lane === 'cloud' || lane === 'cli') return lane;
   return session.seatId === 'devin-cli' ? 'cli' : 'cloud';

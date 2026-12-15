@@ -11,7 +11,7 @@ import type { UsageRow } from '../fleet-usage/usage-pane-model.js';
 import { laneAvgJobMinutes } from '../fleet/runs-lanes-model.js';
 import { workerAgeState, type AgeState } from '../fleet/worker-age-state.js';
 
-export interface ObserveSession {
+interface ObserveSession {
   job: string;
   repo: string;
   lane: string;
@@ -24,9 +24,9 @@ export interface ObserveSession {
   /** Minutes until the lane's typical job length; null once past it or when unknown. */
   etaMinutes: number | null;
 }
-export interface ObserveMerge { id: string; repo: string; number: number; title: string; mergedAt: string | null; url: string | null }
-export interface ObserveGauge { id: string; account: string; window: string; usedPercent: number | null; tone: 'ok' | 'warn' | 'danger'; resetsAt: string | null; limitReached: boolean }
-export interface ObserveLane { lane: string; running: number; target: number; queued: number; held: boolean; heldReason: string | null }
+interface ObserveMerge { id: string; repo: string; number: number; title: string; mergedAt: string | null; url: string | null }
+interface ObserveGauge { id: string; account: string; window: string; usedPercent: number | null; tone: 'ok' | 'warn' | 'danger'; resetsAt: string | null; limitReached: boolean }
+interface ObserveLane { lane: string; running: number; target: number; queued: number; held: boolean; heldReason: string | null }
 
 const record = (v: unknown): Record<string, unknown> => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
 const list = (v: unknown): unknown[] => Array.isArray(v) ? v : [];
@@ -100,7 +100,7 @@ export function readComms(busPage: unknown): { comms: FeedItem[]; incidents: Fee
   return { comms: items.filter((i) => i.kind === 'bus'), incidents: items.filter((i) => i.kind === 'ci') };
 }
 
-export interface ObserveRosterRow {
+interface ObserveRosterRow {
   provider: string;
   sessionId: string;
   title: string | null;
@@ -111,7 +111,7 @@ export interface ObserveRosterRow {
   blockers: string;
 }
 
-export interface ObserveRosterSourceLine {
+interface ObserveRosterSourceLine {
   source: string;
   availability: 'known' | 'unknown';
   error: string | null;

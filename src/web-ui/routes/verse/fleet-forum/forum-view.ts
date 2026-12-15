@@ -1,10 +1,10 @@
 /** Narrow the forum read route. Unknown shapes are null, never a guessed board. */
-export interface ForumChannelView { id: string; title: string; purpose: string; posts: number; overdue: number }
-export interface ForumPostView {
+interface ForumChannelView { id: string; title: string; purpose: string; posts: number; overdue: number }
+interface ForumPostView {
   id: string; authorId: string; authorKind: string; kind: string; body: string;
   createdAt: string; threadTitle: string; channelId: string;
 }
-export interface ForumCommitmentView { id: string; owner: string; deadline: string; status: string; summary: string }
+interface ForumCommitmentView { id: string; owner: string; deadline: string; status: string; summary: string }
 export interface ForumView {
   v: 1;
   channels: ForumChannelView[];

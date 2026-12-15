@@ -30,7 +30,7 @@ export interface GmailArchivePlanEntry {
   scope?: GmailArchivePlanScope;
 }
 export interface GmailArchivePlanLatest { schema: typeof GMAIL_ARCHIVE_PLAN_LATEST_SCHEMA; plans: GmailArchivePlanEntry[] }
-export type GmailArchivePlanInput = Omit<GmailArchivePlanEntry, 'at'> & { now?: () => Date };
+type GmailArchivePlanInput = Omit<GmailArchivePlanEntry, 'at'> & { now?: () => Date };
 
 export function gmailArchivePlanLatestPath(runsDir: string): string {
   return join(runsDir, 'comms', 'gmail-archive-plan-latest.json');

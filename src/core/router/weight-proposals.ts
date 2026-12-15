@@ -37,7 +37,7 @@ const topJobs = <K extends string>(
 ): Array<Record<K, string> & { jobs: number }> =>
   rankTallyEntries(map, limit, (key, jobs) => ({ [field]: key, jobs }) as Record<K, string> & { jobs: number });
 
-export interface RouterWeightBaseline { work_class: string; lane: string; weight: number }
+interface RouterWeightBaseline { work_class: string; lane: string; weight: number }
 
 /**
  * Per-group outcome quality folded from the same known cohort the weight
@@ -779,7 +779,7 @@ export interface RouterWeightEvidence {
   publish_inferred: number;
 }
 
-export interface RouterWeightProposalOptions {
+interface RouterWeightProposalOptions {
   /** Known (merged true/false) outcomes required before a shift is proposed. Default 20. */
   minSamples?: number;
   /** Largest move from the baseline in either direction, in (0, 1]. Default 0.1. */

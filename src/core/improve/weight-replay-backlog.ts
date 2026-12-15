@@ -122,7 +122,7 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per machinery state plus one fleet verdict. */
-export const WEIGHT_REPLAY_BACKLOG_MAX_ITEMS = 6;
+const WEIGHT_REPLAY_BACKLOG_MAX_ITEMS = 6;
 const WEIGHT_REPLAY_ITEM_HARD_MAX = 25;
 /**
  * Evidence window on each row's `at`, the sibling feeds' seven-day
@@ -132,13 +132,13 @@ const WEIGHT_REPLAY_ITEM_HARD_MAX = 25;
  * stale evidence, not a defect (dedup means no appends is expected
  * when nothing changed).
  */
-export const WEIGHT_REPLAY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const WEIGHT_REPLAY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on a row's `at`, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead
  * than the evaluation time is corrupt evidence.
  */
-export const WEIGHT_REPLAY_FUTURE_SKEW_MS = 60_000;
+const WEIGHT_REPLAY_FUTURE_SKEW_MS = 60_000;
 /**
  * Unobserved changed decisions the divergence cell needs before the
  * reroute count means anything — the sibling feeds' >=8 materiality
@@ -167,7 +167,7 @@ const MAX_TABLE_EXAMPLES = 3;
 /** The fleet's own repository label: replay evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface WeightReplayItemsOptions {
+interface WeightReplayItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/router-weight-replay.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */

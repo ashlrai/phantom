@@ -11,14 +11,14 @@
 import type { AppAction, AppsOutcome } from './apps-control.js';
 import { scanBusInbox, type BusInboxScan } from './fleet/bus-inbox.js';
 
-export const APP_ACTIONS_DEFAULT_LIMIT = 50;
-export const APP_ACTIONS_MAX_LIMIT = 200;
+const APP_ACTIONS_DEFAULT_LIMIT = 50;
+const APP_ACTIONS_MAX_LIMIT = 200;
 
 /** The operations that act on an app. `status` and `list` only read. */
 const ACTING: readonly AppAction[] = ['open', 'focus', 'quit', 'restart'];
 const OUTCOMES: readonly AppsOutcome[] = ['done', 'refused', 'failed', 'needs-you', 'needs_permission', 'unknown', 'dry-run'];
 
-export type AppActionOutcome = AppsOutcome | 'no-result';
+type AppActionOutcome = AppsOutcome | 'no-result';
 
 export interface AppActionEntry {
   /** The feed cursor of the line this entry was last read from; unique in one report. */

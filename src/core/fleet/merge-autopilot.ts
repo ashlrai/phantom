@@ -85,7 +85,7 @@ import type {
 // Types
 // ---------------------------------------------------------------------------
 
-export type MergeAutopilotClass =
+type MergeAutopilotClass =
   | 'green-ready'
   | 'behind'
   | 'conflicting'
@@ -97,9 +97,9 @@ export type MergeAutopilotClass =
   | 'moved'
   | 'unknown';
 
-export type MergeAutopilotActionStatus = 'planned' | 'applied' | 'failed' | 'skipped' | 'duplicate';
+type MergeAutopilotActionStatus = 'planned' | 'applied' | 'failed' | 'skipped' | 'duplicate';
 
-export interface MergeAutopilotAction {
+interface MergeAutopilotAction {
   kind: AutopilotActionKind;
   status: MergeAutopilotActionStatus;
   detail: string;
@@ -154,7 +154,7 @@ export interface MergeAutopilotDeps {
   stateKeys?: () => string[] | null;
 }
 
-export interface MergeAutopilotOptions {
+interface MergeAutopilotOptions {
   /** Restrict the sweep to one repo (owner/name, case-insensitive). */
   repo?: string;
   /** Act on the classes that have a remedy. Default false = classify only. */

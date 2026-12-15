@@ -2,7 +2,7 @@
  *  Every field degrades independently to null; an absent file is unknown, never zero. */
 export const FLEET_MEMORY_STALE_MS = 5 * 60 * 1000;
 
-export interface FleetMemorySampleView {
+interface FleetMemorySampleView {
   free_pct: number | null;
   swap_gb: number | null;
   swapouts_per_min: number | null;
@@ -15,7 +15,7 @@ export interface FleetMemorySampleView {
   stale: boolean | null;
 }
 
-export interface FleetMemoryGuardView {
+interface FleetMemoryGuardView {
   level: string | number | null;
   /** Stopped job ids in the file's order; null when the file does not report them. */
   stopped: string[] | null;
@@ -35,7 +35,7 @@ export interface FleetMemoryView {
 
 
 /** Descriptive evidence only; never an admission decision. */
-export interface ResourceSessionView {
+interface ResourceSessionView {
   state: 'fresh' | 'stale' | 'future' | 'unknown';
   sampled_at: string | null;
   age_ms: number | null;
@@ -45,7 +45,7 @@ export interface ResourceSessionView {
   sessionsState: 'known' | 'unknown';
   sessions: ResourceSessionRow[];
 }
-export interface ResourceSessionRow {
+interface ResourceSessionRow {
   jobId: string;
   state: 'known' | 'unknown';
   processCount: number | null;

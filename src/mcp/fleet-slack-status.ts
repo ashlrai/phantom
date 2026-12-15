@@ -27,7 +27,7 @@ export function projectFleetSlackBridgeStatus(status: SlackBridgeStatus): SlackB
   return projectCommsSlackBridgeStatus(status);
 }
 
-export type FleetSlackStatusDeps = CommsSlackStatusDeps;
+type FleetSlackStatusDeps = CommsSlackStatusDeps;
 
 /**
  * One bounded status read through the shared offline bridge projection

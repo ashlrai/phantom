@@ -34,7 +34,7 @@ const UNAVAILABLE = '(unavailable from Phantom; read git log origin/master)';
 /** How far back the IN FLIGHT section looks for ingested-but-unmerged jobs. */
 const IN_FLIGHT_WINDOW_HOURS = 48;
 export type PlannerBriefGit = (program: string, args: string[], options: { timeout: number; maxBuffer: number; encoding: 'utf8'; shell: false }, callback: (error: Error | null, stdout: string) => void) => unknown;
-export interface PlannerBriefOptions {
+interface PlannerBriefOptions {
   runsRoot?: string;
   inboxAckSenders?: InboxAckSenders;
   repoRoot?: string;

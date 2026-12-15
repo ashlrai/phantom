@@ -102,7 +102,7 @@ export const SCORECARD_HISTORY_STALE_MS = 96 * 60 * 60 * 1000;
  * landed a snapshot in a month, while staying trivially inside the
  * reader's own bounds.
  */
-export const SCORECARD_HISTORY_READ_LIMIT = 64;
+const SCORECARD_HISTORY_READ_LIMIT = 64;
 /** Items one call may emit; the cell space is two journal-health kinds. */
 export const SCORECARD_HISTORY_MAX_ITEMS = 2;
 const SCORECARD_HISTORY_ITEM_HARD_MAX = 4;
@@ -113,7 +113,7 @@ const FLEET_REPO = 'ashlrai/phantom';
 
 const WINDOWS: readonly ScorecardWindow[] = ['7d', '30d'];
 
-export interface ScorecardHistoryItemsOptions {
+interface ScorecardHistoryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Injected history read result (tests); skips the journal read when set. */
@@ -130,7 +130,7 @@ export interface ScorecardHistoryItemsOptions {
 // Fold — journal health derived from one bounded read
 // ---------------------------------------------------------------------------
 
-export type ScorecardHistoryCell =
+type ScorecardHistoryCell =
   | {
       kind: 'journal-stale';
       /**

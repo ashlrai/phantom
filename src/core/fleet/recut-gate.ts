@@ -21,10 +21,10 @@ import { jobKind, yieldTally } from './slot-yield.js';
 import { familyPauseReason, launchFamily, readFamilyYield, type LaunchFamilyYield } from './family-yield.js';
 import { readLiveStops, stopFilePath, stoppedBy } from './stop-file.js';
 
-export const RECUT_EMPTY_STREAK = 3;
+const RECUT_EMPTY_STREAK = 3;
 export const RECUT_CHECK_SCHEMA = 'recut.check.v1';
 
-export interface RecutLastJob { job: string; empty: boolean; ended_at: string }
+interface RecutLastJob { job: string; empty: boolean; ended_at: string }
 
 export interface RecutGateInput {
   /** Job kind, e.g. RQ-PHX-RECUTCORE. */
@@ -109,8 +109,8 @@ export async function refContained(git: GitRun, base: string, ref: string): Prom
   return merged.stdout.split('\n')[0]!.trim() === tree.stdout.trim();
 }
 
-export interface RecutGateFacts extends RecutGateInput { area: string; paths: string[]; ref: string | null; since: string | null }
-export interface RecutGateReadOptions {
+interface RecutGateFacts extends RecutGateInput { area: string; paths: string[]; ref: string | null; since: string | null }
+interface RecutGateReadOptions {
   metrics: string; git: GitRun; now?: number; base?: string; ref?: string | null;
   streak?: number; read?: YieldLineReader;
   /** Stop file path; defaults to the configured one. Null or unreadable means no stop-file fact. */

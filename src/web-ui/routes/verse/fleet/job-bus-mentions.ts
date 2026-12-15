@@ -1,7 +1,7 @@
 import { formatRelative } from '../autonomy/format.js';
 import type { AgentBusReceipt } from '../fleet-bus/agent-bus-queries.js';
 
-export interface JobBusMention {
+interface JobBusMention {
   key: string; at: string; from: string; to: string; kind: string; excerpt: string; ageText: string; expired: boolean;
 }
 

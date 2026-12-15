@@ -101,7 +101,7 @@ export function overview(over: Partial<CloudOverviewResponse> = {}): CloudOvervi
 
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
 
-export interface CloudStub {
+interface CloudStub {
   posted: { url: string; body: Record<string, unknown> }[];
   fetchMock: ReturnType<typeof vi.fn>;
   /** Replace what GET /api/verse/cloud answers from now on. */

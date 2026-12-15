@@ -55,7 +55,7 @@ function exactFigure(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
 
-export interface ContextMeterProps {
+interface ContextMeterProps {
   contextTokens: number | null | undefined;
   contextWindow: number | null | undefined;
   /** Where the CLI auto-compacts in the session's current mode; null/absent = unknown. */
@@ -324,8 +324,8 @@ export function standardSwitchCompacts(
  * hidden header): the stylesheet's absolute placement stands.
  */
 export const MODE_MENU_GUTTER = 12;
-export const MODE_MENU_MIN_WIDTH = 280;
-export const MODE_MENU_MAX_WIDTH = 380;
+const MODE_MENU_MIN_WIDTH = 280;
+const MODE_MENU_MAX_WIDTH = 380;
 const MODE_MENU_OFFSET = 8;
 
 export function modeMenuPlacement(
@@ -351,7 +351,7 @@ export function modeMenuPlacement(
   return { ...common, left: MODE_MENU_GUTTER, right: MODE_MENU_GUTTER, width: 'auto', minWidth: 0, maxWidth: 'none' };
 }
 
-export interface ContextModeControlProps {
+interface ContextModeControlProps {
   mode: VerseContextMode;
   option: VerseModelOption | null;
   disabled?: boolean;
@@ -645,7 +645,7 @@ export function contextAdviceVisible(
   return expansiveAdvice({ session, option: budget.option }).suggest && !isVerseAdviceDismissed(session.id, `expansive:${compactions}`);
 }
 
-export interface ContextAdviceProps {
+interface ContextAdviceProps {
   session: VerseSession;
   budget: SessionContextBudget;
   /** Whether the mode control exists for this session (the chip only offers what it can do). */
@@ -796,7 +796,7 @@ export function compactCostCopy(engine: VerseEngine, tokensLabel: string): strin
     : `Spends usage on this seat: one summarization call that reads the whole current context (${tokensLabel} tokens) and writes the summary.`;
 }
 
-export interface CompactPanelProps {
+interface CompactPanelProps {
   engine: VerseEngine;
   budget: Pick<SessionContextBudget, 'contextTokens' | 'autoCompactAt' | 'exact'>;
   running: boolean;

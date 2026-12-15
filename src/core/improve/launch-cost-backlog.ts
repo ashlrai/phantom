@@ -82,12 +82,12 @@ import { ROUTER_LAUNCH_COST_LEDGER_RELATIVE, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per-lane plus the silent file-level one. */
-export const LAUNCH_COST_BACKLOG_MAX_ITEMS = 8;
+const LAUNCH_COST_BACKLOG_MAX_ITEMS = 8;
 const LAUNCH_COST_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const LAUNCH_COST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** A cell emits only at the fleet's recurring bar of distinct rows... */
-export const LAUNCH_COST_MIN_ROWS = 3;
+const LAUNCH_COST_MIN_ROWS = 3;
 /** ...across at least this many distinct UTC days of dated evidence. */
 export const LAUNCH_COST_MIN_DAYS = 2;
 /**
@@ -105,7 +105,7 @@ export const LAUNCH_COST_SILENT_MIN_LAUNCHES = 3;
 export const LAUNCH_COST_PROCESSES_STORM = 100;
 export const LAUNCH_COST_CPU_STORM_PCT = 800;
 /** Storm rows a cost cell needs inside the window. */
-export const LAUNCH_COST_MIN_STORMS = 2;
+const LAUNCH_COST_MIN_STORMS = 2;
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on ledger timestamps. */
 const SKEW_MS = 300_000;
 /**
@@ -131,10 +131,10 @@ const MAX_NAME_CHARS = 60;
 const MAX_EXAMPLES = 3;
 const MAX_PROMPT_DAYS = 4;
 
-export type LaunchCostStatus = 'measured' | 'partial' | 'unknown';
+type LaunchCostStatus = 'measured' | 'partial' | 'unknown';
 
 /** One validated launch-cost row in file order. */
-export interface LaunchCostRow {
+interface LaunchCostRow {
   /** File position — append order is the ledger's only chronology for undated rows. */
   index: number;
   lane: string;
@@ -148,7 +148,7 @@ export interface LaunchCostRow {
   peakCpuPct: number | null;
 }
 
-export interface LaunchCostItemsOptions {
+interface LaunchCostItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/launch-cost.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */

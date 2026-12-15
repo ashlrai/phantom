@@ -23,7 +23,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { markVerseSessionSeen, verseActivityQuery, verseSessionMetaQuery } from '../verse-queries.js';
 
-export const CHAT_ACTIVITY_POLL_MS = 5_000;
+const CHAT_ACTIVITY_POLL_MS = 5_000;
 
 // ---- local seen map --------------------------------------------------------
 
@@ -53,7 +53,7 @@ export function resetLocalSeen(): void {
   for (const listener of [...seenListeners]) listener();
 }
 
-export function useLocalSeen(): ReadonlyMap<string, number> {
+function useLocalSeen(): ReadonlyMap<string, number> {
   return useSyncExternalStore(subscribeSeen, getSeen, getSeen);
 }
 

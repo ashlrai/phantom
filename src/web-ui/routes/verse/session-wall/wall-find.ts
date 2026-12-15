@@ -19,7 +19,7 @@ const MAX_RESULTS = 120, MAX_HITS = 12, MAX_TEXT = 600, MAX_LINE = 400;
 /** Mirror of the read's own limits (core/fleet/session-find.ts, which is server code); the server re-checks. */
 const QUERY_CHARS = 200, WORDS_MAX = 8;
 
-export interface FoundHit { key: string; side: 'session' | 'other' | 'record'; label: string; at: string | null; text: string }
+interface FoundHit { key: string; side: 'session' | 'other' | 'record'; label: string; at: string | null; text: string }
 export interface FoundSession {
   id: string; kind: 'leader' | 'worker' | 'subagent'; lane: string; repo: string; state: WallState;
   summary: string;

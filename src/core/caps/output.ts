@@ -45,7 +45,7 @@ const inside = (root: string, path: string): string | null => {
   return rel && !rel.startsWith('..') && !isAbsolute(rel) ? rel : null;
 };
 
-export interface OutputRoots {
+interface OutputRoots {
   /** The repo or worktree root the registry lives in. */
   repoRoot: string;
   /** Home used for the pin-stage root; injectable for tests. */
@@ -94,7 +94,7 @@ function artifactPath(dir: string, rel: string): string {
   return full;
 }
 
-export interface WriteResult { outDir: string; written: string[]; removed: string[] }
+interface WriteResult { outDir: string; written: string[]; removed: string[] }
 
 /**
  * Write a bundle. Files the previous manifest listed but this bundle does not

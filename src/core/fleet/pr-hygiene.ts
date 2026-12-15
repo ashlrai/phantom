@@ -23,10 +23,10 @@ import { normalizeRepoPath } from '../authority/protected-paths.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { findSupersededPrs, type MergedFleetPr, type OpenFleetPr } from './superseded-prs.js';
 
-export const PR_HYGIENE_SCHEMA = 'fleet.pr-hygiene.v1' as const;
+const PR_HYGIENE_SCHEMA = 'fleet.pr-hygiene.v1' as const;
 
-export type PrHygieneFlag = 'superseded' | 'conflicted' | 'stale' | 'overlap' | 'behind' | 'draft';
-export type PrHygieneTriage = 'close-candidate' | 'refix' | 'review' | 'ok';
+type PrHygieneFlag = 'superseded' | 'conflicted' | 'stale' | 'overlap' | 'behind' | 'draft';
+type PrHygieneTriage = 'close-candidate' | 'refix' | 'review' | 'ok';
 
 const DAY_MS = 86_400_000;
 const MAX_TEXT_CHARS = 200;
@@ -48,7 +48,7 @@ export interface PrHygieneOpenPr {
   files: string[];
 }
 
-export interface PrHygieneSupersededBy {
+interface PrHygieneSupersededBy {
   number: number;
   title: string;
   jobId: string;
@@ -78,13 +78,13 @@ export interface PrHygieneItem {
 }
 
 /** Evidence quality per leg — a 'failed'/'unavailable'/'skipped' leg means its flags were never evaluated. */
-export interface PrHygieneReads {
+interface PrHygieneReads {
   open: 'ok' | 'failed';
   merged: 'ok' | 'failed' | 'skipped';
   prompts: 'ok' | 'unavailable' | 'skipped';
 }
 
-export interface PrHygieneReport {
+interface PrHygieneReport {
   schema: typeof PR_HYGIENE_SCHEMA;
   v: 1;
   /** Canonical owner/name the audit describes. */
@@ -130,7 +130,7 @@ export function failedPrHygieneReport(input: {
   };
 }
 
-export interface PrHygieneAuditInput {
+interface PrHygieneAuditInput {
   repo: string;
   open: readonly PrHygieneOpenPr[];
   /** Merged-PR page for the superseded leg; 'failed' = the read failed, absent = not attempted. */

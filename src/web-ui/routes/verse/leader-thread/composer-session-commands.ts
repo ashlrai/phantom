@@ -21,7 +21,7 @@ import { sessionArg, type ComposerCommandName } from './composer-commands.js';
 import { openConversationFromLeader, type ReadingPlace } from './leader-reading.js';
 import { rosterHeadline, rosterRows } from './leader-roster-model.js';
 
-export type SessionCommandName = Extract<ComposerCommandName, 'who' | 'thread' | 'summary' | 'log'>;
+type SessionCommandName = Extract<ComposerCommandName, 'who' | 'thread' | 'summary' | 'log'>;
 
 const SESSION_COMMANDS: readonly string[] = ['who', 'thread', 'summary', 'log'] satisfies SessionCommandName[];
 

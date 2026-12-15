@@ -58,9 +58,9 @@ export const CODEX_ROLLOUT_TAIL_BYTES = 2 * 1024 * 1024;
  * that wrote megabytes before the first poll — i.e. an early compaction), the
  * window doubles up to this cap. Past it the turn is accounted as partial.
  */
-export const CODEX_ROLLOUT_MAX_TAIL_BYTES = 16 * 1024 * 1024;
+const CODEX_ROLLOUT_MAX_TAIL_BYTES = 16 * 1024 * 1024;
 /** One incremental read scans at most this much; beyond it the reader jumps to the tail and records a gap. */
-export const CODEX_ROLLOUT_MAX_SCAN_BYTES = 32 * 1024 * 1024;
+const CODEX_ROLLOUT_MAX_SCAN_BYTES = 32 * 1024 * 1024;
 /** Bytes of each line retained for classification. Every record we parse whole is far smaller. */
 export const CODEX_ROLLOUT_LINE_HEAD_BYTES = 64 * 1024;
 const READ_CHUNK_BYTES = 256 * 1024;
@@ -87,7 +87,7 @@ export interface CodexTokenTotals {
   totalTokens: number;
 }
 
-export type CodexRolloutRecord =
+type CodexRolloutRecord =
   | {
     kind: 'token-count';
     /** Byte offset of the line — a stable identity for "already seen". */
@@ -102,7 +102,7 @@ export type CodexRolloutRecord =
   | { kind: 'compacted'; offset: number; at: number | null }
   | { kind: 'token-usage-record'; offset: number; at: number | null; threadId: string | null; turn: CodexTokenTotals | null };
 
-export interface CodexRolloutRead {
+interface CodexRolloutRead {
   /** File size when the read started. */
   size: number;
   /** First byte the read considered. */
@@ -128,7 +128,7 @@ function positiveIntOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.floor(value) : null;
 }
 
-export const ZERO_CODEX_TOTALS: Readonly<CodexTokenTotals> = Object.freeze({
+const ZERO_CODEX_TOTALS: Readonly<CodexTokenTotals> = Object.freeze({
   inputTokens: 0,
   cachedInputTokens: 0,
   cacheWriteInputTokens: 0,
@@ -155,7 +155,7 @@ export function codexTotals(value: unknown): CodexTokenTotals | null {
   };
 }
 
-export function addCodexTotals(a: CodexTokenTotals, b: CodexTokenTotals): CodexTokenTotals {
+function addCodexTotals(a: CodexTokenTotals, b: CodexTokenTotals): CodexTokenTotals {
   return {
     inputTokens: a.inputTokens + b.inputTokens,
     cachedInputTokens: a.cachedInputTokens + b.cachedInputTokens,
@@ -167,7 +167,7 @@ export function addCodexTotals(a: CodexTokenTotals, b: CodexTokenTotals): CodexT
 }
 
 /** a − b, each bucket clamped at 0 (a counter that went backwards is a reset, never negative usage). */
-export function subtractCodexTotals(a: CodexTokenTotals, b: CodexTokenTotals): CodexTokenTotals {
+function subtractCodexTotals(a: CodexTokenTotals, b: CodexTokenTotals): CodexTokenTotals {
   return {
     inputTokens: Math.max(0, a.inputTokens - b.inputTokens),
     cachedInputTokens: Math.max(0, a.cachedInputTokens - b.cachedInputTokens),
@@ -402,7 +402,7 @@ export function readCodexRolloutFrom(
 }
 
 /** What one read of a rollout says, in the shape the spec names. */
-export interface CodexRolloutSummary {
+interface CodexRolloutSummary {
   /** The LAST `token_count` in the window: occupancy and the window codex measured it against. */
   lastTokenCount: {
     /** `last_token_usage.total_tokens` — live occupancy (see file header). */
@@ -570,7 +570,7 @@ function stillRollout(path: string): boolean {
   }
 }
 
-export interface LocateCodexRolloutOptions {
+interface LocateCodexRolloutOptions {
   /**
    * Also run the bounded newest-first scan of every day directory when the
    * id's own date does not hold the file. Callers polling every few seconds
@@ -647,7 +647,7 @@ export function resetCodexRolloutCaches(): void {
 // Per-turn accounting
 // ---------------------------------------------------------------------------
 
-export interface CodexCompactionObservation {
+interface CodexCompactionObservation {
   /** Occupancy at the last reading before the compaction (this turn's or the previous turn's). */
   preTokens: number | null;
   /** Occupancy of the first reading after it; null until one is seen. */
@@ -850,7 +850,7 @@ export function advanceCodexTurnTracker(
   }
 }
 
-export type CodexTurnUsageSource =
+type CodexTurnUsageSource =
   /** The CLI's own per-turn record (0.149+). */
   | 'turn-record'
   /** Sum of every call this turn made, all of which were seen. */
@@ -862,7 +862,7 @@ export type CodexTurnUsageSource =
   /** Only part of the turn was seen; the calls that were. A lower bound. */
   | 'calls-partial';
 
-export interface CodexTurnUsage {
+interface CodexTurnUsage {
   totals: CodexTokenTotals;
   source: CodexTurnUsageSource;
 }

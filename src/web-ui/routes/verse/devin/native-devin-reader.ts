@@ -2,7 +2,7 @@
  * Its observations are UI-only and must never enter provider admission logic. */
 export const DEVIN_READER_EVENT = 'ashlr:devin-reader';
 
-export interface DevinDashboardUsage {
+interface DevinDashboardUsage {
   weeklyUsedPercent: number;
   onDemandBalanceUsd: number;
   plan: 'Max';

@@ -31,15 +31,15 @@ export const SWITCH_LABEL: Readonly<Record<AutonomySwitch, string>> = {
 };
 
 /** Short labels for the 375 px bar (same order, same meaning). */
-export const SWITCH_SHORT: Readonly<Record<AutonomySwitch, string>> = {
+const SWITCH_SHORT: Readonly<Record<AutonomySwitch, string>> = {
   off: 'Off',
   propose: 'Propose',
   autonomous: 'Auto',
 };
 
-export const SWITCH_ORDER: readonly AutonomySwitch[] = ['off', 'propose', 'autonomous'];
+const SWITCH_ORDER: readonly AutonomySwitch[] = ['off', 'propose', 'autonomous'];
 
-export type SwitchChange = 'same' | 'lower' | 'raise' | 'raise-needs-grant';
+type SwitchChange = 'same' | 'lower' | 'raise' | 'raise-needs-grant';
 
 /** What a click on `to` means, given the status the page last read. */
 export function classifySwitch(status: Pick<AuthorityStatusV1, 'switch' | 'maxSwitchWithoutGrant'>, to: AutonomySwitch): SwitchChange {
@@ -50,7 +50,7 @@ export function classifySwitch(status: Pick<AuthorityStatusV1, 'switch' | 'maxSw
   return target <= SWITCH_RANK[status.maxSwitchWithoutGrant] ? 'raise' : 'raise-needs-grant';
 }
 
-export interface SwitchOption {
+interface SwitchOption {
   value: AutonomySwitch;
   label: string;
   short: string;
@@ -167,7 +167,7 @@ export interface VerdictInputs {
   darkSince: string | null;
 }
 
-export interface VerdictPart {
+interface VerdictPart {
   key: string;
   text: string;
   tone?: ChipTone;

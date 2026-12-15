@@ -7,7 +7,7 @@ export interface QueueRecord {
   updatedAt: number;
   status: 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 }
-export interface BudgetRecord {
+interface BudgetRecord {
   kind: 'budget.v1';
   /** One stable ID per reservation; revisions replace, never add to it. */
   id: string;
@@ -33,7 +33,7 @@ export interface MetricsRecord {
   sessions: number;
   commits: number;
 }
-export type StateRecord = QueueRecord | BudgetRecord | MetricsRecord;
+type StateRecord = QueueRecord | BudgetRecord | MetricsRecord;
 export interface StateSnapshot { schema: 'drive-state.v1'; records: StateRecord[] }
 const common = ['kind', 'id', 'nodeId', 'fencingToken', 'updatedAt'];
 const fields = {

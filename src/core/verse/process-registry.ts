@@ -191,13 +191,13 @@ export function spawnSessionChild(
   return child;
 }
 
-export const VERSE_RUNNING_FILE = 'running.json';
+const VERSE_RUNNING_FILE = 'running.json';
 /** `ps -o lstart` has one-second resolution; a spawn is matched within this window. */
-export const START_TOLERANCE_MS = 3_000;
+const START_TOLERANCE_MS = 3_000;
 /** SIGTERM → SIGKILL escalation for a reaped group. */
-export const REAP_TERM_GRACE_MS = 3_000;
+const REAP_TERM_GRACE_MS = 3_000;
 
-export type VerseRunningKind = 'turn' | 'terminal';
+type VerseRunningKind = 'turn' | 'terminal';
 
 export interface VerseRunningEntry {
   /** Absent on every pre-3.10 entry, which are all turns. */
@@ -230,7 +230,7 @@ export interface ProcessRow {
   command: string;
 }
 
-export interface ReapReport {
+interface ReapReport {
   examined: number;
   reaped: { sessionId: string; turnId: string; pgid: number; pids: number[] }[];
   skipped: { sessionId: string; turnId: string; reason: string }[];
@@ -319,7 +319,7 @@ export function parsePsRows(stdout: string): ProcessRow[] {
  * kill decision) with the C locale so `lstart` parses. Null on any failure or
  * an unsupported platform, which means "cannot verify" → nothing is killed.
  */
-export function listProcessesWithPs(): ProcessRow[] | null {
+function listProcessesWithPs(): ProcessRow[] | null {
   if (process.platform !== 'darwin' && process.platform !== 'linux') return null;
   if (!existsSync('/bin/ps')) return null;
   try {

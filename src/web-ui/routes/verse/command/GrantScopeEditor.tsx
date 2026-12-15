@@ -117,7 +117,7 @@ function daysOf(draft: AuthorityGrantDraft): string {
   return String(Number.isFinite(d) && d > 0 ? d : 30);
 }
 
-export interface GrantScopeEditorProps {
+interface GrantScopeEditorProps {
   draft: EditableGrantDraft;
   busy: boolean;
   /** Ask the server for the edited draft (the sheet runs it through the token guard). */

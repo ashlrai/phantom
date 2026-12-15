@@ -61,7 +61,7 @@ import { FORUM_CHANNEL_IDS, type ForumPost, type ForumState } from './types.js';
  * can never list on one surface and skip on another. */
 export const FORUM_PENDING_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
-export interface ForumPendingCut {
+interface ForumPendingCut {
   /** Posts provably still owed an outcome, in store order. */
   posts: ForumPost[];
   /** Stored posts that might be pending but could not be classified —
@@ -109,7 +109,7 @@ export function pendingForumPosts(state: ForumState): ForumPendingCut {
  * prove a reply. The `FORUM_PENDING_ID` token gate stays each cut's own
  * emit check — this helper proves the fields exist and parse, never
  * that an act command could carry the id. */
-export interface ForumPendingFields {
+interface ForumPendingFields {
   readonly postId: string;
   readonly threadId: string;
   readonly channelId: string;
@@ -130,7 +130,7 @@ export function forumPendingFields(post: ForumPost): ForumPendingFields | undefi
 /** One field-valid post's settle evidence inside its thread — the author
  * label and `createdAt` an unanswered-ask cut compares a later post
  * against. */
-export interface ForumThreadEntry {
+interface ForumThreadEntry {
   readonly authorId: string;
   readonly createdMs: number;
 }
@@ -194,7 +194,7 @@ export interface ForumMentionAwaiting {
   readonly awaiting: readonly string[];
 }
 
-export interface ForumMentionCut {
+interface ForumMentionCut {
   readonly mentions: ForumMentionAwaiting[];
   readonly skipped: number;
 }

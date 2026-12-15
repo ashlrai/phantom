@@ -18,7 +18,7 @@ import { pathCochanges, validCochangesPath } from '../core/fleet/path-cochanges.
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const MAX_FLEET_PATH_COCHANGES = 100;
-export const DEFAULT_FLEET_PATH_COCHANGES = 20;
+const DEFAULT_FLEET_PATH_COCHANGES = 20;
 
 export interface FleetPathCochangesArgs {
   /** Repository-relative literal pathspec such as src/mcp/fleet-server.ts. */
@@ -29,7 +29,7 @@ export interface FleetPathCochangesArgs {
 
 type PathCochangesResult = Awaited<ReturnType<typeof pathCochanges>>;
 
-export interface FleetPathCochangesV1 extends PathCochangesResult {
+interface FleetPathCochangesV1 extends PathCochangesResult {
   snapshotKind: 'local-persisted';
   authority: 'none';
   generatedAt: string;

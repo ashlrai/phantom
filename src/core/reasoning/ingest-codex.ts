@@ -59,7 +59,7 @@ const DEFAULT_MAX_BYTES = 256 * 1024 * 1024;
 /** A rollout untouched this long will never complete its open turn; finalize it. */
 const STALE_OPEN_TURN_MS = 24 * 60 * 60 * 1_000;
 
-export interface CodexIngestOptions {
+interface CodexIngestOptions {
   root?: string;
   /** `$CODEX_HOME/sessions` by default. */
   sessionsRoot?: string;
@@ -73,7 +73,7 @@ export interface CodexIngestOptions {
   nowMs?: number;
 }
 
-export interface CodexIngestResult {
+interface CodexIngestResult {
   filesSeen: number;
   filesRead: number;
   filesSkipped: number;

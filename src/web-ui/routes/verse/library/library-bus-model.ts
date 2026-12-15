@@ -6,9 +6,9 @@
 import { ageInSeconds } from '../../../lib/relative-time.js';
 import type { AgentBusPage, AgentBusReceipt } from '../fleet-bus/agent-bus-queries.js';
 
-export const BUS_LINE_MAX_CHARS = 160;
+const BUS_LINE_MAX_CHARS = 160;
 
-export interface LibraryBusLine {
+interface LibraryBusLine {
   id: string;
   from: string;
   to: string;

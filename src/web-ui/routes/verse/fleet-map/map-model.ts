@@ -14,7 +14,7 @@ import { narrowLaneHealth } from '../../../../core/fleet/lane-badge.js';
 import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export const LIVE_MAP_API = '/api/verse/fleet/control/live-map';
+const LIVE_MAP_API = '/api/verse/fleet/control/live-map';
 /** The pane polls no faster than the server rebuilds the graph. */
 export const MAP_POLL_MS = 5_000;
 const MAX_NODES = 400, MAX_EDGES = 1200, MAX_TEXT = 160;
@@ -97,7 +97,7 @@ export function narrowMapReplay(raw: unknown): MapReplay | null {
       messages: sources.messages === 'available' || sources.messages === 'missing' ? sources.messages : 'unavailable' },
     frames, gaps: (list(raw.gaps) ?? []).flatMap(gap => text(gap) ? [text(gap)!] : []), skipped: count(raw.skipped) ?? 0 };
 }
-export const MAP_REPLAY_API = '/api/verse/fleet/control/map-replay';
+const MAP_REPLAY_API = '/api/verse/fleet/control/map-replay';
 /** Refreshed once a minute: frames are history, not a live feed. */
 export const MAP_REPLAY_POLL_MS = 60_000;
 export const mapReplayQuery: QueryDef<MapReplay | null> = {
@@ -118,7 +118,7 @@ export function narrowMapEdges(raw: unknown): MapEdge[] | null {
     return [{ id: `${from.name}->${to.name}`, from, to, count: n, lastAt, lastSummary: (text(row.lastSummary) ?? 'unknown').slice(0, 80) }];
   });
 }
-export const MAP_EDGES_API = '/api/verse/fleet/control/map-edges';
+const MAP_EDGES_API = '/api/verse/fleet/control/map-edges';
 export const mapEdgesQuery: QueryDef<MapEdge[] | null> = {
   key: 'verse-fleet-map-edges',
   fetch: async signal => narrowMapEdges(await apiGet<unknown>(MAP_EDGES_API, signal)),
@@ -138,7 +138,7 @@ export function narrowMessagePairs(raw: unknown): Map<string, AgentsMessagePair>
   }
   return pairs;
 }
-export const AGENT_MESSAGES_API = '/api/verse/fleet/control/agent-messages';
+const AGENT_MESSAGES_API = '/api/verse/fleet/control/agent-messages';
 export const messagePairsQuery: QueryDef<Map<string, AgentsMessagePair> | null> = {
   key: 'verse-fleet-agent-messages',
   fetch: async signal => narrowMessagePairs(await apiGet<unknown>(AGENT_MESSAGES_API, signal)),
@@ -148,7 +148,7 @@ export const NODE_W = 140, NODE_H = 52;
 const COLUMN = 156, ROW = 104, PAD = 16;
 export interface PlacedNode extends LiveMapNode { x: number; y: number }
 /** A labelled box around nodes that belong together: the other Macs, drawn apart from this one. */
-export interface MapGroupBox { id: string; label: string; x: number; y: number; width: number; height: number }
+interface MapGroupBox { id: string; label: string; x: number; y: number; width: number; height: number }
 export interface MapLayout { width: number; height: number; nodes: PlacedNode[]; at: Map<string, PlacedNode>; groups?: MapGroupBox[] }
 
 /**

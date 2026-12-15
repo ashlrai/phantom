@@ -8,8 +8,8 @@ import type { RunsSample } from '../../../../core/fleet/runs-history.js';
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
 
-export interface LaneMoment { running: number; target: number; queued: number; held: boolean }
-export interface FleetMoment { lanes: number; running: number; target: number; queued: number; held: number; paused: boolean | null }
+interface LaneMoment { running: number; target: number; queued: number; held: boolean }
+interface FleetMoment { lanes: number; running: number; target: number; queued: number; held: number; paused: boolean | null }
 
 /** The sample taken nearest to `atMs`; the later one on a tie. -1 when there is none. */
 export function nearestSample(points: readonly { atMs: number }[], atMs: number): number {

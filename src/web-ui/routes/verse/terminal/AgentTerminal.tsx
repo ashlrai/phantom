@@ -17,14 +17,14 @@ import { BlockList, type BlockAction } from './BlockList.js';
 import { agentBlocksFromTranscript, type BlockView } from './blocks-model.js';
 import styles from './TerminalPanel.module.css';
 
-export interface AgentTerminalProps {
+interface AgentTerminalProps {
   sessionId: string;
   onAction: (action: BlockAction, block: BlockView) => void;
   /** Ring this block (from the panel). */
   highlightId?: string | null;
 }
 
-export const AGENT_BLOCK_ACTIONS: readonly BlockAction[] = ['copy-output', 'copy-command', 'send', 'explain', 'paste'];
+const AGENT_BLOCK_ACTIONS: readonly BlockAction[] = ['copy-output', 'copy-command', 'send', 'explain', 'paste'];
 
 export function AgentTerminal({ sessionId, onAction, highlightId = null }: AgentTerminalProps) {
   const transcript = useVerseTranscript(sessionId);

@@ -35,7 +35,7 @@ import { Panel, SettingRow } from './SettingRow.js';
 import styles from './SettingsSection.module.css';
 
 /** How long to wait for native's answer before saying it did not come. */
-export const DESKTOP_ANSWER_TIMEOUT_MS = 4_000;
+const DESKTOP_ANSWER_TIMEOUT_MS = 4_000;
 
 function hotkeyNote(state: DesktopState): string {
   const { enabled, registered, accelerator, error } = state.hotkey;

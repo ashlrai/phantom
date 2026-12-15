@@ -137,7 +137,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const CATALOG_REFRESH_RUN_MAX_ITEMS = 3;
+const CATALOG_REFRESH_RUN_MAX_ITEMS = 3;
 const CATALOG_REFRESH_RUN_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the journal. A report document is one line but
@@ -145,11 +145,11 @@ const CATALOG_REFRESH_RUN_ITEM_HARD_MAX = 25;
  * covers many weekly runs; a contract-violating larger file still
  * folds its newest records flagged as a lower bound.
  */
-export const CATALOG_REFRESH_RUN_TAIL_BYTES = 1024 * 1024;
+const CATALOG_REFRESH_RUN_TAIL_BYTES = 1024 * 1024;
 /** Recorded failed runs the tail needs before run deaths count as recurring. */
 export const CATALOG_REFRESH_RUN_MIN_FAILURES = 3;
 /** Consecutive completed refreshes that applied before non-review-only operation counts as recurring. */
-export const CATALOG_REFRESH_RUN_APPLIED_MIN = 3;
+const CATALOG_REFRESH_RUN_APPLIED_MIN = 3;
 /**
  * Age of the newest report at which a still-recording tail counts as
  * a stale refresh: the unit runs once weekly (Mondays), so fifteen
@@ -157,7 +157,7 @@ export const CATALOG_REFRESH_RUN_APPLIED_MIN = 3;
  */
 export const CATALOG_REFRESH_RUN_STALE_MS = 15 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on report timestamps, the sibling feeds' one-minute tolerance for same-host clock drift. */
-export const CATALOG_REFRESH_RUN_FUTURE_SKEW_MS = 60_000;
+const CATALOG_REFRESH_RUN_FUTURE_SKEW_MS = 60_000;
 /** The writer's schema literal (refreshCatalog's report in src/core/routing/catalog-refresh.ts). */
 const REPORT_SCHEMA = 'router.catalog-refresh.v1';
 /** The fleet's own repository label: catalog evidence is this install's machinery, never another target's. */
@@ -165,7 +165,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface CatalogRefreshRunItemsOptions {
+interface CatalogRefreshRunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/router-catalog.jsonl. */
@@ -179,7 +179,7 @@ export interface CatalogRefreshRunItemsOptions {
 }
 
 /** The dated fields a journaled report contributes to the fold — the rest of the contract is validated, not carried. */
-export interface CatalogRefreshRunReport {
+interface CatalogRefreshRunReport {
   atMs: number;
   utcDay: string;
   /** Whether the run applied catalog mutations; the scheduled unit never does. */
@@ -210,7 +210,7 @@ export type CatalogRefreshRunEvent =
   | { kind: 'abandoned'; gap: CatalogRefreshRunGap };
 
 /** Journal coverage the prompts state: what the bounded read and record parse actually saw. */
-export interface CatalogRefreshRunCoverage {
+interface CatalogRefreshRunCoverage {
   /** Lines that looked like documents — JSON that fails the contract — plus off-contract single-line records. */
   invalidDocs: number;
   /** Non-empty lines outside records — stderr noise, counted never quoted. */
@@ -222,7 +222,7 @@ export interface CatalogRefreshRunCoverage {
 }
 
 /** The fold's measured evidence; every count is over the retained tail only. */
-export interface CatalogRefreshRunEvidence {
+interface CatalogRefreshRunEvidence {
   /** Valid report documents in the retained tail. */
   reports: number;
   /** ISO generatedAt of the newest on-contract, non-skewed report; null when none. */

@@ -33,7 +33,7 @@ export function parseFleetCommsAgentStatusArgs(args: Record<string, unknown>): R
   return Object.keys(args).length === 0 ? {} : null;
 }
 
-export interface FleetCommsAgentStatusDeps {
+interface FleetCommsAgentStatusDeps {
   /** Comms runs root resolver; defaults to `commsRunsRoot()` — the same root `phm comms-agent` reads. */
   runsDir?: () => string;
   /** Status read; defaults to the shared `commsStatus` projection. Tests inject a bound read or a spy. */
@@ -48,7 +48,7 @@ interface FleetCommsAgentStatusMeta {
 }
 
 /** The shared status union with the MCP envelope metadata on every member. */
-export type FleetCommsAgentStatusResult = FleetCommsAgentStatusMeta & (
+type FleetCommsAgentStatusResult = FleetCommsAgentStatusMeta & (
   | Awaited<ReturnType<typeof commsStatus>>
   | { status: 'unavailable'; reason: 'comms-agent-status-unreadable' }
 );

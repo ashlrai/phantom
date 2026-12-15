@@ -8,7 +8,7 @@ const CANDIDATE_DERIVATION_DOMAIN = 'ashlr:attempt-candidate:v1';
 const SAFE_EXECUTION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,159}$/;
 
 export type OuterAttemptIdentity = `attempt-${string}`;
-export type CandidateAttemptIdentity = `attempt-${string}`;
+type CandidateAttemptIdentity = `attempt-${string}`;
 
 export function isOuterAttemptIdentity(value: unknown): value is OuterAttemptIdentity {
   return typeof value === 'string' && OUTER_ATTEMPT_ID_RE.test(value);

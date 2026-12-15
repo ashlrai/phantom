@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { WorkItem } from '../types.js';
 import { acquireLocalStoreLock, releaseLocalStoreLock } from './local-store-lock.js';
 
-export interface PruneQueuedSelfHealItemsResult {
+interface PruneQueuedSelfHealItemsResult {
   scanned: number;
   removed: number;
   failed: boolean;
@@ -80,7 +80,7 @@ export function pruneQueuedSelfHealItems(
 // Router queue lines: mark entries whose PR reached a terminal state as DONE
 // ---------------------------------------------------------------------------
 
-export interface MarkMergedQueueLinesResult {
+interface MarkMergedQueueLinesResult {
   /** Queue bullet lines (`- <STATUS> <id> ...`) examined. */
   scanned: number;
   /** Lines rewritten to `- DONE`. */
@@ -89,7 +89,7 @@ export interface MarkMergedQueueLinesResult {
   failed: boolean;
 }
 
-export interface MarkMergedQueueLinesOptions {
+interface MarkMergedQueueLinesOptions {
   /** Markdown router queue file (`- <STATUS> <id> (<meta>): <detail>` lines). */
   queuePath: string;
   /**

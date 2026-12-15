@@ -2,7 +2,7 @@ import { createBusHop } from './bus-hoplog.js';
 import type { BusHop } from './bus-hoplog.js';
 
 /** A subtotal of reported counts, with missing samples kept separate. */
-export interface BusHopTokenSummary {
+interface BusHopTokenSummary {
   /** Sum of known samples, or null if that sum exceeds Number.MAX_SAFE_INTEGER. */
   total: number | null;
   overflow: boolean;
@@ -10,13 +10,13 @@ export interface BusHopTokenSummary {
   unknownSamples: number;
 }
 
-export interface BusHopUsageSummary {
+interface BusHopUsageSummary {
   hopCount: number;
   input: BusHopTokenSummary;
   output: BusHopTokenSummary;
 }
 
-export interface BusHopGroupSummary extends BusHopUsageSummary {
+interface BusHopGroupSummary extends BusHopUsageSummary {
   /** Validated sender or recipient identifier. */
   id: string;
 }

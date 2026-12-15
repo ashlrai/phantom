@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { TurnStatus } from './turn-model.js';
 
-export interface TurnAnnouncerProps {
+interface TurnAnnouncerProps {
   /** A turn is in flight. */
   running: boolean;
   /** The last turn's status (null when there is none). */

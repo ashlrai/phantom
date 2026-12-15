@@ -111,7 +111,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by kind diversity (four). */
-export const RESTOCK_RUN_MAX_ITEMS = 10;
+const RESTOCK_RUN_MAX_ITEMS = 10;
 const RESTOCK_RUN_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RESTOCK_RUN_WINDOW_HOURS = 168;
@@ -139,7 +139,7 @@ export const RESTOCK_RUN_MIN_DRIFT_ROWS = 3;
  */
 export const RESTOCK_BOLD_FLOOR = 0.3;
 /** Journal path under the runs dir: the runs-ROOT file restock.py appends to (never queue/dispatch-events.log, a different stream). */
-export const RESTOCK_EVENTS_RELATIVE = 'dispatch-events.log';
+const RESTOCK_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: queue evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -154,7 +154,7 @@ const LANE_TOKEN = '[a-z0-9][a-z0-9-]{0,63}';
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface RestockRunItemsOptions {
+interface RestockRunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -172,10 +172,10 @@ export interface RestockRunItemsOptions {
 }
 
 /** The cell-forming verdict kind; 'unrecognized' is the drift bucket. */
-export type RestockRunKind = 'gate-trimmed' | 'bold-starved' | 'sec-held';
-export type RestockRunDetail = RestockRunKind | 'unrecognized';
+type RestockRunKind = 'gate-trimmed' | 'bold-starved' | 'sec-held';
+type RestockRunDetail = RestockRunKind | 'unrecognized';
 
-export interface RestockRunCell {
+interface RestockRunCell {
   /** The kind itself — 'fleet:unrecognized' on the drift cell. */
   cellKey: string;
   kind: RestockRunDetail;
@@ -203,7 +203,7 @@ export interface RestockRunCell {
   samples: string[];
 }
 
-export interface RestockRunFold {
+interface RestockRunFold {
   cells: RestockRunCell[];
   /**
    * Structurally broken timestamped rows, family rows with an empty

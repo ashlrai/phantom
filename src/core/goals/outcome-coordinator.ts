@@ -8,7 +8,7 @@ import { normalizeOutcomeScope, outcomeDigest, outcomeGraphObjective, outcomeIde
   type OutcomeAttempt, type OutcomeNode, type OutcomeScope, type OutcomeState, type OutcomeWrite } from './outcome-types.js';
 
 export interface OutcomeCommand { commandId: string; expectedRevision: number }
-export interface OutcomeInventory { sourceState: 'healthy' | 'missing' | 'degraded'; complete: boolean; repos: readonly string[] }
+interface OutcomeInventory { sourceState: 'healthy' | 'missing' | 'degraded'; complete: boolean; repos: readonly string[] }
 /** Host-owned live admission, including standing grant, Stop, lane and financial policy.
  * Functions are never accepted from persisted JSON or a planner. This fence must be checked
  * again by the actual producer immediately before provider contact. */
@@ -16,7 +16,7 @@ export interface OutcomeAdmission {
   stillAuthorized(): boolean;
   executionRepoAllowed(approvedTarget: string, executionRepo: string): boolean;
 }
-export interface OutcomeMaterializationAdmission {
+interface OutcomeMaterializationAdmission {
   stillAuthorized(): boolean;
   /** The host must read the exact existing Goal/milestone and immutable node linkage,
    * or successfully perform its existing CAS materialization, before acknowledging. */
@@ -31,7 +31,7 @@ export interface OutcomeTerminal {
   proposalId: string | null;
   state: 'proposed' | 'failed' | 'aborted';
 }
-export interface OutcomeProjection {
+interface OutcomeProjection {
   sourceState: 'healthy' | 'missing' | 'degraded';
   revision: number | null;
   paused: boolean | null;

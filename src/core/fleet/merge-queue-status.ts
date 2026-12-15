@@ -36,7 +36,7 @@ export function preparationStall(current: QueueRevision, prep: PreparationResult
 }
 
 export type MergeQueueBlocker = 'queue' | 'required_checks' | 'conflict' | 'review' | 'other';
-export interface MergeQueueObservation {
+interface MergeQueueObservation {
   type: string; at?: string; reason?: MergeQueueBlocker;
   required?: boolean; conclusion?: string;
 }

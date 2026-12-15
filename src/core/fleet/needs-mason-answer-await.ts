@@ -21,7 +21,7 @@ export const NEEDS_MASON_AWAIT_STOP_SLICE_MS = 250;
 
 export type NeedsMasonAwaitResult = NeedsMasonAnswerResult | { status: 'timeout' | 'cancelled' };
 
-export interface NeedsMasonAwaitOptions extends BusInboxOptions {
+interface NeedsMasonAwaitOptions extends BusInboxOptions {
   timeoutMs: number;
   /** Delay between polls; each sleep is also capped by the time remaining. */
   pollMs?: number;

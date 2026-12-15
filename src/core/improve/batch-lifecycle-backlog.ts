@@ -109,7 +109,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per release reason, per lane and one kept cell. */
-export const BATCH_LIFECYCLE_BACKLOG_MAX_ITEMS = 10;
+const BATCH_LIFECYCLE_BACKLOG_MAX_ITEMS = 10;
 const BATCH_LIFECYCLE_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const BATCH_LIFECYCLE_WINDOW_HOURS = 168;
@@ -137,7 +137,7 @@ export const BATCH_KEPT_MIN_EVENTS = 3;
 /** Distinct UTC days the kept evidence must span. */
 export const BATCH_KEPT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd appends to (never queue/dispatch-events.log, a different stream). */
-export const BATCH_LIFECYCLE_EVENTS_RELATIVE = 'dispatch-events.log';
+const BATCH_LIFECYCLE_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Bundle ids the writer emits are always RQ-BATCH-*; anything else on these kinds is not its contract. */
@@ -151,7 +151,7 @@ const MAX_TEXT_CHARS = 120;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface BatchLifecycleItemsOptions {
+interface BatchLifecycleItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -214,7 +214,7 @@ const seenTouch = (seen: Seen, ms: number): void => {
 };
 
 /** One release reason's in-window evidence. */
-export interface ReleaseCell {
+interface ReleaseCell {
   /** Normalized release reason (the release_batch caller's vocabulary, lowercased). */
   reason: string;
   /** BATCH_RELEASED lines recorded for the reason inside the window. */
@@ -252,7 +252,7 @@ export interface LaneCell {
 }
 
 /** The kept-worktree receipts' in-window evidence. */
-export interface KeptCell {
+interface KeptCell {
   /** BUNDLE_MEMBER_KEPT + bundle-worktree KEPT lines recorded inside the window. */
   events: number;
   /** Of those, BUNDLE_MEMBER_KEPT member-worktree retire refusals. */
@@ -266,7 +266,7 @@ export interface KeptCell {
   lastMs: number | null;
 }
 
-export interface BatchLifecycleFold {
+interface BatchLifecycleFold {
   /** BATCH lines recorded inside the window — bundles claimed. */
   formed: number;
   /** Member tasks the formed bundles carried. */
@@ -432,7 +432,7 @@ export function foldBatchLifecycleEvents(text: string, nowMs: number, windowHour
 // ---------------------------------------------------------------------------
 
 /** One emittable cell: a release reason, a lane tally breach or the kept aggregate. */
-export type BatchLifecycleCell =
+type BatchLifecycleCell =
   | { kind: 'release'; cell: ReleaseCell }
   | { kind: 'unreported'; cell: LaneCell }
   | { kind: 'deferred'; cell: LaneCell }

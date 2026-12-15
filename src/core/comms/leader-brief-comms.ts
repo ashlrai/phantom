@@ -17,7 +17,7 @@ export interface CommsBriefFacts {
   blocker: string | null;
 }
 
-export const DOT_OVERDUE_MINUTES = 15;
+const DOT_OVERDUE_MINUTES = 15;
 
 function formatAge(minutes: number): string {
   const m = Math.max(0, Math.round(minutes));

@@ -84,14 +84,14 @@ import {
 } from './fleet-evidence-pass-journal.js';
 
 /** Items one call may emit; the (sync × signal) space is bounded by the writer's vocabulary. */
-export const FLEET_EVIDENCE_BACKLOG_MAX_ITEMS = 12;
+const FLEET_EVIDENCE_BACKLOG_MAX_ITEMS = 12;
 const FLEET_EVIDENCE_ITEM_HARD_MAX = 30;
 /** A cell emits only at this many adverse rows inside the window... */
 export const FLEET_EVIDENCE_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
 export const FLEET_EVIDENCE_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const FLEET_EVIDENCE_WINDOW_HOURS = 168;
+const FLEET_EVIDENCE_WINDOW_HOURS = 168;
 /**
  * A cell's last adverse row must sit inside this recency bound to emit
  * — "still occurring recently", not merely recurring somewhere in the
@@ -99,7 +99,7 @@ export const FLEET_EVIDENCE_WINDOW_HOURS = 168;
  * day of silence already means many missed cadences or a recovered
  * condition.
  */
-export const FLEET_EVIDENCE_SIGNAL_RECENT_HOURS = 24;
+const FLEET_EVIDENCE_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read per journal; one row per cadence pass keeps months inside this. */
 const FLEET_EVIDENCE_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -232,7 +232,7 @@ const SYNC_BY_NAME: ReadonlyMap<FleetEvidenceSyncName, SyncSpec> = new Map(
 // Options + row contract — one pass row exactly as the journal writes it
 // ---------------------------------------------------------------------------
 
-export interface FleetEvidenceItemsOptions {
+interface FleetEvidenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding the improve-<job>.jsonl journals; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -316,7 +316,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface FleetEvidenceFold {
+interface FleetEvidenceFold {
   /** Per-(sync, signal) accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Per-sync newest-row verdicts: alive/dead and recovery evidence stay inside one journal. */
@@ -381,7 +381,7 @@ function foldSyncRows(
  * "keeps failing", not "failed repeatedly last week" and not
  * "recovered an hour ago".
  */
-export function fleetEvidenceCells(fold: FleetEvidenceFold): SignalAccum[] {
+function fleetEvidenceCells(fold: FleetEvidenceFold): SignalAccum[] {
   const recentFloorMs = fold.nowMs - FLEET_EVIDENCE_SIGNAL_RECENT_HOURS * 3_600_000;
   return [...fold.cells.values()]
     .filter((accum) => {

@@ -14,7 +14,7 @@ export interface GenerationDecision {
   job: string; src: string; event: 'drafted' | 'rejected';
   reason?: 'duplicate' | 'already_completed' | 'already_queued_or_completed' | 'stopped_family' | 'missing_capability' | 'hourly_cap';
 }
-export interface GeneratorYieldRow {
+interface GeneratorYieldRow {
   generator: string; jobs: number; prs: number; merged: number;
   drafted: number; rejected: number; launched: number; rejections: Record<string, number>;
   emptyRate: number | null; medianDiffLines: number | null; tokensPerMergedPr: number | null;
@@ -191,7 +191,7 @@ export function generatorYield(raw: string, hours = 24, now = Date.now(), decisi
   }).sort((a, b) => a.generator.localeCompare(b.generator));
   return { schema: 'queue.generator-yield.v1', sinceHours: hours, known: true, jobsKnown: true, generationKnown: true, malformedLines, generators };
 }
-export interface GeneratorYieldReadBounds {
+interface GeneratorYieldReadBounds {
   /** Newest-bytes bound for metrics/jobs.jsonl; defaults to GENERATOR_YIELD_JOBS_TAIL_BYTES. */
   jobs?: number;
   /** Newest-bytes bound for metrics/generation.jsonl; defaults to GENERATOR_YIELD_GENERATION_TAIL_BYTES. */

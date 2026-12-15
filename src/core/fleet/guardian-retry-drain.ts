@@ -27,13 +27,13 @@ export type GuardianDrainTermination =
   | 'planned' | 'no-work' | 'drained' | 'exhausted' | 'max-retries'
   | 'stopped' | 'deadline' | 'refused' | 'collision' | 'cancelled' | 'unsafe' | 'observer-error';
 
-export interface GuardianDrainOptions {
+interface GuardianDrainOptions {
   manifest: string; sourceState: string; outputDir: string;
   maxRetries: number; timeoutMs: number; apply: boolean;
   signal?: AbortSignal; now?: () => number; stopFile?: string;
 }
 
-export interface GuardianDrainAttempt {
+interface GuardianDrainAttempt {
   attempt: number; repo: string; sha: string;
   outcome: 'verified' | 'refused'; refusal: string | null; latestOutput: string | null;
 }

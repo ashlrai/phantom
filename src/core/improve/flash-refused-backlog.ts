@@ -76,7 +76,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; churn cells are per job and the fleet queue is bounded. */
-export const FLASH_REFUSED_BACKLOG_MAX_ITEMS = 8;
+const FLASH_REFUSED_BACKLOG_MAX_ITEMS = 8;
 const FLASH_REFUSED_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const FLASH_REFUSED_WINDOW_HOURS = 168;
@@ -98,7 +98,7 @@ export const FLASH_REFUSED_JOB_MIN_DAYS = 2;
 /** Refusals per recorded in-window launch at which churn dominates launching — unlaunched jobs qualify outright. */
 export const FLASH_REFUSED_PER_LAUNCH_MIN = 8;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd appends to (never queue/dispatch-events.log, a different stream). */
-export const FLASH_REFUSED_EVENTS_RELATIVE = 'dispatch-events.log';
+const FLASH_REFUSED_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Fleet job identifier shape, mirrored from remap-backlog.ts. */
@@ -116,7 +116,7 @@ const EVENT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z][A-Z0-9_-]{0,63})(
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 const REFUSAL_BODY = /^([A-Za-z0-9][A-Za-z0-9._-]{0,79})(?:[ \t]+(.*))?$/;
 
-export interface FlashRefusedItemsOptions {
+interface FlashRefusedItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -158,7 +158,7 @@ function eventMs(date: string, clock: string): number {
 // ---------------------------------------------------------------------------
 
 /** Per-job flash-refusal evidence accumulated inside the window. */
-export interface FlashRefusedCell {
+interface FlashRefusedCell {
   job: string;
   /** DEVIN_FLASH_REFUSED lines recorded for the job inside the window. */
   refusals: number;
@@ -172,7 +172,7 @@ export interface FlashRefusedCell {
   lastMs: number | null;
 }
 
-export interface FlashRefusedFold {
+interface FlashRefusedFold {
   jobs: Map<string, FlashRefusedCell>;
   /** Timestamped lines that failed the event or body shape. */
   malformedLines: number;

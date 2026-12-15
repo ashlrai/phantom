@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, link, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
-export interface GithubWebhookEvent {
+interface GithubWebhookEvent {
   v: 1;
   deliveryId: string;
   event: 'check_run' | 'pull_request';

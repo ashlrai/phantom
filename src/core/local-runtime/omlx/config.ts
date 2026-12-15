@@ -33,7 +33,7 @@ interface SplashIntegration {
   splash_max_memory_gb: number;
 }
 
-export interface OmlxPlan {
+interface OmlxPlan {
   reserveBytes: number;
   budgetBytes: number;
   allocatedBytes: number;

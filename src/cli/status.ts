@@ -30,7 +30,7 @@ function daysSince(iso: string): number {
   return (Date.now() - new Date(iso).getTime()) / (1000 * 60 * 60 * 24);
 }
 
-export interface RepoBuckets {
+interface RepoBuckets {
   /** Every indexed git repo. */
   repos: IndexedItem[];
   dirty: IndexedItem[];
@@ -58,7 +58,7 @@ export function classifyRepos(idx: AshlrIndex, staleDays: number): RepoBuckets {
 }
 
 /** Optional module loaders owned by index.ts (lazy, may be null). */
-export interface StatusLoaders {
+interface StatusLoaders {
   // The loaded invoker may return the value or a promise of it; `await`
   // unwraps either so injected sync loaders keep working.
   getToolsRegistry: () => Promise<(() => Promise<ToolsRegistry> | ToolsRegistry) | null>;
@@ -69,7 +69,7 @@ export interface StatusLoaders {
   getIdentity: () => Promise<(() => Identity) | null>;
 }
 
-export interface StatusRepoRow {
+interface StatusRepoRow {
   name: string;
   path: string;
   branch: string;
@@ -142,7 +142,7 @@ async function attempt<T>(fn: () => Promise<T | null> | T | null): Promise<T | n
 }
 
 /** Gather every fact the human status board shows, as plain data. */
-export async function gatherStatus(
+async function gatherStatus(
   cfg: AshlrConfig,
   idx: AshlrIndex,
   loaders: StatusLoaders,

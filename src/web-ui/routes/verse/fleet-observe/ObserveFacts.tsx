@@ -10,7 +10,7 @@ import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/ty
 import { observeQuery } from './observe-queries.js';
 import styles from './observe-facts.module.css';
 
-export type ObservePart = 'resources' | 'usage' | 'releases' | 'merges' | 'graph' | 'timeline' | 'capacity' | 'bus' | 'all';
+type ObservePart = 'resources' | 'usage' | 'releases' | 'merges' | 'graph' | 'timeline' | 'capacity' | 'bus' | 'all';
 
 const show = (value: number | null | undefined) => value === null || value === undefined ? 'unknown' : String(value);
 

@@ -8,10 +8,10 @@
  */
 import { parseDocument } from 'yaml';
 
-export type CiTriggerClassification = 'ci-test' | 'release-deployment' | 'maintenance' | 'unknown';
+type CiTriggerClassification = 'ci-test' | 'release-deployment' | 'maintenance' | 'unknown';
 
 /** Declared `on:` shape, normalised across all YAML forms. */
-export interface CiTriggerEvents {
+interface CiTriggerEvents {
   events: string[];           // every event name, declaration order, deduped
   schedules: string[];        // `schedule` cron entries, declaration order
   manualOrReusable: string[]; // workflow_dispatch / workflow_call — never daily runs
@@ -32,7 +32,7 @@ export type CiTriggerRepoRead =
 /** Injected per-repo read; the production implementation is ghCiTriggerReader. */
 export type CiTriggerReader = (repo: string) => Promise<CiTriggerRepoRead>;
 
-export interface CiTriggerWorkflowRow extends CiTriggerEvents {
+interface CiTriggerWorkflowRow extends CiTriggerEvents {
   path: string;
   name: string | null;
   enabled: boolean | null;

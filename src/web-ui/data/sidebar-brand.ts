@@ -1,7 +1,7 @@
 import { getMutationToken, getReadClientProof, renewReadSession } from './auth-store.js';
 
 const path = '/api/verse/appearance/brand-image';
-export const MAX_BRAND_FILE_BYTES = 512 * 1024;
+const MAX_BRAND_FILE_BYTES = 512 * 1024;
 
 function dataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

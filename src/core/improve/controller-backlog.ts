@@ -70,7 +70,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the fold yields a handful of umbrellas plus bounded per-key cells. */
-export const CONTROLLER_MAX_ITEMS = 10;
+const CONTROLLER_MAX_ITEMS = 10;
 const CONTROLLER_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: the ledger's own practical retention is two 8 MiB
@@ -78,13 +78,13 @@ const CONTROLLER_ITEM_HARD_MAX = 25;
  * the sibling convention (168 h) and every prompt states the retained
  * span and any truncation honestly.
  */
-export const CONTROLLER_WINDOW_HOURS = 168;
+const CONTROLLER_WINDOW_HOURS = 168;
 /** Umbrella cells: firing hours needed across CONTROLLER_MIN_DAYS separate UTC days. */
-export const CONTROLLER_UMBRELLA_HOURS = 6;
+const CONTROLLER_UMBRELLA_HOURS = 6;
 /** Per-key cells (one signature, signal, driver or lane): the rarer-event bar. */
-export const CONTROLLER_CELL_HOURS = 4;
+const CONTROLLER_CELL_HOURS = 4;
 /** Those firing hours must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
-export const CONTROLLER_MIN_DAYS = 2;
+const CONTROLLER_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded names are unbounded text; flatten, scrub and cap before use. */
@@ -101,7 +101,7 @@ const CONTROLLER_LEDGER_RELATIVE = join('metrics', 'fleet-controller.jsonl');
 /** Shed levels that count as real throttling for the umbrella: shed25 and freeze (level names in fleet_controller.py). */
 const UMBRELLA_SHED_LEVEL = 2;
 
-export interface ControllerItemsOptions {
+interface ControllerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/fleet-controller.jsonl; $ASHLR_RUNS_DIR wins when set. */

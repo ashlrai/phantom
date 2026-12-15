@@ -2,7 +2,7 @@
 import type { FleetSessionsV1, FleetSessionV1 } from './runs-sessions.js';
 
 export type RunState = 'live' | 'finished' | 'unknown';
-export interface ReconciledRun extends Pick<FleetSessionV1,
+interface ReconciledRun extends Pick<FleetSessionV1,
   'job' | 'repo' | 'lane' | 'status' | 'live' | 'pid' | 'startedAt' | 'lastOutputAt' | 'finishedAt' | 'exitCode'> {
   state: RunState;
   reason: string;

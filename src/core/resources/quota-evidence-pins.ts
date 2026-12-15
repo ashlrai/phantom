@@ -6,7 +6,7 @@ import { canonical } from '../universe/artifacts.js';
 import { decodeResourcePoolState } from './pool-runtime.js';
 import { readCommissioningData, type ResourceCommissioningFence } from './pool-commissioning-custody.js';
 import type { SharedQuotaScope } from './quota-shared-evidence.js';
-export interface QuotaEvidenceRejectPins { scope: 'quota-publication-reject-only'; entries: Array<[string, string[] | null]> }
+interface QuotaEvidenceRejectPins { scope: 'quota-publication-reject-only'; entries: Array<[string, string[] | null]> }
 export function captureQuotaEvidenceRejectPins(scope: SharedQuotaScope): QuotaEvidenceRejectPins {
   const entries = new Map<string, string[] | null>();
   const pin = (path: string, directory = false): boolean => {

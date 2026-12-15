@@ -31,10 +31,10 @@ export interface PlannerCycleDeps {
 }
 export const defaultPlannerCycleDeps: PlannerCycleDeps = { executePass: executePlannerPass, readOutput: readPlannerPassOutput };
 
-export type PlannerCycleVerdict = 'planned' | 'productive' | 'unproductive' | 'failed' | 'skipped' | 'unknown';
-export type PlannerCycleEvidenceState = 'not-collected' | 'productive' | 'unproductive' | 'unknown';
+type PlannerCycleVerdict = 'planned' | 'productive' | 'unproductive' | 'failed' | 'skipped' | 'unknown';
+type PlannerCycleEvidenceState = 'not-collected' | 'productive' | 'unproductive' | 'unknown';
 
-export const PLANNER_CYCLE_ATTRIBUTION =
+const PLANNER_CYCLE_ATTRIBUTION =
   'window evidence is observational: drops and ledger rows landing inside the run window may include concurrent planners\' output and are not exact attribution to this pass';
 
 export interface PlannerCycleReport {
@@ -65,7 +65,7 @@ export interface PlannerCycleReport {
   };
 }
 
-export function plannerCycleExit(verdict: PlannerCycleVerdict): number {
+function plannerCycleExit(verdict: PlannerCycleVerdict): number {
   if (verdict === 'planned' || verdict === 'productive') return 0;
   if (verdict === 'unproductive' || verdict === 'failed') return 1;
   return verdict === 'skipped' ? 3 : 4;

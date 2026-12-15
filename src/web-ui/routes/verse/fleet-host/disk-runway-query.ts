@@ -6,7 +6,7 @@ const object = (value: unknown): value is Record<string, unknown> => value !== n
 const nullableNumber = (value: unknown): boolean => value === null || (typeof value === 'number' && Number.isFinite(value));
 const nullableString = (value: unknown): boolean => value === null || typeof value === 'string';
 
-export function narrowDiskRunway(raw: unknown): FleetDiskRunwayResponseV1 | null {
+function narrowDiskRunway(raw: unknown): FleetDiskRunwayResponseV1 | null {
   if (!object(raw) || raw.schema !== 'fleet.disk-runway.v1' || !object(raw.forecast) || !object(raw.lines)) return null;
   const { forecast, lines } = raw;
   if (!['projected', 'reached', 'not-falling', 'unknown'].includes(forecast.status as string)) return null;

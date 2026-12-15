@@ -69,7 +69,7 @@ function latestJudged(decisions: DecisionEntry[]): DecisionEntry | null {
 
 type PendingAction = 'approve' | 'reject' | null;
 
-export interface ApprovalDetailProps {
+interface ApprovalDetailProps {
   denyLabel?: string;
   id: string;
   dispatchEnabled: boolean;

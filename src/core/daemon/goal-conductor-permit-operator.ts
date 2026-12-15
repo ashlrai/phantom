@@ -106,7 +106,7 @@ function testControl(): PermitOperatorTestControl | undefined {
   return Reflect.get(globalThis, TEST_CONTROL_STATE) as PermitOperatorTestControl | undefined;
 }
 
-export interface GoalConductorPermitRequestV1 {
+interface GoalConductorPermitRequestV1 {
   schemaVersion: 1;
   policyVersion: typeof REQUEST_POLICY;
   requestId: string;
@@ -116,7 +116,7 @@ export interface GoalConductorPermitRequestV1 {
   context: GoalConductorActivationContext;
 }
 
-export interface GoalConductorOperatorResult<T = undefined> {
+interface GoalConductorOperatorResult<T = undefined> {
   ok: boolean;
   state: 'ready' | 'blocked' | 'degraded' | 'staged';
   reason: string;
@@ -125,7 +125,7 @@ export interface GoalConductorOperatorResult<T = undefined> {
   command?: readonly string[];
 }
 
-export interface GoalConductorRequestDependencies {
+interface GoalConductorRequestDependencies {
   trustRoots?: readonly DaemonActivationTrustRoot[];
   collectContext?: (
     cfg: AshlrConfig,
@@ -136,7 +136,7 @@ export interface GoalConductorRequestDependencies {
   nowMs?: () => number;
 }
 
-export interface GoalConductorMintInput {
+interface GoalConductorMintInput {
   requestPath: string;
   privateKeyPath: string;
   outputPath: string;

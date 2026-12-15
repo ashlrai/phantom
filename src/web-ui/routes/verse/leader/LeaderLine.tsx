@@ -20,7 +20,7 @@ import { leaderThreadQuery } from './thread-data.js';
 import { CHANNEL_LABEL, displayThreadText, latestLeaderMessage, previewText } from './thread-model.js';
 import styles from './leader-line.module.css';
 
-export const LEADER_LINE_POLL_MS = 30_000;
+const LEADER_LINE_POLL_MS = 30_000;
 
 export function LeaderLine() {
   const thread = useQuery(leaderThreadQuery, { freshMs: 15_000 });

@@ -33,7 +33,7 @@ export interface StubOptions {
   now?: number;
 }
 
-export interface StubHandle {
+interface StubHandle {
   posted: { url: string; body: Record<string, unknown> }[];
   fetchMock: ReturnType<typeof vi.fn>;
 }
@@ -83,7 +83,7 @@ function growthSeriesFixture(now: number) {
 export const draftRefused = (code = 'no-trust-roots') => () =>
   json({ code, error: 'No custody key is compiled into this build yet — run `ashlr authority setup` and merge the trust-root PR it opens.' }, 409);
 
-export function surfaceRoutes(kind: FixtureKind, now: number): Record<string, unknown> {
+function surfaceRoutes(kind: FixtureKind, now: number): Record<string, unknown> {
   return {
     '/api/verse/authority/draft': grantDraft(now),
     '/api/verse/authority/setup': setupReport(),

@@ -29,10 +29,10 @@ import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const OPS_BOARD_KEY = 'verse-ops-board';
-export const OPS_FLEET_KEY = 'verse-ops-fleet';
-export const OPS_RELEASES_KEY = 'verse-ops-releases';
-export const OPS_LEADERS_KEY = 'verse-ops-leaders';
+const OPS_BOARD_KEY = 'verse-ops-board';
+const OPS_FLEET_KEY = 'verse-ops-fleet';
+const OPS_RELEASES_KEY = 'verse-ops-releases';
+const OPS_LEADERS_KEY = 'verse-ops-leaders';
 
 const COLUMNS = ['next', 'active', 'held', 'done', 'closed'] as const;
 const SOURCES = ['fleet', 'handoff', 'companion'] as const;

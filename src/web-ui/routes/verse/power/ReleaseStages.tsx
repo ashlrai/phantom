@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiGet } from '../../../data/client.js';
 import { readReleaseStages, releaseNotesUrl, releaseStageRows, type ReleaseStagesView } from './release-stages-model.js';
 
-export const RELEASE_STAGES_PATH = '/api/verse/release/stages';
+const RELEASE_STAGES_PATH = '/api/verse/release/stages';
 const RELEASE_STAGES_POLL_MS = 15_000;
 const RELEASE_STAGES_READ_TIMEOUT_MS = 25_000;
 

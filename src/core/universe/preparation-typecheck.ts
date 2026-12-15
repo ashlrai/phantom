@@ -7,9 +7,9 @@ import { MAX_PREPARATION_TYPECHECK_CANDIDATE_BYTES, PREPARATION_TYPECHECK_TARGET
 export { parsePreparationTypecheckProject, validatePreparationTypecheckProject } from './preparation-typecheck-project.js';
 export type { PreparationTypecheckProject } from './preparation-typecheck-project.js';
 
-export type PreparationTypecheckCode = 'PREPARATION_TYPES_PASSED' | 'PREPARATION_TYPES_INVALID_PROJECT' |
+type PreparationTypecheckCode = 'PREPARATION_TYPES_PASSED' | 'PREPARATION_TYPES_INVALID_PROJECT' |
   'PREPARATION_TYPES_INVALID_CANDIDATE' | 'PREPARATION_TYPES_DIRECTIVE_REFUSED' | 'PREPARATION_TYPES_DIAGNOSTICS' | 'PREPARATION_TYPES_FAILED';
-export interface PreparationTypecheckResult { passed: boolean; code: PreparationTypecheckCode; diagnosticCount: number | null; diagnosticCodes: number[] }
+interface PreparationTypecheckResult { passed: boolean; code: PreparationTypecheckCode; diagnosticCount: number | null; diagnosticCodes: number[] }
 
 function forbiddenDirectives(source: string): boolean {
   const parsed = ts.createSourceFile('candidate.ts', source, ts.ScriptTarget.ES2022, true);

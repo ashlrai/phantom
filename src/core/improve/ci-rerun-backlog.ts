@@ -112,21 +112,21 @@ import { JOURNAL_TEST_MAX, RECURRING_FLAKE_WINDOW_MS } from '../fleet/ci-flakes.
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; verdict groups are bounded by the journal's own test diversity. */
-export const CI_RERUN_MAX_ITEMS = 8;
+const CI_RERUN_MAX_ITEMS = 8;
 const CI_RERUN_ITEM_HARD_MAX = 25;
 /**
  * Fail verdicts one (repo, test) needs inside the window before the
  * probable-flake classification counts as recurring evidence — the
  * fleet's RECURRING_FAILURES convention applied to rerun outcomes.
  */
-export const CI_RERUN_FAIL_RECURRING = 3;
+const CI_RERUN_FAIL_RECURRING = 3;
 /**
  * Failed `gh run rerun` calls one repo needs inside the window before the
  * rerun machinery counts as degraded — and they must outnumber the
  * window's ok calls, so a mostly-working loop's transient errors stay
  * quiet.
  */
-export const CI_RERUN_CALLFAIL_RECURRING = 3;
+const CI_RERUN_CALLFAIL_RECURRING = 3;
 /**
  * Fired ('ok') reruns one repo needs past the verdict polling expiry
  * without a verdict row before the verdict half of the loop counts as
@@ -134,14 +134,14 @@ export const CI_RERUN_CALLFAIL_RECURRING = 3;
  * same majority bar the call tally applies, so a mostly-resolving
  * loop's stragglers stay quiet.
  */
-export const CI_RERUN_UNRESOLVED_RECURRING = 3;
+const CI_RERUN_UNRESOLVED_RECURRING = 3;
 /**
  * Orphaned attempts one repo needs inside the window before the
  * receipt-less rerun attempts count as recurring machinery loss — each
  * one permanently suppresses its run's retry and verdict polling, so a
  * lone orphan stays quiet but a pattern of them is work.
  */
-export const CI_RERUN_ORPHAN_RECURRING = 3;
+const CI_RERUN_ORPHAN_RECURRING = 3;
 /**
  * Grace mirroring the ci-rerun pass's own bounds: an attempt's ok/failed
  * receipt is appended synchronously after the `gh run rerun` call returns,
@@ -158,7 +158,7 @@ const CI_RERUN_ORPHAN_GRACE_MS = 5 * 60_000;
  */
 const CI_RERUN_VERDICT_EXPIRY_MS = 24 * 60 * 60 * 1000;
 /** The window both folds anchor on: the journal's own flake recurrence window. */
-export const CI_RERUN_WINDOW_MS = RECURRING_FLAKE_WINDOW_MS;
+const CI_RERUN_WINDOW_MS = RECURRING_FLAKE_WINDOW_MS;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Test-id characters named inside one title before the remainder is elided. */
@@ -170,7 +170,7 @@ const ORPHAN_PROMPT_TESTS_MAX = 5;
 /** Repo path of the rerun journal inside the Phantom state dir (ci-rerun.ts appends it). */
 const CI_RERUN_JOURNAL_RELATIVE = join('ci-reruns', 'journal.jsonl');
 
-export interface CiRerunItemsOptions {
+interface CiRerunItemsOptions {
   /** Backlog target in owner/name form; journal rows must name the same repository. */
   repo: string;
   /** Rerun journal override (default: <ashlrHome>/ci-reruns/journal.jsonl). */

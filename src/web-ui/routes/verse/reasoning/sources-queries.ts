@@ -11,7 +11,7 @@ import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js
 import { apiPost } from '../../../data/client.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const SOURCES_OPEN_PATH = '/api/verse/sources/open';
+const SOURCES_OPEN_PATH = '/api/verse/sources/open';
 
 function token(): string {
   const t = getMutationToken();

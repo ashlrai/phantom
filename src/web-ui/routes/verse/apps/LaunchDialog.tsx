@@ -17,7 +17,7 @@ import { CopyPill } from './CopyPill.js';
 import { commandText, type InVerseAvailability } from './launch.js';
 import styles from './Apps.module.css';
 
-export type LaunchTarget = 'verse' | 'terminal-app';
+type LaunchTarget = 'verse' | 'terminal-app';
 
 export interface LaunchRequest {
   choice: LaunchChoice;

@@ -119,7 +119,7 @@ import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/prefe
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The evidence window: seven days, the same recurrence window the sibling outcome feeds anchor on. */
-export const GENOME_HUB_WINDOW_HOURS = 24 * 7;
+const GENOME_HUB_WINDOW_HOURS = 24 * 7;
 /** Rows one cluster/cell needs inside the window before it counts as recurring — the fleet's RECURRING_FAILURES convention. */
 export const GENOME_HUB_RECURRING = 3;
 /** Distinct UTC days those rows must span. */
@@ -130,7 +130,7 @@ export const GENOME_HUB_MIN_DAYS = 2;
  * the evaluation time is corrupt or replayed evidence and never reaches
  * a cell.
  */
-export const GENOME_HUB_FUTURE_SKEW_MS = 60_000;
+const GENOME_HUB_FUTURE_SKEW_MS = 60_000;
 /**
  * Bounded tail read for the window cells. Hub rows carry up to ~800 chars
  * of summary text plus metadata, so 4 MiB retains on the order of two to
@@ -138,14 +138,14 @@ export const GENOME_HUB_FUTURE_SKEW_MS = 60_000;
  * auto-capture — while staying a fixed bound on a file that has already
  * passed sixteen thousand entries in the field.
  */
-export const GENOME_HUB_TAIL_BYTES = 4 * 1024 * 1024;
+const GENOME_HUB_TAIL_BYTES = 4 * 1024 * 1024;
 /**
  * Bounded head read used only to prove the oversized verdict when the
  * tail truncated — mirrors HUB_HEALTH_MAX_BYTES in
  * src/core/genome/store.ts so the count covers the same span
  * genomeHubHealth measures.
  */
-export const GENOME_HUB_COUNT_BYTES = 8 * 1024 * 1024;
+const GENOME_HUB_COUNT_BYTES = 8 * 1024 * 1024;
 /**
  * The recall/merge window the store keeps: mirrors HUB_MAX_ENTRIES and
  * CONSOLIDATE_MAX_ENTRIES in src/core/genome/store.ts and
@@ -154,7 +154,7 @@ export const GENOME_HUB_COUNT_BYTES = 8 * 1024 * 1024;
  */
 export const GENOME_HUB_RECALL_BOUND = 2000;
 /** Items one call may emit; the cell set is bounded at three. */
-export const GENOME_HUB_MAX_ITEMS = 4;
+const GENOME_HUB_MAX_ITEMS = 4;
 const GENOME_HUB_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -315,9 +315,9 @@ interface RecurringCluster {
 }
 
 /** The duplicates cell: normalized-lesson clusters at the recurring bars. */
-export type GenomeHubDuplicateCluster = RecurringCluster;
+type GenomeHubDuplicateCluster = RecurringCluster;
 
-export interface GenomeHubCell {
+interface GenomeHubCell {
   key: 'duplicates' | 'failures' | 'oversized';
   /** Rows the cell's evidence covers (exact or proven lower bound). */
   count: number;
@@ -547,7 +547,7 @@ function cellItem(cell: GenomeHubCell, repo: string, windowHours: number): Cloud
   };
 }
 
-export interface GenomeHubItemsOptions {
+interface GenomeHubItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the default hub path resolves under (default: os.homedir()). */

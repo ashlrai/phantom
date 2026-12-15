@@ -27,7 +27,7 @@ export interface SelfTickCheckProbeResult { ok: boolean; stdout?: string; stderr
 /** argv-only probe seam; tests fake it, never a shell string. */
 export type SelfTickCheckProbe = (argv: readonly string[]) => SelfTickCheckProbeResult;
 
-export interface SelfTickCheckOptions {
+interface SelfTickCheckOptions {
   platform?: NodeJS.Platform; home?: string;
   uid?: number;      // for gui/<uid>/<label>; defaults to getuid
   now?: number;      // ms epoch for lastRun age
@@ -36,17 +36,17 @@ export interface SelfTickCheckOptions {
   probe: SelfTickCheckProbe;
 }
 
-export type SelfTickCheckVerdict = 'active' | 'missing' | 'inactive' | 'unknown';
-export interface SelfTickUnitCheck { path: string; state: 'present' | 'absent' | 'unreadable' }
-export type SelfTickManagerState =
+type SelfTickCheckVerdict = 'active' | 'missing' | 'inactive' | 'unknown';
+interface SelfTickUnitCheck { path: string; state: 'present' | 'absent' | 'unreadable' }
+type SelfTickManagerState =
   | 'loaded' | 'not-loaded' | 'enabled-active' | 'enabled-inactive' | 'disabled' | 'not-found' | 'probe-failed';
-export interface SelfTickManagerCheck {
+interface SelfTickManagerCheck {
   tool: 'launchctl' | 'systemctl';
   target: string; // gui/<uid>/<label> on macOS; the timer unit name on Linux
   state: SelfTickManagerState;
   detail?: string; // classified reason for probe-failed; never raw output
 }
-export type SelfTickLastRunCheck =
+type SelfTickLastRunCheck =
   | { state: 'missing' | 'unreadable' }
   | { state: 'fresh' | 'stale'; at: string; ageSeconds: number; mode: 'apply' | 'dry-run'; ranState: 'ran' | 'busy'; failedSteps: string[]; staleAfterSeconds: number };
 export interface SelfTickCheckReport {
@@ -146,10 +146,10 @@ export const SELF_TICK_RECORD_MAX_AGE_DEFAULT_SECONDS = 1800;
 /** A record `at` this far ahead of the injected clock is 'future', never fresh. */
 const SELF_TICK_RECORD_FUTURE_SKEW_SECONDS = 60;
 
-export type SelfTickRecordReason =
+type SelfTickRecordReason =
   | 'ok' | 'missing' | 'unreadable' | 'future' | 'stale' | 'busy' | 'failed' | 'dry-run';
 
-export interface SelfTickRecordCheckOptions {
+interface SelfTickRecordCheckOptions {
   /** Runs root holding queue/self-tick-last.json (already resolved by the caller). */
   runsDir: string;
   now?: number;            // ms epoch

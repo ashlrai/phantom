@@ -1,7 +1,7 @@
 /** Why a resource has no usage reading, from row facts only. Never supplies a number. */
 import type { CapacityRow } from '../usage/capacity-strip-model.js';
 
-export interface MissingReadingReason {
+interface MissingReadingReason {
   cause: string;
   /** The one action that clears it, or 'None needed'. */
   fix: string;

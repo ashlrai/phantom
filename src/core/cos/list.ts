@@ -3,7 +3,7 @@ import type { QueueStatus } from '../queue/schema.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { cosQueueStore, cosStatus, isCosJobId, parseCosIntakeRoute, type CosDelivery } from './intake.js';
 
-export interface CosTaskSummary {
+interface CosTaskSummary {
   id: string;
   jobStatus: QueueStatus;
   /** Draft origin channel when a draft exists, else the intake channel. */

@@ -22,7 +22,7 @@ import type { SubagentRecord } from '../subagent/spawn.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { readOwnerDisplayName } from '../owner-display-read.js';
 
-export interface SessionThreadsReadOptions extends Pick<LiveSessionsFilter, 'lane' | 'repo' | 'live'> {
+interface SessionThreadsReadOptions extends Pick<LiveSessionsFilter, 'lane' | 'repo' | 'live'> {
   now?: number;
   /** The session map; a throw reads as "sessions unknown", never as "no sessions". */
   readMap?: (now: number) => Promise<FleetSessionMap>;

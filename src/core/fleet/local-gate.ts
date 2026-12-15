@@ -9,7 +9,7 @@ import { readSource, type Source } from './runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 export interface LocalGateExecResult { ok: boolean; stdout: string; stderr: string }
-export type LocalGateExec = (command: string, args: string[], cwd: string) => Promise<LocalGateExecResult>;
+type LocalGateExec = (command: string, args: string[], cwd: string) => Promise<LocalGateExecResult>;
 export interface LocalGateReport {
   verdict: 'pass' | 'fail';
   headSha: string;
@@ -17,7 +17,7 @@ export interface LocalGateReport {
   steps: { name: string; ok: boolean; seconds: number; blockers?: LocalGateBlocker[] }[];
   seconds: number;
 }
-export interface LocalGateBlocker {
+interface LocalGateBlocker {
   kind: 'branch-behind' | 'pending-check' | 'conflict' | 'failed-check' | 'unknown';
   nextStep: string;
 }
@@ -144,7 +144,7 @@ export async function runLocalGate(budgetSeconds = 180, deps: LocalGateDeps = {}
  * degrade the source without erasing valid rows, unknown stays unknown.
  */
 export interface LocalGateStepTally { name: string; runs: number; failures: number }
-export interface LocalGateLastReport { verdict: 'pass' | 'fail'; seconds: number; failedSteps: string[] }
+interface LocalGateLastReport { verdict: 'pass' | 'fail'; seconds: number; failedSteps: string[] }
 export interface LocalGateEvidence {
   source: Source;
   /** 'known' once at least one structurally valid report was read. */

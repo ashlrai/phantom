@@ -4,7 +4,7 @@ type OutcomeTaskView = OutcomeView['tasks'][number];
 
 const MAX_LISTED = 5;
 
-export interface OutcomeFailureView {
+interface OutcomeFailureView {
   headline: string;
   failedTasks: Array<{ id: string; title: string; repo: string | null; state: 'failed' | 'aborted'; runId: string | null }>;
   /** Failed tasks beyond the listed ones. */

@@ -2,7 +2,7 @@
  * Observation only. Replace the reader when the upstream modules land.
  * Shares are fractions; missing observations are null, never invented zeros.
  */
-export interface MetricsWork {
+interface MetricsWork {
   pr: string;
   template: string;
   kind: 'production' | 'exploration';

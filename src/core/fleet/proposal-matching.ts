@@ -39,7 +39,7 @@ export function blockingPendingProposalsForBacklog<T extends ProposalItemMatch>(
   );
 }
 
-export function proposalTextMentionsItemId(proposal: Pick<Proposal, 'id' | 'title' | 'summary'>, itemId: string): boolean {
+function proposalTextMentionsItemId(proposal: Pick<Proposal, 'id' | 'title' | 'summary'>, itemId: string): boolean {
   return exactItemIdRegex(itemId).test(`${proposal.id} ${proposal.title} ${proposal.summary}`);
 }
 

@@ -243,7 +243,7 @@ function seatLabel(view: BudgetView | null, seatId: string): { label: string; en
   return { label: info?.label ?? seatId, engine: info?.engine === 'claude-api' ? 'claude' : info?.engine ?? null };
 }
 
-export function DecisionView({ decision, view, now }: { decision: SeatDecision; view: BudgetView | null; now?: number }) {
+function DecisionView({ decision, view, now }: { decision: SeatDecision; view: BudgetView | null; now?: number }) {
   const chosen = decision.seatId ? seatLabel(view, decision.seatId) : null;
   return (
     <div className={styles.decision}>

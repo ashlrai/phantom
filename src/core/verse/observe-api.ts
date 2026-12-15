@@ -13,9 +13,9 @@ import { readLaneAllowance } from '../usage/lane-allowance.js';
 import { defaultResourceLiveRunsDir } from '../usage/resource-live/feed.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 
-export const OBSERVE_PATH = '/api/verse/observe';
-export const OBSERVE_SESSION_PATH = '/api/verse/observe/session';
-export const WORLD_PATH = '/api/verse/world';
+const OBSERVE_PATH = '/api/verse/observe';
+const OBSERVE_SESSION_PATH = '/api/verse/observe/session';
+const WORLD_PATH = '/api/verse/world';
 export const INTENT_PATH = '/api/verse/intent';
 
 let capacityRead: { runsDir: string; at: number; value: ReturnType<typeof readFleetResourcePlan> } | undefined;

@@ -1,11 +1,11 @@
 // Pure, browser-safe view model for the owner's orders (intent ledger) card.
 import type { OrderRow, OrdersViewV1 } from '../../../../core/verse/fleet-orders-view.js';
 
-export type OrdersState = 'unavailable' | 'empty' | 'ready';
+type OrdersState = 'unavailable' | 'empty' | 'ready';
 
 export type OrderAction = 'done' | 'dropped' | 'queued';
 
-export interface OrdersCardModel {
+interface OrdersCardModel {
   state: OrdersState;
   headline: string;
   rows: Array<{ id: string; title: string; status: string; quiet: boolean; rq: string; prs: string; actions: OrderAction[] }>;
@@ -22,7 +22,7 @@ export function orderActions(row: Pick<OrderRow, 'status' | 'stale'>): OrderActi
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-export function ordersPrText(pr: OrderRow['prs'][number]): string {
+function ordersPrText(pr: OrderRow['prs'][number]): string {
   return `${pr.repo.split('/').pop() ?? pr.repo}#${pr.number}`;
 }
 

@@ -51,7 +51,7 @@ export interface FeedbackQueuedEntry {
   kind: string;
 }
 
-export type FeedbackQueuedRead =
+type FeedbackQueuedRead =
   | { state: 'ok'; entries: FeedbackQueuedEntry[] }
   | { state: 'missing' }
   | { state: 'unavailable' };

@@ -86,7 +86,7 @@ import {
 } from '../verse/multimodel/types.js';
 
 /** Items one call may emit; the cell space is kinds × seats/engines plus advisor cells. */
-export const MULTIMODEL_OUTCOMES_BACKLOG_MAX_ITEMS = 12;
+const MULTIMODEL_OUTCOMES_BACKLOG_MAX_ITEMS = 12;
 const MULTIMODEL_OUTCOMES_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const MULTIMODEL_OUTCOMES_WINDOW_HOURS = 168;
@@ -95,7 +95,7 @@ export const MULTIMODEL_OUTCOMES_MIN_DAYS = 2;
 /** An advisor cell emits only at this many 'auto-overridden' rows... */
 export const MULTIMODEL_OUTCOMES_MIN_OVERRIDES = 3;
 /** Bounded no-follow tail; the store itself reads back only OUTCOMES_READ_MAX_BYTES. */
-export const MULTIMODEL_OUTCOMES_TAIL_BYTES = OUTCOMES_READ_MAX_BYTES;
+const MULTIMODEL_OUTCOMES_TAIL_BYTES = OUTCOMES_READ_MAX_BYTES;
 /** The fleet's own repository label: multimodel outcome evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
@@ -116,7 +116,7 @@ const LEARNED_PRIOR = 2;
 /** learning.ts's phrase gate inside learnedTilt: |tilt| below this reads as no preference. */
 const LEARNED_PHRASE_MIN = 0.15;
 
-export interface MultimodelOutcomesItemsOptions {
+interface MultimodelOutcomesItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: <home>/.ashlr/verse/multimodel/outcomes.jsonl). */
@@ -222,7 +222,7 @@ interface AdvisorMeta {
   overrideLastMs: number | null;
 }
 
-export interface MultimodelOutcomesFold {
+interface MultimodelOutcomesFold {
   /** Contract-valid rows seen inside the window — the share denominator. */
   rows: number;
   /** The production LearnedTable aggregateOutcomes computes over the in-window rows. */
@@ -344,7 +344,7 @@ export function foldMultimodelOutcomes(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface MultimodelOutcomeCell {
+interface MultimodelOutcomeCell {
   kind: 'multimodel-outcomes';
   /** 'advisor' (Auto picks overridden), 'seat' or 'engine' (learned preference gone adverse). */
   axis: 'advisor' | 'engine' | 'seat';

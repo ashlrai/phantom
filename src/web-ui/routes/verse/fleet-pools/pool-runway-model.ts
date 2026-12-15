@@ -46,7 +46,7 @@ export interface RunwayRow {
   words: string;
 }
 
-export interface OffRunway { key: string; name: string; why: string }
+interface OffRunway { key: string; name: string; why: string }
 
 export interface PoolRunway {
   rows: RunwayRow[];

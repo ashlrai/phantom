@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-board-mcp.js';
 
 export type FleetBusBoardArgs = AgentBusBoardArgs;
-export type FleetBusBoardDeps = AgentBusBoardDeps;
-export type FleetBusBoardResult = AgentBusBoardResult;
+type FleetBusBoardDeps = AgentBusBoardDeps;
+type FleetBusBoardResult = AgentBusBoardResult;
 
 /** Validate MCP arguments into the shared board digest — the shared core parser. */
 export function parseFleetBusBoardArgs(args: Record<string, unknown>): FleetBusBoardArgs | null {

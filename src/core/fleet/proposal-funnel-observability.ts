@@ -8,7 +8,7 @@ import {
   isCancelledDispatchProductionEvent,
 } from './dispatch-production-ledger.js';
 
-export type ProposalFunnelWithheldReason =
+type ProposalFunnelWithheldReason =
   | 'source-missing'
   | 'source-degraded'
   | 'sample-limit-exceeded'
@@ -30,7 +30,7 @@ export type ProposalFunnelBlocker =
   | 'identity-unavailable'
   | 'identity-conflict';
 
-export type ProposalFunnelDiagnosticHint =
+type ProposalFunnelDiagnosticHint =
   | 'keep-routing'
   | 'collect-attempts'
   | 'repair-proposal-capture'
@@ -96,7 +96,7 @@ export interface ProposalFunnelObservability {
   diagnosticHint: ProposalFunnelDiagnosticHint;
 }
 
-export interface BuildProposalFunnelObservabilityInput {
+interface BuildProposalFunnelObservabilityInput {
   events: readonly DispatchProductionEvent[];
   sourceQuality: DispatchProductionSourceQuality;
   windowMs: number;

@@ -9,7 +9,7 @@ import { resolveDropJobRoot } from './drop-job-writer.js';
 import { readSource } from './runs-parked-queue.js';
 import { ledgerEventName, ledgerJobId, ledgerPhase, ledgerPrUrl } from './empty-cause.js';
 
-export type BetAuditStatus = 'lost' | 'queued' | 'claimed' | 'launched' | 'published' | 'merged';
+type BetAuditStatus = 'lost' | 'queued' | 'claimed' | 'launched' | 'published' | 'merged';
 export interface BetAuditRow {
   id: string;
   repo: string;
@@ -18,8 +18,8 @@ export interface BetAuditRow {
   status: BetAuditStatus;
   url: string | null;
 }
-export interface BetAuditOutputFile { name: string; text: string }
-export interface BetAuditInput {
+interface BetAuditOutputFile { name: string; text: string }
+interface BetAuditInput {
   /** supervisor/out.<YYYYMMDDTHHMM>.txt file names with their contents. */
   outputs: readonly BetAuditOutputFile[];
   /** queue/router-queue.md contents, null when absent or unreadable. */
@@ -32,7 +32,7 @@ export interface BetAuditInput {
   now?: number;
 }
 export interface BetAuditOptions { hours?: number; now?: () => number }
-export interface BetAuditReport {
+interface BetAuditReport {
   schema: 'fleet.bet-audit.v1';
   generatedAt: string;
   hours: number;

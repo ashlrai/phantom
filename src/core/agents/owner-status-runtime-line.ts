@@ -17,7 +17,7 @@ import { defaultRuntimeIdentityDeps, readRuntimeIdentity, sanitizeIdentityText, 
 export const RUNTIME_LINE_MAX_CHARS = 240;
 /** readChannelHealth can spend ~2 s per pgrep; cap the whole read so the
  * answer never waits on the slowest evidence. */
-export const RUNTIME_HEALTH_TIMEOUT_MS = 3_000;
+const RUNTIME_HEALTH_TIMEOUT_MS = 3_000;
 
 const CHANNEL_LABELS: ReadonlyArray<readonly [ChannelName, string]> = [['slack', 'Slack'], ['imessage', 'iMessage']];
 /** A user-home path from any account, not just the running one. */

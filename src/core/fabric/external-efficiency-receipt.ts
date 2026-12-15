@@ -36,11 +36,11 @@ const UNSIGNED_KEYS = [
 ] as const;
 const RECEIPT_KEYS = [...UNSIGNED_KEYS, 'receiptDigest'] as const;
 
-export type ExternalEfficiencySourceProduct =
+type ExternalEfficiencySourceProduct =
   | 'ashlr-plugin'
   | '@ashlr/core-efficiency';
 
-export type ExternalEfficiencyAccountingMethod =
+type ExternalEfficiencyAccountingMethod =
   | 'provider-usage-v1'
   | 'chars-div-4-v1'
   | 'mixed-v1';
@@ -69,7 +69,7 @@ export interface ExternalEfficiencyReceiptV1 extends ExternalEfficiencyReceiptUn
   receiptDigest: string;
 }
 
-export type ExternalEfficiencyReceiptReason =
+type ExternalEfficiencyReceiptReason =
   | 'efficiency-receipt-accepted'
   | 'invalid-input'
   | 'receipt-not-canonical'
@@ -95,7 +95,7 @@ interface ObservationBoundary {
   promotionEligible: false;
 }
 
-export type ExternalEfficiencyReceiptObservation = ObservationBoundary & (
+type ExternalEfficiencyReceiptObservation = ObservationBoundary & (
   | {
     state: 'accepted';
     reason: 'efficiency-receipt-accepted';

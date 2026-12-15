@@ -18,7 +18,7 @@ import { ChevronIcon, SearchIcon } from '../verse-icons.js';
 import { turnTitle, type TurnBlock, type TurnMatch } from './turn-model.js';
 import styles from './chat.module.css';
 
-export interface TranscriptNavProps {
+interface TranscriptNavProps {
   turns: readonly TurnBlock[];
   query: string;
   onQuery: (value: string) => void;

@@ -114,7 +114,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the closed cell set bounds the total well under this. */
-export const SELFHEAL_BACKLOG_MAX_ITEMS = 12;
+const SELFHEAL_BACKLOG_MAX_ITEMS = 12;
 const SELFHEAL_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const SELFHEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -122,7 +122,7 @@ export const SELFHEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * Future-skew ceiling on journal timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift.
  */
-export const SELFHEAL_FUTURE_SKEW_MS = 60_000;
+const SELFHEAL_FUTURE_SKEW_MS = 60_000;
 /** Evidence rows one cell needs inside the window… */
 export const SELFHEAL_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -132,10 +132,10 @@ export const SELFHEAL_MIN_DAYS = 2;
  * before appending and rotates to a single .1 generation, so 2 MiB covers
  * a whole file plus headroom; four bounded reads stay under 8 MiB total.
  */
-export const SELFHEAL_TAIL_BYTES = 2 * 1024 * 1024;
+const SELFHEAL_TAIL_BYTES = 2 * 1024 * 1024;
 /** Journal paths under the runs dir: the watchdog's verdict log and its launchd stderr capture. */
-export const SELFHEAL_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.log';
-export const SELFHEAL_LAUNCHD_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.launchd.log';
+const SELFHEAL_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.log';
+const SELFHEAL_LAUNCHD_LOG_RELATIVE = 'watch/dispatchd-stale-selfheal.launchd.log';
 /** The repository name the machinery serves; the gate matches on it. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -149,7 +149,7 @@ const WATCH_LABEL = 'ai.ashlr.dispatchd';
 /** WATCH_LABEL with regex metacharacters escaped, for the pinned-body patterns. */
 const WATCH_LABEL_RE = WATCH_LABEL.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-export interface SelfhealItemsOptions {
+interface SelfhealItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding watch/; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */
@@ -216,7 +216,7 @@ function verdictFields(reason: string, ageRaw: string, pidRaw: string, etimeRaw:
 }
 
 /** One validated verdict-journal row. */
-export interface SelfhealRow {
+interface SelfhealRow {
   atMs: number;
   utcDay: string;
   kind: 'kick' | 'skip' | 'stopped' | 'state-lost';
@@ -231,14 +231,14 @@ export interface SelfhealRow {
 }
 
 /** One validated launchd-stderr ERROR row. */
-export interface SelfhealErrorRow {
+interface SelfhealErrorRow {
   atMs: number;
   utcDay: string;
   excType: string;
   message: string;
 }
 
-export interface SelfhealParse {
+interface SelfhealParse {
   rows: SelfhealRow[];
   errors: SelfhealErrorRow[];
   /** Timestamped lines that failed the writer's contract, across both journals. */
@@ -328,7 +328,7 @@ export function parseSelfhealJournals(texts: { verdict: string; launchd: string 
 // ---------------------------------------------------------------------------
 
 /** Per-cell evidence accumulated inside the window. */
-export interface SelfhealCell {
+interface SelfhealCell {
   kind: 'restart' | 'throttle-hourly' | 'heartbeat-blind' | 'state-lost' | 'backoff-stopped' | 'watchdog-error';
   /** Cell discriminator: the kick reason for restart cells, the status word folded into state-lost is kept in statusCounts instead. */
   key: string;
@@ -361,7 +361,7 @@ export interface SelfhealCell {
   sampleOverflow: boolean;
 }
 
-export interface SelfhealFold {
+interface SelfhealFold {
   /** Recurring cells only, sorted rows-desc then kind rank then key. */
   cells: SelfhealCell[];
   /** Every in-window cell, recurring or not — exposed for tests and diagnostics. */

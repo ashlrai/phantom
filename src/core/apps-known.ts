@@ -28,11 +28,10 @@ import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { scanBusInbox } from './fleet/bus-inbox.js';
 
-export const KNOWN_APP_IDS = ['phantom', 'claude', 'codex', 'chatgpt', 'cursor', 'grok', 'devin', 'safari'] as const;
-export type KnownAppId = (typeof KNOWN_APP_IDS)[number];
+type KnownAppId = 'phantom' | 'claude' | 'codex' | 'chatgpt' | 'cursor' | 'grok' | 'devin' | 'safari';
 
 /** What kind of app it is, for agents: typed, unlike the plain-words `role`. */
-export type AppKind = 'agent-app' | 'browser' | 'ide' | 'phantom';
+type AppKind = 'agent-app' | 'browser' | 'ide' | 'phantom';
 
 export interface KnownApp {
   id: KnownAppId;
@@ -78,8 +77,8 @@ export function ownerBrowserQuitReason(...targets: Array<string | null | undefin
 // Probe
 // ---------------------------------------------------------------------------
 
-export interface LocatedApp { path: string; bundleId: string | null }
-export interface ProbeProcess { pid: number; rssKb: number; path: string }
+interface LocatedApp { path: string; bundleId: string | null }
+interface ProbeProcess { pid: number; rssKb: number; path: string }
 
 /**
  * Injectable host reads. Each method may throw; that column becomes unknown
@@ -131,7 +130,7 @@ export function parseLsBundlePath(text: string): string | null {
 }
 
 /** What `lsappinfo info -only lastActivationTime <asn>` said: a local time, "never", or unreadable. */
-export type LsLastActivation = { state: 'at'; ms: number } | { state: 'never' } | { state: 'unknown' };
+type LsLastActivation = { state: 'at'; ms: number } | { state: 'never' } | { state: 'unknown' };
 
 /**
  * Parses `"lastActivationTime"="2026/11/18 14:12:42 ..."` (lsappinfo's own local-time
@@ -181,7 +180,7 @@ export function defaultMacAppsProbe(platform = process.platform): MacAppsProbe |
 }
 
 /** Where each bundle may live. Safari ships in the system cryptex on current macOS. */
-export function candidatePaths(app: KnownApp, home = homedir()): string[] {
+function candidatePaths(app: KnownApp, home = homedir()): string[] {
   const dirs = ['/Applications', join(home, 'Applications'), ...(app.id === 'safari' ? ['/System/Cryptexes/App/System/Applications', '/System/Applications'] : [])];
   return app.bundles.flatMap(b => dirs.map(d => join(d, b)));
 }
@@ -190,7 +189,7 @@ export function candidatePaths(app: KnownApp, home = homedir()): string[] {
 // Report
 // ---------------------------------------------------------------------------
 
-export type MacAppAction = 'open' | 'focus';
+type MacAppAction = 'open' | 'focus';
 
 export interface MacAppRow {
   id: KnownAppId;
@@ -222,10 +221,10 @@ export interface MacAppRow {
   lastAction: MacAppLastAction | null;
 }
 
-export interface MacAppLastAction { action: string; outcome: string; at: string }
+interface MacAppLastAction { action: string; outcome: string; at: string }
 
 /** Coverage of the apps-control feed read behind every row's `lastAction`, straight from the bus scan: an unreadable or partially damaged feed never passes "no recorded action" off as fact. */
-export interface MacAppsLastActionsCoverage {
+interface MacAppsLastActionsCoverage {
   /** 'missing' is a verified-empty feed — every `lastAction` null is proven; 'unavailable' leaves every `lastAction` unproven, never "none on record". */
   source: 'missing' | 'available' | 'unavailable';
   /** Damaged feed rows the scan skipped; their actions are unprovable, so a nonzero count means the per-app map may be incomplete. */
@@ -233,7 +232,7 @@ export interface MacAppsLastActionsCoverage {
 }
 
 /** The latest acted-on result per known app plus the feed coverage that proves it. */
-export interface MacAppLastActions extends MacAppsLastActionsCoverage {
+interface MacAppLastActions extends MacAppsLastActionsCoverage {
   /** Latest acted-on result per known app, from readable feed rows only. */
   actions: Map<KnownAppId, MacAppLastAction>;
 }
@@ -377,13 +376,13 @@ export function formatMacApps(report: MacAppsReport, now: number = Date.now()): 
 export const MEMORY_PRESSURES = ['normal', 'warning', 'critical'] as const;
 export type MemoryPressureInput = (typeof MEMORY_PRESSURES)[number];
 
-export interface AppsSuggestion {
+interface AppsSuggestion {
   id: KnownAppId; name: string; pid: number | null; memoryMb: number;
   /** The command that closes it, or null when it is the owner's app to close by hand. */
   command: string | null;
 }
 
-export interface AppsSuggestReport {
+interface AppsSuggestReport {
   schema: 'phm.apps.suggest/1';
   version: 1;
   /** The pressure the caller gave; `unknown` when none was given. Never measured here. */

@@ -23,14 +23,14 @@ import { MEMORY_BENCHMARK_HELD_OUT, MEMORY_BENCHMARK_HELD_OUT_ABSENT, MEMORY_BEN
   MEMORY_BENCHMARK_FRESH, MEMORY_BENCHMARK_FRESH_ABSENT, MEMORY_BENCHMARK_SECOND_FRESH, MEMORY_BENCHMARK_SECOND_FRESH_ABSENT,
   type MemoryBenchmarkHeldOutFact } from './memory-benchmark-heldout.js';
 
-export const MEMORY_BENCHMARK_PROTOCOL = 'phantom-memory-benchmark-v2';
+const MEMORY_BENCHMARK_PROTOCOL = 'phantom-memory-benchmark-v2';
 export const MEMORY_BENCHMARK_DIMENSIONS = ['retrieval', 'contradiction', 'temporal', 'withdrawal', 'task', 'agent-writes'] as const;
-export const MEMORY_BENCHMARK_AGENT_WRITE_KINDS = ['near-duplicate', 'silent-contradiction', 'stale-code', 'weak-evidence', 'secret-write', 'cosmetic-edit'] as const;
-export type MemoryBenchmarkDimension = typeof MEMORY_BENCHMARK_DIMENSIONS[number];
+const MEMORY_BENCHMARK_AGENT_WRITE_KINDS = ['near-duplicate', 'silent-contradiction', 'stale-code', 'weak-evidence', 'secret-write', 'cosmetic-edit'] as const;
+type MemoryBenchmarkDimension = typeof MEMORY_BENCHMARK_DIMENSIONS[number];
 /** held-out and unseen queries come from separately written sets that ranking must not be tuned against; unseen was written after the vocabulary froze. */
-export type MemoryBenchmarkDifficulty = 'lexical' | 'inflected' | 'paraphrase' | 'absent' | 'held-out' | 'held-out-absent' | 'unseen' | 'unseen-absent' | 'fresh' | 'fresh-absent' | 'second-fresh' | 'second-fresh-absent'
+type MemoryBenchmarkDifficulty = 'lexical' | 'inflected' | 'paraphrase' | 'absent' | 'held-out' | 'held-out-absent' | 'unseen' | 'unseen-absent' | 'fresh' | 'fresh-absent' | 'second-fresh' | 'second-fresh-absent'
   | 'writes-tuning' | 'writes-validation';
-export interface MemoryBenchmarkExpectation {
+interface MemoryBenchmarkExpectation {
   status?: MemoryContextPack['status'];
   /** Fact texts that must reach the model-facing pack text. */
   required: string[];
@@ -45,8 +45,8 @@ export interface MemoryBenchmarkExpectation {
   /** The honest answer must say that recorded facts disagree. */
   disagreement?: boolean;
 }
-export interface MemoryBenchmarkStep { snapshot: MemorySnapshot; query: MemoryPackQuery; options?: MemoryPackOptions; expect: MemoryBenchmarkExpectation }
-export interface MemoryBenchmarkCase {
+interface MemoryBenchmarkStep { snapshot: MemorySnapshot; query: MemoryPackQuery; options?: MemoryPackOptions; expect: MemoryBenchmarkExpectation }
+interface MemoryBenchmarkCase {
   id: string; dimension: MemoryBenchmarkDimension; difficulty?: MemoryBenchmarkDifficulty; why: string;
   /** Set when the expected outcome depends on an open owner decision; reported, never scored. */
   pendingDecision?: string;
@@ -308,7 +308,7 @@ function expandScenario(scenario: MemoryBenchmarkAgentScenario, seed: string): M
       source: { ...write.source, locator: expand(write.source.locator), quote: expand(write.source.quote) } })),
     ...(scenario.codeChanges ? { codeChanges: scenario.codeChanges.map(change => ({ ...change, before: expand(change.before), after: expand(change.after) })) } : {}) };
 }
-export function memoryBenchmarkAgentWriteCases(set: readonly MemoryBenchmarkAgentScenario[], label: 'tuning' | 'validation'): MemoryBenchmarkCase[] {
+function memoryBenchmarkAgentWriteCases(set: readonly MemoryBenchmarkAgentScenario[], label: 'tuning' | 'validation'): MemoryBenchmarkCase[] {
   return set.map(scenario => expandScenario(scenario, `${label}:${scenario.id}`)).flatMap(scenario => scenario.questions.map((question, index): MemoryBenchmarkCase => {
     const writes = scenario.writes.filter(write => write.day <= question.day).sort((a, b) => a.day - b.day || (a.id < b.id ? -1 : 1));
     const events = new Map<string, MemoryFactEvent>();
@@ -345,18 +345,18 @@ export function memoryBenchmarkCases(): MemoryBenchmarkCase[] {
 
 // ---- scoring ----
 export type MemoryBenchmarkBuilder = (snapshot: unknown, query: unknown, options?: unknown) => MemoryContextPack;
-export interface MemoryBenchmarkStepResult {
+interface MemoryBenchmarkStepResult {
   pass: boolean; failures: string[]; status: MemoryContextPack['status'];
   requiredFound: number; requiredTotal: number; firstRequiredRank: number | null; extraneousItems: number; forbiddenLeaks: number;
   conflictsSurfaced: number; conflictsTotal: number; packBytes: number; requiredTextBytes: number; receiptForeignEventIds: number;
   /** Facts served beyond the first from a group that says the same thing. */
   duplicateWaste: number;
 }
-export interface MemoryBenchmarkCaseResult {
+interface MemoryBenchmarkCaseResult {
   id: string; dimension: MemoryBenchmarkDimension; difficulty: MemoryBenchmarkDifficulty | null; pendingDecision: string | null;
   pass: boolean; steps: MemoryBenchmarkStepResult[];
 }
-export interface MemoryBenchmarkSummary {
+interface MemoryBenchmarkSummary {
   cases: number; passed: number; passRate: number; steps: number; stepsPassed: number;
   /** Retrieval: share of required facts present, rank-1 share and mean reciprocal rank over steps with required facts. */
   recall: number; hitAt1: number; mrr: number;

@@ -6,12 +6,12 @@ export const MAX_RESOURCE_SOURCES = 512;
 export const MAX_RESOURCE_GROUPS = 12;
 export const MAX_RESOURCE_CACHE = 2048;
 
-export interface ReportedTool {
+interface ReportedTool {
   label: string;
   mcp: boolean;
   state: 'completed' | 'pending' | 'failed' | 'unknown';
 }
-export interface ResourceToolGroup {
+interface ResourceToolGroup {
   label: string;
   calls: number;
   pending: number;

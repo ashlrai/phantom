@@ -52,7 +52,7 @@ export function hotFileHits(
     .sort((a, b) => b.dirtyPrs - a.dirtyPrs || a.path.localeCompare(b.path));
 }
 
-export interface DropJobPreflight {
+interface DropJobPreflight {
   warnings: { path: string; dirtyPrs: number; prNumbers: number[] }[];
   hotFiles: { path: string; dirtyPrs: number; openPrs: number }[];
 }

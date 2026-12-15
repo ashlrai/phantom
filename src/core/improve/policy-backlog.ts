@@ -52,10 +52,10 @@ import { suggestOutcomePolicy, type PolicySuggestion } from '../fleet/policy-sug
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 
 /** Items one call may emit; the suggestion lists are each capped at eight upstream. */
-export const FLEET_POLICY_MAX_ITEMS = 8;
+const FLEET_POLICY_MAX_ITEMS = 8;
 const FLEET_POLICY_ITEM_HARD_MAX = 25;
 /** Outcome-cohort window; matches the weekly self-report and orchestrate cadence the suggestions were designed for. */
-export const FLEET_POLICY_WINDOW_HOURS = 168;
+const FLEET_POLICY_WINDOW_HOURS = 168;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Evidence references named inside one item prompt before the remainder is summarized. */
@@ -63,7 +63,7 @@ const PROMPT_EVIDENCE_MAX = 10;
 /** The fleet's own repository label: policy advice is this repo's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface FleetPolicyItemsOptions {
+interface FleetPolicyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Jobs ledger override (default: <runsDir>/metrics/jobs.jsonl). */

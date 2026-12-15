@@ -123,9 +123,9 @@ const TAILNET_CAP = 8;
 
 export type FleetRecheckState = 'VERIFIED' | 'UNKNOWN' | 'BLOCKED';
 
-export type FleetRecheckRuntime = RuntimeIdentity;
+type FleetRecheckRuntime = RuntimeIdentity;
 
-export interface FleetRecheckBridge {
+interface FleetRecheckBridge {
   channel: 'slack' | 'imessage';
   state: 'LIVE' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
   runtimeHost: string | null;
@@ -150,7 +150,7 @@ export interface FleetRecheckBridge {
   unansweredCount?: number | null;
 }
 
-export interface FleetRecheckClaim {
+interface FleetRecheckClaim {
   id: string;
   owner: string;
   state: 'RUNNING' | 'ASSIGNED' | 'VERIFIED';
@@ -161,7 +161,7 @@ export interface FleetRecheckClaim {
   coordinationClaim?: RecheckCoordinationClaim | null;
 }
 
-export interface FleetRecheckTask {
+interface FleetRecheckTask {
   state: FleetRecheckState;
   source: string;
   asOf: string;
@@ -187,7 +187,7 @@ export interface FleetRecheckTask {
   missing: string[];
 }
 
-export interface FleetRecheckClaims {
+interface FleetRecheckClaims {
   state: FleetRecheckState;
   source: string;
   asOf: string;

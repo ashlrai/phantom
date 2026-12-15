@@ -17,15 +17,15 @@ export const MAX_BATCH = 8;
 /** Largest declared `size<=` that still counts as a small task. */
 const SMALL_SIZE = 200;
 
-export type KeepReason = 'P0' | 'frontier' | 'fixup' | 'leader' | 'not small' | 'alone';
-export interface CoalesceBatch {
+type KeepReason = 'P0' | 'frontier' | 'fixup' | 'leader' | 'not small' | 'alone';
+interface CoalesceBatch {
   id: string; repo: string; pool: string; tier: string; priority: string;
   /** Ids of the READY lines this batch replaces, in queue order. */
   replaces: string[];
   line: string;
   prompt: string;
 }
-export interface CoalesceReport {
+interface CoalesceReport {
   schema: 'phantom.queue-coalesce.v1';
   batches: CoalesceBatch[];
   /** READY lines left unchanged, with the plain reason. */

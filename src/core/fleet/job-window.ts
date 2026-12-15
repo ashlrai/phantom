@@ -51,7 +51,7 @@ export interface JobWindowFacts {
   since?: number | null;
 }
 
-export interface JobWindowFact { label: string; value: string }
+interface JobWindowFact { label: string; value: string }
 
 export interface FleetJobWindowV1 {
   schema: typeof JOB_WINDOW_SCHEMA;

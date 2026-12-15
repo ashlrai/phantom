@@ -34,7 +34,7 @@ import {
 import type { ApprovedPage, NativeActSpec, NativeQuery } from './native-browser.js';
 import type { BrowserScreenshot } from './send-to-chat.js';
 
-export interface BrowserExecutorCapabilities {
+interface BrowserExecutorCapabilities {
   screenshot: boolean;
   text: boolean;
   console: boolean;
@@ -49,7 +49,7 @@ export interface BrowserClip {
   height: number;
 }
 
-export interface BrowserTabSummary {
+interface BrowserTabSummary {
   id: string;
   index: number;
   url: string | null;
@@ -260,7 +260,7 @@ function parseClip(value: unknown): BrowserClip | null | undefined {
   return x !== null && y !== null && w !== null && h !== null && w >= 1 && h >= 1 ? { x, y, width: w, height: h } : null;
 }
 
-export function parseConfirmArgs(args: unknown): VerseBrowserConfirmRequest | null {
+function parseConfirmArgs(args: unknown): VerseBrowserConfirmRequest | null {
   if (!isRecord(args)) return null;
   const s = (key: string, max: number): string | null => (typeof args[key] === 'string' ? (args[key] as string).slice(0, max) : null);
   const action = s('action', 200);

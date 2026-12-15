@@ -18,7 +18,7 @@
 export const BRAND_IDS = ['claude', 'codex', 'grok', 'devin', 'gemini', 'cursor', 'local', 'generic'] as const;
 export type BrandId = (typeof BRAND_IDS)[number];
 
-export interface BrandLayer {
+interface BrandLayer {
   d: string;
   /** null = currentColor. */
   fill: string | null;
@@ -27,7 +27,7 @@ export interface BrandLayer {
   opacity?: number;
 }
 
-export interface BrandSpec {
+interface BrandSpec {
   id: BrandId;
   /** Product name shown beside the mark. */
   label: string;

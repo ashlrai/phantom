@@ -5,7 +5,7 @@ import { validateBusEnvelope, type BusEnvelope } from '../bus-envelope.js';
 import { withCodexPeersSession, type UntrustedPeerInbox, type LocusPeersEndpoint } from './codex-peers.js';
 import { withGrokPeersSession } from './grok-peers.js';
 
-export interface BusPeerRelayOptions {
+interface BusPeerRelayOptions {
   /** Trusted caller supplies routing; peer text never selects the destination. */
   to: string;
   busOptions?: BusInboxOptions;

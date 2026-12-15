@@ -89,12 +89,12 @@ import { pickGraderPaths, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the adverse-class set is small and closed. */
-export const PICK_GRADES_BACKLOG_MAX_ITEMS = 4;
+const PICK_GRADES_BACKLOG_MAX_ITEMS = 4;
 const PICK_GRADES_BACKLOG_ITEM_HARD_MAX = 10;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const PICK_GRADES_WINDOW_HOURS = 168;
 /** A class emits only at this many distinct graded picks inside the window... */
-export const PICK_GRADE_MIN_GRADES = 3;
+const PICK_GRADE_MIN_GRADES = 3;
 /** ...spread across at least this many distinct UTC days. */
 export const PICK_GRADE_MIN_DAYS = 2;
 /**
@@ -126,7 +126,7 @@ const MAX_PROMPT_TALLIES = 4;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface PickGradesItemsOptions {
+interface PickGradesItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home for the grader's ~/.ashlr/picks resolution (default: os.homedir()). */
@@ -161,7 +161,7 @@ const isoOrNull = (ms: number | null): string | null => ms === null ? null : new
 // ---------------------------------------------------------------------------
 
 /** The adverse classes a 7d grade can land in; anything closer is context. */
-export type PickGradeClass = 'over-predicted' | 'under-predicted';
+type PickGradeClass = 'over-predicted' | 'under-predicted';
 
 /** One journal row that passed the writer's contract. */
 export interface PickGradeRow {
@@ -222,7 +222,7 @@ export function classifyPickGrade(row: PickGradeRow): PickGradeClass | null {
 /** The writer's hit rule, re-derived so prompts quote it rather than trusting the flag. */
 const isHit = (row: PickGradeRow): boolean => (row.predicted >= 0.5) === (row.realized >= 0.5);
 
-export interface PickGradeTally {
+interface PickGradeTally {
   /** Sanitized recorded text (a fixed prediction-band label). */
   text: string;
   count: number;
@@ -249,7 +249,7 @@ export interface PickGradeCell {
 }
 
 /** Window-wide counts quoted inside every prompt — the honest denominator. */
-export interface PickGradesWindow {
+interface PickGradesWindow {
   /** Dated in-window 7d grades — the only rows cells read. */
   graded7d: number;
   /** Dated in-window 24h grades — context only, never cells. */

@@ -28,10 +28,10 @@ import { keyHint } from '../shell/command-keys.js';
 export type PatchLayout = 'unified' | 'split';
 
 /** Rows rendered before "Show all". */
-export const ROW_LIMIT = 3_000;
+const ROW_LIMIT = 3_000;
 const PAGE = 20;
 
-export interface PatchViewProps {
+interface PatchViewProps {
   path: string;
   text: string;
   truncated: boolean;

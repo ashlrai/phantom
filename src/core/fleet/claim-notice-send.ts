@@ -32,7 +32,7 @@ import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic }
 
 /** A durable outcome ('posted' or a transport-level duplicate) is `ok`; the
  * dedupeKey is ledgered. Anything else retries next pass. */
-export type ClaimNoticeSendOutcome = { ok: true; receipt?: string } | { ok: false; reason?: string };
+type ClaimNoticeSendOutcome = { ok: true; receipt?: string } | { ok: false; reason?: string };
 /** `dedupeKey` is the notice's stable identity: transports that support
  * idempotent ids should derive their send id from it so a retried send of
  * the same logical notice cannot post twice. */
@@ -65,7 +65,7 @@ export interface ClaimNoticeSendDeps {
   dryRun?: boolean;
 }
 
-export interface ClaimNoticeDelivery {
+interface ClaimNoticeDelivery {
   threadKey: string;
   state: ClaimThreadNotice['state'];
   dedupeKey: string;
@@ -201,7 +201,7 @@ export function claimNoticeDir(runsRoot?: string): string {
   return runsRoot ?? dirname(dirname(defaultStatePath()));
 }
 
-export interface ClaimNoticePaths {
+interface ClaimNoticePaths {
   bindings: string;
   sent: string;
   prev: string;

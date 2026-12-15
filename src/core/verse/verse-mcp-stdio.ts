@@ -52,7 +52,7 @@ export interface VerseMcpStdioIo {
   fetch: typeof fetch;
 }
 
-export interface VerseMcpCredential {
+interface VerseMcpCredential {
   url: string;
   token: string;
 }
@@ -89,7 +89,7 @@ async function chatOfParent(io: VerseMcpStdioIo, runningFile: string): Promise<s
 }
 
 /** This bridge's credential right now, or null (see the file header). */
-export async function resolveVerseMcpCredential(io: VerseMcpStdioIo): Promise<VerseMcpCredential | null> {
+async function resolveVerseMcpCredential(io: VerseMcpStdioIo): Promise<VerseMcpCredential | null> {
   const file = io.env[VERSE_MCP_TOKEN_FILE_ENV];
   if (typeof file === 'string' && file.startsWith('/')) return readTokenFile(io, file);
   if (io.env[VERSE_MCP_RESOLVE_ENV] === 'parent') {
@@ -105,7 +105,7 @@ export async function resolveVerseMcpCredential(io: VerseMcpStdioIo): Promise<Ve
 const OFF_MESSAGE = 'Phantom tools are not available to this turn (they are switched off for this chat, or the turn has ended). Ask the operator to switch them on in the chat\'s Agent tools.';
 
 /** What the bridge answers by itself when it has no live credential. */
-export function offlineAnswer(message: Record<string, unknown>): Record<string, unknown> | null {
+function offlineAnswer(message: Record<string, unknown>): Record<string, unknown> | null {
   const id = message['id'];
   if (typeof id !== 'string' && typeof id !== 'number') return null;
   const params = isRecord(message['params']) ? message['params'] : {};

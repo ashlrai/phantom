@@ -85,31 +85,31 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the repo's bucket set is closed at three. */
-export const BRANCH_GARDENER_MAX_ITEMS = 8;
+const BRANCH_GARDENER_MAX_ITEMS = 8;
 const BRANCH_GARDENER_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const BRANCH_GARDENER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BRANCH_GARDENER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on journal `at` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: an event stamped
  * further ahead than the evaluation time is corrupt or replayed
  * evidence and never reaches a tally.
  */
-export const BRANCH_GARDENER_FUTURE_SKEW_MS = 60_000;
+const BRANCH_GARDENER_FUTURE_SKEW_MS = 60_000;
 /**
  * Flag observations for one branch must span at least this long before the
  * branch counts as stranded — roughly four gardener passes, so a branch
  * flagged and resolved inside a day never queues a session.
  */
-export const BRANCH_GARDENER_STRANDED_SPAN_MS = 24 * 60 * 60 * 1000;
+const BRANCH_GARDENER_STRANDED_SPAN_MS = 24 * 60 * 60 * 1000;
 /** Distinct persisting branches a repo needs before the stranded bucket emits. */
 export const BRANCH_GARDENER_STRANDED_MIN_BRANCHES = 2;
 /** `failed-or-uncertain` rows a repo needs inside the window… */
-export const BRANCH_GARDENER_DELETEFAIL_ROWS = 3;
+const BRANCH_GARDENER_DELETEFAIL_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const BRANCH_GARDENER_DELETEFAIL_DAYS = 2;
+const BRANCH_GARDENER_DELETEFAIL_DAYS = 2;
 /** Distinct UTC days a repo's result errors must span before the audit bucket emits. */
-export const BRANCH_GARDENER_AUDITERR_DAYS = 2;
+const BRANCH_GARDENER_AUDITERR_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Branch names quoted inside one prompt before the remainder is summarized. */
@@ -125,7 +125,7 @@ const JOURNAL_EVENTS = new Set(['plan', 'delete-intent', 'deleted', 'result']);
 
 type Bucket = 'stranded' | 'delete-uncertain' | 'audit-error';
 
-export interface BranchGardenerItemsOptions {
+interface BranchGardenerItemsOptions {
   /** Backlog target in owner/name form; journal rows must name the same repository. */
   repo: string;
   /** Journal override (default: <runsDir>/metrics/branch-gardener.jsonl). */
@@ -191,7 +191,7 @@ function parseBranchRow(value: unknown): BranchRow | null {
  * then dropped: they repeat classifications the `result` event already
  * carries authoritatively.
  */
-export function parseBranchGardenerJournal(text: string): ResultEvent[] {
+function parseBranchGardenerJournal(text: string): ResultEvent[] {
   const events: ResultEvent[] = [];
   for (const line of text.split('\n')) {
     const trimmed = line.trim();
@@ -271,7 +271,7 @@ const newRepoFold = (): RepoFold => ({
  * the evaluation time plus the sibling feeds' future skew — or naming
  * another repository contribute nothing.
  */
-export function foldBranchGardenerEvents(
+function foldBranchGardenerEvents(
   events: readonly ResultEvent[],
   repo: string,
   nowMs: number,

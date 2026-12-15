@@ -16,9 +16,9 @@ import type {
   CommsDiagnoseDeps, CommsDiagnoseToolResult,
 } from '../core/comms/diagnose-mcp.js';
 
-export type FleetCommsDiagnoseArgs = Record<string, never>;
+type FleetCommsDiagnoseArgs = Record<string, never>;
 export type FleetCommsDiagnoseDeps = CommsDiagnoseDeps;
-export type FleetCommsDiagnoseResult = CommsDiagnoseToolResult;
+type FleetCommsDiagnoseResult = CommsDiagnoseToolResult;
 
 /** Validate MCP arguments into the shared diagnose read — the shared core parser. */
 export function parseFleetCommsDiagnoseArgs(args: Record<string, unknown>): FleetCommsDiagnoseArgs | null {

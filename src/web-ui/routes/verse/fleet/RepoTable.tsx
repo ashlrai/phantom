@@ -30,7 +30,7 @@ const HOLD_WORD: Record<RepoHold['kind'], string> = {
   cooldown: 'Cooling down',
 };
 
-export function holdText(hold: RepoHold, now: number): string {
+function holdText(hold: RepoHold, now: number): string {
   const until = hold.until ? Date.parse(hold.until) : NaN;
   const left = Number.isFinite(until) ? Math.max(0, until - now) : null;
   const tail = left === null ? 'until resumed' : left < 3_600_000 ? `${formatMetric(Math.ceil(left / 60_000))}m left` : `${formatMetric(Math.round(left / 3_600_000))}h left`;

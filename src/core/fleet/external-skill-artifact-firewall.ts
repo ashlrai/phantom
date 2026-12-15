@@ -94,8 +94,8 @@ export const EXTERNAL_SKILL_ARTIFACT_CLASSES = [
 export type ExternalSkillArtifactClassV1 =
   typeof EXTERNAL_SKILL_ARTIFACT_CLASSES[number];
 
-export type ExternalSkillArtifactKindV1 = 'directory' | 'file' | 'symlink';
-export type ExternalSkillArtifactModeV1 = '040000' | '100644' | '100755' | '120000';
+type ExternalSkillArtifactKindV1 = 'directory' | 'file' | 'symlink';
+type ExternalSkillArtifactModeV1 = '040000' | '100644' | '100755' | '120000';
 
 export interface ExternalSkillArtifactClassCountV1 {
   artifactClass: ExternalSkillArtifactClassV1;

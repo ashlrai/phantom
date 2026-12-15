@@ -21,7 +21,7 @@ import type {
  * structural subset of router.weight-proposals.v1 and
  * router.tune.report.v1 the renderer reads.
  */
-export interface CommunitySeatsReportFields {
+interface CommunitySeatsReportFields {
   community_seats_state: CommunitySeatsState | 'unreported';
   community_seats_truncated: boolean;
   community_seats_ignored: number | null;

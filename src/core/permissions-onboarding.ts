@@ -11,7 +11,7 @@ export interface PermissionObservations {
 }
 
 const pane = 'x-apple.systempreferences:com.apple.preference.security?Privacy_';
-export const PERMISSION_DESCRIPTORS = [
+const PERMISSION_DESCRIPTORS = [
   { id: 'accessibility', label: 'Accessibility', detail: 'Read and control the apps you explicitly allow.', settingsUrl: `${pane}Accessibility`, checkApi: 'AXIsProcessTrusted' },
   { id: 'screen', label: 'Screen Recording', detail: 'See app windows during approved computer use.', settingsUrl: `${pane}ScreenCapture`, checkApi: 'CGPreflightScreenCaptureAccess' },
   { id: 'automation-messages', label: 'Automation: Messages', detail: 'Allow approved Messages automation.', settingsUrl: `${pane}Automation`, checkApi: 'AEDeterminePermissionToAutomateTarget (askUserIfNeeded=false)' },
@@ -20,7 +20,7 @@ export const PERMISSION_DESCRIPTORS = [
   { id: 'developer-tools', label: 'Developer Tools', detail: 'Review permission for the development tools you use.', settingsUrl: `${pane}DevTools`, checkApi: null },
 ] as const;
 export type PermissionId = typeof PERMISSION_DESCRIPTORS[number]['id'];
-export type PermissionRow = typeof PERMISSION_DESCRIPTORS[number] & PermissionObservation;
+type PermissionRow = typeof PERMISSION_DESCRIPTORS[number] & PermissionObservation;
 
 /** Missing evidence stays unknown. A settings visit is never evidence of a grant. */
 export function buildPermissionRows(observed: unknown = {}, platform = 'darwin'): PermissionRow[] {

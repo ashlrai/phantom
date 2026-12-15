@@ -85,7 +85,7 @@ export function stepDecimals(step: number): number {
 }
 
 /** The unit one axis's tick labels are written in: plain, thousands (K) or millions (M). */
-export type TickUnit = 1 | 1_000 | 1_000_000;
+type TickUnit = 1 | 1_000 | 1_000_000;
 
 /** Most decimals a compacted (K / M) tick label may carry before the axis is written plain instead. */
 const MAX_COMPACT_DECIMALS = 3;

@@ -96,7 +96,7 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; park reasons are a small closed vocabulary. */
-export const PRECHECK_PARK_MAX_ITEMS = 8;
+const PRECHECK_PARK_MAX_ITEMS = 8;
 const PRECHECK_PARK_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const PRECHECK_PARK_WINDOW_HOURS = 168;
@@ -136,7 +136,7 @@ const MAX_PROMPT_DAYS = 4;
 /** The park backoff ladder's depth: launch_precheck.py caps attempts at seven, after which the job cycles hourly. */
 const PARK_BACKOFF_CAP = 7;
 
-export interface PrecheckParkItemsOptions {
+interface PrecheckParkItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -264,17 +264,17 @@ export function foldPrecheckParkJournal(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface PrecheckParkTally {
+interface PrecheckParkTally {
   /** Sanitized recorded text (a lane or repo label). */
   text: string;
   count: number;
 }
 
 /** The two recorded park shapes; they need different fixes so they never share a cell. */
-export type PrecheckParkKind = 'reason' | 'job';
+type PrecheckParkKind = 'reason' | 'job';
 
 /** One emitted park cell: a recurring reason across jobs, or one repeatedly-parked job. */
-export interface PrecheckParkCell {
+interface PrecheckParkCell {
   kind: PrecheckParkKind;
   /** reason cells: the recorded reason, verbatim (sanitized). */
   reason: string;

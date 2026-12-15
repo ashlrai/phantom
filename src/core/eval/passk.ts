@@ -86,7 +86,7 @@ export interface PassKTask {
   maxChangedLines: number;
 }
 
-export interface PassKDatasetMeta {
+interface PassKDatasetMeta {
   id?: string;
   note?: string;
 }
@@ -265,7 +265,7 @@ export const PASSK_DEFAULT_K = 4;
 export const PASSK_MAX_TRIALS = 64;
 
 /** One measured attempt in its own clean workspace. */
-export interface PassKTrial {
+interface PassKTrial {
   trial: number;
   /** Gold test resolved with a non-empty, error-free patch. */
   pass: boolean;
@@ -276,7 +276,7 @@ export interface PassKTrial {
   error?: string;
 }
 
-export interface PassKTaskReport {
+interface PassKTaskReport {
   taskId: string;
   trials: number;
   passes: number;
@@ -290,7 +290,7 @@ export interface PassKTaskReport {
   trialsDetail: PassKTrial[];
 }
 
-export interface PassKLaneReport {
+interface PassKLaneReport {
   lane: string;
   model: string;
   tasks: PassKTaskReport[];
@@ -304,7 +304,7 @@ export interface PassKLaneReport {
 }
 
 /** A regression alert derived by comparing two reports. */
-export type PassKAlertKind = 'task-regressed' | 'passk-drop' | 'dimension-drop';
+type PassKAlertKind = 'task-regressed' | 'passk-drop' | 'dimension-drop';
 
 export interface PassKAlert {
   kind: PassKAlertKind;
@@ -330,7 +330,7 @@ export interface PassKReport {
   alerts: PassKAlert[];
 }
 
-export interface PassKRunOptions {
+interface PassKRunOptions {
   /** Trials per task per lane. Default PASSK_DEFAULT_TRIALS. */
   trials?: number;
   /** The k for pass@k / pass^k. Default PASSK_DEFAULT_K. */
@@ -603,7 +603,7 @@ export function loadLatestPassKReport(opts: PassKStoreOptions = {}): PassKReport
 // Lane-scores projection — the advisory feed lane routing reads
 // ---------------------------------------------------------------------------
 
-export interface LaneScoreRow {
+interface LaneScoreRow {
   lane: string;
   model: string;
   tasks: number;

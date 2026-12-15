@@ -91,7 +91,7 @@ export const CONTEXT_MODE_LABEL: Record<VerseContextMode, string> = {
 };
 
 /** How each seat's CLI is named when its pinned version is shown. */
-export const ENGINE_CLI_NAME: Record<VerseEngine, string> = {
+const ENGINE_CLI_NAME: Record<VerseEngine, string> = {
   claude: 'Claude Code',
   codex: 'Codex CLI',
   grok: 'Grok CLI',
@@ -333,7 +333,7 @@ export function fitMethodNote(engine: VerseEngine | null): string {
 // One session's context
 // ---------------------------------------------------------------------------
 
-export interface SessionContextView {
+interface SessionContextView {
   tokens: number;
   /** False when `tokens` is an upper bound (codex before its rollout is read). */
   exact: boolean;
@@ -382,7 +382,7 @@ export function formatRatio(ratio: number | null): string {
   return formatWholePercent(ratio);
 }
 
-export interface TurnContextStats {
+interface TurnContextStats {
   /** Turns with at least one context reading. */
   turns: number;
   /** Mean of each turn's context (its largest trustworthy reading); null with no turns. */
@@ -457,7 +457,7 @@ export function turnContextStats(events: readonly VerseEvent[]): TurnContextStat
   };
 }
 
-export interface IdleCacheWarning {
+interface IdleCacheWarning {
   idleMs: number;
   tokens: number;
   /** A local model: the cost is time, not spend. */

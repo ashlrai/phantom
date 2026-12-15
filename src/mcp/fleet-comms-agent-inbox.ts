@@ -43,7 +43,7 @@ export function parseFleetCommsAgentInboxArgs(args: Record<string, unknown>): Co
 /** The parsed filter the tool hands its reader — the shared comms-agent inbox filter. */
 export type FleetCommsAgentInboxArgs = CommsInboxFilter;
 
-export interface FleetCommsAgentInboxDeps {
+interface FleetCommsAgentInboxDeps {
   /** Comms runs root resolver; defaults to `commsRunsRoot()` — the same root `phm comms-agent` reads. */
   runsDir?: () => string;
   /** Inbox read; defaults to the shared `commsInbox` projection. Tests inject a bound read or a spy. */
@@ -58,7 +58,7 @@ interface FleetCommsAgentInboxMeta {
 }
 
 /** The shared inbox union with the MCP envelope metadata on every member. */
-export type FleetCommsAgentInboxResult = FleetCommsAgentInboxMeta & (
+type FleetCommsAgentInboxResult = FleetCommsAgentInboxMeta & (
   | CommsInboxResult
   | { status: 'unavailable'; reason: 'comms-agent-inbox-unreadable' }
 );

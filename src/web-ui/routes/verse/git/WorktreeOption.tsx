@@ -21,7 +21,7 @@ export interface WorktreeValue {
 }
 
 /** Same rule as core/verse/worktrees.ts WORKTREE_NAME_RE. */
-export const WORKTREE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/i;
+const WORKTREE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/i;
 
 export function isValidWorktreeName(name: string): boolean {
   return WORKTREE_NAME_PATTERN.test(name) && !name.endsWith('.lock') && !name.includes('..');
@@ -43,7 +43,7 @@ export function slugifyWorktreeName(raw: string): string {
     .slice(0, 63);
 }
 
-export interface WorktreeOptionProps {
+interface WorktreeOptionProps {
   /** The project folder the chat would start in (its repository name is shown). */
   repoName: string;
   value: WorktreeValue;

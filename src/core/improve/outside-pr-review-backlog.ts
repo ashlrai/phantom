@@ -146,7 +146,7 @@ const isUnreviewed = (row: OutsidePrOutcomeJournalRow): boolean =>
   row.reviews !== null && row.reviews.latest === 0;
 
 /** One repo's in-window outside-merge review cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrReviewBacklogCell {
+interface OutsidePrReviewBacklogCell {
   /** The outside PRs' own repository (owner/name as gh reported it). */
   repo: string;
   /** Outside merges inside the window (all verdicts). */
@@ -404,7 +404,7 @@ function outsidePrReviewItem(
   };
 }
 
-export interface OutsidePrReviewBacklogOptions {
+interface OutsidePrReviewBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

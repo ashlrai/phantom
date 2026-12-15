@@ -21,10 +21,10 @@ import type { QueryDef } from '../../../data/queries.js';
 import { oneShotFetcher } from '../health/health-queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const APPS_KEY = 'verse-apps';
-export const TERMINAL_STATUS_KEY = 'verse-terminal-status';
+const APPS_KEY = 'verse-apps';
+const TERMINAL_STATUS_KEY = 'verse-terminal-status';
 
-export type OptionalResult<T> =
+type OptionalResult<T> =
   | { available: true; data: T }
   | { available: false; reason: string };
 
@@ -76,7 +76,7 @@ export async function refreshApps(): Promise<VerseAppsResponse> {
   return body;
 }
 
-export interface AppActionResponse {
+interface AppActionResponse {
   ok: true;
   opened: 'terminal-app';
   /** The command as the operator would type it. */
@@ -94,7 +94,7 @@ export async function toggleDesktopApp(appId: string, enabled: boolean): Promise
   return result;
 }
 
-export interface LaunchInTerminalAppRequest {
+interface LaunchInTerminalAppRequest {
   root: string;
   via?: 'native' | 'ollama';
   model?: string | null;

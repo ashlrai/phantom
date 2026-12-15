@@ -27,7 +27,7 @@ import { issuesHeadline, seatHealthIssues, shellCommandText, type SeatHealthIssu
 import { useSeatHealth } from './useSeatHealth.js';
 import styles from './SeatHealth.module.css';
 
-export interface SeatHealthBannerViewProps {
+interface SeatHealthBannerViewProps {
   reports: readonly SeatHealthReport[];
   /** For labels; a seat missing here is named by its id. */
   seats?: readonly VerseSeat[];
@@ -154,7 +154,7 @@ export function SeatHealthBannerView({
   );
 }
 
-export interface SeatHealthBannerProps {
+interface SeatHealthBannerProps {
   seats?: readonly VerseSeat[];
   /** False stops polling (the last reading still renders). Default true. */
   active?: boolean;

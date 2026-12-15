@@ -58,7 +58,7 @@ import {
 // Transport shapes
 // ---------------------------------------------------------------------------
 
-export type VerseCliVersionState =
+type VerseCliVersionState =
   /** A probe ran and the installed version is the pinned one. */
   | 'matches-pin'
   /** The usage probe is failing closed because the installed CLI is not the pin. */
@@ -106,7 +106,7 @@ export interface VerseCliHealthSnapshot {
 // Notes
 // ---------------------------------------------------------------------------
 
-export function verseCliPinNote(pinned: string): string {
+function verseCliPinNote(pinned: string): string {
   return (
     `The Claude usage probe only runs against Claude Code ${pinned} and fails closed on any ` +
     'other build, so this account has no quota reading until the installed CLI matches the ' +
@@ -114,7 +114,7 @@ export function verseCliPinNote(pinned: string): string {
   );
 }
 
-export const VERSE_CLI_VERSION_UNREAD_NOTE =
+const VERSE_CLI_VERSION_UNREAD_NOTE =
   'No CLI version has been read for this account. Nothing in the collector records one; ' +
   'the version check is an explicit action because it launches the provider CLI.';
 
@@ -227,7 +227,7 @@ export function buildVerseCliHealth(options: {
  * declaration emit does not have to name a private type). Producing one of
  * these is reading an account's identity; publishing one is a leak.
  */
-export interface VerseCliAccountLaunch {
+interface VerseCliAccountLaunch {
   id: string;
   provider: VerseAccountProvider;
   command: string[];
@@ -286,9 +286,9 @@ function readAccountLaunches(accountsRoot: string): VerseCliAccountLaunch[] {
 }
 
 /** Injection seam so tests never spawn a provider CLI. */
-export type VerseCliCompatibilityCheck = typeof checkResourceLauncherCompatibility;
+type VerseCliCompatibilityCheck = typeof checkResourceLauncherCompatibility;
 
-export interface VerseCliProbeOptions {
+interface VerseCliProbeOptions {
   accountsRoot: string;
   /** Per-account deadline. The underlying check makes up to four invocations. */
   timeoutMs?: number;
@@ -299,7 +299,7 @@ export interface VerseCliProbeOptions {
   readLaunches?: (accountsRoot: string) => VerseCliAccountLaunch[];
 }
 
-export const VERSE_CLI_PROBE_DEFAULT_TIMEOUT_MS = 10_000;
+const VERSE_CLI_PROBE_DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
  * Run the real `--version` / `--help` compatibility check per account.

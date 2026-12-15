@@ -1,6 +1,6 @@
 /** Pure, read-only projection of supervisor metrics/jobs.jsonl. */
-export type JobShareClass = 'author' | 'drain' | 'real';
-export interface JobClassShareRow {
+type JobShareClass = 'author' | 'drain' | 'real';
+interface JobClassShareRow {
   lane: string;
   jobs: number;
   tokens: number;
@@ -8,7 +8,7 @@ export interface JobClassShareRow {
   drain_pct: number | null;
   real_pct: number | null;
 }
-export interface JobClassShareReport {
+interface JobClassShareReport {
   schema: 'fleet.job-class-share.v1';
   readOnly: true;
   hours: number;

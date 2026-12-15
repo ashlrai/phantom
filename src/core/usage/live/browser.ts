@@ -13,7 +13,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { isCodexHomePath } from '../resource-usage-types.js';
 import { bindingWindow, needsSignin, parseVisibleWindows, type UsageSite } from './sites.js';
 
-export interface BrowserPage {
+interface BrowserPage {
   goto(url: string, timeoutMs: number): Promise<void>;
   url(): string;
   /** Rendered text of the page body, as a person would see it. */
@@ -21,7 +21,7 @@ export interface BrowserPage {
   close(): Promise<void>;
 }
 export interface BrowserSession { newPage(): Promise<BrowserPage>; close(): Promise<void> }
-export type BrowserLauncher = (profileDir: string, options: { headless: boolean }) => Promise<BrowserSession>;
+type BrowserLauncher = (profileDir: string, options: { headless: boolean }) => Promise<BrowserSession>;
 
 export function usageBrowserDir(home = homedir()): string { return join(home, '.ashlr-runs', 'usage-browser'); }
 
@@ -39,7 +39,7 @@ export function profileDirAllowed(dir: string, home = homedir()): boolean {
   return norm === root || norm.startsWith(`${root}/`);
 }
 
-export type UsageBrowserSessionResult =
+type UsageBrowserSessionResult =
   | { ok: true; session: BrowserSession }
   | { ok: false; reason: 'profile-refused' | 'unavailable' };
 

@@ -12,18 +12,18 @@ export interface EvalCandidate<Config> {
   value: Config;
 }
 
-export interface EvalTask<Input> {
+interface EvalTask<Input> {
   id: string;
   input: Input;
 }
 
-export interface EvalPair {
+interface EvalPair {
   taskId: string;
   baseline: number;
   candidate: number;
 }
 
-export interface EvalDecision {
+interface EvalDecision {
   candidateId: string;
   kind: EvalCandidate<unknown>['kind'];
   status: 'rejected' | 'promoted';

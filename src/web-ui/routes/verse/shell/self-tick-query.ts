@@ -6,7 +6,7 @@ import { isRemoteMobileMode } from '../../../data/remote-mode.js';
  * Wire mirror of core's SelfTickLastView (fleet/self-tick-last.ts): declared
  * here rather than imported so the web bundle never pulls server code.
  */
-export interface SelfTickLastOk {
+interface SelfTickLastOk {
   state: 'ok';
   at: string;
   mode: 'apply' | 'dry-run';
@@ -14,14 +14,14 @@ export interface SelfTickLastOk {
   ageSeconds: number;
   failedSteps: string[];
 }
-export interface SelfTickLastUnreadable { state: 'unreadable' }
+interface SelfTickLastUnreadable { state: 'unreadable' }
 export type SelfTickLastView = SelfTickLastOk | SelfTickLastUnreadable;
-export interface SelfTickData {
+interface SelfTickData {
   v: 1;
   /** null when no self-tick run has ever been recorded. */
   last: SelfTickLastView | null;
 }
-export type SelfTickRead = { kind: 'available'; data: SelfTickData } | { kind: 'notInBuild' };
+type SelfTickRead = { kind: 'available'; data: SelfTickData } | { kind: 'notInBuild' };
 
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 

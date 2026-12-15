@@ -38,14 +38,14 @@ import type { GrantDiffLine, GrantScopeEdit, GrantSeatPolicyEdit } from './grant
 
 export type { GrantDiffDirection, GrantDiffLine, GrantScopeEdit } from './grant-scope-types.js';
 
-export const GRANT_SCOPE_EDIT_KEYS: readonly (keyof GrantScopeEdit)[] = Object.freeze([
+const GRANT_SCOPE_EDIT_KEYS: readonly (keyof GrantScopeEdit)[] = Object.freeze([
   'repos', 'proposeOnlyRepos', 'engines', 'leaderClasses', 'startingStageLeaderClasses', 'maxMode', 'meteredUsdPerDay', 'days', 'conductorGoals', 'maxFiles', 'maxLines', 'repoMaxMergesPerDay', 'seatPolicies', 'reserveFloorPercent', 'maxSessionWindowPercent',
 ]);
 
 const LEADER_CLASSES: readonly LeaderGrantClass[] = ['A', 'B'];
 const DAY_MS = 86_400_000;
 
-export type GrantScopeEditResult = { ok: true; payload: StandingGrantV1 } | { ok: false; reason: string };
+type GrantScopeEditResult = { ok: true; payload: StandingGrantV1 } | { ok: false; reason: string };
 
 function stringList(value: unknown, what: string, max: number): string[] | string {
   if (!Array.isArray(value) || value.length > max) return `${what} must be a list of at most ${max}`;

@@ -70,7 +70,7 @@ import {
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the fleet's pool count stays well under this. */
-export const REWARD_BACKLOG_MAX_ITEMS = 8;
+const REWARD_BACKLOG_MAX_ITEMS = 8;
 const REWARD_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const REWARD_BACKLOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -96,7 +96,7 @@ const MAX_PROMPT_REPOS = 3;
 /** Map key standing in for a row whose pool field was null — never a legal pool name. */
 const UNATTRIBUTED_KEY = '';
 
-export interface RewardBacklogItemsOptions {
+interface RewardBacklogItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger override (default: $ASHLR_HOME/metrics/reward-signals.jsonl). */
@@ -118,7 +118,7 @@ const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 const isoOrNull = (ms: number | null): string | null => ms === null ? null : new Date(ms).toISOString();
 
 /** One pool's in-window resolved-outcome tally. */
-export interface RewardPoolTally {
+interface RewardPoolTally {
   /** Recorded dispatch pool; null when the row's pool field was unrecorded. */
   pool: string | null;
   /** Resolved rows inside the window (merged and not-held). */
@@ -137,7 +137,7 @@ export interface RewardPoolTally {
   repos: Map<string, number>;
 }
 
-export interface RewardJournalFold {
+interface RewardJournalFold {
   /** Distinct jobs whose first valid reward row visible at evaluation time is in the window. */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -196,7 +196,7 @@ export function foldRewardJournal(text: string, nowMs: number, windowMs: number)
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface RewardPoolCell {
+interface RewardPoolCell {
   /** Recorded dispatch pool; null when rows went unrecorded (calibration's 'unknown' arm). */
   pool: string | null;
   /** Resolved rows inside the window. */

@@ -27,7 +27,7 @@ import {
 /** The fixed text every newly-live channel carries once. */
 export const OWNER_LIVE_NOTICE_TEXT = 'Leader is live here, reply to talk to me.';
 
-export interface OwnerLiveNoticePlan {
+interface OwnerLiveNoticePlan {
   channel: OwnerChannel;
   /** Idempotency key of the earliest inbound the notice answers. */
   replyTo: string;
@@ -67,17 +67,17 @@ export function planOwnerLiveNotices(
   return plans;
 }
 
-export type OwnerLiveNoticeReason =
+type OwnerLiveNoticeReason =
   'accepted' | 'disabled' | 'halted' | 'no-inbound' | 'already-replied' | 'refused' | 'unavailable';
 
-export interface OwnerLiveNoticeSkip {
+interface OwnerLiveNoticeSkip {
   channel: OwnerChannel;
   reason: OwnerLiveNoticeReason;
   /** Plain words: why, and the one step that changes it. Ids and tokens never appear. */
   detail?: string;
 }
 
-export interface OwnerLiveNoticeReport {
+interface OwnerLiveNoticeReport {
   v: 1;
   /** True while KILL or the comms pause holds every adapter. */
   halted: boolean;

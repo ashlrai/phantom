@@ -2,7 +2,7 @@ import type { DiskForecast } from '../../../../core/fleet/disk-forecast.js';
 import { apiGet, ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export function narrowDiskForecast(raw: unknown): DiskForecast | null {
+function narrowDiskForecast(raw: unknown): DiskForecast | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const response = raw as Record<string, unknown>;
   if (response.v !== 1 || !response.forecast || typeof response.forecast !== 'object' || Array.isArray(response.forecast)) return null;

@@ -84,16 +84,16 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Most items one discovery pass emits from this feed (hard cap below). */
-export const PUBLISH_DRIP_BACKLOG_MAX_ITEMS = 6;
-export const PUBLISH_DRIP_ITEM_HARD_MAX = 25;
+const PUBLISH_DRIP_BACKLOG_MAX_ITEMS = 6;
+const PUBLISH_DRIP_ITEM_HARD_MAX = 25;
 /** Evidence window for the PHANTOM_DRIP event fold — the sibling fleet-evidence convention. */
-export const PUBLISH_DRIP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PUBLISH_DRIP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bounded tail of the runs-root dispatch-events.log — the same bound remap-backlog applies. */
-export const PUBLISH_DRIP_TAIL_BYTES = 8 * 1024 * 1024;
+const PUBLISH_DRIP_TAIL_BYTES = 8 * 1024 * 1024;
 /** Marker lstats one pass performs; beyond it the scan is a stated lower bound. */
-export const PUBLISH_DRIP_MAX_MARKERS = 1024;
+const PUBLISH_DRIP_MAX_MARKERS = 1024;
 /** Per-job receipt reads (publish tail + base + line + worktree stat) per pass, oldest markers first. */
-export const PUBLISH_DRIP_DETAIL_MAX = 256;
+const PUBLISH_DRIP_DETAIL_MAX = 256;
 /** Per-file byte bounds: the publish receipt tail change-request.ts applies, small heads for .base/.line, the cache line. */
 const PUBLISH_RECEIPT_BYTES = 64 * 1024;
 const RECORD_HEAD_BYTES = 4096;
@@ -110,8 +110,8 @@ export const PUBLISH_DRIP_WAITING_MIN_JOBS = 3;
 export const PUBLISH_DRIP_WAITING_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 export const PUBLISH_DRIP_WAITING_FLOOD = 10;
 export const PUBLISH_DRIP_SETTLED_MIN_JOBS = 3;
-export const PUBLISH_DRIP_EVENTS_MIN_ROWS = 3;
-export const PUBLISH_DRIP_EVENTS_MIN_DAYS = 2;
+const PUBLISH_DRIP_EVENTS_MIN_ROWS = 3;
+const PUBLISH_DRIP_EVENTS_MIN_DAYS = 2;
 /** The fleet's own repository label: drip evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Fleet job-id shape for prompt quoting — the same bound lost-launch-backlog applies. */
@@ -133,7 +133,7 @@ const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 /** `PHANTOM_DRIP hold <job> open_prs=<n|None>` — the only body dispatchd's drip branch writes. */
 const DRIP_BODY = /^hold ([A-Za-z0-9][A-Za-z0-9._-]{0,127}) open_prs=(\d+|None)$/;
 
-export interface PublishDripItemsOptions {
+interface PublishDripItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/run markers, <job>.publish/.base receipts and dispatch-events.log; absolute $ASHLR_RUNS_DIR wins, else ~/.ashlr-runs. */
@@ -151,20 +151,20 @@ export interface PublishDripItemsOptions {
 }
 
 /** One scanned .phdrip marker: the filename-proven job and its first-hold mtime. */
-export interface PublishDripMarker {
+interface PublishDripMarker {
   job: string;
   /** .phdrip mtime in ms — the first held tick; null when the lstat failed. */
   markerMs: number | null;
 }
 
 /** The publish receipt's last RESULT classification. */
-export type PublishDripPublishState = 'pr' | 'empty' | 'archived' | 'other' | 'none' | 'unreadable';
+type PublishDripPublishState = 'pr' | 'empty' | 'archived' | 'other' | 'none' | 'unreadable';
 
 /** Whether the job's recorded worktree still exists. */
-export type PublishDripWorktree = 'present' | 'absent' | 'unknown';
+type PublishDripWorktree = 'present' | 'absent' | 'unknown';
 
 /** What the job's own .line repo field says; 'unknown' covers missing or unparseable records (the writer's fail-closed case). */
-export type PublishDripRepo = 'phantom' | 'other' | 'unknown';
+type PublishDripRepo = 'phantom' | 'other' | 'unknown';
 
 /** One marker job's folded receipts. */
 export interface PublishDripJobFact {
@@ -175,7 +175,7 @@ export interface PublishDripJobFact {
   repo: PublishDripRepo;
 }
 
-export interface PublishDripMarkerCells {
+interface PublishDripMarkerCells {
   waiting: PublishDripJobFact[];
   settled: PublishDripJobFact[];
   /** Markers on fully-reaped jobs — stale residue the writer never removes. */
@@ -187,7 +187,7 @@ export interface PublishDripMarkerCells {
 }
 
 /** The PHANTOM_DRIP event fold — one fleet-wide cell; the drip only ever holds phantom jobs. */
-export interface PublishDripEventCell {
+interface PublishDripEventCell {
   rows: number;
   jobs: Set<string>;
   days: Set<string>;
@@ -202,7 +202,7 @@ export interface PublishDripEventCell {
 }
 
 /** The dispatcher's cached open-PR reading, or null when absent/malformed. */
-export interface PublishDripOpenPrs {
+interface PublishDripOpenPrs {
   count: number;
   /** Cache epoch in ms. */
   epochMs: number;

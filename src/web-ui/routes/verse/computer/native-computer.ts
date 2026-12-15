@@ -29,7 +29,7 @@ import type {
 } from '../../../../core/verse/computer-types.js';
 
 export const NATIVE_COMPUTER_EVENT = 'ashlr:computer';
-export const NATIVE_COMPUTER_MIN_VERSION = 1;
+const NATIVE_COMPUTER_MIN_VERSION = 1;
 /** How long a native op may take before the page answers `timeout` for it. */
 export const NATIVE_OP_TIMEOUT_MS = 60_000;
 /** Longest error sentence carried from native (it is shown to the operator and the agent). */
@@ -50,7 +50,7 @@ export interface NativeComputer {
 }
 
 /** The parts of `window` this module uses — a fake in tests. */
-export interface ComputerWindowLike {
+interface ComputerWindowLike {
   addEventListener(type: string, listener: (event: Event) => void): void;
   removeEventListener(type: string, listener: (event: Event) => void): void;
 }
@@ -133,7 +133,7 @@ export function parseNativeComputerEvent(detail: unknown): NativeComputerEvent |
 }
 
 /** Every native computer event, parsed. Returns the unsubscribe. */
-export function subscribeNativeComputer(handler: (event: NativeComputerEvent) => void, win: ComputerWindowLike): () => void {
+function subscribeNativeComputer(handler: (event: NativeComputerEvent) => void, win: ComputerWindowLike): () => void {
   const listener = (event: Event): void => {
     const parsed = parseNativeComputerEvent((event as CustomEvent<unknown>).detail);
     if (parsed) handler(parsed);

@@ -116,7 +116,7 @@ interface BusBoardDigest {
 }
 
 /** Where the board state file and its fleet queue live for one fleet root. */
-export type BusBoardStoragePaths =
+type BusBoardStoragePaths =
   | { status: 'ok'; boardRoot: string; queueRoot: string }
   | { status: 'invalid' };
 
@@ -156,7 +156,7 @@ export interface BusBoardStateSummary {
   bytes: number;
 }
 
-export interface BusBoardOptions {
+interface BusBoardOptions {
   root: string;
   fleet: SharedStore;
   cfg: AshlrConfig;
@@ -312,7 +312,7 @@ function boardSenderHit(sender: string, from?: string, excludeFrom?: string): bo
  * allowlist configured the label must appear; without one every well-formed
  * label is a cooperative peer on this private store.
  */
-export function resolveBusBoardPeer(id: string, peers?: readonly { id: string }[] | null): { id: string; source: 'local' | 'registry' } {
+function resolveBusBoardPeer(id: string, peers?: readonly { id: string }[] | null): { id: string; source: 'local' | 'registry' } {
   if (typeof id !== 'string' || ID_RE.exec(id)?.[0] !== id) throw new Error('Invalid bus peer identifier');
   if (peers === undefined || peers === null) return { id, source: 'local' };
   if (!peers.some((peer) => peer && typeof peer.id === 'string' && peer.id === id)) {

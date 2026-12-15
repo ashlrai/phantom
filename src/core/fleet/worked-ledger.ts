@@ -110,7 +110,7 @@ export interface WorkedLedger {
   events: WorkedEvent[];
 }
 
-export type WorkedLedgerReadReason =
+type WorkedLedgerReadReason =
   | 'source-missing'
   | 'unsafe-storage'
   | 'unstable-read'
@@ -129,14 +129,14 @@ export interface WorkedLedgerReadResult {
   sourceQuality: WorkedLedgerSourceQuality;
 }
 
-export type WorkedOutcomeReplayResult =
+type WorkedOutcomeReplayResult =
   | 'recorded'
   | 'already-recorded'
   | 'dispatch-receipt-unavailable'
   | 'invalid'
   | 'persistence-failed';
 
-export interface WorkedOutcomeReplay {
+interface WorkedOutcomeReplay {
   itemId: string;
   outcome: WorkedOutcome;
   dispatchReceipt: DispatchProductionParentIdentity;

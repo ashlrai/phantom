@@ -19,7 +19,7 @@ import { AREA_PATHS, type RecutGateCode, type RecutGateDecision } from './recut-
 
 export const RECUT_PLAN_SCHEMA = 'recut.plan.v1';
 
-export interface RecutTaskLineInput { id: string; lane: string; tier: string; repo: string; task: string; priority?: string }
+interface RecutTaskLineInput { id: string; lane: string; tier: string; repo: string; task: string; priority?: string }
 
 const ID = /^[A-Z0-9][A-Z0-9-]{2,79}$/;
 const ATTR = /^[A-Za-z0-9][\w.@/-]{0,63}$/;
@@ -63,8 +63,8 @@ export function eligibleRecutPrs(prs: readonly DirtyLandedPr[], area: string, no
     .map(pr => pr.number).sort((a, b) => a - b);
 }
 
-export type RecutPlanCode = RecutGateCode | 'no-eligible-pr';
-export interface RecutPlanArea {
+type RecutPlanCode = RecutGateCode | 'no-eligible-pr';
+interface RecutPlanArea {
   area: string; family: string; emit: boolean; code: RecutPlanCode; reason: string;
   /** Eligible PR count; null when the PR list is unknown. */
   eligible: number | null;

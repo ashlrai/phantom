@@ -26,9 +26,9 @@ import type { LocalModelsSnapshot } from '../usage/usage-contract.js';
 // Steps
 // ---------------------------------------------------------------------------
 
-export type OnboardingStepId = 'welcome' | 'accounts' | 'local' | 'autonomy' | 'fleet' | 'stops' | 'finish';
+type OnboardingStepId = 'welcome' | 'accounts' | 'local' | 'autonomy' | 'fleet' | 'stops' | 'finish';
 
-export interface OnboardingStepMeta {
+interface OnboardingStepMeta {
   id: OnboardingStepId;
   /** Shown as the card's heading. */
   title: string;
@@ -110,7 +110,7 @@ export type FindingTone = 'ok' | 'attention' | 'unknown';
 // Local runtime
 // ---------------------------------------------------------------------------
 
-export interface LocalFinding {
+interface LocalFinding {
   tone: FindingTone;
   state: string;
   summary: string;
@@ -124,7 +124,7 @@ export interface LocalFinding {
   stale: boolean;
 }
 
-export interface LocalInput {
+interface LocalInput {
   snapshot: LocalModelsSnapshot | null;
   loading: boolean;
   unavailableReason: string | null;
@@ -216,7 +216,7 @@ export function buildLocalFinding(input: LocalInput): LocalFinding {
 // The three stops
 // ---------------------------------------------------------------------------
 
-export interface StopControl {
+interface StopControl {
   name: string;
   /** What it halts. */
   scope: string;

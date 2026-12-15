@@ -118,11 +118,11 @@ export interface AgentOsAuthenticatedActiveEpochSourceContextV1 {
   writerProtocolDigest: string;
 }
 
-export type AgentOsAuthenticatedActiveEpochSourceContextReadV1 =
+type AgentOsAuthenticatedActiveEpochSourceContextReadV1 =
   | { state: 'authenticated'; context: AgentOsAuthenticatedActiveEpochSourceContextV1 }
   | { state: 'missing' | 'uncommissioned' | 'unavailable' | 'degraded' };
 
-export interface AgentOsAuthenticatedActiveEpochSourceContextProviderV1 {
+interface AgentOsAuthenticatedActiveEpochSourceContextProviderV1 {
   readAuthenticatedActiveEpochSourceContext(): AgentOsAuthenticatedActiveEpochSourceContextReadV1;
 }
 
@@ -172,7 +172,7 @@ export interface AgentOsEpochSourceStoreDependenciesV1 {
   maxSources?: number;
 }
 
-export interface AppendAgentOsEpochSourceRenewalV1Input {
+interface AppendAgentOsEpochSourceRenewalV1Input {
   evidencePrincipalDigest: string;
   outcomePrincipalDigests: string[];
   issuedAt: string;
@@ -182,7 +182,7 @@ export interface AppendAgentOsEpochSourceRenewalV1Input {
   observationLock: LocalStoreLock;
 }
 
-export interface AgentOsEpochSourceStoreAuthorityV1 {
+interface AgentOsEpochSourceStoreAuthorityV1 {
   authority: 'observation-only';
   writesAuthorized: false;
   pointerMutationAuthorized: false;
@@ -213,7 +213,7 @@ export interface AgentOsEpochSourceTipV1 {
   kind: 'first-source' | 'renewal';
 }
 
-export type AgentOsEpochSourceStoreStopReasonV1 =
+type AgentOsEpochSourceStoreStopReasonV1 =
   | ImmutablePrivateRecordReadStopReason
   | 'platform-unsupported'
   | 'active-context-unavailable'
@@ -229,7 +229,7 @@ export type AgentOsEpochSourceStoreStopReasonV1 =
   | 'source-continuity-gap'
   | 'capacity-exhausted';
 
-export interface AgentOsEpochSourceStoreReadResultV1 extends AgentOsEpochSourceStoreAuthorityV1 {
+interface AgentOsEpochSourceStoreReadResultV1 extends AgentOsEpochSourceStoreAuthorityV1 {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
   complete: boolean;
@@ -249,7 +249,7 @@ export interface AgentOsEpochSourceStoreReadResultV1 extends AgentOsEpochSourceS
   closureAuthenticated: boolean;
 }
 
-export type AgentOsEpochSourceStoreWriteReasonV1 =
+type AgentOsEpochSourceStoreWriteReasonV1 =
   | 'recorded'
   | 'source-replay'
   | 'invalid-input'
@@ -266,7 +266,7 @@ export type AgentOsEpochSourceStoreWriteReasonV1 =
   | 'publication-conflict'
   | 'publication-failed';
 
-export interface AgentOsEpochSourceStoreWriteResultV1 extends AgentOsEpochSourceStoreAuthorityV1 {
+interface AgentOsEpochSourceStoreWriteResultV1 extends AgentOsEpochSourceStoreAuthorityV1 {
   disposition: 'recorded' | 'replayed' | 'conflicted' | 'withheld' | 'unavailable' | 'failed';
   reason: AgentOsEpochSourceStoreWriteReasonV1;
   renewal: Readonly<AgentOsEpochSourceRenewalV1> | null;

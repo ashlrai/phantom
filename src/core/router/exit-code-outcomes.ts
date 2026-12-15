@@ -108,7 +108,7 @@ export const EXIT_CODE_OUTCOMES_MAX_CELLS = 8;
  *    script error exits the ledger does not mark as the timeout
  *    verdict or a signal-death shape.
  */
-export type ExitCodeClass = 'zero' | 'nonzero' | 'timeout' | 'signal';
+type ExitCodeClass = 'zero' | 'nonzero' | 'timeout' | 'signal';
 
 /**
  * The recorded exit status's class under the fold's closed

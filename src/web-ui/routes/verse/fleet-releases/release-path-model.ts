@@ -9,11 +9,11 @@ import { releaseLabel, runTone } from './fleet-releases-model.js';
  * hollow ring. `idle` means the read says nothing is there (no commits waiting,
  * no PR open), which is a known answer and not the same as unknown.
  */
-export type StationTone = 'unknown' | 'idle' | 'active' | 'ok' | 'warn' | 'danger';
+type StationTone = 'unknown' | 'idle' | 'active' | 'ok' | 'warn' | 'danger';
 export interface Station { id: 'unreleased' | 'pr' | 'run' | 'published'; label: string; value: string; detail: string | null; tone: StationTone }
 
 /** `undefined` = the release PR read holds nothing for this repo; `null` = it says no PR is open. */
-export type ReleasePrFact = { pr: ReleasePr | null; blockMerge: boolean } | undefined;
+type ReleasePrFact = { pr: ReleasePr | null; blockMerge: boolean } | undefined;
 
 const UNKNOWN = 'unknown';
 /** A time the read does not hold says so in words; a dash under a station reads as a blank. */

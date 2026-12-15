@@ -37,9 +37,9 @@ import type {
 // Types
 // ---------------------------------------------------------------------------
 
-export type ToolCategory = 'edit' | 'test' | 'build' | 'read' | 'search' | 'shell' | 'agent' | 'other';
+type ToolCategory = 'edit' | 'test' | 'build' | 'read' | 'search' | 'shell' | 'agent' | 'other';
 
-export interface ClassifiedTool {
+interface ClassifiedTool {
   category: ToolCategory;
   /** Short, scrub-safe grouping key: `npm test`, `edit store.ts`, `Grep`. Never file contents or full commands. */
   signature: string;
@@ -55,7 +55,7 @@ export interface SignatureCount {
 }
 
 /** Turn identity + attribution, known when the turn starts. */
-export interface TurnMeta {
+interface TurnMeta {
   /** Deterministic feature id (dedupe key): e.g. `verse:<sessionId>:<turnId>`. */
   id: string;
   source: ReasoningSource;
@@ -177,7 +177,7 @@ function countMatches(re: RegExp, text: string): number {
   return count;
 }
 
-export interface PhraseHits {
+interface PhraseHits {
   uncertaintyScore: number;
   uncertaintyKeys: string[];
   backtrack: number;

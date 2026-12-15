@@ -563,7 +563,7 @@ function wilson95(successes: number, total: number): { lower: number; upper: num
  * The 2×2 table of a paired binary trial: every pair ran the treatment arm and
  * the control arm once, and each run passed or failed.
  */
-export interface PairedOutcomeCounts {
+interface PairedOutcomeCounts {
   /** Both arms passed. */
   bothPass: number;
   /** Treatment passed, control failed (a treatment "win"). */
@@ -574,7 +574,7 @@ export interface PairedOutcomeCounts {
   bothFail: number;
 }
 
-export interface PairedDifferenceInterval {
+interface PairedDifferenceInterval {
   /** Complete pairs. */
   pairs: number;
   /** Treatment pass rate − control pass rate, in [-1, 1]. */

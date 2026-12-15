@@ -61,7 +61,7 @@ const SOURCE_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py'
 // ---------------------------------------------------------------------------
 
 /** A single extracted symbol: its name + the one-liner signature. */
-export interface SymbolEntry {
+interface SymbolEntry {
   name: string;
   sig: string;
 }
@@ -193,7 +193,7 @@ export interface RepoMap {
 }
 
 /** Options for buildRepoMap. */
-export interface RepoMapOptions {
+interface RepoMapOptions {
   /**
    * Max tokens to budget for the rendered map string.
    * Approximate: 1 token ≈ 4 chars. Default 8000 tokens → 32000 chars.

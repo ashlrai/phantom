@@ -102,7 +102,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const SESSION_FAILOVER_MAX_ITEMS = 12;
 const SESSION_FAILOVER_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const SESSION_FAILOVER_WINDOW_HOURS = 168;
+const SESSION_FAILOVER_WINDOW_HOURS = 168;
 /**
  * Bounded tail of each append-only journal. jobs.jsonl and
  * work-market.jsonl are the fleet's two busiest ledgers; the sibling
@@ -135,7 +135,7 @@ const MAX_EXAMPLES = 3;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface SessionFailoverItemsOptions {
+interface SessionFailoverItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl and metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -151,7 +151,7 @@ export interface SessionFailoverItemsOptions {
 }
 
 /** Which journal a validated advisory row came from — the two writer paths stamp different timestamp dialects. */
-export type SessionFailoverSource = 'jobs' | 'market';
+type SessionFailoverSource = 'jobs' | 'market';
 
 /** One validated session-failover.v1 advisory row. */
 export interface SessionFailoverRecord {
@@ -165,7 +165,7 @@ export interface SessionFailoverRecord {
 }
 
 /** One recurring (trigger, lane) cell: the recorded rows, the distinct jobs and days they span, and the quoted detail. */
-export interface SessionFailoverCell {
+interface SessionFailoverCell {
   trigger: 'rate-limit' | 'quota-exhausted';
   lane: string;
   /** Advisory rows recorded inside the window (the quota-exhausted trigger re-records per tick). */

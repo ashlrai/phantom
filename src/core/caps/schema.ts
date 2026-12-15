@@ -87,7 +87,7 @@ export type SensitivityFlag = (typeof SENSITIVITY_FLAGS)[number];
  * only through the gate that already guards that limit.
  */
 const HARD_LIMIT_GATES = ['outside-send', 'money', 'destroy-data', 'secrets'] as const satisfies readonly HardLimit[];
-export type HardLimitGate = (typeof HARD_LIMIT_GATES)[number];
+type HardLimitGate = (typeof HARD_LIMIT_GATES)[number];
 export const HARD_LIMIT_GATE_FOR: Readonly<Record<SensitivityFlag, HardLimitGate>> = Object.freeze({
   external_send: 'outside-send',
   spend: 'money',

@@ -252,15 +252,15 @@ const SHADOW_ROUTE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
 export const SHADOW_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bounded tail of the append-only journal — the same 8 MiB bound the shadow report reads. */
-export const SHADOW_ROUTE_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
+const SHADOW_ROUTE_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const SHADOW_ROUTE_FUTURE_SKEW_MS = 300_000;
 /** Supported disagreements a (policy, repo, task_class, work_class) cell needs before it counts as recurring. */
 export const SHADOW_ROUTE_MIN_DISAGREEMENTS = 3;
 /** Distinct UTC days the divergence must span — recurring means recorded across days. */
-export const SHADOW_ROUTE_MIN_DAYS = 2;
+const SHADOW_ROUTE_MIN_DAYS = 2;
 /** Resolved live failures a cell needs before the divergence reads as adverse. */
-export const SHADOW_ROUTE_MIN_FAILURES = 2;
+const SHADOW_ROUTE_MIN_FAILURES = 2;
 /** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -270,7 +270,7 @@ const MAX_NAME_CHARS = 60;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface ShadowRouteItemsOptions {
+interface ShadowRouteItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/route.shadow.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -332,7 +332,7 @@ interface ShadowDivergenceCell {
   lastMs: number | null;
 }
 
-export interface ShadowRouteFold {
+interface ShadowRouteFold {
   /** Valid in-window shadow records (rows that passed the producer contract) across every registered policy. */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -440,14 +440,14 @@ export function foldShadowJournal(text: string, nowMs: number, windowMs: number)
 // ---------------------------------------------------------------------------
 
 /** The outcome fields the join needs — a structural subset of RouterOutcome. */
-export interface ShadowRouteOutcomeRef {
+interface ShadowRouteOutcomeRef {
   merged: boolean | null;
   reverted: boolean | null;
   repo: string | null;
   work_class?: string | null;
 }
 
-export interface ShadowRouteCell {
+interface ShadowRouteCell {
   /** The registered policy whose pick diverged — carried from the fold's per-policy cells. */
   policy: ShadowPolicyName;
   repo: string;

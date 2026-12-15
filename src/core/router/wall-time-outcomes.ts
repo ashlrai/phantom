@@ -93,7 +93,7 @@ export const WALL_TIME_OUTCOMES_MAX_CELLS = 16;
  * failed-fast runs. An outcome whose `wall_s` stayed null joins no
  * cell.
  */
-export type WallTimeBand =
+type WallTimeBand =
   | 'secs_0_59'
   | 'secs_60_299'
   | 'secs_300_899'

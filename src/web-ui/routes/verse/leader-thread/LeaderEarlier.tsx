@@ -13,7 +13,7 @@ import type { LeaderThreadMessage } from '../leader/thread-types.js';
 import { asksForEarlier, canLoadEarlier, earlierLine, earlierShown, joinThread, type EarlierState } from './leader-earlier-model.js';
 import styles from './leader-earlier.module.css';
 
-export interface EarlierControl {
+interface EarlierControl {
   state: EarlierState;
   shown: boolean;
   canLoad: boolean;

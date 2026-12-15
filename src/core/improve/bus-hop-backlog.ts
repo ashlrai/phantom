@@ -80,15 +80,15 @@ export const BUS_HOP_MIN_HOPS = 40;
 /** Per-sender floor: a sender needs this many retained hops before its coverage is judged. */
 export const BUS_HOP_MIN_SENDER_HOPS = 20;
 /** Unmeasured bar: strictly more than half of a sender's hops lack full token counts. */
-export const BUS_HOP_UNMEASURED_SHARE = 0.5;
+const BUS_HOP_UNMEASURED_SHARE = 0.5;
 /** Concentration bar: the top pair's recorded tokens must reach this share of all recorded hop tokens. */
-export const BUS_HOP_CONCENTRATION_SHARE = 0.6;
+const BUS_HOP_CONCENTRATION_SHARE = 0.6;
 /** Absolute floor so a small measured total cannot read as concentration. */
 export const BUS_HOP_MIN_PAIR_TOKENS = 100_000;
 /** A concentrated pair must repeat: this many hops minimum. */
 export const BUS_HOP_MIN_PAIR_HOPS = 8;
 /** Enough measured hops (at least one token field known) for a share to mean anything. */
-export const BUS_HOP_MIN_MEASURED_HOPS = 20;
+const BUS_HOP_MIN_MEASURED_HOPS = 20;
 /** Reader bounds: the whole retained log, capped by the reader's own row ceiling. */
 const BUS_HOP_READ_MAX_ROWS = 10_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -98,7 +98,7 @@ const MAX_FIELD_CHARS = 96;
 /** The fleet's own repository label: bus evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface BusHopItemsOptions {
+interface BusHopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Hoplog override (default: busHoplogPath() under ASHLR_HOME or ~/.ashlr). */
@@ -140,7 +140,7 @@ function hopKnownTokens(hop: BusHop): number {
 }
 
 /** One sender's retained-hop coverage cell. */
-export interface BusHopSenderCell {
+interface BusHopSenderCell {
   kind: 'unmeasured';
   /** The sender participant id every counted hop named. */
   sender: string;
@@ -151,7 +151,7 @@ export interface BusHopSenderCell {
 }
 
 /** One sender→recipient pair's retained spend cell. */
-export interface BusHopPairCell {
+interface BusHopPairCell {
   kind: 'concentrated';
   /** The sender participant id. */
   from: string;
@@ -165,7 +165,7 @@ export interface BusHopPairCell {
   share: number;
 }
 
-export type BusHopCell = BusHopSenderCell | BusHopPairCell;
+type BusHopCell = BusHopSenderCell | BusHopPairCell;
 
 /**
  * Pure: fold validated hop rows into backlog cells. `hops` is the

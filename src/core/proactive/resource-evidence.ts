@@ -9,27 +9,27 @@ import {
   hasNoControlChars, isCanonicalIsoTimestamp, isDenseDataArray, isNonNegativeDecimal, isPlainDataObject, isProactiveSlug,
 } from './validation.js';
 
-export interface ProactiveCapacityEvidence { identity: ProactiveResourceIdentity; capacity: SeatCapacity }
+interface ProactiveCapacityEvidence { identity: ProactiveResourceIdentity; capacity: SeatCapacity }
 /** Caller must supply cost evidence explicitly; percent usage never becomes currency or tokens. */
-export interface ProactiveCostEvidence {
+interface ProactiveCostEvidence {
   resourceId: string; identity: ProactiveResourceIdentity; state: 'actual' | 'estimated';
   value: number; currency: string | null; units: string; source: string; asOf: string;
 }
 /** Synthetic/public host funding evidence only; this module never loads financial records. */
-export interface ProactiveFundingEvidence {
+interface ProactiveFundingEvidence {
   poolId: string; identity: ProactiveResourceIdentity; kind: ProactiveResourceCredit['kind'];
   recordKind: 'balance' | 'purchase' | 'grant'; amount: string | null; total?: string | null;
   unit: string; surface: string; source: string; asOf: string | null; expiresAt?: string | null;
   fundingProductId?: string | null; fundingAccountId?: string | null;
   eligibilityState?: 'declared' | 'unknown'; eligibleSurfaces?: string[]; excludedSurfaces?: string[];
 }
-export interface ProactiveResourceSnapshots {
+interface ProactiveResourceSnapshots {
   profiles?: ProactiveProfile[] | unknown; connections?: ResourceConnectionsSnapshot | null | unknown;
   capacities?: ProactiveCapacityEvidence[] | unknown; creditPools?: CreditPoolReadView | null | unknown;
   costs?: ProactiveCostEvidence[] | unknown;
   fundingEvidence?: ProactiveFundingEvidence[] | unknown;
 }
-export interface ProactiveResourceProjectionOptions { nowMs: number; maxAgeMs?: number }
+interface ProactiveResourceProjectionOptions { nowMs: number; maxAgeMs?: number }
 const MAX_ROWS = 512, MAX_WINDOWS = 64, DEFAULT_MAX_AGE = 15 * 60_000;
 function record(value: unknown): Record<string, unknown> {
   if (!isPlainDataObject(value, { maxKeys: 64 })) throw new Error('Invalid snapshot object');

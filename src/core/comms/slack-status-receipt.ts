@@ -3,7 +3,7 @@ import { collectBusWorkItemEvidence } from './work-item-bus-evidence.js';
 import { classifyWorkItem, type WorkItemState } from './work-item-state.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export interface SlackStatusReceipt {
+interface SlackStatusReceipt {
   receiptId: string | null;
   state: WorkItemState;
   owner: string | null;

@@ -39,9 +39,9 @@ import type {
 } from './fleet-contract.js';
 import { projectFleet, projectLocalOnly, projectServingRuntime } from './fleet-model.js';
 
-export const VERSE_RUNTIME_KEY = 'verse-runtime';
+const VERSE_RUNTIME_KEY = 'verse-runtime';
 export const VERSE_FLEET_KEY = 'verse-fleet';
-export const VERSE_LOCAL_ONLY_KEY = 'verse-local-only';
+const VERSE_LOCAL_ONLY_KEY = 'verse-local-only';
 
 function describeAbsence(path: string, err: unknown): string {
   if (err instanceof ApiError) {

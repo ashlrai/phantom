@@ -37,7 +37,7 @@ export const CI_RECEIPT_RETRY_MAX_INPUT_BYTES = 64 * 1024;
 const REPORT_KEY_SET = new Set<string>(CI_RECEIPT_REPORT_KEYS);
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?$/;
 
-export type CiReceiptRetryParse =
+type CiReceiptRetryParse =
   | { ok: true; targets: CiReceiptAwaitBatchTarget[] }
   | { ok: false; reason: string };
 
@@ -120,12 +120,12 @@ export function parseCiReceiptRetryBatchInput(text: string): CiReceiptRetryParse
   return extractTargets(entries);
 }
 
-export interface CiReceiptRetryBatchOptions {
+interface CiReceiptRetryBatchOptions {
   timeoutMs: number;
   pollMs?: number;
   signal?: AbortSignal;
 }
-export interface CiReceiptRetryBatchDeps extends CiReceiptAwaitBatchDeps {
+interface CiReceiptRetryBatchDeps extends CiReceiptAwaitBatchDeps {
   /** Test seam: defaults to awaitCiReceiptBatch. */
   retry?: typeof awaitCiReceiptBatch;
 }

@@ -91,7 +91,7 @@ import { SELECTOR_SCHEMA } from '../routing/selector.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell set is small and closed. */
-export const SELECTOR_RUN_BACKLOG_MAX_ITEMS = 8;
+const SELECTOR_RUN_BACKLOG_MAX_ITEMS = 8;
 const SELECTOR_RUN_BACKLOG_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the append-only run journal. One result record is a
@@ -100,16 +100,16 @@ const SELECTOR_RUN_BACKLOG_ITEM_HARD_MAX = 25;
  * plus months of diagnostic spew — prompts state any truncation as a
  * lower bound.
  */
-export const SELECTOR_RUN_TAIL_BYTES = 4 * 1024 * 1024;
+const SELECTOR_RUN_TAIL_BYTES = 4 * 1024 * 1024;
 /**
  * The pass-slot window: 168 events approximates the sibling feeds'
  * 7-day horizon because the standing schedule fires once an hour.
  * Events are completed-pass records and diagnostic blocks in tail
  * order — the only clock this journal keeps.
  */
-export const SELECTOR_RUN_WINDOW_EVENTS = 168;
+const SELECTOR_RUN_WINDOW_EVENTS = 168;
 /** A cell emits only at this many recorded occurrences inside the window. */
-export const SELECTOR_RUN_MIN_EVENTS = 3;
+const SELECTOR_RUN_MIN_EVENTS = 3;
 /** The fleet's own repository label: selector evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -117,7 +117,7 @@ const MAX_TITLE_CHARS = 200;
 /** Diagnostic signatures are unbounded stderr text; scrub, flatten, fold digits and cap. */
 const MAX_SIGNATURE_CHARS = 120;
 
-export interface SelectorRunItemsOptions {
+interface SelectorRunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding selector/selector.log; $ASHLR_RUNS_DIR wins when set. */
@@ -149,7 +149,7 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 // ---------------------------------------------------------------------------
 
 /** One completed `phm select --json` pass, reduced to the verdict fields the fold reads. */
-export interface SelectorRunPass {
+interface SelectorRunPass {
   /** Candidates the ranker considered (parsed rows plus minted friction candidates). */
   considered: number;
   /** Candidate rows the parser rejected as malformed or duplicate. */
@@ -173,7 +173,7 @@ export interface SelectorRunPass {
  * consecutive failed passes' output; its per-signature occurrence
  * counts keep that from hiding the recurrence.
  */
-export type SelectorRunEvent =
+type SelectorRunEvent =
   | ({ kind: 'pass' } & SelectorRunPass)
   | {
       kind: 'diag';
@@ -183,7 +183,7 @@ export type SelectorRunEvent =
       signatures: Map<string, number>;
     };
 
-export interface SelectorRunFold {
+interface SelectorRunFold {
   /** Pass records and diagnostic blocks in tail order — the pass-slot stream the window slides over. */
   events: SelectorRunEvent[];
 }
@@ -286,7 +286,7 @@ export function foldSelectorRunLog(text: string): SelectorRunFold {
 // ---------------------------------------------------------------------------
 
 /** The closed set of adverse families a run-journal cell can name. */
-export type SelectorRunFamily =
+type SelectorRunFamily =
   | 'output'
   | 'bus'
   | 'grading-state'
@@ -296,7 +296,7 @@ export type SelectorRunFamily =
   | 'pool-rejected';
 
 /** One emitted recurring cell: family plus its recorded key and tallies. */
-export interface SelectorRunCell {
+interface SelectorRunCell {
   family: SelectorRunFamily;
   /** The recorded detail: a diagnostic signature, a bus status, a grading state, or a fixed pool tag. */
   key: string;
@@ -308,7 +308,7 @@ export interface SelectorRunCell {
   lowerBound: boolean;
 }
 
-export interface SelectorRunWindowCounts {
+interface SelectorRunWindowCounts {
   /** Pass records seen inside the window. */
   passes: number;
   /** Diagnostic blocks seen inside the window. */

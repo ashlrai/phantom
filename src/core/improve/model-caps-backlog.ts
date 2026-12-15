@@ -132,14 +132,14 @@ const MODEL_SAFE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 // ---------------------------------------------------------------------------
 
 /** The fields of a model-caps.v1 document this fold reads. */
-export interface ModelCapsDoc {
+interface ModelCapsDoc {
   caps: ModelCap[];
   /** Entries the sanctioned reader would silently drop (contract failures). */
   malformed: number;
 }
 
 /** One state-file read verdict. */
-export type ModelCapsRead =
+type ModelCapsRead =
   | { state: 'missing' }
   | { state: 'unreadable'; reason: string }
   | { state: 'read'; doc: ModelCapsDoc };
@@ -234,7 +234,7 @@ function defaultRunsDir(home: string = homedir()): string {
 // Fold (pure — the caller supplies the read and the clock)
 // ---------------------------------------------------------------------------
 
-export type ModelCapsCell =
+type ModelCapsCell =
   | { kind: 'unreadable'; reason: string }
   | { kind: 'chain-exhausted'; lane: string; tier: string; models: string[] }
   | { kind: 'indefinite'; cap: ModelCap; ageMs: number }

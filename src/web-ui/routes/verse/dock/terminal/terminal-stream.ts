@@ -34,7 +34,7 @@ export interface TerminalStreamDeps {
   backoffMs?: (attempt: number) => number;
 }
 
-export interface TerminalStream {
+interface TerminalStream {
   close(): void;
 }
 

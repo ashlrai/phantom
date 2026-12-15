@@ -8,7 +8,7 @@ import { readResourceLedger, type ResourceLedgerV1 } from './runs-resource-ledge
 import { ledgerUsageReadings, readUsageSamples } from './usage-history.js';
 
 /** History older than this is dropped, except the newest older row, which is the value the meter held at the start. */
-export const METER_LOOKBACK_MS = 3 * 3_600_000;
+const METER_LOOKBACK_MS = 3 * 3_600_000;
 
 export function defaultMeterDropReaders(home: string, now: number): LaneTruthReaders {
   const runsDir = join(home, '.ashlr-runs');

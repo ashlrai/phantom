@@ -8,7 +8,7 @@ export const memoryUtf8Bytes = (value: string): number => new TextEncoder().enco
 export function validMemoryId(value: unknown): value is string {
   return typeof value === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(value) && memoryContentUnchanged(value);
 }
-export function validMemoryDate(value: unknown): value is string {
+function validMemoryDate(value: unknown): value is string {
   return typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
     && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
@@ -112,7 +112,7 @@ export function immutableMemorySnapshot(value: unknown): MemorySnapshot | null {
   } catch { return null; }
 }
 /** Replaces content that failed screening. Never served: the event is kept only for its lineage effects. */
-export const SCREENED_MEMORY_CONTENT = '[screened]';
+const SCREENED_MEMORY_CONTENT = '[screened]';
 /**
  * One write with credential-shaped text or a private path must not refuse every other fact. Events whose only defect is
  * screened content (fact text, source locator or quote) get that content replaced and are named in `screened`; every

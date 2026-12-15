@@ -153,7 +153,7 @@ const HEAD_SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
 // src/core/fleet/mirrors.ts — the writer's own reader semantics)
 // ---------------------------------------------------------------------------
 
-export interface MirrorStateDepsVerdict {
+interface MirrorStateDepsVerdict {
   status: 'installed' | 'none' | 'failed';
   /** Scrubbed install error; null unless the writer recorded one. */
   error: string | null;
@@ -162,7 +162,7 @@ export interface MirrorStateDepsVerdict {
 }
 
 /** The fields of a MirrorStateV1 record this fold reads, canonically parsed. */
-export interface MirrorStateRecord {
+interface MirrorStateRecord {
   /** Canonical owner/name — parseNameWithOwner's own output, never the raw field. */
   nameWithOwner: string;
   /** The base branch the mirror tracks; null until first resolved. */
@@ -309,7 +309,7 @@ export function readMirrorStateDir(stateDir?: string): MirrorStateDirRead {
 // Fold (pure — the caller supplies the read and the clock)
 // ---------------------------------------------------------------------------
 
-export type MirrorStateCell =
+type MirrorStateCell =
   | { kind: 'unreadable'; reason: string; files: string[] }
   | { kind: 'sync-failing'; record: MirrorStateRecord; ageMs: number };
 

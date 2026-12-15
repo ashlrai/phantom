@@ -38,7 +38,7 @@ import { formatDateTime } from '../../../components/format/locale-format.js';
 export type GrantIntent = 'grant' | 're-approve';
 export type RepoGrantChange = { repo: string; intent: 'add' | 'remove' | 'propose' | 'merge' };
 
-export interface GrantSheetProps {
+interface GrantSheetProps {
   open: boolean;
   intent: GrantIntent;
   /** The switch position the operator asked for (applied after the grant, if it allows it). */
@@ -68,7 +68,7 @@ function fmtDate(iso: string): string {
   return Number.isFinite(t) ? formatDateTime(new Date(t), 'en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—';
 }
 
-export function grantDays(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): number | null {
+function grantDays(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): number | null {
   if (g.expiresAt === null) return null;
   const a = Date.parse(g.issuedAt);
   const b = Date.parse(g.expiresAt);
@@ -79,7 +79,7 @@ export function grantDays(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): n
 const ELITE_DIRECT_STAGE_ID = 'elite-direct';
 
 /** One line the sheet shows for an elite-direct grant — what Mason is signing. */
-export const ELITE_DIRECT_SHEET_LINE =
+const ELITE_DIRECT_SHEET_LINE =
   'Elite models (Opus 5.5/5, Fable 5.1/5, Sonnet 5, GPT-6 Astra/Sol/Luna, Grok 4.7/4.6, SWE-2, Qwen 3.8 27B) land directly on green tests — no judge. '
   + 'Other models still need an independent judge; changes to authority code still come to you.';
 

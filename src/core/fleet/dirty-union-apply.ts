@@ -12,7 +12,7 @@
  */
 import { classifyUnionConflict, unionAddedLines, unionLines } from './dirty-union-preview.js';
 
-export type UnionMerge =
+type UnionMerge =
   | { ok: true; text: string }
   | { ok: false; hunk: number; reason: string };
 

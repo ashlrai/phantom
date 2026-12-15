@@ -23,7 +23,7 @@ export type FleetIntentReadArgs =
   | { action: 'list'; status?: IntentStatus; limit: number }
   | { action: 'get'; id: string };
 
-export interface FleetIntentReadDeps {
+interface FleetIntentReadDeps {
   read?: typeof readLedger;
 }
 

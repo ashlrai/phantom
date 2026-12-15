@@ -84,7 +84,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is parents plus one fleet cell. */
-export const SPAWN_PROPOSALS_BACKLOG_MAX_ITEMS = 12;
+const SPAWN_PROPOSALS_BACKLOG_MAX_ITEMS = 12;
 const SPAWN_PROPOSALS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention; the journal itself only retains ~24h. */
 export const SPAWN_PROPOSALS_WINDOW_HOURS = 168;
@@ -95,7 +95,7 @@ export const SPAWN_MIN_FLEET_DUP_ROWS = 4;
 /** ...spread across at least this many distinct parents, so no single parent must repeat to show. */
 export const SPAWN_MIN_FLEET_PARENTS = 2;
 /** Bounded no-follow tail; the writer caps the file at 4096 entries, so 1 MiB covers the whole journal. */
-export const SPAWN_PROPOSALS_TAIL_BYTES = 1024 * 1024;
+const SPAWN_PROPOSALS_TAIL_BYTES = 1024 * 1024;
 /** The fleet's own repository label: spawn evidence is this install's queue, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
@@ -113,7 +113,7 @@ const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const MAX_OWNER_CHARS = 128;
 const MAX_COUNT = 100_000;
 
-export interface SpawnProposalsItemsOptions {
+interface SpawnProposalsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: join(runsDir, 'queue', 'spawn-proposals.jsonl')). */
@@ -207,7 +207,7 @@ function projectSpawnRow(row: Record<string, unknown>): SpawnProposalRow | null 
 // ---------------------------------------------------------------------------
 
 /** Per-parent in-window fold before the recurring bars apply. */
-export interface SpawnParentFold {
+interface SpawnParentFold {
   parent: string;
   /** Distinct claim-holder labels seen on this parent's rows. */
   owners: Set<string>;
@@ -226,7 +226,7 @@ export interface SpawnParentFold {
   lastMs: number | null;
 }
 
-export interface SpawnProposalsFold {
+interface SpawnProposalsFold {
   /** In-window parsed proposal rows — the share denominator the prompts quote. */
   proposals: number;
   parents: Map<string, SpawnParentFold>;
@@ -296,7 +296,7 @@ export function foldSpawnProposals(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface SpawnProposalCell {
+interface SpawnProposalCell {
   kind: 'spawn-duplicates' | 'spawn-duplicates-fleet';
   /** The recurring parent; null on the fleet-wide cell. */
   parent: string | null;

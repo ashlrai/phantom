@@ -14,7 +14,7 @@ import type { MeterDropProvider, MeterDropReport } from '../../cli/fleet-meter-d
 export const METER_INCIDENT_BUS_KIND = 'meter-flat';
 const HOUR_MS = 60 * 60 * 1000;
 
-export interface MeterIncidentBody {
+interface MeterIncidentBody {
   kind: string;
   provider: string;
   running: number | null;

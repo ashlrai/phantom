@@ -109,7 +109,7 @@ import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-sto
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is bounded by seat/kind/source/task vocabularies. */
-export const SEAT_SHADOW_EVIDENCE_MAX_ITEMS = 12;
+const SEAT_SHADOW_EVIDENCE_MAX_ITEMS = 12;
 const SEAT_SHADOW_EVIDENCE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const SEAT_SHADOW_EVIDENCE_WINDOW_HOURS = 168;
@@ -120,7 +120,7 @@ export const SEAT_SHADOW_EVIDENCE_MIN_DAYS = 2;
 /** The fleet's own repository label: seat-shadow evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Exclusion reason kinds that mean the seat's eligibility EVIDENCE is broken or missing — the same set the runtime-journal feed applies, never ordinary capacity or policy states. */
-export const SEAT_SHADOW_EVIDENCE_ADVERSE_KINDS: ReadonlySet<string> = new Set([
+const SEAT_SHADOW_EVIDENCE_ADVERSE_KINDS: ReadonlySet<string> = new Set([
   'unknown-usage',
   'unreachable',
   'signed-out',
@@ -152,7 +152,7 @@ const MAX_PROMPT_WHYS = 3;
 /** Adverse (seatId, kind) pairs one row may contribute (16 exclusions × bounded kinds). */
 const MAX_ROW_EXCLUSION_PAIRS = 64;
 
-export interface SeatShadowEvidenceItemsOptions {
+interface SeatShadowEvidenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: decisionsLogPath(), the writer's own ~/.ashlr/routing/decisions.jsonl). */
@@ -301,7 +301,7 @@ function parseShadowRow(value: unknown): ParsedRow | null {
 }
 
 /** Per-cell in-window fold before the recurring bars apply. */
-export interface SeatEvidenceExclusionFold {
+interface SeatEvidenceExclusionFold {
   seatId: string;
   kind: string;
   /** Contributing shadow evaluations carrying this (seat, kind) pair. */
@@ -321,7 +321,7 @@ export interface SeatEvidenceExclusionFold {
 }
 
 /** An empty-decision cell: recurring seatId-null decisions of one (source, task, autonomy, kind). */
-export interface SeatEvidenceEmptyFold {
+interface SeatEvidenceEmptyFold {
   source: string;
   task: string;
   autonomous: boolean;
@@ -341,7 +341,7 @@ export interface SeatEvidenceEmptyFold {
   lastMs: number | null;
 }
 
-export interface SeatShadowEvidenceFold {
+interface SeatShadowEvidenceFold {
   /** In-window rows this feed folds — the share denominator the prompts quote. */
   rows: number;
   /** Contract-valid in-window rows deliberately not folded: 'test' traffic and the standing tick's own daemon evaluations (runs.jsonl already carries their seatDecisions). */
@@ -473,7 +473,7 @@ interface CellBase {
   lowerBound: boolean;
 }
 
-export interface SeatEvidenceExclusionCell extends CellBase {
+interface SeatEvidenceExclusionCell extends CellBase {
   kind: 'exclusion';
   seatId: string;
   reasonKind: string;
@@ -483,7 +483,7 @@ export interface SeatEvidenceExclusionCell extends CellBase {
   engines: UsageTally[];
 }
 
-export interface SeatEvidenceEmptyCell extends CellBase {
+interface SeatEvidenceEmptyCell extends CellBase {
   kind: 'empty';
   source: string;
   task: string;
@@ -497,7 +497,7 @@ export interface SeatEvidenceEmptyCell extends CellBase {
   whys: UsageTally[];
 }
 
-export type SeatShadowEvidenceCell = SeatEvidenceExclusionCell | SeatEvidenceEmptyCell;
+type SeatShadowEvidenceCell = SeatEvidenceExclusionCell | SeatEvidenceEmptyCell;
 
 function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
   return [...map.entries()]

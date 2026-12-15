@@ -37,10 +37,10 @@ import { closeSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-export const LOG_BINARY = '/usr/bin/log';
+const LOG_BINARY = '/usr/bin/log';
 const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
 /** Grace between SIGTERM and SIGKILL of the log-stream process group. */
-export const LOG_STREAM_KILL_GRACE_MS = 500;
+const LOG_STREAM_KILL_GRACE_MS = 500;
 /**
  * Supervisor started as `/bin/sh -c SCRIPT $0 LOG_BIN ...argv`.
  * It puts the stream in the same process group and reaps the group if the
@@ -114,7 +114,7 @@ export function isViolationTag(value: unknown): value is string {
   return typeof value === 'string' && TAG_RE.test(value);
 }
 
-export interface KernelDenial {
+interface KernelDenial {
   /** Process name as the kernel reported it (`cat`, `bash`, `node`). */
   process: string;
   pid: number | null;
@@ -180,7 +180,7 @@ function killProcessGroup(pid: number, signal: NodeJS.Signals): void {
  * event loop from staying open; cleanup is guaranteed by stop() / lifetime
  * handlers / the supervisor's parent-death check.
  */
-export function startLogStreamWithSupervisor(
+function startLogStreamWithSupervisor(
   predicate: string,
   outFd: number,
   logBin: string = LOG_BINARY,
@@ -251,7 +251,7 @@ export function attachLifetimeStop(stopFn: () => void): () => void {
   return () => { active = false; detach(); };
 }
 
-export const defaultKernelEvidenceDeps: KernelEvidenceDeps = {
+const defaultKernelEvidenceDeps: KernelEvidenceDeps = {
   platform: process.platform,
   startStream: (predicate, outFd) => startLogStreamWithSupervisor(predicate, outFd),
   barrier: (markerPath, message) => {

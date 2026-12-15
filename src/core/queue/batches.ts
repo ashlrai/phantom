@@ -26,17 +26,17 @@ const rankingSchema = z.object({ at: z.number().finite().positive(), decisions: 
   reason: z.enum(['observed_merge_rate_24h', 'unknown_sample', 'unknown_outcomes', 'target_pr_merged', 'target_pr_closed', 'already-merged']),
   outcome: z.enum(['ready', 'DONE-NOOP']),
 })).max(10000) });
-export interface BatchLineOutcome {
+interface BatchLineOutcome {
   job: string; outcome: 'pr' | 'empty' | 'failed' | 'unknown';
   pr: string | null; reason: string | null; autoMerge: 'armed' | 'off' | 'unknown';
 }
-export interface EmptyPrefixReport {
+interface EmptyPrefixReport {
   windowHours: 24; evidence: 'available' | 'partial' | 'unknown';
   total: number | null; malformedLines: number | null;
   top: Array<{ prefix: string; count: number }>;
 }
 /** Ready jobs whose lane is declared unable to do them. A forecast from queue files; nothing is moved. */
-export interface RouteSkipReport {
+interface RouteSkipReport {
   evidence: 'available' | 'partial' | 'unknown';
   /** Ready rows whose prompt was read; null when ready.tsv is unreadable. */
   checked: number | null;
@@ -44,7 +44,7 @@ export interface RouteSkipReport {
   packed: number | null;
   skips: Array<{ job: string; lane: string; code: RouteSkipCode; packWouldFix: boolean; line: string }>;
 }
-export interface QueueBatchReport {
+interface QueueBatchReport {
   schema: 'phantom.queue-batches.v1'; evidence: 'available' | 'partial' | 'unknown';
   sessions: Array<{ id: string; repo: string; area: string; outcomes: BatchLineOutcome[] }>;
   totals: { sessions: number; lines: number; pr: number; empty: number; failed: number; unknown: number } | null;

@@ -79,9 +79,9 @@ export const BACKOFF_SKIP_MIN_JOBS = 3;
 /** ...across at least this many distinct UTC days. */
 export const BACKOFF_SKIP_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const BACKOFF_SKIP_WINDOW_HOURS = 168;
+const BACKOFF_SKIP_WINDOW_HOURS = 168;
 /** Newest-bytes bound retained from the append-only jobs ledger — the same tail the sibling jobs-ledger feeds read. */
-export const BACKOFF_SKIP_LEDGER_LIMIT = 8 * 1024 * 1024;
+const BACKOFF_SKIP_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: backoff-skip evidence is this install's machinery, never another target's. */
@@ -122,7 +122,7 @@ const SKIP_SRC = 'helper_unavailable';
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLE_JOBS = 3;
 
-export interface BackoffSkipItemsOptions {
+interface BackoffSkipItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -140,7 +140,7 @@ export interface BackoffSkipItemsOptions {
 }
 
 /** One recurring backoff-skip cell: a (family, lane, pattern) group of distinct jobs. */
-export interface BackoffSkipCell {
+interface BackoffSkipCell {
   /** 'usage' for autobackoff_skip rows, 'auth' for authbackoff_skip rows. */
   family: 'usage' | 'auth';
   /** The recorded event name ('autobackoff_skip' or 'authbackoff_skip'). */

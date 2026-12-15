@@ -5,12 +5,12 @@
  */
 import { replyTime } from './mason-outbox.js';
 
-export interface AckEntryRef {
+interface AckEntryRef {
   entryId: string;
   /** Raw entry, used to read its timestamp. */
   raw: string;
 }
-export interface AckReply { at: string; text: string }
+interface AckReply { at: string; text: string }
 /** A reply whose `at` stamp `replyTime` already resolved once — the bulk read
  * resolves every reply instant up front instead of re-parsing per entry. */
 export interface AckReplyTimed extends AckReply { ms: number }

@@ -16,7 +16,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './ideas.module.css';
 
 /** An older server (or a wrong route) answers with another shape: treat it as unreadable, not as an empty list. */
-export const ideaListQuery: QueryDef<IdeaListReport> = {
+const ideaListQuery: QueryDef<IdeaListReport> = {
   key: 'ideas-list',
   fetch: async signal => {
     const report = await apiGet<IdeaListReport>('/api/verse/fleet/control/ideas', signal);
@@ -46,12 +46,12 @@ export function evidenceText(evidence: BottleneckIdea['evidence']): string {
     .join(' · ');
 }
 
-export function notCheckedText(report: IdeaListReport): string | null {
+function notCheckedText(report: IdeaListReport): string | null {
   const unknown = report.signals.filter(signal => signal.status === 'unknown');
   return unknown.length === 0 ? null : `Not checked: ${unknown.map(signal => `${SIGNAL_LABEL[signal.name] ?? signal.name} (${signal.reason ?? 'unknown'})`).join('; ')}.`;
 }
 
-export async function postQueueIdea(id: string): Promise<QueueIdeaResult> {
+async function postQueueIdea(id: string): Promise<QueueIdeaResult> {
   const token = getMutationToken();
   if (!token) throw new Error('Unlock actions with the mutation token to queue ideas.');
   const result = await apiPost<QueueIdeaResult>('/api/verse/fleet/control/ideas/queue', { id }, token);

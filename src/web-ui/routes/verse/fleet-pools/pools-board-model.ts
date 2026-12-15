@@ -5,7 +5,7 @@
 import type { PoolRow, PoolScope, PoolsViewV1 } from '../../../../core/fleet/pools-view.js';
 
 export type PoolFilter = 'all' | 'fast' | 'behind' | 'pace' | 'unknown';
-export type PoolGroup = Exclude<PoolFilter, 'all'>;
+type PoolGroup = Exclude<PoolFilter, 'all'>;
 /** `fast` is a pool that runs empty before its reset ("slow down"); `behind` would leave usage unused ("add work"). */
 export const poolGroup = (row: PoolRow): PoolGroup => row.verdict === 'slow down' ? 'fast' : row.wasteRisk === 'unknown' ? 'unknown' : row.wasteRisk === 'low' ? 'pace' : 'behind';
 
@@ -69,7 +69,7 @@ export function projectedEndPct(row: PoolRow): number | null {
 
 /** `dry`: empty early enough that the view says slow down. `unused`: resets with usage left. `even`: used up by its reset. */
 export type PoolBarEnding = 'unread' | 'unprojected' | 'dry' | 'unused' | 'even';
-export interface PoolBarShares {
+interface PoolBarShares {
   /** Further share this burn uses by the reset, and the share left after it; null when nothing is projected. */
   more: number | null;
   unused: number | null;
@@ -97,7 +97,7 @@ const BASIS_WORD: Readonly<Record<NonNullable<PoolRow['burnBasis']>, string>> = 
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const pct = (value: number | null): string | null => value === null ? null : `${value}%`;
 
-export interface PoolFact { label: string; value: string | null; note?: string }
+interface PoolFact { label: string; value: string | null; note?: string }
 
 /** The row's labelled readings. `value: null` is drawn as "unknown". An unmetered lane has no usage to list, only its jobs. */
 export function poolFacts(row: PoolRow, view: Pick<PoolsViewV1, 'generatedAt'>, localTime: (iso: string) => string): PoolFact[] {

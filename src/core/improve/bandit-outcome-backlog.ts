@@ -95,7 +95,7 @@ export const BANDIT_OUTCOME_MIN_PICKS = 3;
 /** Distinct UTC days those picks must span. */
 export const BANDIT_OUTCOME_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const BANDIT_OUTCOME_WINDOW_HOURS = 168;
+const BANDIT_OUTCOME_WINDOW_HOURS = 168;
 /** Newest-bytes bound on the run journal; same bound the comms-run fold applies. */
 const BANDIT_OUTCOME_TAIL_BYTES = 1024 * 1024;
 /** Journal path under the runs root: commsDir(runsDir)/runs.jsonl in the producer's own layout. */
@@ -123,7 +123,7 @@ const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: bandit evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface BanditOutcomeItemsOptions {
+interface BanditOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding comms-agent/runs.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */
@@ -143,7 +143,7 @@ export interface BanditOutcomeItemsOptions {
 }
 
 /** One validated run record: a completed pass and whether the bandit sampled its lane. */
-export interface BanditOutcomePass {
+interface BanditOutcomePass {
   atMs: number;
   bandit: boolean;
 }
@@ -156,7 +156,7 @@ export interface BanditOutcomePass {
  * verifying. Every other state is consistent with "no outcome was
  * ever recorded" and emits with the state named in the prompt.
  */
-export type ArmRegistryObservation =
+type ArmRegistryObservation =
   | { kind: 'absent' }
   | { kind: 'prior-only'; entries: number }
   | { kind: 'recorded'; entries: number; learned: number }

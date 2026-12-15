@@ -47,14 +47,14 @@
 // ---------------------------------------------------------------------------
 
 /** Canonical tool call — the element type of ChatResult/ChatMessage toolCalls. */
-export interface NormalizedToolCall {
+interface NormalizedToolCall {
   id: string;
   name: string;
   arguments: unknown;
 }
 
 /** Result of an embedded (content-markup) parse: calls + markup-stripped text. */
-export interface EmbeddedToolCalls {
+interface EmbeddedToolCalls {
   toolCalls: NormalizedToolCall[];
   /** Response content with the matched call markup removed. */
   cleanedContent: string;

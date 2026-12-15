@@ -66,7 +66,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const NODE_CAPACITY_MAX_ITEMS = 8;
+const NODE_CAPACITY_MAX_ITEMS = 8;
 const NODE_CAPACITY_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const NODE_CAPACITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -76,7 +76,7 @@ export const NODE_CAPACITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * than the evaluation time is corrupt or replayed evidence and never
  * reaches a cell.
  */
-export const NODE_CAPACITY_FUTURE_SKEW_MS = 60_000;
+const NODE_CAPACITY_FUTURE_SKEW_MS = 60_000;
 /** Adverse samples one cell needs inside the window… */
 export const NODE_CAPACITY_MIN_SAMPLES = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -87,7 +87,7 @@ export const NODE_CAPACITY_MIN_DAYS = 2;
  * covers it with headroom for fatter rows, and truncation is stated as
  * a lower bound when the tail still cuts.
  */
-export const NODE_CAPACITY_TAIL_BYTES = 24 * 1024 * 1024;
+const NODE_CAPACITY_TAIL_BYTES = 24 * 1024 * 1024;
 /** The journal's path inside the fleet runs dir. */
 const NODE_CAPACITY_LEDGER_RELATIVE = 'ledger/node-capacity.jsonl';
 /** The only schema tag the fold accepts — anything else is not this writer's row. */
@@ -112,7 +112,7 @@ const MAX_PAUSE_FILES = 16;
 const MAX_PAUSE_CAUSES = 32;
 const MAX_OS_FAMILIES = 8;
 
-export type NodeCapacityKind =
+type NodeCapacityKind =
   /** status.json parsed but its mtime was already past the writer's stale bar. */
   | 'status-stale'
   /** status.json missing or unparseable — no status_age_s/status_stale recorded. */
@@ -289,7 +289,7 @@ export function parseNodeCapacityLedger(text: string): NodeCapacityRow[] {
 // ---------------------------------------------------------------------------
 
 /** One recurring verdict cell inside the window. */
-export interface NodeCapacityCell {
+interface NodeCapacityCell {
   kind: NodeCapacityKind;
   /** Pause file name or pause cause key; null for subject-less kinds. */
   sub: string | null;
@@ -313,7 +313,7 @@ export interface NodeCapacityCell {
 }
 
 /** The fold's output: cells keyed 'kind[:sub]@host'. */
-export interface NodeCapacityFold {
+interface NodeCapacityFold {
   cells: Map<string, NodeCapacityCell>;
 }
 
@@ -581,7 +581,7 @@ function cellItem(cell: NodeCapacityCell, repo: string, truncated: boolean): Clo
   };
 }
 
-export interface NodeCapacityItemsOptions {
+interface NodeCapacityItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Ledger override (default: <runsDir>/ledger/node-capacity.jsonl). */

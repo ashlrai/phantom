@@ -3,15 +3,15 @@ import { open } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export const RUN_EVENT_SCHEMA = 'run.event.v1' as const;
-export const RUN_STATE_SCHEMA = 'run.state.v1' as const;
+const RUN_EVENT_SCHEMA = 'run.event.v1' as const;
+const RUN_STATE_SCHEMA = 'run.state.v1' as const;
 
-export const RUN_EVENT_KINDS = [
+const RUN_EVENT_KINDS = [
   'launch', 'tool-call', 'tool-result', 'checkpoint', 'note', 'finish', 'publish', 'head',
 ] as const;
-export type RunEventKind = (typeof RUN_EVENT_KINDS)[number];
+type RunEventKind = (typeof RUN_EVENT_KINDS)[number];
 
-export const RUN_EVENT_MAIN_BRANCH = 'main';
+const RUN_EVENT_MAIN_BRANCH = 'main';
 
 export interface RunEvent {
   schema: typeof RUN_EVENT_SCHEMA;
@@ -25,23 +25,23 @@ export interface RunEvent {
     data: Record<string, unknown>;
 }
 
-export interface RunEventLogRead {
+interface RunEventLogRead {
   events: RunEvent[];
     deferred: boolean;
 }
 
-export interface RunHead {
+interface RunHead {
     id: string | null;
   branch: string;
 }
 
-export interface RunBranch {
+interface RunBranch {
   name: string;
     tip: string;
     depth: number;
 }
 
-export interface RunStateView {
+interface RunStateView {
   schema: typeof RUN_STATE_SCHEMA;
   generatedAt: string;
   job: string;
@@ -71,7 +71,7 @@ const MAX_DATA_DEPTH = 6;
 const MAX_DATA_ARRAY = 256;
 const MAX_DATA_STRING = 4 * 1024;
 
-export function isRunEventJobId(job: string): boolean {
+function isRunEventJobId(job: string): boolean {
   return JOB_ID.test(job) && !/[\r\n]/.test(job);
 }
 

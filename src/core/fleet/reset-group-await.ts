@@ -6,7 +6,7 @@ import { parseResetAwaitWatermarkMs, RESET_AWAIT_MAX_POLL_MS, RESET_AWAIT_MAX_TI
 import { readUsageResets, type UsageResetsV1 } from './usage-reset-detect.js';
 
 export const RESET_GROUP_AWAIT_MAX_LANES = 16;
-export interface ResetGroupLaneEvidence {
+interface ResetGroupLaneEvidence {
   lane: string; state: 'reset-detected' | 'reset-time-passed'; heldBy: 'autobackoff'; readingAsOf: string;
 }
 export interface ResetGroupAwaitResult {

@@ -16,7 +16,7 @@ import { approvalOfLine } from '../fleet/approvals.js';
 export type NeedsYouClass = 'hard_limit' | 'auto';
 export type NeedsYouLimit = 'secrets' | 'money' | 'outside_send' | 'destroy_data' | 'sign_in' | 'unsure';
 
-export interface NeedsYouVerdict {
+interface NeedsYouVerdict {
   class: NeedsYouClass;
   /** Which limit, or null for auto. */
   limit: NeedsYouLimit | null;

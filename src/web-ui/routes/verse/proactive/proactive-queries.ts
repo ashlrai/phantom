@@ -9,7 +9,7 @@ import { apiGet, apiPost } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const PROACTIVE_KEY = 'verse-proactive-agents';
+const PROACTIVE_KEY = 'verse-proactive-agents';
 function validProfile(value: unknown): value is ProactiveProfile {
   if (!value || typeof value !== 'object') return false;
   const row = value as ProactiveProfile;
@@ -72,14 +72,14 @@ export async function deleteProactiveProfile(id: string, expectedVersion: number
   return result;
 }
 
-export interface CoordinationResponse {
+interface CoordinationResponse {
   schemaVersion: 1; revision: number | null; tasks: CompanionTask[];
   routing?: { taskId: string; candidates: CompanionCandidate[] }[];
   packetDestinations: { taskId: string; identity: ProactiveProfile['identity'] }[];
   sourceState: 'healthy' | 'missing' | 'degraded'; planningOnly: true; transport: 'unavailable';
 }
-export const COORDINATION_KEY = 'verse-proactive-coordination';
-export const COORDINATION_PATH = `${VERSE_PROACTIVE_AGENTS_PATH}/coordination`;
+const COORDINATION_KEY = 'verse-proactive-coordination';
+const COORDINATION_PATH = `${VERSE_PROACTIVE_AGENTS_PATH}/coordination`;
 function validTask(value: unknown): value is CompanionTask {
   if (!value || typeof value !== 'object') return false;
   const task = value as CompanionTask;
@@ -118,7 +118,7 @@ export async function recordCoordination(command: CompanionCommand): Promise<Com
   return result;
 }
 
-export interface CoordinationPacketInput extends Omit<CompanionTaskInput, 'packetDigest'> { profileId: string }
+interface CoordinationPacketInput extends Omit<CompanionTaskInput, 'packetDigest'> { profileId: string }
 export async function prepareCoordinationPacket(input: CoordinationPacketInput): Promise<string> {
   const result = decodeCompanionWire(await write<unknown>(`${COORDINATION_PATH}/packet`, input)) as { packetDigest: string; dispatchAuthorized: false };
   if (result?.dispatchAuthorized !== false || !/^[a-f0-9]{64}$/.test(result.packetDigest)) throw new Error('The local evidence packet could not be confirmed. No task was created.');

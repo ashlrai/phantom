@@ -33,7 +33,7 @@ const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$
 /** One lane's plan reading from the router, as `phm fleet resources` reports it. */
 export interface LanePlan { lane: string; usedFrac: number | null; resetAt: string | null }
 
-export interface LaunchLane {
+interface LaunchLane {
   lane: string;
   /** Starts inside the window. */
   starts: number;
@@ -53,7 +53,7 @@ export interface LaunchLane {
   reset_hours: number | null;
 }
 
-export interface LaunchGap { from: string; to: string; minutes: number }
+interface LaunchGap { from: string; to: string; minutes: number }
 
 export interface LaunchRateReport {
   schema: typeof LAUNCH_RATE_SCHEMA;
@@ -79,7 +79,7 @@ export interface LaunchRateReport {
   recommendations: string[];
 }
 
-export interface LaunchRateInput {
+interface LaunchRateInput {
   ledger: string | null;
   now: number;
   hours: number;

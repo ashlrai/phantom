@@ -141,7 +141,7 @@ export interface UnsignedRuntimeReleaseManifest {
   schemaVersion: 2 | 3;
 }
 
-export interface BuildUnsignedRuntimeReleaseManifestOptions {
+interface BuildUnsignedRuntimeReleaseManifestOptions {
   packageRoot: string;
   dependencyRoot: string;
   declaredInterpreterPath: string;
@@ -151,7 +151,7 @@ export interface BuildUnsignedRuntimeReleaseManifestOptions {
   declaredRollbackTargetDigest?: string | null;
 }
 
-export type BuildUnsignedRuntimeReleaseManifestResult =
+type BuildUnsignedRuntimeReleaseManifestResult =
   | {
     ok: true;
     manifest: UnsignedRuntimeReleaseManifest;
@@ -159,7 +159,7 @@ export type BuildUnsignedRuntimeReleaseManifestResult =
   }
   | { ok: false; reason: string };
 
-export type ParseUnsignedRuntimeReleaseManifestResult =
+type ParseUnsignedRuntimeReleaseManifestResult =
   | {
     ok: true;
     manifest: UnsignedRuntimeReleaseManifest;
@@ -167,13 +167,13 @@ export type ParseUnsignedRuntimeReleaseManifestResult =
   }
   | { ok: false; reason: string };
 
-export interface VerifyUnsignedRuntimeReleaseManifestOptions
+interface VerifyUnsignedRuntimeReleaseManifestOptions
   extends BuildUnsignedRuntimeReleaseManifestOptions {
   manifest: string | Buffer;
   expectedManifestDigest?: string;
 }
 
-export type VerifyUnsignedRuntimeReleaseManifestResult =
+type VerifyUnsignedRuntimeReleaseManifestResult =
   | {
     ok: true;
     assurance: 'unsigned-observation-only';

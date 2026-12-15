@@ -48,7 +48,7 @@ import { tmpdir } from 'node:os';
 import { basename, isAbsolute, join } from 'node:path';
 
 /** Bump when a script changes: a new directory, so a running shell's files are never edited under it. */
-export const SHELL_INTEGRATION_VERSION = 1;
+const SHELL_INTEGRATION_VERSION = 1;
 
 export type IntegratedShell = 'zsh' | 'bash' | 'fish';
 
@@ -330,7 +330,7 @@ async function fileHas(path: string, content: string): Promise<boolean> {
 }
 
 /** Every file a shell kind needs, keyed by path relative to the integration dir. */
-export function integrationFiles(kind: IntegratedShell): Record<string, string> {
+function integrationFiles(kind: IntegratedShell): Record<string, string> {
   if (kind === 'zsh') {
     return Object.fromEntries(Object.entries(zshIntegrationFiles()).map(([name, body]) => [join('zsh', name), body]));
   }
@@ -360,7 +360,7 @@ export async function ensureIntegrationFiles(dir: string, kind: IntegratedShell)
   }
 }
 
-export interface IntegratedLaunch {
+interface IntegratedLaunch {
   argv: string[];
   /** Variables to ADD to the shell's environment. */
   env: Record<string, string>;
@@ -402,7 +402,7 @@ export function newShellNonce(): string {
 // Parsing the marks
 // ---------------------------------------------------------------------------
 
-export type ShellMark =
+type ShellMark =
   | { kind: 'prompt-start' }
   | { kind: 'command-start' }
   | { kind: 'command-executed' }
@@ -425,8 +425,8 @@ export interface LocatedShellMark {
 const ESC = 0x1b;
 const BEL = 0x07;
 /** An OSC longer than this is not one of ours (a 633;E of a pasted script is the longest we expect). */
-export const SHELL_MARK_MAX_BYTES = 32 * 1024;
-export const SHELL_COMMAND_MAX_CHARS = 4_096;
+const SHELL_MARK_MAX_BYTES = 32 * 1024;
+const SHELL_COMMAND_MAX_CHARS = 4_096;
 
 /** Undo the scripts' escaping: `\\` → `\`, `\xNN` → the byte. */
 export function unescapeOsc633(value: string): string {

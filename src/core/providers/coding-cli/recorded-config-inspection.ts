@@ -31,11 +31,11 @@ export class RecordedConfigError extends Error {
 const RECORDED_POOL_IDS = [
   'codex-primary', 'codex-secondary', 'claude', 'devin', 'grok-build', 'local', 'grok-ultra-weekly', 'metered',
 ] as const;
-export type RecordedPoolId = (typeof RECORDED_POOL_IDS)[number];
-export type RecordedScalarKey =
+type RecordedPoolId = (typeof RECORDED_POOL_IDS)[number];
+type RecordedScalarKey =
   | 'diskFloorGb' | 'batteryFloorPercent' | 'canaryPercent' | 'solverBudgetMs' | 'paceTickMs' | 'loseItWeight'
   | 'latencyWeight' | 'latencyReferenceMs' | 'tokenWeight' | 'tokenReference' | 'promotionMinRows';
-export type RecordedValue = number | boolean | string | null;
+type RecordedValue = number | boolean | string | null;
 
 /** Inclusive [min, max] bounds, identical to the source parser. */
 const SCALARS: Record<RecordedScalarKey, readonly [number, number]> = {
@@ -104,7 +104,7 @@ const ULTRA_READERS: Record<string, Reader> = {
   extraUsageCredits: bool,
 };
 
-export interface RecordedPool {
+interface RecordedPool {
   /** Only fields present in the input. Null is supplied, not unknown. */
   supplied: Record<string, RecordedValue>;
   unsuppliedFields: string[];

@@ -64,9 +64,9 @@ import {
 import type { PolicyJobView } from './router-eval.js';
 
 /** How long a loaded promotions registry stays fresh for dispatch decisions. */
-export const PROMPT_DISPATCH_REGISTRY_TTL_MS = 60_000;
+const PROMPT_DISPATCH_REGISTRY_TTL_MS = 60_000;
 
-export interface PromptDispatchJob extends PolicyJobView {
+interface PromptDispatchJob extends PolicyJobView {
   /**
    * The raw task text the class matchers run against — the item's
    * title/detail, NOT the assembled goal (its fixed guidance boilerplate
@@ -75,7 +75,7 @@ export interface PromptDispatchJob extends PolicyJobView {
   matchTask?: string;
 }
 
-export interface PromptDispatchOptions {
+interface PromptDispatchOptions {
   /** Experiment spec; default PROMPT_AB_DEFAULT_SPEC (the shipped builtin). */
   spec?: PromptExperimentSpec;
   /**

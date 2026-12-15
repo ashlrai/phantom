@@ -6,7 +6,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { defaultStrayReaders, readStraySlots, STRAY_ID_PATTERN, VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH, type StraySlotsReport } from './stray-slots.js';
 
 export const VERSE_FLEET_CONTROL_STRAY_STOP_PATH = VERSE_FLEET_CONTROL_STRAY_SLOTS_PATH;
-export interface StrayStopAction { action: 'stop'; lane: string; job: string; pid: number }
+interface StrayStopAction { action: 'stop'; lane: string; job: string; pid: number }
 export interface StrayStopResultV1 {
   v: 1; lane: string; job: string; pid: number;
   result: 'signalled' | 'already-gone'; report: StraySlotsReport;

@@ -12,7 +12,7 @@ export interface TuneSample {
   rejectedLocalDiff?: string;
   review: { model: 'codex' | 'claude'; verdict: 'approve'; critique: string; contentHash: string };
 }
-export interface TuneDataset {
+interface TuneDataset {
   v: 1;
   train: unknown[];
   valid: unknown[];

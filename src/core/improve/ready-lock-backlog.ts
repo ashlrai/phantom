@@ -76,7 +76,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; contention cells are per waiter and the fleet queue is bounded. */
-export const READY_LOCK_BACKLOG_MAX_ITEMS = 8;
+const READY_LOCK_BACKLOG_MAX_ITEMS = 8;
 const READY_LOCK_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const READY_LOCK_WINDOW_HOURS = 168;
@@ -105,7 +105,7 @@ export const READY_LOCK_WAIT_MIN_EVENTS = 40;
 /** Distinct UTC days the wait evidence must span. */
 export const READY_LOCK_WAIT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd appends to (never queue/dispatch-events.log, a different stream). */
-export const READY_LOCK_EVENTS_RELATIVE = 'dispatch-events.log';
+const READY_LOCK_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Waiter identifier shape — the producers' who strings are short labels; anything else is not the writer's contract. */
@@ -113,7 +113,7 @@ const WHO_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface ReadyLockItemsOptions {
+interface ReadyLockItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -155,7 +155,7 @@ function eventMs(date: string, clock: string): number {
 // ---------------------------------------------------------------------------
 
 /** Per-waiter ready.lock evidence accumulated inside the window. */
-export interface ReadyLockCell {
+interface ReadyLockCell {
   /** The producer's who string: which acquisition path waited or timed out. */
   who: string;
   /** READY_LOCK_TIMEOUT lines recorded for the waiter inside the window. */
@@ -172,7 +172,7 @@ export interface ReadyLockCell {
   lastMs: number | null;
 }
 
-export interface ReadyLockFold {
+interface ReadyLockFold {
   cells: Map<string, ReadyLockCell>;
   /** Timestamped lines that failed the event or body shape. */
   malformedLines: number;

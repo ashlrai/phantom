@@ -34,7 +34,7 @@ import type { VerseControlOption } from '../../../../core/verse/workbench-types.
 import { Tooltip, type TooltipPlacement } from '../../../components/primitives/Tooltip.js';
 import styles from './composer.module.css';
 
-export interface ControlMenuProps<T extends string> {
+interface ControlMenuProps<T extends string> {
   /** Accessible name of the picker ("Permission mode"). */
   label: string;
   /** What the button shows for the current value (short: "Accept edits", "Effort: High"). */

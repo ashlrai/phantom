@@ -9,7 +9,7 @@ export function hasAmbiguousDevinCreate(task: DevinTaskV1): boolean {
     && (task.failure === 'network' || task.failure === 'unparsed');
 }
 
-export type DevinCreateRecoveryPreview =
+type DevinCreateRecoveryPreview =
   | { kind: 'match'; session: DevinSession; launchAccountBound: boolean; pages: number }
   | { kind: 'held'; reason: 'not-ambiguous' | 'account-context' | 'incomplete' | 'duplicate-session' | 'cursor-loop' | 'multiple-matches' | 'no-match' | 'read-failed' | 'changed-match'; pages: number };
 

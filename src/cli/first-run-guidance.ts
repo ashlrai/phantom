@@ -8,7 +8,7 @@
  */
 
 /** What to run instead when the background service is unavailable. */
-export const GETTING_STARTED_LINES: readonly string[] = [
+const GETTING_STARTED_LINES: readonly string[] = [
   ['phm init', 'set up config and check for local models'],
   ['phm doctor', 'check this machine (provider readiness still needs checking)'],
   ['phm verse', 'open the local workbench; inspect Resources for chat readiness'],

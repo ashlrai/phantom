@@ -13,7 +13,7 @@ import { updateWorkspace } from './workspace.js';
 const INVITE_PREFIX = 'phm-invite-v1.';
 const GH_USER_RE = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}$/i;
 
-export interface TeamInvite { team: string; member: string; event: string }
+interface TeamInvite { team: string; member: string; event: string }
 
 /** `octocat`, `@octocat` or `human:octocat` -> `human:octocat`. */
 export function memberIdForGithubUser(input: string): string {

@@ -68,7 +68,7 @@ const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
 const CAPABILITY_RE = /^ecap_[A-Za-z0-9_-]{43}$/u;
 
-export const EXECUTION_CAPACITY_LEASE_NO_AUTHORITY_V1 = Object.freeze({
+const EXECUTION_CAPACITY_LEASE_NO_AUTHORITY_V1 = Object.freeze({
   authority: 'lease-only' as const,
   sameUserTamperResistant: false as const,
   executionAuthority: false as const,
@@ -115,28 +115,28 @@ export interface ExecutionCapacityLeaseBatchItemV1 {
   evidenceEnvelope: ExecutionCapacityEvidenceEnvelopeV1;
 }
 
-export interface ExecutionCapacityLeaseAcquireInputV1 {
+interface ExecutionCapacityLeaseAcquireInputV1 {
   allocationId: string;
   leaseTtlMs: number;
   items: readonly ExecutionCapacityLeaseBatchItemV1[];
 }
 
-export interface ExecutionCapacityLeaseRenewInputV1 extends ExecutionCapacityLeaseAcquireInputV1 {
+interface ExecutionCapacityLeaseRenewInputV1 extends ExecutionCapacityLeaseAcquireInputV1 {
   ownerCapability: string;
   expectedLeaseEpoch: number;
 }
 
-export interface ExecutionCapacityLeaseReleaseInputV1 {
+interface ExecutionCapacityLeaseReleaseInputV1 {
   allocationId: string;
   ownerCapability: string;
   expectedLeaseEpoch: number;
 }
 
-export interface ExecutionCapacityLeaseReclaimInputV1 {
+interface ExecutionCapacityLeaseReclaimInputV1 {
   expectedAllocationDigest: string;
 }
 
-export type ExecutionCapacityLeaseReasonV1 =
+type ExecutionCapacityLeaseReasonV1 =
   | 'recorded'
   | 'replayed'
   | 'renewed'
@@ -167,7 +167,7 @@ export type ExecutionCapacityLeaseReasonV1 =
   | 'publication-failed'
   | 'lock-release-failed';
 
-export interface ExecutionCapacityLeaseMutationResultV1
+interface ExecutionCapacityLeaseMutationResultV1
   extends Readonly<typeof EXECUTION_CAPACITY_LEASE_NO_AUTHORITY_V1> {
   disposition: 'recorded' | 'replayed' | 'withheld' | 'unavailable' | 'failed';
   reason: ExecutionCapacityLeaseReasonV1;
@@ -180,7 +180,7 @@ export interface ExecutionCapacityLeaseMutationResultV1
   committedWithoutReceipt: boolean;
 }
 
-export interface ExecutionCapacityLeaseIdentityInspectionV1 {
+interface ExecutionCapacityLeaseIdentityInspectionV1 {
   executionIdentityDigest: string;
   evidenceDigest: string;
   observationEpoch: number;
@@ -190,7 +190,7 @@ export interface ExecutionCapacityLeaseIdentityInspectionV1 {
   evidenceFresh: boolean;
 }
 
-export interface ExecutionCapacityLeasePublicRecordV1 {
+interface ExecutionCapacityLeasePublicRecordV1 {
   allocationDigest: string;
   leaseEpoch: number;
   state: 'reserved' | 'released' | 'expired';
@@ -198,7 +198,7 @@ export interface ExecutionCapacityLeasePublicRecordV1 {
   expiresAt: string;
 }
 
-export interface ExecutionCapacityLeaseInspectionV1
+interface ExecutionCapacityLeaseInspectionV1
   extends Readonly<typeof EXECUTION_CAPACITY_LEASE_NO_AUTHORITY_V1> {
   enabled: boolean;
   sourceState: 'disabled' | 'missing' | 'healthy' | 'degraded';
@@ -210,7 +210,7 @@ export interface ExecutionCapacityLeaseInspectionV1
   stopReasons: ExecutionCapacityLeaseReasonV1[];
 }
 
-export interface ExecutionCapacityLeaseStoreDependenciesV1 {
+interface ExecutionCapacityLeaseStoreDependenciesV1 {
   /** Existing trusted ancestor containing rootPath. */
   anchorPath: string;
   rootPath: string;

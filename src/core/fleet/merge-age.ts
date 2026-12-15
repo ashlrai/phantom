@@ -1,4 +1,4 @@
-export interface MergeAgeCheck {
+interface MergeAgeCheck {
   name: string;
   status: 'success' | 'pending' | 'failure' | 'missing';
   /** When the check reached this status; absent stays unknown. */

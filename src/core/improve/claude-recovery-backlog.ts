@@ -88,9 +88,9 @@ const CLAUDE_RECOVERY_ITEM_HARD_MAX = 25;
  */
 export const CLAUDE_RECOVERY_RECURRING = 3;
 /** Evidence window: three days of recoveries gives recurring lane patterns room without letting stale evidence linger. */
-export const CLAUDE_RECOVERY_WINDOW_HOURS = 72;
+const CLAUDE_RECOVERY_WINDOW_HOURS = 72;
 /** Newest-bytes bound retained from the append-only jobs ledger — the same tail the sibling jobs-ledger feeds read. */
-export const CLAUDE_RECOVERY_LEDGER_LIMIT = 8 * 1024 * 1024;
+const CLAUDE_RECOVERY_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Reason strings are ledger-recorded text; flatten, scrub and cap before use. */
@@ -114,7 +114,7 @@ const PARENT_JOB_KEYS = ['parent_job', 'parentJob', 'parent'] as const;
 /** The reason field the producer's row contract carries. */
 const REASON_KEYS = ['reason'] as const;
 
-export interface ClaudeRecoveryItemsOptions {
+interface ClaudeRecoveryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -131,14 +131,14 @@ export interface ClaudeRecoveryItemsOptions {
   now?: Date;
 }
 
-export interface ClaudeRecoveryTally {
+interface ClaudeRecoveryTally {
   /** Sanitized recorded text (a repo label). */
   text: string;
   count: number;
 }
 
 /** One recorded-reason cell: the auto-recoveries the ledger wrote inside the window. */
-export interface ClaudeRecoveryCell {
+interface ClaudeRecoveryCell {
   /** Sanitized recorded reason ('claude_exit_1_empty_repeated' today), or 'unrecorded reason'. */
   reason: string;
   /** Distinct parent_job ids inside the window — the recurring count. */

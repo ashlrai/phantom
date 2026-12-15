@@ -99,7 +99,7 @@ const EXCERPT_MAX_CHARS = 280;
 /** The fleet's own repository label: flag evidence is this install's console, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface FrictionFlagItemsOptions {
+interface FrictionFlagItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: frictionFeedbackPath(), the writer's own resolver); tests only. */

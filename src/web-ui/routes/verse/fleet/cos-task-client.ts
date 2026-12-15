@@ -3,22 +3,22 @@ import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js
 import { VerseMutationLockedError } from '../verse-queries.js';
 
 /** Wire contract of the chief-of-staff desktop routes; mirrored here on purpose, never imported from src/core. */
-export const COS_ASK_PATH = '/api/verse/fleet/cos/ask';
-export const COS_STATUS_PATH = '/api/verse/fleet/cos/status';
+const COS_ASK_PATH = '/api/verse/fleet/cos/ask';
+const COS_STATUS_PATH = '/api/verse/fleet/cos/status';
 export const COS_APPROVE_PATH = '/api/verse/fleet/cos/approve';
-export const COS_RECONCILE_PATH = '/api/verse/fleet/cos/reconcile';
+const COS_RECONCILE_PATH = '/api/verse/fleet/cos/reconcile';
 
 export type CosDelivery = null | 'sending' | 'sent' | 'uncertain' | 'declined';
 
-export interface CosAsk { v: 1; id: string; ack: string; status: 'queued'; duplicate: boolean }
+interface CosAsk { v: 1; id: string; ack: string; status: 'queued'; duplicate: boolean }
 export interface CosStatus {
   v: 1; id: string; jobStatus: string; channel: string;
   draft: null | { text: string; digest: string };
   delivery: CosDelivery; needsYou: boolean;
 }
-export interface CosApproved { v: 1; id: string; delivery: 'sent' }
+interface CosApproved { v: 1; id: string; delivery: 'sent' }
 export type CosReconcileVerdict = 'delivered' | 'retry';
-export interface CosReconciled { v: 1; id: string; delivery: 'sent' | null }
+interface CosReconciled { v: 1; id: string; delivery: 'sent' | null }
 
 const isId = (value: unknown): value is string => typeof value === 'string' && /^cos-[0-9a-f]{32}$/.test(value);
 

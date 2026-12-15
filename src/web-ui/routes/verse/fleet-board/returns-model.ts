@@ -13,17 +13,6 @@ export interface ReturnRow {
   temporal?: 'current' | 'expired' | 'future' | 'invalid' | 'unknown';
 }
 
-export interface ReturnsResponse {
-  v: 1;
-  authority: 'none';
-  generatedAt: string;
-  source: string;
-  asOf: string;
-  state: 'known' | 'unknown';
-  returns: ReturnRow[];
-  unparsed: number;
-  reason?: string;
-}
 
 export const RETURNS_UNKNOWN_REASON = 'coordination ledger: reader failed';
 export type ParsedReturns = {
@@ -49,7 +38,7 @@ function windowAt(row: Pick<ReturnRow, 'at' | 'expiresAt'>, now: number): NonNul
 
 /** The freshness fields `returnTemporal` qualifies — `ReturnRow` satisfies
  * this and narrower wire rows (the Slack item ladder's return slice) may too. */
-export type ReturnTemporalRow = Pick<ReturnRow, 'at' | 'expiresAt' | 'temporal'>;
+type ReturnTemporalRow = Pick<ReturnRow, 'at' | 'expiresAt' | 'temporal'>;
 
 /** Missing legacy qualification stays background; never infer verification from dates alone. */
 export function returnTemporal(row: ReturnTemporalRow, now: number): NonNullable<ReturnRow['temporal']> {

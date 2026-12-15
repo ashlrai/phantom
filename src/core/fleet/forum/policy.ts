@@ -4,7 +4,7 @@ import {
   type ForumState, type WakeStatus,
 } from './types.js';
 
-export interface WakePlan { target: string; status: WakeStatus }
+interface WakePlan { target: string; status: WakeStatus }
 
 export function planWakes(state: ForumState, from: string, targets: readonly string[], nowMs: number, exemptPostRate: boolean):
   { ok: true; plans: WakePlan[] } | { ok: false; reason: 'rate-limited' } {

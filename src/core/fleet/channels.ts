@@ -32,7 +32,7 @@ import { readInboxEntries } from './mason-inbox.js';
 
 export type ChannelCredential = 'environment' | 'config' | 'file' | 'none-needed' | 'missing';
 /** A measured count; 'unknown' when its source could not be read. */
-export type CountOrUnknown = number | 'unknown';
+type CountOrUnknown = number | 'unknown';
 
 export interface ChannelStatusRow {
   kind: InboundChannel;

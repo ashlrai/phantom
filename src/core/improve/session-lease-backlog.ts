@@ -86,7 +86,7 @@ export const SESSION_LEASE_MIN_DAYS = 2;
  * finishes in the window — a material churn rate, so a high-volume pool's
  * rare ambiguous completions stay noise instead of work.
  */
-export const SESSION_LEASE_MIN_EXPIRY_SHARE = 0.1;
+const SESSION_LEASE_MIN_EXPIRY_SHARE = 0.1;
 /** Lease-expiry finishes one logical job needs before it reads as a poison pill. */
 export const SESSION_LEASE_JOB_MIN_EXPIRIES = 2;
 /** Per-job cells one call may emit, highest expiry counts first. */
@@ -100,7 +100,7 @@ const FIELD_MAX = 120;
 /** `ready:<job>:<attempt>` — the node-pool logical queue id shape ready-bridge assigns. */
 const READY_JOB_ID = /^ready:(.+):(\d+)$/;
 
-export interface SessionLeaseItemsOptions {
+interface SessionLeaseItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -114,7 +114,7 @@ export interface SessionLeaseItemsOptions {
 }
 
 /** One logical job's lease-expiry evidence inside the window. */
-export interface SessionLeaseJobCell {
+interface SessionLeaseJobCell {
   /** Normalized logical job id (`ready:<job>:<attempt>` folds to `<job>`). */
   job: string;
   expiries: number;
@@ -123,7 +123,7 @@ export interface SessionLeaseJobCell {
 }
 
 /** What the bounded tail's session-pool rows recorded. */
-export interface SessionLeaseFold {
+interface SessionLeaseFold {
   /** session_start rows — pool sessions opened in the window. */
   sessions: number;
   /** launch rows — tasks handed to an executor. */
@@ -219,7 +219,7 @@ export function foldSessionPoolEvents(text: string): SessionLeaseFold {
 }
 
 /** One cell that cleared its bars: the fleet pool or one logical job. */
-export interface SessionLeaseCell {
+interface SessionLeaseCell {
   kind: 'pool' | 'job';
   /** Normalized job id for job cells; null for the pool cell. */
   job: string | null;

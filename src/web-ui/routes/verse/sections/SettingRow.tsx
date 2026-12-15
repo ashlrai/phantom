@@ -29,7 +29,7 @@ export function Panel({ title, action, children }: PanelProps) {
   );
 }
 
-export interface SettingRowProps {
+interface SettingRowProps {
   label: ReactNode;
   description?: ReactNode;
   /** id of the control this row labels (renders a real <label for>). */

@@ -55,7 +55,7 @@ export function readSlackTraceClaims(deps: {
   });
 }
 
-export type SlackTraceClaimSources = { board: 'ok' | 'unavailable'; bindings: 'ok' | 'unavailable' };
+type SlackTraceClaimSources = { board: 'ok' | 'unavailable'; bindings: 'ok' | 'unavailable' };
 
 /** Read both ownership sources independently; failures never become empty evidence. */
 export function readSlackTraceClaimsState(deps: {
@@ -95,7 +95,7 @@ export interface SlackTraceViewDocument {
   claimSources?: SlackTraceClaimSources;
 }
 
-export interface SlackTraceViewInput {
+interface SlackTraceViewInput {
   /** Restrict collection to one thread root ts (CLI `--thread`). */
   thread?: string;
   /** Keep only rows on this Slack channel id (CLI `--channel`). */
@@ -121,7 +121,7 @@ export interface SlackTraceViewDeps {
   readClaimsState?: () => { claims: SlackTraceClaim[]; sources: SlackTraceClaimSources } | Promise<{ claims: SlackTraceClaim[]; sources: SlackTraceClaimSources }>;
 }
 
-export interface SlackTraceViewResult {
+interface SlackTraceViewResult {
   /** false when the persisted trace collection itself failed — `doc` is then the fixed degraded evidence. */
   collected: boolean;
   doc: SlackTraceViewDocument;

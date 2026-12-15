@@ -58,8 +58,6 @@ import { peekTaskClass, toSkillTaskClass } from '../decide/task-class.js';
 // Constants
 // ---------------------------------------------------------------------------
 
-/** Hard cap on total characters injected from skill entries per run. */
-export const SKILL_INJECT_CAP = 800;
 
 /** Tag prefix for all genome entries written by this module. */
 const TAG = 'm243:skill';

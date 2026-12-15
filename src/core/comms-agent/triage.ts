@@ -65,7 +65,7 @@ export function classifyMessage(message: InboxMessage, ownerIds: readonly string
   return 'unknown';
 }
 
-export function summarizeMessage(message: InboxMessage, mailClass: MailClass): string {
+function summarizeMessage(message: InboxMessage, mailClass: MailClass): string {
   const text = `${mailClass}: ${message.subject}`.replace(/\s+/g, ' ').trim().slice(0, 160);
   return scrubSecrets(text) === text ? text : `${mailClass}: [redacted]`;
 }
@@ -127,7 +127,7 @@ function bounded(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && ![...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
 }
 
-export interface ParsedInbox {
+interface ParsedInbox {
   messages: InboxMessage[];
   /** Original rows, including fields triage does not use; `id` and `from`
    * carry the same canonical trimmed form `messages` reports, so a stored

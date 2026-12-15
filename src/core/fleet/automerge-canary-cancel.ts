@@ -13,7 +13,7 @@
  */
 import type { PrView } from '../integrations/github.js';
 
-export type CancelExec = (args: readonly string[]) => { ok: boolean };
+type CancelExec = (args: readonly string[]) => { ok: boolean };
 export type CancelView = () => PrView | null;
 
 export type HostCancellationResult =

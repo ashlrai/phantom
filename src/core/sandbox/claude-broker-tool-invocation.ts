@@ -7,10 +7,10 @@ import { parseBuildIdentity } from '../build-identity.js';
 import { bundledIntoSingleFileBinary } from '../resources/probe-helper-invocation.js';
 
 export const CLAUDE_TOOL_WORKER_FLAG = '--_claude-broker-tool-worker';
-export const CLAUDE_TOOL_WORKER_SOURCE_SYMBOL = Symbol.for('ashlr.claude-tool-worker-source.v1');
+const CLAUDE_TOOL_WORKER_SOURCE_SYMBOL = Symbol.for('ashlr.claude-tool-worker-source.v1');
 const MAX_SOURCE_BYTES = 128 * 1024;
 const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).digest('hex');
-export interface ClaudeBrokerToolInvocation {
+interface ClaudeBrokerToolInvocation {
   bin: string;
   args: string[];
   readOnlyPaths: string[];

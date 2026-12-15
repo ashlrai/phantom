@@ -14,7 +14,7 @@ import { IconX } from '../../../components/primitives/icons.js';
 import type { VerseQueueResponse } from '../../../../core/verse/workbench-types.js';
 import styles from './composer.module.css';
 
-export interface QueueRowProps {
+interface QueueRowProps {
   queue: VerseQueueResponse | null;
   running: boolean;
   disabled?: boolean;

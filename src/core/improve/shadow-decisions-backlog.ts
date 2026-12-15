@@ -89,7 +89,7 @@ import { decisionsLogPath, DECISIONS_LOG_MAX_BYTES } from '../routing/budget-sto
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
-export const SHADOW_DECISIONS_BACKLOG_MAX_ITEMS = 12;
+const SHADOW_DECISIONS_BACKLOG_MAX_ITEMS = 12;
 const SHADOW_DECISIONS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const SHADOW_DECISIONS_WINDOW_HOURS = 168;
@@ -102,7 +102,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The writer's closed source vocabulary (budget-store.ts SHADOW_SOURCES; the const itself is module-private). */
 const SHADOW_SOURCES: readonly string[] = ['daemon', 'gateway', 'best-of-n', 'leader', 'verse', 'test'];
 /** Exclusion reason kinds that mean the seat's eligibility EVIDENCE is broken or missing — never ordinary capacity or policy states. */
-export const SHADOW_DECISIONS_ADVERSE_KINDS: ReadonlySet<string> = new Set([
+const SHADOW_DECISIONS_ADVERSE_KINDS: ReadonlySet<string> = new Set([
   'unknown-usage',
   'unreachable',
   'signed-out',
@@ -127,7 +127,7 @@ const MAX_PROMPT_DAYS = 4;
 /** Exclusion pairs one row may contribute per seat (bounded by the writer's own detail cap). */
 const MAX_ROW_EXCLUSION_PAIRS = 64;
 
-export interface ShadowDecisionsItemsOptions {
+interface ShadowDecisionsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: decisionsLogPath(), the writer's own ~/.ashlr/routing/decisions.jsonl). */
@@ -259,7 +259,7 @@ export interface SeatExclusionFold {
 }
 
 /** A (source, task) cell: recurring no-eligible-seat decisions with broken evidence aboard. */
-export interface NoSeatFold {
+interface NoSeatFold {
   source: string;
   task: string;
   rows: number;
@@ -271,7 +271,7 @@ export interface NoSeatFold {
 }
 
 /** A source cell: recurring decisions that evaluated an empty seat table. */
-export interface EmptyEvalFold {
+interface EmptyEvalFold {
   source: string;
   rows: number;
   days: Set<string>;
@@ -281,7 +281,7 @@ export interface EmptyEvalFold {
   lastMs: number | null;
 }
 
-export interface ShadowDecisionsFold {
+interface ShadowDecisionsFold {
   /** In-window decision rows — the share denominator the prompts quote. */
   rows: number;
   exclusions: Map<string, SeatExclusionFold>;
@@ -413,7 +413,7 @@ export interface SeatExclusionCell extends CellBase {
   tasks: UsageTally[];
 }
 
-export interface NoSeatCell extends CellBase {
+interface NoSeatCell extends CellBase {
   kind: 'no-seat';
   source: string;
   task: string;
@@ -421,13 +421,13 @@ export interface NoSeatCell extends CellBase {
   reasonKinds: UsageTally[];
 }
 
-export interface EmptyEvalCell extends CellBase {
+interface EmptyEvalCell extends CellBase {
   kind: 'empty-eval';
   source: string;
   tasks: UsageTally[];
 }
 
-export type ShadowDecisionsCell = SeatExclusionCell | NoSeatCell | EmptyEvalCell;
+type ShadowDecisionsCell = SeatExclusionCell | NoSeatCell | EmptyEvalCell;
 
 function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
   return [...map.entries()]

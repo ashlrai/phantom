@@ -27,7 +27,7 @@ export interface ModelWork {
   spoken: string;
 }
 /** What the report is grouped by, so what a row stands for. The Lanes board draws the same line from the per-lane report. */
-export type WorkBy = 'model' | 'lane';
+type WorkBy = 'model' | 'lane';
 export interface WorkBoard {
   state: 'ok' | 'unread' | 'reading';
   by: WorkBy;
@@ -72,7 +72,7 @@ export function workColumns(group: Pick<ThroughputGroup, 'buckets'>, max = WORK_
 
 const NO_READING = { totals: null, columns: [] } as const;
 
-export interface WorkInputs {
+interface WorkInputs {
   /** The report as read; null until it answers or when it cannot be read. */
   report: ThroughputReport | null;
   /** True when the read failed (an older server refuses `by=model`). */

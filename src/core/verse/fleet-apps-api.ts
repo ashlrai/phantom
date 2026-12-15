@@ -19,7 +19,7 @@ const ACTION_BUDGET_MS = 30_000;
 const MAX_WAIT_RUNNING_MS = 30_000;
 const CONFIRM_INTERVAL_MS = 200;
 const execAsync = promisify(execFile);
-export interface FleetAppsApiDeps {
+interface FleetAppsApiDeps {
   exec?: FleetAppExec;
   locateScript?: () => string | null;
   now?: () => number;

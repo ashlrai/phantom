@@ -37,7 +37,7 @@ export interface ProjectLabel {
 }
 
 /** Registered names keyed by `pathKey(root)`. */
-export type ProjectNames = ReadonlyMap<string, string>;
+type ProjectNames = ReadonlyMap<string, string>;
 
 /**
  * A comparable form of a path: `/` separators, no trailing separator, the

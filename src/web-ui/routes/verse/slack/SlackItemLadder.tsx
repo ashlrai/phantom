@@ -5,7 +5,7 @@ import { formatRelative } from '../autonomy/format.js';
 import styles from '../fleet-channels/fleet-channels.module.css';
 import { slackItemLadder, type LadderClaim, type LadderReturn, type LadderRow, type LadderThread } from './slack-item-ladder.js';
 
-export const LADDER_MAX_ROWS = 20;
+const LADDER_MAX_ROWS = 20;
 const rec = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const text = (v: unknown): string | null => typeof v === 'string' && v.trim() !== '' ? v : null;
 /** Last segment of `T/C/ts` or `slack:T:C:ts`. */

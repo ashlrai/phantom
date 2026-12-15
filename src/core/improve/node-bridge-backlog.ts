@@ -127,14 +127,14 @@ export const NODE_BRIDGE_MIN_DAYS = 2;
  * so a week gives recurring patterns room without letting stale
  * evidence linger (the sibling feeds' 7-day convention).
  */
-export const NODE_BRIDGE_WINDOW_HOURS = 168;
+const NODE_BRIDGE_WINDOW_HOURS = 168;
 /**
  * Silence bound for the configured-but-dark case: the daemon journals a
  * pass on every resident maintenance tick while node-bridge.json exists
  * (the sibling cadence feed's 24-hour convention — far past any plausible
  * tick gap, close enough to catch a dead journal within a day).
  */
-export const NODE_BRIDGE_SILENCE_HOURS = 24;
+const NODE_BRIDGE_SILENCE_HOURS = 24;
 /**
  * Recent daemon.json ticks proving passes were due while the journal
  * stayed dark. This pass runs every resident tick — not the sibling
@@ -154,7 +154,7 @@ const MAX_EXAMPLES = 3;
 /** The fleet's own repository label: bridge evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface NodeBridgeItemsOptions {
+interface NodeBridgeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/node-bridge.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */
@@ -180,7 +180,7 @@ export interface NodeBridgeItemsOptions {
 }
 
 /** The four signal families a validated pass row can carry into cells. */
-export type NodeBridgeCellFamily = 'inert' | 'held' | 'row' | 'lease';
+type NodeBridgeCellFamily = 'inert' | 'held' | 'row' | 'lease';
 
 /** One validated pass row: when it ran, how it ran, and its per-code tallies. */
 export interface NodeBridgePassRecord {
@@ -195,7 +195,7 @@ export interface NodeBridgePassRecord {
 }
 
 /** One recurring-signal cell: the passes carrying it, its occurrences and the recorded detail the prompt quotes. */
-export interface NodeBridgeCell {
+interface NodeBridgeCell {
   family: NodeBridgeCellFamily;
   code: string;
   /** Journal rows (passes) carrying the signal inside the window. */

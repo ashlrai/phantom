@@ -8,7 +8,7 @@
  */
 import { dirname } from 'node:path';
 
-export interface SignerDaemonInput {
+interface SignerDaemonInput {
   cliDigest: string | null;
   daemonDigest: string | null;
   fallbackDigest: string | null;
@@ -50,14 +50,14 @@ export function judgeSignerDaemon(input: SignerDaemonInput): SignerDaemonJudgeme
 }
 
 /** ProgramArguments string values, or null when the plist has no argument array. */
-export function plistProgramArguments(xml: string): string[] | null {
+function plistProgramArguments(xml: string): string[] | null {
   const array = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(xml)?.[1];
   if (!array) return null;
   return [...array.matchAll(/<string>([^<]*)<\/string>/gu)].map((match) => match[1]!);
 }
 
 /** Package root of a daemon argv whose script is bin/ashlr or bin/phm. */
-export function packageRootFromDaemonArguments(args: readonly string[]): string | null {
+function packageRootFromDaemonArguments(args: readonly string[]): string | null {
   for (const arg of args) {
     if (arg.endsWith('/bin/ashlr') || arg.endsWith('/bin/phm')) return dirname(dirname(arg));
   }

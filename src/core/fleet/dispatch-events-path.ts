@@ -19,7 +19,7 @@ import { join } from 'node:path';
  * on ~/.ashlr-runs), so the established planner-failover.ts order stands.
  * Callers pick the first readable regular file; the two logs are never merged.
  */
-export const DISPATCH_EVENTS_RELATIVE = ['queue/dispatch-events.log', 'dispatch-events.log'] as const;
+const DISPATCH_EVENTS_RELATIVE = ['queue/dispatch-events.log', 'dispatch-events.log'] as const;
 
 /** Both candidates in preference order for one runs directory. */
 export function dispatchEventsCandidates(runsDir: string): readonly [string, string] {

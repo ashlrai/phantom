@@ -53,7 +53,7 @@ export const TEAMMATE_RESPONDER_MAX_JOBS = 512;
  * set the writer does — stale queued receipts never reach the wall. */
 export const TEAMMATE_JOB_QUEUED_TTL_MS = 86400000;
 
-export const TEAMMATE_REPLY_STATES = ['claimed', 'drafted', 'sending', 'sent', 'suppressed'] as const;
+const TEAMMATE_REPLY_STATES = ['claimed', 'drafted', 'sending', 'sent', 'suppressed'] as const;
 export type TeammateReplyState = (typeof TEAMMATE_REPLY_STATES)[number];
 
 /** Reply states still owed a send outcome — every state except the settled
@@ -64,7 +64,7 @@ export type TeammateReplyState = (typeof TEAMMATE_REPLY_STATES)[number];
 export const TEAMMATE_RESPONDER_OPEN_REPLY_STATES: ReadonlySet<TeammateReplyState> =
   new Set<TeammateReplyState>(['claimed', 'drafted', 'sending']);
 
-export const TEAMMATE_WORK_STATES = ['prepared', 'appending', 'queued'] as const;
+const TEAMMATE_WORK_STATES = ['prepared', 'appending', 'queued'] as const;
 export type TeammateWorkState = (typeof TEAMMATE_WORK_STATES)[number];
 
 /** Repos a teammate work request may name — the responder's own whitelist. */

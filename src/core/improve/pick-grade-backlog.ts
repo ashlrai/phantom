@@ -94,14 +94,14 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the bucket set is closed at two. */
-export const PICK_GRADE_BACKLOG_MAX_ITEMS = 4;
+const PICK_GRADE_BACKLOG_MAX_ITEMS = 4;
 const PICK_GRADE_ITEM_HARD_MAX = 25;
 /**
  * A window counts as overdue only this long after it closes — the hourly
  * pass plus launchd and manual-run slack can lag a few hours, so a full
  * day of silence is a missed cadence, not jitter.
  */
-export const PICK_GRADE_DUE_GRACE_MS = 24 * 60 * 60 * 1000;
+const PICK_GRADE_DUE_GRACE_MS = 24 * 60 * 60 * 1000;
 /** Distinct ungraded picks a bucket needs before it emits. */
 export const PICK_GRADE_MIN_PICKS = 3;
 /** Distinct UTC days that evidence must span — recurring means recorded across days. */
@@ -132,7 +132,7 @@ const GRADE_WINDOW_IDS = Object.keys(GRADE_WINDOWS) as GradeWindow[];
 
 type Bucket = 'stranded' | 'missing';
 
-export interface PickGradeItemsOptions {
+interface PickGradeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding selector/picks.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty. */
@@ -187,7 +187,7 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : ne
  * tail order — so a grade whose earliest possible write precedes it could
  * have aged out of the bounded read and proves nothing either way.
  */
-export interface GradesJournalFold {
+interface GradesJournalFold {
   /** `${window}:${pickId}` keys for every valid grade row retained. */
   graded: ReadonlySet<string>;
   /** Oldest retained gradedAt; null when no dated row survives — every grade would be visible. */
@@ -254,7 +254,7 @@ export function foldPickGradesJournal(text: string): GradesJournalFold {
 }
 
 /** One funded pick carrying proven-ungraded windows into a cell. */
-export interface UngradedPickCell {
+interface UngradedPickCell {
   /** The READY-line/job id the pick funded (RQ-*). */
   id: string;
   pickedAtMs: number;
@@ -265,7 +265,7 @@ export interface UngradedPickCell {
   windows: GradeWindow[];
 }
 
-export interface PickGradeBacklogFold {
+interface PickGradeBacklogFold {
   /** Distinct funded picks examined (deduped by id, the writer funds each id once). */
   picks: number;
   /** picks.jsonl rows selectorPickRecords rejected — the grader never saw them either. */

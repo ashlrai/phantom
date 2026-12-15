@@ -46,7 +46,7 @@ function scrub(value: string): string {
   return sanitizeIdentityText(value.replace(HOME_PATH, '~'), '').replace(FORBIDDEN_WORDS, '[verb]');
 }
 
-export interface OrdersReplyInput {
+interface OrdersReplyInput {
   /** The already-read order trace; the reply is built from it alone. */
   trace: OrderTraceV1;
   /** The reply clock as an ISO timestamp; drives the heading and freshness. */

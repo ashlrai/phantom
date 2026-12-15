@@ -4,10 +4,10 @@ import type { PreparationResult } from './merge-queue-prep.js';
 import { currentQueueChecks, fullQueueSha, preparationStall, type QueueRevision } from './merge-queue-status.js';
 
 /** After this many recorded recut requests for one PR, a person should look at it. */
-export const MAX_QUEUE_AGE_RECUTS = 3;
+const MAX_QUEUE_AGE_RECUTS = 3;
 const REPO_SLUG = /^[\w.-]+\/[\w.-]+$/;
 
-export interface MergeQueueAgePr extends MergeAgePr {
+interface MergeQueueAgePr extends MergeAgePr {
   state?: 'OPEN' | 'MERGED' | 'CLOSED';
 }
 export interface MergeQueueAgeInput extends MergeAgeInput {
@@ -23,7 +23,7 @@ export interface MergeQueueAgeInput extends MergeAgeInput {
  * observed again yields the same key, so a deduping consumer enqueues once —
  * never twice — and a moved head mints a new key.
  */
-export interface MergeQueueRecut {
+interface MergeQueueRecut {
   number: number;
   repo: string;
   head_sha: string;
@@ -33,9 +33,9 @@ export interface MergeQueueRecut {
   since: string | null;
   recut: MergeRecutRequest;
 }
-export type MergeQueueRecutBlock =
+type MergeQueueRecutBlock =
   'ambiguous' | 'no-repo' | 'no-head' | 'already-requested' | 'too-many-recuts';
-export interface MergeQueueBlockedConflict {
+interface MergeQueueBlockedConflict {
   number: number;
   reason: MergeQueueRecutBlock;
 }

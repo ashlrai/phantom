@@ -245,7 +245,7 @@ const COLUMNS: TableColumn<LocalModelRow>[] = [
  * one — which is the difference between a number an operator can act on and
  * one that quietly misleads.
  */
-export function StaleNotice({ staleness }: { staleness: LocalStaleness }): ReactNode {
+function StaleNotice({ staleness }: { staleness: LocalStaleness }): ReactNode {
   if (!staleness.stale) return null;
   return (
     <p className={styles.staleNotice} role="status">

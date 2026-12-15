@@ -32,10 +32,10 @@ export function cx(...names: Array<string | false | null | undefined>): string {
 // ---------------------------------------------------------------------------
 
 /** How far a pull must travel before letting go refreshes. */
-export const PULL_THRESHOLD_PX = 64;
+const PULL_THRESHOLD_PX = 64;
 const PULL_MAX_PX = 96;
 
-export interface ScreenProps {
+interface ScreenProps {
   /** Shown in the top bar (and as the large title on a tab's root screen). */
   title: string;
   /** Tab root: a large title in the content. Nested screens show only the bar. */
@@ -131,7 +131,7 @@ export function Screen({ title, large = false, subtitle, onBack, backLabel = 'Ba
 
 export type ButtonVariant = 'primary' | 'secondary' | 'tinted' | 'destructive' | 'destructiveTinted' | 'plain';
 
-export interface MobileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface MobileButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   block?: boolean;
   icon?: boolean;

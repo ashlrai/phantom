@@ -96,7 +96,7 @@ export function describeFleetRuns(b: FleetRunsBadge): string {
 }
 
 let missing: ApiError | null = null;
-export const fleetRunsBadgeQuery: QueryDef<FleetRunsResponse> = {
+const fleetRunsBadgeQuery: QueryDef<FleetRunsResponse> = {
   key: 'verse-fleet-runs-badge',
   fetch: async signal => {
     if (missing) throw missing;

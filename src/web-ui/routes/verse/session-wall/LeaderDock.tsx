@@ -18,7 +18,7 @@ import styles from './session-wall.module.css';
 
 const HIDE = { label: 'Hide the Leader conversation', text: 'Hide', title: 'Hide the Leader conversation (L brings it back)' };
 
-export interface LeaderDockProps {
+interface LeaderDockProps {
   /** The Leader's session id. */
   id: string;
   visible: boolean;

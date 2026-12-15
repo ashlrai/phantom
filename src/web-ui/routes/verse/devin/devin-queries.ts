@@ -30,19 +30,19 @@ import { refreshActivity } from '../shell/useActivity.js';
 import type { OptionalRead } from '../command/surface-data.js';
 import { narrowDevinOverview } from './devin-model.js';
 
-export const DEVIN_KEY = 'verse-devin';
+const DEVIN_KEY = 'verse-devin';
 export const DEVIN_POLL_MS = 60_000;
-export const DEVIN_NOT_IN_BUILD = 'The Devin lane is not in this build yet.';
-export const DEVIN_CONSUMPTION_REFRESH_PATH = '/api/verse/devin/consumption/refresh';
+const DEVIN_NOT_IN_BUILD = 'The Devin lane is not in this build yet.';
+const DEVIN_CONSUMPTION_REFRESH_PATH = '/api/verse/devin/consumption/refresh';
 
-export class DevinLockedError extends Error {
+class DevinLockedError extends Error {
   constructor() {
     super('Unlock actions with the mutation token first.');
     this.name = 'DevinLockedError';
   }
 }
 
-export class DevinLaunchRefusedError extends Error {
+class DevinLaunchRefusedError extends Error {
   constructor(message: string, public readonly failure: DevinFailureCode | null) {
     super(message);
     this.name = 'DevinLaunchRefusedError';

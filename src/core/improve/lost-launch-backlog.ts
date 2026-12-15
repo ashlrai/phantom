@@ -93,7 +93,7 @@ const LOST_LAUNCH_ITEM_HARD_MAX = 25;
  */
 export const LOST_LAUNCH_RECURRING = 3;
 /** Evidence window: three days of launches gives recurring patterns room without letting stale losses linger. */
-export const LOST_LAUNCH_WINDOW_HOURS = 72;
+const LOST_LAUNCH_WINDOW_HOURS = 72;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Lane/repo/reason strings are ledger-recorded text; flatten, scrub and cap before use. */
@@ -109,7 +109,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The job-id shape the runs dir and ledger use; anything else is never quoted into a prompt. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-export interface LostLaunchItemsOptions {
+interface LostLaunchItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl, <ID>.launch files and queue/run markers; $ASHLR_RUNS_DIR wins when set. */
@@ -125,16 +125,16 @@ export interface LostLaunchItemsOptions {
 }
 
 /** The two recorded loss shapes; they need different fixes so they never share a cell. */
-export type LostLaunchKind = 'launch-error' | 'vanished';
+type LostLaunchKind = 'launch-error' | 'vanished';
 
-export interface LostLaunchTally {
+interface LostLaunchTally {
   /** Sanitized recorded text (a reason or a repo label). */
   text: string;
   count: number;
 }
 
 /** One (lane, class) cell: corroborated losses plus the recorded detail the prompt quotes. */
-export interface LostLaunchCell {
+interface LostLaunchCell {
   /** Sanitized lane label, or 'unknown' when the ledger recorded none. */
   lane: string;
   kind: LostLaunchKind;

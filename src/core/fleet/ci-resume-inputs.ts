@@ -37,12 +37,12 @@ const MAX_RECEIPTS = 512;
 const MAX_PATH = 400;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 
-export interface CiResumeManifestJob { id: string; command: string; os: string; arch: string; toolchain: string; paths: string[] }
-export interface CiResumeManifest { version: 1; repo: string; shared: string[]; jobs: CiResumeManifestJob[] }
-export interface CiResumeReceipt { job: string; run: number; attempt: number | null; jobId: number | null; headSha: string | null; conclusion: string; inputsDigest: string }
+interface CiResumeManifestJob { id: string; command: string; os: string; arch: string; toolchain: string; paths: string[] }
+interface CiResumeManifest { version: 1; repo: string; shared: string[]; jobs: CiResumeManifestJob[] }
+interface CiResumeReceipt { job: string; run: number; attempt: number | null; jobId: number | null; headSha: string | null; conclusion: string; inputsDigest: string }
 export interface CiResumePrior { version: 1; repo: string; receipts: CiResumeReceipt[] }
 interface TreeEntry { mode: string; type: string; oid: string; name: string }
-export interface CiResumeJobPlan {
+interface CiResumeJobPlan {
   job: string; decision: 'reuse' | 'rerun'; reasons: string[];
   baseDigest: string; headDigest: string;
   changedCoveredPaths: string[]; changedSharedPaths: string[];

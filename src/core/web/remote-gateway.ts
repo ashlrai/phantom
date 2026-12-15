@@ -37,7 +37,7 @@ const MAX_SSE_CHUNK_BYTES = 1024 * 1024;
 const REMOTE_MARKER = '<meta name="ashlr-remote-gateway" content="v1">';
 type AccessVerifier = ReturnType<typeof createRemoteAccessVerifier>;
 
-export interface RemoteReadGatewayOptions {
+interface RemoteReadGatewayOptions {
   access: RemoteAccessConfig;
   hub: { port: number; readToken: string; mutationToken?: string };
   devices: RemoteDeviceStore;

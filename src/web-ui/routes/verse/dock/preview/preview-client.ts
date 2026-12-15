@@ -17,7 +17,7 @@ import {
 
 export const VERSE_PREVIEW_TICKET_PATH = '/api/verse/preview/ticket';
 
-export interface PreviewTicket {
+interface PreviewTicket {
   url: string;
   expiresAt: string;
   kind: VersePreviewArtifactKind;

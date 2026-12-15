@@ -75,12 +75,12 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; recurring gap ids are a small set by construction. */
-export const GAP_PROPOSAL_BACKLOG_MAX_ITEMS = 8;
+const GAP_PROPOSAL_BACKLOG_MAX_ITEMS = 8;
 const GAP_PROPOSAL_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const GAP_PROPOSAL_WINDOW_HOURS = 168;
 /** A gap id emits only at this many recorded queue writes inside the window... */
-export const GAP_PROPOSAL_MIN_PROPOSALS = 3;
+const GAP_PROPOSAL_MIN_PROPOSALS = 3;
 /** ...across at least this many distinct UTC days. */
 export const GAP_PROPOSAL_MIN_DAYS = 2;
 /**
@@ -109,7 +109,7 @@ const MAX_PROMPT_DAYS = 4;
 /** Recorded repo tallies quoted inside one prompt. */
 const MAX_PROMPT_REPOS = 4;
 
-export interface GapProposalItemsOptions {
+interface GapProposalItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/gap-proposed.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -155,7 +155,7 @@ const isoOrNull = (ms: number | null): string | null => ms === null ? null : new
 // ---------------------------------------------------------------------------
 
 /** Per-gap-id in-window fold before the recurring bars apply. */
-export interface GapProposalGapFold {
+interface GapProposalGapFold {
   id: string;
   /** Recorded queue writes inside the window — each is one re-queue of the same gap job. */
   proposals: number;
@@ -169,7 +169,7 @@ export interface GapProposalGapFold {
   repos: Map<string, number>;
 }
 
-export interface GapProposalFold {
+interface GapProposalFold {
   /** gap id → in-window fold. */
   gaps: Map<string, GapProposalGapFold>;
   /** Non-blank lines that were not JSON objects. */
@@ -218,7 +218,7 @@ export function foldGapProposalJournal(text: string, nowMs: number, windowHours:
 }
 
 /** Recorded outcome tallies for one gap job inside the window — every count is ledger-recorded, never inferred. */
-export interface GapJobTally {
+interface GapJobTally {
   launches: number;
   finishes: number;
   /** Finishes or publishes that ended the job with no change (empty:true, EMPTY_DONE, publish class 'empty'). */
@@ -293,14 +293,14 @@ export function foldGapJobOutcomes(text: string, nowMs: number, windowHours: num
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface GapProposalTally {
+interface GapProposalTally {
   /** Sanitized recorded text (a repo label). */
   text: string;
   count: number;
 }
 
 /** One emitted recurring gap: the proposal fold plus the joined job tallies. */
-export interface GapProposalCell {
+interface GapProposalCell {
   /** The proposer's deterministic gap id (GAP… — gapJobId's content hash). */
   id: string;
   /** The queue job id the proposals minted: RQ-PHX-<id>. */

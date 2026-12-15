@@ -34,7 +34,7 @@ import { tidyProse } from './format.js';
 import type { GuardedAction } from './use-guarded-action.js';
 import styles from './autonomy.module.css';
 
-export interface LocalOnlyPanelProps {
+interface LocalOnlyPanelProps {
   read: OptionalFleetRead<LocalOnlyPolicy> | null;
   /** The live seat roster, so the blast radius is the operator's own number. */
   seats: readonly SeatLike[];

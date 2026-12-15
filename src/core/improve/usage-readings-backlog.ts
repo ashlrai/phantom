@@ -71,7 +71,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is pools × axes plus the corruption item. */
-export const USAGE_READINGS_BACKLOG_MAX_ITEMS = 12;
+const USAGE_READINGS_BACKLOG_MAX_ITEMS = 12;
 const USAGE_READINGS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const USAGE_READINGS_WINDOW_HOURS = 168;
@@ -80,7 +80,7 @@ export const USAGE_READINGS_MIN_ROWS = 3;
 /** ...across at least this many distinct UTC days. */
 export const USAGE_READINGS_MIN_DAYS = 2;
 /** Bounded no-follow tail; the writer caps the file at 8 MiB and never compacts. */
-export const USAGE_READINGS_TAIL_BYTES = 1024 * 1024;
+const USAGE_READINGS_TAIL_BYTES = 1024 * 1024;
 /** The fleet's own repository label: usage-signal evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
@@ -94,7 +94,7 @@ const EXTRA_POOL = 'codex-cmp';
 /** The two closed event kinds that mark a provider limit signal. */
 const LIMIT_EVENTS = new Set<string>(['429', 'limit-message']);
 
-export interface UsageReadingsItemsOptions {
+interface UsageReadingsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: join(runsDir, 'queue', 'usage-readings.log')). */
@@ -237,7 +237,7 @@ interface RegressionCell {
   worstDrop: number;
 }
 
-export interface UsageReadingsFold {
+interface UsageReadingsFold {
   /** Contract-valid rows seen in the scanned text. */
   rows: number;
   /** Lines that failed the writer's append-time validation, by kind. */
@@ -379,7 +379,7 @@ export function foldUsageReadings(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageReadingsCell {
+interface UsageReadingsCell {
   kind: 'usage-readings';
   /** 'corrupt' | 'limit' | 'probe' | 'regress'. */
   axis: string;

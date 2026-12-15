@@ -145,7 +145,7 @@ const isAdverseCi = (ci: OutsidePrCiVerdict | null): ci is OutsidePrCiVerdict =>
   ci !== null && ADVERSE_CI.has(ci);
 
 /** One repo's in-window outside-merge CI cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrCiBacklogCell {
+interface OutsidePrCiBacklogCell {
   /** The outside PRs' own repository (owner/name as gh reported it). */
   repo: string;
   /** Outside merges inside the window (all verdicts). */
@@ -392,7 +392,7 @@ function outsidePrCiItem(
   };
 }
 
-export interface OutsidePrCiBacklogOptions {
+interface OutsidePrCiBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

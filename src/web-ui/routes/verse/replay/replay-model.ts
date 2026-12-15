@@ -6,18 +6,18 @@ export const REPLAY_SCHEMA = 'phantom.run-replay.v1';
 const MAX_EVENTS = 5_000;
 const INVALID = 'Choose a complete, valid run recording (up to 2 MB).';
 
-export interface ReplayStep {
+interface ReplayStep {
   readonly seq: number;
   readonly at: string;
   readonly kind: 'message' | 'command' | 'diff' | 'output' | 'status';
   readonly label: string;
   readonly text: string;
 }
-export interface ReplayRecording {
+interface ReplayRecording {
   readonly title: string;
   readonly steps: readonly ReplayStep[];
 }
-export type ReplayResult = { ok: true; recording: ReplayRecording } | { ok: false; error: string };
+type ReplayResult = { ok: true; recording: ReplayRecording } | { ok: false; error: string };
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -122,10 +122,6 @@ export function parseReplayJson(json: string): ReplayResult {
   } catch { return { ok: false, error: INVALID }; }
 }
 
-/** Freeze the latest finished turn; never include a subsequent running turn. */
-export function replayFromEvents(events: readonly { type: string; turnId: string | null; seq: number }[], title?: string): ReplayResult {
-  return latestReplay(events, title, { title, events });
-}
 
 function latestReplay(events: readonly { type: string; turnId: string | null; seq: number }[], title: string | undefined, redactionContext: unknown): ReplayResult {
   const seqs = new Set<number>();

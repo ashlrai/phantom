@@ -63,7 +63,7 @@ export function spanText(ms: number): string {
   return days > 0 ? `${days}d ${hours}h` : hours > 0 ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-export interface CreditSummary {
+interface CreditSummary {
   /** Balances with a figure on screen, of every balance listed. */
   recorded: number;
   listed: number;

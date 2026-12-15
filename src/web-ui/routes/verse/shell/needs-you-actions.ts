@@ -31,7 +31,7 @@ import { refreshActivity } from './useActivity.js';
 
 export { markResolved, pruneResolved, resetResolvedForTest, RESOLVED_HIDE_MS, useResolvedIds } from './resolved-store.js';
 
-export interface ActionContext {
+interface ActionContext {
   /** Open the item's target (for an action with no route). */
   openTarget: (item: NeedsYouItem) => void;
   toast: (message: string, tone?: 'neutral' | 'success' | 'danger') => void;

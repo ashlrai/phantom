@@ -9,7 +9,7 @@ import { ownerThreadLines } from '../../leader-thread/owner-thread-lines.js';
 import type { OwnerThreadRead } from '../../leader-thread/owner-thread-queries.js';
 import type { ThreadEntry } from '../../leader/thread-model.js';
 
-export interface PhoneOwnerThread {
+interface PhoneOwnerThread {
   entries: ThreadEntry[];
   /** Entry key → "Mason via iMessage" / "Leader → Slack, Desktop", for the owner lines. */
   labels: ReadonlyMap<string, string>;

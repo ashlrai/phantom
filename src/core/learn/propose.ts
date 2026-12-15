@@ -52,8 +52,8 @@ import {
 } from './harness-registry.js';
 import type { HarnessConfigPatch, HarnessConfigV1, HarnessEffort, HarnessHypothesis, HarnessTarget } from './harness-types.js';
 
-export const PROPOSE_SCHEMA = 'learn.propose.v1';
-export const PROPOSE_WINDOW_DAYS = 7;
+const PROPOSE_SCHEMA = 'learn.propose.v1';
+const PROPOSE_WINDOW_DAYS = 7;
 /** At most this many hypotheses per run (the Leader memo's own cap). */
 export const MAX_HYPOTHESES = 3;
 /** A cluster with fewer failures than this is noise, not a pattern. */
@@ -62,9 +62,9 @@ export const MIN_CLUSTER_FAILURES = 3;
 const LEDGER_TAIL_BYTES = 8 * 1024 * 1024;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export type FailureTheme = 'timeout' | 'empty' | 'capacity' | 'checks' | 'format' | 'review' | 'other';
+type FailureTheme = 'timeout' | 'empty' | 'capacity' | 'checks' | 'format' | 'review' | 'other';
 
-export interface ClusterSummary {
+interface ClusterSummary {
   key: string;
   engine: FleetEngine | null;
   tier: string;
@@ -83,7 +83,7 @@ export interface ClusterSummary {
   score: number;
 }
 
-export interface ProposedHypothesis {
+interface ProposedHypothesis {
   hypothesis: HarnessHypothesis;
   clusterKey: string;
   /** Whether the local evaluator can exercise the patch (startExperiment refuses the rest). */

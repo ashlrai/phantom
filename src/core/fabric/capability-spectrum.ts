@@ -18,7 +18,7 @@ import {
   type ExecutionIdentityPublicResourceV1,
 } from './execution-identity.js';
 
-export const CAPABILITY_SPECTRUM_PROTOCOL = 'capability-spectrum-shadow-v1' as const;
+const CAPABILITY_SPECTRUM_PROTOCOL = 'capability-spectrum-shadow-v1' as const;
 const CAPABILITY_SPECTRUM_OBSERVATION_MAX_AGE_MS = 5 * 60_000;
 export const CAPABILITY_SPECTRUM_MAX_RESOURCES = 128;
 const CAPABILITY_SPECTRUM_MAX_LANES = 64;
@@ -58,11 +58,11 @@ const PUBLIC_IDENTITY_REASONS = new Set([
   'backoff-transport-error',
 ]);
 
-export interface CapabilitySpectrumIdentityResourceV1 {
+interface CapabilitySpectrumIdentityResourceV1 {
   resource: ExecutionIdentityPublicResourceV1;
 }
 
-export interface CapabilitySpectrumResetWindowV1 {
+interface CapabilitySpectrumResetWindowV1 {
   executionIdentityDigest: Digest;
   resetAt: string;
 }
@@ -101,7 +101,7 @@ export interface CapabilitySpectrumInputV1 {
   lanes: CapabilitySpectrumLaneV1[];
 }
 
-export interface CapabilitySpectrumInventoryV1 {
+interface CapabilitySpectrumInventoryV1 {
   resourceDigest: Digest;
   kind: CapabilityKind;
   classDigest: Digest;
@@ -184,7 +184,7 @@ export interface CapabilitySpectrumShadowV1 {
   projectionDigest: Digest;
 }
 
-export type CapabilitySpectrumBuildResultV1 =
+type CapabilitySpectrumBuildResultV1 =
   | { ok: true; globalHalt: false; spectrum: CapabilitySpectrumShadowV1; issues: [] }
   | {
       ok: false;

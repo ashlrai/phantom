@@ -106,7 +106,7 @@ const nullableNum = (v: unknown): v is number | null => v === null || typeof v =
 const optionalTimestamp = (v: unknown): boolean => v === null || (typeof v === 'string' && ASK_TS_PATTERN.test(v));
 
 /** Fail closed: an event detail that is not a clean ask.status.v1 is dropped. */
-export function isAskStatusV1(value: unknown): value is AskStatusV1 {
+function isAskStatusV1(value: unknown): value is AskStatusV1 {
   if (!isRecord(value)) return false;
   return value['schema'] === 'ask.status.v1'
     && isStr(value['ask_id']) && ASK_ID_PATTERN.test(value['ask_id'])
@@ -152,21 +152,6 @@ export function subscribeAskStatus(handler: (status: AskStatusV1) => void): () =
   return () => window.removeEventListener(ASK_STATUS_EVENT, listener);
 }
 
-/** Subscribe to `ask.v1` posts — for an intake bridge or a test consumer. */
-export function subscribeAskPosts(handler: (ask: AskV1) => void): () => void {
-  const listener = (event: Event) => {
-    const detail = (event as CustomEvent<unknown>).detail;
-    // The intake bridge re-validates with the core schema validator; this
-    // structural floor keeps junk details from being treated as asks at all.
-    if (isRecord(detail) && detail['schema'] === 'ask.v1'
-      && isStr(detail['id']) && ASK_ID_PATTERN.test(detail['id'])
-      && isStr(detail['text'])) {
-      handler(detail as unknown as AskV1);
-    }
-  };
-  window.addEventListener(ASK_POST_EVENT, listener);
-  return () => window.removeEventListener(ASK_POST_EVENT, listener);
-}
 
 // ---------------------------------------------------------------------------
 // Building an envelope — the schema's floor, checked before the post
@@ -175,7 +160,7 @@ export function subscribeAskPosts(handler: (ask: AskV1) => void): () => void {
 const ASK_ID_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O/1/I
 
 /** `RQ-ASK-<yyyymmdd>-<8 chars>` — sortable by day, collision-safe per page. */
-export function newAskId(now: Date = new Date()): string {
+function newAskId(now: Date = new Date()): string {
   const day = now.toISOString().slice(0, 10).replace(/-/g, '');
   const bytes = new Uint32Array(8);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -194,7 +179,7 @@ export interface AskTarget {
   budget: AskBudget;
 }
 
-export type BuildAskResult = { ok: true; ask: AskV1 } | { ok: false; error: string };
+type BuildAskResult = { ok: true; ask: AskV1 } | { ok: false; error: string };
 
 /**
  * Turn the operator's text into a schema-valid `ask.v1` in `queued` state.

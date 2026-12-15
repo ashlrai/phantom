@@ -45,7 +45,7 @@ const DESCRIPTION: Readonly<Record<ReasoningDisplay, string>> = {
 type DefaultMode = VersePermissionMode;
 
 /** Picker order and words match the composer's permission menu (C3). */
-export const DEFAULT_MODES: readonly DefaultMode[] = ['plan', 'accept-edits', 'auto', 'bypass'];
+const DEFAULT_MODES: readonly DefaultMode[] = ['plan', 'accept-edits', 'auto', 'bypass'];
 const MODE_LABEL: Readonly<Record<DefaultMode, string>> = { plan: 'Plan', 'accept-edits': 'Accept edits', auto: 'Auto', bypass: 'Full access' };
 const MODE_DESCRIPTION: Readonly<Record<DefaultMode, string>> = {
   plan: 'New chats plan and edit nothing until you switch them.',
@@ -82,7 +82,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * engine default (never as a value the server did not send), and a body that
  * is not the contract at all is "unavailable", never a crash of Settings.
  */
-export function narrowControlDefaults(raw: unknown): VerseSessionControlDefaults | null {
+function narrowControlDefaults(raw: unknown): VerseSessionControlDefaults | null {
   if (!isRecord(raw) || !isRecord(raw['global'])) return null;
   const clean = (value: unknown): VerseSessionControls => {
     const out: VerseSessionControls = {};

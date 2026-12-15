@@ -14,7 +14,7 @@ export interface QueueShapeRepo {
 }
 
 /** A lane-open READY row: the market's requirements resolved no lane hint, so any capable lane may claim it. */
-export interface QueueShapeOpenRow {
+interface QueueShapeOpenRow {
   repo: string;
 }
 
@@ -59,7 +59,7 @@ export interface QueueShapeReport {
   overDeep: string[];
 }
 
-export interface QueueShapeOptions {
+interface QueueShapeOptions {
   /** ready/target above which a lane is over-deep. Default 3. */
   overDeepFactor?: number;
   /** Repos listed per lane. Default 3. */

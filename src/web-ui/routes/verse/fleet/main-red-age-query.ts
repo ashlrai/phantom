@@ -8,14 +8,14 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 const nullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
 const nullableCount = (value: unknown): value is number | null => value === null || (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0);
 
-export function isRedAgeRow(value: unknown): value is RedAgeRow {
+function isRedAgeRow(value: unknown): value is RedAgeRow {
   return record(value) && typeof value.repo === 'string' && value.repo.length > 0
     && (value.state === 'green' || value.state === 'red' || value.state === 'unknown')
     && nullableString(value.redSince) && nullableCount(value.redMinutes)
     && nullableCount(value.attempts) && nullableString(value.currentJob);
 }
 
-export function isMainRedAgeV1(value: unknown): value is MainRedAgeV1 {
+function isMainRedAgeV1(value: unknown): value is MainRedAgeV1 {
   return record(value) && value.v === 1 && typeof value.generatedAt === 'string'
     && typeof value.known === 'boolean'
     && Array.isArray(value.repos) && value.repos.every(isRedAgeRow);

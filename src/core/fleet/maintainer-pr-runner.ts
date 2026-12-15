@@ -21,7 +21,7 @@ const OID = /^[0-9a-f]{40}$/;
 const DIGEST = /^[0-9a-f]{64}$/;
 const hash = (value: string): string => createHash('sha256').update(value).digest('hex');
 
-export interface MaintainerRunPins extends MaintainerPrPins {
+interface MaintainerRunPins extends MaintainerPrPins {
   mirrorPath: string;
 }
 export interface MaintainerRunContext extends MaintainerRunPins {
@@ -30,7 +30,7 @@ export interface MaintainerRunContext extends MaintainerRunPins {
   assertAuthorized: () => void | Promise<void>;
   signal?: AbortSignal;
 }
-export interface MaintainerRunInput extends MaintainerRunContext {
+interface MaintainerRunInput extends MaintainerRunContext {
   diffSha256: string;
   contractSha256: string;
   expectedCommands: readonly VerifyCommand[];

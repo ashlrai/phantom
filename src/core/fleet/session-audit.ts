@@ -49,13 +49,13 @@ import { readSource, type Source } from './runs-parked-queue.js';
 import { parseAuditLedger, type WtJobLedger } from './wt-audit.js';
 
 export const SESSION_AUDIT_SCHEMA = 'fleet.session-audit.v1' as const;
-export const SESSION_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
+const SESSION_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
 /** Session-meta head read per codex rollout — session_meta is the first record. */
-export const SESSION_META_HEAD_BYTES = 256 * 1024;
+const SESSION_META_HEAD_BYTES = 256 * 1024;
 /** Rollout head reads per run; beyond this aged rollouts stay unproven. */
-export const SESSION_AUDIT_MAX_HEAD_READS = 1_024;
+const SESSION_AUDIT_MAX_HEAD_READS = 1_024;
 /** Session entries enumerated per lane home; beyond it the lane is partial. */
-export const SESSION_AUDIT_MAX_SESSIONS_PER_LANE = 8_192;
+const SESSION_AUDIT_MAX_SESSIONS_PER_LANE = 8_192;
 /** Entries a grok session-dir size walk may touch. */
 const GROK_DIR_WALK_LIMIT = 4_096;
 /** Small ceiling for a devin task record or a profile.json read. */
@@ -63,7 +63,7 @@ const SMALL_FILE_BYTES = 256 * 1024;
 const DAY_MS = 86_400_000;
 
 /** dispatchd's job-id shape (same rule as wt-audit/wt-reap). */
-export const SESSION_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const SESSION_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Recovery/backup profile copies belong to disk-maint's recovery-dirs class. */
 const RECOVERY_PROFILE = /(recovery|backup)-\w{4,}$/i;
 const PROVIDERS = new Set(['codex', 'claude', 'grok'] as const);
@@ -72,10 +72,10 @@ const DEVIN_TERMINAL = new Set(['merged', 'closed', 'failed', 'expired']);
 const ROLLOUT = /^rollout-[\w.-]+\.jsonl$/;
 const TRANSCRIPT = /^[\w.-]+\.jsonl$/;
 
-export type SessionProvider = 'codex' | 'claude' | 'grok' | 'devin';
+type SessionProvider = 'codex' | 'claude' | 'grok' | 'devin';
 export type SessionKind = 'rollout' | 'transcript' | 'session-dir' | 'task';
 /** Published-result evidence classes a prune entry may cite. */
-export type SessionEvidence =
+type SessionEvidence =
   | 'merged' | 'published-pr' | 'published-empty' | 'finished-empty'
   | 'task-pr' | 'task-report';
 
@@ -133,7 +133,7 @@ const defaultFs: SessionAuditFs = {
 // Lane homes
 // ---------------------------------------------------------------------------
 
-export interface SessionLaneHome {
+interface SessionLaneHome {
   /** Lane id: 'devin', 'codex-cmp' (retired), 'codex-personal', 'claude', or a native-profile name. */
   lane: string;
   provider: SessionProvider;
@@ -143,7 +143,7 @@ export interface SessionLaneHome {
   source: 'pool' | 'profile';
 }
 
-export interface SessionAuditRoots {
+interface SessionAuditRoots {
   /** Home root; default homedir(). */
   home: string;
   /** $ASHLR_HOME when absolute, else <home>/.ashlr. */
@@ -154,7 +154,7 @@ export interface SessionAuditRoots {
   wtDir: string;
 }
 
-export function resolveSessionAuditRoots(
+function resolveSessionAuditRoots(
   overrides: Partial<SessionAuditRoots> = {},
   env: NodeJS.ProcessEnv = process.env,
   homeDir: string = homedir(),
@@ -480,7 +480,7 @@ export function parseDevinTaskEvidence(text: string | null): DevinTaskEvidence |
 // Report
 // ---------------------------------------------------------------------------
 
-export interface SessionAuditEntry {
+interface SessionAuditEntry {
   lane: string;
   provider: SessionProvider;
   kind: SessionKind;
@@ -500,7 +500,7 @@ export interface SessionAuditEntry {
   blockers: string[];
 }
 
-export interface SessionAuditLaneView {
+interface SessionAuditLaneView {
   lane: string;
   provider: SessionProvider;
   home: string;
@@ -517,7 +517,7 @@ export interface SessionAuditLaneView {
   stores: Array<{ store: string; sessions: number; bytes: number }>;
 }
 
-export interface SessionAuditPruneEntry {
+interface SessionAuditPruneEntry {
   lane: string;
   provider: SessionProvider;
   kind: SessionKind;
@@ -531,7 +531,7 @@ export interface SessionAuditPruneEntry {
   evidence: SessionEvidence;
 }
 
-export interface SessionAuditReport {
+interface SessionAuditReport {
   schema: typeof SESSION_AUDIT_SCHEMA;
   generatedAt: string;
   readOnly: true;

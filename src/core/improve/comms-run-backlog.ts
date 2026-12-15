@@ -82,7 +82,7 @@ export const COMMS_RUN_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
 export const COMMS_RUN_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const COMMS_RUN_WINDOW_HOURS = 168;
+const COMMS_RUN_WINDOW_HOURS = 168;
 /** Newest-bytes bound on the run journal; a record is ~1-4 KB so this covers hundreds of passes. */
 const COMMS_RUN_TAIL_BYTES = 1024 * 1024;
 /** Journal path under the runs root: commsDir(runsDir)/runs.jsonl in the producer's own layout. */
@@ -167,7 +167,7 @@ const REASON_CLASS: ReadonlyMap<string, CommsReasonClass> = new Map([
 /** decideSend's templated LinkedIn refusal (`LinkedIn mode ${mode} is not sendable.`). */
 const LINKEDIN_MODE_REFUSAL = /^LinkedIn mode .{1,64} is not sendable\.$/;
 
-export interface CommsRunItemsOptions {
+interface CommsRunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding comms-agent/runs.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */
@@ -185,7 +185,7 @@ export interface CommsRunItemsOptions {
 }
 
 /** One adverse send outcome inside a completed pass: closed-vocabulary fields only. */
-export interface CommsRunSendOutcome {
+interface CommsRunSendOutcome {
   transport: string;
   status: 'refused' | 'drafted';
   reasonClass: CommsReasonClass;
@@ -198,7 +198,7 @@ export interface CommsRunPass {
 }
 
 /** One (transport, status, reasonClass) cell: the recurring non-delivery identity. */
-export interface CommsRunCell {
+interface CommsRunCell {
   transport: string;
   status: 'refused' | 'drafted';
   reasonClass: CommsReasonClass;

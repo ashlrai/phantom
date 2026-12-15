@@ -8,7 +8,7 @@
  */
 import { defaultAppearance, getAppearance, type Appearance } from './appearance-store.js';
 
-export interface AccentPreset {
+interface AccentPreset {
   id: string;
   label: string;
   h: number;

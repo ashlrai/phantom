@@ -25,8 +25,8 @@ export type ShippedSource = (sinceMs: number) => ShippedSourceRead | Promise<Shi
 
 export type ShippedAreaId = 'desktop' | 'mobile' | 'cli' | 'fleet' | 'channels' | 'plugins' | 'docs' | 'other' | 'unknown';
 /** `number` is the newest pull request; `prs` lists every pull request folded into this line, newest first. */
-export interface ShippedLine { text: string; number: number | null; mergedAt: string; repo: string | null; prs: number[] }
-export interface ShippedArea { id: ShippedAreaId; label: string; count: number; lines: ShippedLine[] }
+interface ShippedLine { text: string; number: number | null; mergedAt: string; repo: string | null; prs: number[] }
+interface ShippedArea { id: ShippedAreaId; label: string; count: number; lines: ShippedLine[] }
 export interface ShippedReport {
   schema: typeof SHIPPED_SCHEMA;
   version: 1;
@@ -100,7 +100,7 @@ function revertOf(title: string): { base: string; depth: number } {
 const feature = (title: string) => title.replace(/(?:\s*[,:;(-]\s*(?:part|pt|step|phase|take|round)\.?\s*\d+\)?|\s+part\s+\d+|\s*[,:;(-]\s*follow[- ]?ups?\)?)$/i, '').trim() || title;
 const repoMatches = (repo: string | null, want: string) => repo !== null && (repo.toLowerCase() === want.toLowerCase() || repo.toLowerCase().endsWith(`/${want.toLowerCase()}`));
 
-export interface ShippedOptions { now: number; days: number; /** `owner/name` or just `name`. */ repo?: string | null; /** Lines kept per area; the website asks for more than a terminal does. */ maxLines?: number }
+interface ShippedOptions { now: number; days: number; /** `owner/name` or just `name`. */ repo?: string | null; /** Lines kept per area; the website asks for more than a terminal does. */ maxLines?: number }
 
 export function buildShipped(read: ShippedSourceRead, opts: ShippedOptions): ShippedReport {
   const sinceMs = opts.now - opts.days * RELEASE_DAY_MS;

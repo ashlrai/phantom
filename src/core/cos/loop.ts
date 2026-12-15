@@ -65,9 +65,9 @@ export interface CosLoopPassEvent {
   peerPlan?: string;
 }
 
-export type CosLoopObserver = (event: CosLoopPassEvent) => void | Promise<void>;
+type CosLoopObserver = (event: CosLoopPassEvent) => void | Promise<void>;
 
-export interface CosLoopSummary {
+interface CosLoopSummary {
   v: 1;
   passes: number;
   drafted: number;

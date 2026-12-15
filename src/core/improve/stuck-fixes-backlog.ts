@@ -63,14 +63,14 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the evidence-repo set is bounded by fleet repo count. */
-export const STUCK_FIXES_BACKLOG_MAX_ITEMS = 8;
+const STUCK_FIXES_BACKLOG_MAX_ITEMS = 8;
 const STUCK_FIXES_ITEM_HARD_MAX = 25;
 /** Bounded tail of metrics/jobs.jsonl; past this the prompts say counts are lower bounds. */
 const STUCK_FIXES_LEDGER_MAX_BYTES = 8 * 1024 * 1024;
 /** Distinct stuck repairs one evidence repo needs before the cell emits. */
 export const STUCK_FIXES_MIN_JOBS = 3;
 /** Distinct UTC publish days that evidence must span — recurring means recorded across days. */
-export const STUCK_FIXES_MIN_DAYS = 2;
+const STUCK_FIXES_MIN_DAYS = 2;
 /** Job ids and PR urls quoted inside one prompt before the remainder is summarized. */
 const PROMPT_ROWS_MAX = 5;
 /** Journal-recorded fields are unbounded text; flatten, scrub and cap before use. */
@@ -82,7 +82,7 @@ const FLEET_REPO_NAME = 'phantom';
 
 const JOBS_LEDGER_RELATIVE = join('metrics', 'jobs.jsonl');
 
-export interface StuckFixesItemsOptions {
+interface StuckFixesItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -110,7 +110,7 @@ const utcDayOf = (iso: string): string => {
 };
 
 /** One evidence repo's recurring stuck-repair cell. */
-export interface StuckFixesCell {
+interface StuckFixesCell {
   /** The repo the stuck fix PRs target, as the fold resolved it; 'unknown' when unattributed. */
   repo: string;
   rows: StuckFixRow[];

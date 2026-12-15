@@ -44,7 +44,7 @@ export function parseFleetCommsAgentArchiveArgs(args: Record<string, unknown>): 
 /** The parsed filter the tool hands its reader — the shared comms-agent archive filter. */
 export type FleetCommsAgentArchiveArgs = CommsArchiveFilter;
 
-export interface FleetCommsAgentArchiveDeps {
+interface FleetCommsAgentArchiveDeps {
   /** Comms runs root resolver; defaults to `commsRunsRoot()` — the same root `phm comms-agent` reads. */
   runsDir?: () => string;
   /** Archive read; defaults to the shared `commsArchive` projection. Tests inject a bound read or a spy. */
@@ -59,7 +59,7 @@ interface FleetCommsAgentArchiveMeta {
 }
 
 /** The shared archive union with the MCP envelope metadata on every member. */
-export type FleetCommsAgentArchiveResult = FleetCommsAgentArchiveMeta & (
+type FleetCommsAgentArchiveResult = FleetCommsAgentArchiveMeta & (
   | CommsArchiveResult
   | { status: 'unavailable'; reason: 'comms-agent-archive-unreadable' }
 );

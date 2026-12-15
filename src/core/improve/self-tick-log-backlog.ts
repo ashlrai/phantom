@@ -113,7 +113,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const SELF_TICK_LOG_MAX_ITEMS = 2;
+const SELF_TICK_LOG_MAX_ITEMS = 2;
 const SELF_TICK_LOG_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the journal. The cap keeps the newest 512 KiB once
@@ -122,7 +122,7 @@ const SELF_TICK_LOG_ITEM_HARD_MAX = 25;
  * own output on every host; a larger file still folds its newest
  * lines flagged as a lower bound.
  */
-export const SELF_TICK_LOG_TAIL_BYTES = 1024 * 1024;
+const SELF_TICK_LOG_TAIL_BYTES = 1024 * 1024;
 /** Fatal signatures the retained tail needs before pre-report deaths count as recurring. */
 export const SELF_TICK_LOG_MIN_FATAL = 3;
 /** Refusal lines the retained tail needs before argv drift counts as recurring. */
@@ -147,7 +147,7 @@ const RUN_MODES = new Set(['apply', 'dry-run']);
 const RUN_STATES = new Set(['ran', 'busy']);
 const LOG_CAP_STATES = new Set(['absent', 'under', 'capped', 'skipped']);
 
-export interface SelfTickLogItemsOptions {
+interface SelfTickLogItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/self-tick.jsonl. */
@@ -161,14 +161,14 @@ export interface SelfTickLogItemsOptions {
 }
 
 /** One validated scheduled-run document: the tick's own `at` plus the contract fields the fold trusts. */
-export interface SelfTickLogRun {
+interface SelfTickLogRun {
   atMs: number;
   mode: string;
   state: string;
 }
 
 /** Journal coverage the prompts state: what the bounded read and line parse actually saw. */
-export interface SelfTickLogCoverage {
+interface SelfTickLogCoverage {
   /** Lines that parsed as JSON but failed the run-document contract — manual --last/--status docs and foreign records. */
   invalidDocs: number;
   /** Non-report, non-signature lines — node warnings, verb diagnostics, manual text, torn writes. */
@@ -180,7 +180,7 @@ export interface SelfTickLogCoverage {
 }
 
 /** The fold's measured evidence; every count is over the retained tail only. */
-export interface SelfTickLogEvidence {
+interface SelfTickLogEvidence {
   /** Valid run documents in the retained tail (ran and busy invocations alike). */
   runDocs: number;
   /** Run documents stamped past the clock-skew tolerance — completed runs that cannot anchor the span. */

@@ -1,6 +1,6 @@
 import { ConnectorError, readProfile, validateProfile } from './profile.js';
 
-export interface ConnectorRunSelectors { scope: string; tool: string; lane: string; }
+interface ConnectorRunSelectors { scope: string; tool: string; lane: string; }
 
 /** Main-line stub. Credential resolution and execution require a separate Security review. */
 export async function runConnector(

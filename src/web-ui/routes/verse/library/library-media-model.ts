@@ -1,4 +1,4 @@
-export interface MediaItem { name: string; bytes: number; type: string; modifiedAt: string }
+interface MediaItem { name: string; bytes: number; type: string; modifiedAt: string }
 export interface MediaList { state: 'ok' | 'absent' | 'unavailable'; items: MediaItem[] }
 
 export function narrowMedia(value: unknown): MediaList | null {

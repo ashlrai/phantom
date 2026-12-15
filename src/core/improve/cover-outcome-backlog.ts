@@ -174,7 +174,7 @@ function fleetRepoName(repo: string): string {
 // Signal bars — the recorded-evidence thresholds each cell must cross
 // ---------------------------------------------------------------------------
 
-export interface CoverOutcomeSignals {
+interface CoverOutcomeSignals {
   /** Recurring dead covers: enough resolved verdicts, enough dead covers, dead covers a material share. */
   dead: boolean;
 }

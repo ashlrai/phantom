@@ -14,7 +14,7 @@
  * values are computed, never literal.
  */
 
-export interface AnsiStyle {
+interface AnsiStyle {
   fg?: string;
   bg?: string;
   bold?: boolean;
@@ -25,7 +25,7 @@ export interface AnsiStyle {
   strike?: boolean;
 }
 
-export interface AnsiRun {
+interface AnsiRun {
   text: string;
   style: AnsiStyle;
 }
@@ -99,7 +99,7 @@ export function applySgr(prev: AnsiStyle, params: number[]): AnsiStyle {
  * (a progress bar, a spinner) is nearly always the whole line — so the last
  * segment with visible text wins.
  */
-export function lastDrawing(line: string): string {
+function lastDrawing(line: string): string {
   if (!line.includes('\r')) return line;
   const parts = line.split('\r');
   for (let i = parts.length - 1; i >= 0; i--) {
@@ -113,7 +113,7 @@ const ESCAPES_FOR_WIDTH = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][\s\S]*?(?:\x07|\x1b\\)
 // eslint-disable-next-line no-control-regex
 const TOKEN_RE = /\x1b\[([0-?]*)([ -/]*)([@-~])|\x1b\][\s\S]*?(?:\x07|\x1b\\|$)|\x1b[()][A-Za-z0-9]|\x1b[^[\]]/g;
 
-export const ANSI_RENDER_MAX_CHARS = 200_000;
+const ANSI_RENDER_MAX_CHARS = 200_000;
 
 /** Styled runs for `text` (a block's output as the shell wrote it). */
 export function parseAnsi(text: string): AnsiRun[] {

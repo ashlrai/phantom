@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-show-mcp.js';
 
 export type FleetBusShowArgs = AgentBusShowArgs;
-export type FleetBusShowDeps = AgentBusShowDeps;
-export type FleetBusShowResult = AgentBusShowResult;
+type FleetBusShowDeps = AgentBusShowDeps;
+type FleetBusShowResult = AgentBusShowResult;
 
 /** Validate MCP arguments into the shared envelope lookup — the shared core parser. */
 export function parseFleetBusShowArgs(args: Record<string, unknown>): FleetBusShowArgs | null {

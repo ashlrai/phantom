@@ -5,7 +5,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import styles from '../fleet-host/fleet-host.module.css';
 
-export interface NodeReachItem { label: string; role: string; lastSeenIso: string | null; state: 'reachable' | 'stale' | 'unknown' }
+interface NodeReachItem { label: string; role: string; lastSeenIso: string | null; state: 'reachable' | 'stale' | 'unknown' }
 
 const STATES: readonly string[] = ['reachable', 'stale', 'unknown'];
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);

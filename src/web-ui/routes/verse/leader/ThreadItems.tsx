@@ -51,7 +51,7 @@ export function ChannelBadge({ channel }: { channel: LeaderThreadChannel }) {
 }
 
 /** "Also sent to Telegram" / "Telegram: not delivered" — only what the server reported. */
-export function deliveryNote(delivery: LeaderThreadMessage['delivery']): { text: string; failed: boolean } | null {
+function deliveryNote(delivery: LeaderThreadMessage['delivery']): { text: string; failed: boolean } | null {
   switch (delivery?.telegram) {
     case 'sent':
       return { text: 'Also sent to Telegram', failed: false };

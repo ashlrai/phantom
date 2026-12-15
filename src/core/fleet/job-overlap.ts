@@ -6,7 +6,7 @@ export const JOB_OVERLAP_MIN_IDS = 2;
 
 type Git = (args: string[]) => Promise<string>;
 
-export interface JobOverlapJob {
+interface JobOverlapJob {
   jobId: string;
   /** Kept matching bridge commits inside the bounded scan (at most `limit`). */
   commits: number;

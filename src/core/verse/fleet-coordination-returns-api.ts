@@ -8,7 +8,7 @@ import { projectCoordinationReturns } from '../fleet/coordination-returns-view.j
 
 export const VERSE_FLEET_COORDINATION_RETURNS_PATH = '/api/verse/fleet/coordination-claims/returns';
 
-export interface FleetCoordinationReturnsApiDeps {
+interface FleetCoordinationReturnsApiDeps {
   /** Reader seam for tests. Default reads retained returns at the route clock without reaping. */
   read?: () => FleetBoard;
   /** Clock seam for tests. */

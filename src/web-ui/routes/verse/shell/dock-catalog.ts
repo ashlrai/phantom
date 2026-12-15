@@ -37,7 +37,7 @@ export const PANE_ID_RE = /^[a-z][a-z0-9-]{0,39}$/;
  * Ids a pane used to have. A persisted layout written before the rename
  * still opens the same pane ("preview" became the Browser pane in 3.16).
  */
-export const LEGACY_PANE_IDS: Readonly<Record<string, DockPaneId>> = Object.freeze({ preview: 'browser' });
+const LEGACY_PANE_IDS: Readonly<Record<string, DockPaneId>> = Object.freeze({ preview: 'browser' });
 
 /** A persisted or requested id, with its legacy name resolved; null when it cannot be a pane id. */
 export function normalizePaneId(value: unknown): DockPaneId | null {
@@ -182,7 +182,7 @@ export const DEFAULT_DOCK_STATE: Readonly<DockState> = Object.freeze({
 const SESSION_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
 /** A layout read without trusting it (the per-chat part of sanitizeDockState). */
-export function sanitizeDockLayout(value: unknown): DockLayout {
+function sanitizeDockLayout(value: unknown): DockLayout {
   const raw = value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
   const tabs: DockPaneId[] = [];
   if (Array.isArray(raw['tabs'])) {

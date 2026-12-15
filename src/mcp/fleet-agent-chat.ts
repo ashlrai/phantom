@@ -23,8 +23,8 @@ export const FLEET_AGENT_CHAT_LIMIT_MAX = AGENT_BUS_CHAT_LIMIT_MAX;
 export const FLEET_AGENT_CHAT_LIMIT_DEFAULT = AGENT_BUS_CHAT_LIMIT_DEFAULT;
 
 export type FleetAgentChatArgs = AgentBusChatArgs;
-export type FleetAgentChatDeps = AgentBusChatDeps;
-export type FleetAgentChatResult = AgentBusChatResult;
+type FleetAgentChatDeps = AgentBusChatDeps;
+type FleetAgentChatResult = AgentBusChatResult;
 
 /** Validate MCP arguments into the shared chat query — the shared core parser. */
 export function parseFleetAgentChatArgs(args: Record<string, unknown>): FleetAgentChatArgs | null {

@@ -112,12 +112,12 @@ export function dispatchedJobIds(entryNames: readonly string[]): Set<string> {
 }
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface ReadyTargetInflightIo {
+interface ReadyTargetInflightIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyTargetInflightOptions {
+interface ReadyTargetInflightOptions {
   io?: ReadyTargetInflightIo;
 }
 

@@ -106,7 +106,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by lane diversity plus the drift cell. */
-export const SELF_SUPPLY_MAX_ITEMS = 10;
+const SELF_SUPPLY_MAX_ITEMS = 10;
 const SELF_SUPPLY_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const SELF_SUPPLY_WINDOW_HOURS = 168;
@@ -127,7 +127,7 @@ export const SELF_SUPPLY_MIN_DAYS = 2;
 /** Recorded drift rows the unrecognized cell needs inside the window (the sibling folds' generic row bar). */
 export const SELF_SUPPLY_MIN_DRIFT_ROWS = 3;
 /** Journal path under the runs dir: the runs-ROOT file self-supply.py and dispatchd.py's ev() append to (never queue/dispatch-events.log, a different stream). */
-export const SELF_SUPPLY_EVENTS_RELATIVE = 'dispatch-events.log';
+const SELF_SUPPLY_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: supply evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -142,7 +142,7 @@ const MAX_LANE_CHARS = 63;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface SelfSupplyItemsOptions {
+interface SelfSupplyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -160,10 +160,10 @@ export interface SelfSupplyItemsOptions {
 }
 
 /** The cell-forming fill class; 'unrecognized' is the drift bucket. */
-export type SelfSupplyKind = 'unfilled' | 'underfilled';
-export type SelfSupplyDetail = SelfSupplyKind | 'unrecognized';
+type SelfSupplyKind = 'unfilled' | 'underfilled';
+type SelfSupplyDetail = SelfSupplyKind | 'unrecognized';
 
-export interface SelfSupplyCell {
+interface SelfSupplyCell {
   /** The lane name on typed cells — 'fleet:unrecognized' on the drift cell. */
   cellKey: string;
   kind: SelfSupplyDetail;
@@ -190,7 +190,7 @@ export interface SelfSupplyCell {
   samples: string[];
 }
 
-export interface SelfSupplyFold {
+interface SelfSupplyFold {
   cells: SelfSupplyCell[];
   /**
    * Structurally broken timestamped rows, family rows with an empty

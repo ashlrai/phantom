@@ -117,7 +117,7 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; empty-gate reasons are a small closed vocabulary. */
-export const EMPTY_GATE_MAX_ITEMS = 8;
+const EMPTY_GATE_MAX_ITEMS = 8;
 const EMPTY_GATE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const EMPTY_GATE_WINDOW_HOURS = 168;
@@ -159,7 +159,7 @@ const MAX_EXAMPLES = 3;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface EmptyGateItemsOptions {
+interface EmptyGateItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -293,17 +293,17 @@ export function foldEmptyGateJournal(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface EmptyGateTally {
+interface EmptyGateTally {
   /** Sanitized recorded text (a lane or repo label). */
   text: string;
   count: number;
 }
 
 /** The two recorded decline shapes; they need different fixes so they never share a cell. */
-export type EmptyGateKind = 'reason' | 'job';
+type EmptyGateKind = 'reason' | 'job';
 
 /** One emitted decline cell: a recurring reason across jobs, or one repeatedly-declined job. */
-export interface EmptyGateCell {
+interface EmptyGateCell {
   kind: EmptyGateKind;
   /** reason cells: the recorded reason label, verbatim. */
   reason: string;

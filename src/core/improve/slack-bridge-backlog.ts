@@ -109,7 +109,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is kind × channel × reason. */
-export const SLACK_BRIDGE_BACKLOG_MAX_ITEMS = 8;
+const SLACK_BRIDGE_BACKLOG_MAX_ITEMS = 8;
 const SLACK_BRIDGE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const SLACK_BRIDGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -137,7 +137,7 @@ const MAX_CHANNEL_CHARS = 40;
 /** Reason text quoted inside unclassified cells: scrubbed, flattened, capped. */
 const MAX_REASON_CHARS = 80;
 
-export type SlackBridgeCellKind =
+type SlackBridgeCellKind =
   | 'bus-failed'
   | 'untrusted-sender'
   | 'oversize-text'
@@ -171,7 +171,7 @@ const ADVERSE_IGNORE_KIND: Record<string, SlackBridgeCellKind> = {
   'secret-shaped-text': 'secret-shaped-text',
 };
 
-export interface SlackBridgeItemsOptions {
+interface SlackBridgeItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Runs dir for the journal; $ASHLR_RUNS_DIR wins when set (the reader's own resolution). */
@@ -274,7 +274,7 @@ export function slackBridgeFoldRow(
 // Fold — one pass over the journal's retained entries
 // ---------------------------------------------------------------------------
 
-export interface SlackBridgeFold {
+interface SlackBridgeFold {
   /** In-window on-contract entries the reader returned. */
   entries: number;
   /** In-window entries that classified as context (healthy or designed). */
@@ -344,7 +344,7 @@ export function foldSlackBridgeEntries(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface SlackBridgeCell {
+interface SlackBridgeCell {
   kind: SlackBridgeCellKind;
   channel: string;
   /** Normalized reason key — set only on unclassified-ignore cells. */

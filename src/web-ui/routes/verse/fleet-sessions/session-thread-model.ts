@@ -24,8 +24,8 @@ const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** A read with its earlier entries (`depth=full`) holds several hundred messages; the newest-entries read holds far fewer. */
 const MAX_MESSAGES = 800, MAX_TEXT = 8_000, MAX_LINE = 400;
 
-export type ThreadSide = 'session' | 'other' | 'record';
-export type ThreadFormat = 'plain' | 'mono' | 'markdown';
+type ThreadSide = 'session' | 'other' | 'record';
+type ThreadFormat = 'plain' | 'mono' | 'markdown';
 export type ThreadState = 'quiet' | 'running' | 'idle' | 'done' | 'failed' | 'unknown';
 export type ThreadSource = 'available' | 'none' | 'unavailable';
 
@@ -210,7 +210,7 @@ export function steerable(thread: SessionThread): string | null {
 }
 
 /** Why no thread can be shown. `gone` is the server saying the list no longer holds the session. */
-export type ThreadFailure = { kind: 'gone' | 'unsupported' | 'unavailable'; text: string };
+type ThreadFailure = { kind: 'gone' | 'unsupported' | 'unavailable'; text: string };
 
 export function threadFailure(error: unknown): ThreadFailure {
   if (error instanceof ApiError && error.status === 404) {

@@ -9,7 +9,7 @@ const MINUTE = 60_000;
 const round = (n: number) => Number(n.toFixed(1)).toLocaleString();
 
 export interface BoardFact { label: string; value: string; note?: string; tone?: 'warning'; testId?: string }
-export interface BoardTotals { fillPct: number | null; idleSlotMinutes: number; heldMinutes: number; stallMinutes: number }
+interface BoardTotals { fillPct: number | null; idleSlotMinutes: number; heldMinutes: number; stallMinutes: number }
 export interface Segment { fromMs: number; toMs: number }
 
 /** Minutes as words: minutes under two hours, hours after. */

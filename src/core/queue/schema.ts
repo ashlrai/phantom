@@ -1,7 +1,7 @@
 /** Canonical dispatch-neutral queue contract. No executor or publication authority. */
 export const QUEUE_STATUSES = ['READY', 'CLAIMED', 'PR-OPEN', 'BLOCKED', 'HOLD', 'PROPOSED', 'SPLIT-PARENT', 'FIXUP', 'LAND', 'DONE', 'RETIRED', 'DROPPED'] as const;
 export type QueueStatus = typeof QUEUE_STATUSES[number];
-export interface QueueClaim { owner: string; claimedAt: string; finishedAt?: string }
+interface QueueClaim { owner: string; claimedAt: string; finishedAt?: string }
 export interface QueueJob {
   id: string;
   status: QueueStatus;

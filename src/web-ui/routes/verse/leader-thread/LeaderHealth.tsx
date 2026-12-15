@@ -44,7 +44,7 @@ function CopyFix({ command }: { command: string }) {
   </>;
 }
 
-export interface LeaderHealthProps {
+interface LeaderHealthProps {
   visible: boolean;
   /** The job the reply box under the notice is aimed at; absent where the box writes to the Leader itself. */
   to?: string | null;

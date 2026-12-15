@@ -17,7 +17,7 @@ export function safeRelativeFile(value: string): boolean {
     !value.startsWith('/') && value.split('/').every(part => part !== '' && part !== '.' && part !== '..');
 }
 
-export const installManifestSchema = z.object({
+const installManifestSchema = z.object({
   version: z.literal(1),
   id: identifier,
   install: z.discriminatedUnion('kind', [

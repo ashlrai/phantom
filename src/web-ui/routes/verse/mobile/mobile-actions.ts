@@ -8,7 +8,7 @@
 import { requestGuarded } from '../shell/guard-store.js';
 import { showMobileToast } from './mobile-toast.js';
 
-export interface MobileAction {
+interface MobileAction {
   /** Sheet title: the question ("Stop the fleet?"). */
   title: string;
   /** What will happen, in operator language — the sheet's body. */

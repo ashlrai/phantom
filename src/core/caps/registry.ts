@@ -41,7 +41,7 @@ export interface CapsIssue {
   message: string;
 }
 
-export type CapsValidation =
+type CapsValidation =
   | { ok: true; registry: CapsRegistry; issues: [] }
   | { ok: false; registry: null; issues: CapsIssue[] };
 
@@ -305,7 +305,7 @@ export interface CapsPair {
   via: string[];
 }
 
-export type PairResolution = { ok: true; pair: CapsPair } | { ok: false; reason: string };
+type PairResolution = { ok: true; pair: CapsPair } | { ok: false; reason: string };
 
 /** Hosts reaching `surfaceId`, outermost first (shortest path; ties broken by id). */
 function hostPath(reg: Pick<CapsRegistry, 'hosting' | 'surfaces'>, surfaceId: string): string[] | null {

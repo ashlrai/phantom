@@ -87,7 +87,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the four adverse classes bound the cells. */
-export const LEADER_TICK_BACKLOG_MAX_ITEMS = 8;
+const LEADER_TICK_BACKLOG_MAX_ITEMS = 8;
 const LEADER_TICK_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const LEADER_TICK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -105,7 +105,7 @@ export const LEADER_TICK_MIN_DAYS = 2;
  */
 const LEADER_TICK_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal path under the runs dir: the watch directory's tick log. */
-export const LEADER_TICK_LOG_RELATIVE = 'watch/leader-tick.log';
+const LEADER_TICK_LOG_RELATIVE = 'watch/leader-tick.log';
 /** The fleet's own repository label: leader-tick evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -117,7 +117,7 @@ const PROMPT_SAMPLES_MAX = 4;
 /** Distinct plan reasons / restock rc codes quoted inside one prompt before the rest is summarized. */
 const CODES_MAX = 8;
 
-export interface LeaderTickItemsOptions {
+interface LeaderTickItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding watch/leader-tick.log; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */
@@ -135,7 +135,7 @@ export interface LeaderTickItemsOptions {
 }
 
 /** The verdict classes the writer's closed message vocabulary produces. */
-export type LeaderTickVerdict =
+type LeaderTickVerdict =
   | 'lock-busy'
   | 'heartbeat'
   | 'stop'
@@ -147,10 +147,10 @@ export type LeaderTickVerdict =
   | 'info';
 
 /** The adverse cell kinds that can emit an item. */
-export type LeaderTickCellKind = 'lock-starved' | 'plan-fail' | 'restock-fail' | 'restock-missing';
+type LeaderTickCellKind = 'lock-starved' | 'plan-fail' | 'restock-fail' | 'restock-missing';
 
 /** One validated journal line inside or outside the evidence window. */
-export interface LeaderTickLine {
+interface LeaderTickLine {
   atMs: number;
   utcDay: string;
   verdict: LeaderTickVerdict;
@@ -263,7 +263,7 @@ export function parseLeaderTickJournal(text: string): { lines: LeaderTickLine[];
 // ---------------------------------------------------------------------------
 
 /** Per-verdict evidence accumulated inside the window. */
-export interface LeaderTickStat {
+interface LeaderTickStat {
   verdict: LeaderTickVerdict;
   /** Lines of this verdict recorded inside the window. */
   count: number;
@@ -281,7 +281,7 @@ export interface LeaderTickStat {
   lastMs: number | null;
 }
 
-export interface LeaderTickFold {
+interface LeaderTickFold {
   /** Per-verdict stats for every verdict seen inside the window. */
   stats: Map<LeaderTickVerdict, LeaderTickStat>;
   /** Parsed lines inside the window. */
@@ -352,7 +352,7 @@ export function foldLeaderTickEvidence(
 }
 
 /** The adverse cells the fold produced, recurring bars applied. */
-export interface LeaderTickCell {
+interface LeaderTickCell {
   kind: LeaderTickCellKind;
   /** The verdict stat the cell folds (lock-busy for lock-starved). */
   stat: LeaderTickStat;

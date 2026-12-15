@@ -23,7 +23,7 @@ import {
 // lane's models.json entry resolved 'auto'. Nothing here routes, weights or
 // applies anything.
 
-export const LANE_AUTO_DIGEST_SCHEMA = 'route.lane-auto-decisions.v1' as const;
+const LANE_AUTO_DIGEST_SCHEMA = 'route.lane-auto-decisions.v1' as const;
 /**
  * Newest-bytes bound retained per journal file — the writer's own rotation
  * size, so the pair covers at most one full rotation window. `truncated`
@@ -49,7 +49,7 @@ const AUTO_REASONS: ReadonlySet<string> = new Set(['scored', 'threshold-fallback
 /** `via` is a models.json key — `<lane>[.<tier>]` under lane-models.ts's LANE_RE/TIER_RE shapes. */
 const SAFE_AUTO_VIA = /^[a-z][a-z0-9-]{0,62}(\.[a-z0-9][a-z0-9_-]{0,31})?$/;
 
-export interface LaneAutoCandidateScore {
+interface LaneAutoCandidateScore {
   model: string;
   samples: number;
   held_merge_rate: number | null;
@@ -58,7 +58,7 @@ export interface LaneAutoCandidateScore {
 }
 
 /** The newest valid receipt's recorded detail for one config cell. */
-export interface LaneAutoNewest {
+interface LaneAutoNewest {
   at: string;
   reason: 'scored' | 'threshold-fallback' | 'held';
   /** The picked model on scored/fallback verdicts; null on held or an unnamed pick. */
@@ -70,7 +70,7 @@ export interface LaneAutoNewest {
   candidates_omitted: number;
 }
 
-export interface LaneAutoConfigCell {
+interface LaneAutoConfigCell {
   lane: string;
   tier: string;
   via: string;
@@ -285,7 +285,7 @@ function combinedState(current: LedgerTailRead, previous: LedgerTailRead): Ledge
   return 'missing';
 }
 
-export interface LaneAutoDecisionsOptions {
+interface LaneAutoDecisionsOptions {
   /** Journal override (default: runsJournalPath(), the writer's own ~/.ashlr/fleet/runtime/runs.jsonl). */
   journalPath?: string;
   /** Per-file newest-bytes bound (default LANE_AUTO_JOURNAL_LIMIT). */

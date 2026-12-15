@@ -39,7 +39,7 @@ export const SENSITIVE_HINT_SOURCE = String.raw`\b(pass ?(word|wd|code|phrase)|p
 const SENSITIVE_HINT = new RegExp(SENSITIVE_HINT_SOURCE);
 
 /** `creditCardNumber` / `user_password` / `cc-num` → words a `\b` pattern can see. */
-export function normaliseFieldHint(raw: string): string {
+function normaliseFieldHint(raw: string): string {
   return String(raw ?? '')
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
     .replace(/[_\-.:[\]]+/g, ' ')
@@ -64,7 +64,7 @@ export function looksSensitive(...hints: Array<string | null | undefined>): bool
 export const CONSEQUENTIAL_LABEL =
   /\b(delete|remove|destroy|erase|wipe|pay|payment|purchase|buy|checkout|check out|place order|order now|send|publish|post|confirm|transfer|withdraw|submit|deploy|merge|approve|revoke|deactivate|unsubscribe|close account)\b/i;
 
-export function consequentialWord(label: string | null | undefined): string | null {
+function consequentialWord(label: string | null | undefined): string | null {
   if (typeof label !== 'string' || !label) return null;
   const m = CONSEQUENTIAL_LABEL.exec(label);
   return m ? m[1]!.toLowerCase() : null;
@@ -74,15 +74,15 @@ export function consequentialWord(label: string | null | undefined): string | nu
 // Keys (the same closed table as desktop/src-tauri/src/browser_input.rs)
 // ---------------------------------------------------------------------------
 
-export const BROWSER_NAMED_KEYS: readonly string[] = [
+const BROWSER_NAMED_KEYS: readonly string[] = [
   'Enter', 'Tab', 'Escape', 'Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
   'Home', 'End', 'PageUp', 'PageDown', 'Space',
 ];
-export const BROWSER_KEY_MODIFIERS: readonly string[] = ['Shift', 'Alt', 'Control', 'Meta'];
+const BROWSER_KEY_MODIFIERS: readonly string[] = ['Shift', 'Alt', 'Control', 'Meta'];
 /** ⌘ only selects all or undoes: ⌘V would paste the operator's clipboard into the page. */
 const META_KEYS = new Set(['a', 'z']);
 
-export interface BrowserKeyCombo {
+interface BrowserKeyCombo {
   key: string;
   modifiers: string[];
   /** Types a character into the focused field. */
@@ -195,7 +195,7 @@ export function asResolvedTarget(value: unknown): BrowserResolvedTarget | null {
 // The classifier
 // ---------------------------------------------------------------------------
 
-export type BrowserActionKind =
+type BrowserActionKind =
   | 'click'
   | 'type'
   | 'select'
@@ -231,7 +231,7 @@ export interface BrowserActionInput {
   allowances: readonly string[];
 }
 
-export interface BrowserActionReason {
+interface BrowserActionReason {
   code: 'submit' | 'consequential' | 'new-origin' | 'site' | 'tainted' | 'script';
   text: string;
   /** What "Allow for this chat" remembers. */
@@ -383,7 +383,7 @@ export function neutralisePageText(text: string): string {
 }
 
 /** A per-call id: the page never sees it, so it cannot forge the closing tag. */
-export const UNTRUSTED_ID_RE = /^[a-z0-9]{8,32}$/;
+const UNTRUSTED_ID_RE = /^[a-z0-9]{8,32}$/;
 
 export function frameUntrusted(id: string, body: string): string {
   const tag = UNTRUSTED_ID_RE.test(id) ? id : 'x';
@@ -397,7 +397,7 @@ export const UNTRUSTED_PREFACE =
 // Snapshot
 // ---------------------------------------------------------------------------
 
-export interface BrowserSnapshotNode {
+interface BrowserSnapshotNode {
   d: number;
   role: string;
   name?: string;
@@ -495,7 +495,7 @@ export function imagePointToCss(geo: BrowserShotGeometry, x: number, y: number):
 // Network (every fetch / XHR, metadata only)
 // ---------------------------------------------------------------------------
 
-export interface BrowserRequestEntry {
+interface BrowserRequestEntry {
   t: number;
   type: 'fetch' | 'xhr';
   method: string;

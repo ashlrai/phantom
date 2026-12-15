@@ -12,7 +12,7 @@ import type { UsageSensorLaneView, UsageSensorReport } from './sensor-reading.js
 
 const PACE_SAFETY_MARGIN = 0.15;
 
-export type PaceReason = 'kill' | 'pay-per-use' | 'unknown' | 'paced' | 'uncapped' | 'exhausted';
+type PaceReason = 'kill' | 'pay-per-use' | 'unknown' | 'paced' | 'uncapped' | 'exhausted';
 
 export interface PaceInput {
   lane: string;
@@ -38,7 +38,7 @@ export interface PaceInput {
   uncapped?: boolean;
 }
 
-export interface PaceDecision {
+interface PaceDecision {
   lane: string;
   target: number | null;
   reason: PaceReason;

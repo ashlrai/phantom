@@ -105,20 +105,20 @@ import { scrubSecrets } from '../util/scrub.js';
 export const AUTOMATION_BACKLOG_MAX_ITEMS = 8;
 const AUTOMATION_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const AUTOMATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTOMATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const AUTOMATION_FUTURE_SKEW_MS = 60_000;
 /** Distinct dedupeKeys a cell needs inside the window before its recurrence counts. */
 export const AUTOMATION_MIN_UNITS = 3;
 /** Distinct UTC days those keys must span — recurring means recorded across days. */
-export const AUTOMATION_MIN_DAYS = 2;
+const AUTOMATION_MIN_DAYS = 2;
 /**
  * Bounded tail per journal file. The writer rotates the live file past
  * 2 MiB into firings.1.jsonl, so each file is at most ~2 MiB under the
  * writer's contract; the 4 MiB bound still folds a contract-violating
  * larger file's newest rows with lower-bound counts.
  */
-export const AUTOMATION_TAIL_BYTES = 4 * 1024 * 1024;
+const AUTOMATION_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal file names under <ashlr home>/automations/: live plus its one rotated generation. */
 const JOURNAL_FILES = [AUTOMATIONS_JOURNAL_FILE, AUTOMATIONS_JOURNAL_FILE.replace(/\.jsonl$/, '.1.jsonl')];
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -133,10 +133,10 @@ const MAX_EXAMPLES = 3;
 const MAX_PROMPT_TALLIES = 4;
 
 /** The adverse cell kinds the fold emits; everything else is valid but not evidence. */
-export type AutomationJournalKind = 'refused' | 'failed' | 'dropped' | 'deferred';
+type AutomationJournalKind = 'refused' | 'failed' | 'dropped' | 'deferred';
 
 /** One validated journal row inside (or outside, pre-filter) the evidence window. */
-export interface AutomationJournalRow {
+interface AutomationJournalRow {
   atMs: number;
   utcDay: string;
   automationId: string;
@@ -151,7 +151,7 @@ export interface AutomationJournalRow {
   reason: string | null;
 }
 
-export interface AutomationItemsOptions {
+interface AutomationItemsOptions {
   /** Backlog target in owner/name form; cells emit only for rows whose repo names it. */
   repo: string;
   /** Automations directory override (default: <ashlr home>/automations — the writer's own resolution). */
@@ -265,14 +265,14 @@ export function parseAutomationJournal(text: string): { rows: AutomationJournalR
   return { rows, invalidRows };
 }
 
-export interface AutomationTally {
+interface AutomationTally {
   /** Sanitized recorded text (a lane or reason label). */
   text: string;
   count: number;
 }
 
 /** One (automationId, kind) cell: distinct events needing attention plus the recorded detail the prompt quotes. */
-export interface AutomationCell {
+interface AutomationCell {
   automationId: string;
   kind: AutomationJournalKind;
   /** Distinct dedupeKeys the journal recorded inside the window. */

@@ -22,11 +22,8 @@ export const JOB_SHAPE_SOURCE = {
   dropped: ['jev model path', 'decide() import', 'router policy and registry hunks'],
 } as const;
 
-export const JOB_BANDS = ['low', 'medium', 'high'] as const;
-export const JOB_LATENCIES = ['interactive', 'batch'] as const;
-
-export type JobBand = (typeof JOB_BANDS)[number];
-export type JobLatency = (typeof JOB_LATENCIES)[number];
+type JobBand = 'low' | 'medium' | 'high';
+type JobLatency = 'interactive' | 'batch';
 
 /** Source JobShape. `source` is always 'heuristic' here: the Jev path is not recovered. */
 export interface JobShape {

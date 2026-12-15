@@ -12,7 +12,7 @@ import { runLocalGate, type LocalGateDeps } from './local-gate.js';
 
 export interface ContextReplyOptions extends ContextWorkerOptions { requestFile: string; replyId: string; check?: { budgetSeconds?: number } }
 export interface ContextReplyIO extends ContextWorkerIO { gate?: LocalGateDeps }
-export type ContextReplyVerification = 'pass' | 'fail' | 'error' | 'skipped';
+type ContextReplyVerification = 'pass' | 'fail' | 'error' | 'skipped';
 export interface ContextReplyResult {
   workerExit: { status: 'returned'; exitCode: number } | { status: 'not-started' };
   replyReceipt: BusInboxPost | { status: 'not-attempted' | 'expired' };

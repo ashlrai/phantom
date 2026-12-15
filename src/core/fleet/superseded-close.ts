@@ -40,7 +40,7 @@ export interface SupersededCloseResult {
 export type SupersededCloseRunner =
   (file: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>;
 
-export interface SupersededCloseOptions {
+interface SupersededCloseOptions {
   apply: boolean;
   /** Max PRs to close this run (default 10, capped at 25). */
   limit?: number;
@@ -50,8 +50,8 @@ export interface SupersededCloseOptions {
 }
 
 export const SUPERSEDED_CLOSE_REPO = 'ashlrai/phantom';
-export const SUPERSEDED_CLOSE_DEFAULT_LIMIT = 10;
-export const SUPERSEDED_CLOSE_MAX_LIMIT = 25;
+const SUPERSEDED_CLOSE_DEFAULT_LIMIT = 10;
+const SUPERSEDED_CLOSE_MAX_LIMIT = 25;
 const BRIDGE_TITLE = /^bridge: RQ-PHX-/;
 
 export function planSupersededClose(

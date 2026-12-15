@@ -98,10 +98,10 @@ import { resolutionWitnessDigest } from '../fleet/resolution-witness-ledger.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is scanners × revisions plus corrupt-lines. */
-export const RESOLUTION_WITNESS_BACKLOG_MAX_ITEMS = 8;
+const RESOLUTION_WITNESS_BACKLOG_MAX_ITEMS = 8;
 const RESOLUTION_WITNESS_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const RESOLUTION_WITNESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RESOLUTION_WITNESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on decidedAt stamps, the sibling folds' clock-drift tolerance. */
 const RESOLUTION_WITNESS_FUTURE_SKEW_MS = 60_000;
 /** Witness rows a cell needs inside the window before its recurrence counts. */
@@ -129,7 +129,7 @@ const MAX_REPO_CHARS = 1_024;
  */
 export const RESOLUTION_WITNESS_TAIL_BYTES = 1024 * 1024;
 
-export interface ResolutionWitnessItemsOptions {
+interface ResolutionWitnessItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(homeDir, '.ashlr', 'fleet', 'resolution-witnesses.jsonl')). */
@@ -143,7 +143,7 @@ export interface ResolutionWitnessItemsOptions {
 }
 
 /** One validated ledger row, reduced to what the fold counts and quotes. */
-export interface ResolutionWitnessRow {
+interface ResolutionWitnessRow {
   scannerId: string;
   scannerRevision: number;
   /** Basename of the witnessed repo's absolute path — never the full path (it can embed a home dir). */
@@ -283,7 +283,7 @@ export function parseResolutionWitnessJournal(text: string): {
 // Fold — one pass over the ledger tail
 // ---------------------------------------------------------------------------
 
-export interface ResolutionWitnessFold {
+interface ResolutionWitnessFold {
   /** In-window on-contract rows — the share/context denominator. */
   rows: number;
   /** In-window rows grouped per (scannerId, scannerRevision) cell. */
@@ -350,7 +350,7 @@ export function foldResolutionWitnessRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface ResolutionWitnessCell {
+interface ResolutionWitnessCell {
   scannerId: string;
   scannerRevision: number;
   /** In-window witness rows. */

@@ -151,7 +151,7 @@ export interface PosteriorSampleEvidence {
   arm: PosteriorUpdateArm;
 }
 
-export interface PosteriorSampleReport {
+interface PosteriorSampleReport {
   sampledValue: number;
   seed: number;
   /** `prior` when the arm has no observations, otherwise `measured`. */

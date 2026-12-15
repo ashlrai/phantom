@@ -36,10 +36,10 @@ export interface WorktreeRecord {
   commitsAhead: number | null;
 }
 
-export interface PlanFolder { jobId: string; gb: number | null; result: WorktreeResult }
-export interface PlanKept extends PlanFolder { reason: string }
+interface PlanFolder { jobId: string; gb: number | null; result: WorktreeResult }
+interface PlanKept extends PlanFolder { reason: string }
 
-export interface RemovalPlanReport {
+interface RemovalPlanReport {
   schema: 'disk.plan.v1';
   minAgeHours: number;
   folders: number;
@@ -127,7 +127,7 @@ export function planWorktreeRemoval(
   };
 }
 
-export interface DiskPlanRunway {
+interface DiskPlanRunway {
   freeGb: number | null;
   /** GB lost per hour; null when unknown or not falling. */
   fallGbPerHour: number | null;

@@ -2,7 +2,7 @@
 import type { OpsRunner } from './ops-releases.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export interface ReleasePrCheckV1 {
+interface ReleasePrCheckV1 {
   name: string;
   state: 'pass' | 'fail' | 'pending' | 'skipped';
   url: string | null;

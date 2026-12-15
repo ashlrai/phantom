@@ -29,14 +29,14 @@ import { join, relative, sep } from 'node:path';
 
 import type { VerseFileMatch } from './workbench-types.js';
 
-export const FILE_INDEX_TTL_MS = 30_000;
-export const FILE_INDEX_MAX_FILES = 20_000;
-export const FILE_INDEX_MAX_RESULTS = 50;
+const FILE_INDEX_TTL_MS = 30_000;
+const FILE_INDEX_MAX_FILES = 20_000;
+const FILE_INDEX_MAX_RESULTS = 50;
 const GIT_TIMEOUT_MS = 5_000;
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'target', 'coverage', '__pycache__', 'vendor']);
 
-export type ListFiles = (root: string) => Promise<string[]>;
+type ListFiles = (root: string) => Promise<string[]>;
 
 /** `git ls-files` for a work tree; null when the root is not one (or git failed). */
 function gitListFiles(root: string): Promise<string[] | null> {
@@ -54,11 +54,11 @@ function gitListFiles(root: string): Promise<string[] | null> {
 }
 
 /** A non-git walk stops (with what it found so far) after this long. */
-export const FILE_INDEX_WALK_DEADLINE_MS = 5_000;
+const FILE_INDEX_WALK_DEADLINE_MS = 5_000;
 /** Longest synchronous stretch of walk bookkeeping before yielding to the loop. */
 const WALK_SLICE_MS = 6;
 
-export interface WalkOptions {
+interface WalkOptions {
   limit?: number;
   deadlineMs?: number;
   now?: () => number;
@@ -187,7 +187,7 @@ export function rankFiles(entries: readonly VerseFileMatch[], rawQuery: string, 
 // Cached index
 // ---------------------------------------------------------------------------
 
-export interface FileIndexOptions {
+interface FileIndexOptions {
   list?: ListFiles;
   now?: () => number;
   ttlMs?: number;

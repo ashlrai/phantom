@@ -15,7 +15,7 @@ import { FLEET_TRIM_SCHEMA, trimFleet, type FleetTrimReader, type FleetTrimRepor
 
 const COMMAND = 'phm fleet trim';
 
-export interface FleetTrimErrorV1 {
+interface FleetTrimErrorV1 {
   schema: typeof FLEET_TRIM_SCHEMA;
   readOnly: true;
   error: string;

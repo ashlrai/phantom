@@ -1,8 +1,8 @@
 import type { FleetRuns } from '../ops/ops-runs-model.js';
 import type { DropIngestedRow, JournalPass } from './leader-journal-model.js';
 
-export type JobFate = 'merged' | 'published' | 'running' | 'claimed' | 'waiting';
-export type FateCounts = Record<JobFate | 'wrote', number>;
+type JobFate = 'merged' | 'published' | 'running' | 'claimed' | 'waiting';
+type FateCounts = Record<JobFate | 'wrote', number>;
 
 function containsJobId(title: string, id: string): boolean {
   if (!id) return false;

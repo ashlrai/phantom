@@ -132,7 +132,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const EVAL_PASSK_MAX_ITEMS = 3;
+const EVAL_PASSK_MAX_ITEMS = 3;
 const EVAL_PASSK_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the journal. A pass^k report document is a
@@ -141,7 +141,7 @@ const EVAL_PASSK_ITEM_HARD_MAX = 25;
  * contract-violating larger file still folds its newest records
  * flagged as a lower bound.
  */
-export const EVAL_PASSK_TAIL_BYTES = 1024 * 1024;
+const EVAL_PASSK_TAIL_BYTES = 1024 * 1024;
 /** Recorded skip verdicts the tail needs before provider starvation counts as recurring. */
 export const EVAL_PASSK_MIN_SKIPS = 3;
 /** Recorded failed runs (`error:` verdicts + crash clusters + abandoned fragments) the tail needs before failures count as recurring. */
@@ -153,7 +153,7 @@ export const EVAL_PASSK_MIN_FAILURES = 3;
  */
 export const EVAL_PASSK_STALE_MS = 3 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on report timestamps, the sibling feeds' one-minute tolerance for same-host clock drift. */
-export const EVAL_PASSK_FUTURE_SKEW_MS = 60_000;
+const EVAL_PASSK_FUTURE_SKEW_MS = 60_000;
 /**
  * How old an unterminated tail document must be before it counts as a
  * crashed run rather than a run in flight: the nightly eval is
@@ -171,7 +171,7 @@ const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
 const FIELD_MAX = 160;
 
-export interface EvalPassKItemsOptions {
+interface EvalPassKItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/eval-passk.jsonl. */
@@ -185,7 +185,7 @@ export interface EvalPassKItemsOptions {
 }
 
 /** The dated fields a journaled report contributes to the fold — the rest of the contract is validated, not carried. */
-export interface EvalPassKReportSummary {
+interface EvalPassKReportSummary {
   atMs: number;
   utcDay: string;
   /** The report's own id (passk-<base36 ms>), quoted in prompts as recorded. */
@@ -214,7 +214,7 @@ export type EvalPassKEvent =
   | { kind: 'abandoned'; gap: EvalPassKGap };
 
 /** Journal coverage the prompts state: what the bounded read and record parse actually saw. */
-export interface EvalPassKCoverage {
+interface EvalPassKCoverage {
   /** Document blocks that closed on contract but failed validation, plus off-contract single-line records. */
   invalidDocs: number;
   /** Non-empty lines outside documents and records — stderr noise, counted never quoted. */
@@ -228,7 +228,7 @@ export interface EvalPassKCoverage {
 }
 
 /** The fold's measured evidence; every count is over the retained tail only. */
-export interface EvalPassKEvidence {
+interface EvalPassKEvidence {
   /** Valid report documents in the retained tail. */
   reports: number;
   /** ISO generatedAt of the newest on-contract, non-skewed report; null when none. */

@@ -85,7 +85,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per judge engine / work source plus a handful of machinery states. */
-export const COUNTERFACTUAL_BACKLOG_MAX_ITEMS = 8;
+const COUNTERFACTUAL_BACKLOG_MAX_ITEMS = 8;
 const COUNTERFACTUAL_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: the sibling feeds' seven-day convention, applied to
@@ -94,22 +94,22 @@ const COUNTERFACTUAL_ITEM_HARD_MAX = 25;
  * than this means the job has not completed a persistable run in a
  * week — stale, not merely quiet.
  */
-export const COUNTERFACTUAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const COUNTERFACTUAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on generatedAt, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a report stamped further ahead
  * than the evaluation time is corrupt evidence and folds as unreadable.
  */
-export const COUNTERFACTUAL_FUTURE_SKEW_MS = 60_000;
+const COUNTERFACTUAL_FUTURE_SKEW_MS = 60_000;
 /** Replayed proposals a calibration cell needs before a rate means anything. */
 export const COUNTERFACTUAL_MIN_SAMPLES = 3;
 /**
  * Cohen's kappa below which judge-health itself flags 'poor agreement
  * with reality' — the same bar this feed applies to per-engine cells.
  */
-export const COUNTERFACTUAL_KAPPA_POOR = 0.2;
+const COUNTERFACTUAL_KAPPA_POOR = 0.2;
 /** Work-source accuracy below which the fresh judge agrees with realized outcomes less often than not. */
-export const COUNTERFACTUAL_SOURCE_ACCURACY_POOR = 0.5;
+const COUNTERFACTUAL_SOURCE_ACCURACY_POOR = 0.5;
 /** Per-file byte ceiling; the report is a bounded sample (cap ≤ 100) of scrubbed rows. */
 const COUNTERFACTUAL_MAX_FILE_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -119,7 +119,7 @@ const FIELD_MAX = 96;
 /** The fleet's own repository label: calibration evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface CounterfactualCalibrationItemsOptions {
+interface CounterfactualCalibrationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Report path override (default: ~/.ashlr/fleet/calibration.json — calibrationReportPath() in counterfactual.ts). */

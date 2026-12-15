@@ -14,9 +14,9 @@ import { triageAge } from '../fleet-inbox/gmail-triage-model.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './leader.module.css';
 
-export const LEADER_BRIEF_PATH = '/api/verse/comms/owner-thread/status';
+const LEADER_BRIEF_PATH = '/api/verse/comms/owner-thread/status';
 export const LEADER_BRIEF_COLLAPSED_KEY = 'verse.leaderBrief.collapsed';
-export const LEADER_BRIEF_POLL_MS = 5 * 60_000;
+const LEADER_BRIEF_POLL_MS = 5 * 60_000;
 const SCHEMA = 'comms.owner-status.v1';
 const COMMAND = 'ashlr fleet brief-send';
 

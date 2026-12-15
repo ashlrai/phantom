@@ -75,7 +75,7 @@ export interface HandoffBusReplyOptions {
   argv: readonly string[];
 }
 
-export interface HandoffBusReplyResult {
+interface HandoffBusReplyResult {
   workerExit: ContextDeliverRunResult['workerExit'];
   /** The runner's delivery outcome, or 'refused' when preflight stopped it. */
   delivery: ContextDeliveryOutcome | { status: 'refused' };

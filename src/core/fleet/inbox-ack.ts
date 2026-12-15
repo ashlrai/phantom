@@ -8,7 +8,7 @@ import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local
 import { postLeaderMessage } from '../vision/leader-thread.js';
 import { readEmailDropConfig } from '../comms/email-drop-config.js';
 
-export interface InboxAckEntry { entryId: string; channel: string | null; text: string; briefAt: string }
+interface InboxAckEntry { entryId: string; channel: string | null; text: string; briefAt: string }
 export interface InboxAck { entryId: string; channel: string; text: string }
 export type InboxAckSenders = Partial<Record<string, (ack: InboxAck) => Promise<void>>>;
 const hash = (text: string): string => createHash('sha256').update(text).digest('hex');
@@ -32,7 +32,7 @@ export function planInboxAcks(entries: readonly InboxAckEntry[], ackLedger: Read
   });
 }
 
-export function recordInboxAck(ledgerPath: string, entryId: string, status: 'acked' | 'skipped' = 'acked', reason?: string): void {
+function recordInboxAck(ledgerPath: string, entryId: string, status: 'acked' | 'skipped' = 'acked', reason?: string): void {
   ensurePrivateDirectory(dirname(ledgerPath));
   appendFileSync(ledgerPath, `${JSON.stringify({ entryId, status, ...(reason ? { reason } : {}) })}\n`, { mode: 0o600 });
 }

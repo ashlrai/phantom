@@ -213,7 +213,7 @@ async function writeRecord(record: UiAppearanceFile): Promise<void> {
 // is how clients detect them.
 let queue: Promise<unknown> = Promise.resolve();
 
-export type UiAppearanceUpdateResult =
+type UiAppearanceUpdateResult =
   | { ok: true; file: UiAppearanceFile }
   | { ok: false; conflict: UiAppearanceFile | null };
 

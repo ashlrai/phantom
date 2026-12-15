@@ -96,17 +96,17 @@ import {
 export const TOOL_CALLED_BACKLOG_MAX_ITEMS = 8;
 const TOOL_CALLED_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling telemetry feeds anchor on. */
-export const TOOL_CALLED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const TOOL_CALLED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds tolerate. */
 const TOOL_CALLED_FUTURE_SKEW_MS = 60_000;
 /** In-window calls a tool needs before its failure share means anything. */
-export const TOOL_CALLED_MIN_CALLS = 10;
+const TOOL_CALLED_MIN_CALLS = 10;
 /** ok:false rows a tool needs in-window before recurrence is claimed. */
-export const TOOL_CALLED_MIN_FAILURES = 4;
+const TOOL_CALLED_MIN_FAILURES = 4;
 /** Failures must be at least this share of the slice's calls — half or more did not succeed. */
-export const TOOL_CALLED_MIN_FAILURE_SHARE = 0.5;
+const TOOL_CALLED_MIN_FAILURE_SHARE = 0.5;
 /** Distinct UTC days the calls must span — recurring means recorded across days. */
-export const TOOL_CALLED_MIN_DAYS = 2;
+const TOOL_CALLED_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -118,7 +118,7 @@ const AGENT_SAMPLES_MAX = 8;
 /** Distinct repo attributions quoted inside one prompt before the rest is summarized. */
 const PROMPT_REPO_SAMPLES_MAX = 4;
 
-export interface ToolCalledItemsOptions {
+interface ToolCalledItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Most items one call emits (default TOOL_CALLED_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -161,7 +161,7 @@ interface ToolAgentSlice {
 }
 
 /** One evidence cell's recurring tally across the in-window tool.called rows. */
-export interface ToolCalledCell {
+interface ToolCalledCell {
   tool: string;
   /** Contract-valid tool.called rows for this tool inside the window. */
   calls: number;
@@ -181,7 +181,7 @@ export interface ToolCalledCell {
   maxMs: number | null;
 }
 
-export interface ToolCalledFold {
+interface ToolCalledFold {
   /** Contract-valid in-window events folded. */
   events: number;
   /** tool.called rows skipped: outside the window or future-dated beyond skew. */

@@ -47,7 +47,7 @@ import { connectedClient } from '../devin/service.js';
 
 /** The providers `agents bus send` accepts — the same set `sendProviderBridge` dispatches. */
 export const BUS_SEND_PROVIDERS = ['codex', 'devin', 'grok', 'claude'] as const;
-export type BusSendProvider = (typeof BUS_SEND_PROVIDERS)[number];
+type BusSendProvider = (typeof BUS_SEND_PROVIDERS)[number];
 
 /** Same printable-label bound every bus routing label keeps. */
 const SEND_LABEL = /^[\x21-\x7e]{1,256}$/;
@@ -69,7 +69,7 @@ export interface BusProviderSendInput {
   session?: string;
 }
 
-export type BusProviderSendResult = DeliverResult | { status: 'invalid'; reason: string };
+type BusProviderSendResult = DeliverResult | { status: 'invalid'; reason: string };
 
 export interface BusProviderSendDeps {
   exec?: CommandExec;

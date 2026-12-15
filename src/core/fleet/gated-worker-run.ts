@@ -15,7 +15,7 @@ export interface GatedWorkerDeps {
   escalationMs?: number;
 }
 
-export interface GatedWorkerResult {
+interface GatedWorkerResult {
   code: number;
   verdict: 'pass' | 'gate-failed' | 'worker-failed' | 'controls-blocked' | 'interrupted';
 }

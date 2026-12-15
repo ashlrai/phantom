@@ -109,7 +109,7 @@ function sum(samples: (number | null)[]) {
 }
 
 /** A fetch at or above this many milliseconds counts as slow. */
-export const SLOW_FETCH_MS = 5000;
+const SLOW_FETCH_MS = 5000;
 
 /**
  * Per-repository fetch and index.lock diagnostics. Rows with no `repo` fold
@@ -317,7 +317,7 @@ const mergePhases = [
 export function mergeQueueLatency(text: string | null) {
   return { ...jobLatency(text, mergePhases), schema: 'pulse.merge-latency.v1' as const };
 }
-export type PulseMergeLatency = ReturnType<typeof mergeQueueLatency>;
+type PulseMergeLatency = ReturnType<typeof mergeQueueLatency>;
 export function mergeQueueLatencyText(report: PulseMergeLatency): string {
   return ['Merge queue stages (all supplied job attempts):', ...report.phases.map(p =>
     `${p.fix_line}: ${p.total_seconds === null ? 'unknown' : `${p.total_seconds}s total observed`} (${p.measured_jobs} measured, ${p.missing_jobs ?? 'unknown'} unknown).`)].join('\n');

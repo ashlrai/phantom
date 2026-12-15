@@ -41,7 +41,7 @@ import { flushSync } from 'react-dom';
 /** The fold at which the pickers leave the row for the ⋯ sheet. */
 export const FOOTER_FOLD_SHEET = 4;
 
-export interface FooterFoldOptions {
+interface FooterFoldOptions {
   /** An overlay on the footer is open: measure nothing until it closes. */
   hold?: boolean;
   /**

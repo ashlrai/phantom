@@ -22,7 +22,7 @@ import { readOutboxEntries, replyTime } from './mason-outbox.js';
 import { INBOX_CHANNEL_LINE, INBOX_HEADING } from './inbox-channel-line.js';
 
 /** Same bounded tail `phm fleet inbox-acks` reads: 256 KiB of MASON-INBOX.md. */
-export const INBOX_ACKS_TAIL_BYTES = 256 * 1024;
+const INBOX_ACKS_TAIL_BYTES = 256 * 1024;
 /** Largest entry window one read scans — the CLI's own `--limit` bound. */
 export const INBOX_ACKS_LIMIT_MAX = 200;
 /** Reply journals read deep enough that an entry's answering reply is still in view. */
@@ -89,7 +89,7 @@ export interface InboxAcksRead {
   tailTruncated: boolean | null;
 }
 
-export interface InboxAcksReadOptions {
+interface InboxAcksReadOptions {
   runsDir?: string;
   /** Entries scanned from the tail's end; clamped to 1..INBOX_ACKS_LIMIT_MAX, default the max. */
   limit?: number;

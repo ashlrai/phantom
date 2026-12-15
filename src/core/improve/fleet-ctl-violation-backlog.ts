@@ -91,7 +91,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; cells are bounded by kind x field x lane x closed-vocabulary diversity. */
-export const FLEET_CTL_VIOLATION_MAX_ITEMS = 8;
+const FLEET_CTL_VIOLATION_MAX_ITEMS = 8;
 const FLEET_CTL_VIOLATION_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const FLEET_CTL_VIOLATION_WINDOW_HOURS = 168;
@@ -108,7 +108,7 @@ export const FLEET_CTL_VIOLATION_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const FLEET_CTL_VIOLATION_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const FLEET_CTL_VIOLATION_EVENTS_RELATIVE = 'dispatch-events.log';
+const FLEET_CTL_VIOLATION_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: violation evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Lane-id shape the sibling folds apply to this journal's lane tokens. */
@@ -122,7 +122,7 @@ const MAX_SAMPLE_CHARS = 160;
 /** Distinct lane tokens quoted on the unrecognized cell before the remainder is summarized. */
 const MAX_CELL_LANES = 6;
 
-export interface FleetCtlViolationItemsOptions {
+interface FleetCtlViolationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -140,10 +140,10 @@ export interface FleetCtlViolationItemsOptions {
 }
 
 /** The violation kinds verify_tighten_only's three checks emit, plus the drift bucket. */
-export type FleetCtlViolationKind = 'hard-cap' | 'over-cap' | 'effective-over-target' | 'unrecognized';
+type FleetCtlViolationKind = 'hard-cap' | 'over-cap' | 'effective-over-target' | 'unrecognized';
 
 /** One recurring cell: a (kind, lane) or (kind, field, lane) violation group, or the unrecognized drift bucket. */
-export interface FleetCtlViolationCell {
+interface FleetCtlViolationCell {
   /** 'hard-cap:<lane>', 'over-cap:<field>:<lane>', 'effective-over-target:<lane>' or 'unrecognized'. */
   cellKey: string;
   /** The check that fired; 'unrecognized' for bodies outside the pinned shapes. */
@@ -165,7 +165,7 @@ export interface FleetCtlViolationCell {
   lastSeen: string | null;
 }
 
-export interface FleetCtlViolationFold {
+interface FleetCtlViolationFold {
   cells: FleetCtlViolationCell[];
   /** Timestamped FLEET_CTL_VIOLATION rows whose body failed the lane contract, plus other corrupt timestamped rows. */
   malformedLines: number;

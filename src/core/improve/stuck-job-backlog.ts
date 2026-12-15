@@ -103,7 +103,7 @@ const STUCK_JOB_ITEM_HARD_MAX = 25;
  */
 export const STUCK_JOB_RECURRING = 3;
 /** Evidence window: three days of reaper actions gives recurring patterns room without letting stale interventions linger. */
-export const STUCK_JOB_WINDOW_HOURS = 72;
+const STUCK_JOB_WINDOW_HOURS = 72;
 /** Bounded tails for the two reaper ledgers; a row is ~120 bytes so these cover thousands of actions. */
 const STUCK_JOBS_TAIL_BYTES = 512 * 1024;
 const JOB_STOPS_TAIL_BYTES = 512 * 1024;
@@ -124,7 +124,7 @@ const MAX_EXAMPLES = 3;
 /** The fleet's own repository label: reaper evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface StuckJobItemsOptions {
+interface StuckJobItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/stuck-jobs.jsonl, queue/job-stops.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -140,7 +140,7 @@ export interface StuckJobItemsOptions {
 }
 
 /** The two recorded reaper interventions; they need different fixes so they never share a cell. */
-export type StuckJobKind = 'ghost' | 'stuck-kill';
+type StuckJobKind = 'ghost' | 'stuck-kill';
 
 /** One validated reaper action: the job it touched and when (epoch ms). */
 export interface StuckJobAction {
@@ -148,14 +148,14 @@ export interface StuckJobAction {
   atMs: number;
 }
 
-export interface StuckJobTally {
+interface StuckJobTally {
   /** Sanitized recorded text (a repo label). */
   text: string;
   count: number;
 }
 
 /** One (kind, lane) cell: distinct jobs the reaper intervened on plus the recorded detail the prompt quotes. */
-export interface StuckJobCell {
+interface StuckJobCell {
   kind: StuckJobKind;
   /** Sanitized lane label, or 'unknown' when the jobs ledger recorded none for these jobs. */
   lane: string;

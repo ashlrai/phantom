@@ -14,7 +14,7 @@ import { readCustodyWindow, type CustodyWindowEntry } from '../run/custody-ledge
 
 const TIMELINE_WINDOW_SLACK_MS = 60_000;
 
-export type ReceiptTimeline =
+type ReceiptTimeline =
   | { runId: string; found: false; verified: false; reason: string }
   | {
       runId: string;

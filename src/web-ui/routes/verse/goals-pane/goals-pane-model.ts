@@ -7,7 +7,7 @@ import { formatProductDisplayText } from '../../../../core/vision/leader-display
 import type { GoalSummary } from '../../../data/queries.js';
 import { usedPercentText } from '../percent-text.js';
 
-export interface GoalLine {
+interface GoalLine {
   id: string;
   objective: string;
   status: string;

@@ -15,7 +15,7 @@ import type { WikiCitation } from '../../../../core/knowledge/wiki/types.js';
 import { parseCitationHref } from './wiki-model.js';
 import styles from './Wiki.module.css';
 
-export interface WikiMarkdownProps {
+interface WikiMarkdownProps {
   markdown: string;
   onCite: (cite: WikiCitation) => void;
   onPage?: (id: string) => void;

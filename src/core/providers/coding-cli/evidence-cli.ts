@@ -7,7 +7,7 @@
  */
 import { readFileSync, statSync } from 'node:fs';
 
-export interface CodingEvidenceCliOptions<TError extends Error> {
+interface CodingEvidenceCliOptions<TError extends Error> {
   args: string[];
   usage: string;
   maxBytes: number;

@@ -12,7 +12,7 @@ interface PairedDevice {
   revokedAt: string | null;
 }
 
-export interface PairedDevicesV1 {
+interface PairedDevicesV1 {
   v: 1;
   generatedAt: string;
   sourceState: 'healthy' | 'missing';

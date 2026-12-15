@@ -2,9 +2,9 @@ import type { ExecutionFeedbackOutcome } from '../../../../core/fleet/execution-
 import { safeHref } from '../cloud/cloud-model.js';
 import { JOB_ID_RE } from '../fleet-job-log/worker-log-model.js';
 
-export type FeedbackReadState = 'warming' | 'current' | 'stale' | 'unavailable';
+type FeedbackReadState = 'warming' | 'current' | 'stale' | 'unavailable';
 
-export interface OutcomeMixRow {
+interface OutcomeMixRow {
   outcome: ExecutionFeedbackOutcome;
   label: string;
   /** Lower bound; always a real number. */
@@ -39,7 +39,7 @@ export interface OutcomesView {
   notes: string[];
 }
 
-export interface CaseStep {
+interface CaseStep {
   stage: string;
   stageLabel: string;
   at: string | null;
@@ -50,7 +50,7 @@ export interface CaseStep {
   suite: string | null;
 }
 
-export interface CaseView {
+interface CaseView {
   state: FeedbackReadState;
   /** null when the read carried no detail object for the case. */
   caseId: string | null;
@@ -68,7 +68,7 @@ const MAX_CASES = 100;
 const WASTE_OUTCOMES = ['empty-diff', 'refused', 'failed', 'cancelled'] as const;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface WasteSummary {
+interface WasteSummary {
   /** Hours in the window, or zero when no case has an end time. */
   window: number;
   finished: number;

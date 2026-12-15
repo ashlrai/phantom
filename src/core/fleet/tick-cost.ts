@@ -28,7 +28,7 @@ export function observedAdmission(log: string | null, now: number) {
   };
 }
 
-export interface TickCostReport {
+interface TickCostReport {
   schema: 'fleet.tick-cost.v1';
   known: boolean;
   truncated: boolean;

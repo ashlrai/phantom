@@ -87,14 +87,14 @@ import {
 } from '../fleet/dispatch-manifest.js';
 
 /** Evidence window: one week of dated partitions, matching sibling feeds. */
-export const DISPATCH_MANIFEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DISPATCH_MANIFEST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Recurrence bar for a starved item: distinct manifests it was turned away in... */
-export const DISPATCH_MANIFEST_MIN_MANIFESTS = 4;
+const DISPATCH_MANIFEST_MIN_MANIFESTS = 4;
 /** ...spanning at least this many distinct UTC days inside the window. */
-export const DISPATCH_MANIFEST_MIN_DAYS = 2;
+const DISPATCH_MANIFEST_MIN_DAYS = 2;
 /** Fleet-cell bar: distinct claimed items recorded unassigned inside the window. */
 export const DISPATCH_MANIFEST_MIN_ITEMS = 6;
-export const DISPATCH_MANIFEST_BACKLOG_MAX_ITEMS = 8;
+const DISPATCH_MANIFEST_BACKLOG_MAX_ITEMS = 8;
 const DISPATCH_MANIFEST_ITEM_HARD_MAX = 25;
 /** Clock skew tolerated for manifests timestamped just past the read instant. */
 const DISPATCH_MANIFEST_FUTURE_SKEW_MS = 60_000;
@@ -107,7 +107,7 @@ const MAX_PROMPT_DAYS = 7;
 /** The fleet's own repository label: manifest evidence is this install's machinery. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface DispatchManifestBacklogItemsOptions {
+interface DispatchManifestBacklogItemsOptions {
   /** Backlog target in owner/name form; starved-item cells emit only when the item's own repo basename matches its name, the fleet cell only for 'phantom'. */
   repo: string;
   /** Most items one call emits (default DISPATCH_MANIFEST_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -119,7 +119,7 @@ export interface DispatchManifestBacklogItemsOptions {
 }
 
 /** File-level read tallies every prompt states alongside the per-cell bound note. */
-export interface DispatchManifestCoverage {
+interface DispatchManifestCoverage {
   /** In-window live (non-dryRun) manifests the fold consumed. */
   manifests: number;
   /** Live manifests that recorded at least one unassigned item. */
@@ -147,7 +147,7 @@ export interface DispatchManifestCoverage {
 }
 
 /** One starved work item: recorded 'no-slots' unassigned more often than assigned. */
-export interface DispatchManifestStarvedCell {
+interface DispatchManifestStarvedCell {
   kind: 'starved-item';
   /** sha256 of the raw itemId — a correlation handle; the id itself is never emitted. */
   itemKey: string;
@@ -167,7 +167,7 @@ export interface DispatchManifestStarvedCell {
 }
 
 /** The fleet-level churn cell: claimed work turned away faster than placed. */
-export interface DispatchManifestFleetCell {
+interface DispatchManifestFleetCell {
   kind: 'unplaced-plans';
   /** Live manifests that recorded at least one unassigned item. */
   manifests: number;
@@ -182,7 +182,7 @@ export interface DispatchManifestFleetCell {
   lowerBound: boolean;
 }
 
-export interface DispatchManifestFold {
+interface DispatchManifestFold {
   coverage: DispatchManifestCoverage;
   /** Starved-item cells that cleared the recurrence bar, severity-sorted. */
   starved: DispatchManifestStarvedCell[];

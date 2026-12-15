@@ -55,9 +55,9 @@ import type { AshlrConfig, SkillCard } from '../types.js';
 import type { CloudTaskV1 } from './types.js';
 
 /** The slice of a cloud task the guidance query and event identity read. */
-export type CloudSkillGuidanceTask = Pick<CloudTaskV1, 'id' | 'title' | 'prompt'>;
+type CloudSkillGuidanceTask = Pick<CloudTaskV1, 'id' | 'title' | 'prompt'>;
 
-export interface CloudSkillGuidanceDeps {
+interface CloudSkillGuidanceDeps {
   /** Config reader for the foundry.skillLibrary gate; default loadConfigReadOnly. */
   config?: () => AshlrConfig;
   /** Eligible-card corpus reader; default readSkillCards({complete:true}). */

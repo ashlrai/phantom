@@ -48,7 +48,7 @@ export function windowSum(days: readonly FleetHistoryDay[], pick: (d: FleetHisto
 }
 
 /** The last `len` values of `pick`, oldest first (nulls kept — the sparkline breaks there). */
-export function lastValues(days: readonly FleetHistoryDay[], pick: (d: FleetHistoryDay) => number | null, len: number): (number | null)[] {
+function lastValues(days: readonly FleetHistoryDay[], pick: (d: FleetHistoryDay) => number | null, len: number): (number | null)[] {
   return days.slice(Math.max(0, days.length - len)).map(pick);
 }
 
@@ -72,7 +72,7 @@ export interface Kpi {
   caption: string;
 }
 
-export interface KpiInputs {
+interface KpiInputs {
   fleet: FleetLiveSnapshotV1 | null;
   history: FleetHistoryResponse | null;
   learning: LearningStateV1 | null;
@@ -96,7 +96,7 @@ export interface KpiInputs {
  * engines only — core/verse/fleet-history.ts `runBilling`); a server that
  * predates it leaves the figure unknown — "—", never the mixed estimate.
  */
-export function meteredCost(d: FleetHistoryDay): number | null {
+function meteredCost(d: FleetHistoryDay): number | null {
   const v = (d as FleetHistoryDay & { meteredCostUsd?: number | null }).meteredCostUsd;
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
 }
@@ -250,7 +250,7 @@ export interface SinceItem {
   tone: 'success' | 'danger' | 'warning' | 'neutral' | 'info';
 }
 
-export interface SinceInputs {
+interface SinceInputs {
   /** ISO of the previous visit; null = first visit (nothing is "new"). */
   lastLookedAt: string | null;
   fleet: FleetLiveSnapshotV1 | null;
@@ -321,7 +321,7 @@ export function silentSources(activity: VerseActivityResponse | null): string[] 
 // Seat burn-downs
 // ---------------------------------------------------------------------------
 
-export type SeatWindow = 'session' | 'weekly';
+type SeatWindow = 'session' | 'weekly';
 
 export interface SeatReading {
   t: number;
@@ -354,7 +354,7 @@ export function seriesKey(seatId: string, window: SeatWindow): string {
  */
 export const SEAT_READINGS_MAX = 240;
 /** A merged line (recorded history + this page's readings), flat runs collapsed: a week of changes fits. */
-export const SEAT_HISTORY_MAX = 2000;
+const SEAT_HISTORY_MAX = 2000;
 /** A drop this large between consecutive readings is a window reset: the line starts again. */
 const RESET_DROP = 20;
 
@@ -385,7 +385,7 @@ export function recordReading(history: Readonly<Record<string, SeatReading[]>>, 
   return next;
 }
 
-export interface MergedSeatHistory {
+interface MergedSeatHistory {
   /** One line per seat window, oldest first, starting after its last reset. */
   readings: Record<string, SeatReading[]>;
   /** Series keys the server's recorded history contributed readings to. */

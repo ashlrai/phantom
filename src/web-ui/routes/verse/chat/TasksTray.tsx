@@ -11,7 +11,7 @@
 import { describeTaskCounts, type TaskCounts } from './tasks-model.js';
 import styles from './TasksTray.module.css';
 
-export interface TasksTrayProps {
+interface TasksTrayProps {
   counts: TaskCounts;
   onOpen: () => void;
   /** The Tasks pane is the dock's visible pane right now. */

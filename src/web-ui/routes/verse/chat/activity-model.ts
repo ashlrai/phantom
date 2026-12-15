@@ -36,7 +36,7 @@ import { actionForName, type ToolAction, type ToolFacts } from './tool-semantics
  */
 export type ActionCounts = Record<ToolAction | 'websearch', number>;
 
-export interface ActivitySummary {
+interface ActivitySummary {
   counts: ActionCounts;
   /** Tool calls only. */
   toolCount: number;
@@ -67,7 +67,7 @@ const CLAUSES: ReadonlyArray<{ action: keyof ActionCounts; verb: string; noun: s
 ];
 
 /** The row's clause separator; the accessible sentence uses commas. */
-export const WORK_SEPARATOR = ' · ';
+const WORK_SEPARATOR = ' · ';
 
 function emptyCounts(): ActionCounts {
   return { read: 0, edit: 0, create: 0, delete: 0, command: 0, search: 0, task: 0, web: 0, websearch: 0, other: 0 };
@@ -83,12 +83,12 @@ function memberAction(member: Extract<ToolGroupMember, { kind: 'tool' }>, facts:
 }
 
 /** A member failed: the tool said so, or its facts read a non-zero exit. */
-export function memberFailed(member: ToolGroupMember, facts: ReadonlyMap<string, ToolFacts> | null = null): boolean {
+function memberFailed(member: ToolGroupMember, facts: ReadonlyMap<string, ToolFacts> | null = null): boolean {
   if (member.kind !== 'tool' || member.result === null) return false;
   return member.result.isError || facts?.get(member.toolUseId)?.failed === true;
 }
 
-export function memberRunning(member: ToolGroupMember): boolean {
+function memberRunning(member: ToolGroupMember): boolean {
   return member.kind === 'tool' && member.result === null;
 }
 
@@ -161,7 +161,7 @@ export type ActivityRow =
   | { kind: 'reads'; key: string; members: ToolMember[]; paths: string[] };
 
 /** Below this many consecutive reads the rows stay as they are. */
-export const READ_RUN_MIN = 2;
+const READ_RUN_MIN = 2;
 
 function isQuietRead(member: ToolGroupMember, facts: ReadonlyMap<string, ToolFacts> | null): member is ToolMember {
   return member.kind === 'tool' && memberAction(member, facts) === 'read' && !memberRunning(member) && !memberFailed(member, facts);

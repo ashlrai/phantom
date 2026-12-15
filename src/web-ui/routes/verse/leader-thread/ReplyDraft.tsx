@@ -12,7 +12,7 @@ import { useEffect, useRef, useState } from 'react';
 import { draftStorage, limitNote, loadDraft, parseDraft, REPLY_DRAFT_KEY, restoredLabel, saveDraft, type SavedDraft } from './reply-draft-model.js';
 import styles from './reply-draft.module.css';
 
-export interface ReplyDraftProps {
+interface ReplyDraftProps {
   draft: string;
   onDraft: (text: string) => void;
 }

@@ -341,7 +341,7 @@ import {
 // against a live quality_adjustment reads the tension, and it
 // never feeds the weight.
 
-export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
+const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 // The journal's identity lives in weights-journal.ts — a leaf module the
 // shadow-eval reader can import without pulling this file into the Tier-1
 // authority closure. Re-exported here so existing `from './tune.js'`
@@ -349,8 +349,8 @@ export const ROUTER_TUNE_REPORT_SCHEMA = 'router.tune.report.v1';
 export {
   ROUTER_WEIGHTS_LEDGER_LIMIT, ROUTER_WEIGHTS_RELATIVE, ROUTER_WEIGHTS_SCHEMA,
 } from './weights-journal.js';
-export const ROUTER_TUNE_DEFAULT_MIN_SAMPLE = 5;
-export const ROUTER_TUNE_DEFAULT_MAX_SHIFT = 0.1;
+const ROUTER_TUNE_DEFAULT_MIN_SAMPLE = 5;
+const ROUTER_TUNE_DEFAULT_MAX_SHIFT = 0.1;
 
 export interface RouterWeightProposal {
   schema: typeof ROUTER_WEIGHTS_SCHEMA;
@@ -363,7 +363,7 @@ export interface RouterWeightProposal {
   updated_at: string;
 }
 
-export type RouterTuneStatus =
+type RouterTuneStatus =
   | 'proposed'
   | 'insufficient-evidence'
   | 'zero-pool-merge-rate';
@@ -382,7 +382,7 @@ export type RouterTuneStatus =
  * apply — once per member however many legs breach. Advisory context
  * like every sibling block, never the weight.
  */
-export interface RouterTuneHostVitals {
+interface RouterTuneHostVitals {
   /** Member outcomes whose standing receipt recorded a usable mem_free_pct. */
   mem_free_known: number;
   /** Mean recorded mem_free_pct over mem_free_known; null when mem_free_known is 0. */
@@ -1623,7 +1623,7 @@ export interface RouterTuneCohort {
   status: RouterTuneStatus;
 }
 
-export interface RouterTuneApplied {
+interface RouterTuneApplied {
   path: string;
   appended: number;
   deduplicated: number;
@@ -1770,7 +1770,7 @@ export interface RouterTuneReport {
   controller_quality_invalid_rows: number | null;
 }
 
-export interface RouterTuneOptions {
+interface RouterTuneOptions {
   runsDir?: string;
   minSample?: number;
   maxShift?: number;

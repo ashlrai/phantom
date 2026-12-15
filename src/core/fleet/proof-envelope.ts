@@ -46,7 +46,7 @@ export function serializeProofEnvelope(input: unknown): string {
 }
 
 /** A single bounded read; reject links, FIFOs and devices before reading. */
-export function readProofBytes(path: string, limit: number): Buffer {
+function readProofBytes(path: string, limit: number): Buffer {
   const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = fstatSync(fd);

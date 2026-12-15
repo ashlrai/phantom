@@ -1,11 +1,11 @@
 /** Observed intervals only; missing evidence never means zero elapsed time. */
 export const QUEUE_TIMING_STAGES = ['required_checks', 'queue_admission', 'merge'] as const;
-export type QueueTimingStage = typeof QUEUE_TIMING_STAGES[number];
-export type QueueStageSample = Record<QueueTimingStage, number | null>;
+type QueueTimingStage = typeof QUEUE_TIMING_STAGES[number];
+type QueueStageSample = Record<QueueTimingStage, number | null>;
 export const QUEUE_TIMING_LABELS: Record<QueueTimingStage, string> = {
   required_checks: 'Waiting for required checks', queue_admission: 'Waiting to join after readiness', merge: 'Ready in queue until merge',
 };
-export interface QueueStageStats {
+interface QueueStageStats {
   count: number; missing: number; total_s: number | null;
   p50_s: number | null; p90_s: number | null; max_s: number | null;
 }

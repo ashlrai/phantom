@@ -29,7 +29,7 @@ import {
 
 export const OWNER_LIVE_REPLY_INTERVAL_MS = 60 * 60 * 1000;
 
-export type OwnerLiveReplyReason = 'sent' | 'planned' | 'no-channel-on' | 'no-reply' | 'already-sent' | 'too-soon' | 'not-delivered' | 'halted';
+type OwnerLiveReplyReason = 'sent' | 'planned' | 'no-channel-on' | 'no-reply' | 'already-sent' | 'too-soon' | 'not-delivered' | 'halted';
 
 export interface OwnerLiveReplyReport {
   reason: OwnerLiveReplyReason;

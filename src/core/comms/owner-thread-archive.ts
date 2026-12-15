@@ -125,7 +125,7 @@ export function scanOwnerThreadArchives(options: { runsDir: string }): OwnerThre
  * A miss under `exhaustive: false` is a maybe (the row may sit in an archive
  * the budget could not use), never a proven absence.
  */
-export interface OwnerThreadArchiveLookup {
+interface OwnerThreadArchiveLookup {
   message: OwnerThreadMessage | null;
   exhaustive: boolean;
 }
@@ -224,7 +224,7 @@ export function latestArchivedOwnerInboundFor(options: { runsDir: string }, chan
  * out, the same honest-truncation pair the live read's `matched`/`omitted`
  * reports.
  */
-export interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
+interface OwnerThreadHistoryPage extends OwnerThreadReadFilter {
   /** Keep only archived messages with seq below this sequence number. */
   before?: number;
   /** Cap on returned archived messages; the read itself clamps at 500. */

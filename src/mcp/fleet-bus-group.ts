@@ -14,17 +14,16 @@ import {
   parseAgentBusGroupArgs, readAgentBusGroup,
 } from '../core/agents/bus-group-mcp.js';
 import type {
-  AgentBusGroupArgs, AgentBusGroupDeps, AgentBusGroupFilters, AgentBusGroupResult,
+  AgentBusGroupArgs, AgentBusGroupDeps, AgentBusGroupResult,
 } from '../core/agents/bus-group-mcp.js';
 
 /** Largest `limit` the tool accepts — the shared bus page bound the CLI read uses too. */
 export const FLEET_BUS_GROUP_LIMIT_MAX = AGENT_BUS_GROUP_LIMIT_MAX;
 export const FLEET_BUS_GROUP_LIMIT_DEFAULT = AGENT_BUS_GROUP_LIMIT_DEFAULT;
 
-export type FleetBusGroupFilters = AgentBusGroupFilters;
 export type FleetBusGroupArgs = AgentBusGroupArgs;
-export type FleetBusGroupDeps = AgentBusGroupDeps;
-export type FleetBusGroupResult = AgentBusGroupResult;
+type FleetBusGroupDeps = AgentBusGroupDeps;
+type FleetBusGroupResult = AgentBusGroupResult;
 
 /** Validate MCP arguments into the shared group transcript page — the shared core parser. */
 export function parseFleetBusGroupArgs(args: Record<string, unknown>): FleetBusGroupArgs | null {

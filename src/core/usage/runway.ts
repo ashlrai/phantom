@@ -36,7 +36,7 @@ export const RUNWAY_SPARE_PERCENT = 2;
 export const RUNWAY_STARVE_MIN_IDLE_HOURS = 1;
 export const RUNWAY_STARVE_MIN_IDLE_SHARE = 0.05;
 
-export interface RunwayInput {
+interface RunwayInput {
   pool: string;
   /** Measured share of the window used now (0-100+); null when unknown. */
   usedPercent: number | null;
@@ -181,7 +181,7 @@ export interface PoolShareInput {
   hoursToReset: number | null;
 }
 
-export interface PoolShare {
+interface PoolShare {
   pool: string;
   reset_at: string | null;
   /** Percent of the allowance per hour, including gifts with a known grant. */

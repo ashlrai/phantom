@@ -2,7 +2,7 @@ import { lstat, mkdir, open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fsyncDirectory } from '../util/durability.js';
 
-export const MERGE_RECOVERY_ATTEMPTS = 3;
+const MERGE_RECOVERY_ATTEMPTS = 3;
 
 /** Reserve before an effect. Failed or interrupted calls spend a slot too.
  * Budgets belong to the source PR and action, so changing heads cannot reset them.

@@ -89,7 +89,7 @@ const MAX_TITLE_CHARS = 200;
 const RATE_FIELDS = ['tasks_per_session', 'iterations_per_hour', 'merged_prs_per_iteration'] as const;
 type RateField = (typeof RATE_FIELDS)[number];
 
-export interface NorthstarItemsOptions {
+interface NorthstarItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/; $ASHLR_RUNS_DIR wins when set. */
@@ -122,7 +122,7 @@ function isNonNegRate(value: unknown): value is number | null {
 // Row contract — one ashlr.northstar.v1 row exactly as --record appends it
 // ---------------------------------------------------------------------------
 
-export interface NorthstarRow {
+interface NorthstarRow {
   phase: 'before' | 'after';
   windowStart: number;
   windowEnd: number;
@@ -181,7 +181,7 @@ function projectNorthstarRow(parsed: unknown): NorthstarRow | null {
 // Fold — one pass over the journal tail
 // ---------------------------------------------------------------------------
 
-export interface NorthstarFold {
+interface NorthstarFold {
   /** Contract-valid rows in file order. */
   rows: NorthstarRow[];
   /** Non-blank lines that failed the writer's row contract. */
@@ -217,7 +217,7 @@ export function foldNorthstarRows(texts: readonly string[]): NorthstarFold {
 // Pairing — recorded_at batches into before/after cutover measurements
 // ---------------------------------------------------------------------------
 
-export interface NorthstarPair {
+interface NorthstarPair {
   /** The shared cutover epoch: before.window_end === after.window_start. */
   cut: number;
   /** The freshest recorded_at that measured this cutover. */
@@ -260,13 +260,13 @@ export function northstarPairs(rows: readonly NorthstarRow[]): NorthstarPair[] {
 // Adverse evaluation — rates that fell, or a dark after-window
 // ---------------------------------------------------------------------------
 
-export interface NorthstarRateDelta {
+interface NorthstarRateDelta {
   metric: RateField;
   before: number;
   after: number;
 }
 
-export interface NorthstarAdverse {
+interface NorthstarAdverse {
   pair: NorthstarPair;
   /** Rates that strictly fell, both sides non-null. Empty on a dark after-window. */
   regressions: NorthstarRateDelta[];

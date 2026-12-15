@@ -98,7 +98,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 export const RECOVERY_OUTCOMES_MAX_CELLS = 16;
 
 /** The recorded spawn cause a recovery child carries, or `unlabeled` when the link recorded none. */
-export const RECOVERY_UNLABELED = 'unlabeled';
+const RECOVERY_UNLABELED = 'unlabeled';
 
 export interface RecoveryOutcomeTally {
   /** The recorded spawn cause — the child's `recovery_reason` verbatim, or `unlabeled` when the link recorded no usable reason. */

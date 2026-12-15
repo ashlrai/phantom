@@ -24,18 +24,18 @@ import { sessionArg, type ComposerCommandName } from './composer-commands.js';
 
 /** `minutes` is the second argument of `/hold`: a fixed list, read from nowhere. */
 export type ArgSource = 'lanes' | 'sessions' | 'apps' | 'panes' | 'minutes';
-export type ArgCommand = Extract<ComposerCommandName, 'release' | 'hold' | 'lane' | 'stop' | 'log' | 'thread' | 'summary' | 'app' | 'open'>;
+type ArgCommand = Extract<ComposerCommandName, 'release' | 'hold' | 'lane' | 'stop' | 'log' | 'thread' | 'summary' | 'app' | 'open'>;
 
 const SOURCE: Readonly<Record<ArgCommand, ArgSource>> = {
   release: 'lanes', hold: 'lanes', lane: 'lanes', stop: 'sessions', log: 'sessions', thread: 'sessions', summary: 'sessions', app: 'apps', open: 'panes',
 };
 
 /** What the list is called, by command. */
-export const ARG_LIST_NAME: Readonly<Record<ArgCommand, string>> = {
+const ARG_LIST_NAME: Readonly<Record<ArgCommand, string>> = {
   release: 'Held lanes', hold: 'Lanes', lane: 'Lanes', stop: 'Running jobs', log: 'Jobs', thread: 'Sessions', summary: 'Sessions', app: 'Mac apps', open: 'Panes',
 };
 
-export interface ArgQuery {
+interface ArgQuery {
   name: ArgCommand;
   source: ArgSource;
   /** What is typed of the argument so far. */
@@ -63,7 +63,7 @@ export function argQuery(draft: string, caret: number): ArgQuery | null {
   return { name: name as ArgCommand, source, query, start: match[1]!.length };
 }
 
-export interface ArgOption {
+interface ArgOption {
   /** What choosing it writes after the command. */
   value: string;
   label: string;
@@ -177,7 +177,7 @@ export function paneOptions(panes: readonly { id: string; title: string }[], que
 
 /** The lengths of hold `/hold <lane> ` offers, in minutes. Any whole number from 1 to 1440 can still be typed. */
 export const HOLD_PRESETS: readonly number[] = [15, 30, 60, 120, 240, 1440];
-export const HOLD_MINUTES_LIST_NAME = 'Minutes to hold';
+const HOLD_MINUTES_LIST_NAME = 'Minutes to hold';
 
 /** What the list is called: the command's own, or the minutes list once `/hold` has its lane. */
 export const argListName = (at: ArgQuery): string => (at.source === 'minutes' ? HOLD_MINUTES_LIST_NAME : ARG_LIST_NAME[at.name]);

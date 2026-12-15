@@ -3,7 +3,7 @@
 import type { NodeContextPackInput } from './node-context-pack.js';
 
 /** Coverage state for a single upstream job. */
-export type UpstreamCoverage = {
+type UpstreamCoverage = {
   jobId: string;
   /** How well-pack context covers this upstream's output. */
   state: 'missing-output' | 'omitted' | 'truncated' | 'included';

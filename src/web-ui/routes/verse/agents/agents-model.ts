@@ -13,7 +13,7 @@ import {
 import type { VerseSeat } from '../../../../core/verse/types.js';
 import { groupSeats, seatUnavailableReason } from '../verse-model.js';
 
-export type BoardColumns = Record<AgentColumn, AgentCard[]>;
+type BoardColumns = Record<AgentColumn, AgentCard[]>;
 
 export interface BoardFilter {
   repo: string | null;
@@ -204,7 +204,7 @@ export interface SpawnForm {
   autoMerge: boolean;
 }
 
-export type SpawnCheck = { ok: true; cap: number | null } | { ok: false; error: string };
+type SpawnCheck = { ok: true; cap: number | null } | { ok: false; error: string };
 
 export function checkSpawnForm(form: SpawnForm): SpawnCheck {
   if (!form.root) return { ok: false, error: 'Pick a repository.' };

@@ -17,7 +17,7 @@ const BUS_ADAPTER_ID = 'bus' as const;
  */
 const MAX_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ);
 
-export interface LocalAdapterOptions extends BusInboxOptions {
+interface LocalAdapterOptions extends BusInboxOptions {
   enforcePolicy?: boolean;
 }
 

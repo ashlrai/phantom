@@ -37,7 +37,7 @@ export function clockTime(ms: number): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export const shortBusId = (id: string): string => id.length > 8 ? id.slice(-8) : id;
+const shortBusId = (id: string): string => id.length > 8 ? id.slice(-8) : id;
 
 export function buildInterjectReceipt(send: InterjectSend, busEvents: readonly AgentBusReceipt[], _now: number = Date.now()): InterjectReceipt {
   if (send.phase === 'sending') return { state: 'sending', inboxWritten: false, text: 'sending…' };

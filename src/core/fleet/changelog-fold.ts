@@ -28,7 +28,7 @@ import {
 } from './collision-free-edits.js';
 
 /** Fragments larger than this are skipped — a fragment is a few bullet lines. */
-export const CHANGELOG_FRAGMENT_MAX_BYTES = 16 * 1024;
+const CHANGELOG_FRAGMENT_MAX_BYTES = 16 * 1024;
 
 /**
  * Canonical `### Heading` text per kind — must stay in sync with the
@@ -54,7 +54,7 @@ export interface FragmentFs {
   readFileSync(path: string, encoding: 'utf8'): string;
 }
 
-export interface ChangelogFragment {
+interface ChangelogFragment {
   /** `join(dir, name)` — whatever path spelling the caller's `dir` used. */
   path: string;
   /** The fragment's basename inside `dir` (`<id>.<kind>.md`). */
@@ -69,7 +69,7 @@ export interface ChangelogFragment {
   bullets: string[];
 }
 
-export interface SkippedFragment {
+interface SkippedFragment {
   path: string;
   reason:
     | 'symlink'
@@ -83,7 +83,7 @@ export interface SkippedFragment {
     | 'empty-fragment';
 }
 
-export interface ListedFragments {
+interface ListedFragments {
   /** Usable fragments sorted by kind order (CHANGELOG_FRAGMENT_KINDS), then id. */
   fragments: ChangelogFragment[];
   skipped: SkippedFragment[];
@@ -93,13 +93,13 @@ export interface ListedFragments {
  * One fragment the fold may place: the fields `foldChangelog` consumes.
  * `ChangelogFragment` satisfies it structurally.
  */
-export interface FoldableFragment {
+interface FoldableFragment {
   path: string;
   heading: string;
   bullets: readonly string[];
 }
 
-export interface FoldResult {
+interface FoldResult {
   /** The changelog text after folding — unchanged when nothing folded. */
   text: string;
   /** Paths of the fragments whose bullets were placed (or already present). */

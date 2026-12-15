@@ -1,12 +1,12 @@
 /** The Comms agent's state for the Inbox pane (GET /api/verse/fleet/comms-status). Counts only — no draft text, addresses or paths cross the wire. */
 export const COMMS_STATUS_PATH = '/api/verse/fleet/comms-status';
 
-export interface CommsDraftsStatus {
+interface CommsDraftsStatus {
   pending: number;
   oldestPendingAt: string | null;
 }
 
-export interface CommsEmailOutboxStatus {
+interface CommsEmailOutboxStatus {
   configured: boolean;
   queued: number;
   drafted: number;
@@ -15,7 +15,7 @@ export interface CommsEmailOutboxStatus {
   stuckReasons: Record<string, number>;
 }
 
-export interface IMessageStatus {
+interface IMessageStatus {
   configuration: { state: string; reason: string };
   chatDb: { state: string; reason: string };
   cursor: { state: string; reason: string };
@@ -63,7 +63,7 @@ export interface CommsStatus {
 }
 
 /** The card's display lines: a drafts line, an email line, an optional stuck-reasons line, and whether to show the setup hint. */
-export interface CommsStatusLines {
+interface CommsStatusLines {
   drafts: string;
   email: string;
   stuckReasons: string | null;

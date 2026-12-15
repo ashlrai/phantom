@@ -88,7 +88,7 @@ export interface AgentOsObservationSandboxAttestationV1 {
   authenticator: string;
 }
 
-export interface AgentOsObservationSandboxAttestationVerifierV1 {
+interface AgentOsObservationSandboxAttestationVerifierV1 {
   keyId: string;
   verify(input: Readonly<{
     canonicalDomainSeparatedAttestation: Uint8Array;
@@ -96,7 +96,7 @@ export interface AgentOsObservationSandboxAttestationVerifierV1 {
   }>): boolean;
 }
 
-export type AgentOsObservationSandboxPreflightReasonV1 =
+type AgentOsObservationSandboxPreflightReasonV1 =
   | 'invalid-attestation'
   | 'attestation-future'
   | 'attestation-expired'
@@ -123,7 +123,7 @@ export type AgentOsObservationSandboxPreflightReasonV1 =
   | 'output-limit-not-proven'
   | 'process-identity-binding-not-proven';
 
-export interface AgentOsObservationSandboxPreflightV1 {
+interface AgentOsObservationSandboxPreflightV1 {
   state: 'enforced' | 'seatbelt-only' | 'blocked';
   enforced: boolean;
   backendIdentityDigest: string | null;
@@ -153,7 +153,7 @@ export interface AgentOsObservationSandboxFrameVerifierV1 {
   }>): boolean;
 }
 
-export interface AgentOsObservationSandboxRequestPolicyV1 {
+interface AgentOsObservationSandboxRequestPolicyV1 {
   network: 'deny';
   filesystemRead: 'runtime-and-input-only';
   filesystemWrite: 'deny';
@@ -203,7 +203,7 @@ export interface AgentOsObservationSandboxRequestV1 {
   authenticator: string;
 }
 
-export interface AgentOsObservationSandboxProcessIdentityV1 {
+interface AgentOsObservationSandboxProcessIdentityV1 {
   pid: number;
   executableDigest: string;
   instanceNonce: string;
@@ -228,13 +228,13 @@ export interface AgentOsObservationSandboxResponseV1 {
   authenticator: string;
 }
 
-export interface AgentOsObservationSandboxBackendV1 {
+interface AgentOsObservationSandboxBackendV1 {
   readAttestation(): AgentOsObservationSandboxAttestationV1 | null;
   execute(request: Readonly<AgentOsObservationSandboxRequestV1>):
     AgentOsObservationSandboxResponseV1 | null;
 }
 
-export interface RunAgentOsObservationSandboxInputV1 {
+interface RunAgentOsObservationSandboxInputV1 {
   requestId: string;
   requestNonce: string;
   epoch: number;
@@ -259,7 +259,7 @@ export interface AgentOsObservationSandboxDependenciesV1 {
   now(): number;
 }
 
-export type AgentOsObservationSandboxRunReasonV1 =
+type AgentOsObservationSandboxRunReasonV1 =
   | 'succeeded'
   | 'invalid-input'
   | 'invalid-dependencies'
@@ -274,7 +274,7 @@ export type AgentOsObservationSandboxRunReasonV1 =
   | 'output-limit-exceeded'
   | 'producer-failed';
 
-export interface AgentOsObservationSandboxRunResultV1 {
+interface AgentOsObservationSandboxRunResultV1 {
   state: 'completed' | 'withheld';
   reason: AgentOsObservationSandboxRunReasonV1;
   enforced: boolean;
@@ -620,7 +620,7 @@ export function canonicalAgentOsObservationSandboxRequestFrameBytesV1(value: unk
   return validRequest(value) ? Buffer.from(`${canonicalJson(value)}\n`, 'utf8') : null;
 }
 
-export type AgentOsObservationSandboxUnsignedResponseV1 = Omit<AgentOsObservationSandboxResponseV1,
+type AgentOsObservationSandboxUnsignedResponseV1 = Omit<AgentOsObservationSandboxResponseV1,
 'authenticator' | 'frameKeyId' | 'responseDigest'>;
 
 function validProcess(value: unknown): value is AgentOsObservationSandboxProcessIdentityV1 {

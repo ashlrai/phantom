@@ -25,7 +25,7 @@ import type {
 
 export type FleetLeaderRepliesArgs = CommsLeaderRepliesArgs;
 export type FleetLeaderRepliesDeps = CommsLeaderRepliesDeps;
-export type FleetLeaderRepliesResult = CommsLeaderRepliesResult;
+type FleetLeaderRepliesResult = CommsLeaderRepliesResult;
 
 /** Validate MCP arguments into the shared window — the shared core parser. */
 export function parseFleetLeaderRepliesArgs(args: Record<string, unknown>): FleetLeaderRepliesArgs | null {

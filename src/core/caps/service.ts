@@ -25,7 +25,7 @@ import type { CapsRegistry } from './schema.js';
 const REGISTRY_REL_PATH = join('capabilities', 'registry.v1.json');
 const GENERATED_REL_PATH = join('capabilities', 'generated');
 
-export interface CapsEnv {
+interface CapsEnv {
   cwd?: string;
   home?: string;
 }
@@ -38,7 +38,7 @@ export function resolveRegistryPath(explicit: string | undefined, env: CapsEnv =
   return local && existsSync(local) ? local : DEFAULT_CAPS_REGISTRY_PATH;
 }
 
-export type CapsValidateResult =
+type CapsValidateResult =
   | { ok: true; registryPath: string; counts: Record<string, number> }
   | { ok: false; registryPath: string; issues: CapsIssue[] };
 
@@ -80,7 +80,7 @@ export async function capsValidate(opts: { registry?: string } & CapsEnv = {}): 
     : { ok: false, registryPath: loaded.registryPath, issues: loaded.issues };
 }
 
-export interface CapsListView {
+interface CapsListView {
   ok: true;
   registryPath: string;
   surfaces: Array<{ id: string; kind: string; lane: string; adapter: string; hostedOnly: boolean; hosts: string[] }>;
@@ -113,12 +113,12 @@ export async function capsList(opts: { registry?: string } & CapsEnv = {}): Prom
   };
 }
 
-export type CapsGenerateResult =
+type CapsGenerateResult =
   | { ok: true; mode: 'write'; registryPath: string; outDir: string; bundleSha256: string; registrySha256: string; written: string[]; removed: string[] }
   | { ok: boolean; mode: 'check'; registryPath: string; outDir: string; bundleSha256: string; registrySha256: string; drift: DriftResult }
   | { ok: false; mode: 'write' | 'check'; registryPath: string; issues: CapsIssue[] };
 
-export interface CapsGenerateOptions extends CapsEnv {
+interface CapsGenerateOptions extends CapsEnv {
   registry?: string;
   out?: string;
   check?: boolean;

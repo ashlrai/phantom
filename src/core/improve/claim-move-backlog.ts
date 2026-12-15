@@ -184,7 +184,7 @@ function fleetRepoName(repo: string): string {
 // Signal bars — the recorded-evidence thresholds each cell must cross
 // ---------------------------------------------------------------------------
 
-export interface ClaimMoveSignals {
+interface ClaimMoveSignals {
   /** Recurring no-diff finishes: enough known verdicts, enough empties, empties the majority. */
   empty: boolean;
   /** Recurring reverted merges: enough resolved verdicts, enough reverts, reverts a material share. */
@@ -208,7 +208,7 @@ export function claimMoveSignals(cell: ClaimMoveOutcomeTally): ClaimMoveSignals 
 // ---------------------------------------------------------------------------
 
 /** The recorded job_id pointers one move cell's prompts quote, split by signal. */
-export interface ClaimMoveJobExamples {
+interface ClaimMoveJobExamples {
   /** job_ids of this pair's recorded no-diff finish outcomes (`empty === true`), first-seen order, capped. */
   empty: string[];
   /** job_ids of this pair's recorded merged-then-reverted outcomes (`merged === true` with `reverted === true`), first-seen order, capped. */

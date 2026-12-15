@@ -3,7 +3,7 @@ import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js
 import { invalidate } from '../../../data/cache.js';
 
 export interface Connector { name: string; enabled: boolean }
-export interface ConnectorSnapshot { revision: string; connectors: Connector[] }
+interface ConnectorSnapshot { revision: string; connectors: Connector[] }
 const PATH = '/api/verse/mcp/connectors';
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 

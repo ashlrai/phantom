@@ -22,11 +22,11 @@
 /** Why a queue/status.json read failed, in the order a caller should explain it. */
 export type QueueStatusFailure = 'missing' | 'unreadable' | 'invalid';
 
-export type QueueStatusRead =
+type QueueStatusRead =
   | { ok: true; status: unknown }
   | { ok: false; failure: QueueStatusFailure };
 
-export type QueueStatusReport<T> =
+type QueueStatusReport<T> =
   | { ok: true; report: T }
   | { ok: false; failure: QueueStatusFailure };
 

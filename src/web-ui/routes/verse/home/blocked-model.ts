@@ -6,9 +6,9 @@
 import type { FleetLiveSnapshotV1 } from '../../../../core/fleet/fleet-types.js';
 import type { LaunchStallViewV1 } from '../../../../core/verse/fleet-launch-stall-api.js';
 
-export interface BlockedHold { repo: string; reason: string; until: string | null }
-export interface BlockedLane { lane: string; waiting: number; oldestMinutes: number }
-export interface BlockedView {
+interface BlockedHold { repo: string; reason: string; until: string | null }
+interface BlockedLane { lane: string; waiting: number; oldestMinutes: number }
+interface BlockedView {
   /** Why no job is launching, in the dispatcher's own words; null when launches are not blocked. */
   launch: { line: string; detail: string[] } | null;
   /** Queued work with no launch for this long; null when the dispatcher is launching or its log is unread. */

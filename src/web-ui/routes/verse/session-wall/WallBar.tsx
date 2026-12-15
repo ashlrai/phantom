@@ -24,7 +24,7 @@ import { findEntries, isScoped, NO_SCOPE, sameScope, scopeWords, type SessionWal
 import { isWallOrder, ORDER_NOTE, ORDER_WORD, WALL_ORDERS, type WallOrder } from './wall-order.js';
 import styles from './session-wall.module.css';
 
-export interface WallBarProps {
+interface WallBarProps {
   find: string;
   onFind: (find: string) => void;
   scope: WallScope;
@@ -41,7 +41,7 @@ export interface WallBarProps {
   onOrder?: (order: WallOrder) => void;
 }
 
-export interface BarNote { text: string; tone: 'plain' | 'warn' }
+interface BarNote { text: string; tone: 'plain' | 'warn' }
 
 /** What the line under the controls says; null when there is nothing to add to the headline. */
 export function barNote(read: SessionWallRead | null, scope: WallScope, find: string, order: WallOrder = 'fleet'): BarNote | null {

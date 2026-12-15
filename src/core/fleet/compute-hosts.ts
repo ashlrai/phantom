@@ -10,7 +10,7 @@
 import { nodeRamSlots } from '../drive/nodes/capacity.js';
 import type { ComputeNode } from './compute-view.js';
 
-export const BOOT_TOLERANCE_MS = 10_000;
+const BOOT_TOLERANCE_MS = 10_000;
 
 export interface ComputeHost {
   /** Stable id: the lexicographically first member node id. */

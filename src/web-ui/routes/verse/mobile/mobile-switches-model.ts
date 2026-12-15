@@ -12,9 +12,9 @@
  */
 import type { Tone } from './ui-parts.js';
 
-export type SwitchId = 'HOLD' | 'PAUSE' | 'ORCH_OFF' | 'OPUS_LEADER_OFF' | 'PUBLISH_HOLD' | 'QUEUE_DISABLE';
+type SwitchId = 'HOLD' | 'PAUSE' | 'ORCH_OFF' | 'OPUS_LEADER_OFF' | 'PUBLISH_HOLD' | 'QUEUE_DISABLE';
 
-export interface KnownSwitch {
+interface KnownSwitch {
   id: SwitchId;
   /** The row's verb: what the switch does while it is on. */
   label: string;
@@ -49,9 +49,9 @@ export interface SwitchRow extends KnownSwitch {
   on: boolean | null;
 }
 
-export type SwitchSourceState = 'healthy' | 'degraded' | 'missing' | 'unknown';
+type SwitchSourceState = 'healthy' | 'degraded' | 'missing' | 'unknown';
 
-export interface SwitchesView {
+interface SwitchesView {
   rows: SwitchRow[];
   /** The control route answered this build — its POST path exists too. */
   writable: boolean;
@@ -115,7 +115,7 @@ export function readSwitches(snapshot: unknown, control: unknown | null): Switch
   return { rows, writable: ctrl !== null, sourceState: ctrl?.state ?? snap?.state ?? 'unknown' };
 }
 
-export interface SwitchConfirm {
+interface SwitchConfirm {
   /** Sheet title: the question. */
   title: string;
   /** Sheet body: what changes on the Mac. */

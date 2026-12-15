@@ -5,7 +5,7 @@ import { isAbsolute, join } from 'node:path';
 import { listCoordination } from '../agents/claim-store.js';
 import type { WorldModel } from './types.js';
 
-export const WORLD_EXPORT_SCHEMA = 'ashlr.world-export/v1' as const;
+const WORLD_EXPORT_SCHEMA = 'ashlr.world-export/v1' as const;
 
 export function worldExportPath(override?: string): string {
   const env = process.env['ASHLR_WORLD_EXPORT'];

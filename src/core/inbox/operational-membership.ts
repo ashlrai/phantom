@@ -10,14 +10,14 @@ const REJECTED_PARTIAL_RECOVERY_WINDOW_MS = 48 * 60 * 60 * 1_000;
 const PERSISTENCE_MISMATCH_DECISION_WINDOW_MS = 60_000;
 const AUTO_DRAIN_REASON_PREFIX = 'auto-drained: permanent readiness blocker persisted';
 
-export type OperationalProposalMembershipClass = 'active' | 'invalid' | 'excluded';
+type OperationalProposalMembershipClass = 'active' | 'invalid' | 'excluded';
 
 export type OperationalProposalMembershipType =
   | 'lifecycle'
   | 'realized-merge-fanout'
   | 'rejected-partial-recovery';
 
-export type OperationalProposalMembershipReason =
+type OperationalProposalMembershipReason =
   | 'pending'
   | 'approved'
   | 'awaiting-host-merge'
@@ -30,7 +30,7 @@ export type OperationalProposalMembershipReason =
   | 'rejected'
   | 'failed';
 
-export interface OperationalProposalMembershipResult {
+interface OperationalProposalMembershipResult {
   class: OperationalProposalMembershipClass;
   type: OperationalProposalMembershipType | null;
   reason: OperationalProposalMembershipReason;

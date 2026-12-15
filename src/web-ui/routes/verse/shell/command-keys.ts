@@ -235,7 +235,7 @@ export function parseChord(text: ChordText): KeyChord {
 }
 
 /** A command's keys, with its id. */
-export interface KeyBinding extends KeySpec {
+interface KeyBinding extends KeySpec {
   id: KeyedCommandId;
 }
 
@@ -302,7 +302,7 @@ export const DESKTOP_COMMAND_NAMES = ['open-settings', 'toggle-theme', 'open-nee
 // Its own literal list (not `keyof typeof DESKTOP_COMMANDS`): NativeBinding
 // names it, COMMAND_KEYS uses NativeBinding, and DESKTOP_COMMANDS is typed by
 // KeyedCommandId — deriving it from the map would make the types circular.
-export type DesktopCommandName = (typeof DESKTOP_COMMAND_NAMES)[number];
+type DesktopCommandName = (typeof DESKTOP_COMMAND_NAMES)[number];
 
 /** Each runs a command with a key (the menu shows it), so the ids are keyed ones. */
 export const DESKTOP_COMMANDS: Readonly<Record<DesktopCommandName, KeyedCommandId>> = {
@@ -322,7 +322,7 @@ export const OPEN_SESSION_COMMAND_RE = /^open-session:([A-Za-z0-9._-]{1,128})$/;
  * chat's panel area, in the open chat or in the one named (3.16 workbench;
  * shell/deep-link.ts is the URL form of the same thing).
  */
-export const OPEN_PANE_COMMAND_RE = /^open-pane:([a-z][a-z0-9-]{0,39})(?:@([A-Za-z0-9._-]{1,128}))?$/;
+const OPEN_PANE_COMMAND_RE = /^open-pane:([a-z][a-z0-9-]{0,39})(?:@([A-Za-z0-9._-]{1,128}))?$/;
 
 /**
  * `open-terminal:<tabId>` or `open-terminal:<tabId>/<blockId>` — a terminal
@@ -330,7 +330,7 @@ export const OPEN_PANE_COMMAND_RE = /^open-pane:([a-z][a-z0-9-]{0,39})(?:@([A-Za
  * command blocks: the notification for a long command or a CLI agent that
  * needs you (3.15; desktop notify.rs `ClickTarget::Terminal`).
  */
-export const OPEN_TERMINAL_COMMAND_RE = /^open-terminal:(t-[a-z0-9]{1,32})(?:\/(b-\d{1,9}))?$/;
+const OPEN_TERMINAL_COMMAND_RE = /^open-terminal:(t-[a-z0-9]{1,32})(?:\/(b-\d{1,9}))?$/;
 
 export type ParsedDesktopCommand =
   | { kind: 'command'; name: DesktopCommandName; commandId: KeyedCommandId }

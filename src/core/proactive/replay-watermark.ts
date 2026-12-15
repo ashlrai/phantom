@@ -15,21 +15,21 @@ import { readImmutablePrivateRecords, recoverImmutablePrivateRecordStore, writeI
   type ImmutablePrivateRecordCodec, type ImmutablePrivateRecordStoreConfig } from '../util/immutable-private-record-store.js';
 import { canonicalJson, hasPlainDataKeys, isSha256Hex } from './validation.js';
 
-export interface ReplayWatermarkLimits { maxRecords: number; maxBytes?: number }
-export interface ReplayWatermarkReservation { revision: number; ledgerDigest: string; previousLedgerDigest: string | null }
-export interface ReplayWatermarkRead { sourceState: 'healthy' | 'missing' | 'degraded'; revision: number; ledgerDigest: string | null }
-export type ReplayWatermarkDisposition = 'recorded' | 'replayed' | 'conflict' | 'unavailable';
-export interface RevisionRecord { revision: number; digest: string }
+interface ReplayWatermarkLimits { maxRecords: number; maxBytes?: number }
+interface ReplayWatermarkReservation { revision: number; ledgerDigest: string; previousLedgerDigest: string | null }
+interface ReplayWatermarkRead { sourceState: 'healthy' | 'missing' | 'degraded'; revision: number; ledgerDigest: string | null }
+type ReplayWatermarkDisposition = 'recorded' | 'replayed' | 'conflict' | 'unavailable';
+interface RevisionRecord { revision: number; digest: string }
 export interface ChainedRevisionRecord extends RevisionRecord { previousDigest: string | null }
-export interface WatermarkedLedgerConfigOptions<T extends ChainedRevisionRecord> {
+interface WatermarkedLedgerConfigOptions<T extends ChainedRevisionRecord> {
   label: string; directory: string; maxRecordBytes: number; maxRecords: number;
   maxAggregateBytes: number; codec: ImmutablePrivateRecordCodec<T>;
 }
-export interface WatermarkedLedgerRead<T extends ChainedRevisionRecord> { sourceState: 'healthy' | 'missing' | 'degraded'; records: T[] }
-export type WatermarkedLedgerCommitOutcome<T extends ChainedRevisionRecord, TResult> =
+interface WatermarkedLedgerRead<T extends ChainedRevisionRecord> { sourceState: 'healthy' | 'missing' | 'degraded'; records: T[] }
+type WatermarkedLedgerCommitOutcome<T extends ChainedRevisionRecord, TResult> =
   | { kind: 'short-circuit'; value: TResult }
   | { kind: 'commit'; record: T };
-export interface WatermarkedLedgerCommitOptions<T extends ChainedRevisionRecord, TResult> {
+interface WatermarkedLedgerCommitOptions<T extends ChainedRevisionRecord, TResult> {
   directory: string; lockFileName: string; config: ImmutablePrivateRecordStoreConfig<T>; maxRecords: number;
   read: () => WatermarkedLedgerRead<T>; allowReplayedWatermark?: boolean; mapConflictDisposition?: boolean;
   fail: (reason: 'conflict' | 'unavailable') => TResult;

@@ -20,7 +20,7 @@ export interface DayEvent {
   count: number;
 }
 /** The stretch of time the report covers, as far as this window can know it. */
-export interface DayWindow { startMs: number; endMs: number }
+interface DayWindow { startMs: number; endMs: number }
 /** One kind's row of the day. `cells` are equal slices of the window, oldest first, each holding its event count. */
 export interface KindRow { kind: WorklogKind; label: string; events: number; lastMs: number | null; cells: number[]; peak: number }
 

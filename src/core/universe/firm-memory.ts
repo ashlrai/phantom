@@ -16,7 +16,7 @@ export interface FirmMemoryVersion {
   schemaVersion: 1; kind: 'master'; sequence: number; id: string; content: string; inputTraceDigest: string;
   previousDigest: string | null; sourceDailyDigests: Array<{ date: string; digest: string }>;
 }
-export interface FirmMemoryWriteResult {
+interface FirmMemoryWriteResult {
   status: 'recorded' | 'replayed' | 'conflicted' | 'unavailable'; entryDigest: string | null;
 }
 interface ReadResult<T> { sourceState: 'missing' | 'healthy' | 'degraded'; complete: boolean; entries: T[]; digest: string | null }

@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { ashlrHome } from '../cloud/store.js';
 import type { OperatorResult } from './operator.js';
 
-export function screenshotDirectory(): string {
+function screenshotDirectory(): string {
   return join(ashlrHome(), 'desktop-operator', 'shots');
 }
 

@@ -26,7 +26,7 @@ import type { PromptPromotionsRegistry } from './prompt-promotions.js';
 // Prompt variants (the templates under test)
 // ---------------------------------------------------------------------------
 
-export interface PromptVariant {
+interface PromptVariant {
   /** Arm id recorded in outcome logs and dataset candidates. */
   arm: string;
   label: string;
@@ -95,7 +95,7 @@ export function renderPrompt(arm: string, job: PolicyJobView): string {
 // ---------------------------------------------------------------------------
 
 /** Router-time matchers; every set field must match (AND). */
-export interface PromptClassMatch {
+interface PromptClassMatch {
   /** Case-insensitive regex against the job's task text. */
   task?: string;
   repo?: string;

@@ -36,7 +36,7 @@ export function useChatTurns(sessionId: string | null, active = true): TurnBlock
   }, [transcript, active, sessionId]);
 }
 
-export interface PaneActions {
+interface PaneActions {
   openFile: (path: string, line: number | undefined) => Promise<void>;
   jumpToTool: (toolUseId: string) => void;
   jumpToTurn: (turnKey: string) => void;

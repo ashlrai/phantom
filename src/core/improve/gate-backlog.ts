@@ -57,7 +57,7 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the failing-step list is bounded upstream but unbounded in practice. */
-export const LOCAL_GATE_MAX_ITEMS = 8;
+const LOCAL_GATE_MAX_ITEMS = 8;
 const LOCAL_GATE_ITEM_HARD_MAX = 25;
 /**
  * Failed runs inside the retained window a gate step needs before it counts
@@ -72,7 +72,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Ledger path named inside item prompts, relative to the runs dir. */
 const LOCAL_GATE_LEDGER_RELATIVE = join('metrics', 'local-gate.jsonl');
 
-export interface LocalGateItemsOptions {
+interface LocalGateItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/local-gate.jsonl; $ASHLR_RUNS_DIR wins when set. */

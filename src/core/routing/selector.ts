@@ -10,11 +10,11 @@ import { FRICTION_ID } from '../fleet/friction-ledger.js';
 export const SELECTOR_SCHEMA = 'routing.selector.v1' as const;
 export const DEFAULT_FUND_COUNT = 5;
 /** Used when neither the candidate nor the outcome log says how long a job takes. */
-export const DEFAULT_MINUTES = 30;
+const DEFAULT_MINUTES = 30;
 /** Used when neither says what a job costs; same unit as the dispatch log's `usage`. */
-export const DEFAULT_USAGE = 0.3;
+const DEFAULT_USAGE = 0.3;
 /** Logged usage runs about 0.04 to 1.2 per job, so one unit weighs as an hour of wall clock. */
-export const USAGE_MINUTES = 60;
+const USAGE_MINUTES = 60;
 const PRIOR_MERGE_RATE = 0.5;
 const PRIOR_WEIGHT = 2;
 const ID = /^RQ-[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/;

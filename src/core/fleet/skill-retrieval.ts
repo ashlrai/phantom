@@ -75,7 +75,7 @@ export interface SkillRetrievalQuery {
   };
 }
 
-export type SkillMatchField = keyof typeof CARD_FIELD_WEIGHTS;
+type SkillMatchField = keyof typeof CARD_FIELD_WEIGHTS;
 
 /**
  * Private, metadata-only scoring input shared by shadow retrieval and offline
@@ -90,7 +90,7 @@ export interface SkillRetrievalScoringCandidate {
   commandKinds: readonly string[];
 }
 
-export interface SkillRetrievalScoredCandidate {
+interface SkillRetrievalScoredCandidate {
   candidateId: string;
   rank: number;
   score: number;

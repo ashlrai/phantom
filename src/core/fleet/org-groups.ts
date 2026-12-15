@@ -35,7 +35,7 @@ export interface OrgGroupNode {
   usedPct?: number | null;
 }
 /** The one-line summary a phone shows first. `stuck` is running jobs with no activity in the last 5 minutes. */
-export interface OrgHeadline {
+interface OrgHeadline {
   running: number; queued: number; stuck: number;
   /** Merged PRs in the last hour, summed over lanes that reported; null when no lane did. */
   mergedLastHour: number | null;
@@ -63,7 +63,7 @@ const ROLES: Partial<Record<LiveMapNode['kind'], OrgGroupRole>> = { leader: 'lea
 const empty = (): OrgGroupCounts => ({ running: 0, queued: 0, idle: 0, unknown: 0 });
 
 /** Which bucket one leaf falls in. Held and idle both mean "not working now". */
-export function orgGroupBucket(status: string): keyof OrgGroupCounts {
+function orgGroupBucket(status: string): keyof OrgGroupCounts {
   if (status === 'running' || status === 'launching' || status === 'publishing') return 'running';
   if (status === 'queued') return 'queued';
   if (status === 'idle' || status === 'held') return 'idle';

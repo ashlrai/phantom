@@ -20,7 +20,7 @@ import styles from './thread-found.module.css';
 /** What the conversation draws from: the words to mark, the entries that hold one, and the entry the reader is at. */
 export interface FoundMarks { words: readonly string[]; held: ReadonlySet<string>; here: string | null }
 
-export interface ThreadFoundState {
+interface ThreadFoundState {
   /** Null when the conversation was not opened at a found line. */
   bar: ReactNode;
   marks: FoundMarks | null;

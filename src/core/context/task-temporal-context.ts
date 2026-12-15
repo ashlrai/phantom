@@ -141,7 +141,7 @@ export function appendTaskContextEvent(input: { root: string; event: TaskContext
     return writeImmutablePrivateRecord(config(input.root, event.taskRef), event, { prepublish: () => input.stillAuthorized(event) });
   } catch { return 'failed'; }
 }
-export interface TaskContextQuery {
+interface TaskContextQuery {
   taskRef: string;
   /** Explicit authorized account scope; an empty list does not mean all accounts. */
   accountRefs: string[];

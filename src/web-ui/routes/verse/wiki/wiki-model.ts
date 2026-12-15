@@ -43,7 +43,7 @@ export function shortSha(sha: string | null): string {
   return sha ? sha.slice(0, 7) : 'no commit';
 }
 
-export type FreshnessTone = 'success' | 'warning' | 'neutral';
+type FreshnessTone = 'success' | 'warning' | 'neutral';
 
 /** "Generated at abc1234 · 3 pages stale" — the badge next to the repo picker. */
 export function freshness(status: WikiStatus | undefined): { text: string; tone: FreshnessTone } {

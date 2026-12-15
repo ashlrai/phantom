@@ -6,7 +6,7 @@
  */
 import type { GoalMetric, GoalMetricId } from './goal-metrics.js';
 
-export const GOAL_DRIFT_SOURCE = 'goal-drift';
+const GOAL_DRIFT_SOURCE = 'goal-drift';
 
 export interface DriftGoal {
   id: string;
@@ -16,7 +16,7 @@ export interface DriftGoal {
   target?: number | null;
 }
 
-export interface OpenIdea { goalId?: string | null }
+interface OpenIdea { goalId?: string | null }
 
 export interface GoalDriftIdea {
   id: string;

@@ -86,7 +86,7 @@ export interface RepairHandoffObservationV1 extends RepairHandoffObservationBase
   parentObjectiveHash?: string;
 }
 
-export interface RepairHandoffObservationV2 extends RepairHandoffObservationBase {
+interface RepairHandoffObservationV2 extends RepairHandoffObservationBase {
   schemaVersion: 2;
   parentSource: WorkSource;
   parentBackend: EngineId | null;
@@ -99,13 +99,13 @@ export interface RepairHandoffObservationV2 extends RepairHandoffObservationBase
 
 export type RepairHandoffObservation = RepairHandoffObservationV1 | RepairHandoffObservationV2;
 
-export interface RepairHandoffWriteResult {
+interface RepairHandoffWriteResult {
   attempted: number;
   recorded: number;
   failed: number;
 }
 
-export interface RepairHandoffReadResult {
+interface RepairHandoffReadResult {
   observations: RepairHandoffObservation[];
   sourceState: 'missing' | 'healthy' | 'degraded';
   invalidRows: number;
@@ -115,7 +115,7 @@ export interface RepairHandoffReadResult {
   authorityDigest: string;
 }
 
-export interface RepairHandoffCompactionResult {
+interface RepairHandoffCompactionResult {
   available: boolean;
   before: number;
   after: number;

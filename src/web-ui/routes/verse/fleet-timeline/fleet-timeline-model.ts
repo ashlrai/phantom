@@ -11,7 +11,7 @@ const heldStamp = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 type Worker = FleetRuns['workers'][number];
-export type LaneGroup = {
+type LaneGroup = {
   lane: string; rows: Worker[];
   counts: { total: number; slow: number; stuck: number; unknown: number };
   medianAgeSeconds: number | null;

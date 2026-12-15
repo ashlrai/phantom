@@ -15,10 +15,10 @@ import type { ThreadPr } from '../fleet-sessions/session-thread-model.js';
 import type { WallEntry } from './session-wall-model.js';
 
 /** What the vitals are read from: a wall entry, or an opened conversation, which carries the same keys. */
-export type VitalsSubject = Pick<WallEntry, 'work'> & { session: Pick<WallEntry['session'], 'helpers' | 'prUrl'> };
+type VitalsSubject = Pick<WallEntry, 'work'> & { session: Pick<WallEntry['session'], 'helpers' | 'prUrl'> };
 
 /** A recorded pull request outcome, worded: `words` for a card ("merged in 1m"), `short` for a rail row, `title` the whole sentence. */
-export interface PrFate { state: SessionPrState; words: string; short: string; title: string }
+interface PrFate { state: SessionPrState; words: string; short: string; title: string }
 
 export interface CardVitals {
   /** The newest recorded step. `ago` is null when the step or the read carries no usable time. */

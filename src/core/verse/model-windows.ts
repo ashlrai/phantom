@@ -382,7 +382,7 @@ function labelOrNull(value: unknown): string | null {
 // ---------------------------------------------------------------------------
 
 /** One row of a codex `models_cache.json`, reduced to what budgets need. */
-export interface CodexCatalogEntry {
+interface CodexCatalogEntry {
   slug: string;
   displayName: string | null;
   /** `list`, `hide`, … — `hide` rows are never offered. */
@@ -517,7 +517,7 @@ export function codexModelOptions(catalog: CodexCatalogEntry[] | null): VerseMod
 // ---------------------------------------------------------------------------
 
 /** One grok catalog row, lifted out of `.models[id].info` and nothing else. */
-export interface GrokCatalogEntry {
+interface GrokCatalogEntry {
   id: string;
   name: string | null;
   contextWindow: number | null;

@@ -25,7 +25,7 @@ export const RECHECK_TAILNET_PEERS_MAX = 8;
 /** Bounded, sanitized missing-reason evidence: why the verdict did not verify.
  * Lists mirror the verdict's own missing[] fields (overall is the flattened
  * cross-section list); nothing beyond those strings is copied. */
-export interface RecheckMissing {
+interface RecheckMissing {
   overall: string[];
   runtime: string[];
   claims: string[];
@@ -215,7 +215,7 @@ export function appendRecheckRecord(root: string, recheck: FleetRecheck, home: s
  * legacy {missing:true} shape with no outcome, so the three states stay
  * distinguishable through the result: missing → absent, outcome 'unreadable'
  * → failed read, otherwise a successful read. */
-export type RecheckReadOutcome = 'ok' | 'unreadable';
+type RecheckReadOutcome = 'ok' | 'unreadable';
 
 export interface ReadRecords {
   rows: RecheckRecord[];

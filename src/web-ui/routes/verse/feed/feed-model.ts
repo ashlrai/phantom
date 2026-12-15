@@ -61,14 +61,14 @@ const FEED_PANE_LABEL = {
   'fleet-inbox': 'Open in Inbox',
 } as const;
 
-export type FeedPane = keyof typeof FEED_PANE_LABEL;
+type FeedPane = keyof typeof FEED_PANE_LABEL;
 
 /** "Open in Leader", "Open in Merges", …; undefined for an id the Feed does not link to. */
 export function feedPaneLabel(paneId: string | undefined): string | undefined {
   return paneId && Object.hasOwn(FEED_PANE_LABEL, paneId) ? FEED_PANE_LABEL[paneId as FeedPane] : undefined;
 }
 
-export interface FeedSources {
+interface FeedSources {
   /** GET /api/feed as received; validated by `sharedFeedAdapter`. */
   shared?: unknown;
   leader?: readonly LeaderThreadMessage[] | null;

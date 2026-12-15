@@ -2,7 +2,7 @@
 import { classifyRunning, defaultRunsDir, pidAlive, readRunningJobs, type StuckReadOptions } from './running-stuck.js';
 
 const HOUR = 3_600_000;
-export interface GhostJob { id: string; lane: string; ageHours: number | null; state: 'live' | 'stuck' | 'ghost'; reason: string }
+interface GhostJob { id: string; lane: string; ageHours: number | null; state: 'live' | 'stuck' | 'ghost'; reason: string }
 export interface GhostReport { schema: 'fleet.ghosts.v1'; known: boolean; jobs: GhostJob[]; marked: string[] }
 export async function fleetGhosts(opts: StuckReadOptions = {}): Promise<GhostReport> {
   const root = opts.runsDir ?? defaultRunsDir(), now = (opts.now ?? Date.now)(), alive = opts.alive ?? pidAlive;

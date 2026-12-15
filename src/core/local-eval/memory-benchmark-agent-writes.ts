@@ -3,11 +3,11 @@
  * a short description of the memory model, imitating independent agents that pick their own subject/slot keys, restate each
  * other, forget to supersede, cite weak evidence and leave facts behind when code changes. Never edit these to fit the ranker.
  */
-export interface MemoryBenchmarkAgentWrite {
+interface MemoryBenchmarkAgentWrite {
   id: string; agent: string; day: number; subject: string; slot: string; text: string;
   source: { kind: 'file' | 'commit' | 'command-output' | 'chat' | 'inference'; locator: string; quote: string }; supersedes: string[];
 }
-export interface MemoryBenchmarkAgentQuestion {
+interface MemoryBenchmarkAgentQuestion {
   query: string; day: number;
   expect: { anyOf: string[][]; forbidden: string[]; duplicates: string[][]; contradiction: boolean };
 }

@@ -5,17 +5,17 @@
  */
 import type { Field, Freshness, WorldModel } from '../world/types.js';
 
-export interface PhoneMeter {
+interface PhoneMeter {
   value: number | null;
   freshness: Freshness;
 }
 
-export interface PhoneTextMeter {
+interface PhoneTextMeter {
   value: string | null;
   freshness: Freshness;
 }
 
-export interface PhoneWorldSummary {
+interface PhoneWorldSummary {
   lanes: Array<{ lane: string; headroom: PhoneMeter }>;
   pulls: Array<{ repo: string; mergedPerDay: PhoneMeter }> | null;
   releases: { updateCheck: PhoneTextMeter; train: PhoneTextMeter };

@@ -1,12 +1,12 @@
 /** Fixture-only tool drills. This module never invokes tools or models. */
 import { digest } from './dataset.js';
 
-export interface DrillFixture {
+interface DrillFixture {
   id: string;
   prompt: string;
   expected: string;
 }
-export interface DrillTool {
+interface DrillTool {
   id: string;
   cli?: string;
   mcp?: string;
@@ -19,15 +19,15 @@ export interface ToolDrill {
   prompt: string;
   expected: string;
 }
-export interface DrillAnswer {
+interface DrillAnswer {
   id: string;
   answer: string;
 }
-export interface DrillGradeRow {
+interface DrillGradeRow {
   id: string;
   result: 'pass' | 'fail' | 'missing';
 }
-export interface DrillGradeReport {
+interface DrillGradeReport {
   schema: 'tune.drill-grade.v1';
   drills: number;
   answered: number;

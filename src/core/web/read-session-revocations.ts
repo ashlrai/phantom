@@ -9,12 +9,12 @@
  * revocation and still permits a fresh ticket exchange afterward.
  */
 
-export interface RevocableReadSession {
+interface RevocableReadSession {
   id: string;
   expiresAt: number;
 }
 
-export interface ReadSessionRevocationResult {
+interface ReadSessionRevocationResult {
   rotateSigningKey: boolean;
 }
 

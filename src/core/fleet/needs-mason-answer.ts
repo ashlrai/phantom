@@ -39,7 +39,7 @@ export type NeedsMasonAnswerResult =
   | { status: 'found'; id: string; cursor: number; receivedAt: number; answer: NeedsMasonAnswer }
   | { status: 'invalid' | 'unknown' | 'unavailable' };
 
-export interface NeedsMasonAnswerDeps { scan?: typeof scanBusInbox }
+interface NeedsMasonAnswerDeps { scan?: typeof scanBusInbox }
 
 /** Only a writer-shaped body counts; anything else is unrelated traffic. */
 function answerFields(body: unknown, itemId: string): Omit<NeedsMasonAnswer, 'itemId'> | null {

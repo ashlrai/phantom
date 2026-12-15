@@ -58,7 +58,7 @@ export interface FleetCiReceiptAwaitArgs {
   pollMs: number;
 }
 
-export interface FleetCiReceiptAwaitV1 {
+interface FleetCiReceiptAwaitV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

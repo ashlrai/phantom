@@ -31,12 +31,12 @@ const MAX_NAME_CHARS = 80;
 const MAX_TEXT_CHARS = 300;
 
 export type MainRedNotifyState = Record<string, 'red' | 'green'>;
-export interface MainRedNotice {
+interface MainRedNotice {
   repo: string;
   kind: 'red' | 'recovered';
   text: string;
 }
-export interface MainRedNoticePlan {
+interface MainRedNoticePlan {
   notices: MainRedNotice[];
   next: MainRedNotifyState;
 }

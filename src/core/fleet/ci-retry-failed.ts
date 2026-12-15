@@ -13,8 +13,8 @@ const SHA = /^[a-f\d]{40,64}$/i;
 /** Job conclusions `gh run rerun --failed` re-runs; everything else is preserved. */
 const FAILED = new Set(['failure', 'timed_out', 'startup_failure', 'action_required']);
 
-export type CiRetryOutcome = 'planned' | 'submitted' | 'no-op' | 'unavailable' | 'refused';
-export interface CiRetryReport {
+type CiRetryOutcome = 'planned' | 'submitted' | 'no-op' | 'unavailable' | 'refused';
+interface CiRetryReport {
   version: 1;
   repo: string;
   run: number;

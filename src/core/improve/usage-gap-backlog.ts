@@ -80,7 +80,7 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; usage_missing labels are a small closed vocabulary. */
-export const USAGE_GAP_BACKLOG_MAX_ITEMS = 10;
+const USAGE_GAP_BACKLOG_MAX_ITEMS = 10;
 const USAGE_GAP_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const USAGE_GAP_WINDOW_HOURS = 168;
@@ -115,7 +115,7 @@ const MAX_EXAMPLES = 3;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface UsageGapItemsOptions {
+interface UsageGapItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -162,7 +162,7 @@ interface StandingFinish {
 }
 
 /** Per-label in-window fold before the recurring bars apply. */
-export interface UsageGapLabelFold {
+interface UsageGapLabelFold {
   label: string;
   /** Distinct jobs whose standing finish recorded this label (each job contributes once by construction). */
   jobs: Set<string>;
@@ -176,7 +176,7 @@ export interface UsageGapLabelFold {
   lastMs: number | null;
 }
 
-export interface UsageGapFold {
+interface UsageGapFold {
   /** Distinct jobs whose newest in-tail finish row landed inside the window — the share denominator. */
   finishes: number;
   /** usage_missing label → in-window fold, keyed by the recorded label verbatim. */
@@ -259,14 +259,14 @@ export function foldUsageGapJournal(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageGapTally {
+interface UsageGapTally {
   /** Sanitized recorded text (a lane or repo label). */
   text: string;
   count: number;
 }
 
 /** One emitted usage_missing cell: the recurring-bar-passing label plus the recorded detail the prompt quotes. */
-export interface UsageGapCell {
+interface UsageGapCell {
   /** The recorded usage_missing label, verbatim. */
   label: string;
   /** Distinct jobs whose standing finish recorded this label inside the window. */

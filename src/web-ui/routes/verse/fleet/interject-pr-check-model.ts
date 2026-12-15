@@ -27,7 +27,7 @@ export function parseInterjectPrCheck(x: unknown): InterjectPrCheck | null {
   return { v: 1, authority: 'none', generatedAt: o['generatedAt'], items };
 }
 
-export interface GithubAgreement { label: string; tone: 'ok' | 'warn' | 'neutral'; title: string }
+interface GithubAgreement { label: string; tone: 'ok' | 'warn' | 'neutral'; title: string }
 
 export function githubAgreement(item: InterjectPrCheckItem | undefined): GithubAgreement {
   if (item?.verdict === 'merged') {

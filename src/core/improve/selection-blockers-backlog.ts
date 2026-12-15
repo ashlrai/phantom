@@ -118,19 +118,19 @@ const SELECTION_BLOCKERS_ITEM_HARD_MAX = 25;
  * agent-action feed applies to this journal, whose per-tick selection
  * rows are high-volume like the rest of the stream.
  */
-export const SELECTION_BLOCKERS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const SELECTION_BLOCKERS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const SELECTION_BLOCKERS_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its tally counts as recurring. */
 export const SELECTION_BLOCKERS_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const SELECTION_BLOCKERS_MIN_DAYS = 2;
+const SELECTION_BLOCKERS_MIN_DAYS = 2;
 /**
  * Bounded tail per date partition — the same 4 MiB the sibling
  * agent-action feed reads; a larger partition folds its retained tail
  * as a stated lower bound.
  */
-export const SELECTION_BLOCKERS_FILE_TAIL_BYTES = 4 * 1024 * 1024;
+const SELECTION_BLOCKERS_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -177,7 +177,7 @@ const BLOCKER_LABEL: Record<BlockerKind, string> = {
   routeBlocked: 'route',
 };
 
-export interface SelectionBlockersItemsOptions {
+interface SelectionBlockersItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Agent-actions directory override (default: <ashlrHome()>/agent-actions — agentActionsDir()'s own resolution); tests only. */

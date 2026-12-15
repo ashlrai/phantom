@@ -8,10 +8,10 @@ import { listLiveWorkers, parsePsTable, parseEtime, type LiveWorker } from '../f
 import { verifiedProcessStartIdentity } from '../fleet/local-store-lock.js';
 import { readStableRegularFile } from '../util/stable-file-read.js';
 
-export interface VerifiedFleetRoot { jobId: string; pid: number; startRef: string; startRefSource: 'ps-lstart'|'linux-proc-start-ticks'|'windows-start-ticks'; bootRef: string; ownerBindingDigest: string }
+interface VerifiedFleetRoot { jobId: string; pid: number; startRef: string; startRefSource: 'ps-lstart'|'linux-proc-start-ticks'|'windows-start-ticks'; bootRef: string; ownerBindingDigest: string }
 export interface VerifiedFleetRootsObservation { schemaVersion: 1; scope: 'verified-fleet-process-roots'; authority: 'observation-only'; state: 'known'|'unknown'; observedAt: string; roots: VerifiedFleetRoot[] }
-export interface MachineRootOptions { runsDir: string; worktreeRoot: string; now?: () => number }
-export interface ProtectedAttemptWitness { schemaVersion: 1; source: 'protected-dispatch-records'; jobId: string; repo: string; lane: string; tier: string; worktreePath: string; worktreeIdentity: { dev: string; ino: string }; ownerBindingDigest: string }
+interface MachineRootOptions { runsDir: string; worktreeRoot: string; now?: () => number }
+interface ProtectedAttemptWitness { schemaVersion: 1; source: 'protected-dispatch-records'; jobId: string; repo: string; lane: string; tier: string; worktreePath: string; worktreeIdentity: { dev: string; ino: string }; ownerBindingDigest: string }
 export interface MachineRootDependencies {
   inspectTargetedWorkers(signal?: AbortSignal): Promise<unknown>;
   readProtectedAttempt(jobId: string, signal?: AbortSignal): Promise<ProtectedAttemptWitness | undefined>;

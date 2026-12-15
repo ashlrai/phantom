@@ -180,7 +180,7 @@ export function resolveStopAt(value: string, now: Date = new Date()): string | n
 }
 
 /** "07:00" as the operator's locale writes it — never a raw ISO string. */
-export function formatStopClock(iso: string | null): string {
+function formatStopClock(iso: string | null): string {
   if (!iso) return UNKNOWN;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return UNKNOWN;
@@ -188,7 +188,7 @@ export function formatStopClock(iso: string | null): string {
 }
 
 /** True when the resolved instant is not today — "07:00 tomorrow". */
-export function isNextDay(iso: string | null, now: Date = new Date()): boolean {
+function isNextDay(iso: string | null, now: Date = new Date()): boolean {
   if (!iso) return false;
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return false;
@@ -216,7 +216,7 @@ export function describeStopRule(rule: OvernightStopRule, now: Date = new Date()
 // How far to the stop condition
 // ---------------------------------------------------------------------------
 
-export interface StopProgress {
+interface StopProgress {
   /** The rule, restated: "Stops at 07:00". */
   headline: string;
   /** How much is left: "4h 12m left", "12 of 20 done". */

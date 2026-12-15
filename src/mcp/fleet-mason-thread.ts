@@ -25,7 +25,7 @@ import type {
 
 export type FleetMasonThreadArgs = CommsMasonThreadArgs;
 export type FleetMasonThreadDeps = CommsMasonThreadDeps;
-export type FleetMasonThreadResult = CommsMasonThreadResult;
+type FleetMasonThreadResult = CommsMasonThreadResult;
 
 /** Validate MCP arguments into the shared window — the shared core parser. */
 export function parseFleetMasonThreadArgs(args: Record<string, unknown>): FleetMasonThreadArgs | null {

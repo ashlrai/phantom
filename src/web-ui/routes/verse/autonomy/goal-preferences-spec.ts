@@ -9,7 +9,7 @@ export const GOAL_PREFERENCE_FIELDS = [
 
 export type GoalPreferenceKey = (typeof GOAL_PREFERENCE_FIELDS)[number]['key'];
 export type GoalPreferences = NonNullable<VerseCaps['goalPreferences']>;
-export type GoalPreferenceValues = Pick<GoalPreferences, GoalPreferenceKey>;
+type GoalPreferenceValues = Pick<GoalPreferences, GoalPreferenceKey>;
 export type GoalPreferenceDraft = Record<GoalPreferenceKey, { text: string; unlimited: boolean }>;
 
 export function readGoalFocus(mode: unknown, threshold: unknown): { mode: boolean; threshold: number } | null {

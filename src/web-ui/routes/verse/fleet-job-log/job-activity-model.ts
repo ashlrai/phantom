@@ -1,14 +1,14 @@
 /** Local wire contract for fleet.job.activity.v1, independent of the server build. */
 
-export type JobActivitySourceState = 'healthy' | 'missing' | 'degraded';
+type JobActivitySourceState = 'healthy' | 'missing' | 'degraded';
 
-export interface JobActivityEventEntry {
+interface JobActivityEventEntry {
   kind: 'event';
   at: string | null;
   event: string;
   summary: string;
 }
-export interface JobActivityCommandEntry {
+interface JobActivityCommandEntry {
   kind: 'command';
   text: string;
   line: number;
@@ -23,7 +23,7 @@ export interface JobActivityFilesEntry {
   truncated: boolean;
   refusals?: { path: string; rule: string }[];
 }
-export interface JobActivityReportEntry {
+interface JobActivityReportEntry {
   kind: 'report';
   name: 'notes' | 'brief';
   state: 'ok' | 'missing' | 'unreadable';

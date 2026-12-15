@@ -44,7 +44,7 @@ export interface AutomationTriageAnswer {
 /** Null (or a throw) = unavailable → the rules path. */
 export type AutomationDecider = (input: AutomationTriageInput) => Promise<AutomationTriageAnswer | { unavailable: string } | null>;
 
-export interface TriageOutcome {
+interface TriageOutcome {
   lane: AutomationLane;
   playbookId: string | null;
   record: AutomationTriageRecord;

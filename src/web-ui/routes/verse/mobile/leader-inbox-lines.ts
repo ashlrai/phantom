@@ -1,6 +1,6 @@
 import { fleetInbox, lineSourceLabel, mergeThread, type MergedLine, type ThreadPostShape } from '../leader-thread/thread-merge-model.js';
 
-export interface InboxLine extends MergedLine {
+interface InboxLine extends MergedLine {
   label: string;
   key: string;
 }

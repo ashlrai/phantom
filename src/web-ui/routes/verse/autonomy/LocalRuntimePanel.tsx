@@ -61,7 +61,7 @@ const CAPACITY_TONE: Record<RuntimeCapacity['tone'], Tone> = {
   unknown: 'unknown',
 };
 
-export interface LocalRuntimePanelProps {
+interface LocalRuntimePanelProps {
   read: OptionalFleetRead<ServingRuntimeSnapshot> | null;
   guard: GuardedAction;
   dispatchEnabled: boolean;
@@ -100,7 +100,7 @@ const LANE_OFF_RE = /^local lane is off this tick: (.+)$/s;
 /** `deriveLocalFleetConcurrency`'s reason when the cap binds below the slots. */
 const LANE_BELOW_RE = /^lane cap (\d+) is below (\d+) \([^)]*\): (.+)$/s;
 
-export interface LaneCapView {
+interface LaneCapView {
   /** true = no local agent this tick (cap 0). */
   off: boolean;
   /** The cap in force; null when the lane is off or the number is not stated. */

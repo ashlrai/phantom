@@ -14,7 +14,7 @@ const partSchema = z.object({
   sha256: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   content: z.string().max(256 * 1024),
 }).strict();
-export const bundleSchema = z.object({
+const bundleSchema = z.object({
   schema: z.literal('phantom.bundle.v1'), version: z.literal(1),
   kind: z.enum(['agent', 'tool']),
   principal: z.string().regex(/^own_[a-f0-9]{32}$/).refine(value => !/\s/.test(value)).nullable(),

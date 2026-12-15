@@ -5,8 +5,7 @@ import { join } from 'node:path';
 
 export const MAX_BRAND_BYTES = 512 * 1024;
 export const BRAND_ASSET_ID = /^sha256:[a-f0-9]{64}$/;
-export const BRAND_MARKS = ['p', 'ghost', 'upload'] as const;
-export type BrandMark = (typeof BRAND_MARKS)[number];
+export type BrandMark = 'p' | 'ghost' | 'upload';
 
 type Image = { bytes: Buffer; contentType: 'image/svg+xml' | 'image/png' | 'image/webp' };
 

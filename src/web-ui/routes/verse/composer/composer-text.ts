@@ -84,7 +84,7 @@ export function mentionFor(match: VerseFileMatch, primaryRoot: string | null): s
 // Slash commands
 // ---------------------------------------------------------------------------
 
-export type SlashCommandId = 'job' | 'bus' | 'fleet' | 'lane' | 'release' | 'pane' | 'handoff' | 'compact' | 'new' | 'plan' | 'effort' | 'model';
+type SlashCommandId = 'job' | 'bus' | 'fleet' | 'lane' | 'release' | 'pane' | 'handoff' | 'compact' | 'new' | 'plan' | 'effort' | 'model';
 
 export interface SlashCommand {
   id: SlashCommandId;

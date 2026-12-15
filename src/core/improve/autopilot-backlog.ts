@@ -89,16 +89,16 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; per-PR stop cells are the only unbounded set and the cap bounds them. */
-export const AUTOPILOT_BACKLOG_MAX_ITEMS = 8;
+const AUTOPILOT_BACKLOG_MAX_ITEMS = 8;
 const AUTOPILOT_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const AUTOPILOT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTOPILOT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds tolerate. */
 const AUTOPILOT_FUTURE_SKEW_MS = 60_000;
 /** In-window rows a cell needs before its outcome counts as recurring. */
-export const AUTOPILOT_MIN_UNITS = 3;
+const AUTOPILOT_MIN_UNITS = 3;
 /** Distinct UTC days the rows must span — recurring means recorded across days. */
-export const AUTOPILOT_MIN_DAYS = 2;
+const AUTOPILOT_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal; a row is a few hundred bytes, so 512 KiB
  * retains thousands of ticks — far more than a week of watch-driven rows.
@@ -143,7 +143,7 @@ const DELIBERATE_REFUSAL = /kill switch was engaged|paused while acting/;
 type RepoCellKind = 'tick-error' | 'verify-failed' | 'refused' | 'empty-fix';
 type CellKind = RepoCellKind | 'needs-person';
 
-export interface AutopilotItemsOptions {
+interface AutopilotItemsOptions {
   /** Backlog target in owner/name form; journal rows must name the same repository. */
   repo: string;
   /** Journal override (default: join(ashlrHome(), 'autopilot', 'outcomes.jsonl')). */
@@ -157,7 +157,7 @@ export interface AutopilotItemsOptions {
 }
 
 /** One validated outcomes-journal row inside the evidence window. */
-export interface AutopilotRow {
+interface AutopilotRow {
   atMs: number;
   utcDay: string;
   repo: string;
@@ -279,7 +279,7 @@ function tallySample(tally: RepoTally, detail: readonly string[]): void {
  * and per-repo adverse tallies. Rows outside the window, stamped beyond the
  * future-skew allowance, or naming another repository contribute nothing.
  */
-export function foldAutopilotRows(
+function foldAutopilotRows(
   rows: readonly AutopilotRow[],
   repo: string,
   nowMs: number,

@@ -91,7 +91,7 @@ import {
 } from './test-supply.js';
 
 /** The queue file bound the gate itself enforces (readResearchFile's 1 MiB default and its queue size limit). */
-export const TEST_SUPPLY_PROBE_MAX_QUEUE_BYTES = 1024 * 1024;
+const TEST_SUPPLY_PROBE_MAX_QUEUE_BYTES = 1024 * 1024;
 /** The fleet's own repository label — the checkout convention's repo. */
 const FLEET_REPO = 'phantom';
 /** Same census pattern test-supply-backlog.ts applies to router-queue.md. */
@@ -185,7 +185,7 @@ export interface TestSupplyProbeSupply {
   applied?: number;
 }
 
-export type TestSupplyProbeState =
+type TestSupplyProbeState =
   /** Checkout root absent — designed absence, no scan ran. */
   | 'missing'
   /** Scan and plan completed; the gate's dry-run verdict is in supply. */
@@ -206,7 +206,7 @@ export interface TestSupplyProbeResult {
   error?: string;
 }
 
-export interface TestSupplyProbeOptions {
+interface TestSupplyProbeOptions {
   /** Checkout root scanned (default: defaultTestSupplyCasesRoot() — ~/Projects/ashlrai/phantom). */
   root?: string;
   /** Fleet repo label stamped on emitted rows and stamped into plan input (default 'phantom'). */

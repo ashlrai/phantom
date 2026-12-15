@@ -12,7 +12,7 @@ import styles from './parts.module.css';
 // Bottom sheet
 // ---------------------------------------------------------------------------
 
-export interface BottomSheetProps {
+interface BottomSheetProps {
   open: boolean;
   onClose: () => void;
   title: ReactNode;

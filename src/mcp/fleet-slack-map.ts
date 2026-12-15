@@ -22,7 +22,7 @@ import type { SlackMapReport } from '../core/agents/slack-status.js';
 export const FLEET_SLACK_MAP_TIMEOUT_MS = COMMS_SLACK_MAP_TIMEOUT_MS;
 
 export type FleetSlackMapArgs = CommsSlackMapArgs;
-export type FleetSlackMapDeps = CommsSlackMapDeps;
+type FleetSlackMapDeps = CommsSlackMapDeps;
 
 /** Validate MCP arguments into the shared map read — the shared core parser. */
 export function parseFleetSlackMapArgs(args: Record<string, unknown>): FleetSlackMapArgs | null {

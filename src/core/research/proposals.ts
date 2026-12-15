@@ -32,9 +32,9 @@ const CONFIDENCE_WEIGHT = { high: 1.0, medium: 0.6, low: 0.3 } as const;
 const EFFORT_PENALTY = { s: 0, m: 0.5, l: 1.0 } as const;
 const STOPWORDS = new Set(['the', 'a', 'an', 'to', 'in', 'for', 'of', 'and', 'on', 'with', 'add', 'update', 'fix', 'implement', 'into', 'that', 'so', 'when']);
 
-export type ProposalTier = 'frontier' | 'work' | 'mid' | 'fast';
-export type ProposalConfidence = keyof typeof CONFIDENCE_WEIGHT;
-export type ProposalEffort = keyof typeof EFFORT_PENALTY;
+type ProposalTier = 'frontier' | 'work' | 'mid' | 'fast';
+type ProposalConfidence = keyof typeof CONFIDENCE_WEIGHT;
+type ProposalEffort = keyof typeof EFFORT_PENALTY;
 
 /** A well-formed proposal record after parsing, before scoring/dedup. */
 export interface DraftProposal {
@@ -54,7 +54,7 @@ export interface DraftProposal {
   line: number;
 }
 
-export interface SourceAttribution {
+interface SourceAttribution {
   id: string;
   checkedAt: string | null;
   /** Untrusted claim text from the digest; requires external verification. */
@@ -62,7 +62,7 @@ export interface SourceAttribution {
   claimVerified: false;
 }
 
-export interface ProposalAttribution {
+interface ProposalAttribution {
   sources: SourceAttribution[];
   baselineOwner: string | null;
   signal: string | null;
@@ -77,9 +77,9 @@ export interface ScoredProposal extends DraftProposal {
   attribution?: ProposalAttribution;
 }
 
-export type DropStage = 'parse' | 'score' | 'dedup' | 'lint';
+type DropStage = 'parse' | 'score' | 'dedup' | 'lint';
 
-export interface ProposalDrop {
+interface ProposalDrop {
   stage: DropStage;
   /** Digest line for parse drops; 0 when the failure is post-parse. */
   line: number;
@@ -99,7 +99,7 @@ export interface ResearchPlan {
   drops: ProposalDrop[];
 }
 
-export interface ResearchPlanOptions {
+interface ResearchPlanOptions {
   /** Router-queue markdown used as a dedup corpus. */
   queue?: string;
   /** Landed-evidence lines: merged job ids or titles, one per line. */

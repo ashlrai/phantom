@@ -125,7 +125,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by lane x detail diversity. */
-export const LANE_CAPACITY_MAX_ITEMS = 10;
+const LANE_CAPACITY_MAX_ITEMS = 10;
 const LANE_CAPACITY_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const LANE_CAPACITY_WINDOW_HOURS = 168;
@@ -136,15 +136,15 @@ export const LANE_CAPACITY_WINDOW_HOURS = 168;
  * that covers several days of ticks; prompts state any truncation as a
  * lower bound.
  */
-export const LANE_CAPACITY_TAIL_BYTES = 8 * 1024 * 1024;
+const LANE_CAPACITY_TAIL_BYTES = 8 * 1024 * 1024;
 /** Distinct job ids a seen-kind cell needs inside the window… */
-export const LANE_CAPACITY_MIN_JOBS = 3;
+const LANE_CAPACITY_MIN_JOBS = 3;
 /** …and lane-level details and the drift cell need this many recorded rows… */
 export const LANE_CAPACITY_MIN_ROWS = 3;
 /** …all inside this many distinct UTC days. */
 export const LANE_CAPACITY_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const LANE_CAPACITY_EVENTS_RELATIVE = 'dispatch-events.log';
+const LANE_CAPACITY_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: capacity evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The stricter prompt-safe job-id shape used for quoted examples. */
@@ -169,7 +169,7 @@ const MAX_FIELD_CHARS = 60;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface LaneCapacityItemsOptions {
+interface LaneCapacityItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -187,16 +187,16 @@ export interface LaneCapacityItemsOptions {
 }
 
 /** The capacity details this feed folds; 'ramp' rows fold as context and never form a cell. */
-export type LaneCapacityDetail = 'paced' | 'rate-limit' | 'usage-limit' | 'devin-step' | 'disk-halve' | 'unrecognized';
+type LaneCapacityDetail = 'paced' | 'rate-limit' | 'usage-limit' | 'devin-step' | 'disk-halve' | 'unrecognized';
 
-export interface LaneCapacityTally {
+interface LaneCapacityTally {
   /** Sanitized recorded text (a '<from>-><to>' transition). */
   text: string;
   count: number;
 }
 
 /** One recurring cell: a (lane, detail) group of job-attributed or lane-level rows, or the drift bucket. */
-export interface LaneCapacityCell {
+interface LaneCapacityCell {
   /** '<lane>:<detail>' — or 'fleet:unrecognized' for bodies outside the pinned contract. */
   cellKey: string;
   /** The recorded lane token; null on the fleet-level drift cell. */
@@ -221,7 +221,7 @@ export interface LaneCapacityCell {
   lastSeen: string | null;
 }
 
-export interface LaneCapacityFold {
+interface LaneCapacityFold {
   cells: LaneCapacityCell[];
   /** Timestamped SLOTS rows whose lane or job token failed its shape, plus timestamped rows that fail the event shape. */
   malformedLines: number;

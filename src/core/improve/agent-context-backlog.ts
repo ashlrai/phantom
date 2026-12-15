@@ -121,19 +121,19 @@ const AGENT_CONTEXT_ITEM_HARD_MAX = 25;
  * Evidence window: fourteen days — the same span the sibling
  * agent-action and selection-blockers feeds apply to this journal.
  */
-export const AGENT_CONTEXT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const AGENT_CONTEXT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const AGENT_CONTEXT_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its signal counts as recurring. */
 export const AGENT_CONTEXT_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const AGENT_CONTEXT_MIN_DAYS = 2;
+const AGENT_CONTEXT_MIN_DAYS = 2;
 /**
  * Bounded tail per date partition — the same 4 MiB the sibling
  * agent-action feed reads; a larger partition folds its retained tail
  * as a stated lower bound.
  */
-export const AGENT_CONTEXT_FILE_TAIL_BYTES = 4 * 1024 * 1024;
+const AGENT_CONTEXT_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -194,14 +194,14 @@ type AgentActionOutcome =
   | 'no-proposal' | 'verified' | 'judged' | 'merged' | 'rejected' | 'unknown';
 
 /** The adverse context signals a row can evidence; each becomes its own cell family. */
-export type AgentContextSignal =
+type AgentContextSignal =
   | 'context-truncated'
   | 'context-layers-dropped'
   | 'context-near-cap'
   | 'retrieval-empty'
   | 'retrieval-dropped';
 
-export interface AgentContextItemsOptions {
+interface AgentContextItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Agent-actions directory override (default: <ashlrHome()>/agent-actions — agentActionsDir()'s own resolution); tests only. */

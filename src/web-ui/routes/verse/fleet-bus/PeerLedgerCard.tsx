@@ -5,7 +5,7 @@ import { pairsNearLimit, parsePeerLedger, peerLedgerHeadline, type PeerLedgerVie
 import { peerLedgerQuery } from './peer-ledger-query.js';
 import styles from './fleet-bus.module.css';
 
-export function PeerLedgerBody({ view }: { view: PeerLedgerView }) {
+function PeerLedgerBody({ view }: { view: PeerLedgerView }) {
   const pairs = pairsNearLimit(view).slice(0, 5);
   const hot = view.origins.filter(o => o.nearCap);
   return <>

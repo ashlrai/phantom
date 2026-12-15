@@ -57,7 +57,7 @@ export type SlackOutboundPassStatus =
   | 'prev-unavailable'
   | 'error';
 
-export interface SlackOutboundDelivery {
+interface SlackOutboundDelivery {
   /** ISO record time. */
   at: string;
   kind: 'delivery';

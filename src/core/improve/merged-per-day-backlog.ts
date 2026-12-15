@@ -97,14 +97,14 @@ const MERGED_PER_DAY_ITEM_HARD_MAX = 25;
 /** Bounded tail read of the metrics journal; ~8 MiB matches the sibling fleet-evidence bound. */
 export const MERGED_PER_DAY_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
 /** Evidence window: thirty days — the journal's rows are sparse (one per repo per metrics run), so the sibling feeds' 7-day window would almost never reach the bars. */
-export const MERGED_PER_DAY_WINDOW_DAYS = 30;
+const MERGED_PER_DAY_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Future-skew allowance on measuredAt stamps, the sibling feeds' one-minute tolerance for clock drift. */
-export const MERGED_PER_DAY_FUTURE_SKEW_MS = 60_000;
+const MERGED_PER_DAY_FUTURE_SKEW_MS = 60_000;
 /** Distinct verified days with direct > 0 a repo cell needs before non-PR landings count as recurring. */
-export const MERGED_PER_DAY_DIRECT_MIN_DAYS = 2;
+const MERGED_PER_DAY_DIRECT_MIN_DAYS = 2;
 /** Distinct days carrying an unverified row a repo cell needs before the measurement hole counts as recurring. */
-export const MERGED_PER_DAY_UNVERIFIED_MIN_DAYS = 2;
+const MERGED_PER_DAY_UNVERIFIED_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded reason strings are bounded by the writer but re-capped before quoting. */
@@ -162,7 +162,7 @@ function validJournalRow(raw: Record<string, unknown>): MergedPerDayJournalRow |
   };
 }
 
-export interface MergedPerDayParse {
+interface MergedPerDayParse {
   /** Contract-valid rows in journal order (newest-per-day resolution happens in the fold). */
   rows: MergedPerDayJournalRow[];
   /** Journal lines skipped: unparseable JSON or off-contract rows. */
@@ -192,7 +192,7 @@ export function parseMergedPerDayText(contents: string): MergedPerDayParse {
 // Fold — newest row per (repo, day), then per-repo signal cells in-window
 // ---------------------------------------------------------------------------
 
-export interface MergedPerDayCell {
+interface MergedPerDayCell {
   /** The repository the rows measured (owner/name as the writer recorded it). */
   repo: string;
   /** Distinct verified days inside the window. */
@@ -354,7 +354,7 @@ function unverifiedItem(cell: MergedPerDayCell, windowDays: number, partial: boo
   };
 }
 
-export interface MergedPerDayBacklogOptions {
+interface MergedPerDayBacklogOptions {
   /** Runs dir holding metrics/merged-per-day.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override (default: <runsDir>/metrics/merged-per-day.jsonl). */

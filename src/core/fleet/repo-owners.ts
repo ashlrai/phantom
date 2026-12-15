@@ -23,8 +23,8 @@ export const repoOwnersSchema = z.object({
   }
   if (scrubSecrets(JSON.stringify(value)) !== JSON.stringify(value)) ctx.addIssue({ code: 'custom', message: 'unsafe registry' });
 });
-export type RepoOwners = z.infer<typeof repoOwnersSchema>;
-export const repoPrSnapshotSchema = z.object({
+type RepoOwners = z.infer<typeof repoOwnersSchema>;
+const repoPrSnapshotSchema = z.object({
   version: z.literal(1), complete: z.boolean(), observedAt: z.number().int().nonnegative().safe(),
   prs: z.array(z.object({ repo, number: z.number().int().min(1).max(999_999_999),
     owner: label.nullable().optional() }).strict()).max(20_000),
@@ -32,8 +32,8 @@ export const repoPrSnapshotSchema = z.object({
   leases: z.array(z.object({ key: z.string().refine(value => parseClaimKey(value) !== undefined),
     owner: label, leaseUntil: z.number().int().nonnegative().safe() }).strict()).max(20_000),
 }).strict();
-export interface OrphanItem { key: string; repo: string; jobId: string; owner?: string | null }
-export interface OwnerLease { key: string; owner: string; leaseUntil: number }
+interface OrphanItem { key: string; repo: string; jobId: string; owner?: string | null }
+interface OwnerLease { key: string; owner: string; leaseUntil: number }
 export interface SweepRow extends OrphanItem {
   assignedTo: string;
   disposition: 'owned' | 'leased' | 'proposed' | 'assigned' | 'failed';

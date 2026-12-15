@@ -19,7 +19,7 @@ import { turnTitle } from './turn-model.js';
 
 export type ChapterMarkerKind = 'compaction' | 'recovered' | 'handoff';
 
-export interface ChapterTick {
+interface ChapterTick {
   /** The turn's key — what the transcript jumps to. */
   turnKey: string;
   /** 0-based ordinal among ticks. */
@@ -81,14 +81,14 @@ export function buildChapters(turns: readonly TurnBlock[], opts: { handoff?: boo
   return { ticks, handoff: opts.handoff === true, counts };
 }
 
-export const CHAPTER_STATUS_WORD: Readonly<Record<TurnStatus, string>> = {
+const CHAPTER_STATUS_WORD: Readonly<Record<TurnStatus, string>> = {
   running: 'running',
   ok: 'done',
   error: 'failed',
   stopped: 'stopped',
 };
 
-export const CHAPTER_MARKER_WORD: Readonly<Record<ChapterMarkerKind, string>> = {
+const CHAPTER_MARKER_WORD: Readonly<Record<ChapterMarkerKind, string>> = {
   compaction: 'context compacted',
   recovered: 'recovered',
   handoff: 'continued from another chat',

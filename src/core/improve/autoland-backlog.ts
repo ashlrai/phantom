@@ -117,7 +117,7 @@ const MAX_EXAMPLES = 3;
  * vocabulary maps onto them: the terminal gave-up rows join their
  * path's cell so one root cause never mints two items.
  */
-export type AutolandCellKind =
+type AutolandCellKind =
   | 'landing'
   | 'supersede-close'
   | 'archive'
@@ -142,7 +142,7 @@ const DECISION_KIND: Record<string, AutolandCellKind> = {
 /** Terminal rows of their path: five recorded failures, then the unit is abandoned for a new bundle or left for review. */
 const TERMINAL_DECISIONS = new Set(['gave-up', 'supersede-gave-up']);
 
-export interface AutolandItemsOptions {
+interface AutolandItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (default: join(devinHome(), 'autoland.jsonl')). */
@@ -186,7 +186,7 @@ const optStr = (row: Record<string, unknown>, key: string): string | null => {
 };
 
 /** One adverse journal row the fold keeps: a contract-valid DevinAutolandDecision in the evidence window. */
-export interface ParsedAutolandRow {
+interface ParsedAutolandRow {
   kind: AutolandCellKind;
   decision: string;
   terminal: boolean;
@@ -276,7 +276,7 @@ export function foldAutolandRows(
 // ---------------------------------------------------------------------------
 
 /** Per-kind in-window fold before the recurring bars apply. */
-export interface AutolandKindFold {
+interface AutolandKindFold {
   kind: AutolandCellKind;
   /** Adverse rows recorded for the kind. */
   rows: number;
@@ -338,7 +338,7 @@ export function foldAutolandCells(rows: readonly ParsedAutolandRow[]): AutolandK
 }
 
 /** One emitted cell: the kind plus the recorded detail the prompt quotes. */
-export interface AutolandCell {
+interface AutolandCell {
   kind: AutolandCellKind;
   /** Adverse rows recorded for the kind inside the window. */
   rows: number;

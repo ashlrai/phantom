@@ -26,7 +26,7 @@ import { abbreviateHome } from './chat/path-display.js';
 import { rootCaveat, rootGitLine, rootTone } from './workspace-model.js';
 import styles from './SessionRoots.module.css';
 
-export interface SessionRootsProps {
+interface SessionRootsProps {
   session: VerseSession | null;
   /**
    * 3.10: the roots read, from the chat's shared `useSessionRoots` (one

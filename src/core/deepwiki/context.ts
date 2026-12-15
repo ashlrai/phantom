@@ -7,7 +7,7 @@ import { DeepWikiClient, isRepoName, type DeepWikiClientOptions } from './client
 
 export const DEFAULT_CONTEXT_BYTES = 16 * 1024;
 
-export interface DeepWikiContext {
+interface DeepWikiContext {
   repo: string;
   status: 'ok' | 'not_indexed' | 'unavailable';
   reason?: string;
@@ -19,7 +19,7 @@ export interface DeepWikiContext {
   untrusted: true;
 }
 
-export interface FetchContextOptions extends DeepWikiClientOptions {
+interface FetchContextOptions extends DeepWikiClientOptions {
   question?: string;
   /** Include full wiki contents (large); structure only by default. */
   contents?: boolean;

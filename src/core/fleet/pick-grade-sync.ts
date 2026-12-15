@@ -89,7 +89,7 @@ const PICK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
  */
 export const PICK_GRADE_TAIL_STEPS = [64 * 1024 * 1024, 256 * 1024 * 1024] as const;
 
-export interface PickJobEvidence {
+interface PickJobEvidence {
   /** Stamps of MERGED-resolved rows (mergedAt-preferring via ledgerEventTs). */
   merges: number[];
   /** Stamps of rows carrying positive revert evidence. */
@@ -98,7 +98,7 @@ export interface PickJobEvidence {
   used: number[];
 }
 
-export interface PickGradeEvidenceFold {
+interface PickGradeEvidenceFold {
   /** job id → timestamped evidence (absent when the tail holds no rows for it). */
   evidence: Map<string, PickJobEvidence>;
   /**
@@ -240,7 +240,7 @@ export function selectorPickRecords(text: string): { picks: PickRecord[]; skippe
   return { picks, skipped };
 }
 
-export interface PickGradeSyncOptions {
+interface PickGradeSyncOptions {
   /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as reward-feed). */
   runsDir?: string;
   /** picks.jsonl override; defaults to <runsDir>/selector/picks.jsonl. */
@@ -272,7 +272,7 @@ function needsGrade(pick: PickRecord, done: ReadonlySet<string>, nowMs: number):
     .some((w) => nowMs - pick.pickedAt >= GRADE_WINDOWS[w] && !done.has(`${pick.id}:${w}`));
 }
 
-export interface PickGradeSyncResult {
+interface PickGradeSyncResult {
   /** Health of the jobs-ledger tail; only 'read' can produce grades. */
   state: LedgerReadState | 'error';
   jobsPath: string;

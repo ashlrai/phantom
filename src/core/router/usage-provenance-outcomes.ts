@@ -106,7 +106,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 export const USAGE_PROVENANCE_OUTCOMES_MAX_CELLS = 24;
 
 /** Which recorded provenance label a cell tallies: a measurement path or a capture-gap reason. */
-export type UsageProvenanceKind = 'source' | 'missing';
+type UsageProvenanceKind = 'source' | 'missing';
 
 export interface UsageProvenanceOutcomeTally {
   /** `source` when the cell tallies a recorded `usage_source` measurement path, `missing` when it tallies a recorded `usage_missing` capture-gap reason. */

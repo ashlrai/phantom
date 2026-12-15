@@ -9,7 +9,7 @@ import type { readAppsRecoveryHistory } from './apps-recovery-history.js';
 import type { readAppsRecoveryInvocations } from './apps-recovery-invocations.js';
 import type { appsRecoveryVerdict } from './apps-recovery-verdict.js';
 
-export interface FleetAppsRecoveryProviders {
+interface FleetAppsRecoveryProviders {
   readInvocations: typeof readAppsRecoveryInvocations;
   verdict: typeof appsRecoveryVerdict;
   readHistory: typeof readAppsRecoveryHistory;

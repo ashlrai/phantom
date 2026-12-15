@@ -24,7 +24,7 @@ export interface RosterSourceInput {
   sessions: RosterSessionInput[];
 }
 
-export const RESOURCE_DEFS = [
+const RESOURCE_DEFS = [
   { id: 'devin-cloud', label: 'Devin cloud', probes: ['devin-cloud'], lanes: ['devin'], sensor: 'devin' },
   { id: 'devin-desktop', label: 'Devin desktop', probes: ['devin-desktop'], lanes: ['devin-desktop'], sensor: null },
   { id: 'codex-personal', label: 'Codex personal', probes: ['codex-personal'], lanes: ['codex-personal'], sensor: 'codex-personal' },

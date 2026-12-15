@@ -9,7 +9,7 @@ import type { RouteSources } from '../routing/decision-candidates.js';
 
 const guardian = (id: string): boolean => /^(?:RQ-FIX-MAIN-|FIXUP-MAIN-)[\w.-]+$/.test(id);
 export const guardianReceipt = (root: string, tier: string): string => createHash('sha256').update(`${root}:${tier}`).digest('hex');
-export interface GuardianEmptyEscalation { job: string; root: string; tier: string; reason: string; exitCode: number | null }
+interface GuardianEmptyEscalation { job: string; root: string; tier: string; reason: string; exitCode: number | null }
 
 /** Reuse strict failover gates; missing quota, capacity or policy never authorizes a new lane. */
 function alternateLane(attrs: string, failedLane: string | undefined, sources?: RouteSources): string | undefined {

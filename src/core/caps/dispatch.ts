@@ -2,7 +2,7 @@
 import { lookupBuiltinEngine, resolveSurfaceModelPair, type CapsPair } from './registry.js';
 import type { CapsRegistry } from './schema.js';
 
-export type SurfaceDispatch =
+type SurfaceDispatch =
   | { ok: true; pair: CapsPair; adapter: 'engine'; engine: string; model: string; transport: 'cli-agent' | 'api-model' }
   | { ok: true; pair: CapsPair; adapter: 'hosted'; model: string; hops: Array<{ host: string; guest: string; via: string }> }
   | { ok: false; reason: string };

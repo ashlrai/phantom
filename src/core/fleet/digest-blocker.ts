@@ -13,7 +13,7 @@ import { diskBurn, readDiskSampleRows, readFreezeLine, type DiskBurn } from './h
 import { DIGEST_GAP_MINUTES, etClock, readFleetGaps, readTicks, span, type FleetGap, type Tick } from './sleep-gaps.js';
 
 /** Highest priority first; decides a tie in launches lost. */
-export const BLOCKER_TIE_ORDER = ['asleep', 'disk_low', 'host_load', 'pool_drained', 'queue_empty'] as const;
+const BLOCKER_TIE_ORDER = ['asleep', 'disk_low', 'host_load', 'pool_drained', 'queue_empty'] as const;
 export type BlockerKind = (typeof BLOCKER_TIE_ORDER)[number] | 'none';
 
 export interface DigestBlocker {
@@ -29,9 +29,9 @@ export interface DigestBlocker {
   unknown: string[];
 }
 
-export interface BlockerLane { lane: string; running: number; target: number; held: boolean }
-export interface BlockerResourceLane { lane: string; target: number | null; usedFrac: number | null; resetAt: string | null }
-export interface BlockerAdmission { load1: number | null; loadMax: number | null }
+interface BlockerLane { lane: string; running: number; target: number; held: boolean }
+interface BlockerResourceLane { lane: string; target: number | null; usedFrac: number | null; resetAt: string | null }
+interface BlockerAdmission { load1: number | null; loadMax: number | null }
 
 export interface BlockerInput {
   nowMs: number;

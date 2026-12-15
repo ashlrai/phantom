@@ -25,7 +25,7 @@ const defaultEnv: AwaitEnv = {
   read: (jobIds, limit) => jobHistoryBatch(jobIds, limit),
 };
 
-export interface JobHistoryAwaitResult {
+interface JobHistoryAwaitResult {
   outcome: 'observed' | 'deadline';
   jobIds: string[];
   awaitMs: number;

@@ -59,7 +59,7 @@ console.log(JSON.stringify({passed: true, score: artifactBytes,
   metrics: {casesPassed, artifactBytes, evaluationMs: performance.now() - started}}));
 `;
 
-export interface UniverseDemoResult {
+interface UniverseDemoResult {
   universeId: string;
   seedRepo: string;
   measurementScope: 'local-experiment';

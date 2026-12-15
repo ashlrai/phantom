@@ -34,7 +34,7 @@ export async function emitCosPeerPlan(plan: CosPeerPlan, session: PeerSession, o
 }
 
 /** Honest outcome of one plan, safe to show: counts and fixed words, never message text. */
-export type CosPeerPlanStatus =
+type CosPeerPlanStatus =
   | 'no-peers' | 'dry-run' | 'halted' | 'no-identities' | 'no-registered-peers'
   | 'deadline-invalid' | 'journal-busy' | 'journal-full' | 'duplicate' | 'sent' | 'refused';
 export interface CosPeerPlanOutcome {
@@ -47,7 +47,7 @@ export interface CosPeerPlanOutcome {
   messages: string[];
   results: PeerResult[];
 }
-export interface CosPeerPlanContext {
+interface CosPeerPlanContext {
   session: PeerSession;
   options?: PeerBusOptions;
   /** Explicit apply flag. Without it nothing is sent or written. */

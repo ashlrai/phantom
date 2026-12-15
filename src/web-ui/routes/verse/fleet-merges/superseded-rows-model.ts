@@ -1,4 +1,4 @@
-export interface SupersededPair {
+interface SupersededPair {
   open: number;
   openTitle: string;
   openState: string;
@@ -7,7 +7,7 @@ export interface SupersededPair {
   jobId: string;
 }
 
-export interface SupersededView {
+interface SupersededView {
   v: 1;
   generatedAt: string;
   source: 'ok' | 'unavailable';

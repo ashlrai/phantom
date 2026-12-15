@@ -73,14 +73,14 @@ export function reapingJobIds(entryNames: readonly string[]): Set<string> {
 }
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface ReadyRecoveryWaitIo {
+interface ReadyRecoveryWaitIo {
   /** Directory probe matching os.path.isdir — false on any error. */
   isDirectory?: (path: string) => Promise<boolean>;
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyRecoveryWaitOptions {
+interface ReadyRecoveryWaitOptions {
   /** The home dispatchd's WTROOT expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyRecoveryWaitIo;

@@ -137,7 +137,7 @@ export interface AgentDiagnosticTextShape {
   present: boolean;
 }
 
-export interface AgentDiagnosticInput {
+interface AgentDiagnosticInput {
   runId: string;
   engine: EngineId;
   ok: boolean;
@@ -153,13 +153,13 @@ export interface AgentDiagnosticInput {
   error: AgentDiagnosticTextShape;
 }
 
-export interface AgentDiagnosticRecord extends Omit<AgentDiagnosticInput, 'runId'> {
+interface AgentDiagnosticRecord extends Omit<AgentDiagnosticInput, 'runId'> {
   schemaVersion: 1;
   ts: string;
   runRef: string;
 }
 
-export interface AgentDiagnosticStoreStatus {
+interface AgentDiagnosticStoreStatus {
   hardened: boolean;
   legacyFiles: number;
   metadataFiles: number;

@@ -48,7 +48,7 @@ export function narrowJevResponse(raw: unknown): JevResponse | null {
   return raw as unknown as JevResponse;
 }
 
-export type JevTone = 'success' | 'warning' | 'neutral';
+type JevTone = 'success' | 'warning' | 'neutral';
 
 export function jevHeadline(status: JevStatus): { word: string; tone: JevTone; detail: string } {
   if (!status.enabled) return { word: 'Off', tone: 'neutral', detail: `Switched off (${status.disabledBy ?? 'kill switch'}). Every decision uses its deterministic rule.` };

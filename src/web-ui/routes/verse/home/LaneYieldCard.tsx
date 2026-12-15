@@ -10,7 +10,7 @@ import { LANE_YIELD_SCHEMA, type LaneYieldReport, type LaneYieldRow } from '../.
 import styles from './home.module.css';
 import bar from './lane-yield-card.module.css';
 
-export const laneYieldQuery: QueryDef<LaneYieldReport> = { key: 'home-lane-yield', fetch: async signal => {
+const laneYieldQuery: QueryDef<LaneYieldReport> = { key: 'home-lane-yield', fetch: async signal => {
   const raw = await apiGet<Partial<LaneYieldReport> | null>('/api/fleet/lane-yield', signal);
   if (raw?.schema !== LANE_YIELD_SCHEMA || !Array.isArray(raw.lanes) || typeof raw.summary !== 'string') throw new Error('Lane yield unavailable.');
   return raw as LaneYieldReport;
@@ -18,7 +18,7 @@ export const laneYieldQuery: QueryDef<LaneYieldReport> = { key: 'home-lane-yield
 
 const TOP_ON_PHONE = 3;
 /** Bar length as a share of the best lane, so the best lane fills the track. A lane with nothing merged has no bar. */
-export const barPercent = (row: LaneYieldRow, best: number): number => best > 0 ? Math.round((row.merged_per_launch / best) * 100) : 0;
+const barPercent = (row: LaneYieldRow, best: number): number => best > 0 ? Math.round((row.merged_per_launch / best) * 100) : 0;
 const rowText = (row: LaneYieldRow): string => `${row.merged} merged of ${row.launches} launches${row.empty_rate === null ? '' : `, ${Math.round(row.empty_rate * 100)}% empty`}`;
 
 export function LaneYieldCard({ visible = true, compact = false }: { visible?: boolean; compact?: boolean }) {

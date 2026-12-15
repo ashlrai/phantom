@@ -19,11 +19,10 @@ import {
   parseCommsImessageDoctorArgs, readCommsImessageDoctor,
 } from '../core/comms/imessage-doctor-mcp.js';
 import type {
-  CommsImessageDoctorDeps, CommsImessageDoctorEvidence, CommsImessageDoctorReport,
+  CommsImessageDoctorDeps, CommsImessageDoctorReport,
 } from '../core/comms/imessage-doctor-mcp.js';
 
-export type FleetImessageDoctorEvidence = CommsImessageDoctorEvidence;
-export type FleetImessageDoctorReport = CommsImessageDoctorReport;
+type FleetImessageDoctorReport = CommsImessageDoctorReport;
 export type FleetImessageDoctorDeps = CommsImessageDoctorDeps;
 
 /** Validate MCP arguments into the shared iMessage-doctor read — the shared core parser. */

@@ -13,7 +13,7 @@
 
 export type RailLevel = 'ok' | 'low' | 'out' | 'idle' | 'unknown';
 
-export interface RailBarInput {
+interface RailBarInput {
   /** 0 to 100 left of the window or budget; null = no reading. */
   left: number | null;
   level: RailLevel;

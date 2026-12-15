@@ -1,7 +1,7 @@
 import { isAbsolute, join } from 'node:path';
 import { canonicalResourceLedgerJson } from '../pool-ledger-json.js';
 
-export const GROKBOT_KINDS = ['connector', 'browser', 'desktop', 'message-mason', 'approval'] as const;
+const GROKBOT_KINDS = ['connector', 'browser', 'desktop', 'message-mason', 'approval'] as const;
 export interface GrokbotTask {
   schema: 'grokbot-task.v1';
   id: string;

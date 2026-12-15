@@ -163,7 +163,7 @@ export function retiredJobIds(
  * missing file as no recoveries, and a malformed one is treated the same way
  * here rather than guessed.
  */
-export interface RecoveryRelations {
+interface RecoveryRelations {
   /** Job ids that are recovery parents — dispatchd's `j in recoveries` keys. */
   parents: ReadonlySet<string>;
   /** Recovery child job id -> its parent job id and `done` flag. */
@@ -204,12 +204,12 @@ export function recoveryDeadCode(job: string, relations: RecoveryRelations): str
 }
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface ReadyDeadIo {
+interface ReadyDeadIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyDeadReadOptions {
+interface ReadyDeadReadOptions {
   io?: ReadyDeadIo;
 }
 

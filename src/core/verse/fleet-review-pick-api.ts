@@ -9,7 +9,7 @@ export const VERSE_FLEET_REVIEW_PICK_PATH = '/api/verse/fleet/work-board/review-
 const TIMEOUT_MS = 20_000;
 const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
 
-export interface FleetReviewPickApiDeps {
+interface FleetReviewPickApiDeps {
   read?: typeof readReviewPick;
   /** May shorten the deadline for tests, but cannot exceed 20 seconds. */
   timeoutMs?: number;

@@ -2,7 +2,7 @@ import { isFailedJob } from './replay.js';
 import { escapeRegExp, type QueueDocument, type QueueJob } from './schema.js';
 import type { QueueStore } from './store.js';
 
-export interface IssueGroup {
+interface IssueGroup {
   /** Normalized error text: ids, timestamps and long numbers replaced by placeholders. */
   error: string;
   count: number;

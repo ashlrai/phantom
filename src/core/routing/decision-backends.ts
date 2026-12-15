@@ -4,7 +4,7 @@ import { buildOpenAICompatibleClient } from '../run/provider-client.js';
 import { localModelFit } from '../resources/local-memory-fit.js';
 import type { RouteCandidate, RouteDecision, RouteRequest } from './decision-schema.js';
 
-export interface RouteBackendInput {
+interface RouteBackendInput {
   request: RouteRequest;
   candidates: readonly RouteCandidate[];
   retry: boolean;

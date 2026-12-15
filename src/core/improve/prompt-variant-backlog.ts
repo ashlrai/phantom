@@ -120,7 +120,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The area label the outcome ledger's kindOf normalizes; one area per evidence family. */
 const PROMPT_VARIANT_AREA = 'prompt-variants';
 
-export interface PromptVariantItemsOptions {
+interface PromptVariantItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the registry path (default: loadPromptPromotions' own $ASHLR_HOME/~/.ashrl resolution). */

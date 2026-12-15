@@ -36,7 +36,7 @@ import {
 import { type BrandMark } from './brand/sidebar-upload.js';
 
 export const APPEARANCE_SETTING_KEYS = ['theme', 'accent', 'density', 'fontSize', 'brand'] as const;
-export type AppearanceSettingKey = (typeof APPEARANCE_SETTING_KEYS)[number];
+type AppearanceSettingKey = (typeof APPEARANCE_SETTING_KEYS)[number];
 
 export interface AppearanceSettings {
   brand: BrandMark;
@@ -49,9 +49,9 @@ export interface AppearanceSettings {
 }
 
 /** The record fields one setting writes. */
-export type AppearancePatch = Partial<Pick<UiAppearance, 'theme' | 'accentH' | 'accentS' | 'accentL' | 'density' | 'uiScale' | 'brand' | 'brandAsset'>>;
+type AppearancePatch = Partial<Pick<UiAppearance, 'theme' | 'accentH' | 'accentS' | 'accentL' | 'density' | 'uiScale' | 'brand' | 'brandAsset'>>;
 
-export type AppearanceValidation =
+type AppearanceValidation =
   | { ok: true; patch: AppearancePatch }
   | { ok: false; error: string };
 
@@ -180,7 +180,7 @@ export function resolveAppearanceTheme(
  * paints (the --ui-text-scale of each [data-ui-scale] block in
  * web-ui/design/tokens.css). A number in range snaps to the nearest step.
  */
-export const FONT_SIZE_PERCENT: Readonly<Record<UiScale, number>> = { default: 100, large: 112.5, xlarge: 125 };
+const FONT_SIZE_PERCENT: Readonly<Record<UiScale, number>> = { default: 100, large: 112.5, xlarge: 125 };
 const FONT_SIZE_MIN = 100;
 const FONT_SIZE_MAX = 125;
 
@@ -217,7 +217,7 @@ export function normalizeAppearanceSettings(input: unknown): AppearanceSettings 
 }
 
 /** CLI flag → setting key, for `phm settings appearance --theme dark …`. */
-export const APPEARANCE_FLAGS: Readonly<Record<string, AppearanceSettingKey>> = {
+const APPEARANCE_FLAGS: Readonly<Record<string, AppearanceSettingKey>> = {
   '--theme': 'theme',
   '--accent': 'accent',
   '--density': 'density',

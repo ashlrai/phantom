@@ -82,16 +82,16 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Step items one call may emit; the analyzed step set is small but unbounded in principle. */
-export const GATE_LATENCY_MAX_ITEMS = 5;
+const GATE_LATENCY_MAX_ITEMS = 5;
 const GATE_LATENCY_ITEM_HARD_MAX = 12;
 /** Timed observations a step needs in EACH half before its medians mean anything. */
-export const GATE_LATENCY_MIN_HALF = 6;
+const GATE_LATENCY_MIN_HALF = 6;
 /** Reports needed in EACH half before the report-total median means anything. */
-export const GATE_LATENCY_MIN_REPORTS_HALF = 6;
+const GATE_LATENCY_MIN_REPORTS_HALF = 6;
 /** Later-median must be at least this multiple of the earlier median. */
-export const GATE_LATENCY_GROWTH_RATIO = 1.5;
+const GATE_LATENCY_GROWTH_RATIO = 1.5;
 /** Later-median must also gain at least this many seconds — absolute, so fast steps never qualify. */
-export const GATE_LATENCY_MIN_DELTA_S = 20;
+const GATE_LATENCY_MIN_DELTA_S = 20;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: gate evidence carries no repo and the gate is this repo's machinery. */
@@ -113,7 +113,7 @@ const EXCLUDED_STEPS: ReadonlySet<string> = new Set(['budget', 'git identity']);
 /** Step movers named inside the aggregate prompt before the list is summarized. */
 const PROMPT_STEP_MOVER_LIMIT = 3;
 
-export interface GateLatencyItemsOptions {
+interface GateLatencyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/local-gate.jsonl; $ASHLR_RUNS_DIR wins when set. */

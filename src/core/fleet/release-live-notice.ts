@@ -3,7 +3,7 @@ import { appendFileSync, closeSync, constants, mkdirSync, openSync, readFileSync
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
-export type ReleaseFact = { repo: string; tag: string; publishedAt: string; url: string; draft: boolean; prerelease: boolean; desktopAssetReason?: string | null };
+type ReleaseFact = { repo: string; tag: string; publishedAt: string; url: string; draft: boolean; prerelease: boolean; desktopAssetReason?: string | null };
 export type ReleaseRunner = (argv: string[]) => Promise<{ code: number; stdout: string }>;
 export const validReleaseRepo = (repo: string): boolean => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo);
 const execFileAsync = promisify(execFile);
@@ -87,7 +87,7 @@ export function writeReleaseNotices(notices: readonly ReleaseFact[], runsDir: st
 }
 
 
-export type MilestoneStage = 'published' | 'feed-ready' | 'installed';
+type MilestoneStage = 'published' | 'feed-ready' | 'installed';
 export interface MilestoneEvidence { repo: string; version: string; observedAt: string }
 export interface MilestoneObservation {
   stage: MilestoneStage; status: 'observed' | 'unknown'; repo: string; tag: string;

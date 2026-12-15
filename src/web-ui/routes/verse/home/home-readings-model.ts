@@ -61,7 +61,7 @@ export function repoMarks(repos: readonly HomeRepo[]): HomeRepo[] {
   return repos.map((repo, index) => ({ repo, index })).sort((a, b) => ORDER[a.repo.state] - ORDER[b.repo.state] || a.index - b.index).map(({ repo }) => repo);
 }
 
-export interface MainSummary { tone: 'red' | 'unknown' | 'green'; text: string }
+interface MainSummary { tone: 'red' | 'unknown' | 'green'; text: string }
 
 /** One line over the marks. Green is only said when every repo is green. */
 export function mainSummary(repos: readonly HomeRepo[]): MainSummary {

@@ -7,9 +7,9 @@ import { appendFile, readFile, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { planLogPath, readLeaderReplies, replyTextHash } from './mason-outbox.js';
 
-export const OUTBOX_FROM_LOG_SCHEMA = 'outbox.from-log.v1';
+const OUTBOX_FROM_LOG_SCHEMA = 'outbox.from-log.v1';
 
-export type OutboxFromLogStatus = 'added' | 'would-add' | 'duplicate' | 'no-reply' | 'unreadable';
+type OutboxFromLogStatus = 'added' | 'would-add' | 'duplicate' | 'no-reply' | 'unreadable';
 
 export interface OutboxFromLogResult {
   schema: typeof OUTBOX_FROM_LOG_SCHEMA;

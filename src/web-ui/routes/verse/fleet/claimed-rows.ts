@@ -2,7 +2,7 @@ import { ageInSeconds } from '../../../lib/relative-time.js';
 import { ageText, type FleetRuns } from '../ops/ops-runs-model.js';
 
 type ClaimRuns = Pick<FleetRuns, 'claimed' | 'workers' | 'lastTick'>;
-export interface ClaimedRow {
+interface ClaimedRow {
   job: string;
   lane: string;
   tier: string;

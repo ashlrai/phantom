@@ -52,7 +52,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { ensurePrivateDirectory, readPrivateFileCapped, writePrivateFileAtomic } from '../verse/preferences.js';
 
 export const INCIDENT_WINDOW_MS = 7 * 24 * 3_600_000;
-export const INCIDENT_MIN_REPEATS = 3;
+const INCIDENT_MIN_REPEATS = 3;
 /** Bounded lane hold; placeLaneHold itself caps at 24 h. */
 export const INCIDENT_LANE_HOLD_MINUTES = 120;
 /** Repo cooldown length — the same 6 h backpressure cooldowns use. */
@@ -71,7 +71,7 @@ const SKEW_MS = 60_000;
 const cut = (s: string, n = 120): string => scrubSecrets(s.replace(/\s+/g, ' ').trim()).slice(0, n);
 
 export type IncidentClassKind = 'lane-error' | 'test-failure' | 'merge-conflict';
-export type IncidentSourceState = 'read' | 'missing' | 'unreadable';
+type IncidentSourceState = 'read' | 'missing' | 'unreadable';
 
 export interface IncidentSignal {
   /** Epoch ms of the evidence row. */
@@ -90,7 +90,7 @@ export interface IncidentSignal {
   detail: string;
 }
 
-export interface IncidentGateInput {
+interface IncidentGateInput {
   jobs?: string | null;
   events?: string | null;
   /** Explicit per-source health; absent sources report presence of their text. */
@@ -99,14 +99,14 @@ export interface IncidentGateInput {
   windowMs?: number;
 }
 
-export interface IncidentMineResult {
+interface IncidentMineResult {
   signals: IncidentSignal[];
   /** In-window failure signals before watermark filtering. */
   observed: number;
   sources: Record<'jobs' | 'events', IncidentSourceState>;
 }
 
-export interface IncidentClassReport {
+interface IncidentClassReport {
   key: string;
   cls: IncidentClassKind;
   lane: string | null;
@@ -121,7 +121,7 @@ export interface IncidentClassReport {
   tripped: boolean;
 }
 
-export type IncidentGateAction =
+type IncidentGateAction =
   | { gate: 'lane-hold'; lane: string; minutes: number; reason: string }
   | { gate: 'repo-cooldown'; repo: string; kind: 'cooldown'; until: string; reason: string };
 
@@ -132,21 +132,21 @@ export interface IncidentTighteningPlan {
   action: IncidentGateAction;
 }
 
-export interface IncidentGateStateV1 {
+interface IncidentGateStateV1 {
   v: 1;
   /** classKey → ISO instant the class last fired; only NEWER signals count again. */
   firedAt: Record<string, string>;
   updatedAt: string;
 }
 
-export interface IncidentGateLimits {
+interface IncidentGateLimits {
   windowMs?: number;
   minRepeats?: number;
   laneHoldMinutes?: number;
   repoCooldownMs?: number;
 }
 
-export interface IncidentGateEvaluation {
+interface IncidentGateEvaluation {
   classes: IncidentClassReport[];
   /** Classes that crossed minRepeats this run, with their tightening action. */
   fired: IncidentTighteningPlan[];

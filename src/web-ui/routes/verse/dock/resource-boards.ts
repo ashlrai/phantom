@@ -11,7 +11,7 @@
  * Pure data and functions; no React.
  */
 
-export type ResourceBoardGroup = 'have' | 'route' | 'run' | 'out';
+type ResourceBoardGroup = 'have' | 'route' | 'run' | 'out';
 
 export const RESOURCE_BOARD_GROUPS: Readonly<Record<ResourceBoardGroup, string>> = {
   have: 'What the fleet has',
@@ -31,7 +31,7 @@ export const RESOURCE_BOARDS: readonly { readonly id: string; readonly group: Re
   { id: 'fleet-throughput', group: 'out' },
 ];
 
-export interface ResourceBoard {
+interface ResourceBoard {
   readonly id: string;
   readonly title: string;
   readonly description: string | null;

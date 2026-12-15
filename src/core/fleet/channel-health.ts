@@ -21,7 +21,7 @@ import { readImessageLastSendEvidence } from '../comms/imessage-last-send-eviden
 export type ChannelName = 'slack' | 'imessage';
 export type ChannelState = 'LIVE' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
 
-export interface ChannelProof {
+interface ChannelProof {
   /**
    * 'idle': no inbound inside the window -- a LIVE state then proves process
    *   and configuration health only, never that a request was answered.
@@ -51,7 +51,7 @@ export interface ChannelProof {
 }
 
 /** Per-row durable-admission tally; counts only, never identifiers or payloads. */
-export interface DurableIngressCounts {
+interface DurableIngressCounts {
   posted: number;
   duplicate: number;
   failed: number;
@@ -59,10 +59,10 @@ export interface DurableIngressCounts {
 }
 
 /** Durable bus-post outcome recorded next to an ingested inbound row. */
-export type InboundAdmission = 'posted' | 'duplicate' | 'failed';
+type InboundAdmission = 'posted' | 'duplicate' | 'failed';
 
 /** One inbound observation; `admission` absent means durable admission is unproven. */
-export interface InboundObservation {
+interface InboundObservation {
   /** ISO receive time. */
   at: string;
   admission?: InboundAdmission;

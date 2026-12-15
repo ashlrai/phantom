@@ -98,7 +98,7 @@ import { MEMORY_GUARD, memoryAllowsRaise } from '../resources/lane-autopilot.js'
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const MEMORY_MAX_ITEMS = 2;
+const MEMORY_MAX_ITEMS = 2;
 const MEMORY_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: seven days, the same convention the friction,
@@ -118,11 +118,11 @@ export const MEMORY_HOUR_MIN_SAMPLES = 6;
  */
 export const MEMORY_RECURRING_HOURS = 6;
 /** Those recurring hours must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
-export const MEMORY_MIN_DAYS = 2;
+const MEMORY_MIN_DAYS = 2;
 /** The fleet's own repository label: host memory evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface MemoryItemsOptions {
+interface MemoryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/swapout-rate.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -136,7 +136,7 @@ export interface MemoryItemsOptions {
 }
 
 /** Recurring-hour tally for one evidence axis: qualifying buckets and the days they span. */
-export interface MemoryHourEvidence {
+interface MemoryHourEvidence {
   /** Distinct hour buckets meeting the recurrence bar inside the window. */
   hours: number;
   /** Distinct UTC days those buckets fall on. */
@@ -144,7 +144,7 @@ export interface MemoryHourEvidence {
 }
 
 /** The fold's measured evidence; every count is over in-window valid rows only. */
-export interface MemoryEvidence {
+interface MemoryEvidence {
   /** Valid swapout-sample rows inside the window. */
   samples: number;
   /** Lines that were not a valid swapout-sample row; ignored, never guessed. */

@@ -39,7 +39,7 @@ import { budgetMeter, formatAge, formatCount, formatUsd } from './format.js';
 import type { GuardedAction } from './use-guarded-action.js';
 import styles from './autonomy.module.css';
 
-export interface CapsPanelProps {
+interface CapsPanelProps {
   caps: VerseCaps;
   snapshot: VerseControlSnapshot;
   guard: GuardedAction;

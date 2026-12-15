@@ -97,7 +97,7 @@ export function anthropicProxyHostArgv(moduleUrl: string = import.meta.url): str
 }
 
 /** What the parent wants the child to serve. */
-export interface AnthropicProxyHostOptions {
+interface AnthropicProxyHostOptions {
   /** Bind host for the proxy. Still gated to loopback by the child. */
   host?: string;
   /** Port for the proxy itself. */

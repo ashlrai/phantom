@@ -41,14 +41,14 @@ import {
   type VerseTerminalLaunchTab,
 } from './workbench-types.js';
 
-export const LAUNCH_FILE_MAX_BYTES = 64 * 1024;
-export const LAUNCH_NAME_MAX_CHARS = 60;
-export const LAUNCH_COMMAND_MAX_CHARS = 1_000;
+const LAUNCH_FILE_MAX_BYTES = 64 * 1024;
+const LAUNCH_NAME_MAX_CHARS = 60;
+const LAUNCH_COMMAND_MAX_CHARS = 1_000;
 /** A tab holds two terminals at most (the panel's MAX_PANES_PER_GROUP). */
-export const LAUNCH_MAX_PANES_PER_TAB = 2;
+const LAUNCH_MAX_PANES_PER_TAB = 2;
 
 /** Binds the operator's displayed config to the command the server will type. */
-export function launchConfigDigest(config: Omit<VerseTerminalLaunchConfig, 'digest'>): string {
+function launchConfigDigest(config: Omit<VerseTerminalLaunchConfig, 'digest'>): string {
   const hex = createHash('sha256').update('ashlr:verse-terminal-launch:v1\0').update(JSON.stringify(config)).digest('hex');
   // Public JSON scrubs bare 64-hex strings as possible API keys. Segment this
   // non-secret digest so it survives that boundary without weakening it.

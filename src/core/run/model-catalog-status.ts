@@ -40,12 +40,12 @@ export interface CatalogStatusInput {
   unseen: Readonly<Record<string, string>>;
 }
 
-export type CatalogStatusIssue =
+type CatalogStatusIssue =
   | 'unseen-not-in-catalog'
   | 'unassigned-also-tiered'
   | 'duplicate-unassigned';
 
-export interface CatalogStatusUnseenRow {
+interface CatalogStatusUnseenRow {
   model: string;
   /** The recorded first-confirmed-miss timestamp, verbatim. */
   unseenSince: string;
@@ -63,12 +63,12 @@ export interface CatalogStatusUnseenRow {
   proposedRemovalAt: string | null;
 }
 
-export interface CatalogStatusInconsistency {
+interface CatalogStatusInconsistency {
   model: string;
   issue: CatalogStatusIssue;
 }
 
-export interface ModelCatalogStatus {
+interface ModelCatalogStatus {
   schema: typeof MODEL_CATALOG_STATUS_SCHEMA;
   generatedAt: string;
   catalog: {

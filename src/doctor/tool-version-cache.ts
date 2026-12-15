@@ -70,12 +70,12 @@ function entries(root: string, home: string): Entry[] {
   } catch { return []; }
 }
 
-export interface ToolVersionCache {
+interface ToolVersionCache {
   read(): string | null;
   write(version: string): void;
 }
 
-export interface ToolVersionCacheSession {
+interface ToolVersionCacheSession {
   forExecutable(executable: string, args: readonly string[]): ToolVersionCache;
   flush(): void;
 }

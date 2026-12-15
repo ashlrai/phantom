@@ -53,8 +53,8 @@ import { repairTargetIdent } from './duplicate-request.js';
  * as market reason codes (MARKET_REASON_CODE admits no hyphen, so dispatchd's
  * `already-merged` leg reports as `already_merged`; the terminal_target legs
  * already use underscores). */
-export const TERMINAL_ALREADY_MERGED = 'already_merged';
-export const TERMINAL_SOURCE_PRS = 'source_prs_terminal';
+const TERMINAL_ALREADY_MERGED = 'already_merged';
+const TERMINAL_SOURCE_PRS = 'source_prs_terminal';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -172,7 +172,7 @@ function admissionRowSeconds(row: Record<string, unknown>): number | null {
 /** Python `repo.removeprefix("ashlrai/")` — the prefix stripped once. */
 const normalizeRepo = (repo: string): string => repo.startsWith('ashlrai/') ? repo.slice('ashlrai/'.length) : repo;
 
-export interface TerminalLedgerFold {
+interface TerminalLedgerFold {
   /** `merged_jobs(JOBS)`: `${normalizedRepo}\u0001${job}` for repo-scoped MERGED outcomes. */
   repoJob: ReadonlySet<string>;
   /** `merged_jobs(JOBS)`: bare job ids whose MERGED outcome carried no repo. */
@@ -371,7 +371,7 @@ async function probeReadPrompt(path: string): Promise<string> {
   }
 }
 
-export interface TerminalReadOptions {
+interface TerminalReadOptions {
   io?: { readPrompt?: (path: string) => Promise<string> };
 }
 

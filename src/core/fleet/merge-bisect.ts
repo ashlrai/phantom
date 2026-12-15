@@ -18,9 +18,9 @@
  *  - gateTimeRow / redMasterRow: JSONL rows for the metrics files, ET stamped.
  */
 
-export type BatchProbe<T> = (members: readonly T[]) => Promise<boolean>;
+type BatchProbe<T> = (members: readonly T[]) => Promise<boolean>;
 
-export interface BatchBisectResult<T> {
+interface BatchBisectResult<T> {
   /** Members that failed when probed alone. */
   culprits: T[];
   /** Members proven good (alone or in a passing group). */
@@ -79,7 +79,7 @@ export async function bisectBatch<T>(
 
 export type RevProbe = 'good' | 'bad' | 'skip';
 
-export interface FirstBadResult {
+interface FirstBadResult {
   /** First bad commit, or null when none could be proven. */
   culprit: string | null;
   /** Why no culprit: `all-good`, `all-skipped`, `window-empty`. */
@@ -144,7 +144,7 @@ export async function bisectFirstBad(
 // Red-master fix-forward
 // ---------------------------------------------------------------------------
 
-export interface RedMasterInput {
+interface RedMasterInput {
   /** Latest fast-gate verdict on the default branch head. */
   masterRed: boolean;
   /** True when master does not build; the only case that pauses merging. */
@@ -155,7 +155,7 @@ export interface RedMasterInput {
   existingFixPr: number | null;
 }
 
-export type RedMasterAction =
+type RedMasterAction =
   | { kind: 'none'; reason: string }
   | { kind: 'wait'; reason: string }
   | { kind: 'open-revert-pr'; culpritSha: string; culpritPr: number | null; pauseMerges: boolean }

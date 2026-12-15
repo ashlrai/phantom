@@ -83,7 +83,7 @@ import {
 } from './ci-rerun-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const CI_RERUN_PASS_BACKLOG_MAX_ITEMS = 8;
+const CI_RERUN_PASS_BACKLOG_MAX_ITEMS = 8;
 const CI_RERUN_PASS_ITEM_HARD_MAX = 16;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const CI_RERUN_PASS_MIN_PASSES = 3;
@@ -98,7 +98,7 @@ export const CI_RERUN_PASS_WINDOW_HOURS = 168;
  * 10 minutes), so a day of silence already means the job stopped
  * launching or the condition recovered.
  */
-export const CI_RERUN_PASS_SIGNAL_RECENT_HOURS = 24;
+const CI_RERUN_PASS_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one row per interval pass keeps months inside this. */
 const CI_RERUN_PASS_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -144,7 +144,7 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   },
 };
 
-export interface CiRerunPassItemsOptions {
+interface CiRerunPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-ci-rerun.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -233,7 +233,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface CiRerunPassFold {
+interface CiRerunPassFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */

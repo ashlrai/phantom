@@ -12,9 +12,9 @@ import { HORIZON_SECONDS, totalShortfall, supplyHeadline, type LaneSupply } from
 export const MAX_MARKS = 32;
 
 export type SupplyState = 'held' | 'short' | 'supplied' | 'quiet';
-export type SlotMark = 'covered' | 'short';
+type SlotMark = 'covered' | 'short';
 
-export interface SupplyFact { label: string; value: string }
+interface SupplyFact { label: string; value: string }
 
 export interface SupplyCard extends LaneSupply {
   state: SupplyState;
@@ -99,7 +99,7 @@ export function supplyStrip(cards: readonly SupplyCard[]): { segments: StripSegm
   };
 }
 
-export interface WasteBar { usedPct: number; burnPct: number; unusedPct: number; label: string }
+interface WasteBar { usedPct: number; burnPct: number; unusedPct: number; label: string }
 
 /** A weekly window at reset: used so far, what the current burn adds by then, and what is left unused. */
 export function wasteBar(usedPct: number | null, unusedPct: number, burnKnown: boolean): WasteBar | null {

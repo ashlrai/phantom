@@ -41,7 +41,7 @@ const MAX_MANIFEST_AGE_MS = 60 * 60 * 1_000;
 const ENVIRONMENT_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const BASE64_RE = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
-export type ResidentServiceDiagnosticReasonCode =
+type ResidentServiceDiagnosticReasonCode =
   | 'trusted-signed-release-evidence-missing'
   | 'trusted-signed-interpreter-evidence-missing'
   | 'immutable-release-trust-root-missing'
@@ -82,13 +82,13 @@ export type ResidentServiceDiagnosticReasonCode =
   | 'observation-deadline-exceeded'
   | 'observation-changed';
 
-export interface ResidentServiceDiagnosticReason {
+interface ResidentServiceDiagnosticReason {
   code: ResidentServiceDiagnosticReasonCode;
   severity: 'blocked' | 'degraded';
   detail: string;
 }
 
-export interface ResidentServiceDiagnosticChecks {
+interface ResidentServiceDiagnosticChecks {
   exactLabel: boolean | null;
   loaded: boolean | null;
   running: boolean | null;
@@ -112,7 +112,7 @@ export interface ResidentServiceDiagnosticChecks {
   hardDeadlineEnforced: false;
 }
 
-export interface ResidentServiceDiagnostic {
+interface ResidentServiceDiagnostic {
   schemaVersion: 5;
   scope: 'observation-only-diagnostic';
   diagnosticStatus: 'blocked';
@@ -124,7 +124,7 @@ export interface ResidentServiceDiagnostic {
   findings: ResidentServiceDiagnosticReason[];
 }
 
-export interface ResidentServiceDeclaredRelease {
+interface ResidentServiceDeclaredRelease {
   /** Caller-declared canonical release root, ending in the declared identity. */
   root: string;
   /** Caller-declared 40-character lowercase Git-shaped identity. */
@@ -141,10 +141,10 @@ export interface ResidentServiceDiagnosticOptions extends ServiceInstallOptions 
   timeoutMs?: number;
 }
 
-export type ResidentServiceManifestState = 'absent' | 'degraded' | 'stale' | 'mismatch' | 'signature-consistent';
-export type ResidentServiceEnvironmentState = 'absent' | 'degraded' | 'unbound' | 'mismatch' | 'exact';
-export type ResidentServiceHomeDirectoryIdentityState = 'degraded' | 'unbound' | 'exact';
-export type ResidentServiceHomeDirectoryIdentityBasis = 'system-account' | 'test-injected' | 'unavailable';
+type ResidentServiceManifestState = 'absent' | 'degraded' | 'stale' | 'mismatch' | 'signature-consistent';
+type ResidentServiceEnvironmentState = 'absent' | 'degraded' | 'unbound' | 'mismatch' | 'exact';
+type ResidentServiceHomeDirectoryIdentityState = 'degraded' | 'unbound' | 'exact';
+type ResidentServiceHomeDirectoryIdentityBasis = 'system-account' | 'test-injected' | 'unavailable';
 
 interface ResidentServiceHomeDirectoryIdentity {
   state: ResidentServiceHomeDirectoryIdentityState;
@@ -179,14 +179,14 @@ export interface ResidentServiceReleaseManifestPayloadV1 {
   expiresAt: string;
 }
 
-export interface ResidentServiceSignedReleaseManifestV1 {
+interface ResidentServiceSignedReleaseManifestV1 {
   payload: ResidentServiceReleaseManifestPayloadV1;
   keyId: string;
   signatureAlgorithm: 'Ed25519';
   signature: string;
 }
 
-export interface ResidentServiceReleaseTrustKeyV1 {
+interface ResidentServiceReleaseTrustKeyV1 {
   keyId: string;
   publicKeyPem: string;
   validFrom: string;
@@ -205,7 +205,7 @@ interface CommandObservation {
   error?: string;
 }
 
-export interface ResidentServiceFileBinding {
+interface ResidentServiceFileBinding {
   path: string;
   sha256: string;
 }

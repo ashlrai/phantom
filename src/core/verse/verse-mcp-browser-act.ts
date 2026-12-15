@@ -124,7 +124,7 @@ export interface BrowserToolDeps {
   now(): number;
 }
 
-export interface BrowserToolContext {
+interface BrowserToolContext {
   sessionId: string;
   deps: BrowserToolDeps;
 }

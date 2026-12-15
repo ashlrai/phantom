@@ -11,7 +11,7 @@ import type { HealthTone } from '../health/health-model.js';
 import { MonogramTile } from './MonogramTile.js';
 import styles from './Apps.module.css';
 
-export function HealthWord({ tone, label }: { tone: HealthTone | 'off'; label: string }) {
+function HealthWord({ tone, label }: { tone: HealthTone | 'off'; label: string }) {
   return (
     <span className={styles.health} data-tone={tone}>
       <span className={styles.healthDot} aria-hidden="true" />
@@ -20,7 +20,7 @@ export function HealthWord({ tone, label }: { tone: HealthTone | 'off'; label: s
   );
 }
 
-export interface AppRowProps {
+interface AppRowProps {
   /** DOM id prefix; the row's name gets `${id}-name` so controls can reference it. */
   id: string;
   name: string;

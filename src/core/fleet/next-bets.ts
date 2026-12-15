@@ -29,7 +29,7 @@ import { readFleetRunsDirState, type FleetRunsLane } from './runs-dir-state.js';
 import { jobFamily, yieldTally, YIELD_MIN_LAUNCHES, type YieldReport } from './slot-yield.js';
 import { laneLaunchTarget } from './lane-launch-target.js';
 
-export const NEXT_BETS_SCHEMA = 'fleet.next-bets.v1';
+const NEXT_BETS_SCHEMA = 'fleet.next-bets.v1';
 export const NEXT_BETS_UI_LIMIT = 5;
 /** The documented weights. `cap` bounds the input value before it is multiplied. */
 export const BET_WEIGHTS = {
@@ -42,7 +42,7 @@ export const BET_WEIGHTS = {
   noRecentRelease: { weight: 20, cap: 1 }, // 1 when the autonomy report counted no release in its window
   familyEmptyRate: { weight: -100, cap: 1 }, // penalty: empty share (0 to 1) of the suggestion's job family, once it has YIELD_MIN_LAUNCHES launches
 } as const;
-export const POOL_WASTE_MIN_PCT = 20;
+const POOL_WASTE_MIN_PCT = 20;
 /** Jobs the leader queues by hand all fall in slot-yield's `leader` family. */
 const LEADER_FAMILY = 'leader';
 const FALLBACK_LANE = 'claude';
@@ -53,8 +53,8 @@ export interface BetInputs {
 }
 /** One injectable reader per signal; tests pass fixtures. */
 export type BetReaders = { [K in keyof BetInputs]: () => Promise<BetInputs[K]> };
-export type BetSignal = 'red-main' | 'idle-lane' | 'pool-waste' | 'release';
-export interface BetTerm { input: keyof typeof BET_WEIGHTS; value: number; weight: number; points: number }
+type BetSignal = 'red-main' | 'idle-lane' | 'pool-waste' | 'release';
+interface BetTerm { input: keyof typeof BET_WEIGHTS; value: number; weight: number; points: number }
 export interface BetSuggestion {
   id: string; rank: number; goal: string; lane: string; tier: string; repo: string | null;
   signal: BetSignal; numbers: Record<string, number | string | null>; family: string | null;
@@ -180,7 +180,7 @@ export async function readNextBets(opts: { readers?: BetReaders; now?: number; l
 const UNKNOWN_HINT: Record<keyof BetInputs, string> = {
   lanes: 'lane status', pace: 'usage pace', yield: 'launch yield', mains: 'main health', releases: 'releases', autonomy: 'autonomy score',
 };
-export const betNumbersText = (bet: BetSuggestion): string => Object.entries(bet.numbers).map(([key, value]) => `${key}=${value ?? 'unknown'}`).join(', ');
+const betNumbersText = (bet: BetSuggestion): string => Object.entries(bet.numbers).map(([key, value]) => `${key}=${value ?? 'unknown'}`).join(', ');
 function notCheckedBets(report: Pick<NextBetsReport, 'signals'>): string | null {
   const unknown = report.signals.filter(signal => signal.status === 'unknown').map(signal => UNKNOWN_HINT[signal.name] ?? signal.name);
   return unknown.length ? `Not checked: ${unknown.join(', ')}.` : null;

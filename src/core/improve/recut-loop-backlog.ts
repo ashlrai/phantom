@@ -99,7 +99,7 @@ import {
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 
 /** Items one call may emit; recurring PR cells and the reservation cell are a small set by construction. */
-export const RECUT_LOOP_BACKLOG_MAX_ITEMS = 8;
+const RECUT_LOOP_BACKLOG_MAX_ITEMS = 8;
 const RECUT_LOOP_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RECUT_LOOP_WINDOW_HOURS = 168;
@@ -137,7 +137,7 @@ const MAX_PROMPT_DAYS = 4;
 /** Per-PR unresolved-reservation tallies and head SHAs quoted inside prompts. */
 const MAX_PROMPT_PRS = 4;
 
-export interface RecutLoopItemsOptions {
+interface RecutLoopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/recut-loop*.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -181,7 +181,7 @@ const isoOrNull = (ms: number | null): string | null => ms === null ? null : new
 // Folds — the write journal, the reservation journal and the jobs-ledger join
 // ---------------------------------------------------------------------------
 
-export interface RecutWriteFold {
+interface RecutWriteFold {
   /** pr → in-window fold before the recurring bars apply. */
   prs: Map<number, {
     writes: number;
@@ -251,7 +251,7 @@ export function foldRecutWriteJournal(text: string, nowMs: number, windowHours: 
 }
 
 /** One contract-valid reservation row inside the window. */
-export interface RecutLeaseEntry {
+interface RecutLeaseEntry {
   atMs: number;
   pr: number;
   id: string;
@@ -260,7 +260,7 @@ export interface RecutLeaseEntry {
   expiresMs: number;
 }
 
-export interface RecutLeaseFold {
+interface RecutLeaseFold {
   /** Contract-valid in-window reservations, append order. */
   leases: RecutLeaseEntry[];
   /** Non-blank lines that were not contract-valid rows. */
@@ -301,7 +301,7 @@ export function foldRecutLeaseJournal(text: string, nowMs: number, windowHours: 
 }
 
 /** Recorded outcome tallies for one recut job inside the window — every count is ledger-recorded, never inferred. */
-export interface RecutJobTally {
+interface RecutJobTally {
   launches: number;
   finishes: number;
   /** Finishes or publishes that ended the job with no change (empty:true, EMPTY_DONE, publish class 'empty'). */
@@ -376,14 +376,14 @@ export function foldRecutJobOutcomes(text: string, nowMs: number, windowHours: n
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface RecutTally {
+interface RecutTally {
   /** Sanitized recorded text (a head SHA prefix or reservation id stem). */
   text: string;
   count: number;
 }
 
 /** One emitted recurring PR: the write fold plus the joined job tallies. */
-export interface RecutPrCell {
+interface RecutPrCell {
   /** The pull request number the loop keeps re-cutting. */
   pr: number;
   /** Recorded published recuts inside the window. */
@@ -406,7 +406,7 @@ export interface RecutPrCell {
 }
 
 /** The fleet-level unresolved-reservation cell. */
-export interface RecutLeaseCell {
+interface RecutLeaseCell {
   /** Expired reservations inside the window with no matching published-job row. */
   unresolved: number;
   /** Sorted distinct UTC days the orphans landed on. */

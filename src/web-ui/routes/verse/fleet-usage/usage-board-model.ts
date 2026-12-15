@@ -27,7 +27,7 @@ export function resetLocalTime(iso: string | null, nowMs: number): string | null
     : { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-export interface LaneTotals { total: number | null; read: number; unread: number }
+interface LaneTotals { total: number | null; read: number; unread: number }
 
 /** Tokens across the lanes that reported a figure, and how many did not. No reading anywhere is null, not 0. */
 export function laneTotals(lanes: readonly LaneTokenRow[]): LaneTotals {

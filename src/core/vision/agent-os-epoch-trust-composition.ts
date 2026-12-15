@@ -80,7 +80,7 @@ import {
 const AGENT_OS_EPOCH_TRUST_COMPOSITION_PROTOCOL_V1 =
   'ashlr-agent-os-epoch-trust-composition-v1' as const;
 
-export interface AgentOsManifestFixedSnapshotAuthenticatorRequestV1 {
+interface AgentOsManifestFixedSnapshotAuthenticatorRequestV1 {
   protocol: typeof AGENT_OS_EPOCH_TRUST_COMPOSITION_PROTOCOL_V1;
   epoch: number;
   epochHeadDigest: string;
@@ -88,7 +88,7 @@ export interface AgentOsManifestFixedSnapshotAuthenticatorRequestV1 {
   canonicalManifestBytes: Uint8Array;
 }
 
-export type AgentOsManifestFixedSnapshotAuthenticatorReadV1 =
+type AgentOsManifestFixedSnapshotAuthenticatorReadV1 =
   | {
       state: 'authenticated';
       epochManifestDigest: string;
@@ -97,7 +97,7 @@ export type AgentOsManifestFixedSnapshotAuthenticatorReadV1 =
     }
   | { state: 'missing' | 'unavailable' | 'degraded' };
 
-export interface AgentOsManifestFixedSnapshotAuthenticatorResolverV1 {
+interface AgentOsManifestFixedSnapshotAuthenticatorResolverV1 {
   resolveManifestFixedSnapshotAuthenticator(
     request: Readonly<AgentOsManifestFixedSnapshotAuthenticatorRequestV1>,
   ): AgentOsManifestFixedSnapshotAuthenticatorReadV1;
@@ -108,7 +108,7 @@ export interface AgentOsManifestFixedSnapshotAuthenticatorResolverV1 {
  * generation token, not a caller-supplied yes/no claim. All key-bearing
  * services remain behind purpose-specific interfaces.
  */
-export interface AgentOsCommissionedEpochTrustV1 {
+interface AgentOsCommissionedEpochTrustV1 {
   commissioningDigest: string;
   manifestAuthenticatorVerifier: AgentOsManifestAuthenticatorVerifierV1;
   preparedEpochEvidenceVerifier: AgentOsPreparedEpochEvidenceVerifierV1;
@@ -123,7 +123,7 @@ export type AgentOsCommissionedEpochTrustReadV1 =
   | { state: 'commissioned'; trust: AgentOsCommissionedEpochTrustV1 }
   | { state: 'uncommissioned' | 'unavailable' | 'degraded' };
 
-export interface AgentOsCommissionedEpochTrustProviderV1 {
+interface AgentOsCommissionedEpochTrustProviderV1 {
   readCommissionedEpochTrust(): AgentOsCommissionedEpochTrustReadV1;
 }
 
@@ -131,11 +131,11 @@ export type AgentOsFreshAnchorHeadReadV1 =
   | { state: 'present'; canonicalHeadBytes: Uint8Array }
   | { state: 'missing' | 'unavailable' | 'degraded' };
 
-export interface AgentOsFreshAnchorHeadProviderV1 {
+interface AgentOsFreshAnchorHeadProviderV1 {
   readFreshAnchorHead(): AgentOsFreshAnchorHeadReadV1;
 }
 
-export interface AgentOsEpochTrustCompositionInputV1 {
+interface AgentOsEpochTrustCompositionInputV1 {
   anchorPath: string;
   epochStoreRootPath: string;
   writerProtocolDigest: string;

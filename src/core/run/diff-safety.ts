@@ -18,12 +18,12 @@
  * or a legitimate file rename must NOT trip any heuristic (low false-positive).
  */
 
-export interface DiffSafetyResult {
+interface DiffSafetyResult {
   destructive: boolean;
   reason?: string;
 }
 
-export interface DiffSafetyOptions {
+interface DiffSafetyOptions {
   /** Max net-deletion ratio before "wholesale gutting" fires (default 0.60). */
   maxNetDeletionRatio?: number;
   /** Absolute net-deletion count floor below which ratio check is skipped (default 20). */

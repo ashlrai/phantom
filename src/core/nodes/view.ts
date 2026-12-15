@@ -13,8 +13,8 @@ export const NODE_DOWN_MS = NODE_OFFLINE_MS;
 const MAX_INVENTORY_BYTES = 16 * 1024 * 1024;
 
 /** `offline` is only ever reported for a declared profile node that never joined or has gone quiet. */
-export type NodeStatus = 'ready' | 'stale' | 'down' | 'unknown' | 'offline';
-export type NodeRole = 'leader' | 'standby' | 'worker';
+type NodeStatus = 'ready' | 'stale' | 'down' | 'unknown' | 'offline';
+type NodeRole = 'leader' | 'standby' | 'worker';
 
 /** One node's row in the phantom.nodes.v1 snapshot — the same fields `phm fleet nodes` prints. */
 export interface NodeRow {
@@ -47,7 +47,7 @@ export interface NodeRow {
   profile?: NodeProfileView;
 }
 
-export interface NodeProfileView { label: string; ramGb: number; maxCliAgents: number; localModels: boolean; memoryFloorPercent: number }
+interface NodeProfileView { label: string; ramGb: number; maxCliAgents: number; localModels: boolean; memoryFloorPercent: number }
 const profileView = (p: NodeProfile): NodeProfileView => ({ label: p.label, ramGb: Math.round(p.ramBytes / 1024 ** 3),
   maxCliAgents: p.maxCliAgents, localModels: p.localModels, memoryFloorPercent: p.memoryFloorPercent });
 

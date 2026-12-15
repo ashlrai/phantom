@@ -12,16 +12,16 @@
 import type { FleetEvalReport } from '../core/fleet/eval-report.js';
 import type { DiffRiskAssessment } from './risk.js';
 
-export const MERGE_CONFIDENCE_SCHEMA = 'merge-confidence/v1' as const;
-export const DEFAULT_MERGE_CONFIDENCE_THRESHOLD = 55;
+const MERGE_CONFIDENCE_SCHEMA = 'merge-confidence/v1' as const;
+const DEFAULT_MERGE_CONFIDENCE_THRESHOLD = 55;
 /** Resolved merges needed before durability history counts as evidence. */
-export const MIN_HISTORY_RESOLVED = 5;
+const MIN_HISTORY_RESOLVED = 5;
 /** A history this durable-poor is a blocker on its own, whatever the diff. */
 const HISTORY_BLOCK_LOWER_BOUND = 0.5;
 const HISTORY_BLOCK_MIN_RESOLVED = 10;
 const WEIGHTS = { diff: 0.5, history: 0.3, ci: 0.2 } as const;
 
-export type MergeCiState = 'clean' | 'failed-checks' | 'unknown';
+type MergeCiState = 'clean' | 'failed-checks' | 'unknown';
 
 export interface MergeHistoryEvidence {
   scope: 'repo' | 'fleet';
@@ -32,7 +32,7 @@ export interface MergeHistoryEvidence {
   lowerBound: number;
 }
 
-export interface MergeConfidenceInput {
+interface MergeConfidenceInput {
   diff: DiffRiskAssessment;
   history?: MergeHistoryEvidence | null;
   ci?: MergeCiState;

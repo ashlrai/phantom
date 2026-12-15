@@ -7,7 +7,7 @@
 import { ageInSeconds } from '../../../lib/relative-time.js';
 import type { CommsStatus } from '../fleet-inbox/comms-status-model.js';
 
-export const DOT_ACTIVE_WINDOW_MINUTES = 60;
+const DOT_ACTIVE_WINDOW_MINUTES = 60;
 export const DOT_NO_READING = 'No reading yet';
 
 export interface DotResourceRow {

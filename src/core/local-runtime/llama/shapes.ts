@@ -25,9 +25,9 @@
 
 import type { LlamaSlotCapacity } from './types.js';
 
-export type RuntimeShapeName = 'plan' | 'execute';
+type RuntimeShapeName = 'plan' | 'execute';
 
-export interface RuntimeShape {
+interface RuntimeShape {
   readonly name: RuntimeShapeName;
   /** `--parallel`. */
   readonly slots: number;
@@ -84,7 +84,7 @@ export function headroomPerAgent(shape: RuntimeShape): number {
   return contextPerAgent(shape) - AGENT_SYSTEM_PROMPT_TOKENS;
 }
 
-export type ReshapeBlock =
+type ReshapeBlock =
   /** Slots are generating right now; a restart would truncate those turns. */
   | { readonly kind: 'busy'; readonly busy: number; readonly detail: string }
   /** The requested shape cannot hold an agent's system prompt. */
@@ -92,7 +92,7 @@ export type ReshapeBlock =
   /** Already in this shape; restarting would cost the turn for nothing. */
   | { readonly kind: 'already'; readonly detail: string };
 
-export interface ReshapeGuardInput {
+interface ReshapeGuardInput {
   readonly target: RuntimeShape;
   /** Live capacity from `/props` and `/slots`. Null when the runtime is down. */
   readonly capacity: LlamaSlotCapacity | null;

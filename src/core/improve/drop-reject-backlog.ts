@@ -112,7 +112,7 @@ export const DROP_REJECT_WINDOW_HOURS = 168;
  * deterministic across runs; a capped listing is stated as a lower
  * bound, never silently trusted.
  */
-export const DROP_REJECT_MAX_DONE_ENTRIES = 5000;
+const DROP_REJECT_MAX_DONE_ENTRIES = 5000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Reason strings are filename-recorded text; flatten, scrub, strip control bytes and cap before use. */
@@ -128,7 +128,7 @@ const SKEW_MS = 300_000;
 /** The fleet's own repository label: rejection evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface DropRejectItemsOptions {
+interface DropRejectItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding leader/drop/done; $ASHLR_RUNS_DIR wins when set. */
@@ -143,21 +143,21 @@ export interface DropRejectItemsOptions {
   now?: Date;
 }
 
-export interface DropRejectTally {
+interface DropRejectTally {
   /** Sanitized recorded text (a raw reason label). */
   text: string;
   count: number;
 }
 
 /** One validated done/ rejection: the bare job id, the recorded reason and when (epoch ms, file mtime). */
-export interface DropRejectRow {
+interface DropRejectRow {
   id: string;
   reason: string;
   atMs: number;
 }
 
 /** One recurring rejection cell: a digit-normalized reason shape claimed by distinct drops. */
-export interface DropRejectCell {
+interface DropRejectCell {
   /** The digit-normalized reason shape (`too-large-8102` → `too-large-#`). */
   shape: string;
   /** Distinct job ids the ingest finished with this reason shape inside the window. */

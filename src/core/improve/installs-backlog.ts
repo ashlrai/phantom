@@ -95,7 +95,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the error-class set is small and closed. */
-export const INSTALLS_MAX_ITEMS = 8;
+const INSTALLS_MAX_ITEMS = 8;
 const INSTALLS_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail for the journal. One ~150-byte line lands per completed
@@ -104,16 +104,16 @@ const INSTALLS_ITEM_HARD_MAX = 25;
  * runs are rare, so 512 KiB retains thousands of attempts — weeks of
  * steady-state history and days even under a release storm.
  */
-export const INSTALLS_TAIL_BYTES = 512 * 1024;
+const INSTALLS_TAIL_BYTES = 512 * 1024;
 /** Adverse rows one cell needs before recurrence is even considered. */
-export const INSTALLS_MIN_ROWS = 6;
+const INSTALLS_MIN_ROWS = 6;
 /**
  * A cell with fewer healthy separators than this needs this many adverse
  * rows outright to count as sustained rather than a burst. At the tick's
  * ≥60 s spacing floor with backoff toward 30 min, a dozen recorded
  * failures cover real hours.
  */
-export const INSTALLS_SUSTAINED_ROWS = 12;
+const INSTALLS_SUSTAINED_ROWS = 12;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The journal's path under the user's home — the writer hardcodes ~/.ashlr-runs, not $ASHLR_RUNS_DIR. */
@@ -124,10 +124,10 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export type InstallOutcome = 'updated' | 'up-to-date' | 'error';
+type InstallOutcome = 'updated' | 'up-to-date' | 'error';
 export type CellKind = 'update-error' | 'rolled-back';
 
-export interface InstallsItemsOptions {
+interface InstallsItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <home>/.ashlr-runs/installs.log — the writer's own path). */
@@ -141,7 +141,7 @@ export interface InstallsItemsOptions {
 /** One validated installs.log row. The journal is undated: `line` is the
  * row's ordinal among the tail's non-empty lines — append order is the
  * only chronology, and it is what the recurrence bars measure. */
-export interface InstallRow {
+interface InstallRow {
   line: number;
   from: string;
   to: string;
@@ -221,7 +221,7 @@ export function parseInstallsJournal(text: string): InstallRow[] {
 }
 
 /** One error class's adverse-row track inside the retained tail. */
-export interface ErrorCell {
+interface ErrorCell {
   slug: string;
   /** Representative recorded error text (first seen for the slug). */
   error: string;
@@ -239,7 +239,7 @@ export interface ErrorCell {
 }
 
 /** The aggregate post-swap failure track — the severity view across classes. */
-export interface RollbackCell {
+interface RollbackCell {
   rows: number;
   /** Error slugs on the rolled-back rows, most frequent first. */
   errors: Array<{ slug: string; count: number }>;
@@ -251,7 +251,7 @@ export interface RollbackCell {
   healthyBetween: number;
 }
 
-export interface InstallFold {
+interface InstallFold {
   /** Every validated row in the retained tail. */
   total: number;
   /** 'updated' + 'up-to-date' rows — the healthy path, context only. */

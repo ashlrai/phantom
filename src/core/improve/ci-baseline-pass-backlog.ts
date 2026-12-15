@@ -86,18 +86,18 @@ import {
 } from './ci-baseline-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's caps. */
-export const CI_BASELINE_BACKLOG_MAX_ITEMS = 10;
+const CI_BASELINE_BACKLOG_MAX_ITEMS = 10;
 const CI_BASELINE_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
-export const CI_BASELINE_MIN_PASSES = 3;
+const CI_BASELINE_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
-export const CI_BASELINE_MIN_DAYS = 2;
+const CI_BASELINE_MIN_DAYS = 2;
 /**
  * Evidence window: wider than the scheduled-pass siblings' 7 days
  * because the analyzer runs on demand — weekly analyses still land
  * three passes inside three weeks.
  */
-export const CI_BASELINE_WINDOW_HOURS = 504;
+const CI_BASELINE_WINDOW_HOURS = 504;
 /**
  * Bounded tail read; rows are small and the on-demand cadence writes
  * at most a handful a day, so a mebibyte keeps months of margin.
@@ -129,7 +129,7 @@ const TALLY_KEYS = ['groups', 'sharedBaseline', 'masterFail', 'prsUnknown', 'mas
 
 const PASS_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 
-export interface CiBaselineItemsOptions {
+interface CiBaselineItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-ci-baseline.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -160,7 +160,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 // ---------------------------------------------------------------------------
 
 /** One projected pass row: the journal's {v:1, at, repo, state, signals[], detail, tallies} flattened for the fold. */
-export interface CiBaselinePassRow {
+interface CiBaselinePassRow {
   atMs: number;
   /** Repository the analysis described — rows fold only on an exact match with the backlog target. */
   repo: string;
@@ -274,7 +274,7 @@ function effectiveSignals(row: CiBaselinePassRow): readonly string[] {
     : [...row.signals, CI_BASELINE_MASTER_UNPROVEN];
 }
 
-export interface CiBaselineFold {
+interface CiBaselineFold {
   /** Per-signal accumulators for in-window rows of the target repo. */
   cells: Map<string, SignalAccum>;
   /** Valid pass rows seen inside the window for the target repo. */
@@ -298,7 +298,7 @@ export interface CiBaselineFold {
  * still-flagged one keeps its cell. Error rows never mark absence:
  * they are not complete evidence.
  */
-export function foldCiBaselinePasses(
+function foldCiBaselinePasses(
   rows: readonly CiBaselinePassRow[],
   repo: string,
   nowMs: number,
@@ -359,7 +359,7 @@ export function foldCiBaselinePasses(
  * pass". A signal seen only on error rows still needs its own bars;
  * rows are adverse rows carrying the signal, whatever the pass state.
  */
-export function ciBaselineCells(fold: CiBaselineFold): SignalAccum[] {
+function ciBaselineCells(fold: CiBaselineFold): SignalAccum[] {
   return [...fold.cells.values()]
     .filter((accum) => {
       if (accum.rows < CI_BASELINE_MIN_PASSES || accum.days.size < CI_BASELINE_MIN_DAYS) return false;

@@ -62,11 +62,11 @@ const EFFECT_KEYS = [
   'files', 'learning', 'merges', 'pins', 'proposals', 'providers', 'publications', 'releases',
 ] as const;
 
-export type LocusWorkspaceIdentityPostureV1 = 'ready' | 'protected' | 'unsafe' | 'unknown';
-export type LocusWorkspacePinPostureV1 = 'absent' | 'valid' | 'frozen' | 'expired' | 'invalid' | 'unknown';
-export type LocusAuthorityAnchorObservationV1 = 'verified' | 'unverified' | 'unavailable';
-export type LocusWorkspacePolicyStateV1 = 'valid' | 'missing' | 'invalid';
-export type LocusApprovalStoreStateV1 = 'healthy' | 'degraded' | 'unavailable';
+type LocusWorkspaceIdentityPostureV1 = 'ready' | 'protected' | 'unsafe' | 'unknown';
+type LocusWorkspacePinPostureV1 = 'absent' | 'valid' | 'frozen' | 'expired' | 'invalid' | 'unknown';
+type LocusAuthorityAnchorObservationV1 = 'verified' | 'unverified' | 'unavailable';
+type LocusWorkspacePolicyStateV1 = 'valid' | 'missing' | 'invalid';
+type LocusApprovalStoreStateV1 = 'healthy' | 'degraded' | 'unavailable';
 
 export interface LocusWorkspaceIdentityObservationV1 {
   schemaVersion: 1;
@@ -197,7 +197,7 @@ export interface ExternalLocusWorkspaceIdentityObservationV1 {
   observationDigest: string;
 }
 
-export type ExternalLocusWorkspaceIdentityIssueV1 =
+type ExternalLocusWorkspaceIdentityIssueV1 =
   | 'invalid-bytes'
   | 'oversized-observation'
   | 'non-canonical-json'
@@ -213,7 +213,7 @@ export type ExternalLocusWorkspaceIdentityIssueV1 =
   | 'stale-observation'
   | 'observation-digest-mismatch';
 
-export type ExternalLocusWorkspaceIdentityResultV1 =
+type ExternalLocusWorkspaceIdentityResultV1 =
   | { ok: true; observation: ExternalLocusWorkspaceIdentityObservationV1; issues: [] }
   | { ok: false; observation: null; issues: [ExternalLocusWorkspaceIdentityIssueV1] };
 

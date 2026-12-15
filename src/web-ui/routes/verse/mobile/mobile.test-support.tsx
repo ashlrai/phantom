@@ -84,7 +84,7 @@ export function needsItem(partial: Partial<NeedsYouItem> = {}): NeedsYouItem {
   };
 }
 
-export function mobileContext(overrides: Partial<MobileContextValue> = {}): MobileContextValue {
+function mobileContext(overrides: Partial<MobileContextValue> = {}): MobileContextValue {
   const activity = overrides.activity ?? activityState(activityResponse());
   return {
     ...BOOT_CONTEXT,

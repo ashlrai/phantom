@@ -82,7 +82,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; at most one verdict per kind per host. */
-export const TUNABLES_COUNT_MAX_ITEMS = 8;
+const TUNABLES_COUNT_MAX_ITEMS = 8;
 const TUNABLES_COUNT_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const TUNABLES_COUNT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -92,7 +92,7 @@ export const TUNABLES_COUNT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * than the evaluation time is corrupt or replayed evidence and never
  * reaches a verdict.
  */
-export const TUNABLES_COUNT_FUTURE_SKEW_MS = 60_000;
+const TUNABLES_COUNT_FUTURE_SKEW_MS = 60_000;
 /** Census rows one growth verdict needs inside the window… */
 export const TUNABLES_COUNT_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -121,7 +121,7 @@ export const TUNABLES_COUNT_OVERRIDE_MAX_SHARE = 0.02;
  * window ~90 KB, so 2 MiB covers months of history and truncation is
  * stated as a lower bound when the tail still cuts.
  */
-export const TUNABLES_COUNT_TAIL_BYTES = 2 * 1024 * 1024;
+const TUNABLES_COUNT_TAIL_BYTES = 2 * 1024 * 1024;
 /** The journal's path inside the fleet runs dir. */
 const TUNABLES_COUNT_LEDGER_RELATIVE = join('ledger', 'tunables-count.jsonl');
 /** The only schema tag the fold accepts — anything else is not this writer's row. */
@@ -144,7 +144,7 @@ const MAX_TOP_FILES = 10;
 const MAX_DELTA_DETAILS = 3;
 const MAX_FILE_DETAILS = 3;
 
-export type TunablesCountKind =
+type TunablesCountKind =
   /** The hit census grew ≥ TUNABLES_COUNT_GROWTH_MIN first→last inside the window. */
   | 'census-growth'
   /** The freshest embedded precision check is stale and outgrown by the latest census. */
@@ -153,7 +153,7 @@ export type TunablesCountKind =
   | 'override-gap';
 
 /** The embedded `ashlr.tunables-precision/v1` hand-check snapshot, validated. */
-export interface TunablesPrecision {
+interface TunablesPrecision {
   /** `checked_at` parsed to epoch ms — the check's own timestamp. */
   checkedAtMs: number;
   /** `checked_at` verbatim, for prompt evidence. */
@@ -174,7 +174,7 @@ export interface TunablesPrecision {
 }
 
 /** One validated census row inside the ledger tail. */
-export interface TunablesCountRow {
+interface TunablesCountRow {
   atMs: number;
   utcDay: string;
   /** Recorded host alias; 'unknown' when absent or outside the identifier shape. */
@@ -344,7 +344,7 @@ export function parseTunablesCountLedger(text: string): TunablesCountRow[] {
 // ---------------------------------------------------------------------------
 
 /** One recorded first→last delta inside a breakdown map. */
-export interface TunablesCountDelta {
+interface TunablesCountDelta {
   /** Repo name or category key the delta belongs to. */
   key: string;
   from: number;
@@ -353,7 +353,7 @@ export interface TunablesCountDelta {
 }
 
 /** The fold's output: at most three verdicts per recorded host. */
-export type TunablesCountVerdict =
+type TunablesCountVerdict =
   | {
       kind: 'census-growth';
       host: string;
@@ -659,7 +659,7 @@ function verdictItem(v: TunablesCountVerdict, repo: string, truncated: boolean):
   };
 }
 
-export interface TunablesCountItemsOptions {
+interface TunablesCountItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Ledger override (default: <runsDir>/ledger/tunables-count.jsonl). */

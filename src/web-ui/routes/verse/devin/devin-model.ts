@@ -227,7 +227,7 @@ export function waitingTasks(tasks: readonly DevinTaskV1[]): DevinTaskV1[] {
   return tasks.filter((task) => task.state === 'blocked' && task.sessionId !== null).slice(0, 5);
 }
 
-export interface RunInDevinInputs {
+interface RunInDevinInputs {
   overview: DevinOverviewResponse | null;
   overviewReason: string | null;
   repo: string | null;

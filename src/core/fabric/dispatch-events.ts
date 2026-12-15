@@ -30,7 +30,7 @@ export interface DispatchEvent {
   message: string;
 }
 
-export type DispatchEventParseResult =
+type DispatchEventParseResult =
   | { ok: true; event: DispatchEvent }
   | { ok: false; reason: 'empty' | 'invalid-format' | 'invalid-timestamp' };
 
@@ -80,7 +80,7 @@ export function parseDispatchEventLine(line: string): DispatchEventParseResult {
   return { ok: true, event: { timestamp, at: new Date(ms).toISOString(), kind, message } };
 }
 
-export interface DispatchEventsReport {
+interface DispatchEventsReport {
   /** Matching events in file order, at most DISPATCH_EVENTS_MAX (the newest). */
   events: DispatchEvent[];
   /** Older matching events dropped by the bound. */
@@ -104,7 +104,7 @@ export async function defaultDispatchEventsPath(runsDir = join(homedir(), '.ashl
   return candidates[0];
 }
 
-export interface ReadDispatchEventsOptions {
+interface ReadDispatchEventsOptions {
   path?: string;
   /** Inclusive lower bound: an ISO timestamp with a timezone. */
   since?: string;

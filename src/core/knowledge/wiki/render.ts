@@ -282,7 +282,7 @@ const PAGE_SYSTEM_PROMPT = [
   'Respond with a JSON object: {"markdown": "<the page body in GitHub-flavoured Markdown>"}.',
 ].join('\n');
 
-export interface PagePrompt {
+interface PagePrompt {
   system: string;
   user: string;
   chars: number;

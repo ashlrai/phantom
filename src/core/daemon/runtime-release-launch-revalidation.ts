@@ -131,7 +131,7 @@ interface StageObservation {
   stagedTreeIdentity: string;
 }
 
-export interface RuntimeReleaseImmutableStagedTreeOptions {
+interface RuntimeReleaseImmutableStagedTreeOptions {
   declaredInterpreterPath: string;
   declaredInterpreterVersion: string;
   dependencyRoot: string;
@@ -142,7 +142,7 @@ export interface RuntimeReleaseImmutableStagedTreeOptions {
   packageRoot: string;
 }
 
-export interface RuntimeReleaseImmutableStagedTreeReceiptV2 {
+interface RuntimeReleaseImmutableStagedTreeReceiptV2 {
   algorithm: 'sha256';
   assurance: 'immutable-staged-tree-observation-only';
   authority: {
@@ -177,7 +177,7 @@ export interface RuntimeReleaseImmutableStagedTreeReceiptV2 {
   stagedTreeIdentity: string;
 }
 
-export type ObserveRuntimeReleaseImmutableStagedTreeResult =
+type ObserveRuntimeReleaseImmutableStagedTreeResult =
   | {
     ok: true;
     canonicalJson: string;
@@ -268,7 +268,7 @@ export interface RuntimeReleaseLaunchObservationReceiptV2 {
   };
 }
 
-export type ObserveRuntimeReleaseLaunchInputsResult =
+type ObserveRuntimeReleaseLaunchInputsResult =
   | {
     ok: true;
     canonicalJson: string;

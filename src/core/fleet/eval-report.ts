@@ -72,7 +72,7 @@ import type {
 
 export const FLEET_EVAL_REPORT_SCHEMA = 'fleet.eval-report.v1' as const;
 /** Adverse post-merge observation window; shared with the one-ask reward. */
-export const FLEET_EVAL_OBSERVATION_WINDOW_MS = ONE_ASK_REWARD_WINDOW_MS;
+const FLEET_EVAL_OBSERVATION_WINDOW_MS = ONE_ASK_REWARD_WINDOW_MS;
 export const DEFAULT_EVAL_DAYS = 7;
 export const MAX_EVAL_DAYS = 90;
 const MAX_ROWS = 250_000;
@@ -117,7 +117,7 @@ export interface EvalBreakageJoin {
   truncated: boolean;
 }
 
-export interface FleetEvalReportInput {
+interface FleetEvalReportInput {
   /** metrics/jobs.jsonl contents — full text or the newest bounded tail; null when the ledger is absent/unreadable. */
   jobsText: string | EvalReportJobsRead | null;
   /** gh-shaped merged-PR exports; each entry is a JSON array or JSONL text. */
@@ -178,7 +178,7 @@ export interface FleetEvalReportInput {
 // Report shape
 // ---------------------------------------------------------------------------
 
-export type MergeDurability = 'reverted' | 'regressed' | 'followed-up' | 'stable' | 'pending' | 'unobserved';
+type MergeDurability = 'reverted' | 'regressed' | 'followed-up' | 'stable' | 'pending' | 'unobserved';
 export type CheckState = 'clean' | 'failed-checks' | 'unknown';
 
 export interface EvalPullRequest {
@@ -508,7 +508,7 @@ export interface OutcomeRow {
 }
 
 /** A windowed activity event attributed to a lane/tier/model/area when the row or its job carries one. */
-export interface ActivityEvent {
+interface ActivityEvent {
   kind: 'launch' | 'finish' | 'publish' | 'merged' | 'closed';
   jobId: string | null;
   lane: string | null;

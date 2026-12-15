@@ -11,7 +11,7 @@ import { projectWasteRisk, type WasteRiskProjection } from '../core/resources/wa
 const SCHEMA = 'fleet.waste-risk.mcp.v1' as const;
 const RANK = { high: 0, medium: 1, low: 2, unknown: 3 } as const;
 
-export interface FleetWasteRiskV1 {
+interface FleetWasteRiskV1 {
   schema: typeof SCHEMA;
   generatedAt: string;
   lanes: WasteRiskProjection[];

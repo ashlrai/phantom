@@ -41,7 +41,7 @@ import {
  */
 export const CI_RECEIPT_SELECT_MAX_INPUT_BYTES = 8 * 1024 * 1024;
 
-export type CiReceiptSelectReportParse =
+type CiReceiptSelectReportParse =
   | { ok: true; entries: CiReceiptAwaitBatchEntry[] }
   | { ok: false; reason: string };
 
@@ -86,7 +86,7 @@ export function parseCiReceiptAwaitBatchReport(text: string): CiReceiptSelectRep
   return { ok: true, entries };
 }
 
-export type CiReceiptSelectResult =
+type CiReceiptSelectResult =
   | { ok: true; prior: CiResumePrior }
   | { ok: false; reason: string; untrusted?: boolean };
 

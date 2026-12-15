@@ -6,7 +6,7 @@ export const JOB_PRECHECK_BATCH_MAX = 20;
 export type JobPrecheckReport = Awaited<ReturnType<typeof precheckJob>>;
 
 /** Exactly one of report/error is set. An error is never a verdict. */
-export interface JobPrecheckBatchEntry {
+interface JobPrecheckBatchEntry {
   file: string;
   report?: JobPrecheckReport;
   error?: string;
@@ -25,13 +25,13 @@ export interface JobPrecheckCollision {
   files: string[];
 }
 
-export interface JobPrecheckBatchResult {
+interface JobPrecheckBatchResult {
   entries: JobPrecheckBatchEntry[];
   counts: JobPrecheckBatchCounts;
   collisions: JobPrecheckCollision[];
 }
 
-export interface JobPrecheckBatchDeps {
+interface JobPrecheckBatchDeps {
   readFile: (path: string) => Promise<string>;
   git: JobPrecheckGit;
   jobIdForFile?: (file: string) => string | undefined;

@@ -93,7 +93,7 @@ const MODEL_RADAR_ITEM_HARD_MAX = 25;
  * so one week gives a weekly owner review cadence first claim on the
  * note before the fleet drains it.
  */
-export const MODEL_RADAR_REVIEW_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
+const MODEL_RADAR_REVIEW_GRACE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on note timestamps, same convention the sibling folds tolerate. */
 const MODEL_RADAR_FUTURE_SKEW_MS = 60_000;
 /** The title prefix fileModelRadarProposals stamps on every radar note. */
@@ -117,7 +117,7 @@ const PROMPT_NOTES_MAX = 4;
 /** The fleet's own repository label: radar evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface ModelRadarItemsOptions {
+interface ModelRadarItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Most items one call emits (default MODEL_RADAR_BACKLOG_MAX_ITEMS, hard-capped). */

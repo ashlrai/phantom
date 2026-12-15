@@ -126,7 +126,7 @@ const MAX_PROMPT_KEYS = 4;
 /** The fleet's own repository label: detector evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface SelfAwareWorkItemsOptions {
+interface SelfAwareWorkItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/incident-lane.jsonl and ledger/rq-outbox.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -142,12 +142,12 @@ export interface SelfAwareWorkItemsOptions {
 }
 
 /** The fold classes; they need different fixes so they never share a cell. */
-export type SelfAwareWorkClass =
+type SelfAwareWorkClass =
   | 'release-draft' | 'launchd-exit' | 'launchd-runs' | 'launchd' | 'install-hash'
   | 'lane-stall' | 'host-load' | 'release-autorun' | 'mergedrop' | 'other';
 
 /** One validated incident-lane row: when it happened (epoch ms), the writer's event and detail. */
-export interface SelfAwareWorkEvent {
+interface SelfAwareWorkEvent {
   event: 'queued' | 'launched' | 'done' | 'ended' | 'closed' | 'requeued' | 'report';
   /** The lane key verbatim (slug + '-' + 8-hex detector-key hash). */
   key: string;
@@ -157,7 +157,7 @@ export interface SelfAwareWorkEvent {
 }
 
 /** One validated rq-outbox row reduced to its enrichment fields, indexed by truncated slug. */
-export interface SelfAwareOutboxEntry {
+interface SelfAwareOutboxEntry {
   /** Outbox slug truncated to the lane-key slug width — the join key. */
   slug: string;
   /** The raw detector key verbatim (e.g. 'd:claude', 'g:v3.30.51:…'). */
@@ -169,7 +169,7 @@ export interface SelfAwareOutboxEntry {
 }
 
 /** One incident key's recorded work lifecycle inside the window. */
-export interface SelfAwareWorkKey {
+interface SelfAwareWorkKey {
   cls: SelfAwareWorkClass;
   /** Lane key verbatim. */
   key: string;
@@ -205,7 +205,7 @@ export interface SelfAwareWorkKey {
 }
 
 /** One (kind, class) emit candidate: the class's recorded tallies plus the keys that drive the prompt. */
-export interface SelfAwareWorkCell {
+interface SelfAwareWorkCell {
   cls: SelfAwareWorkClass;
   keys: number;
   queuedNew: number;
@@ -244,7 +244,7 @@ export interface SelfAwareWorkCell {
 }
 
 /** The emit kinds; each is its own backlog item per class. */
-export type SelfAwareWorkKind = 'empty-outcome' | 'churn' | 'unlaunched';
+type SelfAwareWorkKind = 'empty-outcome' | 'churn' | 'unlaunched';
 
 /** The repository name both vocabularies record: the last path segment, lowercased. */
 function fleetRepoName(repo: string): string {

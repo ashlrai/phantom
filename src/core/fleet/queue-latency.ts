@@ -26,8 +26,8 @@ export interface QueueLatencyPr {
 }
 export interface QueueLatencyInput { prs: QueueLatencyPr[] }
 
-export interface StageDelay { stage: QueueStage; label: string; count: number; median_s: number | null; max_s: number | null }
-export interface QueueLatencyRow {
+interface StageDelay { stage: QueueStage; label: string; count: number; median_s: number | null; max_s: number | null }
+interface QueueLatencyRow {
   repo: string; number: number; stage: QueueStage; waiting_s: number; wait_cause: MergeWaitCause | null;
   /** The step this PR has spent the longest in, finished or ongoing. */
   slowest_stage: QueueStage;

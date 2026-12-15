@@ -9,7 +9,7 @@
 
 export type JobTailStatus = 'unknown' | 'finished' | 'no-log' | 'live';
 
-export interface JobWordsInput {
+interface JobWordsInput {
   job?: string | null;
   state?: string | null;
   lane?: string | null;
@@ -20,7 +20,7 @@ export interface JobWordsInput {
   sources?: Partial<Record<string, string | null>> | null;
 }
 
-export interface JobWords {
+interface JobWords {
   status: JobTailStatus;
   /** One sentence for a human; null while a live log is the answer. */
   text: string | null;
@@ -71,7 +71,7 @@ export function describeJob(d: JobWordsInput, nowMs: number): JobWords {
   return { status: 'live', showLog: true, text: null };
 }
 
-export type JobLineKind = 'say' | 'tool' | 'result' | 'error';
+type JobLineKind = 'say' | 'tool' | 'result' | 'error';
 
 const ERROR_LINE = /\b(error|failed|failure|fatal|exception|traceback|panic)\b/i;
 const TOOL_LINE = /^(?:[$>]\s|\[?(?:tool|exec|bash|shell|read|edit|write|grep|glob|apply_patch)\b)/i;

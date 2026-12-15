@@ -21,7 +21,7 @@ import { WORK_WINDOWS, workBoard, type WorkBoard, type WorkWindow } from '../mod
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './lane-work.module.css';
 
-export interface LaneWorkState {
+interface LaneWorkState {
   board: WorkBoard;
   hours: WorkWindow;
   setHours: (next: WorkWindow) => void;

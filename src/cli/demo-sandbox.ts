@@ -47,7 +47,7 @@ import { dirname, join, resolve } from 'node:path';
 import { unenroll } from '../core/sandbox/policy.js';
 import { sweepRepoSandboxes } from '../core/sandbox/worktree.js';
 
-export interface DemoDisposeResult {
+interface DemoDisposeResult {
   /** True only when policy removal completed while outward mutations were quiesced. */
   readonly unenrolled: boolean;
   /** All requested removals completed; intentionally kept directories count as complete. */
@@ -78,7 +78,7 @@ export interface DemoContext {
 }
 
 /** Options for {@link makeDemoContext}. */
-export interface MakeDemoContextOptions {
+interface MakeDemoContextOptions {
   /**
    * When true (`ashlr demo --no-cleanup`), dispose() still unenrolls + restores
    * env but does NOT rm -rf the tmp dir — it is kept (still under os.tmpdir())

@@ -79,10 +79,10 @@ import { realHome } from '../real-home.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is channel × signal. */
-export const DELIVERY_RECEIPTS_BACKLOG_MAX_ITEMS = 8;
+const DELIVERY_RECEIPTS_BACKLOG_MAX_ITEMS = 8;
 const DELIVERY_RECEIPTS_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const DELIVERY_RECEIPTS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DELIVERY_RECEIPTS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const DELIVERY_RECEIPTS_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows a cell needs inside the window before its recurrence counts. */
@@ -145,9 +145,9 @@ const DESIGNED_REASONS = new Set([
   'iMessage is loopback-only and stays disabled until the local bridge is selected.',
 ]);
 
-export type DeliverySignal = 'transport-refused' | 'no-transport' | 'owner-policy' | 'unclassified';
+type DeliverySignal = 'transport-refused' | 'no-transport' | 'owner-policy' | 'unclassified';
 
-export interface DeliveryReceiptsItemsOptions {
+interface DeliveryReceiptsItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(fixedOwnerRunsDir(), 'leader', 'delivery-receipts.jsonl')). */
@@ -163,7 +163,7 @@ export interface DeliveryReceiptsItemsOptions {
 }
 
 /** One validated ledger row. */
-export interface DeliveryReceiptRow {
+interface DeliveryReceiptRow {
   /** The outbound message's id — counted, never emitted. */
   messageId: string;
   channel: string;
@@ -263,7 +263,7 @@ export function parseDeliveryReceiptJournal(text: string): { rows: DeliveryRecei
 // Fold — one pass over the ledger tail
 // ---------------------------------------------------------------------------
 
-export interface DeliveryReceiptsFold {
+interface DeliveryReceiptsFold {
   /** In-window on-contract dated rows — the share/context denominator. */
   rows: number;
   /** In-window 'delivered' rows — the healthy path, context only. */
@@ -331,7 +331,7 @@ export function foldDeliveryReceiptRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface DeliveryReceiptsCell {
+interface DeliveryReceiptsCell {
   channel: string;
   signal: DeliverySignal;
   /** In-window adverse rows. */

@@ -12,7 +12,7 @@ export interface LocalLaneRow {
   heldReason: string | null;
 }
 
-export interface LocalSlotsView {
+interface LocalSlotsView {
   quotaText: 'No quota · runs on this Mac';
   slotsText: string | null;
   heldText: string | null;

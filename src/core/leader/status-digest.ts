@@ -12,7 +12,7 @@ import { scrubSecrets } from '../util/scrub.js';
 
 export type Fact<T> = { ok: true; value: T } | { ok: false; reason: string };
 
-export interface StatusDigestLane { lane: string; running: number; target: number; held: boolean; heldReason: string | null }
+interface StatusDigestLane { lane: string; running: number; target: number; held: boolean; heldReason: string | null }
 
 /** Durable bus work-claim counts at `asOfMs` (completion is a claim state, not verified work). */
 export interface StatusDigestWorkClaims { live: number; completed: number; expired: number; owners: number; asOfMs: number }
@@ -73,7 +73,7 @@ function age(ms: number | null): string {
   return `${Math.floor(minutes / 1440)}d ago`;
 }
 
-export function truncateP0(text: string): string {
+function truncateP0(text: string): string {
   const clean = scrubSecrets(text).replace(/\s+/g, ' ').trim();
   return clean.length > TOP_P0_MAX_CHARS ? `${clean.slice(0, TOP_P0_MAX_CHARS - 1)}…` : clean;
 }

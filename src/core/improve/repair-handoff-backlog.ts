@@ -118,20 +118,20 @@ import { scrubSecrets } from '../util/scrub.js';
 export const REPAIR_HANDOFF_BACKLOG_MAX_ITEMS = 8;
 const REPAIR_HANDOFF_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const REPAIR_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const REPAIR_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const REPAIR_HANDOFF_FUTURE_SKEW_MS = 60_000;
 /** Distinct parent work items a cell needs inside the window before its recurrence counts. */
 export const REPAIR_HANDOFF_MIN_UNITS = 3;
 /** Distinct UTC days those items must span — recurring means recorded across days. */
-export const REPAIR_HANDOFF_MIN_DAYS = 2;
+const REPAIR_HANDOFF_MIN_DAYS = 2;
 /**
  * Bounded tail per journal file. Rows run ~0.7-2 KB (the writer's own
  * MAX_ROW_BYTES is 2,048) and repair handoffs are sparse — a week of
  * fleet failures fits comfortably; a contract-violating larger file
  * still folds its newest rows with lower-bound counts.
  */
-export const REPAIR_HANDOFF_TAIL_BYTES = 4 * 1024 * 1024;
+const REPAIR_HANDOFF_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal file names the writer produces under <home>/.ashlr/fleet/. */
 const V1_FILE = 'repair-handoffs.jsonl';
 const V2_FILE = 'repair-handoffs-v2.jsonl';
@@ -146,7 +146,7 @@ const MAX_EXAMPLES = 3;
 /** Distinct tier/source tallies quoted inside one prompt. */
 const MAX_PROMPT_TALLIES = 4;
 
-export interface RepairHandoffItemsOptions {
+interface RepairHandoffItemsOptions {
   /** Backlog target in owner/name form; cells emit only when the row's repo basename matches its name. */
   repo: string;
   /** Fleet journal directory override (default: <home>/.ashlr/fleet — the writer's own resolution). */
@@ -162,7 +162,7 @@ export interface RepairHandoffItemsOptions {
 }
 
 /** The parent outcomes the writer's eligibility fold records; kind is their deterministic partition. */
-export type RepairHandoffOutcome = 'proposal-capture-error' | 'gate-blocked' | 'empty-diff';
+type RepairHandoffOutcome = 'proposal-capture-error' | 'gate-blocked' | 'empty-diff';
 export type RepairHandoffKind = 'capture-repair' | 'no-diff-reslice';
 
 /** One validated handoff observation inside the evidence window. */
@@ -365,14 +365,14 @@ export function parseRepairHandoffLedger(text: string): { rows: RepairHandoffRow
   return { rows, invalidRows };
 }
 
-export interface RepairHandoffTally {
+interface RepairHandoffTally {
   /** Sanitized recorded text (a tier or source label). */
   text: string;
   count: number;
 }
 
 /** One (repo, outcome, backend) cell: distinct parents needing repair plus the recorded detail the prompt quotes. */
-export interface RepairHandoffCell {
+interface RepairHandoffCell {
   repoName: string;
   parentOutcome: RepairHandoffOutcome;
   /** Recorded backend label, or 'unrecorded' when the rows carry no backend provenance. */

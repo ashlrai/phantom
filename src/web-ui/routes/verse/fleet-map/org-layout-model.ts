@@ -18,9 +18,9 @@ export function saveMapLayout(mode: MapLayoutMode): void {
 }
 
 /** A planner line inside the guardian or loops box: the boxes hold text, not map nodes. */
-export interface OrgBoxMember { id: string; label: string; state: string }
-export interface OrgBox { id: string; label: string; counts: OrgGroupCounts; members?: OrgBoxMember[]; x: number; y: number; width: number; height: number }
-export interface OrgLayout extends MapLayout { boxes: OrgBox[] }
+interface OrgBoxMember { id: string; label: string; state: string }
+interface OrgBox { id: string; label: string; counts: OrgGroupCounts; members?: OrgBoxMember[]; x: number; y: number; width: number; height: number }
+interface OrgLayout extends MapLayout { boxes: OrgBox[] }
 
 const LINE = 22, PAD = 16, GAP = 12, HEADER = 34, BOX_W = NODE_W + 24, BAND = 40, COLUMN = 156;
 

@@ -11,7 +11,7 @@ import type { ApiModule } from './api-modules.js';
 export const VERSE_FLEET_BRIDGE_CHECK_PATH = '/api/verse/fleet/runtime-identity/bridge-check';
 export const BRIDGE_CHECK_TIMEOUT_MS = 8_000;
 
-export interface FleetBridgeCheckApiDeps {
+interface FleetBridgeCheckApiDeps {
   /** Verdict reader; injected in tests. Default: readFleetBridgeCheck(). */
   read?: () => Promise<unknown> | unknown;
   /** Clock seam for the fallback asOf. */

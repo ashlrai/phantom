@@ -100,7 +100,7 @@ const STRAY_STOP_ITEM_HARD_MAX = 25;
  */
 export const STRAY_STOP_RECURRING = 3;
 /** Evidence window: three days of stray stops gives recurring patterns room without letting stale interventions linger. */
-export const STRAY_STOP_WINDOW_HOURS = 72;
+const STRAY_STOP_WINDOW_HOURS = 72;
 /** Bounded tail for the stop ledger; a row is ~120 bytes so this covers thousands of stops. */
 const STRAY_STOPS_TAIL_BYTES = 512 * 1024;
 /** Ledger file name at the runs dir root — the writer's own default path's basename. */
@@ -120,7 +120,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The writer's own result vocabulary (StrayStopResultV1). */
 const STRAY_RESULTS = new Set(['signalled', 'already-gone']);
 
-export interface StrayStopItemsOptions {
+interface StrayStopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding stray-stops.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -144,14 +144,14 @@ export interface StrayStopRecord {
   atMs: number;
 }
 
-export interface StrayStopTally {
+interface StrayStopTally {
   /** Sanitized recorded text (a repo label or result). */
   text: string;
   count: number;
 }
 
 /** One lane cell: distinct jobs that leaked stray processes plus the recorded detail the prompt quotes. */
-export interface StrayStopCell {
+interface StrayStopCell {
   /** Sanitized recorded lane label. */
   lane: string;
   /** Distinct job ids with a recorded stray stop inside the window. */

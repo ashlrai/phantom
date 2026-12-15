@@ -13,7 +13,7 @@ export const PANE_SECTIONS = [
   { id: 'fleet', label: 'Fleet' },
 ] as const;
 
-export type PaneSectionId = (typeof PANE_SECTIONS)[number]['id'];
+type PaneSectionId = (typeof PANE_SECTIONS)[number]['id'];
 
 const SECTION_BY_PANE: Readonly<Record<string, PaneSectionId>> = {
   'leader-thread': 'chat', 'leader-journal': 'chat',

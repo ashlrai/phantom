@@ -14,7 +14,7 @@ import { IconChevronDown } from '../../../components/primitives/icons.js';
 import type { FlowTarget } from '../multimodel/multimodel-flows.js';
 import styles from './ChangesPanel.module.css';
 
-export interface ReReviewMenuProps {
+interface ReReviewMenuProps {
   seats: ReadonlyArray<FlowTarget & { ready: boolean }>;
   onPick: (seat: FlowTarget) => void;
   disabled?: boolean;

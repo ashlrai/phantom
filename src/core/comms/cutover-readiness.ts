@@ -25,7 +25,7 @@ import { checkIMessagePath, type IMessagePathDeps } from './imessage-path-check.
 
 export const CUTOVER_READINESS_SCHEMA = 'fleet.comms-cutover-readiness.v1';
 export type CutoverState = 'ready' | 'blocked' | 'unsupported' | 'unverified';
-export interface CutoverCapability {
+interface CutoverCapability {
   state: CutoverState;
   reason: string;
   nextStep: string;
@@ -35,7 +35,7 @@ export interface CutoverCapability {
 export type IMessagePathReport = ReturnType<typeof checkIMessagePath>;
 type Finding = IMessagePathReport['platform'];
 
-export interface CommsCutoverCapabilities {
+interface CommsCutoverCapabilities {
   emailPolling: CutoverCapability;
   emailOutbox: CutoverCapability;
   ownerImessageIntake: CutoverCapability;

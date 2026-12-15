@@ -21,7 +21,7 @@ import {
 import type { WorkResultOutcome } from './bus-v2-schema.js';
 
 /** The `readAgentInbox` page filters a follow stream applies, minus the paging fields. */
-export interface AgentBusFollowFilters {
+interface AgentBusFollowFilters {
   /** Keep only `note`/`context` bodies carrying that v2 thread label. */
   thread?: string;
   /** Keep only mail one sender identity wrote — handle, `agent:` address, stable id or alias. */

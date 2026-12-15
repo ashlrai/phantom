@@ -26,12 +26,12 @@ const entrySchema = z.object({
   outcome: z.enum(['success', 'failed', 'partial']), approach: z.string().min(1),
   created_at: z.string().datetime(),
 });
-export type EpisodicEntry = z.infer<typeof entrySchema>;
+type EpisodicEntry = z.infer<typeof entrySchema>;
 export type EpisodicWrite = Pick<EpisodicEntry, 'task_class' | 'repo' | 'claim' | 'evidence' | 'outcome' | 'approach'> & {
   repo_dir: string; files: string[];
 };
-export interface EpisodicQuery { repo: string; repo_dir: string; task_class: string; files: string[] }
-export interface EpisodicRetrieval {
+interface EpisodicQuery { repo: string; repo_dir: string; task_class: string; files: string[] }
+interface EpisodicRetrieval {
   entries: EpisodicEntry[];
   rejected: { id: string; reason: 'stale'; files: { path: string; reason: 'blob-changed' | 'file-deleted' }[] }[];
 }

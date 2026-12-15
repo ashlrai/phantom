@@ -18,21 +18,21 @@ import { parseSince } from '../fleet/agent-messages.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 
 /** Largest `limit` the endpoint accepts; the same bound `fleet_comms_inbox` applies to its `limit` arg. */
-export const UNIFIED_INBOX_QUERY_LIMIT_MAX = 200;
-export const UNIFIED_INBOX_QUERY_LIMIT_DEFAULT = 50;
+const UNIFIED_INBOX_QUERY_LIMIT_MAX = 200;
+const UNIFIED_INBOX_QUERY_LIMIT_DEFAULT = 50;
 
 /** The query keys the read accepts — the CLI/MCP filter dimensions plus `limit`. */
 export const UNIFIED_INBOX_QUERY_PARAMS = [
   'limit', 'source', 'kind', 'severity', 'priority', 'blocking', 'id', 'job', 'key', 'repo', 'since', 'before', 'contains', 'channel', 'topic',
 ] as const;
 
-export interface UnifiedInboxQuery {
+interface UnifiedInboxQuery {
   limit: number;
   /** Present only when at least one view dimension was supplied. */
   filter?: UnifiedInboxFilter;
 }
 
-export type UnifiedInboxQueryResult =
+type UnifiedInboxQueryResult =
   | { ok: true; query: UnifiedInboxQuery }
   | { ok: false; error: string };
 

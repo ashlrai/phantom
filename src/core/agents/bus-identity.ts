@@ -32,7 +32,7 @@ export const AGENT_REGISTRY_MAX_BYTES = 256 * 1024;
 export const AGENT_REGISTRY_MAX_IDENTITIES = 256;
 export const AGENT_REGISTRY_MAX_CHANNELS = 64;
 export const AGENT_MAX_ALIASES = 16;
-export const AGENT_MAX_RUNTIMES = 16;
+const AGENT_MAX_RUNTIMES = 16;
 export const CHANNEL_MAX_MEMBERS = 64;
 /** DM routing label prefix. `agent:<handle>` is the address every adapter writes to. */
 export const AGENT_ADDRESS_PREFIX = 'agent:';
@@ -64,16 +64,16 @@ const modelSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}(?![\s\S
   .refine(credentialFree, 'credential-shaped model');
 const epochMs = z.number().int().nonnegative().safe();
 
-export const agentRuntimeSchema = z.object({
+const agentRuntimeSchema = z.object({
   cli: z.enum(BUS_CLIS),
   provider: providerSchema,
   /** Model label as the CLI reports it; null when the CLI default is in use. */
   model: modelSchema.nullable(),
   lastSeenAt: epochMs,
 }).strict();
-export type AgentRuntime = z.infer<typeof agentRuntimeSchema>;
+type AgentRuntime = z.infer<typeof agentRuntimeSchema>;
 
-export const agentIdentitySchema = z.object({
+const agentIdentitySchema = z.object({
   id: z.string().regex(/^agt_[a-f0-9]{20}(?![\s\S])/),
   handle: agentHandleSchema,
   displayName: z.string().trim().min(1).max(128).refine(credentialFree),
@@ -85,7 +85,7 @@ export const agentIdentitySchema = z.object({
 }).strict();
 export type AgentIdentity = z.infer<typeof agentIdentitySchema>;
 
-export const agentChannelSchema = z.object({
+const agentChannelSchema = z.object({
   name: agentChannelNameSchema,
   members: z.array(agentHandleSchema).max(CHANNEL_MAX_MEMBERS),
   createdBy: agentHandleSchema,
@@ -106,7 +106,7 @@ export interface AgentRegistryOptions {
   now?: () => number;
 }
 
-export type RegistryFailure = {
+type RegistryFailure = {
   status: 'invalid' | 'conflict' | 'full' | 'not-found' | 'unavailable' | 'retryable';
   reason: string;
 };
@@ -233,7 +233,7 @@ export function agentParticipantContainsMatch(participant: Participant, needle: 
  * ---------------------------------------------------------------------- */
 
 /** The optional narrowings `id list`/`identities list` share; `contains` arrives `busReadContains`-normalized. */
-export interface AgentIdentityRosterQuery {
+interface AgentIdentityRosterQuery {
   provider?: BusProvider;
   cli?: BusCli;
   contains?: string;
@@ -245,7 +245,7 @@ export interface AgentIdentityRosterQuery {
  * `agents bus id list --json` and `phm fleet identities list --json`
  * report beside `status: 'ok'`.
  */
-export interface AgentIdentityRoster {
+interface AgentIdentityRoster {
   identities: AgentIdentity[];
   channels: AgentChannel[];
   participants: Participant[];
@@ -525,7 +525,7 @@ function mutate<T>(options: AgentRegistryOptions, apply: Mutation<T>): RegistryF
   } catch { return fail('unavailable', 'Agent identity registry is unavailable.'); }
 }
 
-export interface RegisterAgentInput {
+interface RegisterAgentInput {
   handle: string;
   displayName?: string;
   aliases?: readonly string[];

@@ -121,9 +121,9 @@ export const CI_BASELINE_PASS_MAX_SIGNALS = 12;
 /** Per-signal character bound; signal keys are module constants plus bounded slugs. */
 const MAX_SIGNAL_CHARS = 80;
 /** Shared-baseline group signals kept per row (of up to MAX_SIGNALS total). */
-export const CI_BASELINE_PASS_MAX_GROUP_SIGNALS = 5;
+const CI_BASELINE_PASS_MAX_GROUP_SIGNALS = 5;
 /** Repair-shadow class signals kept per row. */
-export const CI_BASELINE_PASS_MAX_SHADOW_SIGNALS = 3;
+const CI_BASELINE_PASS_MAX_SHADOW_SIGNALS = 3;
 /** Example testIds quoted inside the detail line. */
 const MAX_DETAIL_EXAMPLES = 2;
 /** Per-example character bound after scrubbing. */
@@ -153,7 +153,7 @@ const NO_FOLLOW = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOF
  * non-empty (an empty value is unset, never a cwd-relative path), else
  * ~/.ashlr-runs — the same resolution the sibling feeds apply.
  */
-export function ciBaselineRunsDir(): string {
+function ciBaselineRunsDir(): string {
   const env = process.env['ASHLR_RUNS_DIR'];
   return env !== undefined && env !== '' ? env : join(homedir(), '.ashlr-runs');
 }
@@ -164,7 +164,7 @@ export function ciBaselinePassJournalPath(runsDir?: string): string {
 }
 
 /** The report slices the journal reads — satisfied structurally by analyzeCiBaseline's return. */
-export interface CiBaselinePassReport {
+interface CiBaselinePassReport {
   groups: readonly {
     testId: string;
     classification: string;
@@ -213,7 +213,7 @@ export interface CiBaselinePassInput {
 }
 
 /** One journaled pass row — the contract ci-baseline-pass-backlog.ts validates. */
-export interface CiBaselinePassJournalRow {
+interface CiBaselinePassJournalRow {
   v: 1;
   at: string;
   /** Repository the analysis described, owner/name verbatim. */

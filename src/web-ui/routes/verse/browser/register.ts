@@ -15,7 +15,7 @@
 import type { ComponentType } from 'react';
 import type { BrowserPanelProps } from './BrowserPanel.js';
 
-export interface VersePaneRegistration<P> {
+interface VersePaneRegistration<P> {
   /** Stable id (layout persistence, commands). */
   id: string;
   label: string;

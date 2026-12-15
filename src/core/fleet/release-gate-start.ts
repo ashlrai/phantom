@@ -11,7 +11,7 @@ const record = (v: unknown): Record<string, unknown> | null =>
 
 type Outcome = 'planned' | 'submitted' | 'no-op' | 'refused' | 'unavailable';
 interface Run { id: number; status: string; event: string; conclusion: string | null }
-export interface ReleaseGateStartReport {
+interface ReleaseGateStartReport {
   version: 1; repo: string; sha: string; apply: boolean; outcome: Outcome; reason: string;
   branch: string | null; head: string | null; runs: Run[];
   dispatch: { workflow: 'ci.yml'; ref: string | null; inputs: { release_gate: true }; invoked: boolean; detail: string | null };

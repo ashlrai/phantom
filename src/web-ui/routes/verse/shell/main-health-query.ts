@@ -17,7 +17,7 @@ export type MainHealthRead = { kind: 'available'; data: MainHealthData } | { kin
 const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const nullableString = (value: unknown): value is string | null => value === null || typeof value === 'string';
 
-export function isMainHealthRepo(value: unknown): value is MainHealthRepo {
+function isMainHealthRepo(value: unknown): value is MainHealthRepo {
   return object(value) && typeof value.repo === 'string' && typeof value.branch === 'string'
     && nullableString(value.sha) && (value.state === 'green' || value.state === 'red' || value.state === 'unknown')
     && nullableString(value.checkedAt) && nullableString(value.failingCheck)

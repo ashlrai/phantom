@@ -30,7 +30,7 @@ import styles from './SeatHealth.module.css';
 /** At most this many alternatives are offered inline. */
 const INLINE_ALTERNATIVES = 3;
 
-export interface ComposerSeatBlockViewProps {
+interface ComposerSeatBlockViewProps {
   seats: readonly VerseSeat[];
   /** The seat this chat is bound to. */
   seatId: string;
@@ -109,7 +109,7 @@ export function ComposerSeatBlockView({
   );
 }
 
-export type ComposerSeatBlockProps = Omit<ComposerSeatBlockViewProps, 'reports' | 'now'> & {
+type ComposerSeatBlockProps = Omit<ComposerSeatBlockViewProps, 'reports' | 'now'> & {
   /** False stops polling health (the seat's own capacity still decides). Default true. */
   active?: boolean;
 };

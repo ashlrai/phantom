@@ -14,8 +14,8 @@ export function nextReissueId(id: string, exists: (candidate: string) => boolean
   }
 }
 
-export interface ReissueOptions { runsDir: string; lane?: string; tier?: string; now?: () => Date }
-export interface ReissueResult {
+interface ReissueOptions { runsDir: string; lane?: string; tier?: string; now?: () => Date }
+interface ReissueResult {
   outcome: 'written' | 'refused'; id: string; newId: string | null; file: string | null; reason?: string;
 }
 

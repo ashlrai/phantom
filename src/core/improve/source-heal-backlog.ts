@@ -83,20 +83,20 @@ import { findSource, realProbe, repairLogPath, type WorktreeProbe } from '../wor
 export const SOURCE_HEAL_BACKLOG_MAX_ITEMS = 6;
 const SOURCE_HEAL_ITEM_HARD_MAX = 12;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const SOURCE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SOURCE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const SOURCE_HEAL_FUTURE_SKEW_MS = 60_000;
 /** In-window records a kind needs before its recurrence counts. */
 export const SOURCE_HEAL_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const SOURCE_HEAL_MIN_DAYS = 2;
+const SOURCE_HEAL_MIN_DAYS = 2;
 /**
  * Bounded tail of the journal. The writer never rotates the file — one
  * line per healSource call, every bridge worktree creation — so 4 MiB
  * retains months of fleet traffic; a contract-violating larger file
  * still folds its newest rows with lower-bound counts.
  */
-export const SOURCE_HEAL_FILE_TAIL_BYTES = 4 * 1024 * 1024;
+const SOURCE_HEAL_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -108,13 +108,12 @@ const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema stamp (HEAL_SCHEMA in scripts/bridge-heal.mjs). */
 const HEAL_SCHEMA = 'phm.bridge.source-heal/1';
 /** The closed event vocabulary healSource records. */
-export const SOURCE_HEAL_EVENTS = ['probe', 'repaired', 'failed', 'skipped'] as const;
-export type SourceHealEvent = (typeof SOURCE_HEAL_EVENTS)[number];
+const SOURCE_HEAL_EVENTS = ['probe', 'repaired', 'failed', 'skipped'] as const;
+type SourceHealEvent = (typeof SOURCE_HEAL_EVENTS)[number];
 /** The kinds that mean a probe found the source broken — the adverse cells. */
-export const SOURCE_HEAL_CELL_KINDS = ['repaired', 'failed', 'skipped'] as const;
-export type SourceHealCellKind = (typeof SOURCE_HEAL_CELL_KINDS)[number];
+type SourceHealCellKind = 'repaired' | 'failed' | 'skipped';
 
-export interface SourceHealItemsOptions {
+interface SourceHealItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Checkout root the source resolution starts from (default: process.cwd()). */
@@ -204,7 +203,7 @@ export function parseSourceHealLedger(text: string): { rows: SourceHealRow[]; in
 }
 
 /** One event kind's recurring tally across the in-window rows. */
-export interface SourceHealCell {
+interface SourceHealCell {
   kind: SourceHealCellKind;
   /** healSource calls of this kind inside the window — each is one broken-source probe. */
   units: number;

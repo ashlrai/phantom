@@ -69,7 +69,7 @@ export function rootGitLine(root: VerseRootStatus): string | null {
   return parts.join(' · ');
 }
 
-export type RootTone = 'primary' | 'extra' | 'unreachable' | 'missing';
+type RootTone = 'primary' | 'extra' | 'unreachable' | 'missing';
 
 /** Which visual treatment a root row gets. Missing beats unreachable. */
 export function rootTone(root: VerseRootStatus): RootTone {
@@ -118,7 +118,7 @@ export const ROOT_PRIORITY_NOTE =
  * server so the list the operator re-ranks here and the list the autonomous
  * lane walks cannot be ordered differently.
  */
-export const ROOT_PRIORITY_RANK: Record<VerseRootPriority, number> = {
+const ROOT_PRIORITY_RANK: Record<VerseRootPriority, number> = {
   critical: 0,
   high: 1,
   normal: 2,
@@ -154,7 +154,7 @@ export function rankPathsByPriority(
 // Root-set editing (the new-chat dialog and the workspace editor share this)
 // ---------------------------------------------------------------------------
 
-export interface RootSetValidation {
+interface RootSetValidation {
   ok: boolean;
   /** One message, or null when the set is usable. */
   error: string | null;
@@ -249,7 +249,7 @@ export function engineReachesExtraRoots(engine: VerseEngine | null | undefined):
 export const EXTRA_ROOTS_REACHABLE_NOTE =
   'The agent can read and write these folders for the life of this chat. Enrolment is separate — an unenrolled folder stays out of reach of the autonomous lane.';
 
-export const EXTRA_ROOTS_UNREACHABLE_NOTE =
+const EXTRA_ROOTS_UNREACHABLE_NOTE =
   'This seat’s CLI takes no additional-directory flag, so it will reach only the primary folder. The other folders will be unreachable — pick a Claude, Codex or local seat to use more than one.';
 
 /**
@@ -291,7 +291,7 @@ export function defaultWorkspaceName(primaryPath: string): string {
   return base.length > 0 ? base : trimmed;
 }
 
-export interface WorkspaceDraftValidation {
+interface WorkspaceDraftValidation {
   ok: boolean;
   /** One message, or null when the draft is sendable. */
   error: string | null;

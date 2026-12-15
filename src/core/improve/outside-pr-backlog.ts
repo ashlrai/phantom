@@ -132,7 +132,7 @@ const MAX_EXAMPLES = 3;
 const MAX_AUTHORS = 3;
 
 /** One repo's in-window outside-merge cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrBacklogCell {
+interface OutsidePrBacklogCell {
   /** The outside PRs' own repository (owner/name as gh reported it). */
   repo: string;
   /** Outside merges inside the window (all verdicts). */
@@ -422,7 +422,7 @@ function outsidePrItem(
   };
 }
 
-export interface OutsidePrBacklogOptions {
+interface OutsidePrBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

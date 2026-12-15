@@ -22,10 +22,10 @@ import { usePollWhileVisible, useSectionVisible } from '../shell/section-visibil
 import type { GitStatusView } from './git-model.js';
 import { fetchGitStatus, isRootUnavailable } from './git-queries.js';
 
-export const GIT_POLL_MS = 10_000;
-export const GIT_PR_RECHECK_MS = 2_500;
+const GIT_POLL_MS = 10_000;
+const GIT_PR_RECHECK_MS = 2_500;
 
-export interface GitStatusesState {
+interface GitStatusesState {
   /** Statuses in the chat's root order, for roots that are repositories. */
   statuses: GitStatusView[];
   /** True until every root has answered once. */

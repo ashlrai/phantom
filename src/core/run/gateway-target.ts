@@ -24,7 +24,7 @@
  */
 import type { GatewayClientId } from '../config.js';
 
-export type GatewayRefusalReason =
+type GatewayRefusalReason =
   | 'config-invalid'
   | 'entry-invalid'
   | 'unknown-key'
@@ -42,7 +42,7 @@ export type GatewayRefusalReason =
   | 'allowlist-invalid'
   | 'host-not-allowlisted';
 
-export interface FirstPartyTarget {
+interface FirstPartyTarget {
   readonly kind: 'first-party';
 }
 
@@ -299,6 +299,6 @@ export function gatewayAuditSuffix(client: GatewayClientId, gateways: unknown): 
 }
 
 /** Exact loopback hosts a gateway may use (127.0.0.1 and [::1]); names such as `localhost` are refused by design. */
-export function isLoopbackGatewayHost(host: string): boolean {
+function isLoopbackGatewayHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host);
 }

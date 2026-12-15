@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { CADENCE_REPOS, asReleaseRecord, gitReleaseState, isNonNegativeInt, parseReleaseIso } from './cadence.js';
 import type { GitReleaseRow } from './git-backlog.js';
 
-export type ReleaseGet = (path: string, signal: AbortSignal) => Promise<unknown>;
+type ReleaseGet = (path: string, signal: AbortSignal) => Promise<unknown>;
 const record = (v: unknown): Record<string, unknown> => asReleaseRecord(v) ?? {};
 const publicGet: ReleaseGet = async (path, signal) => {
   const response = await fetch(`https://api.github.com/${path}`, { signal, headers: { Accept: 'application/vnd.github+json' } });

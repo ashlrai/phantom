@@ -22,7 +22,7 @@ const CITE_PREFIX = '#cite:';
 /** Returns the line count of a repo file, or null when it is not a known file. */
 export type LineCounter = (rel: string) => number | null | Promise<number | null>;
 
-export interface VerifyResult {
+interface VerifyResult {
   markdown: string;
   citations: WikiCitation[];
   dropped: number;

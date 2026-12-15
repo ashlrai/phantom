@@ -11,7 +11,7 @@
  * outside the visible hunk.
  */
 
-export type TokenKind = 'plain' | 'comment' | 'string' | 'number' | 'keyword';
+type TokenKind = 'plain' | 'comment' | 'string' | 'number' | 'keyword';
 
 export interface Token {
   kind: TokenKind;

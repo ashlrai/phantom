@@ -6,8 +6,8 @@ import { ECOSYSTEM_REPOS } from './repo-market.js';
 
 export const SEEDS = ECOSYSTEM_REPOS.map(({ name }) => name).sort();
 export interface MergeInput { repo: string; mergedAt: string; title: string; body?: string }
-export interface RankRow { repo: string; score: number; weight: number; recency: number; leverage: number }
-export interface RankState {
+interface RankRow { repo: string; score: number; weight: number; recency: number; leverage: number }
+interface RankState {
   schemaVersion: 1;
   enrolled: string[];
   weights: { prior: number; recency: number; leverage: number };
@@ -17,7 +17,7 @@ export interface RankState {
   history: { generatedAt: string; rankings: RankRow[] }[];
 }
 const surfaces = /\b(?:dispatch|restock|automations|needs-you|comms|cos|radar|friction)\b/i;
-export const rankPath = (): string => join(homedir(), '.ashlr', 'repo-rank.json');
+const rankPath = (): string => join(homedir(), '.ashlr', 'repo-rank.json');
 function validConfig(value: unknown): value is RankState {
   if (!value || typeof value !== 'object') return false;
   const s = value as RankState;

@@ -17,14 +17,14 @@ import { stopJob, appendLine, type JobStopResult, type StopJobOptions } from './
 import { STRAY_ID_PATTERN, defaultStrayReaders, type StrayProcess, type StrayReaders } from './stray-slots.js';
 
 export const STUCK_JOBS_SCHEMA = 'jobs.stuck.v1';
-export const STUCK_AFTER_START_MS = 90 * 60_000;
-export const STUCK_LOG_QUIET_MS = 30 * 60_000;
+const STUCK_AFTER_START_MS = 90 * 60_000;
+const STUCK_LOG_QUIET_MS = 30 * 60_000;
 /** A pid that vanished seconds after launch is a launch in flight, not a ghost. */
-export const GHOST_GRACE_MS = 5 * 60_000;
+const GHOST_GRACE_MS = 5 * 60_000;
 /** Most stuck jobs stopped per tick; ghosts are only marker writes and are not capped this tightly. */
 export const MAX_STUCK_STOPS_PER_TICK = 4;
-export const MAX_GHOST_CLOSES_PER_TICK = 50;
-export const STUCK_STOP_GRACE_MS = 60_000;
+const MAX_GHOST_CLOSES_PER_TICK = 50;
+const STUCK_STOP_GRACE_MS = 60_000;
 const MARKER_BYTES = 4096;
 const STUCK_LEDGER = 'queue/stuck-jobs.jsonl';
 
@@ -43,7 +43,7 @@ export interface RunningJob {
   /** Epoch seconds of the .base file, the key a closing .fin carries; null when absent. */
   baseKey: string | null;
 }
-export type StuckKind = 'ghost' | 'stuck';
+type StuckKind = 'ghost' | 'stuck';
 export interface StuckJob {
   job: string; lane: string; kind: StuckKind;
   age_min: number | null; last_log_at: string | null; why: string;
@@ -173,7 +173,7 @@ export async function closeGhost(runsDir: string, job: string, baseKey: string |
 
 /** Only commands the fleet starts: launch scripts and the agent CLIs. Never a GUI app bundle. */
 const FLEET_COMMAND = /(?:^|[\s/])(?:launch\.sh|orch-pass\.sh)(?:\s|$)|^(?:codex exec|claude -p|devin)(?:\s|$)/;
-export const isFleetProcess = (p: StrayProcess): boolean => !/\.app\//.test(p.command) && FLEET_COMMAND.test(p.command);
+const isFleetProcess = (p: StrayProcess): boolean => !/\.app\//.test(p.command) && FLEET_COMMAND.test(p.command);
 
 export interface StuckActionResult { closed: StuckJob[]; stopped: StuckJob[]; skipped: StuckJob[] }
 export interface StuckActionDeps extends Pick<StopJobOptions, 'kill' | 'timers' | 'graceMs'> {

@@ -27,7 +27,7 @@ export type NotifyRuleType = typeof NOTIFY_RULE_TYPES[number];
 /** Status words pass through routing exactly as written. */
 export const NOTIFY_STATUS_WORDS = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'] as const satisfies readonly WorkItemState[];
 
-export interface NotifyRuleRow {
+interface NotifyRuleRow {
   type: NotifyRuleType;
   /** Plain display name. */
   label: string;

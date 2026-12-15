@@ -20,7 +20,7 @@ import { leaderThreadPath } from '../vision/leader-thread.js';
 const LEADER_THREAD_DEBOUNCE_MS = 250;
 export const LEADER_THREAD_POLL_MS = 2_000;
 
-export interface WatchLeaderThreadOptions {
+interface WatchLeaderThreadOptions {
   /** The thread file; defaults to leaderThreadPath(). */
   path?: string;
   debounceMs?: number;

@@ -106,16 +106,16 @@ export const NODE_RUNNER_MIN_DAYS = 2;
  * finishes in the window — a material churn rate, so a high-volume pool's
  * rare fenced claims stay noise instead of work.
  */
-export const NODE_RUNNER_MIN_ADVERSE_SHARE = 0.1;
+const NODE_RUNNER_MIN_ADVERSE_SHARE = 0.1;
 /** Adverse finishes one node or pack needs before it reads as degraded infrastructure. */
-export const NODE_RUNNER_ENTITY_MIN_ADVERSE = 2;
+const NODE_RUNNER_ENTITY_MIN_ADVERSE = 2;
 /**
  * The entity's adverse finishes must be at least this share of that
  * entity's own recorded finishes — one machine or one pack failing a
  * material fifth of the time, stricter than the fleet bar because the
  * cell names a single suspect.
  */
-export const NODE_RUNNER_ENTITY_MIN_SHARE = 0.2;
+const NODE_RUNNER_ENTITY_MIN_SHARE = 0.2;
 /** Adverse finishes one logical job needs before it reads as a poison pill. */
 export const NODE_RUNNER_JOB_MIN_ADVERSE = 2;
 /** Entity cells one call may emit, highest adverse counts first. */
@@ -145,7 +145,7 @@ const NODE_RUNNER_ADVERSE: ReadonlySet<string> = new Set(['fenced', 'failed']);
  */
 const NODE_RUNNER_ID = /^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,63}$/;
 
-export interface NodeRunnerItemsOptions {
+interface NodeRunnerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -159,7 +159,7 @@ export interface NodeRunnerItemsOptions {
 }
 
 /** One recorded entity's adverse finish evidence inside the window. */
-export interface NodeRunnerEntityCell {
+interface NodeRunnerEntityCell {
   /** The recorded `node` id, `pack` name or normalized logical job id the cell keys on. */
   key: string;
   /** finish rows of any outcome on this entity — the share denominator. */
@@ -173,7 +173,7 @@ export interface NodeRunnerEntityCell {
 }
 
 /** What the bounded tail's node-runner rows recorded. */
-export interface NodeRunnerFold {
+interface NodeRunnerFold {
   /** Recognized finish rows of any outcome — the share denominator. */
   finishes: number;
   /** finish rows with outcome 'succeeded' — the recorded healthy verdict. */
@@ -310,7 +310,7 @@ export function foldNodeRunnerEvents(text: string): NodeRunnerFold {
 }
 
 /** One cell that cleared its bars: the fleet pool, one node, one pack or one logical job. */
-export interface NodeRunnerCell {
+interface NodeRunnerCell {
   kind: 'fleet' | 'node' | 'pack' | 'job';
   /** The recorded node id, pack name or normalized job id; null for the fleet cell. */
   key: string | null;

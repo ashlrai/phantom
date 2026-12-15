@@ -14,13 +14,13 @@ import { join } from 'node:path';
 import { DAEMON_TICK_MAX_S } from '../queue/admission.js';
 
 /** Keep in step with contrib/mac/dispatchd.py: DISK_REUSE_ONLY_GB (env, default 100). */
-export const DISK_REUSE_ONLY_GB_ENV = 'DISK_REUSE_ONLY_GB';
+const DISK_REUSE_ONLY_GB_ENV = 'DISK_REUSE_ONLY_GB';
 export const DISK_REUSE_ONLY_GB_DEFAULT = 100;
 /** Keep in step with contrib/mac/dispatchd.py: DISK_HARD_STOP_GB (env, default 30). */
-export const DISK_HARD_STOP_GB_ENV = 'DISK_HARD_STOP_GB';
+const DISK_HARD_STOP_GB_ENV = 'DISK_HARD_STOP_GB';
 export const DISK_HARD_STOP_GB_DEFAULT = 30;
 
-export type LaunchWhyCode = 'disk-hard-stop' | 'disk-reuse-only' | 'load-gate' | 'at-cap' | 'dispatcher-stale' | 'unknown' | 'none';
+type LaunchWhyCode = 'disk-hard-stop' | 'disk-reuse-only' | 'load-gate' | 'at-cap' | 'dispatcher-stale' | 'unknown' | 'none';
 export interface LaunchWhy { code: LaunchWhyCode; line: string; detail: string[] }
 
 /** The fields of a dispatchd.admission.v2 snapshot this explanation uses; anything missing stays null. */
@@ -57,7 +57,7 @@ function ageSeconds(ts: string | null, now: number): number | null {
   return Number.isFinite(age) && age >= -DAEMON_TICK_MAX_S ? Math.max(0, age) : null;
 }
 
-export function isSnapshotFresh(admission: LaunchAdmissionSnapshot, now: number): boolean {
+function isSnapshotFresh(admission: LaunchAdmissionSnapshot, now: number): boolean {
   const age = ageSeconds(admission.ts, now);
   return age !== null && age <= DAEMON_TICK_MAX_S;
 }
@@ -122,7 +122,7 @@ export async function statfsFreeGb(path: string): Promise<number> {
   return Number((s.bavail * s.bsize) / 1_000_000n) / 1000;
 }
 
-export interface LaunchWhyDeps {
+interface LaunchWhyDeps {
   env?: NodeJS.ProcessEnv;
   now?: number;
   freeGb?: (path: string) => Promise<number>;

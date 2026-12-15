@@ -19,7 +19,7 @@ import {
   type AutofixHost, type AutofixSnapshot, type FixerId, type IncidentStatusLine, type LaneView, type LedgerLine,
 } from './types.js';
 
-export interface RunAutofixOptions {
+interface RunAutofixOptions {
   host: AutofixHost;
   snapshot: AutofixSnapshot;
   dryRun: boolean;
@@ -27,7 +27,7 @@ export interface RunAutofixOptions {
   stuckMinutes?: number;
 }
 
-export interface RunAutofixResult {
+interface RunAutofixResult {
   exitCode: number;
   killed: boolean;
   lines: LedgerLine[];

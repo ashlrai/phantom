@@ -91,14 +91,14 @@ import { imessageStateDir } from '../integrations/imessage.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is two kinds plus oversize. */
-export const LEADER_REPLIES_BACKLOG_MAX_ITEMS = 4;
+const LEADER_REPLIES_BACKLOG_MAX_ITEMS = 4;
 const LEADER_REPLIES_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const LEADER_REPLIES_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const LEADER_REPLIES_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows the failed cell needs inside the window before its recurrence counts. */
-export const LEADER_REPLIES_MIN_ROWS = 3;
+const LEADER_REPLIES_MIN_ROWS = 3;
 /** Distinct UTC days those rows must span — recurring means recorded across days. */
 export const LEADER_REPLIES_MIN_DAYS = 2;
 /**
@@ -109,7 +109,7 @@ export const LEADER_REPLIES_MIN_DAYS = 2;
  */
 export const LEADER_REPLIES_ORPHAN_STALE_MS = 60 * 60 * 1000;
 /** Orphaned dead letters the orphan cell needs — each is already a confirmed permanent loss. */
-export const LEADER_REPLIES_MIN_ORPHANS = 2;
+const LEADER_REPLIES_MIN_ORPHANS = 2;
 /** Distinct UTC days those orphans must span. */
 export const LEADER_REPLIES_MIN_ORPHAN_DAYS = 2;
 /** The fleet's own repository label: the ledger describes this install's comms, never another target's. */
@@ -133,7 +133,7 @@ type LedgerStatus = 'pending' | 'sent' | 'failed' | 'baseline';
 /** The writer's hash shapes: replyTextHash's sha256 hex, or the 'start' ledger-creation marker. */
 const HASH_RE = /^[a-f0-9]{64}$/;
 
-export interface LeaderRepliesItemsOptions {
+interface LeaderRepliesItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(imessageStateDir(runsDir), 'leader-sent.jsonl')). */
@@ -210,7 +210,7 @@ export function parseLeaderReplyJournal(text: string): { rows: LeaderReplyRow[];
 // Fold — one pass over the ledger tail
 // ---------------------------------------------------------------------------
 
-export interface LeaderRepliesFold {
+interface LeaderRepliesFold {
   /** In-window on-contract rows — the share/context denominator. */
   rows: number;
   /** In-window 'failed' rows. */
@@ -313,7 +313,7 @@ export function foldLeaderReplyRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface LeaderRepliesCell {
+interface LeaderRepliesCell {
   kind: 'failed-send' | 'orphaned-pending';
   /** In-window adverse rows (failed attempts) or dead letters (orphans). */
   rows: number;

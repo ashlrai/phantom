@@ -101,7 +101,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by token/reason diversity. */
-export const LAUNCH_VERDICT_MAX_ITEMS = 8;
+const LAUNCH_VERDICT_MAX_ITEMS = 8;
 const LAUNCH_VERDICT_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const LAUNCH_VERDICT_WINDOW_HOURS = 168;
@@ -116,7 +116,7 @@ export const LAUNCH_VERDICT_MIN_JOBS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const LAUNCH_VERDICT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const LAUNCH_VERDICT_EVENTS_RELATIVE = 'dispatch-events.log';
+const LAUNCH_VERDICT_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: launch-verdict evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
@@ -143,7 +143,7 @@ const SKIP_REASON = /^[A-Z][A-Z0-9_-]{0,63}$/;
 /** The skip parenthetical's fixed tail, with the job id interpolated per row. */
 const skipTail = (job: string): string => ` (not a failure, not requeued; see ${job}.launch)`;
 
-export interface LaunchVerdictItemsOptions {
+interface LaunchVerdictItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -161,7 +161,7 @@ export interface LaunchVerdictItemsOptions {
 }
 
 /** One recurring launch-verdict cell: a defer token's or skip reason's distinct jobs. */
-export interface LaunchVerdictCell {
+interface LaunchVerdictCell {
   /** 'defer:<detail>' or 'skip:<detail>'; 'unrecognized' marks the drift bucket. */
   cellKey: string;
   /** Which verdict family the cell belongs to. */
@@ -185,7 +185,7 @@ export interface LaunchVerdictCell {
   lastSeen: string | null;
 }
 
-export interface LaunchVerdictFold {
+interface LaunchVerdictFold {
   cells: LaunchVerdictCell[];
   /** Timestamped family rows whose body failed the event/job contract. */
   malformedLines: number;

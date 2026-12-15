@@ -140,7 +140,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the axes are one registry cell, one proposals cell and per-provider cells. */
-export const MODEL_RADAR_MAX_ITEMS = 8;
+const MODEL_RADAR_MAX_ITEMS = 8;
 const MODEL_RADAR_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the journal. Documents run a few KiB each, so
@@ -148,7 +148,7 @@ const MODEL_RADAR_ITEM_HARD_MAX = 25;
  * feed emits; a contract-violating larger file still folds its
  * newest documents flagged as a lower bound.
  */
-export const MODEL_RADAR_TAIL_BYTES = 1024 * 1024;
+const MODEL_RADAR_TAIL_BYTES = 1024 * 1024;
 /** Consecutive valid reports an adverse verdict needs before it counts as recurring. */
 export const MODEL_RADAR_MIN_RUNS = 3;
 /** The fleet's own repository label: radar evidence is this install's machinery, never another target's. */
@@ -164,7 +164,7 @@ const DOC_VOCABULARY = new Set(['read', 'empty', 'unknown']);
 /** The writer's lane-notice status vocabulary (ModelRadarReport.lane_notices). */
 const LANE_STATUS_VOCABULARY = new Set(['deprecated', 'retired', 'mentioned']);
 
-export interface ModelRadarRunItemsOptions {
+interface ModelRadarRunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/model-radar.jsonl. */
@@ -176,7 +176,7 @@ export interface ModelRadarRunItemsOptions {
 }
 
 /** One validated providers[] row inside a journaled radar report. */
-export interface ModelRadarProviderRow {
+interface ModelRadarProviderRow {
   /** The provider key the writer recorded ('anthropic', 'openai', … or a doc-file stem). */
   provider: string;
   doc: 'read' | 'empty' | 'unknown';
@@ -186,7 +186,7 @@ export interface ModelRadarProviderRow {
 }
 
 /** One validated fetch[] row: a MODEL_RADAR_SOURCES page's save outcome (url validated, never stored). */
-export interface ModelRadarFetchRow {
+interface ModelRadarFetchRow {
   provider: string;
   saved: boolean;
 }
@@ -210,7 +210,7 @@ export interface ModelRadarRunReport {
 }
 
 /** Journal coverage the prompts state: what the bounded read and document parse actually saw. */
-export interface ModelRadarCoverage {
+interface ModelRadarCoverage {
   /** Documents that closed on contract but failed validation — off-contract rows, never guessed. */
   invalidDocs: number;
   /** Documents abandoned mid-write when a column-0 `{` opened the next one. */
@@ -230,7 +230,7 @@ export interface ModelRadarCoverage {
  * 'proposals' are report-level singletons keyed by fixed labels;
  * 'fetch' and 'doc' are per-provider cells keyed by the provider id.
  */
-export type ModelRadarCell =
+type ModelRadarCell =
   | {
       kind: 'registry';
       key: 'registry';

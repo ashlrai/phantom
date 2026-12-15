@@ -22,7 +22,7 @@ export { kindOf } from './outcomes.js';
 /** Stable 10-hex proposal id for a caller-chosen key, e.g. `autopilot:ashlrai/phantom#747`. */
 export const proposalIdFor = (key: string) => createHash('sha256').update(`proposal:${key}`).digest('hex').slice(0, 10);
 
-export interface RecordProposalInput {
+interface RecordProposalInput {
   /** Caller-unique key; the same key always maps to the same proposal. */
   key: string;
   title: string;

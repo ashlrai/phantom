@@ -125,7 +125,7 @@ const FLEET_REPO_NAME = 'phantom';
  */
 const ADVERSE_STATUSES = new Set(['failed', 'aborted']);
 
-export interface TelemetrySpanItemsOptions {
+interface TelemetrySpanItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Telemetry dir override (default: <homeDir>/.ashlr/telemetry — localTelemetryDir's own resolution). */
@@ -225,7 +225,7 @@ export function parseTelemetrySpanText(text: string): {
 }
 
 /** One evidence cell's tally: every in-window span on one provider/model/tier lane. */
-export interface TelemetrySpanCell {
+interface TelemetrySpanCell {
   /** Stable cell identity for item ids and dedupe: provider|model|tier. */
   key: string;
   provider: string;

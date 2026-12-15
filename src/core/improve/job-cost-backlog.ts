@@ -95,10 +95,10 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per-lane gaps plus the two file-level ones. */
-export const JOB_COST_BACKLOG_MAX_ITEMS = 8;
+const JOB_COST_BACKLOG_MAX_ITEMS = 8;
 const JOB_COST_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const JOB_COST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const JOB_COST_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** ±1-minute future skew, the sibling folds' clock-drift tolerance on ledger timestamps. */
 const JOB_COST_FUTURE_SKEW_MS = 60_000;
 /**
@@ -108,17 +108,17 @@ const JOB_COST_FUTURE_SKEW_MS = 60_000;
  */
 export const JOB_COST_MIN_UNPRICED = 8;
 /** ...recorded across at least this many distinct UTC days. */
-export const JOB_COST_MIN_UNPRICED_DAYS = 2;
+const JOB_COST_MIN_UNPRICED_DAYS = 2;
 /**
  * ...and only when unpriced finishes are at least this share of the
  * lane's in-window finishes — a mostly-priced lane with occasional
  * missing telemetry is noise, not a systematic gap.
  */
-export const JOB_COST_MIN_UNPRICED_SHARE = 0.25;
+const JOB_COST_MIN_UNPRICED_SHARE = 0.25;
 /** Unmatched-spend rows a cell needs inside the window. */
-export const JOB_COST_MIN_UNMATCHED = 3;
+const JOB_COST_MIN_UNMATCHED = 3;
 /** ...recorded across at least this many distinct UTC days. */
-export const JOB_COST_MIN_UNMATCHED_DAYS = 2;
+const JOB_COST_MIN_UNMATCHED_DAYS = 2;
 /** Contract-failing lines the corrupt-lines cell needs inside the retained tail. */
 export const JOB_COST_MIN_CORRUPT = 3;
 /**
@@ -127,7 +127,7 @@ export const JOB_COST_MIN_CORRUPT = 3;
  * retains well over the 7-day window, and a truncated tail is stated
  * as a lower bound rather than silently read as complete.
  */
-export const JOB_COST_TAIL_BYTES = 8 * 1024 * 1024;
+const JOB_COST_TAIL_BYTES = 8 * 1024 * 1024;
 /** The fleet's own repository label: cost evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Job ids name log files; the same bounded shape the sibling jobs-ledger readers enforce. */
@@ -161,7 +161,7 @@ const MAX_PROMPT_REASONS = 3;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface JobCostItemsOptions {
+interface JobCostItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/; $ASHLR_RUNS_DIR wins when set. */
@@ -179,7 +179,7 @@ export interface JobCostItemsOptions {
 }
 
 /** One validated journal row, reduced to what the fold counts and quotes. */
-export interface JobCostRow {
+interface JobCostRow {
   job: string;
   lane: string;
   /** Window position: the finish (or unmatched spend) timestamp. */
@@ -300,7 +300,7 @@ export function parseJobCostJournal(text: string): {
 // ---------------------------------------------------------------------------
 
 /** Per-lane finish tallies inside the window. */
-export interface JobCostLaneCell {
+interface JobCostLaneCell {
   lane: string;
   /** In-window finish rows (unmatched spend rows excluded). */
   finishes: number;
@@ -318,7 +318,7 @@ export interface JobCostLaneCell {
 }
 
 /** In-window `real-spend-unmatched` evidence: spend that never joined a finish. */
-export interface JobCostUnmatched {
+interface JobCostUnmatched {
   rows: number;
   /** Summed recorded realSpendUsd across those rows (finite figures only). */
   usd: number;
@@ -328,7 +328,7 @@ export interface JobCostUnmatched {
   lastMs: number;
 }
 
-export interface JobCostFold {
+interface JobCostFold {
   /** In-window finish rows across all lanes — the share denominator. */
   finishes: number;
   /** In-window finish rows carrying at least one cost value. */
@@ -406,7 +406,7 @@ export function foldJobCostRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface JobCostGapCell {
+interface JobCostGapCell {
   kind: 'cost-gap';
   lane: string;
   /** In-window finish rows for the lane. */
@@ -425,7 +425,7 @@ export interface JobCostGapCell {
   lowerBound: boolean;
 }
 
-export interface JobCostUnmatchedCell {
+interface JobCostUnmatchedCell {
   kind: 'unmatched-spend';
   rows: number;
   /** Summed recorded spend USD across the rows, rounded to 6 decimals. */
@@ -437,7 +437,7 @@ export interface JobCostUnmatchedCell {
   lowerBound: boolean;
 }
 
-export interface JobCostCorruptCell {
+interface JobCostCorruptCell {
   kind: 'corrupt-lines';
   invalidRows: number;
   lowerBound: boolean;

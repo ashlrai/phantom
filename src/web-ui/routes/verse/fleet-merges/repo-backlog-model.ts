@@ -1,4 +1,4 @@
-export type RepoBacklogState = 'ok' | 'not-enrolled' | 'unavailable';
+type RepoBacklogState = 'ok' | 'not-enrolled' | 'unavailable';
 
 /** One enrolled repo's backlog. Counts are meaningful only when state is 'ok'. */
 export interface RepoBacklog {

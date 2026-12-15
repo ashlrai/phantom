@@ -8,7 +8,7 @@ interface Pull {
   autoMergeRequest: object | null;
   statusCheckRollup: Array<{ conclusion?: string; state?: string; status?: string }> | null;
 }
-export interface ArmSweepRow { repo: string; number: number; title: string; action: 'armed' | 'would arm' | 'skipped'; reason?: string }
+interface ArmSweepRow { repo: string; number: number; title: string; action: 'armed' | 'would arm' | 'skipped'; reason?: string }
 export interface ArmSweepOptions { repos?: string[]; sinceMs?: number; apply?: boolean; now?: number; gh?: Gh }
 export async function armSweep({ repos = ARM_SWEEP_REPOS, sinceMs = 86_400_000, apply = false, now = Date.now(), gh = defaultGh }: ArmSweepOptions = {}) {
   repos = [...new Set(repos.map(repo => (repo.includes('/') ? repo : `ashlrai/${repo}`).toLowerCase()))];

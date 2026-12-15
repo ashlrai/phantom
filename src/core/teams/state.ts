@@ -199,7 +199,7 @@ export function releaseClaim(team: string, actor: TeamActor, claimId: string) {
   });
 }
 
-export type TeamClaimRelease =
+type TeamClaimRelease =
   | { status: 'released'; team: string }
   | { status: 'settled'; team: string }
   | { status: 'missing' }

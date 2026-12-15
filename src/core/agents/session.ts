@@ -28,8 +28,8 @@ import { QUEUE_STATUSES, type QueueDocument, type QueueJob, type QueueStatus } f
 import { scrubSecrets } from '../util/scrub-secrets.js';
 
 export const SESSION_STATUSES = ['idle', 'running', 'rescheduling', 'terminated'] as const;
-export type SessionStatus = typeof SESSION_STATUSES[number];
-export type TurnSource = 'create' | 'resume' | 'retry' | 'replay';
+type SessionStatus = typeof SESSION_STATUSES[number];
+type TurnSource = 'create' | 'resume' | 'retry' | 'replay';
 
 const SESSION_ID = /^sesn_[0-9a-f]{16}$/;
 /** Same shape as agent profile ids, so a profile id is always accepted. */
@@ -39,7 +39,7 @@ const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_LOG_BYTES = 4 * 1024 * 1024;
 const MAX_REASON = 200;
 const LOCK_TIMEOUT_MS = 5_000;
-export const MAX_TURNS = 500;
+const MAX_TURNS = 500;
 /** Queue statuses after which a turn is over. BLOCKED is over too, but retryable. */
 const ENDED: ReadonlySet<QueueStatus> = new Set(['DONE', 'PR-OPEN', 'RETIRED', 'DROPPED']);
 
@@ -53,7 +53,7 @@ export type SessionEvent = EventBase & (
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 type EventDraft = DistributiveOmit<SessionEvent, 'seq' | 'ts'>;
 
-export interface SessionTurn { turn: number; jobId: string; source: TurnSource; queuedAt: string; queueStatus: QueueStatus }
+interface SessionTurn { turn: number; jobId: string; source: TurnSource; queuedAt: string; queueStatus: QueueStatus }
 export interface AgentSession {
   schema: 'agent-session.v1';
   id: string;
@@ -77,12 +77,12 @@ export class AgentSessionError extends Error {
   constructor(readonly code: SessionErrorCode, message: string) { super(message); this.name = 'AgentSessionError'; }
 }
 
-export interface SessionStoreOptions {
+interface SessionStoreOptions {
   /** Session log directory. Defaults to `<ASHLR_HOME>/agent-sessions`. */
   dir?: string;
 }
 export const sessionsDir = (options: SessionStoreOptions = {}): string => options.dir ?? join(ashlrHome(), 'agent-sessions');
-export const isAgentSessionId = (id: string): boolean => SESSION_ID.test(id);
+const isAgentSessionId = (id: string): boolean => SESSION_ID.test(id);
 const logPath = (dir: string, id: string): string => join(dir, `${id}.jsonl`);
 const missing = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT';
 
@@ -232,7 +232,7 @@ async function append(dir: string, id: string, read: LogRead, drafts: EventDraft
 }
 
 /** Events that bring the log up to date with the queue. Pure. */
-export function observeQueue(session: AgentSession, doc: QueueDocument): EventDraft[] {
+function observeQueue(session: AgentSession, doc: QueueDocument): EventDraft[] {
   if (session.status === 'terminated') return [];
   const drafts: EventDraft[] = [];
   const jobs = new Map(doc.jobs.map(job => [job.id, job]));
@@ -278,7 +278,7 @@ async function syncLocked(dir: string, id: string, queue?: QueueDocument): Promi
 
 const lockPath = (dir: string, id: string): string => join(dir, `${id}.lock`);
 
-export interface CreateSessionInput {
+interface CreateSessionInput {
   agentId: string;
   agentVersion: number;
   environmentId: string;
@@ -324,7 +324,7 @@ export async function getAgentSession(id: string, options: SessionStoreOptions =
   return withLock(lockPath(dir, id), () => syncLocked(dir, id));
 }
 
-export interface ListResult { sessions: AgentSession[]; errors: Array<{ id: string; error: string }> }
+interface ListResult { sessions: AgentSession[]; errors: Array<{ id: string; error: string }> }
 
 export interface SessionInspection {
   /** 'missing' is a verified-absent session dir — no session was ever created;
@@ -426,7 +426,7 @@ export async function inspectAgentSessions(options: SessionStoreOptions = {}): P
   return result;
 }
 
-export interface ResumeInput {
+interface ResumeInput {
   /** New instruction for the next turn. Required when idle; when rescheduling, omit it to retry the blocked turn. */
   scope?: string;
   acceptance?: string;

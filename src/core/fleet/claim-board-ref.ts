@@ -14,7 +14,7 @@ const BOARD_ITEM_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const TASK_MAX = 1000;
 const OPEN = '[board:';
 
-export type BoardRefParse =
+type BoardRefParse =
   | { itemId: string }
   | { itemId: null; reason: 'none' | 'ambiguous' | 'invalid' };
 

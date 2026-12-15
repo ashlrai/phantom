@@ -25,9 +25,9 @@ const MIN_SPAN_S = 60;
 const LARGEST = 5;
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-export type HostMemoryVerdict = 'real-pressure' | 'false-alarm' | 'fine' | 'unknown';
+type HostMemoryVerdict = 'real-pressure' | 'false-alarm' | 'fine' | 'unknown';
 
-export interface HostMemoryProcess { pid: number; name: string; memoryMb: number }
+interface HostMemoryProcess { pid: number; name: string; memoryMb: number }
 
 export interface HostMemoryReport {
   schema: typeof HOST_MEMORY_SCHEMA;

@@ -20,7 +20,7 @@ export function parseReassignCommand(text: string): { id: string; lane: string; 
     ? { id, lane, ...(tier === undefined ? {} : { tier }) } : null;
 }
 
-export type JobCommandReply =
+type JobCommandReply =
   | { status: 'usage'; command: 'stop' | 'reassign' }
   | { status: 'stopped'; id: string; processes: number }
   | { status: 'not-running'; id: string }

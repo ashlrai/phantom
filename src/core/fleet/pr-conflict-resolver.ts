@@ -30,7 +30,7 @@ const gated = (path: string): boolean => securityPinnedPath(path) || TIER1_FLOOR
 export interface ConflictPr {
   number: number; state: string; headSha: string; headRef: string; headRepo: string; baseRef: string;
 }
-export interface ConflictHunk { path: string; ours: string; base: string; theirs: string }
+interface ConflictHunk { path: string; ours: string; base: string; theirs: string }
 export interface ConflictReport {
   number: number; head: string; base?: string; dryRun: boolean;
   status: 'needs-agent' | 'would-resolve' | 'ready-supersede' | 'published' | 'head-unavailable';
@@ -76,7 +76,7 @@ function insertionUnion(text: string, path: string): { text: string; hunks: Conf
 }
 
 /** Commands are not echoed: generator/verification output may contain private source. */
-export async function runConflictCommand(cwd: string, argv: readonly string[]): Promise<boolean> {
+async function runConflictCommand(cwd: string, argv: readonly string[]): Promise<boolean> {
   return new Promise(resolveResult => {
     const child = spawn(argv[0]!, argv.slice(1), { cwd, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32',
       env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'true' } });

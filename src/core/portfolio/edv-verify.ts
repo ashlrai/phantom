@@ -55,9 +55,9 @@ const NEGATIVE_VERDICTS: ReadonlySet<string> = new Set(['rejected', 'noise', 'ha
 // Public types
 // ---------------------------------------------------------------------------
 
-export type EdvConfirmationSource = 'testPass' | 'verifierVerdict' | 'none';
+type EdvConfirmationSource = 'testPass' | 'verifierVerdict' | 'none';
 
-export interface EdvConfirmationResult {
+interface EdvConfirmationResult {
   /** True when an independent signal confirms the accept. */
   confirmed: boolean;
   /** Which signal provided confirmation (or 'none'). */

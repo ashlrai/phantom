@@ -57,12 +57,12 @@ const CANONICAL_SOURCE_KEYS = [
   'excludedSkillSourceId', 'observedAt', 'textParts',
 ] as const;
 
-export interface SkillRoutingCalibrationSourceSkillV1 {
+interface SkillRoutingCalibrationSourceSkillV1 {
   sourceId: string;
   textParts: readonly string[];
 }
 
-export interface SkillRoutingCalibrationSourceCaseV1 {
+interface SkillRoutingCalibrationSourceCaseV1 {
   sourceId: string;
   kind: 'positive-owner' | 'negative-owner';
   ownerSkillSourceId: string;
@@ -85,7 +85,7 @@ export interface SkillRoutingCalibrationSnapshotSourceV1 {
   cases: readonly SkillRoutingCalibrationSourceCaseV1[];
 }
 
-export type SkillRoutingCalibrationSnapshotProjectionReasonV1 =
+type SkillRoutingCalibrationSnapshotProjectionReasonV1 =
   | 'snapshot-projected'
   | 'invalid-input'
   | 'source-degraded'
@@ -109,7 +109,7 @@ interface ProjectionBase {
   mergeAuthority: false;
 }
 
-export type SkillRoutingCalibrationSnapshotProjectionV1 = ProjectionBase & (
+type SkillRoutingCalibrationSnapshotProjectionV1 = ProjectionBase & (
   | {
     state: 'projected';
     reason: 'snapshot-projected';

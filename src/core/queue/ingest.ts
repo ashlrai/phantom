@@ -23,7 +23,7 @@ const SPAWN_INGEST_PATH = '/v1/spawn';
 const SPAWN_INGEST_HEALTH = '/v1/health';
 const SPAWN_INGEST_MAX_BODY = 64 * 1024;
 
-export interface SpawnIngestOptions {
+interface SpawnIngestOptions {
   /** Applies a validated proposal — typically `store.propose`. */
   apply: (proposal: unknown) => Promise<SpawnResult>;
   /** Bearer credential the loopback peer must present (from the token file). */
@@ -33,7 +33,7 @@ export interface SpawnIngestOptions {
   maxBodyBytes?: number;
 }
 
-export interface SpawnIngest {
+interface SpawnIngest {
   /** Bound port on 127.0.0.1. */
   port: number;
   close(): Promise<void>;

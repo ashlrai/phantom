@@ -38,7 +38,7 @@ const isMeter = (value: unknown): value is LaneTruthMeter => record(value) && ty
   && (value.usedPercent === null || typeof value.usedPercent === 'number')
   && optDate(value.resetAt) && typeof value.sampledAt === 'string';
 
-export function isLaneTruth(value: unknown): value is LaneTruth {
+function isLaneTruth(value: unknown): value is LaneTruth {
   return record(value) && value.v === 1 && date(value.generatedAt) && count(value.maxAgeMs)
     && (value.source === 'ok' || value.source === 'unavailable') && Array.isArray(value.lanes)
     && value.lanes.every((lane: unknown) => record(lane) && typeof lane.lane === 'string' && lane.lane.length > 0

@@ -132,7 +132,7 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 // Fold — pure: retained scan receipts → emittable coverage signals
 // ---------------------------------------------------------------------------
 
-export type OutsidePrScanSignalKind = 'stale' | 'source-degraded' | 'revert-ledger-unreadable' | 'repo-hit-limit';
+type OutsidePrScanSignalKind = 'stale' | 'source-degraded' | 'revert-ledger-unreadable' | 'repo-hit-limit';
 
 /**
  * One emittable coverage signal. `receipts` is the retained tail length
@@ -347,7 +347,7 @@ function scanItem(signal: OutsidePrScanSignal, repo: string, staleHours: number,
   };
 }
 
-export interface OutsidePrScanBacklogOptions {
+interface OutsidePrScanBacklogOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */

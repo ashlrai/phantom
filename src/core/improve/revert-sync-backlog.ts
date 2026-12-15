@@ -85,7 +85,7 @@ import {
 import { unattendedHoldGate } from './discovery-cadence-backlog.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary and the mirror cap. */
-export const REVERT_SYNC_BACKLOG_MAX_ITEMS = 10;
+const REVERT_SYNC_BACKLOG_MAX_ITEMS = 10;
 const REVERT_SYNC_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const REVERT_SYNC_MIN_PASSES = 3;
@@ -108,7 +108,7 @@ export const REVERT_SYNC_STALE_HOURS = 6;
  * of queueing work for the whole 7-day window; a stalled scan's cells
  * never reach this check at all.
  */
-export const REVERT_SYNC_SIGNAL_RECENT_HOURS = 24;
+const REVERT_SYNC_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one hourly row a tick keeps months inside this. */
 const REVERT_SYNC_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -170,7 +170,7 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   },
 };
 
-export interface RevertSyncItemsOptions {
+interface RevertSyncItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-revert-syncs.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -263,7 +263,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface RevertSyncFold {
+interface RevertSyncFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Whether the scan's newest row outlived the staleness bound. */

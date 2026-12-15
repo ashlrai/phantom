@@ -19,7 +19,7 @@ import {
   resolveProductionVelocityPendingPolicy,
 } from './production-velocity-pending.js';
 
-export type ProductionVelocityProfileName = 'off' | 'resource-control';
+type ProductionVelocityProfileName = 'off' | 'resource-control';
 
 export interface EffectiveProductionVelocityProfile {
   enabled: boolean;
@@ -40,7 +40,7 @@ export interface EffectiveProductionVelocityProfile {
   };
 }
 
-export interface DaemonQueueSelectionInput {
+interface DaemonQueueSelectionInput {
   perTickItems: number | null;
   /** Raw positive manual preference; legacy/default values may still fill slots. */
   explicitItemCeiling?: boolean;

@@ -38,7 +38,7 @@ const STATE_KEYS = new Set([
 ]);
 const ACTIVE_KEYS = new Set(['attemptId', 'startedAt', 'deadlineAt', 'phase']);
 
-export type CutoffCaptureOutcome = 'running' | 'success' | 'failure' | 'cancelled';
+type CutoffCaptureOutcome = 'running' | 'success' | 'failure' | 'cancelled';
 
 export interface CutoffCaptureSchedulerState {
   schemaVersion: 1;
@@ -63,7 +63,7 @@ export interface CutoffCaptureSchedulerReadResult {
   stopReasons: string[];
 }
 
-export type CutoffCaptureScheduleReason =
+type CutoffCaptureScheduleReason =
   | 'due'
   | 'cadence-active'
   | 'active'
@@ -71,13 +71,13 @@ export type CutoffCaptureScheduleReason =
   | 'platform-unsupported'
   | 'invalid-time';
 
-export interface CutoffCaptureScheduleDecision {
+interface CutoffCaptureScheduleDecision {
   due: boolean;
   reason: CutoffCaptureScheduleReason;
   nextEligibleAt: string | null;
 }
 
-export interface CutoffCaptureChildResult {
+interface CutoffCaptureChildResult {
   outcome: 'completed' | 'failed' | 'timed-out' | 'cancelled';
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -98,7 +98,7 @@ interface ChildHandle {
   unref(): void;
 }
 
-export interface ScheduleCutoffCaptureOptions {
+interface ScheduleCutoffCaptureOptions {
   platform?: NodeJS.Platform;
   deps?: {
     spawn?: (command: string, args: readonly string[], options: SpawnOptions) => ChildHandle;
@@ -132,7 +132,7 @@ export function cutoffCaptureSchedulerStatePath(): string {
   return join(storageRoot(), 'fleet', 'cutoff-observation-scheduler.json');
 }
 
-export function cutoffCaptureAttemptReleased(attemptId: string): boolean {
+function cutoffCaptureAttemptReleased(attemptId: string): boolean {
   if (!ATTEMPT_RE.test(attemptId)) return false;
   const read = readCutoffObservationCheckpointsSnapshot();
   return read.checkpoints.some((checkpoint) => checkpoint.captureAttemptId === attemptId);

@@ -22,7 +22,7 @@ import styles from './ChapterRail.module.css';
 /** The running turn's tick breathing. */
 const RUNNING_BAR = pulse({ keyframes: [{ opacity: 1 }, { opacity: 0.4 }, { opacity: 1 }], duration: PULSE_MS, easing: 'ease-in-out' });
 
-export interface ChapterRailProps {
+interface ChapterRailProps {
   /**
    * From chapter-model `buildChapters`. The transcript rebuilds it only when
    * `chaptersSignature` moves, so a streamed token never re-renders the rail.

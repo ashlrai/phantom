@@ -215,14 +215,14 @@ export function betaSample(alpha: number, beta: number, rng: BanditRng): number 
  * attempt consumed (e.g. the catalog planAllowanceWeight for the dispatched
  * model, or a measured spend when a caller has one).
  */
-export interface BanditOutcome {
+interface BanditOutcome {
   merged: boolean;
   allowanceSpent: number;
   impact?: number;
 }
 
 /** Smallest allowance denominator so a zero-allowance merge stays finite. */
-export const BANDIT_MIN_ALLOWANCE = 1e-6;
+const BANDIT_MIN_ALLOWANCE = 1e-6;
 
 function validOutcome(merged: unknown, allowanceSpent: number, impact: number): merged is boolean {
   return (
@@ -292,20 +292,12 @@ export function recordOutcome(
   return registry;
 }
 
-/** The posterior a candidate would be sampled from right now (prior when absent). */
-export function posteriorFor(
-  registry: ReadonlyMap<string, ArmPosterior>,
-  ctx: BanditContext,
-  arm: ArmKey,
-): ArmPosterior {
-  return registry.get(contextualArmKey(arm, ctx)) ?? armPrior();
-}
 
 // ---------------------------------------------------------------------------
 // Thompson selection
 // ---------------------------------------------------------------------------
 
-export interface BanditSelection {
+interface BanditSelection {
   /** The winning arm as passed in (unsanitized). */
   arm: ArmKey;
   /** Its registry key under this context. */

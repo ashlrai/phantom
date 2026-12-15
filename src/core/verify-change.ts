@@ -5,8 +5,8 @@ import { parse } from 'yaml';
 
 export const checkNames = ['typecheck', 'unit', 'lint', 'secrets'] as const;
 export type CheckName = typeof checkNames[number];
-export interface ChangeCheck { name: string; ok: boolean; secs: number; first_error: string | null }
-export interface ChangeVerdict { pass: boolean; checks: ChangeCheck[]; changed_files: string[] }
+interface ChangeCheck { name: string; ok: boolean; secs: number; first_error: string | null }
+interface ChangeVerdict { pass: boolean; checks: ChangeCheck[]; changed_files: string[] }
 type Command = string[];
 
 /** Prefer declared CI scripts; never install tools or dependencies implicitly. */

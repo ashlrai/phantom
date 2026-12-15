@@ -25,7 +25,7 @@ export const macAppsQuery = { key: 'mac-apps', fetch: async (signal?: AbortSigna
 } };
 
 /** Plain state for one row; unknown stays unknown. */
-export function macAppState(row: MacAppRow): string {
+function macAppState(row: MacAppRow): string {
   if (row.installed === null) return 'Unknown';
   if (!row.installed) return 'Not installed';
   if (row.running === null) return 'Installed · running unknown';

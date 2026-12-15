@@ -4,11 +4,11 @@
 import { readInstalledBundleVersion, versionNewer } from '../app-update-status.js';
 
 export const UPDATE_DOCTOR_SCHEMA = 'phantom.app-update-doctor.v1';
-export const UPDATE_FEED_URL = 'https://github.com/ashlrai/phantom/releases/latest/download/latest.json';
+const UPDATE_FEED_URL = 'https://github.com/ashlrai/phantom/releases/latest/download/latest.json';
 const RELEASE_URL = 'https://api.github.com/repos/ashlrai/phantom/releases/latest';
 const VERSION = /^\d+\.\d+\.\d+$/;
 
-export type UpdateDoctorVerdict = 'current' | 'update_available' | 'feed_broken' | 'release_missing_assets' | 'unknown';
+type UpdateDoctorVerdict = 'current' | 'update_available' | 'feed_broken' | 'release_missing_assets' | 'unknown';
 export interface UpdateDoctorReport {
   schema: typeof UPDATE_DOCTOR_SCHEMA;
   as_of: string;

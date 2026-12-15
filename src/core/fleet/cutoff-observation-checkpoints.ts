@@ -61,7 +61,7 @@ const ROOT_KEYS = new Set([
 
 type KeyProvider = () => Buffer | null;
 
-export interface CutoffObservationCheckpointV1 {
+interface CutoffObservationCheckpointV1 {
   schemaVersion: 1;
   recordType: 'cutoff-observation-checkpoint';
   authority: 'observation-only';
@@ -79,7 +79,7 @@ export interface CutoffObservationCheckpointV1 {
   entryDigest: string;
 }
 
-export interface CutoffObservationRootV1 {
+interface CutoffObservationRootV1 {
   schemaVersion: 1;
   recordType: 'cutoff-observation-root';
   authority: 'observation-only';
@@ -95,7 +95,7 @@ export interface CutoffObservationRootV1 {
   rootDigest: string;
 }
 
-export type CutoffObservationStopReason =
+type CutoffObservationStopReason =
   | 'invalid-row'
   | 'invalid-root'
   | 'unreleased-tail'
@@ -120,7 +120,7 @@ export interface CutoffObservationCheckpointReadResult {
   historicalAuthority: false;
 }
 
-export interface CutoffObservationCheckpointWriteResult {
+interface CutoffObservationCheckpointWriteResult {
   attempted: 1;
   recorded: 0 | 1;
   replayed: 0 | 1;

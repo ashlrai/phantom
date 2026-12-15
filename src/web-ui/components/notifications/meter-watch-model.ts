@@ -33,7 +33,7 @@ export const METER_WATCH_MAX_AGE_MS = 6 * 60 * 60_000;
 /** Identical readings are folded until this much time has passed. */
 export const METER_WATCH_SAMPLE_GAP_MS = 5 * 60_000;
 /** A lane is 'stuck' only when identical readings span at least this long. */
-export const METER_WATCH_STUCK_SPAN_MS = 60 * 60_000;
+const METER_WATCH_STUCK_SPAN_MS = 60 * 60_000;
 
 /**
  * Fold each ledger lane's current reading into the log. Pure: returns a new
@@ -57,7 +57,7 @@ export function recordMeterSample(log: MeterWatchLog, ledger: ResourceLedgerV1 |
   return next;
 }
 
-export interface MeterStall {
+interface MeterStall {
   lane: string;
   state: 'moving' | 'stuck' | 'unknown';
   /** Minutes the newest unchanged run of readings spans; set only when 'stuck'. */

@@ -28,7 +28,7 @@ export interface BusClaimedRunOptions extends ContextWorkerOptions {
   leaseMs: number;
 }
 
-export interface BusClaimedRunClaim {
+interface BusClaimedRunClaim {
   /** Terminal store status, refusal, 'invalid' input, or 'ownership-lost'. */
   status: string;
   /** The store status that proved ownership loss — or 'expired' when retryable
@@ -38,7 +38,7 @@ export interface BusClaimedRunClaim {
   leaseUntil?: number;
 }
 
-export interface BusClaimedRunResult {
+interface BusClaimedRunResult {
   claim: BusClaimedRunClaim;
   workerExit: ContextReplyResult['workerExit'];
   replyReceipt: { status: string };

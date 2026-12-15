@@ -8,7 +8,7 @@
 
 const RELEASE_VERSION = /^(\d{1,4})\.(\d{1,4})\.(\d{1,4})$/;
 
-export type ReleaseVersionTriple = [number, number, number];
+type ReleaseVersionTriple = [number, number, number];
 
 /** Strict `x.y.z` only — "v3.30.0", ranges and partial versions are null. */
 export function parseReleaseVersion(text: unknown): ReleaseVersionTriple | null {

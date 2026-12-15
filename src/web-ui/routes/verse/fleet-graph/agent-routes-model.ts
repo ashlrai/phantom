@@ -9,7 +9,7 @@ export function agentChoices(data: GraphLiveData): Array<{ id: string; label: st
   });
 }
 
-export interface RouteRow {
+interface RouteRow {
   resourceId: string;
   kind: string;
   label: string;

@@ -13,7 +13,7 @@ import { formatBytes } from './composer-text.js';
 import type { AttachmentDraft } from './useComposerData.js';
 import styles from './composer.module.css';
 
-export interface AttachmentChipsProps {
+interface AttachmentChipsProps {
   drafts: readonly AttachmentDraft[];
   onRemove: (key: string) => void;
   disabled?: boolean;

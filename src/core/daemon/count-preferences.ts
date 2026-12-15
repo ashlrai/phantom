@@ -7,7 +7,7 @@ import type { DaemonConfig } from '../types.js';
 /** First ramp step. Not a permanent ceiling. */
 export const ADAPTIVE_START_LEVEL = 1;
 
-export interface ThroughputLevel {
+interface ThroughputLevel {
   level: number;
   measuredLimit: number | null;
 }
@@ -24,14 +24,14 @@ export interface ThroughputWindow {
   paid?: boolean;
 }
 
-export interface ThroughputSample {
+interface ThroughputSample {
   /** A tick failed or timed out, or a runtime reported it was full. */
   saturated?: boolean;
   /** Usage windows. Devin ACU and claude-api are ignored so spend gates stay put; Grok and Cursor count only when `paid === false`. */
   windows?: readonly ThroughputWindow[];
 }
 
-export type ThroughputRule = 'ramp' | 'back-off' | 'hold';
+type ThroughputRule = 'ramp' | 'back-off' | 'hold';
 
 /** Pay-per-use lanes. Their caps stay in the spend and ACU gates. */
 const SPEND_LANES = new Set(['devin', 'claude-api']);

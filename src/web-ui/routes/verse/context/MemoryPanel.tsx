@@ -67,7 +67,7 @@ import {
 import { describeContextError, useTokenGate } from './use-token-gate.js';
 import styles from './context.module.css';
 
-export interface MemoryPanelProps {
+interface MemoryPanelProps {
   /** The project whose memory to show — the open chat's primary folder. Null when no chat is open. */
   projectPath: string | null;
   /**

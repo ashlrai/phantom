@@ -67,7 +67,7 @@ export type TerminationReason =
 // StallMonitorHandle — returned by attachStallMonitor
 // ---------------------------------------------------------------------------
 
-export interface StallMonitorHandle {
+interface StallMonitorHandle {
   /**
    * Feed the next normalised RunEvent into the stall detector.
    * Call this from the spawnEngine onEvent callback.

@@ -3,7 +3,7 @@
  * (RQ-PHX-SLACKTRACEWORKSTATE453C). No React, no I/O, never throws.
  * Uniqueness and absence require a readable, explicitly complete board.
  */
-export type SlackWorkState = 'RECEIVED' | 'ASSIGNED' | 'RUNNING' | 'BLOCKED' | 'VERIFIED';
+type SlackWorkState = 'RECEIVED' | 'ASSIGNED' | 'RUNNING' | 'BLOCKED' | 'VERIFIED';
 
 export type SlackWorkCell =
   | { kind: 'item'; state: SlackWorkState; owner: string | null; id: string }

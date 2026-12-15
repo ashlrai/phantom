@@ -87,7 +87,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is four ledgers plus the orphan cross-check. */
-export const COMMS_STORE_MAX_ITEMS = 5;
+const COMMS_STORE_MAX_ITEMS = 5;
 const COMMS_STORE_ITEM_HARD_MAX = 25;
 /**
  * Retained-tail bound per ledger. The store is low-volume (one line per
@@ -116,7 +116,7 @@ const COMMS_TRANSPORTS: ReadonlySet<string> = new Set([
   'email', 'imessage', 'linkedin', 'bus', 'slack', 'telegram', 'handoff',
 ]);
 
-export interface CommsStoreItemsOptions {
+interface CommsStoreItemsOptions {
   /** Backlog target in owner/name form; the ledgers describe the fleet install only. */
   repo: string;
   /** Store dir override (default: join(runsDir, 'comms-agent')). */
@@ -191,7 +191,7 @@ function isOwnerNoticeRow(value: unknown): boolean {
 
 type DropClass = 'unparseable' | 'off-contract';
 
-export interface CommsStoreTally {
+interface CommsStoreTally {
   /** Non-blank retained lines the ledger's own reader gates would drop. */
   total: number;
   byClass: Record<DropClass, number>;

@@ -60,7 +60,7 @@ import {
   type MergeQueueEvidence,
 } from '../router/outcomes.js';
 
-export interface FleetOutcomeEvidenceOptions {
+interface FleetOutcomeEvidenceOptions {
   /** Runs dir holding the metrics journals; default `$ASHLR_RUNS_DIR` else `<homeDir>/.ashlr-runs`. */
   runsDir?: string;
   /** Home the runs-dir default joins onto (default `os.homedir()`). */
@@ -77,7 +77,7 @@ export interface FleetOutcomeEvidenceOptions {
   nowMs?: number;
 }
 
-export interface FleetOutcomeEvidence {
+interface FleetOutcomeEvidence {
   /** `foldMergeEvents` per-PR friction map; null when the journal is missing or unreadable. */
   mergeQueue: ReadonlyMap<string, MergeQueueEvidence> | null;
   /** `foldMergeEventsCiFirstPass` resolved verdicts; null under the same unreadable condition. */

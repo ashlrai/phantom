@@ -27,7 +27,7 @@ const checkpointSchema = checkpointDraftSchema.extend({
   created_at: z.iso.datetime(),
 });
 export type AgentCheckpoint = z.infer<typeof checkpointSchema>;
-export type CheckpointDraft = z.infer<typeof checkpointDraftSchema>;
+type CheckpointDraft = z.infer<typeof checkpointDraftSchema>;
 export const checkpointToolDefinition = {
   name: 'phantom_checkpoint', type: 'function',
   function: {
@@ -40,7 +40,7 @@ const eventSchema = z.object({
   id: z.string().uuid(), tool_call_id: text, tool: text,
   result_sha256: z.string().regex(/^[a-f0-9]{64}$/), created_at: z.iso.datetime(),
 }).strict();
-export type CheckpointToolEvent = z.infer<typeof eventSchema>;
+type CheckpointToolEvent = z.infer<typeof eventSchema>;
 const envelopeSchema = z.object({
   version: z.literal(1), key: text, repo_root: text,
   checkpoint: checkpointSchema.nullable(), events: z.array(eventSchema).max(1024),

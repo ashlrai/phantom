@@ -38,7 +38,7 @@ const QUEUED_AUTONOMY_FILES = ['self-heal-queue.json', 'backlog.json'] as const;
 const MAX_QUEUED_AUTONOMY_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_QUEUED_AUTONOMY_ROWS_PER_FILE = 10_000;
 
-export interface QueuedAutonomyReadResult {
+interface QueuedAutonomyReadResult {
   items: WorkItem[];
   sourceState: 'complete' | 'unavailable';
   filesPresent: number;

@@ -26,7 +26,7 @@ export const FAMILY_WATCH_RATE = 0.4;
 /** How long a printed stop row lasts. */
 export const FAMILY_STOP_HOURS = 24;
 
-export type FamilyVerdict = 'keep' | 'watch' | 'stop';
+type FamilyVerdict = 'keep' | 'watch' | 'stop';
 
 export interface EmptyFamilyRecommendation {
   family: string;
@@ -42,7 +42,7 @@ export interface EmptyFamilyRecommendation {
 }
 
 /** Advisory only: three explicit empties merit reviewing a recurring job kind before selecting it again. */
-export function recommendEmptyFamilies(runs: readonly YieldRun[]): EmptyFamilyRecommendation[] {
+function recommendEmptyFamilies(runs: readonly YieldRun[]): EmptyFamilyRecommendation[] {
   const groups = new Map<string, YieldRun[]>();
   for (const run of runs) {
     const family = jobKind(run.job, run.repo), group = groups.get(family) ?? [];
@@ -93,11 +93,11 @@ export interface FamilyYieldRow {
 }
 
 /** One ready-to-use job stop file row: `<pattern>\t<until>\t<reason>`. */
-export interface FamilyStopRow { family: string; pattern: string; until: number; reason: string; line: string }
+interface FamilyStopRow { family: string; pattern: string; until: number; reason: string; line: string }
 
 /** Exact recurring name; unlike stop-policy families, internal digits and areas stay distinct. */
 export const launchFamily = (id: string): string => id.replace(/\d+[A-Za-z]?$/, '');
-export type FamilyFinish = { empty: boolean; reason: YieldEmptyReason; at: number };
+type FamilyFinish = { empty: boolean; reason: YieldEmptyReason; at: number };
 /** Last N finished launches, ordered by launch time; running launches never consume the sample. */
 export function shouldPauseFamily(stats: { recent_finishes: readonly FamilyFinish[] } | undefined, n = 4): boolean {
   const last = stats?.recent_finishes.slice().sort((a, b) => b.at - a.at).slice(0, n) ?? [];

@@ -12,7 +12,7 @@
 
 export const CROSS_CHANNEL_WINDOW_MS = 10 * 60 * 1000;
 
-export interface DedupeEnvelope {
+interface DedupeEnvelope {
   text: string;
   channel: string;
   /** Authenticated canonical sender id. Never written to the inbox. */
@@ -32,7 +32,7 @@ export interface RecentInboxEntry {
   channels: readonly string[];
 }
 
-export type CrossChannelDecision =
+type CrossChannelDecision =
   | { action: 'append' }
   | { action: 'merge'; entryId: string; addSource: string };
 

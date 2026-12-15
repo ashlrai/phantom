@@ -81,12 +81,12 @@ export function pausedRepoKeys(text: string | null | undefined): ReadonlySet<str
 }
 
 /** The filesystem seam a caller may substitute; defaults to a bounded local read. */
-export interface ReadyRepoPauseIo {
+interface ReadyRepoPauseIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyRepoPauseReadOptions {
+interface ReadyRepoPauseReadOptions {
   io?: ReadyRepoPauseIo;
 }
 

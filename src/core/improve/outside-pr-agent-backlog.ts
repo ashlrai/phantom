@@ -110,7 +110,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Agent cells one call may emit; the attribution table bounds the slug space. */
-export const OUTSIDE_PR_AGENT_MAX_ITEMS = 8;
+const OUTSIDE_PR_AGENT_MAX_ITEMS = 8;
 const OUTSIDE_PR_AGENT_ITEM_HARD_MAX = 16;
 /**
  * Future-skew ceiling on mergedAt stamps, the sibling feeds' one-minute
@@ -141,7 +141,7 @@ function fleetRepoName(repo: string): string {
 }
 
 /** One attributed agent's in-window outside-merge cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrAgentBacklogCell {
+interface OutsidePrAgentBacklogCell {
   /** The journaled agent-attribution slug (never null — unattributed rows form no cell). */
   agent: string;
   /** This agent's outside merges inside the window (all verdicts). */
@@ -452,7 +452,7 @@ function outsidePrAgentItem(
   };
 }
 
-export interface OutsidePrAgentBacklogOptions {
+interface OutsidePrAgentBacklogOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */

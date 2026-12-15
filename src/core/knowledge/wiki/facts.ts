@@ -30,12 +30,12 @@ const MAX_HITS_PER_STORE = 4;
 const MAX_ROUTES = 40;
 const MAX_ENV = 40;
 
-export interface CitedText {
+interface CitedText {
   text: string;
   cite: WikiCitation;
 }
 
-export interface ModuleExport {
+interface ModuleExport {
   name: string;
   kind: string;
   file: string;
@@ -66,14 +66,14 @@ export interface ModuleInfo {
   entry: string | null;
 }
 
-export interface DataStoreHit {
+interface DataStoreHit {
   kind: string;
   label: string;
   cite: WikiCitation;
   snippet: string;
 }
 
-export interface RouteHit {
+interface RouteHit {
   method: string;
   route: string;
   cite: WikiCitation;

@@ -6,11 +6,11 @@
  */
 import type { MergeQueueStatus } from './merge-queue-status.js';
 
-export type MergeWaitState = 'not_queued' | 'queued' | 'required_checks' | 'conflict' | 'review' | 'blocked' | 'merged' | 'closed' | 'unknown';
-export type MergeWaitAction = 'none' | 'enqueue' | 'merge_queue' | 'required_checks' | 'recut' | 'merge_retry' | 'person';
+type MergeWaitState = 'not_queued' | 'queued' | 'required_checks' | 'conflict' | 'review' | 'blocked' | 'merged' | 'closed' | 'unknown';
+type MergeWaitAction = 'none' | 'enqueue' | 'merge_queue' | 'required_checks' | 'recut' | 'merge_retry' | 'person';
 
-export interface MergeStageTimes { opened_at: string | null; queued_at: string | null; checks_passed_at: string | null; merged_at: string | null }
-export interface MergeWaitNext {
+interface MergeStageTimes { opened_at: string | null; queued_at: string | null; checks_passed_at: string | null; merged_at: string | null }
+interface MergeWaitNext {
   action: MergeWaitAction;
   /** True when an existing loop or the merge queue acts without a person. */
   automatic: boolean;
@@ -29,7 +29,7 @@ export interface MergeWaitDiagnosis {
   next: MergeWaitNext;
 }
 
-export interface MergeWaitInput {
+interface MergeWaitInput {
   times: { opened?: number; queued?: number; checks_passed?: number; merged?: number };
   closed: boolean;
   status: MergeQueueStatus;

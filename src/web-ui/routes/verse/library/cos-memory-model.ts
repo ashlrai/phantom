@@ -11,7 +11,7 @@ export const COS_MEMORY_MAX_CHARS = 2000;
 /** Display order: standing rules first, then likes, then loose facts. */
 export const COS_MEMORY_KINDS: readonly MemoryKind[] = ['doctrine', 'preference', 'fact'];
 
-export interface CosMemoryRow { id: string; kind: MemoryKind; text: string; source: string; age: string }
+interface CosMemoryRow { id: string; kind: MemoryKind; text: string; source: string; age: string }
 
 const isKind = (v: unknown): v is MemoryKind => COS_MEMORY_KINDS.includes(v as MemoryKind);
 

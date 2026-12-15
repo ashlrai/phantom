@@ -42,17 +42,17 @@ import type { VerseEvent, VerseSearchHit, VerseSearchResponse, VerseSession } fr
 export const VERSE_SEARCH_MAX_SESSIONS = 200;
 /** ~20 MB of message text (UTF-16 code units, which is what is actually scanned). */
 export const VERSE_SEARCH_MAX_SCAN_CHARS = 20 * 1024 * 1024;
-export const VERSE_SEARCH_DEFAULT_LIMIT = 20;
+const VERSE_SEARCH_DEFAULT_LIMIT = 20;
 export const VERSE_SEARCH_MAX_LIMIT = 50;
-export const VERSE_SEARCH_MAX_QUERY_CHARS = 200;
-export const VERSE_SEARCH_MAX_TERMS = 8;
+const VERSE_SEARCH_MAX_QUERY_CHARS = 200;
+const VERSE_SEARCH_MAX_TERMS = 8;
 export const VERSE_SEARCH_MAX_HITS_PER_SESSION = 3;
 export const VERSE_SEARCH_SNIPPET_CHARS = 240;
 /** Recency half-life. */
 const HALF_LIFE_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface VerseSearchInput {
+interface VerseSearchInput {
   sessions: VerseSession[];
   readEvents: (id: string) => VerseEvent[];
   query: string;

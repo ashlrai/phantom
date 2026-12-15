@@ -1,7 +1,7 @@
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 
-export interface TickProfile {
+interface TickProfile {
   schema: 'fleet.tick-profile.v1';
   window_hours: number;
   known: boolean;

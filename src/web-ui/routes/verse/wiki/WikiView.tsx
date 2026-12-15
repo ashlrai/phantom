@@ -35,7 +35,7 @@ import styles from './Wiki.module.css';
 
 const REPO_STORAGE_KEY = 'verse.wiki.repo';
 const TARGET_STORAGE_KEY = 'verse.wiki.citeTarget';
-export const WIKI_JOB_POLL_MS = 2_500;
+const WIKI_JOB_POLL_MS = 2_500;
 
 type CiteTarget = 'editor' | 'github';
 type Notice = { tone: 'neutral' | 'danger'; text: string } | null;

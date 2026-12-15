@@ -27,7 +27,7 @@ interface Said { tone: 'done' | 'waiting' | 'refused'; text: string; /** The req
 
 const HINT: Partial<Record<SteerAsk['action'], string>> = { pause: ' P on its card resumes it.', resume: ' P on its card pauses it again.' };
 
-export interface WallSteering {
+interface WallSteering {
   /** What a key on the focused card calls, with that card's entry. */
   steer: (entry: WallEntry, key?: SteerKey) => void;
   /** Drawn above the cards: the receipt, and the dialogs S, M and a missing token open. */

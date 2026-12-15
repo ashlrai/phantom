@@ -103,7 +103,7 @@ import {
 import { selfImproveEnabledGate, unattendedHoldGate } from './discovery-cadence-backlog.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const OUTCOME_SYNC_BACKLOG_MAX_ITEMS = 10;
+const OUTCOME_SYNC_BACKLOG_MAX_ITEMS = 10;
 const OUTCOME_SYNC_ITEM_HARD_MAX = 24;
 /** A (sync, signal) cell emits only at this many adverse rows inside the window... */
 export const OUTCOME_SYNC_MIN_PASSES = 3;
@@ -126,7 +126,7 @@ export const OUTCOME_SYNC_STALE_HOURS = 6;
  * within a day instead of queueing work for the whole 7-day window;
  * a stalled sync's cells never reach this check at all.
  */
-export const OUTCOME_SYNC_SIGNAL_RECENT_HOURS = 24;
+const OUTCOME_SYNC_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; three hourly rows a tick keep months inside this. */
 const OUTCOME_SYNC_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -152,7 +152,7 @@ const SYNC_LABELS: Record<OutcomeSyncKind, string> = {
   measurement: 'measurement pass (syncImproveMeasurements)',
 };
 
-export interface OutcomeSyncItemsOptions {
+interface OutcomeSyncItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-outcome-syncs.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -275,7 +275,7 @@ interface SyncStall {
   newestDetail: string | null;
 }
 
-export interface OutcomeSyncFold {
+interface OutcomeSyncFold {
   /** Per-(sync, signal) accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Per-sync stall candidates whose newest row outlived the staleness bound. */

@@ -6,12 +6,12 @@
 import type { GenAiSpan } from '../types.js';
 import { isNonNegativeSafeInt, isObservabilityRecord, isPositiveSafeInt } from './hop-events.js';
 
-export interface MemorySample {
+interface MemorySample {
   rssBytes: number;
   /** Repeated PAUSE samples in one episode count as one event. */
   memguard: 'RUN' | 'PAUSE';
 }
-export interface MemoryJob {
+interface MemoryJob {
   jobId: string;
   samples: MemorySample[];
   /** Set only after the runner has observed a confirmed merge. */
@@ -22,7 +22,7 @@ export interface MemoryMeasurement {
   sampleCount: number;
   pauseEvents: number;
 }
-export interface MemoryBenchmark {
+interface MemoryBenchmark {
   jobs: (MemoryMeasurement & { jobId: string })[];
   mergedPrs: (MemoryMeasurement & { repo: string; number: number; jobs: number })[];
   /** Sum of measured job peaks / distinct merged PRs. Includes failed jobs. */

@@ -31,7 +31,7 @@ export interface RqJob {
 
 interface Candidate extends RqJob { score: number }
 
-export interface RqPlan {
+interface RqPlan {
   jobs: RqJob[];
   ready: number;
   minimum: number;

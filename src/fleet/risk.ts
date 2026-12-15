@@ -10,9 +10,9 @@ import {
 } from '../core/authority/protected-paths.js';
 import { measureAutoMergeDiffScope } from '../core/foundry/automerge-diff-scope.js';
 
-export type DiffRiskLevel = 'low' | 'medium' | 'high';
+type DiffRiskLevel = 'low' | 'medium' | 'high';
 
-export interface DiffRiskFactor {
+interface DiffRiskFactor {
   code: 'unmeasurable' | 'protected-path' | 'sensitive-path' | 'unknown-path' |
     'path-class' | 'size' | 'test-delta' | 'test-tampering' | 'executable-mode';
   /** Additive points; floors below cannot be offset by a positive test delta. */
@@ -21,7 +21,7 @@ export interface DiffRiskFactor {
   paths: string[];
 }
 
-export interface DiffRiskMetrics {
+interface DiffRiskMetrics {
   files: number;
   additions: number;
   deletions: number;

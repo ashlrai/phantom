@@ -16,7 +16,7 @@ export interface AtRiskValue {
   usedPercent?: number; burnPctPerHour?: number;
 }
 export type AtRiskPartKind = 'used' | 'more' | 'unused';
-export interface AtRiskPart { kind: AtRiskPartKind; percent: number; words: string }
+interface AtRiskPart { kind: AtRiskPartKind; percent: number; words: string }
 export interface AtRiskReading {
   resource: string;
   /** The share projected to expire unused, as printed: "50%". */

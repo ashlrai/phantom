@@ -21,7 +21,7 @@ import type { UnifiedBusOptions } from './bus-unified.js';
 /** The printable routing-label rule every bus id filter shares. */
 const THREAD = /^[\x21-\x7e]{1,128}$/;
 
-export type AgentBusThread =
+type AgentBusThread =
   | { status: 'invalid'; reason: string }
   | { status: 'ok'; thread: BusThreadResult };
 

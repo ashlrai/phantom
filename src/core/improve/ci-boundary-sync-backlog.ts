@@ -112,12 +112,12 @@ import { scrubSecrets } from '../util/scrub.js';
 /** The fleet's own repository label: sync-state health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: invalid plus per-repo dead/miss cells. */
-export const CI_BOUNDARY_SYNC_MAX_ITEMS = 8;
+const CI_BOUNDARY_SYNC_MAX_ITEMS = 8;
 /**
  * A 'misses' cell fires for a repo at this many miss-carrying jobs —
  * single transient gh timeouts self-heal, a cluster does not.
  */
-export const CI_BOUNDARY_MISS_CELL_MIN = 3;
+const CI_BOUNDARY_MISS_CELL_MIN = 3;
 /**
  * ...or when one job's streak reaches this depth — half the retire
  * limit, roughly five passes of consecutive gh failure.
@@ -135,7 +135,7 @@ const MAX_FIELD_CHARS = 120;
 /** Example job ids quoted inside one prompt. */
 const MAX_EXAMPLES = 5;
 
-export interface CiBoundarySyncItemsOptions {
+interface CiBoundarySyncItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** State file override (default: <runsDir>/metrics/ci-boundaries.json). */
@@ -172,12 +172,12 @@ function fieldText(value: unknown, max: number): string {
 // ---------------------------------------------------------------------------
 
 /** One state-file entry plus the job id the writer keys it under. */
-export interface CiBoundaryStateJob {
+interface CiBoundaryStateJob {
   job: string;
   entry: CiBoundaryJobState;
 }
 
-export interface CiBoundaryStateRead {
+interface CiBoundaryStateRead {
   jobs: CiBoundaryStateJob[];
   /**
    * Entries the writer's own contract rejects — bad job key or a record
@@ -243,14 +243,14 @@ export function parseCiBoundaryState(text: string): CiBoundaryStateRead | null {
 // Cells — recorded health shapes only
 // ---------------------------------------------------------------------------
 
-export type CiBoundarySyncKind =
+type CiBoundarySyncKind =
   | 'invalid'
   | 'dead-misses'
   | 'dead-retired'
   | 'misses';
 
 /** One emitted cell: a machinery-health shape recorded in the state file. */
-export interface CiBoundarySyncCell {
+interface CiBoundarySyncCell {
   kind: CiBoundarySyncKind;
   /** Recorded entry repo for per-repo cells; '' for the aggregate invalid cell. */
   repo: string;

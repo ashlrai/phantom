@@ -63,10 +63,10 @@ export function launchVerdictLine(text: string): string {
 }
 /** One `<job>.launch` file: its verdict line, its modified time and whether `<job>.publish` exists. */
 export interface LaunchRecord { job: string; verdict: string; at: string; lane?: string | null; published?: boolean }
-export interface NotRunningLane { lane: string; running: number; target: number; queued: number; held: boolean; heldReason?: string | null;
+interface NotRunningLane { lane: string; running: number; target: number; queued: number; held: boolean; heldReason?: string | null;
   /** The controller's load-shed ceiling; absent keeps the configured target as the launch target. */
   effectiveTarget?: number | null }
-export interface NotRunningInput {
+interface NotRunningInput {
   lanes: readonly NotRunningLane[]; launches: readonly LaunchRecord[];
   /** Tail of metrics/jobs.jsonl; null when unreadable, which leaves finish and publish states unknown (not listed). */
   metricsTail: string | null;

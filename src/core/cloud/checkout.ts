@@ -19,7 +19,7 @@ import { defaultGitRunner } from '../verse/git-ops.js';
 import { cloudHome, ensureCloudDirectory } from './store.js';
 import { CLOUD_REPO_PATTERN, isCloudRecord } from './types.js';
 
-export type CloudCheckoutResult =
+type CloudCheckoutResult =
   | { ok: true; path: string }
   | { ok: false; failure: 'no-remote' | 'checkout-failed'; message: string };
 

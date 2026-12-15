@@ -46,7 +46,7 @@ export function resolveBuildStaleLimits(saved: SavedBuildStaleLimits, env: Recor
   };
 }
 
-export type BuildStaleness = 'current' | 'behind' | 'stale' | 'unknown';
+type BuildStaleness = 'current' | 'behind' | 'stale' | 'unknown';
 
 /** An older Mac's report has no `build` (or no `since`); both read as unknown or as "no date", never as current. */
 export type MaybeBuildReport = Pick<Partial<BuildLiveReport>, 'commit' | 'behind'> | null | undefined;

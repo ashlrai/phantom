@@ -89,7 +89,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; cells are bounded by lane x closed-vocabulary diversity. */
-export const REAP_TIMEOUT_MAX_ITEMS = 8;
+const REAP_TIMEOUT_MAX_ITEMS = 8;
 const REAP_TIMEOUT_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const REAP_TIMEOUT_WINDOW_HOURS = 168;
@@ -106,7 +106,7 @@ export const REAP_TIMEOUT_MIN_JOBS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const REAP_TIMEOUT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const REAP_TIMEOUT_EVENTS_RELATIVE = 'dispatch-events.log';
+const REAP_TIMEOUT_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: watchdog evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
@@ -125,14 +125,14 @@ const MAX_LIMITS = 4;
 const MAX_CELL_LANES = 6;
 
 /** The escalation suffixes the writer emits, mirrored from job_watchdog()'s ev() calls. */
-export type ReapTimeoutKind =
+type ReapTimeoutKind =
   | 'sigterm-retry'
   | 'sigkill'
   | 'identity-unknown'
   | 'identity-mismatch'
   | 'unrecognized';
 
-export interface ReapTimeoutItemsOptions {
+interface ReapTimeoutItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -150,7 +150,7 @@ export interface ReapTimeoutItemsOptions {
 }
 
 /** One recurring max-runtime cell: a lane's kill decisions or one escalation kind's distinct jobs. */
-export interface ReapTimeoutCell {
+interface ReapTimeoutCell {
   /** 'lane:<lane>' for kill decisions, 'escalation:<kind>' for the escalation shapes. */
   cellKey: string;
   /** The recorded lane token for kill cells ('?' is the writer's unknown marker); null for escalation cells. */
@@ -178,7 +178,7 @@ export interface ReapTimeoutCell {
   lastSeen: string | null;
 }
 
-export interface ReapTimeoutFold {
+interface ReapTimeoutFold {
   cells: ReapTimeoutCell[];
   /** Timestamped REAP TIMEOUT rows whose body failed the event/job/suffix contract. */
   malformedLines: number;

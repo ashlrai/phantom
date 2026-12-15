@@ -79,7 +79,7 @@ async function reuseDependencies(root: string, path: string, opts: WorkspaceOpsO
   if (ignored.code === 0) await reuseWorktreeNodeModules(root, path, opts.disk);
 }
 
-export interface CreatedWorkspace {
+interface CreatedWorkspace {
   workspace: Omit<AgentWorkspaceRecord, 'portBase' | 'portCount'>;
   /** Copy entries that were copied / skipped (missing in the main checkout, or already present). */
   copied: string[];
@@ -165,7 +165,7 @@ export async function createAgentWorkspace(
  * Returns the snapshot and the head it sits on; `sha === headSha` when there
  * was nothing uncommitted. Null when the worktree is already gone.
  */
-export async function snapshotWorkspace(
+async function snapshotWorkspace(
   ws: Pick<AgentWorkspaceRecord, 'path' | 'rootPath' | 'name'>,
   opts: WorkspaceOpsOptions = {},
 ): Promise<{ ref: string; sha: string; headSha: string } | null> {

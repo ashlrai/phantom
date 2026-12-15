@@ -14,7 +14,7 @@ import { Dialog } from '../../../components/primitives/Dialog.js';
 import { shortcutLabel } from './composer-keys.js';
 import styles from './composer.module.css';
 
-export interface BypassConfirmDialogProps {
+interface BypassConfirmDialogProps {
   open: boolean;
   /** "Claude Max · Opus 5.5" — which chat this applies to. */
   chatLabel: string;

@@ -89,10 +89,10 @@ import {
 } from '../fleet/automerge-canary-store.js';
 
 /** Outcome cells plus one health cell; the cap only bounds surprises. */
-export const AUTOMERGE_CANARY_BACKLOG_MAX_ITEMS = 6;
+const AUTOMERGE_CANARY_BACKLOG_MAX_ITEMS = 6;
 const AUTOMERGE_CANARY_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const AUTOMERGE_CANARY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTOMERGE_CANARY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on observation timestamps, same convention the sibling folds tolerate. */
 const AUTOMERGE_CANARY_FUTURE_SKEW_MS = 60_000;
 /** Adverse observations of one outcome the cell needs inside the window before its recurrence counts. */
@@ -112,7 +112,7 @@ const MISMATCH_FIELDS = new Set<string>([
 /** Diagnostics that mark an unresolved live-epoch stall; integrity diagnostics arrive via sourceState 'degraded'. */
 const STALL_DIAGNOSTICS = new Set<AutoMergeCanaryDiagnostic>(['observation-overdue', 'lease-expired']);
 
-export interface AutoMergeCanaryItemsOptions {
+interface AutoMergeCanaryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Store reader override (default: readAutomergeCanaryStore); tests only. */
@@ -126,7 +126,7 @@ export interface AutoMergeCanaryItemsOptions {
 }
 
 /** One verified shadow observation recovered from a revision's attempts transition. */
-export interface AutoMergeCanaryObservation {
+interface AutoMergeCanaryObservation {
   epochId: string;
   revision: number;
   /** observedAt as epoch ms. */
@@ -137,7 +137,7 @@ export interface AutoMergeCanaryObservation {
 }
 
 /** The single recurring cell for one adverse outcome type. */
-export interface AutoMergeCanaryOutcomeCell {
+interface AutoMergeCanaryOutcomeCell {
   outcome: AdverseOutcome;
   /** Adverse observations of this outcome inside the window. */
   observations: number;
@@ -156,7 +156,7 @@ export interface AutoMergeCanaryOutcomeCell {
 }
 
 /** The store-health cell: unresolved degraded/critical/halt-requested state. */
-export interface AutoMergeCanaryHealthCell {
+interface AutoMergeCanaryHealthCell {
   status: string;
   sourceState: string;
   severity: string;

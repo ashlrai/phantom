@@ -76,7 +76,7 @@ export interface CloudDeliveryStore<T extends CloudDeliveryTask> {
 }
 
 /** A lane's preview cache (the cloud lane uses the module default). */
-export interface CloudPrPreviewCache {
+interface CloudPrPreviewCache {
   previews: Map<string, CloudPrPreview>;
   diffChecksBySha: Map<string, { headSha: string; checks: CloudPrCheck[] }>;
 }
@@ -101,8 +101,8 @@ const CLOUD_STORE: CloudDeliveryStore<CloudTaskV1> = { read: readCloudTask, writ
 export const HEAD_SHA_PATTERN = /^[0-9a-f]{40}$/;
 /** The comment `close` leaves on the PR. */
 export const CLOUD_CLOSE_COMMENT = 'Closed from Phantom (Needs you) without landing.';
-export const CLOUD_LANDED_REASON = (n: number): string => `Landed from Phantom (#${n}).`;
-export const CLOUD_CLOSED_REASON = 'Closed in Phantom without landing.';
+const CLOUD_LANDED_REASON = (n: number): string => `Landed from Phantom (#${n}).`;
+const CLOUD_CLOSED_REASON = 'Closed in Phantom without landing.';
 
 /**
  * 3.15 — Mason's own words on a close. Without them every Verse close was
@@ -113,9 +113,9 @@ export const CLOUD_CLOSED_REASON = 'Closed in Phantom without landing.';
  * as its lesson — and the GitHub comment carries the same reason.
  */
 export const CLOUD_CLOSE_REASON_MAX = 200;
-export const CLOUD_CLOSED_WITH_REASON_PREFIX = 'Closed in Phantom: ';
+const CLOUD_CLOSED_WITH_REASON_PREFIX = 'Closed in Phantom: ';
 export const CLOUD_CLOSED_WITH_REASON = (reason: string): string => `${CLOUD_CLOSED_WITH_REASON_PREFIX}${reason}`;
-export const CLOUD_CLOSE_COMMENT_WITH_REASON = (reason: string): string =>
+const CLOUD_CLOSE_COMMENT_WITH_REASON = (reason: string): string =>
   `Closed from Phantom (Needs you) without landing. Reason: ${reason}`;
 
 /**
@@ -225,7 +225,7 @@ function actionablePr(task: CloudDeliveryTask): { number: number; url: string } 
 }
 
 /** GitHub's view of the task's PR: identity-checked, then compared with its base. */
-export async function readCloudPrGithub(task: CloudDeliveryTask, gh: CloudGh): Promise<CloudPrRead> {
+async function readCloudPrGithub(task: CloudDeliveryTask, gh: CloudGh): Promise<CloudPrRead> {
   const pr = actionablePr(task);
   if (typeof pr === 'string') return { ok: false, status: 409, error: pr };
   let view: { ok: boolean; stdout: string };
@@ -295,7 +295,7 @@ export async function readPinnedDiff(task: Pick<CloudDeliveryTask, 'repo'>, merg
 // ---------------------------------------------------------------------------
 
 /** A preview is re-read after this long (GitHub state: checks, behind, conflicts). */
-export const CLOUD_PR_PREVIEW_TTL_MS = 5 * 60 * 1000;
+const CLOUD_PR_PREVIEW_TTL_MS = 5 * 60 * 1000;
 /** Bound on PRs previewed per refresh (each is two or three `gh` calls). */
 const MAX_PREVIEWS_PER_REFRESH = 12;
 
@@ -305,7 +305,7 @@ export function cachedCloudPrPreviews(cache: CloudPrPreviewCache = defaultCache)
   return cache.previews;
 }
 
-export function forgetCloudPrPreview(taskId: string, cache: CloudPrPreviewCache = defaultCache): void {
+function forgetCloudPrPreview(taskId: string, cache: CloudPrPreviewCache = defaultCache): void {
   cache.previews.delete(taskId);
 }
 
@@ -327,7 +327,7 @@ export function cloudPrPreviewsStale(tasks: readonly CloudDeliveryTask[], nowMs:
 }
 
 /** Read one PR and judge it; the diff checks are reused while the head SHA is unchanged. */
-export async function previewCloudPr<T extends CloudDeliveryTask>(task: T, deps: CloudPrActionDeps<T> = {}): Promise<CloudPrPreview | null> {
+async function previewCloudPr<T extends CloudDeliveryTask>(task: T, deps: CloudPrActionDeps<T> = {}): Promise<CloudPrPreview | null> {
   const gh = deps.gh ?? defaultCloudGh;
   const diffChecksBySha = (deps.cache ?? defaultCache).diffChecksBySha;
   const read = await readCloudPrGithub(task, gh);
@@ -458,7 +458,7 @@ function recordOutcome<T extends CloudDeliveryTask>(store: CloudDeliveryStore<T>
 }
 
 /** `gh pr ready` — cloud PRs arrive as drafts, and GitHub will not merge a draft. */
-export async function readyCloudPr(task: Pick<CloudDeliveryTask, 'repo'>, prNumber: number, gh: CloudGh): Promise<{ ok: true } | { ok: false; error: string }> {
+async function readyCloudPr(task: Pick<CloudDeliveryTask, 'repo'>, prNumber: number, gh: CloudGh): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const result = await gh(['pr', 'ready', String(prNumber), '--repo', task.repo]);
     return result.ok ? { ok: true } : { ok: false, error: ghRefusal(result.stderr, 'GitHub would not mark the draft ready for review.') };

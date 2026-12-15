@@ -104,7 +104,7 @@ export const NODES_OFFLOAD_MIN_DAYS = 2;
  * so a week of moves gives recurring patterns room without letting
  * stale evidence linger (the sibling feeds' 7-day convention).
  */
-export const NODES_OFFLOAD_WINDOW_HOURS = 168;
+const NODES_OFFLOAD_WINDOW_HOURS = 168;
 /** Bounded tail for the offload journal; a row is ~300 bytes so this covers thousands of moves. */
 const NODES_OFFLOAD_TAIL_BYTES = 512 * 1024;
 /** Journal file name under the Phantom home, the writer's own constant value (nodes-offload.ts eventsPath). */
@@ -133,7 +133,7 @@ const OFFLOAD_EVENT_SCHEMA = 'phantom.nodes-offload-event.v1';
 /** The writer's HoldReason union members; a row naming anything else is corrupt, not a new kind. */
 const KNOWN_HOLD_REASONS: ReadonlySet<string> = new Set(['load', 'memory']);
 
-export interface NodesOffloadItemsOptions {
+interface NodesOffloadItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: join(ashlrHome(), 'nodes-offload-events.jsonl'), the writer's own resolution). */
@@ -151,7 +151,7 @@ export interface NodesOffloadItemsOptions {
  * set joined with '+' — 'load', 'memory' or 'load+memory'. Separate
  * kinds because they are separate gates with separate fixes.
  */
-export type OffloadHoldKind = 'load' | 'memory' | 'load+memory';
+type OffloadHoldKind = 'load' | 'memory' | 'load+memory';
 
 /** One validated offload event: the job that moved, its hold signature, where it went and when (epoch ms). */
 export interface NodesOffloadAction {
@@ -164,14 +164,14 @@ export interface NodesOffloadAction {
   atMs: number;
 }
 
-export interface NodesOffloadTally {
+interface NodesOffloadTally {
   /** Sanitized recorded text (a lane or node name). */
   text: string;
   count: number;
 }
 
 /** One hold-kind cell: distinct jobs shed under that signature plus the recorded detail the prompt quotes. */
-export interface NodesOffloadCell {
+interface NodesOffloadCell {
   kind: OffloadHoldKind;
   /** Distinct job ids the journal recorded moving inside the window. */
   count: number;

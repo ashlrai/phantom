@@ -42,10 +42,10 @@ export const MAX_LATER_ENTRIES = 64;
 const DOMAIN = 'ashlr.receipt.v1.later';
 
 export type ReceiptLaterKind = (typeof RECEIPT_LATER_KINDS)[number];
-export interface CiData { head_oid: string | null; conclusion: (typeof CI_CONCLUSIONS)[number] | null; checks_total: number | null; checks_failed: number | null; completed_at: string | null }
-export interface MergeData { merge_oid: string | null; pr_number: number | null; method: (typeof MERGE_METHODS)[number] | null; merged_at: string | null }
-export interface SurvivalData { merge_oid: string | null; window_hours: number | null; reverted: boolean | null; checked_at: string | null }
-export interface RevertData { revert_oid: string | null; reverted_oid: string | null; reverted_at: string | null }
+interface CiData { head_oid: string | null; conclusion: (typeof CI_CONCLUSIONS)[number] | null; checks_total: number | null; checks_failed: number | null; completed_at: string | null }
+interface MergeData { merge_oid: string | null; pr_number: number | null; method: (typeof MERGE_METHODS)[number] | null; merged_at: string | null }
+interface SurvivalData { merge_oid: string | null; window_hours: number | null; reverted: boolean | null; checked_at: string | null }
+interface RevertData { revert_oid: string | null; reverted_oid: string | null; reverted_at: string | null }
 export interface LaterDataByKind { ci: CiData; merge: MergeData; survival: SurvivalData; revert: RevertData }
 
 export interface ReceiptLaterBody<K extends ReceiptLaterKind = ReceiptLaterKind> {

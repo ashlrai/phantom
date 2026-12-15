@@ -1,6 +1,6 @@
 import type { JudgeDecisionReasonCode } from '../types.js';
 
-export type JudgeDecisionVerdict = 'ship' | 'review' | 'noise' | 'harmful' | 'unrecognized';
+type JudgeDecisionVerdict = 'ship' | 'review' | 'noise' | 'harmful' | 'unrecognized';
 
 const JUDGE_VERDICTS = new Set<JudgeDecisionVerdict>([
   'ship',

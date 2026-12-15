@@ -16,8 +16,8 @@ import {
 } from './runs-parked-queue.js';
 
 /** A queued row whose DEPENDENCY GATE ids are not all MERGED. */
-export interface DepGateUnmet { job: string; lane: string | null; unmet: string[] }
-export interface DepGateReport {
+interface DepGateUnmet { job: string; lane: string | null; unmet: string[] }
+interface DepGateReport {
   v: 1;
   generatedAt: string;
   sources: Record<'ready' | 'jobs', Source>;
@@ -36,7 +36,7 @@ const MAX_ROWS = 50_000;
 const PARKED = /^PARKED/i;
 
 /** --runs-dir, then ASHLR_RUNS_DIR, then ~/.ashlr-runs — the fleet convention. */
-export function depGateRunsDir(explicit?: string): string {
+function depGateRunsDir(explicit?: string): string {
   return explicit ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 }
 

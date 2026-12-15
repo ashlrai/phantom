@@ -63,7 +63,7 @@ function Result({ result, words, onOpen }: { result: FoundSession; words: readon
   </li>;
 }
 
-export interface WallFindProps {
+interface WallFindProps {
   /** The find box's text. Nothing is drawn, and nothing asked, until it holds a word of two characters. */
   find: string;
   /** The wall's own narrowing; the search answers the same one. */

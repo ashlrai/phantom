@@ -51,7 +51,7 @@ export interface AgentOsSourceBundleStoreDependenciesV1 {
   maxBundles?: number;
 }
 
-export interface AgentOsPinnedSourceBundleV1 {
+interface AgentOsPinnedSourceBundleV1 {
   sequence: number;
   issuedAt: string;
   expiresAt: string;
@@ -69,7 +69,7 @@ export interface AgentOsPinnedSourceBundleV1 {
   externalMutationAuthority: false;
 }
 
-export type AgentOsSourceBundleStoreStopReasonV1 =
+type AgentOsSourceBundleStoreStopReasonV1 =
   | ImmutablePrivateRecordReadStopReason
   | 'store-empty'
   | 'trust-policy-invalid'
@@ -102,7 +102,7 @@ export interface AgentOsSourceBundleStoreReadResultV1 {
   externalMutationAuthority: false;
 }
 
-export type AgentOsSourceBundleStoreAppendResultV1 = {
+type AgentOsSourceBundleStoreAppendResultV1 = {
   disposition: 'recorded' | 'replayed' | 'rejected' | 'unavailable' | 'failed';
   reason:
     | 'recorded'

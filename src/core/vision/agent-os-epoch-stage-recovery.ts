@@ -47,16 +47,16 @@ export interface AgentOsEpochRecoveryIdentityV1 {
   writerProtocolDigest: string;
 }
 
-export type AgentOsEpochRecoveryIdentityReadV1 =
+type AgentOsEpochRecoveryIdentityReadV1 =
   | { state: 'authenticated'; identity: AgentOsEpochRecoveryIdentityV1 }
   | { state: 'missing' | 'uncommissioned' | 'unavailable' | 'degraded' };
 
 /** Trusted seam which must freshly authenticate the fixed epoch identity. */
-export interface AgentOsEpochRecoveryIdentityProviderV1 {
+interface AgentOsEpochRecoveryIdentityProviderV1 {
   readAuthenticatedFixedEpochIdentity(): AgentOsEpochRecoveryIdentityReadV1;
 }
 
-export interface RecoverAgentOsEpochStagesV1Input {
+interface RecoverAgentOsEpochStagesV1Input {
   expectedIdentity: AgentOsEpochRecoveryIdentityV1;
   coordinationLease: AgentOsEpochCoordinationLeaseV1;
   observationLock: LocalStoreLock;
@@ -79,7 +79,7 @@ export interface AgentOsEpochStageRecoveryDependenciesV1 {
 type StoreRecoveryDisposition = 'missing' | 'clean' | 'recovered' | 'withheld' | 'failed';
 type StageName = 'source' | 'snapshot' | 'attempt';
 
-export type AgentOsEpochStageRecoveryReasonV1 =
+type AgentOsEpochStageRecoveryReasonV1 =
   | 'clean'
   | 'recovered'
   | 'invalid-input'
@@ -96,7 +96,7 @@ export type AgentOsEpochStageRecoveryReasonV1 =
   | 'attempt-recovery-unavailable'
   | 'attempt-recovery-failed';
 
-export interface AgentOsEpochStageRecoveryResultV1 {
+interface AgentOsEpochStageRecoveryResultV1 {
   protocol: typeof AGENT_OS_EPOCH_STAGE_RECOVERY_PROTOCOL_V1;
   disposition: 'clean' | 'recovered' | 'withheld' | 'failed';
   reason: AgentOsEpochStageRecoveryReasonV1;

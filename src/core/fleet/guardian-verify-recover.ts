@@ -14,7 +14,7 @@ import { drainGuardianInfraRetries, type GuardianDrainDeps, type GuardianDrainSu
  * which already counts every manifest-bound identity in the state it verified,
  * so recovery is claimed only from verified results, never from a drain that ran.
  */
-export interface GuardianVerifyRecoverOptions {
+interface GuardianVerifyRecoverOptions {
   manifest: string; state: string; outputDir: string;
   maxRetries: number; timeoutMs: number;
   maxPasses: number; intervalMs: number;

@@ -10,7 +10,7 @@ import { isRadarText, radarIdSchema, radarSourceSchema, type RadarSource } from 
 
 const hashSchema = z.string().regex(/^[a-f0-9]{64}$/);
 const textSchema = z.string().min(1).max(16_384).refine(isRadarText);
-export const radarDataSchema = z.discriminatedUnion('kind', [
+const radarDataSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('atom'), entries: z.array(z.object({ id: textSchema, title: textSchema }).strict()).max(10_000)
     .refine(entries => new Set(entries.map(entry => entry.id)).size === entries.length, 'Duplicate Atom identity') }).strict(),
   z.object({ kind: z.literal('rss'), entries: z.array(z.object({ id: textSchema, title: textSchema }).strict()).max(10_000)
@@ -29,7 +29,7 @@ const stateSchema = z.object({
   schemaVersion: z.literal(1), lastRunAt: z.iso.datetime(),
   current: radarSnapshotSchema.nullable(), previous: radarSnapshotSchema.nullable(), failed: z.boolean(),
 }).strict();
-export type RadarState = z.infer<typeof stateSchema>;
+type RadarState = z.infer<typeof stateSchema>;
 export const RADAR_MIN_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex');
 const clean = (text: string): string => text.replace(/\s+/gu, ' ').trim();
@@ -265,7 +265,7 @@ async function saveState(source: RadarSource, state: RadarState, home: string): 
   } finally { await file.close(); await unlink(temp).catch(() => undefined); }
 }
 
-export type RadarRunResult = { id: string; status: 'updated' | 'throttled' | 'busy' | 'warning' | 'unverified'; reason?: string; retryAt?: string; state?: RadarState };
+type RadarRunResult = { id: string; status: 'updated' | 'throttled' | 'busy' | 'warning' | 'unverified'; reason?: string; retryAt?: string; state?: RadarState };
 /** A per-source exclusive lock covers the persisted cooldown and network read. */
 export async function runRadarSource(input: RadarSource, options: {
   home?: string; now?: () => number; fetch?: (source: RadarSource) => Promise<string>;

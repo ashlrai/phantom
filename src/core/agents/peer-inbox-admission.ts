@@ -21,10 +21,10 @@ import { createHash } from 'node:crypto';
 export const PEER_INBOX_LIVE_MS = 86_400_000;
 
 /** The wire id shape `consumePeerWork` stamps on published `work.result` replies — the same expression the sessioned read and the status probe apply. */
-export const PEER_INBOX_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
+const PEER_INBOX_WORK_RESULT_ID = /^(pw-[a-f0-9]{32})-(reserved|admitted|complete|failed)$/;
 
 /** The coordination-ledger fields the admission proofs read — the canonical `PeerLedgerRow`/`Row` and the unified inbox's mirrored row all satisfy it. */
-export interface PeerInboxAdmissionLedgerRow {
+interface PeerInboxAdmissionLedgerRow {
   /** Bus envelope id the send was admitted for. */
   id: string;
   /** The enrolled callsign the send was addressed to. */
@@ -55,7 +55,7 @@ export interface PeerInboxWorkResultReceipt {
  * callsign inside the window grouped by bus envelope id. `R` stays the
  * caller's own receipt type so its body serializer applies unchanged.
  */
-export interface PeerInboxAdmission<R extends PeerInboxWorkResultReceipt = PeerInboxWorkResultReceipt> {
+interface PeerInboxAdmission<R extends PeerInboxWorkResultReceipt = PeerInboxWorkResultReceipt> {
   /** Live-enrolled callsigns — bindings whose `expiresAt` is still ahead of the read's clock. */
   callsigns: ReadonlySet<string>;
   /** Ledger rows admitted for a live callsign inside the window, grouped by the bus envelope `id` they prove. */

@@ -26,7 +26,7 @@ import type {
 } from '../../../../core/verse/checkpoint-types.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const CHECKPOINTS_API = '/api/verse/checkpoints';
+const CHECKPOINTS_API = '/api/verse/checkpoints';
 
 async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
   if (isRemoteMobileMode()) return apiGet<T>(path, signal);
@@ -63,7 +63,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return result;
 }
 
-export interface ReviewInput {
+interface ReviewInput {
   chatId: string;
   turnId: string;
   rootId: string;

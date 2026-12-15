@@ -11,7 +11,7 @@ import { findQuery } from '../session-wall/wall-find.js';
 
 export type ComposerCommandName = 'pause' | 'resume' | 'release' | 'hold' | 'stop' | 'drop' | 'status' | 'help' | 'open' | 'who' | 'thread' | 'summary' | 'log' | 'find' | 'lanes' | 'lane' | 'apps' | 'app';
 
-export interface ComposerCommandSpec {
+interface ComposerCommandSpec {
   name: ComposerCommandName;
   usage: string;
   summary: string;
@@ -19,7 +19,7 @@ export interface ComposerCommandSpec {
   arg: string | null;
 }
 
-export const COMPOSER_COMMANDS: readonly ComposerCommandSpec[] = [
+const COMPOSER_COMMANDS: readonly ComposerCommandSpec[] = [
   { name: 'pause', usage: '/pause', summary: 'Pause the fleet (kill switch)', arg: null },
   { name: 'resume', usage: '/resume', summary: 'Resume the fleet', arg: null },
   { name: 'release', usage: '/release <lane>', summary: 'Release a lane hold', arg: 'lane' },
@@ -53,11 +53,11 @@ export function sessionArg(arg: string): string | null {
   return SESSION_ARG_RE.test(id) ? id : null;
 }
 
-export type ParsedDraft = { kind: 'command'; name: ComposerCommandName; arg: string } | { kind: 'message' };
+type ParsedDraft = { kind: 'command'; name: ComposerCommandName; arg: string } | { kind: 'message' };
 
 const COMMAND = /^\s*\/([A-Za-z]+)(?:\s+([\s\S]*))?$/;
 
-export function commandSpec(name: ComposerCommandName): ComposerCommandSpec {
+function commandSpec(name: ComposerCommandName): ComposerCommandSpec {
   return COMPOSER_COMMANDS.find(spec => spec.name === name)!;
 }
 

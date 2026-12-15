@@ -52,7 +52,7 @@ export function isScopedConsolePath(pathname = window.location.pathname): boolea
  * live in localStorage like the theme does.
  */
 export const VERSE_LAYOUT_STORAGE_KEY = 'ashlr.verse.layout.v1';
-export type VerseLayoutPreference = 'auto' | 'desktop' | 'mobile';
+type VerseLayoutPreference = 'auto' | 'desktop' | 'mobile';
 
 export function readVerseLayoutPreference(): VerseLayoutPreference {
   try {
@@ -133,7 +133,7 @@ export const CONSOLE_LAYOUT_BREAKPOINTS = Object.freeze({
   wide: 1920,
 });
 
-export type ConsoleLayout = 'compact' | 'regular' | 'wide';
+type ConsoleLayout = 'compact' | 'regular' | 'wide';
 
 export const CONSOLE_LAYOUT_QUERIES = Object.freeze({
   compact: `(max-width: ${CONSOLE_LAYOUT_BREAKPOINTS.compact - 0.02}px)`,

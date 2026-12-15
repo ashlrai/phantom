@@ -134,7 +134,7 @@ export const MARKET_VIEW_OUTCOMES_MAX_CELLS = 48;
  * unspent subscription allowance; `cost_class`/`posture` the lane's
  * recorded bounded labels.
  */
-export type MarketViewSignal =
+type MarketViewSignal =
   | 'yield_rate'
   | 'empty_rate'
   | 'latency_s'
@@ -154,7 +154,7 @@ export type MarketViewSignal =
  * `metered`, `burn`, `balanced`, `preserve` and kin). A null
  * figure joins no cell.
  */
-export type MarketViewBand = string;
+type MarketViewBand = string;
 
 /** The [0, 1] fraction ladder shared by yield_rate and empty_rate — quartiles, cheap to steep. */
 const fracBandOf = (v: number): MarketViewBand => {

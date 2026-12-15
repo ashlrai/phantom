@@ -171,7 +171,7 @@ export function readGrades(path: string): PickGrade[] {
   return rows;
 }
 
-export interface PickGraderRun {
+interface PickGraderRun {
   newGrades: PickGrade[];
   weights: Weights;
   line: string;

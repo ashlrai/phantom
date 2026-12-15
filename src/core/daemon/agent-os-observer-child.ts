@@ -35,7 +35,7 @@ import {
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
 
-export interface AgentOsObserverChildDependenciesV1 {
+interface AgentOsObserverChildDependenciesV1 {
   loadConfig?: typeof loadConfigReadOnlyStrict;
   killSwitchOn?: () => boolean;
   observe?: typeof observeAgentOsSourceBundleV1;

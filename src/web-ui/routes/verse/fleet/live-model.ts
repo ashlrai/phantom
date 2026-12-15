@@ -43,7 +43,7 @@ export function laneChipText(lane: FleetLiveLaneState): { name: string; slots: s
   return { name: LANE_LABEL[lane.lane], slots: lane.slots === null ? 'capacity unknown' : lane.slots === 0 ? 'off' : `${lane.busy ?? 'unknown'}/${lane.slots}` };
 }
 
-export interface LaneNote {
+interface LaneNote {
   /** The lanes this reason applies to, in strip order. */
   lanes: FleetEngine[];
   /** True when every lane shares it — then it is said once, without names. */
@@ -182,7 +182,7 @@ export function laneRows(runs: readonly FleetLiveRun[], from: number, now: numbe
   return lanes;
 }
 
-export interface GanttRow {
+interface GanttRow {
   lanes: SwimlaneLane[];
   from: number;
   to: number;
@@ -229,7 +229,7 @@ export function parkedGantt(runs: readonly FleetLiveRun[], now: number): GanttRo
 // ---------------------------------------------------------------------------
 
 /** Gate names in operator words (the funnel's stage labels). */
-export const GATE_LABEL: Readonly<Record<string, string>> = {
+const GATE_LABEL: Readonly<Record<string, string>> = {
   G0: 'Authority',
   G1: 'Protected paths',
   G1b: 'Tamper',
@@ -250,7 +250,7 @@ export function funnelStages(funnel: FleetGateFunnel | null): FunnelStage[] {
   ];
 }
 
-export interface RefusalStack {
+interface RefusalStack {
   categories: string[];
   segments: BarStackSegment[];
   values: (number | null)[][];

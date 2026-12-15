@@ -137,9 +137,9 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export type ClaimBindingsCellKind = 'store-untrusted' | 'capacity-bytes' | 'capacity-pairs';
+type ClaimBindingsCellKind = 'store-untrusted' | 'capacity-bytes' | 'capacity-pairs';
 
-export interface ClaimBindingsItemsOptions {
+interface ClaimBindingsItemsOptions {
   /** Backlog target in owner/name form; the store describes the fleet install only. */
   repo: string;
   /** Runs dir holding claim-thread-bindings.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -154,14 +154,14 @@ export interface ClaimBindingsItemsOptions {
 // Scan — one bounded read, mirrored on the reader's own contract
 // ---------------------------------------------------------------------------
 
-export type ClaimBindingsScanState =
+type ClaimBindingsScanState =
   | 'absent'      // verified-empty: no file, or lstat proves ENOENT
   | 'unreadable'  // present (or unprovable) but the bounded read failed
   | 'oversize'    // real size over BINDINGS_MAX_BYTES — reader returns null on truncated
   | 'untrusted'   // read fine but invalid rows or too many pairs — reader returns null
   | 'trusted';    // the reader would return the deduped binding set
 
-export interface ClaimBindingsScan {
+interface ClaimBindingsScan {
   state: ClaimBindingsScanState;
   /** Sorted untrusted cause keys; empty unless state is 'untrusted'/'oversize'/'unreadable'. */
   causes: string[];
@@ -270,7 +270,7 @@ export function scanClaimThreadBindings(path: string): ClaimBindingsScan {
 // Cells — measured state, no recurrence window
 // ---------------------------------------------------------------------------
 
-export interface ClaimBindingsCell {
+interface ClaimBindingsCell {
   kind: ClaimBindingsCellKind;
   /** Sorted untrusted cause keys; empty for capacity cells. */
   causes: string[];

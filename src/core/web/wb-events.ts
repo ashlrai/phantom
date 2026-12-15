@@ -63,13 +63,13 @@ const WB_EVENTS_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 // wb.* event kinds (schema/workbench.v1/event.schema.json)
 // ---------------------------------------------------------------------------
 
-export type WbEventKind = 'wb.snapshot' | 'wb.action' | 'wb.gh';
+type WbEventKind = 'wb.snapshot' | 'wb.action' | 'wb.gh';
 
 /** event.schema.json `repo` — ashlrai-org only, lowercase. */
 const WB_EVENT_REPO_RE = /^ashlrai\/[a-z0-9][a-z0-9-]{0,60}$/;
 
 /** Fields a producer may attach to a wb.* envelope (repo/audit per the schema). */
-export interface WbEventFields {
+interface WbEventFields {
   repo?: string;
   audit?: unknown;
 }

@@ -99,16 +99,16 @@ export const IDEA_VERDICT_NEVER_RECURRING = 3;
  * suppresses its idea, so in-window deferrals are still live by
  * construction.
  */
-export const IDEA_VERDICT_WINDOW_HOURS = 24 * 7;
+const IDEA_VERDICT_WINDOW_HOURS = 24 * 7;
 /**
  * Future-skew ceiling on verdict timestamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a verdict stamped
  * further ahead than the evaluation time is corrupt or replayed evidence
  * and never reaches a cell.
  */
-export const IDEA_VERDICT_FUTURE_SKEW_MS = 60_000;
+const IDEA_VERDICT_FUTURE_SKEW_MS = 60_000;
 /** Items one call may emit; the cell is a single fleet-wide tally. */
-export const IDEA_VERDICT_MAX_ITEMS = 4;
+const IDEA_VERDICT_MAX_ITEMS = 4;
 const IDEA_VERDICT_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -130,7 +130,7 @@ const MAX_EXAMPLES = 5;
 /** Ledger-recorded source labels are a closed vocabulary; the unattributed bucket is bounded text regardless. */
 const MAX_SOURCE_CHARS = 40;
 
-export interface IdeaVerdictItemsOptions {
+interface IdeaVerdictItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the default verdicts path resolves under (default: os.homedir()). */
@@ -146,13 +146,13 @@ export interface IdeaVerdictItemsOptions {
 }
 
 /** Per-source tally of rejected ideas, quoted as context. */
-export interface IdeaVerdictTally {
+interface IdeaVerdictTally {
   source: string;
   count: number;
 }
 
 /** The single verdict cell: windowed standing verdicts plus the context the prompt quotes. */
-export interface IdeaVerdictCell {
+interface IdeaVerdictCell {
   /** Distinct ideas whose standing verdict is 'never' recorded inside the window. */
   never: number;
   /** Distinct ideas whose standing verdict is 'not-now' recorded inside the window. */

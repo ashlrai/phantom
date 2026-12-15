@@ -18,8 +18,8 @@ import type {
 } from '../core/agents/bus-board-read-mcp.js';
 
 export type FleetBusBoardReadArgs = AgentBusBoardReadArgs;
-export type FleetBusBoardReadDeps = AgentBusBoardReadDeps;
-export type FleetBusBoardReadResult = AgentBusBoardReadResult;
+type FleetBusBoardReadDeps = AgentBusBoardReadDeps;
+type FleetBusBoardReadResult = AgentBusBoardReadResult;
 
 /** Validate MCP arguments into the shared scoped-read request — the shared core parser. */
 export function parseFleetBusBoardReadArgs(args: Record<string, unknown>): FleetBusBoardReadArgs | null {

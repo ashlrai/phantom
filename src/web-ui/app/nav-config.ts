@@ -11,7 +11,7 @@
  * <PlaceholderView/> until another agent builds it; see routes.tsx.
  */
 
-export interface NavLeaf {
+interface NavLeaf {
   path: string;
   label: string;
   description: string;
@@ -19,7 +19,7 @@ export interface NavLeaf {
   implemented?: boolean;
 }
 
-export interface NavGroup {
+interface NavGroup {
   id: string;
   label: string;
   leaves: NavLeaf[];

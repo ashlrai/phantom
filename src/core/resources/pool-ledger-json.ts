@@ -13,7 +13,7 @@
  * size limits from the ledger's own writer instead, so the evidence-pack contract stays frozen.
  */
 
-export interface ResourceLedgerJsonBounds {
+interface ResourceLedgerJsonBounds {
   /** Canonical UTF-8 byte ceiling; the caller accounts for any trailing newline. */
   maxBytes: number;
   /** Largest array (or object field count) the ledger's writer can legitimately produce. */

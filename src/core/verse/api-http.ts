@@ -7,7 +7,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { VerseApiContext } from './verse-api.js';
 import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 
-export interface ReadMutationBodyOptions {
+interface ReadMutationBodyOptions {
   /** Maximum request body size in bytes (defaults to readBody's 64 KiB cap). */
   maxBytes?: number;
   /** Reject any query parameters before reading the body. */

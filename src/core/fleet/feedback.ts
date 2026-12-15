@@ -122,7 +122,7 @@ export interface OutcomePriors {
 // computeOutcomePriors options
 // ---------------------------------------------------------------------------
 
-export interface ComputeOutcomePriorsOpts {
+interface ComputeOutcomePriorsOpts {
   /**
    * Time window in ms. Entries older than now − windowMs are excluded.
    * Undefined → all history.

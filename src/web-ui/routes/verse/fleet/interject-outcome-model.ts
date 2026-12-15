@@ -2,7 +2,7 @@ import { classifyWorkItem, type WorkItemEvidence, type WorkItemState } from '../
 import { parseInboxAt } from './interject-ack-model.js';
 import { githubUrl, jobsForEntry, stateWord, type OrderTraceJob, type OrderTraceV1 } from '../fleet-inbox/order-trace-model.js';
 
-export interface InterjectOutcome {
+interface InterjectOutcome {
   stage: 'sent' | 'acked' | 'job' | 'merged' | 'unknown';
   text: string;
   href?: string;

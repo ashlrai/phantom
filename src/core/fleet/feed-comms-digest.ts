@@ -13,7 +13,7 @@
 /** The Feed item shape this module emits (feed-model.ts's FeedItem). Declared
  * structurally so src/core never imports the web console's model file: buildFeed
  * spreads the result into its FeedItem[] and assigns the owning pane itself. */
-export interface CommsDigestFeedItem {
+interface CommsDigestFeedItem {
   id: string;
   at: string;
   kind: 'alert' | 'fleet';
@@ -26,7 +26,7 @@ export interface CommsDigestFeedItem {
 const UNREAD_TARGET = 100;
 const DRAFT_ALERT_MS = 12 * 60 * 60 * 1000;
 
-export interface CommsDigestInbox {
+interface CommsDigestInbox {
   address: string;
   /** null = not read. */
   unread: number | null;

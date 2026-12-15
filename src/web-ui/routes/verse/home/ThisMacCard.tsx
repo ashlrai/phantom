@@ -9,7 +9,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './this-mac.module.css';
 
-export const HOST_TOP_PATH = '/api/verse/fleet/memory/host-top';
+const HOST_TOP_PATH = '/api/verse/fleet/memory/host-top';
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const known = (value: unknown): boolean => value === null || count(value);
 /** The free-disk trend, as this server sends it; an older server ships no disk at all, which still reads fine. */

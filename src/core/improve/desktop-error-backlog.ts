@@ -79,20 +79,20 @@ import { scrubSecrets } from '../util/scrub.js';
 export const DESKTOP_ERROR_BACKLOG_MAX_ITEMS = 12;
 const DESKTOP_ERROR_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const DESKTOP_ERROR_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DESKTOP_ERROR_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const DESKTOP_ERROR_FUTURE_SKEW_MS = 60_000;
 /** In-window records a fingerprint needs before its recurrence counts. */
 export const DESKTOP_ERROR_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const DESKTOP_ERROR_MIN_DAYS = 2;
+const DESKTOP_ERROR_MIN_DAYS = 2;
 /**
  * Bounded tail per ledger file. The writer rotates the live file to
  * errors.1.jsonl once it passes 2 MiB, so 3 MiB retains every row the
  * writer can keep plus slack; a contract-violating larger file still
  * folds its newest rows with lower-bound counts.
  */
-export const DESKTOP_ERROR_FILE_TAIL_BYTES = 3 * 1024 * 1024;
+const DESKTOP_ERROR_FILE_TAIL_BYTES = 3 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -109,7 +109,7 @@ const FLEET_REPO_NAME = 'phantom';
 const LIVE_FILE = 'errors.jsonl';
 const ROTATED_FILE = 'errors.1.jsonl';
 
-export interface DesktopErrorItemsOptions {
+interface DesktopErrorItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding desktop/errors.jsonl; $ASHLR_RUNS_DIR wins when set (default: <home>/.ashlr-runs). */
@@ -220,7 +220,7 @@ export function parseDesktopErrorLedger(text: string): { rows: DesktopErrorRow[]
 }
 
 /** One fingerprint's recurring crash tally across the in-window rows. */
-export interface DesktopErrorCell {
+interface DesktopErrorCell {
   fingerprint: string;
   /** Surface and message of the newest in-window record (the writer's fingerprint makes them constant per cell). */
   surface: string;

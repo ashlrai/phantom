@@ -3,8 +3,8 @@ import { readInstalledBundleVersion, versionNewer } from './app-update-status.js
 
 const FEED = 'https://github.com/ashlrai/phantom/releases/latest/download/latest.json';
 const RELEASE = 'https://api.github.com/repos/ashlrai/phantom/releases/latest';
-export type UpdateFeedDiagnosisReason = 'feed-404' | 'no-assets' | 'already-current' | 'available' | 'unknown';
-export interface UpdateFeedDiagnosis { installedVersion: string | null; feedVersion: string | null; reason: UpdateFeedDiagnosisReason; message: string }
+type UpdateFeedDiagnosisReason = 'feed-404' | 'no-assets' | 'already-current' | 'available' | 'unknown';
+interface UpdateFeedDiagnosis { installedVersion: string | null; feedVersion: string | null; reason: UpdateFeedDiagnosisReason; message: string }
 
 export async function updateFeedDiagnosis(installedVersion = readInstalledBundleVersion(), fetcher: typeof fetch = fetch): Promise<UpdateFeedDiagnosis> {
   const result = (feedVersion: string | null, reason: UpdateFeedDiagnosisReason, message: string): UpdateFeedDiagnosis => ({ installedVersion, feedVersion, reason, message });

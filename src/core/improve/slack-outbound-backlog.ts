@@ -68,7 +68,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is kind × status × reason × topic. */
-export const SLACK_OUTBOUND_BACKLOG_MAX_ITEMS = 8;
+const SLACK_OUTBOUND_BACKLOG_MAX_ITEMS = 8;
 const SLACK_OUTBOUND_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const SLACK_OUTBOUND_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -102,7 +102,7 @@ export type SlackOutboundCellKind =
   | 'notice-pass-halted'
   | 'notice-pass-degraded';
 
-export interface SlackOutboundItemsOptions {
+interface SlackOutboundItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Runs dir for the journal; $ASHLR_RUNS_DIR wins when set (the reader's own resolution). */
@@ -219,7 +219,7 @@ export function slackOutboundFoldRow(
 // Fold — one pass over the journal's retained entries
 // ---------------------------------------------------------------------------
 
-export interface SlackOutboundFold {
+interface SlackOutboundFold {
   /** In-window on-contract entries the reader returned. */
   entries: number;
   /** In-window entries that classified as context (healthy outcomes). */

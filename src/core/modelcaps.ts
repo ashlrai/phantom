@@ -8,18 +8,18 @@ import { assurePrivateStoragePath } from './util/private-storage.js';
 import { writePrivateFileAtomically } from './util/private-file-write.js';
 
 export const MODELCAPS_MAX_BYTES = 2 * 1024 * 1024;
-export const MODELCAPS_TIMEOUT_MS = 10_000;
+const MODELCAPS_TIMEOUT_MS = 10_000;
 const MAX_MODELS = 10_000;
 const CAPABILITIES = ['tools', 'vision', 'reasoning'] as const;
 
-export interface ModelCaps {
+interface ModelCaps {
   id: string;
   contextWindowTokens: number | null;
   maxOutputTokens: number | null;
   capabilities: Record<typeof CAPABILITIES[number], boolean | null>;
 }
 
-export interface ModelCapsCache {
+interface ModelCapsCache {
   schema: 'modelcaps.v1';
   provider: string;
   observedAt: string;
@@ -174,7 +174,7 @@ function privateDirectory(path: string): void {
   }
 }
 
-export interface ModelCapsProbeOptions {
+interface ModelCapsProbeOptions {
   provider: string;
   output: string;
   env?: NodeJS.ProcessEnv;

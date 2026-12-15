@@ -30,14 +30,14 @@ export interface SpendBudgetPolicy {
  * no mode-444 Security pin-chain verifier and no Masbot or owner signature
  * verifier for a spend budget. A nonzero amount therefore stays 0.
  */
-export interface SpendBudgetPinAttestation {
+interface SpendBudgetPinAttestation {
   kind: 'pin-chain';
   hash: string;
   chain: string;
   epoch: number;
 }
 
-export interface SpendBudgetApprovalAttestation {
+interface SpendBudgetApprovalAttestation {
   kind: 'mason-approval';
   id: string;
   digest: string;
@@ -45,7 +45,7 @@ export interface SpendBudgetApprovalAttestation {
 }
 
 /** What `phm budget set` records. It does not authorize spend. */
-export interface SpendBudgetRecordedAttestation {
+interface SpendBudgetRecordedAttestation {
   kind: 'recorded';
   hash: string;
   epoch: number;
@@ -89,7 +89,7 @@ export function spendBudgetPolicyHash(policy: SpendBudgetPolicy, epoch: number):
     .digest('hex');
 }
 
-export function parseSpendBudgetAttestation(value: unknown): SpendBudgetAttestation | null {
+function parseSpendBudgetAttestation(value: unknown): SpendBudgetAttestation | null {
   if (!isRecord(value)) return null;
   const kind = value['kind'];
   const epoch = epochOf(value['epoch']);
@@ -168,7 +168,7 @@ export function budgetFor(policy: SpendBudgetPolicy, provider: string, period: S
   return match ? match.usd : 0;
 }
 
-export type SpendGateReason = 'kill' | 'within-budget' | 'budget' | 'unknown-spend' | 'stale-balance';
+type SpendGateReason = 'kill' | 'within-budget' | 'budget' | 'unknown-spend' | 'stale-balance';
 
 export function spendAllowsPayPerUse(input: {
   killed: boolean;

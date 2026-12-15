@@ -150,7 +150,7 @@ function fleetRepoName(repo: string): string {
 // Fold — the batched and solo cohorts over the retained outcome window
 // ---------------------------------------------------------------------------
 
-export type BatchCohortName = 'batched' | 'solo';
+type BatchCohortName = 'batched' | 'solo';
 
 export interface BatchCohortTally {
   /** Which execution shape the cell counts: members carrying a recorded batch-session receipt, or outcomes with none. */
@@ -315,7 +315,7 @@ export function foldBatchCohortOutcomes(outcomes: readonly RouterOutcome[]): Bat
 // Signal bars — the recorded-evidence thresholds the cohort contrast must cross
 // ---------------------------------------------------------------------------
 
-export interface BatchCohortSignals {
+interface BatchCohortSignals {
   /** The batched cohort's held-merge rate trails the solo cohort's by the recorded gap, both denominators deep enough to compare. */
   merge_gap: boolean;
   /** Recorded member task_outcome words show the retry share above batcher.tune()'s own completion complement. */

@@ -104,7 +104,7 @@ import type { CapacityHistoryWindow } from '../routing/capacity-history-types.js
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the series set is bounded by the seat cap. */
-export const CAPACITY_HISTORY_MAX_ITEMS = 8;
+const CAPACITY_HISTORY_MAX_ITEMS = 8;
 const CAPACITY_HISTORY_ITEM_HARD_MAX = 25;
 /**
  * Future-skew ceiling on journal `ts` stamps, the sibling feeds'
@@ -112,19 +112,19 @@ const CAPACITY_HISTORY_ITEM_HARD_MAX = 25;
  * further ahead than the evaluation time is corrupt or replayed
  * evidence and never reaches a cell.
  */
-export const CAPACITY_HISTORY_FUTURE_SKEW_MS = 60_000;
+const CAPACITY_HISTORY_FUTURE_SKEW_MS = 60_000;
 /** A recorder this quiet is stale: both writers check far more often. */
-export const CAPACITY_HISTORY_STALE_MS = 24 * 60 * 60 * 1000;
+const CAPACITY_HISTORY_STALE_MS = 24 * 60 * 60 * 1000;
 /** Contract-failing lines one cell needs inside the retained tail. */
-export const CAPACITY_HISTORY_CORRUPT_MIN = 3;
+const CAPACITY_HISTORY_CORRUPT_MIN = 3;
 /** Missed file-active UTC days one dark series needs inside the window. */
-export const CAPACITY_HISTORY_DARK_MIN_DAYS = 2;
+const CAPACITY_HISTORY_DARK_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal, the store's own MAX_READ_BYTES: the
  * file compacts at 2 MiB and readers never load past 4 MiB, so this
  * bound sees everything the store itself would.
  */
-export const CAPACITY_HISTORY_TAIL_BYTES = 4 * 1024 * 1024;
+const CAPACITY_HISTORY_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: capacity evidence is this install's seats. */
@@ -133,7 +133,7 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export interface CapacityHistoryItemsOptions {
+interface CapacityHistoryItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <home>/.ashlr/routing/capacity-history.jsonl). */
@@ -147,7 +147,7 @@ export interface CapacityHistoryItemsOptions {
 }
 
 /** One validated history row inside the analysis window. */
-export interface CapacityHistoryFoldRow {
+interface CapacityHistoryFoldRow {
   tsMs: number;
   utcDay: string;
   seat: string;
@@ -156,7 +156,7 @@ export interface CapacityHistoryFoldRow {
 }
 
 /** The journal parse result: in-window rows plus the contract-failure count. */
-export interface CapacityHistoryParse {
+interface CapacityHistoryParse {
   rows: CapacityHistoryFoldRow[];
   /** Non-blank lines parseHistoryLine rejected inside the retained tail. */
   corrupt: number;
@@ -206,7 +206,7 @@ export function parseCapacityHistoryJournal(
 }
 
 /** One seat-window series' in-window evidence. */
-export interface CapacitySeriesFold {
+interface CapacitySeriesFold {
   seriesKey: string;
   seat: string;
   window: CapacityHistoryWindow;
@@ -221,7 +221,7 @@ export interface CapacitySeriesFold {
 }
 
 /** The fold's output. */
-export interface CapacityHistoryFold {
+interface CapacityHistoryFold {
   /** UTC days holding at least one valid in-window row (recorder alive). */
   fileActiveDays: Set<string>;
   /** Distinct in-window series by historySeriesKey. */

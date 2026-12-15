@@ -53,7 +53,7 @@ function workItemGenerationId(item: WorkItem, repo: string, objectiveHash: strin
   return hmacTuple(key, 'ashlr:learned-routing-generation:v1', [repo, item.id, item.source, objectiveHash]);
 }
 
-export interface RoutingAssignmentMintInput {
+interface RoutingAssignmentMintInput {
   /** The work item being dispatched. Only repo/id/source/title/detail are read. */
   item: WorkItem;
   /**

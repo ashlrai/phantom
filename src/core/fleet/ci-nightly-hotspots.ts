@@ -13,7 +13,7 @@ type Job = { id: number; run_id: number; run_attempt: number; name: string; labe
 type Run = { id: number; run_attempt: number; name: string; path: string; status: string; conclusion: string | null; run_started_at: string | null; updated_at: string | null };
 type Page<T> = { total_count: number; workflow_runs?: T[]; jobs?: T[] };
 
-export const defaultNightlyGh: CloudGh = async args => {
+const defaultNightlyGh: CloudGh = async args => {
   const r = await defaultGitRunner('gh', args, { cwd: tmpdir(), timeoutMs: 60_000, maxStdoutBytes: 4 * 1024 * 1024 });
   return { ok: r.code === 0 && !r.timedOut && !r.truncated, stdout: r.stdout, stderr: r.stderr };
 };

@@ -25,7 +25,7 @@ import type {
 
 export type FleetLeaderThreadArgs = CommsLeaderThreadArgs;
 export type FleetLeaderThreadDeps = CommsLeaderThreadDeps;
-export type FleetLeaderThreadResult = CommsLeaderThreadResult;
+type FleetLeaderThreadResult = CommsLeaderThreadResult;
 
 /** Validate MCP arguments into the shared window — the shared core parser. */
 export function parseFleetLeaderThreadArgs(args: Record<string, unknown>): FleetLeaderThreadArgs | null {

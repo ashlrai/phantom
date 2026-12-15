@@ -9,7 +9,7 @@
 
 import { ageInSeconds } from '../../../lib/relative-time.js';
 
-export type TickStaleness = {
+type TickStaleness = {
   level: 'fresh' | 'late' | 'stale' | 'unknown';
   ageSeconds: number | null;
   text: string;

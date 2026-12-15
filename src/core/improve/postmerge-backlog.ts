@@ -112,20 +112,20 @@ import { readRevertOutcomeRecords, type RevertLedgerRead } from './revert-ledger
 import { standingRevertedPrKeys } from './reverted.js';
 
 /** Items one call may emit; group cells are bounded upstream but unbounded in practice. */
-export const POSTMERGE_MAX_ITEMS = 8;
+const POSTMERGE_MAX_ITEMS = 8;
 const POSTMERGE_ITEM_HARD_MAX = 25;
 /**
  * Adverse post-merge outcomes inside the window a group needs before it
  * counts as recurring — the fleet's RECURRING_FAILURES convention the
  * sibling feeds apply to their own tallies.
  */
-export const POSTMERGE_RECURRING = 3;
+const POSTMERGE_RECURRING = 3;
 /**
  * The report window: the same 30 days the standing merge pass's own
  * evalReport dep folds, generous enough for the observation passes'
  * follow-up and stability windows to have landed.
  */
-export const POSTMERGE_WINDOW_DAYS = 30;
+const POSTMERGE_WINDOW_DAYS = 30;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: lane and tier evidence is this repo's machinery. */
@@ -135,7 +135,7 @@ const MAX_EXAMPLES = 3;
 /** Ledger-recorded labels are unbounded text; flatten, scrub and cap before they reach a prompt. */
 const MAX_FIELD_CHARS = 96;
 
-export interface PostMergeItemsOptions {
+interface PostMergeItemsOptions {
   /** Backlog target in owner/name form; repo items must name the same repository, lane/tier items require the fleet's own. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */

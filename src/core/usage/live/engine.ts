@@ -16,17 +16,17 @@ import { readSite, type BrowserSession, type SiteReading } from './browser.js';
 import { USAGE_SITES, type UsageSite } from './sites.js';
 
 export const ALERT_LEVELS = ['cap-80', 'cap-95', 'expire-unspent'] as const;
-export type AlertLevel = typeof ALERT_LEVELS[number] | 'needs-signin';
+type AlertLevel = typeof ALERT_LEVELS[number] | 'needs-signin';
 const HISTORY_PER_LANE = 12;
 /** Refresh this long after a reset, so the provider has rolled the window. */
 const RESET_REFRESH_DELAY_MS = 10_000;
 const EXPIRE_WINDOW_HOURS = 24;
 const EXPIRE_MIN_UNUSED_PCT = 25;
 
-export interface ExtraReading { site: UsageSite['id']; budgetLane: string; used: number; limit: number; unit: 'percent' | 'acu'; resetAt: string | null; observedAt: string }
+interface ExtraReading { site: UsageSite['id']; budgetLane: string; used: number; limit: number; unit: 'percent' | 'acu'; resetAt: string | null; observedAt: string }
 export interface UsageAlert { ts: string; level: AlertLevel; subject: string; message: string; pct: number | null; resetAt: string | null }
 export interface AlertState { fired: Record<string, string> }
-export interface NeedsSignin { site: UsageSite['id']; label: string; url: string }
+interface NeedsSignin { site: UsageSite['id']; label: string; url: string }
 
 interface Subject { id: string; pct: number; resetAt: string | null; hoursLeft: number | null; projectedUnusedPct: number | null }
 
@@ -131,7 +131,7 @@ export function budgetFragment(
   return out;
 }
 
-export interface LiveTickOptions {
+interface LiveTickOptions {
   nowMs?: number;
   /** Holds usage-live.json, usage-live-state.json and usage-live-budget.json (the queue dir). */
   queueDir: string;

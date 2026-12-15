@@ -143,11 +143,6 @@ export const IconSend = (p: IconProps) => (
   </Icon>
 );
 
-export const IconTrash = (p: IconProps) => (
-  <Icon {...p}>
-    <path d="M2.8 4.2h10.4M6.4 4.2V2.8h3.2v1.4M4.2 4.2l.6 8.2a1.3 1.3 0 0 0 1.3 1.2h3.8a1.3 1.3 0 0 0 1.3-1.2l.6-8.2" />
-  </Icon>
-);
 
 export const IconExternalLink = (p: IconProps) => (
   <Icon {...p}>
@@ -170,12 +165,6 @@ export const IconLock = (p: IconProps) => (
   </Icon>
 );
 
-export const IconKey = (p: IconProps) => (
-  <Icon {...p}>
-    <circle cx="5.4" cy="10.6" r="2.6" />
-    <path d="m7.4 8.7 5.3-5.3M10.6 5.5l1.4 1.4M12.2 3.9l1.4 1.4" />
-  </Icon>
-);
 
 export const IconSun = (p: IconProps) => (
   <Icon {...p}>

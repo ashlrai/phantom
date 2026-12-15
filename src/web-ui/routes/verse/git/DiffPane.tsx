@@ -52,7 +52,7 @@ import { PatchView, type PatchLayout } from './PatchView.js';
 import chrome from '../dock/pane-chrome.module.css';
 import styles from './DiffPane.module.css';
 
-export interface DiffPaneTestProps {
+interface DiffPaneTestProps {
   /** Test seam for the diff reads. */
   fetchDiff?: typeof fetchGitDiff;
 }

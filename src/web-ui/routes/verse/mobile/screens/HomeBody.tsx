@@ -43,7 +43,7 @@ import styles from './HomeScreen.module.css';
 
 const HomeSeats = lazy(() => import('./HomeSeats.js').then((m) => ({ default: m.HomeSeats })));
 
-export const HOME_POLL_MS = 15_000;
+const HOME_POLL_MS = 15_000;
 
 const HEADLINE_TONE: Readonly<Record<FleetHeadline, Tone>> = {
   running: 'running',
@@ -54,7 +54,7 @@ const HEADLINE_TONE: Readonly<Record<FleetHeadline, Tone>> = {
 };
 
 /** "3m", "1h 12m" — how long a run has been going. */
-export function elapsedText(startedAt: string | null, now: number = Date.now()): string | null {
+function elapsedText(startedAt: string | null, now: number = Date.now()): string | null {
   const t = startedAt ? Date.parse(startedAt) : NaN;
   if (!Number.isFinite(t)) return null;
   const m = Math.max(0, Math.round((now - t) / 60_000));

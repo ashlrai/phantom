@@ -39,7 +39,7 @@ import {
   isPlainRecord,
 } from './ci-receipt-shared.js';
 
-export type CiReceiptBatchReplanParse =
+type CiReceiptBatchReplanParse =
   | { ok: true; targets: CiReceiptAwaitBatchTarget[]; total: number }
   | { ok: false; reason: string };
 

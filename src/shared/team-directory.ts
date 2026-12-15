@@ -60,7 +60,7 @@ export function routeMember(message: { channel: string; sender: string }, team: 
 }
 
 export interface PoolReading { pool: string; pctUsed: number | null; status?: string; /** Percent of the pool each teammate has used, by id. */ usedByMember?: Record<string, number> }
-export interface ShareLeft { pool: string; /** Percent of the whole pool; null when pool usage is unknown. */ left_pct: number | null;
+interface ShareLeft { pool: string; /** Percent of the whole pool; null when pool usage is unknown. */ left_pct: number | null;
   /** member: own usage counted. pool: own usage unknown, so this is an upper bound. unknown: no fresh pool reading. */ basis: 'member' | 'pool' | 'unknown' }
 /** What is left of one teammate's share of each pool, never more than the pool itself has left. */
 export function shareLeft(member: Pick<TeamMember, 'id' | 'pool_share_pct'>, pools: readonly PoolReading[]): ShareLeft[] {

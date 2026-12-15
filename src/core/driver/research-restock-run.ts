@@ -16,16 +16,16 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { restockQueue } from './restock.js';
 
 /** TOPICS.md is a topic list, never a document — same 256 KiB bound the intake feed applies. */
-export const RESEARCH_RESTOCK_TOPICS_MAX_BYTES = 256 * 1024;
+const RESEARCH_RESTOCK_TOPICS_MAX_BYTES = 256 * 1024;
 
-export const RESEARCH_RESTOCK_REPORT_SCHEMA = 'fleet.research-restock.v1';
+const RESEARCH_RESTOCK_REPORT_SCHEMA = 'fleet.research-restock.v1';
 
 /** The topic-line grammar generateResearchLines accepts (src/core/driver/research-restock.ts). */
 const TOPIC_LINE = /^- ([A-Z][A-Z0-9-]{0,63}) \| (.+)$/;
 /** The daily-id grammar the seam counts toward its per-UTC-day quota. */
 const QUEUE_ID = /\bRQ-[A-Z0-9][A-Z0-9-]*\b/gi;
 
-export interface ResearchRestockRunInput {
+interface ResearchRestockRunInput {
   /** TOPICS.md contents path — the '- ID | question' bullet file the seam reads. */
   topicsPath: string;
   /** Queue markdown the plan reads and --apply rewrites under the lock. */

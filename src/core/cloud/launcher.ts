@@ -21,7 +21,7 @@ import { isRateLimitText, isUsageLimitText } from '../classify/engine-errors.js'
 import { ashlrHome, cloudHome, readCloudJsonFile } from './store.js';
 import { CLOUD_LAUNCH_TIMEOUT_MS, CLOUD_SEAT_ID, clipCloudText, isCloudRecord, type CloudLaunchFailureCode } from './types.js';
 
-export type CloudLaunchResult =
+type CloudLaunchResult =
   | { ok: true; sessionId: string; url: string; title: string }
   | { ok: false; failure: CloudLaunchFailureCode; message: string };
 

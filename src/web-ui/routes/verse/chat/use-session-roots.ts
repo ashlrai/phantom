@@ -17,7 +17,7 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { fetchVerseSessionRoots } from '../verse-queries.js';
 
-export function sessionRootsKey(sessionId: string): string {
+function sessionRootsKey(sessionId: string): string {
   return `verse-session-roots:${sessionId}`;
 }
 
@@ -26,7 +26,7 @@ const NO_SESSION: QueryDef<VerseSessionRootsResponse | null> = {
   fetch: async () => null,
 };
 
-export interface SessionRootsView {
+interface SessionRootsView {
   data: VerseSessionRootsResponse | null;
   error: string | null;
   /** Roots in priority order: the primary first, then the pinned extras. Known before the read lands. */
@@ -36,7 +36,7 @@ export interface SessionRootsView {
 }
 
 /** Roots as the session RECORD states them — usable before (and without) the status read. */
-export function recordRoots(session: Pick<VerseSession, 'projectPath' | 'extraRoots'> | null): string[] {
+function recordRoots(session: Pick<VerseSession, 'projectPath' | 'extraRoots'> | null): string[] {
   if (!session) return [];
   return [session.projectPath, ...(session.extraRoots ?? []).filter((r) => r !== session.projectPath)];
 }

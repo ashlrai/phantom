@@ -9,7 +9,7 @@ import { runsRoot } from './loop-collect.js';
 import type { MergeClass } from './leverage-class-types.js';
 
 export { MERGE_CLASSES, type MergeClass } from './leverage-class-types.js';
-export interface MergeFacts { title?: string | null; jobId?: string | null; paths?: readonly string[] }
+interface MergeFacts { title?: string | null; jobId?: string | null; paths?: readonly string[] }
 
 const HOUR = 3_600_000;
 export const isTestPath = (p: string): boolean => /(^|\/)(__tests__|tests?|fixtures?)(\/|$)|\.(test|spec)\.[^/]+$/i.test(p);
@@ -184,7 +184,7 @@ export interface LeverageSourceOptions {
   breakagePrKeys?: ReadonlySet<string> | null;
 }
 
-export interface ReadLeverageReportOptions extends LeverageSourceOptions {
+interface ReadLeverageReportOptions extends LeverageSourceOptions {
   hours?: number;
 }
 

@@ -113,7 +113,7 @@ export const LAUNCH_POSTURE_OUTCOMES_MAX_CELLS = 16;
  * non-negative. Both describe the dispatching host at the job's
  * last recorded launch, never the executor's own resource use.
  */
-export type LaunchPostureSignal = 'mem_free_pct' | 'swap_gb';
+type LaunchPostureSignal = 'mem_free_pct' | 'swap_gb';
 
 /**
  * The recorded posture band a signal figure lands in. The two
@@ -126,7 +126,7 @@ export type LaunchPostureSignal = 'mem_free_pct' | 'swap_gb';
  * for the bounded percentage, doubling-then-widening edges for the
  * unbounded swap figure.
  */
-export type LaunchPostureBand =
+type LaunchPostureBand =
   | 'pct_80_100'
   | 'pct_60_80'
   | 'pct_40_60'

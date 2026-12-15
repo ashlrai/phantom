@@ -142,7 +142,7 @@ export interface AgentOsEpochStoreDependenciesV1 {
   afterDurableStep?: (step: AgentOsEpochStoreCrashPointV1) => void;
 }
 
-export interface PrepareAgentOsEpochInputV1 {
+interface PrepareAgentOsEpochInputV1 {
   canonicalManifestBytes: Uint8Array;
   canonicalHeadBytes: Uint8Array;
   canonicalFirstSourceBundleBytes: Uint8Array;
@@ -151,7 +151,7 @@ export interface PrepareAgentOsEpochInputV1 {
   observationLock: LocalStoreLock;
 }
 
-export interface InstallAgentOsActivePointerInputV1 {
+interface InstallAgentOsActivePointerInputV1 {
   canonicalHeadBytes: Uint8Array;
   operationId: string;
   expectedPreviousHeadDigest: string | null;
@@ -159,7 +159,7 @@ export interface InstallAgentOsActivePointerInputV1 {
   observationLock: LocalStoreLock;
 }
 
-export type AgentOsEpochStoreReasonV1 =
+type AgentOsEpochStoreReasonV1 =
   | 'prepared'
   | 'replayed'
   | 'pointer-installed'
@@ -175,7 +175,7 @@ export type AgentOsEpochStoreReasonV1 =
   | 'pointer-conflict'
   | 'io-failure';
 
-export interface AgentOsEpochStoreMutationResultV1 {
+interface AgentOsEpochStoreMutationResultV1 {
   state: 'accepted' | 'withheld' | 'missing' | 'degraded';
   reason: AgentOsEpochStoreReasonV1;
   epoch: number | null;
@@ -204,7 +204,7 @@ export interface AgentOsEpochStoreMutationResultV1 {
   externalMutationAuthority: false;
 }
 
-export interface AgentOsPreparedEpochReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
+interface AgentOsPreparedEpochReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
   canonicalManifestBytes: Buffer | null;
   canonicalHeadBytes: Buffer | null;
   canonicalFirstSourceBundleBytes: Buffer | null;
@@ -212,13 +212,13 @@ export interface AgentOsPreparedEpochReadResultV1 extends AgentOsEpochStoreMutat
   phase: 'none' | 'cas-pending';
 }
 
-export interface AgentOsActivePointerReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
+interface AgentOsActivePointerReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
   canonicalHeadBytes: Buffer | null;
   manifestDigest: string | null;
   phase: 'none' | 'pointer-installed';
 }
 
-export interface AgentOsActiveEpochArtifactsReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
+interface AgentOsActiveEpochArtifactsReadResultV1 extends AgentOsEpochStoreMutationResultV1 {
   canonicalManifestBytes: Buffer | null;
   canonicalHeadBytes: Buffer | null;
   canonicalFirstSourceBundleBytes: Buffer | null;

@@ -34,7 +34,7 @@ export interface PanelStreamHandlers {
   onState?: BaseHandlers['onState'];
 }
 
-export interface PanelStream {
+interface PanelStream {
   close(): void;
 }
 
@@ -91,7 +91,7 @@ function defaultBackoff(attempt: number): number {
   return Math.min(250 * 2 ** attempt, 8_000);
 }
 
-export const openPanelStream: PanelStreamOpener = (tabId, after, handlers, deps = {}) => {
+const openPanelStream: PanelStreamOpener = (tabId, after, handlers, deps = {}) => {
   const doFetch = deps.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const renew = deps.renew ?? renewReadSession;
   const proof = deps.proof ?? getReadClientProof;
@@ -217,7 +217,7 @@ export function parseMuxSseBlock(block: string): MuxParsed | null {
   return shell ? { tab, frame: shell } : null;
 }
 
-export interface TerminalStreamMux {
+interface TerminalStreamMux {
   /** Same contract as a per-tab stream: frames for `tabId`, resumed past `after()` on every (re)connect. */
   subscribe(tabId: string, after: () => number, handlers: PanelStreamHandlers): PanelStream;
   /** Tabs currently subscribed. */
@@ -226,7 +226,7 @@ export interface TerminalStreamMux {
   close(): void;
 }
 
-export interface TerminalStreamMuxDeps extends TerminalStreamDeps {
+interface TerminalStreamMuxDeps extends TerminalStreamDeps {
   /** How subscription changes are batched into one reconnect (default: a 0 ms timer). */
   batch?: (run: () => void) => void;
   /** The per-tab stream a server without the multiplexed route falls back to. */

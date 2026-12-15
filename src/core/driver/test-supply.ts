@@ -29,7 +29,7 @@ export interface TestSupplyInput {
 }
 
 /** One minted RQ-TESTSUPPLY batch: its queue id, target and ready line. */
-export interface TestSupplyBatch {
+interface TestSupplyBatch {
   id: string;
   repo: string;
   file: string;
@@ -40,10 +40,10 @@ export interface TestSupplyBatch {
   line: string;
 }
 
-export type TestSupplyDropReason = 'invalid-input' | 'already-known' | 'file-busy';
+type TestSupplyDropReason = 'invalid-input' | 'already-known' | 'file-busy';
 
 /** A candidate that produced no case: rejected input, a known case, or a busy file. */
-export interface TestSupplyDrop {
+interface TestSupplyDrop {
   repo: string;
   file: string;
   title: string;
@@ -54,10 +54,10 @@ export interface TestSupplyDrop {
   journal?: true;
 }
 
-export type TestSupplyWithheldReason = 'below-minimum' | 'already-queued';
+type TestSupplyWithheldReason = 'below-minimum' | 'already-queued';
 
 /** A file group that accumulated candidates but minted no line this pass. */
-export interface TestSupplyWithheld {
+interface TestSupplyWithheld {
   repo: string;
   file: string;
   /** Candidate cases grouped for the file. */
@@ -88,7 +88,7 @@ const validFilePath = (file: string): boolean =>
 /** The contract field a candidate fails — repo slug, .test.* path, or title bounds. */
 export type TestSupplyCaseField = 'repo' | 'file' | 'title';
 
-export type TestSupplyAdmission =
+type TestSupplyAdmission =
   | { ok: true; title: string }
   | { ok: false; field: TestSupplyCaseField };
 

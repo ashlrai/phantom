@@ -25,7 +25,7 @@ import { attachNotificationClick, notificationClickTarget } from './desktop-noti
 const MUTE_STORAGE_KEY = 'ashlr.notifications.mutedCategories.v1'; // gitleaks:allow -- public preference key
 const DESKTOP_PREF_STORAGE_KEY = 'ashlr.notifications.desktopEnabled.v1';
 
-export type DesktopPermission = 'unsupported' | 'default' | 'granted' | 'denied';
+type DesktopPermission = 'unsupported' | 'default' | 'granted' | 'denied';
 
 interface NotificationStoreState {
   items: AppNotification[];

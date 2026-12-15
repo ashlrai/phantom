@@ -48,7 +48,7 @@ export interface TrialEvidence {
 }
 
 /** Verdict for one trial: the mode, plus the claim reading that produced it. */
-export interface TrialVerdict {
+interface TrialVerdict {
   readonly mode: FailureMode;
   readonly passed: boolean;
   readonly claim: CompletionClaim;

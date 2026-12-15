@@ -78,14 +78,14 @@ import {
 } from './test-supply-probe-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const TEST_SUPPLY_PROBE_BACKLOG_MAX_ITEMS = 8;
+const TEST_SUPPLY_PROBE_BACKLOG_MAX_ITEMS = 8;
 const TEST_SUPPLY_PROBE_ITEM_HARD_MAX = 16;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const TEST_SUPPLY_PROBE_MIN_PASSES = 3;
 /** ...across at least this many distinct UTC days. */
 export const TEST_SUPPLY_PROBE_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const TEST_SUPPLY_PROBE_WINDOW_HOURS = 168;
+const TEST_SUPPLY_PROBE_WINDOW_HOURS = 168;
 /**
  * A signal cell's last adverse row must sit inside this recency bound
  * to emit — "still occurring recently", not merely recurring somewhere
@@ -93,7 +93,7 @@ export const TEST_SUPPLY_PROBE_WINDOW_HOURS = 168;
  * with a daily scan throttle, so a day of silence already means many
  * missed cadences or a recovered condition.
  */
-export const TEST_SUPPLY_PROBE_SIGNAL_RECENT_HOURS = 24;
+const TEST_SUPPLY_PROBE_SIGNAL_RECENT_HOURS = 24;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: the journal is this install's machinery. */
@@ -180,7 +180,7 @@ const CANDIDATES_STATE_TEXT: Record<string, { label: string; title: string; deta
   },
 };
 
-export interface TestSupplyProbePassItemsOptions {
+interface TestSupplyProbePassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-test-supply-probe.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -211,7 +211,7 @@ const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 // ---------------------------------------------------------------------------
 
 /** One projected pass row: the journal's {v:1, at, state, scanned, signals[], detail, supply?} flattened for the fold. */
-export interface TestSupplyProbePassRow {
+interface TestSupplyProbePassRow {
   atMs: number;
   state: 'ok' | 'degraded' | 'error';
   scanned: boolean;
@@ -276,7 +276,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface TestSupplyProbePassFold {
+interface TestSupplyProbePassFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */
@@ -302,7 +302,7 @@ export interface TestSupplyProbePassFold {
  * adverse row keeps its signal cells eligible and a fresh 'ok' row
  * suppresses them (the condition recovered).
  */
-export function foldTestSupplyProbePasses(
+function foldTestSupplyProbePasses(
   rows: readonly TestSupplyProbePassRow[],
   nowMs: number,
   windowMs: number,
@@ -361,7 +361,7 @@ export function foldTestSupplyProbePasses(
  * silence the others; only a signal-free pass landing after the
  * signal's last sighting proves recovery.
  */
-export function testSupplyProbePassCells(fold: TestSupplyProbePassFold): SignalAccum[] {
+function testSupplyProbePassCells(fold: TestSupplyProbePassFold): SignalAccum[] {
   const recentFloorMs = fold.nowMs - TEST_SUPPLY_PROBE_SIGNAL_RECENT_HOURS * 3_600_000;
   return [...fold.cells.values()]
     .filter((accum) => {

@@ -19,9 +19,9 @@ export interface PoolReachView {
   dropped: number;
   reasons: string[];
 }
-export type PoolReachTone = 'good' | 'warn' | 'bad' | 'unknown';
+type PoolReachTone = 'good' | 'warn' | 'bad' | 'unknown';
 
-export const MAX_HOST_ROWS = 4;
+const MAX_HOST_ROWS = 4;
 export const MAX_REASONS = 5;
 export const MAX_TEXT = 120;
 export const STALE_SECONDS = 120;

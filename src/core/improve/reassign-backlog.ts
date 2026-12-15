@@ -80,7 +80,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is lane × job churn. */
-export const REASSIGN_BACKLOG_MAX_ITEMS = 8;
+const REASSIGN_BACKLOG_MAX_ITEMS = 8;
 const REASSIGN_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const REASSIGN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -125,9 +125,9 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
  */
 const LANE_TOKEN_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
-export type ReassignCellKind = 'lane-rescue' | 'job-churn';
+type ReassignCellKind = 'lane-rescue' | 'job-churn';
 
-export interface ReassignBacklogItemsOptions {
+interface ReassignBacklogItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Runs dir holding queue/reassign.log; $ASHLR_RUNS_DIR wins when set. */
@@ -143,7 +143,7 @@ export interface ReassignBacklogItemsOptions {
 }
 
 /** One validated audit line inside the evidence window. */
-export interface ReassignRow {
+interface ReassignRow {
   atMs: number;
   utcDay: string;
   job: string;
@@ -248,7 +248,7 @@ interface JobChurnTally {
   lastMs: number;
 }
 
-export interface ReassignFold {
+interface ReassignFold {
   /** In-window on-contract moves. */
   lines: number;
   /** On-contract lines outside the window — the tail read can reach past it. */
@@ -318,7 +318,7 @@ export function foldReassignRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface ReassignCell {
+interface ReassignCell {
   kind: ReassignCellKind;
   /** The cell's lane (lane-rescue) or job id (job-churn). */
   key: string;

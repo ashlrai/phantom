@@ -47,7 +47,7 @@ export interface JobStopResult {
 export type JobProcessReaders = Pick<StrayReaders, 'readProcesses'>;
 
 /** Injectable clock for the TERM→KILL grace wait (see usage-reset-release). */
-export interface JobStopTimers {
+interface JobStopTimers {
   set(fn: () => void, ms: number): unknown;
 }
 

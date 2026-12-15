@@ -12,7 +12,7 @@ export interface PlannerPassDeps {
 export const defaultPlannerPassDeps: PlannerPassDeps = {
   readCandidates: readPlannerCandidates, plan: planPlannerPass, run: runPlannerPass,
 };
-export interface PlannerPassOptions {
+interface PlannerPassOptions {
   runsRoot?: string;
   promptPath?: string;
   run?: boolean;

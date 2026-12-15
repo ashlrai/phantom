@@ -22,7 +22,7 @@ export interface MainBlameReport {
   checks_run: number;
 }
 
-export interface MainBlameInput {
+interface MainBlameInput {
   repo: string;
   good: string;
   bad: string;

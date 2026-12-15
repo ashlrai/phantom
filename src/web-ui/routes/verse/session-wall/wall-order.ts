@@ -67,7 +67,7 @@ export function arrangeEntries(entries: readonly WallEntry[], order: WallOrder, 
   return entries.map((entry, at) => ({ entry, key: keys[at]! })).sort((a, b) => byGroup(a.key, b.key)).map(({ entry }) => entry);
 }
 
-export interface WallGroupHead {
+interface WallGroupHead {
   /** The lane or repo as the read names it; null for the Leader's group and for "unknown". */
   name: string | null;
   label: string;

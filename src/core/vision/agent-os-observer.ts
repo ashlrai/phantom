@@ -36,7 +36,7 @@ const INPUT_KEYS = new Set([
   'sourceBundle',
 ]);
 
-export type AgentOsObserverPhaseV1 =
+type AgentOsObserverPhaseV1 =
   | 'after-attempt-begin'
   | 'before-verification'
   | 'after-verification'
@@ -63,12 +63,12 @@ export interface AgentOsObserverDependenciesV1 {
   phaseHook?: (phase: AgentOsObserverPhaseV1) => void;
 }
 
-export type AgentOsObserverDispositionV1 =
+type AgentOsObserverDispositionV1 =
   | 'invalid-input'
   | 'attempt-unavailable'
   | AgentOsObserverTerminalOutcomeV1;
 
-export type AgentOsObserverSnapshotCommitV1 =
+type AgentOsObserverSnapshotCommitV1 =
   | 'none'
   | 'recorded'
   | 'replayed'

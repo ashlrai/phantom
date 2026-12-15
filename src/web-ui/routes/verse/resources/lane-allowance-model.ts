@@ -18,7 +18,7 @@ import type { LaneAllowanceRow } from '../../../../core/usage/lane-allowance.js'
 import { LANE_ALLOWANCE_STALE_MS } from '../../../../core/usage/resource-live/types.js';
 import { elapsedWords, leadWords } from '../fleet-usage/window-pace-model.js';
 
-export interface LaneReading {
+interface LaneReading {
   /** The observation is dated after `now`: nothing on it is believed. */
   invalid: boolean;
   ageMinutes: number | null;
@@ -35,9 +35,9 @@ export function laneReading(row: LaneAllowanceRow, now: number): LaneReading {
 }
 
 /** `unknown` no usable reading · `last` a share with nothing projected · `open` current, nothing projected. */
-export type AllowanceEnding = 'unknown' | 'last' | 'open' | 'spent' | 'dry' | 'unused' | 'level';
+type AllowanceEnding = 'unknown' | 'last' | 'open' | 'spent' | 'dry' | 'unused' | 'level';
 
-export interface AllowanceBar {
+interface AllowanceBar {
   used: number | null;
   more: number | null;
   unused: number | null;

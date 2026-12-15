@@ -63,14 +63,14 @@ const LOCKFILE_BASENAMES = new Set([
 ]);
 const LOCKFILE_SUFFIX = /\.lockb?$/;
 
-export type FleetEditCollisionRule =
+type FleetEditCollisionRule =
   | 'unsafe-path'
   | 'changelog-singleton'
   | 'readme-singleton'
   | 'agent-guide'
   | 'lockfile';
 
-export interface FleetEditRefusal {
+interface FleetEditRefusal {
   /** The path as the edit named it (normalized when safe to print). */
   path: string;
   rule: FleetEditCollisionRule;
@@ -193,14 +193,14 @@ export function renderChangelogFragment(spec: ChangelogFragmentSpec): FleetFileE
   return { path, content };
 }
 
-export interface FleetEditDiversion {
+interface FleetEditDiversion {
   /** Singleton changelog path whose edit was diverted. */
   from: string;
   /** Fragment path that carries the entry instead. */
   to: string;
 }
 
-export interface SanitizedFleetEdits {
+interface SanitizedFleetEdits {
   /** True only when nothing is refused. `edits` is then the publishable set. */
   ok: boolean;
   /** Allowed edits in input order, plus the diverted fragment (if any). */

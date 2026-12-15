@@ -102,7 +102,7 @@ function hueTrack(s: number, l: number): string {
   return `linear-gradient(to right, ${stops.join(', ')})`;
 }
 
-export interface AccentReadability {
+interface AccentReadability {
   lightRatio: number | null;
   darkRatio: number | null;
   /** Themes in which the derived link color drops below 4.5:1. */
@@ -121,7 +121,7 @@ export function accentReadability(h: number, s: number, l: number): AccentReadab
   return { lightRatio, darkRatio, failing };
 }
 
-export interface AppearancePanelProps {
+interface AppearancePanelProps {
   appearance: Appearance;
   onChange: (patch: Partial<Appearance>) => void;
   onReset: () => void;

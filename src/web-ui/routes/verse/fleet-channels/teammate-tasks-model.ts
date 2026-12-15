@@ -1,6 +1,6 @@
 /** Narrowed view for GET /api/verse/fleet/control/teammate-tasks. Never throws; never guesses a state. */
 export type TeammateWorkState = 'RECEIVED' | 'ASSIGNED' | 'RUNNING' | 'REPORTED_DONE' | 'BLOCKED' | 'CANCELLED' | 'UNKNOWN';
-export type TeammatePeer = 'dot' | 'instinct';
+type TeammatePeer = 'dot' | 'instinct';
 export interface TeammateTaskRow {
   jobId: string; peer: TeammatePeer; kind: string; repo: string; prRefs: number[];
   workState: TeammateWorkState; deadline: string; createdAt: string;

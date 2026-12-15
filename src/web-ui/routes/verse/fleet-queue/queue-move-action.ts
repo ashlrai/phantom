@@ -3,7 +3,7 @@ import { ApiError, apiPost } from '../../../data/client.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
 
 export const QUEUE_MOVE_PATH = '/api/verse/fleet/runs/reassign';
-export interface QueueMoveReport {
+interface QueueMoveReport {
   v: 1; applied: boolean; lane: string;
   moved: { id: string; fromLane: string; toLane: string; fromTier: string; toTier: string }[];
   skipped: { id: string; reason: string }[];

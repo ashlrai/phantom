@@ -7,7 +7,7 @@ import {
 import { runsRoot } from './loop-collect.js';
 
 const LEVERAGE_CLASSES = ['test-only', 'docs', 'feature', 'fleet/self-improvement', 'fix', 'unknown'] as const;
-export type LeverageClass = (typeof LEVERAGE_CLASSES)[number];
+type LeverageClass = (typeof LEVERAGE_CLASSES)[number];
 
 /**
  * Precedence: exclusively tests, exclusively documentation, a conventional

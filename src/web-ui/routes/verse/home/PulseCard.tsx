@@ -16,7 +16,7 @@ import styles from './home.module.css';
 export const PULSE_PATH = '/api/verse/fleet/runs/pulse';
 export const pulseQuery: QueryDef<PulseV1> = { key: 'fleet-pulse', fetch: signal => apiGet(PULSE_PATH, signal) };
 export const DRIFT_PATH = '/api/verse/fleet/runs/drift';
-export const driftQuery: QueryDef<SelfDriftV1> = { key: 'self-drift', fetch: signal => apiGet(DRIFT_PATH, signal) };
+const driftQuery: QueryDef<SelfDriftV1> = { key: 'self-drift', fetch: signal => apiGet(DRIFT_PATH, signal) };
 
 const ARROW = { up: '↑', down: '↓', flat: '→', unknown: '?' } as const;
 const minutes = (s: number) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 360) / 10} h`;

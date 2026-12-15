@@ -13,13 +13,13 @@ import { defaultGitRunner } from '../verse/git-ops.js';
 const SHA = /^[0-9a-f]{40}$/;
 const BLOB_MAX_BYTES = 4 * 1024 * 1024;
 
-export interface UnionPrRef {
+interface UnionPrRef {
   number: number;
   headSha: string;
   baseRef: string;
 }
 
-export interface UnionConflictFile {
+interface UnionConflictFile {
   path: string;
   /** Shared stage mode — collection verifies all three stages carry the same text mode. */
   mode: string;
@@ -30,7 +30,7 @@ export interface UnionConflictFile {
   diff3: string;
 }
 
-export type UnionConflictCollect =
+type UnionConflictCollect =
   | { ok: true; base: string; files: UnionConflictFile[] }
   | { ok: false; reason: string; files?: string[] };
 

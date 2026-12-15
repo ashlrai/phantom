@@ -8,7 +8,7 @@ export const VERSE_FLEET_RUNTIME_SNAPSHOT_PATH = '/api/verse/fleet/runtime-ident
 
 // A stalled filesystem scan must still produce a bounded UNKNOWN answer; the
 // race does not cancel the underlying read, it only stops waiting for it.
-export const FLEET_RUNTIME_SNAPSHOT_READ_DEADLINE_MS = 5_000;
+const FLEET_RUNTIME_SNAPSHOT_READ_DEADLINE_MS = 5_000;
 const READER_FAILED_REASON = 'runtime snapshot: reader failed; all fields unknown';
 const READ_DEADLINE_REASON = 'runtime snapshot: read deadline exceeded; all fields unknown';
 const STALE_SNAPSHOT_REASON = 'runtime snapshot: missing, invalid or stale asOf; all fields unknown';

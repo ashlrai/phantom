@@ -14,7 +14,7 @@
  */
 import { RECHECK_TAILNET_PEERS_MAX, type RecheckRecord, type RecheckTailnet } from './recheck-record.js';
 
-export interface RecheckComputersDelta {
+interface RecheckComputersDelta {
   /** Sorted peer names that were online in the older row and are no longer. */
   wentOffline: string[];
   /** Sorted peer names that are online in the newer row and were not before. */

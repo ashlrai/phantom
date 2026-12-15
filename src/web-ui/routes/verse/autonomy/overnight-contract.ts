@@ -31,12 +31,12 @@
 export type OvernightStopRuleKind = 'until-paused' | 'at-time' | 'after-iterations';
 
 /** Runs until a human pauses it. No clock, no counter. */
-export interface OvernightStopUntilPaused {
+interface OvernightStopUntilPaused {
   kind: 'until-paused';
 }
 
 /** Stops at a wall-clock instant, carried as an absolute ISO-8601 timestamp. */
-export interface OvernightStopAtTime {
+interface OvernightStopAtTime {
   kind: 'at-time';
   /**
    * ISO-8601 with an offset. Deliberately NOT "07:00": the operator picks a
@@ -49,7 +49,7 @@ export interface OvernightStopAtTime {
 }
 
 /** Stops after a fixed number of loop iterations. */
-export interface OvernightStopAfterIterations {
+interface OvernightStopAfterIterations {
   kind: 'after-iterations';
   iterations: number;
 }

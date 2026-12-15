@@ -14,7 +14,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { MasonAsk, MasonAskPiece } from './mason-asks.js';
 
-export type MasonAskState = 'done' | 'partial' | 'missing' | 'unknown';
+type MasonAskState = 'done' | 'partial' | 'missing' | 'unknown';
 
 export interface SourceIndex {
   paths: readonly string[];
@@ -32,7 +32,7 @@ export interface MasonAskStatus {
   next: string;
 }
 
-export interface MasonAsksReport {
+interface MasonAsksReport {
   schema: 'fleet.asks.v1';
   asks: MasonAskStatus[];
 }

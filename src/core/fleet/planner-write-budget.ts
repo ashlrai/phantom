@@ -13,9 +13,9 @@ export interface WriteBudgetLaneInput {
   held: boolean;
 }
 
-export type WriteBudgetReason = 'held' | 'no-target' | 'claude-down' | 'at-target' | 'queued-covers' | 'open';
+type WriteBudgetReason = 'held' | 'no-target' | 'claude-down' | 'at-target' | 'queued-covers' | 'open';
 
-export interface WriteBudgetRow {
+interface WriteBudgetRow {
   lane: string;
   running: number;
   target: number;
@@ -26,7 +26,7 @@ export interface WriteBudgetRow {
   reason: WriteBudgetReason;
 }
 
-export interface WriteBudgetPlan {
+interface WriteBudgetPlan {
   v: 1;
   rows: WriteBudgetRow[];
   total: number;

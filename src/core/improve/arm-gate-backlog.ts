@@ -119,7 +119,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell set is small and bounded. */
-export const ARM_GATE_MAX_ITEMS = 7;
+const ARM_GATE_MAX_ITEMS = 7;
 const ARM_GATE_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of arm-gate-sweep.out.log. Verdict lines run ~60-140
@@ -128,9 +128,9 @@ const ARM_GATE_ITEM_HARD_MAX = 25;
  * install-sketch interval; prompts still state any truncation as a
  * lower bound.
  */
-export const ARM_GATE_TAIL_BYTES = 1024 * 1024;
+const ARM_GATE_TAIL_BYTES = 1024 * 1024;
 /** Bounded tail of arm-gate-sweep.err.log — tracebacks only arrive on crashes, so this is generous. */
-export const ARM_GATE_ERR_TAIL_BYTES = 512 * 1024;
+const ARM_GATE_ERR_TAIL_BYTES = 512 * 1024;
 /** Distinct deferred records one drop cell needs before the verdict counts as recurring. */
 export const ARM_GATE_MIN_SUBJECTS = 3;
 /** Distinct records currently sitting on one keep-failure verdict before it counts as systemic. */
@@ -167,19 +167,19 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
  * armed); keep-* are waiting verdicts (the record survives to the next
  * pass); 'moved' drops are designed lifecycle, never adverse.
  */
-export type ArmGateVerdictKind =
+type ArmGateVerdictKind =
   | 'drop-red' | 'drop-expired' | 'drop-malformed' | 'drop-moved'
   | 'keep-unreadable' | 'keep-pending' | 'keep-unknown' | 'keep-capped' | 'keep-arm-failed'
   | 'would-arm' | 'armed';
 
 /** Kinds that can become backlog cells, in emission order. */
-export const ARM_GATE_ITEM_KINDS = [
+const ARM_GATE_ITEM_KINDS = [
   'sweep-crash', 'drop-red', 'drop-expired', 'keep-arm-failed', 'keep-unreadable', 'keep-unknown', 'drop-malformed',
 ] as const;
-export type ArmGateItemKind = (typeof ARM_GATE_ITEM_KINDS)[number];
+type ArmGateItemKind = (typeof ARM_GATE_ITEM_KINDS)[number];
 
 /** One validated verdict line: its kind, the deferred record it judged, and recorded detail. */
-export interface ArmGateRecord {
+interface ArmGateRecord {
   kind: ArmGateVerdictKind;
   /** The <job>.json record name — one deferred publish per subject. */
   subject: string;
@@ -189,7 +189,7 @@ export interface ArmGateRecord {
   seq: number;
 }
 
-export interface ArmGateLogParse {
+interface ArmGateLogParse {
   records: ArmGateRecord[];
   /** Lines that opened like a verdict but failed the closed grammar. */
   invalidRows: number;
@@ -281,7 +281,7 @@ export function parseArmGateLog(text: string): ArmGateLogParse {
 // err.log — crashed sweeps are the only place a dead sweep is visible
 // ---------------------------------------------------------------------------
 
-export interface ArmGateErrParse {
+interface ArmGateErrParse {
   /** `Traceback (most recent call last):` blocks — one per crashed sweep invocation. */
   tracebacks: number;
   /** Non-empty lines outside traceback blocks — gh/python warnings, counted never quoted. */
@@ -324,7 +324,7 @@ export function parseArmGateErr(text: string): ArmGateErrParse {
 // ---------------------------------------------------------------------------
 
 /** Per-kind cell aggregates over the retained out.log tail. */
-export interface ArmGateCell {
+interface ArmGateCell {
   kind: ArmGateVerdictKind;
   /** Verdict lines recorded for the kind. */
   verdicts: number;
@@ -339,7 +339,7 @@ export interface ArmGateCell {
 }
 
 /** One deferred record's verdict history inside the retained tail. */
-export interface ArmGateSubject {
+interface ArmGateSubject {
   subject: string;
   /** Verdict count per kind this record carried. */
   counts: Map<ArmGateVerdictKind, number>;
@@ -349,7 +349,7 @@ export interface ArmGateSubject {
 }
 
 /** Healthy/lifecycle context the prompts quote beside the adverse cells. */
-export interface ArmGateContext {
+interface ArmGateContext {
   armed: number;
   wouldArm: number;
   moved: number;
@@ -359,7 +359,7 @@ export interface ArmGateContext {
   subjects: number;
 }
 
-export interface ArmGateFold {
+interface ArmGateFold {
   cells: Map<ArmGateVerdictKind, ArmGateCell>;
   subjects: Map<string, ArmGateSubject>;
   context: ArmGateContext;
@@ -421,7 +421,7 @@ export function foldArmGateRecords(records: readonly ArmGateRecord[]): ArmGateFo
 }
 
 /** One emitted cell's measured evidence, ready for its prompt. */
-export interface ArmGateEmission {
+interface ArmGateEmission {
   kind: ArmGateItemKind;
   /** The out.log cell, when the emission is verdict-driven (null for sweep-crash). */
   cell: ArmGateCell | null;
@@ -611,7 +611,7 @@ function cellItem(emission: ArmGateEmission, fold: ArmGateFold, repo: string, tr
   };
 }
 
-export interface ArmGateItemsOptions {
+interface ArmGateItemsOptions {
   /** Backlog target in owner/name form; the journals describe the fleet repo only. */
   repo: string;
   /** Out-log override (default: <runsDir>/logs/arm-gate-sweep.out.log). */

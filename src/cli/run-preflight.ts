@@ -16,7 +16,7 @@
  * Pure: takes the env and uid so it is testable without a real host.
  */
 
-export interface RunHostRefusal {
+interface RunHostRefusal {
   reason: 'claude-as-root' | 'claude-host-managed-auth';
   error: string;
   fix: string[];

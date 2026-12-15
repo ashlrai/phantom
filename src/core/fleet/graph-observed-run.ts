@@ -26,8 +26,8 @@ const TERMINAL_STATUSES = ['complete', 'failed'];
 /** Matches the bus wire rule: printable ASCII routing/message tokens. */
 const TOKEN = /^[\x21-\x7e]+$/;
 
-export interface GraphNodeOutcome { id: string; status: string; exitCode: number | null }
-export interface GraphRunOutcome { status: string; nodes: GraphNodeOutcome[] }
+interface GraphNodeOutcome { id: string; status: string; exitCode: number | null }
+interface GraphRunOutcome { status: string; nodes: GraphNodeOutcome[] }
 export interface GraphObserveRequest {
   file: string;
   runId: string;
@@ -41,7 +41,7 @@ export type GraphObserveDelivery =
   | { status: 'not-attempted' }
   | { status: 'preview'; envelope: { id: string; from: string; to: string; priority: 'P2'; ttl: number; bytes: number; nodeRows: number } }
   | BusInboxPost;
-export interface GraphObservedRunResult {
+interface GraphObservedRunResult {
   schema: 'fleet.graph-observe.run.v1';
   mode: 'preview' | 'apply';
   execution: GraphRunOutcome;

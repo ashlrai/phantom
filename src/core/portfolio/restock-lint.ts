@@ -20,7 +20,7 @@ import { rqDigest } from './rq-backlog.js';
 
 /** The seven fleet repositories restock may route to, as ~/Projects/ashlrai/<name>. */
 export const FLEET_REPOS = ['phantom', 'phantom-secrets', 'locus', 'lexicon', 'ashlr-stack', 'ashlr-plugin', 'ashlr-md'] as const;
-export type FleetRepo = typeof FLEET_REPOS[number];
+type FleetRepo = typeof FLEET_REPOS[number];
 
 export const RESTOCK_LINT_REASONS = [
   'unparseable',         // `- READY` line that fails the candidate grammar
@@ -37,9 +37,9 @@ export const RESTOCK_LINT_REASONS = [
   'unknown-pool',        // pool= is outside the caller-supplied pool set
 ] as const;
 
-export type LintReason = (typeof RESTOCK_LINT_REASONS)[number];
+type LintReason = (typeof RESTOCK_LINT_REASONS)[number];
 
-export interface RestockEscalation {
+interface RestockEscalation {
   /** Escalation target pool from esc=<pool>; null when only `after N failed` is present. */
   pool: string | null;
   /** Failed-attempt threshold from `after <N> failed`; null for a bare esc=. */
@@ -69,7 +69,7 @@ export interface RestockDrop {
   sha: string;
 }
 
-export interface RestockLintReport {
+interface RestockLintReport {
   /** Every line starting with `- READY`, including unparseable ones. */
   candidates: number;
   accepted: RestockCandidate[];

@@ -13,9 +13,9 @@ import type { UsagePool } from './usage-signal-writer.js';
  * schema, so they stay unread (null) rather than scraped. Output is numeric fields only.
  */
 export const STATUS_READER_POOLS = ['codex-personal', 'claude-max'] as const satisfies readonly UsagePool[];
-export type StatusReaderPool = typeof STATUS_READER_POOLS[number];
+type StatusReaderPool = typeof STATUS_READER_POOLS[number];
 
-export interface StatusReaderOptions {
+interface StatusReaderOptions {
   /** Explicit personal pool HOME for the Codex reader. Missing means codex-personal is unknown. */
   codexPersonalHome?: string;
   now?: () => Date;

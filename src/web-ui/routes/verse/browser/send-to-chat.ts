@@ -85,13 +85,13 @@ export function buildSendToChatText(capture: BrowserCapture, attachmentRef: stri
   return parts.join('\n\n');
 }
 
-export interface SendToChatDeps {
+interface SendToChatDeps {
   attach(sessionId: string, upload: VerseAttachmentUpload): Promise<VerseAttachment>;
   insert(sessionId: string, text: string): boolean;
   now(): Date;
 }
 
-export type SendToChatResult =
+type SendToChatResult =
   | { ok: true; attached: boolean }
   | { ok: false; message: string };
 

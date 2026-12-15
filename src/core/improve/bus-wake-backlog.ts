@@ -98,9 +98,9 @@ const MAX_TITLE_CHARS = 200;
 const FLEET_REPO_NAME = 'phantom';
 
 /** The readBusWakes result shape, named for option and fold signatures. */
-export type BusWakeRead = ReturnType<typeof readBusWakes>;
+type BusWakeRead = ReturnType<typeof readBusWakes>;
 
-export interface BusWakeItemsOptions {
+interface BusWakeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -119,7 +119,7 @@ export interface BusWakeItemsOptions {
 // Fold (pure — no I/O)
 // ---------------------------------------------------------------------------
 
-export type BusWakeCell =
+type BusWakeCell =
   | { kind: 'unreadable' }
   | { kind: 'damaged'; skipped: number; matched: number; truncated: boolean };
 

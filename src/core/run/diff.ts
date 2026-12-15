@@ -25,7 +25,7 @@
 // Types
 // ---------------------------------------------------------------------------
 
-export type ApplyRung = 'exact' | 'whitespace' | 'elision' | 'fuzzy' | 'failed';
+type ApplyRung = 'exact' | 'whitespace' | 'elision' | 'fuzzy' | 'failed';
 
 export interface ApplyResult {
   ok: boolean;
@@ -337,7 +337,7 @@ export function applyEdit(original: string, oldString: string, newString: string
 // Public: parsePatchBlocks (for multi-hunk patches fed as a unified diff string)
 // ---------------------------------------------------------------------------
 
-export interface PatchBlock {
+interface PatchBlock {
   oldString: string;
   newString: string;
 }

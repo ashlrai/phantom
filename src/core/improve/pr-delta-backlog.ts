@@ -100,7 +100,7 @@ const MAX_PROMPT_REPOS = 6;
 /** The writer's schema tag on every persisted row. */
 const DELTA_SCHEMA = 'fleet.delta.v1';
 
-export interface PrDeltaItemsOptions {
+interface PrDeltaItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal directory override (default: $ASHLR_RUNS_DIR when non-empty, else ~/.ashlr-runs — the producer's own layout under metrics/). */
@@ -175,7 +175,7 @@ function projectDelta(parsed: unknown): PrDeltaRow | null {
 // Fold — one pass over the journal tail
 // ---------------------------------------------------------------------------
 
-export interface PrDeltaFold {
+interface PrDeltaFold {
   /** Distinct (day, repos) delta records retained — revisions collapse to their latest row. */
   rows: number;
   /** Of those, records reporting at least one merge the delta could not verify. */
@@ -254,7 +254,7 @@ export function foldPrDelta(texts: readonly string[]): PrDeltaFold {
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface PrDeltaCell {
+interface PrDeltaCell {
   kind: 'pr-delta-unmeasured';
   /** Distinct (day, repos) delta records retained in the tail. */
   rows: number;

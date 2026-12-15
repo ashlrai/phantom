@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { dayLabel } from '../leader/thread-model.js';
 
-export interface FollowState {
+interface FollowState {
   /** The session this state belongs to; another session starts over. */
   id: string;
   /** Message keys of the newest read, in display order. */
@@ -75,7 +75,7 @@ export function dayBreaks(messages: readonly { key: string; at: string | null }[
   return breaks.size > 1 ? breaks : new Map();
 }
 
-export interface ThreadFollow {
+interface ThreadFollow {
   /** The message the "New" mark sits above. */
   markKey: string | null;
   /** How many messages arrived that the reader has not reached. */

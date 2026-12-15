@@ -20,7 +20,7 @@ const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v ===
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const positiveId = (v: unknown): v is number => count(v) && v > 0;
 const boundedText = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 512 && [...v].every((c) => c.charCodeAt(0) >= 32 && c.charCodeAt(0) !== 127);
-export function isAdoptionDay(v: unknown): v is string {
+function isAdoptionDay(v: unknown): v is string {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const ms = Date.parse(`${v}T00:00:00Z`);
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v;

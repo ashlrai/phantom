@@ -115,7 +115,7 @@ import { readStableRegularFile } from '../util/stable-file-read.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the fold has three condition kinds. */
-export const NODE_STATE_BACKLOG_MAX_ITEMS = 4;
+const NODE_STATE_BACKLOG_MAX_ITEMS = 4;
 const NODE_STATE_ITEM_HARD_MAX = 8;
 /** LocalNodesStore's own bound: files over 16 MiB are refused on read
  * and states serializing past it are refused on write
@@ -125,7 +125,7 @@ export const NODE_STATE_STORE_MAX_BYTES = 16 * 1024 * 1024;
  * distance only shrinks. */
 export const NODE_STATE_CAPACITY_WARN_BYTES = 8 * 1024 * 1024;
 /** Stranded jobs before the unroutable cell emits. */
-export const NODE_STATE_UNROUTABLE_MIN_JOBS = 3;
+const NODE_STATE_UNROUTABLE_MIN_JOBS = 3;
 /** A job waiting unrouted this long is starvation, not a transient
  * refusal — one node rebooting explains hours, not days. */
 export const NODE_STATE_STARVED_MS = 24 * 60 * 60 * 1000;
@@ -134,7 +134,7 @@ const FIELD_MAX = 200;
 const FLEET_REPO = 'ashlrai/phantom';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-export interface NodeStateItemsOptions {
+interface NodeStateItemsOptions {
   /** Target repository (owner/name or bare name); items emit only for the fleet's own. */
   repo: string;
   /** Registry file override (default: <ashlrHome>/nodes/nodes.json); tests only. */

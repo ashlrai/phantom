@@ -75,7 +75,7 @@ export function readOutcomeWorkItemContext(item: Pick<WorkItem, 'id' | 'source' 
   if (!goal || goal.milestones[0]?.id !== match[2]) return null;
   return readGoalContext(goal, item.repo);
 }
-export interface OutcomeMaterializationResult {
+interface OutcomeMaterializationResult {
   sourceState: 'healthy' | 'missing' | 'degraded';
   outcomes: Array<{ nodeId: string; status: 'linked' | 'held' | 'conflict' }>;
 }

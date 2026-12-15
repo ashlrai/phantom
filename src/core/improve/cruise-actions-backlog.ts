@@ -82,7 +82,7 @@ export const CRUISE_ACTIONS_MIN_ACTIONS = 3;
 /** ...across at least this many distinct UTC days. */
 export const CRUISE_ACTIONS_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const CRUISE_ACTIONS_WINDOW_HOURS = 168;
+const CRUISE_ACTIONS_WINDOW_HOURS = 168;
 /** Newest-bytes bound on the action journal; a record is ~120-200 bytes so this covers the whole window at any plausible enforcement rate. */
 const CRUISE_ACTIONS_TAIL_BYTES = 8 * 1024 * 1024;
 /** Journal path under the runs root: metrics/cruise-actions.jsonl, the writer's own location. */
@@ -103,8 +103,8 @@ const JOB_ID_RE = /^[A-Za-z0-9._-]{1,120}$/;
 const TOP_JOBS_MAX = 3;
 
 /** The closed event vocabulary runner.py's enforcement block writes. */
-export const CRUISE_ACTION_EVENTS = ['rss_kill_term', 'rss_kill_kill', 'rss_kill_eperm', 'zombie_sigchld'] as const;
-export type CruiseActionEvent = (typeof CRUISE_ACTION_EVENTS)[number];
+const CRUISE_ACTION_EVENTS = ['rss_kill_term', 'rss_kill_kill', 'rss_kill_eperm', 'zombie_sigchld'] as const;
+type CruiseActionEvent = (typeof CRUISE_ACTION_EVENTS)[number];
 
 const EVENT_SET: ReadonlySet<string> = new Set(CRUISE_ACTION_EVENTS);
 /** Events that carry the producer's job id; zombie_sigchld carries process ids instead. */
@@ -125,7 +125,7 @@ export interface CruiseActionSample {
 }
 
 /** One event-kind cell: the recurring enforcement identity. */
-export interface CruiseActionCell {
+interface CruiseActionCell {
   event: CruiseActionEvent;
   /** In-window action records folded into the cell. */
   actions: number;
@@ -372,7 +372,7 @@ function cruiseActionsItem(cell: CruiseActionCell, repo: string): CloudBacklogIt
   };
 }
 
-export interface CruiseActionsItemsOptions {
+interface CruiseActionsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/cruise-actions.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */

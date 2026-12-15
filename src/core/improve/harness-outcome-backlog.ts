@@ -98,7 +98,7 @@ import {
 } from '../learn/harness-types.js';
 
 /** Items one call may emit; live versions are few but unbounded in principle. */
-export const HARNESS_OUTCOME_MAX_ITEMS = 8;
+const HARNESS_OUTCOME_MAX_ITEMS = 8;
 const HARNESS_OUTCOME_ITEM_HARD_MAX = 25;
 /**
  * Recorded dispatches a version row needs inside the projection window
@@ -113,9 +113,9 @@ export const HARNESS_OUTCOME_MIN_DISPATCHES = CANARY_MIN_RUNS;
  * floors all sit at 3). medianWallMs is a median over credited merges, so
  * below this floor one slow merge reads as the whole version's wall time.
  */
-export const HARNESS_OUTCOME_MIN_WALL_MERGES = 3;
+const HARNESS_OUTCOME_MIN_WALL_MERGES = 3;
 /** Let the merge observation horizon elapse before treating unmerged work as evidence. */
-export const HARNESS_OUTCOME_MATURITY_MS = 72 * 60 * 60 * 1000;
+const HARNESS_OUTCOME_MATURITY_MS = 72 * 60 * 60 * 1000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 const FLEET_REPO = 'ashlrai/phantom';
@@ -125,7 +125,7 @@ const fieldText = (value: string): string => value.replace(/[\r\n\t]+/g, ' ').re
 /** Version statuses whose in-window outcomes describe live harness behavior. */
 const LIVE_STATUSES = new Set(['adopted', 'canary']);
 
-export interface HarnessOutcomeItemsOptions {
+interface HarnessOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**

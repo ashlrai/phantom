@@ -10,7 +10,7 @@ const HEADER = new RegExp(`^#job repo=(${FIELD}) lane=(${FIELD}) tier=(${FIELD})
 /** `RQ-PHX-<id>.md` — the file name ingest requires for repo=phantom jobs. */
 const PHANTOM_FILE = /^RQ-PHX-[A-Z0-9]{3,40}\.md$/;
 
-export type JobHeader =
+type JobHeader =
   | { ok: true; repo: string; lane: string; tier: string }
   | { ok: false; error: string };
 

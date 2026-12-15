@@ -67,7 +67,7 @@ export async function readJobRows(runsDir: string, io: JobLogIo = { open }): Pro
   }
 }
 
-export interface ReaderOptions {
+interface ReaderOptions {
   runsDir: string;
   /** Explicit personal-pool Codex HOME. Absent means codex-personal has no sanctioned reader (never ~/.codex). */
   codexPersonalHome?: string;

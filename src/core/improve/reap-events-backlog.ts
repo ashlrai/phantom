@@ -97,21 +97,21 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by the event vocabulary. */
-export const REAP_EVENTS_MAX_ITEMS = 8;
+const REAP_EVENTS_MAX_ITEMS = 8;
 const REAP_EVENTS_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const REAP_EVENTS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const REAP_EVENTS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on log timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead
  * than the evaluation time is corrupt or replayed evidence and never
  * reaches a cell.
  */
-export const REAP_EVENTS_FUTURE_SKEW_MS = 60_000;
+const REAP_EVENTS_FUTURE_SKEW_MS = 60_000;
 /** Adverse event rows one recurring log cell needs inside the window… */
-export const REAP_EVENT_MIN_ROWS = 3;
+const REAP_EVENT_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const REAP_EVENT_MIN_DAYS = 2;
+const REAP_EVENT_MIN_DAYS = 2;
 /**
  * Inferred-empty reap rows one cell needs inside the retained tail.
  * reap.jsonl self-trims to ~24h per run so the days bar cannot apply;
@@ -119,15 +119,15 @@ export const REAP_EVENT_MIN_DAYS = 2;
  * signal (the fleet's RECURRING convention applied to the only window
  * the journal honestly keeps).
  */
-export const REAP_INFERRED_MIN_ROWS = 3;
+const REAP_INFERRED_MIN_ROWS = 3;
 /**
  * Bounded tail for reap-events.log: the file is append-only and sparse
  * (two ev() call sites), so 1 MiB covers months of events; truncation
  * is stated as a lower bound when it is not. reap.jsonl self-trims to
  * 24h so 512 KiB holds far more than a day of rows.
  */
-export const REAP_EVENTS_TAIL_BYTES = 1024 * 1024;
-export const REAP_JOURNAL_TAIL_BYTES = 512 * 1024;
+const REAP_EVENTS_TAIL_BYTES = 1024 * 1024;
+const REAP_JOURNAL_TAIL_BYTES = 512 * 1024;
 /** Journal paths inside the fleet runs dir (reap-merged.sh's own MET dir). */
 const REAP_EVENTS_LOG_RELATIVE = join('metrics', 'reap-events.log');
 const REAP_JOURNAL_RELATIVE = join('metrics', 'reap.jsonl');
@@ -143,10 +143,10 @@ const fleetRepoName = (repo: string): string =>
 /** reap-merged.sh's job-id shape (its own case guard on .base basenames). */
 const REAP_JOB_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-export type ReapEventKind = 'lock-reclaimed' | 'idle-hours-rejected' | 'unknown-event';
+type ReapEventKind = 'lock-reclaimed' | 'idle-hours-rejected' | 'unknown-event';
 
 /** One validated event line inside the reap-events.log tail. */
-export interface ReapEventRow {
+interface ReapEventRow {
   atMs: number;
   utcDay: string;
   kind: ReapEventKind;
@@ -155,7 +155,7 @@ export interface ReapEventRow {
 }
 
 /** One validated reap_empty row inside the reap.jsonl tail. */
-export interface ReapEmptyRow {
+interface ReapEmptyRow {
   atMs: number;
   job: string;
   /** The recorded status field verbatim-sanitized (done_empty, done_noop:<code>, inferred …). */
@@ -165,7 +165,7 @@ export interface ReapEmptyRow {
   bytesFreed: number | null;
 }
 
-export interface ReapEventsItemsOptions {
+interface ReapEventsItemsOptions {
   /** Backlog target in owner/name form; the journals describe the fleet repo only. */
   repo: string;
   /** Event-log override (default: <runsDir>/metrics/reap-events.log). */
@@ -302,7 +302,7 @@ function trackRow(track: ReapEventTrack, row: ReapEventRow): void {
 }
 
 /** The fold's output: one track per event kind. */
-export interface ReapEventsFold {
+interface ReapEventsFold {
   lockReclaimed: ReapEventTrack;
   idleHoursRejected: ReapEventTrack;
   unknownEvent: ReapEventTrack;

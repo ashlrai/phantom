@@ -61,7 +61,7 @@ export type WeightReplaySourceName = (typeof WEIGHT_REPLAY_SOURCE_NAMES)[number]
  * returned window; the whole-file reads (eval, revert_ledger,
  * authority) always report false.
  */
-export type WeightReplaySourceState =
+type WeightReplaySourceState =
   | LedgerReadState
   | AuthorityJoinState
   | LaneScoresRead['state'];

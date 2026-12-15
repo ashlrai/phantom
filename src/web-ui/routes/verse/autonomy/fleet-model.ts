@@ -314,7 +314,7 @@ export function projectLocalOnly(raw: unknown): LocalOnlyPolicy | null {
 // The capacity verdict — the point of this whole file
 // ---------------------------------------------------------------------------
 
-export type CapacityVerdict = 'batched' | 'serialized' | 'unknown' | 'offline';
+type CapacityVerdict = 'batched' | 'serialized' | 'unknown' | 'offline';
 
 export interface RuntimeCapacity {
   verdict: CapacityVerdict;
@@ -446,7 +446,7 @@ export function runtimeCapacity(runtime: ServingRuntimeSnapshot | null): Runtime
  * rather than as an assertion in prose. Source: docs/LOCAL-FLEET.md, four
  * concurrent requests against the same Qwen3.8 GGUF on this machine.
  */
-export interface ConcurrencyEvidenceRow {
+interface ConcurrencyEvidenceRow {
   runtime: string;
   /** Per-request completion times, in seconds, in the order they returned. */
   perRequestSeconds: readonly number[];
@@ -473,7 +473,7 @@ export const CONCURRENCY_EVIDENCE: readonly ConcurrencyEvidenceRow[] = [
 // Utilisation
 // ---------------------------------------------------------------------------
 
-export interface SlotUtilisation {
+interface SlotUtilisation {
   busy: number | null;
   total: number | null;
   /** 0–100, or null when either half is unknown. */
@@ -530,7 +530,7 @@ export function slotUtilisation(busy: number | null, effectiveTotal: number | nu
  * working. Saturation WITH a queue is the thing to say plainly, because from
  * the outside it is indistinguishable from the machine being slow.
  */
-export interface FleetPressure {
+interface FleetPressure {
   state: 'idle' | 'working' | 'saturated' | 'queued' | 'unknown';
   headline: string;
   detail: string;
@@ -605,7 +605,7 @@ export interface SeatLike {
   label: string;
 }
 
-export interface LocalOnlyImpact {
+interface LocalOnlyImpact {
   /** Seats that become unreachable while the policy is on. */
   blocked: SeatLike[];
   /** Seats unaffected — the local ones. */

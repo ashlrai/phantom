@@ -134,7 +134,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; signature cells are bounded and the fleet queue is capped. */
-export const WORKTREE_RETIRE_BACKLOG_MAX_ITEMS = 8;
+const WORKTREE_RETIRE_BACKLOG_MAX_ITEMS = 8;
 const WORKTREE_RETIRE_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const WORKTREE_RETIRE_WINDOW_HOURS = 168;
@@ -149,7 +149,7 @@ export const WORKTREE_RETIRE_MIN_EVENTS = 3;
 /** Distinct UTC days the evidence must span — the recurring bar every sibling feed applies. */
 export const WORKTREE_RETIRE_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file the ops scripts append to (never queue/dispatch-events.log). */
-export const WORKTREE_RETIRE_EVENTS_RELATIVE = 'dispatch-events.log';
+const WORKTREE_RETIRE_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: retirement evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -157,7 +157,7 @@ const MAX_TITLE_CHARS = 200;
 /** Job id shape the writers enforce (archive-reap/wt_closed_prune JID, dispatchd's own check). */
 const JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-export interface WorktreeRetireItemsOptions {
+interface WorktreeRetireItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -274,7 +274,7 @@ const ADVERSE_REAP_SKIP = new Set([
 // ---------------------------------------------------------------------------
 
 /** Per-signature retirement evidence accumulated inside the window. */
-export interface WorktreeRetireCell {
+interface WorktreeRetireCell {
   /** Stable cell identity: '<family>:<kind-or-detail>' — hashed into the item id. */
   signature: string;
   /** In-window rows recorded for the signature. */
@@ -285,7 +285,7 @@ export interface WorktreeRetireCell {
   lastMs: number | null;
 }
 
-export interface WorktreeRetireFold {
+interface WorktreeRetireFold {
   cells: Map<string, WorktreeRetireCell>;
   /** Timestamped lines that failed the event or body shape. */
   malformedLines: number;

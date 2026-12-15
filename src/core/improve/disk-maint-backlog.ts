@@ -129,7 +129,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by unit × axis × key. */
-export const DISK_MAINT_MAX_ITEMS = 8;
+const DISK_MAINT_MAX_ITEMS = 8;
 const DISK_MAINT_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail per journal. The worktrees unit fires every 30 minutes
@@ -138,9 +138,9 @@ const DISK_MAINT_ITEM_HARD_MAX = 25;
  * contract-violating larger file still folds its newest documents
  * flagged as a lower bound.
  */
-export const DISK_MAINT_TAIL_BYTES = 8 * 1024 * 1024;
+const DISK_MAINT_TAIL_BYTES = 8 * 1024 * 1024;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const DISK_MAINT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DISK_MAINT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on generatedAt, same convention the sibling folds tolerate. */
 const DISK_MAINT_FUTURE_SKEW_MS = 60_000;
 /** Adverse documents a cell needs inside the window before it counts as recurring. */
@@ -191,7 +191,7 @@ const UNITS = [
   },
 ] as const;
 /** The two scheduled units' keys — exported so the pure fold's signature stays declarable. */
-export type DiskMaintUnitKey = (typeof UNITS)[number]['key'];
+type DiskMaintUnitKey = (typeof UNITS)[number]['key'];
 
 export interface DiskMaintItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
@@ -211,7 +211,7 @@ export interface DiskMaintItemsOptions {
 }
 
 /** One validated worktree-count block inside a class plan (kept for prompt context). */
-export interface DiskMaintClassScan {
+interface DiskMaintClassScan {
   id: string;
   enabled: boolean;
   gated: boolean;
@@ -227,7 +227,7 @@ export interface DiskMaintClassScan {
 }
 
 /** One validated applied-run class result: the removal path's own tallies. */
-export interface DiskMaintApplyClass {
+interface DiskMaintApplyClass {
   id: string;
   failures: number;
   refusals: number;
@@ -235,7 +235,7 @@ export interface DiskMaintApplyClass {
 }
 
 /** One validated disk-maint.v1 document: a completed scheduled run's report. */
-export interface DiskMaintRunDoc {
+interface DiskMaintRunDoc {
   /** Epoch ms of the run's generatedAt. */
   atMs: number;
   apply: boolean;
@@ -256,7 +256,7 @@ export interface DiskMaintRunDoc {
 }
 
 /** Journal coverage the prompts state: what the bounded read and document parse actually saw. */
-export interface DiskMaintCoverage {
+interface DiskMaintCoverage {
   invalidDocs: number;
   abandonedDocs: number;
   openTail: boolean;
@@ -270,7 +270,7 @@ export interface DiskMaintCoverage {
 }
 
 /** One recurring adverse cell: the fold's measured unit of work. */
-export interface DiskMaintCell {
+interface DiskMaintCell {
   unit: DiskMaintUnitKey;
   axis: 'apply-failures' | 'jobs-source' | 'protect-unknown' | 'advice-insufficient';
   /** Class id, source state or protect reason the cell keys on; '' for unit-wide axes. */

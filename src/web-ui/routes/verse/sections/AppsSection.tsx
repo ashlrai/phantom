@@ -55,7 +55,7 @@ import { verseBootstrapQuery } from '../verse-queries.js';
 import styles from '../apps/Apps.module.css';
 
 /** The server re-probes in the background after 60 s; reading faster only re-reads its cache. */
-export const APPS_POLL_MS = 60_000;
+const APPS_POLL_MS = 60_000;
 
 function checkedAgo(iso: string, now: number): string {
   const reading = relativeTime(iso, now);

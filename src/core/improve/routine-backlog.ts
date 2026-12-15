@@ -93,7 +93,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const ROUTINE_BACKLOG_MAX_ITEMS = 8;
 const ROUTINE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const ROUTINE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const ROUTINE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds tolerate. */
 const ROUTINE_FUTURE_SKEW_MS = 60_000;
 /** In-window rows a cell needs before its outcome counts as recurring. */
@@ -133,7 +133,7 @@ const EXECUTOR_OUTCOMES = new Set(['failed', 'quota', 'rate-limit', 'unhealthy']
 /** The writer's sentinel executor on 'unavailable' rows — no executor to blame. */
 const NO_EXECUTOR = 'none';
 
-export interface RoutineItemsOptions {
+interface RoutineItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: join(ashlrHome(), 'routines', 'runs.jsonl')). */
@@ -206,13 +206,13 @@ export function parseRoutineAttemptRows(text: string): RoutineAttemptRow[] {
 }
 
 /** Counterparty tally quoted inside one prompt: ids already pattern-bound, still capped. */
-export interface RoutineOutcomeTally {
+interface RoutineOutcomeTally {
   text: string;
   count: number;
 }
 
 /** One recurring cell: a routine-side or executor-side (id, outcome) group. */
-export interface RoutineAttemptCell {
+interface RoutineAttemptCell {
   /** 'routine' cells key routine-side outcomes; 'executor' cells key executor-side ones. */
   dimension: 'routine' | 'executor';
   /** Sanitized recorded id — the routine id or the executor id. */

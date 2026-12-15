@@ -92,14 +92,14 @@ export const BET_OUTCOME_KILLED_RECURRING = 3;
  * outcome feeds anchor on. Scoring cycles land on the fleet's own cadence,
  * so the window is what lets the recurring bar mean recurring.
  */
-export const BET_OUTCOME_WINDOW_HOURS = 24 * 7;
+const BET_OUTCOME_WINDOW_HOURS = 24 * 7;
 /**
  * Future-skew ceiling on bet decidedAt stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a bet decided further
  * ahead than the evaluation time is corrupt or replayed evidence and
  * never reaches a cell.
  */
-export const BET_OUTCOME_FUTURE_SKEW_MS = 60_000;
+const BET_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /** Ledger tail cap — mirrors the LEDGER_MAX bets-store reads through. */
 const BET_OUTCOME_LEDGER_MAX_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -127,7 +127,7 @@ const SAFE_BET_ID = /^RQ-BET-[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
  */
 const betsLedgerPath = (runsDir: string): string => join(runsDir, 'metrics', 'bets.jsonl');
 
-export interface BetOutcomeItemsOptions {
+interface BetOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/bets.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -143,7 +143,7 @@ export interface BetOutcomeItemsOptions {
 }
 
 /** One scorer-killed bet quoted inside a cell's prompt as recorded evidence. */
-export interface BetOutcomeExample {
+interface BetOutcomeExample {
   id: string;
   hypothesis: string;
   reason: string;
@@ -151,7 +151,7 @@ export interface BetOutcomeExample {
 }
 
 /** One loop-metric cell: recorded scorer-killed bets plus the kept context the prompt quotes. */
-export interface BetOutcomeCell {
+interface BetOutcomeCell {
   /** The loop metric key the cell's bets targeted, as recorded (sanitized). */
   metric: string;
   /** Scorer-killed bets decided inside the window. */

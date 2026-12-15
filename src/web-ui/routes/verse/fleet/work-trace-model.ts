@@ -2,7 +2,7 @@ import type { Tone } from '../../../components/primitives/StatusBadge.js';
 
 export const WORK_TRACE_MAX_IDS = 20;
 export type WorkState = 'RECEIVED' | 'ASSIGNED' | 'RUNNING' | 'BLOCKED' | 'VERIFIED';
-export type WorkTraceResult =
+type WorkTraceResult =
   | { kind: 'blocked'; dependency: string }
   | { kind: 'verified'; pr: number | null; head: string | null; tests: string | null; artifact: string | null };
 export interface WorkTraceItem {
@@ -10,7 +10,7 @@ export interface WorkTraceItem {
   owner: string | null; claimReceipt: string | null; inbox: string; claims: string; result?: WorkTraceResult;
 }
 export interface WorkTrace { v: 1; authority: 'none'; generatedAt: string; items: WorkTraceItem[] }
-export interface WorkStateChip { label: string; tone: Tone; title: string }
+interface WorkStateChip { label: string; tone: Tone; title: string }
 
 const record = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const states: readonly string[] = ['RECEIVED', 'ASSIGNED', 'RUNNING', 'BLOCKED', 'VERIFIED'];

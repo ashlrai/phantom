@@ -1,6 +1,6 @@
 /** Narrow read-only journal projection. No receipt keys or transport metadata reach the card. */
-export interface OrchestrationAssignment { job: string; specialist: string; assignedAt: string }
-export interface OrchestrationRow extends OrchestrationAssignment { status: 'reserved' | 'admitted' | 'complete' }
+interface OrchestrationAssignment { job: string; specialist: string; assignedAt: string }
+interface OrchestrationRow extends OrchestrationAssignment { status: 'reserved' | 'admitted' | 'complete' }
 export interface OrchestrationView {
   header: string;
   counts: { reserved: number; admitted: number; complete: number };

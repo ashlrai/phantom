@@ -8,7 +8,7 @@ import { validateResourceQuotaScope } from './quota-scope.js';
 import { validateResourceQuotaScopeExclusions, type ResourceQuotaScopeExclusion } from './quota-scope-access.js';
 import type { ResourceBinding } from './worker.js';
 
-export interface ResourceSparkEnrollmentOptions {
+interface ResourceSparkEnrollmentOptions {
   pool: unknown;
   bindings: unknown;
   quotaConfig: unknown;
@@ -16,7 +16,7 @@ export interface ResourceSparkEnrollmentOptions {
   sparkWorkerId: string;
 }
 
-export interface ResourceSparkEnrollmentPreparation {
+interface ResourceSparkEnrollmentPreparation {
   pool: ResourcePool;
   bindings: ResourceBinding[];
   quotaConfig: ResourceQuotaRefreshConfig;

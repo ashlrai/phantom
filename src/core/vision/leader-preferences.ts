@@ -1,8 +1,8 @@
 /** Operator planning/lane preferences, separate from signed authority and provider capacity. */
-export const LEADER_PREFERENCE_KEYS = ['maxFullRunsPerDay', 'maxTotalRunsPerDay', 'maxGrokLanes'] as const;
+const LEADER_PREFERENCE_KEYS = ['maxFullRunsPerDay', 'maxTotalRunsPerDay', 'maxGrokLanes'] as const;
 export type LeaderPreferenceKey = typeof LEADER_PREFERENCE_KEYS[number];
 export type LeaderPreferenceConfig = Partial<Record<LeaderPreferenceKey, number | null>>;
-export const LEADER_PREFERENCE_DEFAULTS = Object.freeze({ maxFullRunsPerDay: null, maxTotalRunsPerDay: null, maxGrokLanes: null });
+const LEADER_PREFERENCE_DEFAULTS = Object.freeze({ maxFullRunsPerDay: null, maxTotalRunsPerDay: null, maxGrokLanes: null });
 
 export interface ResolvedLeaderPreferences extends Record<LeaderPreferenceKey, number | null> {
   defaulted: LeaderPreferenceKey[];
@@ -10,7 +10,7 @@ export interface ResolvedLeaderPreferences extends Record<LeaderPreferenceKey, n
   errors: string[];
 }
 
-export type LeaderPreferenceParse =
+type LeaderPreferenceParse =
   | { ok: true; preferences: LeaderPreferenceConfig }
   | { ok: false; errors: string[] };
 

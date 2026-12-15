@@ -33,7 +33,7 @@ export function windowsPowerShellPath(
   );
 }
 
-export const WINDOWS_TASK_DEFINITION_VALIDATION_SCRIPT = [
+const WINDOWS_TASK_DEFINITION_VALIDATION_SCRIPT = [
   "function Get-AshlrElementPath($node){$parts=New-Object 'System.Collections.Generic.List[string]'",
   '$cursor=$node',
   "while($null -ne $cursor -and $cursor.NodeType -eq [Xml.XmlNodeType]::Element){$parts.Insert(0,[string]$cursor.LocalName);$cursor=$cursor.ParentNode}",
@@ -133,7 +133,7 @@ export const WINDOWS_TASK_DEFINITION_VALIDATION_SCRIPT = [
   '}',
 ].join(';');
 
-export const WINDOWS_TASK_SECURITY_VALIDATION_SCRIPT = [
+const WINDOWS_TASK_SECURITY_VALIDATION_SCRIPT = [
   'function Expand-AshlrTaskAccessMask([int]$accessMask){',
   '$bytes=[BitConverter]::GetBytes($accessMask)',
   '$mask=[uint64][BitConverter]::ToUInt32($bytes,0)',

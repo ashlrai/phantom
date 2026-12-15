@@ -22,9 +22,9 @@ import type { LocalWarmResult } from './types.js';
 import { anthropicVersionHeaders } from '../../run/model-catalog.js';
 import { localSpeedBinding, localSpeedKey, type LocalSpeedBinding } from '../local-throughput.js';
 
-export const LOCAL_WARM_TIMEOUT_MS = 90_000;
+const LOCAL_WARM_TIMEOUT_MS = 90_000;
 /** How long a warmed model stays resident in Ollama. */
-export const LOCAL_KEEP_ALIVE = '30m';
+const LOCAL_KEEP_ALIVE = '30m';
 const WARM_PROMPT = 'Reply with the single word: ready';
 
 export function isLoopbackUrl(raw: string): boolean {

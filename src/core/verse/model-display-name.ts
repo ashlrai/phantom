@@ -19,7 +19,7 @@
  * Pure and dependency-free: the web UI imports it too.
  */
 
-export interface ModelDisplayName {
+interface ModelDisplayName {
   /** "Qwen3.8 27B (64k)" — what a person reads. */
   name: string;
   /** "q8_0" — quantization/precision, shown subtly; null when the tag has none. */

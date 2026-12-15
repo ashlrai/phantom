@@ -14,7 +14,7 @@ import { DEGREES_PER_SECOND, layoutLiveMap3D, projectLayout3D } from './map3d-mo
 import { MESSAGE_EDGE_TTL_MS, pulsing } from './map-model.js';
 import styles from './fleet-map.module.css';
 
-export const STAGE_H = 480;
+const STAGE_H = 480;
 const STAGE_W = 800, START_YAW = 20;
 type Rotate = 'on' | 'paused' | 'off';
 

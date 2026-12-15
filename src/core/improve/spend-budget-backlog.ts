@@ -77,7 +77,7 @@ const SPEND_BUDGET_MIN_DAYS = 2;
 const PROVIDER_RE = /^[a-z][a-z0-9-]{0,32}$/;
 const PERIODS: ReadonlySet<string> = new Set(['day', 'week', 'month']);
 
-export interface SpendBudgetItemsOptions {
+interface SpendBudgetItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Audit journal override (default: spendBudgetAuditPath(), the writer's own resolver); tests only. */

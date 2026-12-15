@@ -22,7 +22,7 @@ const execFileAsync = promisify(execFile);
 /** Runs git with the given args in cwd and returns stdout. Injectable for tests. */
 export type GitRunner = (args: string[], cwd: string) => Promise<string>;
 
-export interface CiDiffPathsOptions {
+interface CiDiffPathsOptions {
   /** Revision to diff from, e.g. `origin/master`. Combined as `<base>...<head>`. */
   base: string;
   /** Revision to diff to (default `HEAD`). */

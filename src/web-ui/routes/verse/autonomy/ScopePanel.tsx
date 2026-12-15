@@ -33,7 +33,7 @@ import styles from './autonomy.module.css';
  * and knows the operator's real home directory, which this cannot. The rules
  * mirrored here are the ones expressible without it.
  */
-export function validateRepoPath(raw: string): string | null {
+function validateRepoPath(raw: string): string | null {
   const trimmed = raw.trim();
   if (trimmed === '') return 'Enter the absolute path of the repository to enroll.';
   if (!trimmed.startsWith('/')) return 'Enrollment takes an absolute path, e.g. /Users/you/code/project.';

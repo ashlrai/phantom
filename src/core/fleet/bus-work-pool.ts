@@ -5,7 +5,7 @@ import { performance } from 'node:perf_hooks';
 import { runBusWorkLoop, validBusWorkLoopOptions, type BusWorkLoopOptions, type BusWorkLoopResult } from './bus-work-loop.js';
 
 export interface BusWorkPoolOptions extends BusWorkLoopOptions { concurrency: number }
-export interface BusWorkPoolResult {
+interface BusWorkPoolResult {
   status: BusWorkLoopResult['status']; completed: number;
   /** quota is the number of attempts reserved by this consumer, not a fixed allocation. */
   consumers: Array<BusWorkLoopResult & { owner: string; quota: number }>;

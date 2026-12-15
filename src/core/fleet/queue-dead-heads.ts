@@ -3,8 +3,8 @@ import { parseReadyTsv } from './lane-console.js';
 import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export interface DeadQueueLine { job: string; position: number; reason: string }
-export interface LaneDeadHeads {
+interface DeadQueueLine { job: string; position: number; reason: string }
+interface LaneDeadHeads {
   lane: string;
   deadLines: DeadQueueLine[];
   firstLaunchablePosition: number | null;
@@ -44,7 +44,7 @@ export function queueDeadHeads(readyTsv: string, skippedEmpty: ReadonlyMap<strin
   return [...lanes.values()].map(state => state.report);
 }
 
-export interface DeadHeadSkipVerdict {
+interface DeadHeadSkipVerdict {
   /** True when the newest skip verdict for the job was applied; false marks a dry run that still launched. */
   dead: boolean;
   /** The recorded skip reason; null when the row carried none. */

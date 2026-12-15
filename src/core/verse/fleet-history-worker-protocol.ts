@@ -12,7 +12,7 @@ export interface FleetHistoryWorkerPayload {
 }
 
 export const FLEET_HISTORY_WORKER_KIND = 'scorecard';
-export const FLEET_HISTORY_WORKER_MAX_LIMIT = 400;
+const FLEET_HISTORY_WORKER_MAX_LIMIT = 400;
 
 /** Throws on anything but `{snapshot: boolean, limit: 1..400}` for kind `scorecard`. */
 export function normalizeFleetHistoryWorkerRequest(kind: unknown, payload: unknown): FleetHistoryWorkerPayload {

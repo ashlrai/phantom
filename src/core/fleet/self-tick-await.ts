@@ -26,7 +26,7 @@ export type SelfTickAwaitObservation =
       newerThanAfter: boolean; futureDated: boolean;
     };
 
-export type SelfTickAwaitOutcome = 'succeeded' | 'failed' | 'timed-out' | 'interrupted';
+type SelfTickAwaitOutcome = 'succeeded' | 'failed' | 'timed-out' | 'interrupted';
 
 export interface SelfTickAwaitReport {
   v: 1; outcome: SelfTickAwaitOutcome;

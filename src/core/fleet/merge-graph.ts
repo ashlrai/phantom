@@ -1,7 +1,7 @@
 /** Hourly merge observations shared by the CLI and console. */
 import { parseLedgerTs } from '../metrics/loop.js';
 
-export interface MergeGraphBucket { start: string; merges: number; medianSeconds: number | null }
+interface MergeGraphBucket { start: string; merges: number; medianSeconds: number | null }
 export interface MergeGraphReport {
   schema: 'metrics.merges.v1'; known: boolean; windowHours: 24;
   lanes: { lane: string; buckets: MergeGraphBucket[] }[] | null;

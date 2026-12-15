@@ -16,9 +16,9 @@ import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { projectCloudCredits, type CloudCreditsView } from './resources-model.js';
 
-export const RESOURCES_CLOUD_KEY = 'verse-resources-cloud';
+const RESOURCES_CLOUD_KEY = 'verse-resources-cloud';
 
-export interface CloudCreditsRead {
+interface CloudCreditsRead {
   /** False when the route is absent (404) or unreachable. */
   available: boolean;
   /** Null when absent, or when the body was not a cloud overview. */
@@ -39,9 +39,9 @@ export const cloudCreditsQuery: QueryDef<CloudCreditsRead> = {
   },
 };
 
-export const RESOURCES_READINESS_KEY = 'verse-resources-readiness';
+const RESOURCES_READINESS_KEY = 'verse-resources-readiness';
 
-export type ReadinessRead =
+type ReadinessRead =
   | { state: 'ready'; available: true; value: ResourceReadinessResponse }
   | { state: 'unsupported'; available: false; value: null };
 

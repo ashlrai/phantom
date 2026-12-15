@@ -1,7 +1,7 @@
 import { getMutationToken } from '../../../data/auth-store.js';
 import { apiPost, ApiError } from '../../../data/client.js';
 
-export type FetchOutcome =
+type FetchOutcome =
   | { kind: 'fetched'; at: string }
   | { kind: 'locked' | 'not-in-build' }
   | { kind: 'failed'; reason: string };

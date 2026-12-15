@@ -28,9 +28,9 @@
  */
 
 export const NATIVE_BROWSER_EVENT = 'ashlr:browser';
-export const NATIVE_BROWSER_MIN_VERSION = 1;
+const NATIVE_BROWSER_MIN_VERSION = 1;
 
-export interface NativeBrowserCapabilities {
+interface NativeBrowserCapabilities {
   screenshot: boolean;
   picker: boolean;
   console: boolean;
@@ -89,7 +89,7 @@ export type NativeBrowserOp =
   | { op: 'screenshot'; tab: string; req: string; clip?: Bounds }
   | { op: 'external'; url: string };
 
-export type NativeBrowserEvent =
+type NativeBrowserEvent =
   | { kind: 'nav'; tab: string; url: string; loading: boolean }
   | { kind: 'title'; tab: string; title: string }
   | { kind: 'blocked'; tab: string; url: string; reason: string }

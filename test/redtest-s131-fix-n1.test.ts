@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppUpdateStatus } from '../src/core/app-update-status.js';
-import { readUpdatePhase, updatePhaseFromStatus } from '../src/core/world/update-phase.js';
+import { readUpdatePhase, updatePhaseFromStatus } from '../src/core/world/read.js';
 import { clearWorldCacheForTests, readWorldModel } from '../src/core/world/read.js';
 
 /**

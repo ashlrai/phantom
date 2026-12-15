@@ -207,7 +207,7 @@ export const verifiedCompletionQuery: QueryDef<VerifiedCompletionReport> = {
  * rather than re-exported. Keep it in sync with api.ts if that handler's
  * shape changes.
  */
-export interface GoalMilestoneSummary {
+interface GoalMilestoneSummary {
   title: string;
   status: string;
   order: number;
@@ -246,7 +246,7 @@ export interface VisionMissionSourceStatus {
   reason?: string;
 }
 
-export interface VisionMissionSnapshot {
+interface VisionMissionSnapshot {
   schemaVersion: number;
   state: string;
   authority: string;
@@ -289,7 +289,7 @@ export const inboxQuery: QueryDef<{ pending: number; proposals: InboxProposal[] 
  */
 export type InboxHistoryStatus = ProposalStatus | 'all';
 
-export interface InboxListFilters {
+interface InboxListFilters {
   status?: InboxHistoryStatus;
   /** ISO timestamp or YYYY-MM-DD, passed straight through to the server. */
   since?: string;
@@ -335,7 +335,7 @@ export function inboxListQuery(filters: InboxListFilters = {}): QueryDef<InboxLi
  * proposal, `sourceQuality` says so; render "unknown" via <Epistemic/>
  * rather than treating an empty `decisions` array as "never judged".
  */
-export interface InboxDecisionEvidence {
+interface InboxDecisionEvidence {
   sourceQuality: SourceQuality;
   decisions: DecisionEntry[];
 }
@@ -405,7 +405,7 @@ export function pulseQuery(window: PulseWindow): QueryDef<ActivityRollup> {
  * arrays. Keyed per query string so a debounced search doesn't stomp the
  * browse-mode cache entry.
  */
-export type GenomeResult = GenomeEntry[] | RecallHit[];
+type GenomeResult = GenomeEntry[] | RecallHit[];
 
 export function isRecallHit(item: GenomeEntry | RecallHit): item is RecallHit {
   return typeof item === 'object' && item !== null && 'entry' in item && 'score' in item;

@@ -22,7 +22,7 @@ export interface MetricsJob {
   failureClass?: string;
 }
 
-export interface MetricsRollup {
+interface MetricsRollup {
   jobs: number;
   completedJobs: number;
   incompleteJobs: number;
@@ -60,8 +60,8 @@ export interface MetricsRollup {
   failureClasses: Record<string, number> | null;
 }
 
-export interface MetricsGroup extends MetricsRollup { key: string }
-export interface MetricsPrior {
+interface MetricsGroup extends MetricsRollup { key: string }
+interface MetricsPrior {
   key: string;
   completedJobs: number;
   mergedPRs: number;

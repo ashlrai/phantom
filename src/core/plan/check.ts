@@ -9,12 +9,12 @@ import { betText, type DupReport } from './dup.js';
 export const PLAN_CHECK_SCHEMA = 'plan.check.v1';
 export const DEFAULT_MIN_BETS = 3;
 
-export type PlanProblemKind = 'too-few-bets' | 'malformed-ready-line' | 'missing-acceptance' | 'duplicate-id' | 'pool-drained' | 'already-shipped';
-export interface PlanBet { id: string; pool: string; repo: string; size: number | null; has_acceptance: boolean; /** Set only when a dup check ran. */ dup?: { verdict: DupReport['verdict']; top: string | null } }
+type PlanProblemKind = 'too-few-bets' | 'malformed-ready-line' | 'missing-acceptance' | 'duplicate-id' | 'pool-drained' | 'already-shipped';
+interface PlanBet { id: string; pool: string; repo: string; size: number | null; has_acceptance: boolean; /** Set only when a dup check ran. */ dup?: { verdict: DupReport['verdict']; top: string | null } }
 /** line is 1-based; 0 means the whole file (too-few-bets). */
-export interface PlanProblem { line: number; kind: PlanProblemKind; detail: string }
-export interface PlanCheckReport { schema: typeof PLAN_CHECK_SCHEMA; ok: boolean; minBets: number; bets: PlanBet[]; problems: PlanProblem[] }
-export interface PlanCheckOptions { minBets?: number; drained?: readonly string[]; /** Per-bet already-shipped check (`phm plan dup`); omit to skip. */ dup?: (bet: string, repo: string) => DupReport }
+interface PlanProblem { line: number; kind: PlanProblemKind; detail: string }
+interface PlanCheckReport { schema: typeof PLAN_CHECK_SCHEMA; ok: boolean; minBets: number; bets: PlanBet[]; problems: PlanProblem[] }
+interface PlanCheckOptions { minBets?: number; drained?: readonly string[]; /** Per-bet already-shipped check (`phm plan dup`); omit to skip. */ dup?: (bet: string, repo: string) => DupReport }
 
 const attr = (attrs: string, key: string): string => new RegExp(`(?:^|[\\s,])${key}=([^\\s,]+)`).exec(attrs)?.[1] ?? '';
 const SIZE = /(?:^|[\s,])size(?:<=|=)(\d+)/;

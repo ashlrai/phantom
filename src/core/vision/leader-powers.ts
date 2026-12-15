@@ -43,7 +43,7 @@ import type { LeaderAction, LeaderActionParamsMap, LeaderInverse } from './leade
 // Ports
 // ---------------------------------------------------------------------------
 
-export type LeaderLaunchResult =
+type LeaderLaunchResult =
   | { ok: true; taskId: string; url: string | null; detail: string }
   | { ok: false; reason: string };
 
@@ -52,7 +52,7 @@ export type LeaderLaunchResult =
  * concurrently (src/core/automations). `get` returns the current definition
  * (null = none) so a veto can restore it exactly.
  */
-export interface LeaderStandingApi {
+interface LeaderStandingApi {
   get(name: string): unknown | null | Promise<unknown | null>;
   upsert(name: string, definition: Record<string, unknown>): { ok: true } | { ok: false; reason: string } | Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Put back `before` (null = delete the definition). */
@@ -80,7 +80,7 @@ export interface LeaderPowersPorts {
  * is always a new version, so "restore" means writing the prior source back
  * as the next version.
  */
-export interface LeaderPlaybooksPort {
+interface LeaderPlaybooksPort {
   /** The latest canonical source of `id` (built-ins included); null = no such playbook. */
   current(id: string): Promise<string | null>;
   /** Build the next source: `before` with Outcome / Procedure replaced, or a new playbook. Null = invalid. */
@@ -159,7 +159,7 @@ export function classifyPowerAction(draft: AnyLeaderActionDraft, ctx: LeaderPoli
 // Self-directives (the Leader's own standing notes)
 // ---------------------------------------------------------------------------
 
-export interface LeaderSelfDirective {
+interface LeaderSelfDirective {
   v: 1;
   /** `sd-<yyyymmddhhmmss>-<6 hex>` */
   id: string;
@@ -170,10 +170,10 @@ export interface LeaderSelfDirective {
   retiredAt: string | null;
 }
 
-export const SELF_DIRECTIVE_LIMITS = Object.freeze({ maxActive: 12, keep: 100, maxChars: 300 });
+const SELF_DIRECTIVE_LIMITS = Object.freeze({ maxActive: 12, keep: 100, maxChars: 300 });
 const SELF_DIRECTIVE_ID_RE = /^sd-\d{14}-[a-f0-9]{6}$/;
 
-export function selfDirectivesPath(): string {
+function selfDirectivesPath(): string {
   return join(leaderRoot(), 'self-directives.json');
 }
 
@@ -220,7 +220,7 @@ export function listSelfDirectives(): LeaderSelfDirective[] {
 // Apply / undo
 // ---------------------------------------------------------------------------
 
-export type PowerApplyOutcome =
+type PowerApplyOutcome =
   | { status: 'applied'; inverse: LeaderInverse; detail: string | null }
   | { status: 'refused' | 'failed'; reason: string };
 
@@ -229,7 +229,7 @@ function stamp(nowMs: number): string {
 }
 
 /** Stable backlog id per (repo, title) — the backlog dedupes on it too. */
-export function leaderPowerBacklogId(repo: string, title: string): string {
+function leaderPowerBacklogId(repo: string, title: string): string {
   return `leader-${createHash('sha256').update(`${repo}\0${title.toLowerCase()}`).digest('hex').slice(0, 16)}`;
 }
 
@@ -412,7 +412,7 @@ type AnyModule = Record<string, unknown>;
  * test accounts for it; loaded only when the Leader touches an automation.
  */
 
-export function automationIdFor(name: string): string {
+function automationIdFor(name: string): string {
   return `au_${name}`;
 }
 
@@ -476,7 +476,7 @@ type PlaybookParseModule = typeof import('../playbooks/parse.js');
  * opt-in playbook (auto-match off — it reaches a task only when named).
  * Null when the result does not parse. Pure over the parse module.
  */
-export function composeLeaderPlaybook(parse: PlaybookParseModule, id: string, before: string | null, outcome: string, procedure: string): string | null {
+function composeLeaderPlaybook(parse: PlaybookParseModule, id: string, before: string | null, outcome: string, procedure: string): string | null {
   const title = id.split('-').map((w) => (w ? w[0]!.toUpperCase() + w.slice(1) : w)).join(' ');
   let meta: Parameters<PlaybookParseModule['serializePlaybook']>[0];
   let sections: Parameters<PlaybookParseModule['serializePlaybook']>[1];

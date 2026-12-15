@@ -20,8 +20,8 @@ import { isSlackChannelId, isSlackTs } from './slack-network.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from './slack-send-receipts.js';
 import { bindSlackReplies, type InboundRequest, type SentReceipt, type SlackReplyBinding } from './slack-reply-binding.js';
 
-export type SlackTraceIngress = 'posted' | 'duplicate' | 'failed' | 'unknown';
-export type SlackTraceOutcome = 'answered' | 'uncertain' | 'bus-failed' | 'unanswered';
+type SlackTraceIngress = 'posted' | 'duplicate' | 'failed' | 'unknown';
+type SlackTraceOutcome = 'answered' | 'uncertain' | 'bus-failed' | 'unanswered';
 
 export interface SlackTraceRow {
   /** ISO journal receive time. */

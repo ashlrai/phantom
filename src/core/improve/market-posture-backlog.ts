@@ -92,7 +92,7 @@ export const MARKET_POSTURE_WINDOW_HOURS = 168;
  * unfed feed reads (route_decision rows dominate the file). Prompts
  * state any truncation as a lower bound.
  */
-export const MARKET_POSTURE_TAIL_BYTES = 32 * 1024 * 1024;
+const MARKET_POSTURE_TAIL_BYTES = 32 * 1024 * 1024;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const MARKET_POSTURE_FUTURE_SKEW_SECONDS = 300;
 /**
@@ -153,7 +153,7 @@ export const POSTURE_WASTE_REASONS = [
 const EVIDENCE_REASONS: ReadonlySet<string> = new Set(POSTURE_EVIDENCE_REASONS);
 const ADVERSE_REASONS: ReadonlySet<string> = new Set([...POSTURE_EVIDENCE_REASONS, ...POSTURE_WASTE_REASONS]);
 
-export interface MarketPostureItemsOptions {
+interface MarketPostureItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -205,7 +205,7 @@ interface PostureReasonCell {
   lastMs: number | null;
 }
 
-export interface PostureFold {
+interface PostureFold {
   /** Valid in-window posture events (rows that passed the producer contract). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -293,7 +293,7 @@ export function foldPostureJournal(text: string, nowMs: number, windowHours: num
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface PostureCell {
+interface PostureCell {
   kind: 'evidence' | 'waste';
   lane: string;
   reason: string;

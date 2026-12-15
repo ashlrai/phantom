@@ -1,9 +1,9 @@
 import type { RunsHistory, RunsSampleLane } from './runs-history.js';
 
 /** Consecutive observations farther apart cannot establish an observed idle interval. */
-export const RUNS_STALL_MAX_SAMPLE_GAP_MS = 150_000;
+const RUNS_STALL_MAX_SAMPLE_GAP_MS = 150_000;
 
-export interface RunsStallWindow {
+interface RunsStallWindow {
   lane: string;
   from: string;
   to: string;

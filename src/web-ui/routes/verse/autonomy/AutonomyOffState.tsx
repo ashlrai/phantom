@@ -47,12 +47,12 @@ const SetupChecklist = lazy(() => import('./SetupChecklist.js'));
 const COPIED_MS = 1_200;
 
 /** Authority and the live view move slowly while autonomy is off; a minute is plenty for a state. */
-export const AUTONOMY_OFF_POLL_MS = 60_000;
+const AUTONOMY_OFF_POLL_MS = 60_000;
 
 /** GET /api/verse/authority/setup — the server's own `ashlr authority setup --dry-run --json`. */
 export const authoritySetupQuery = optionalQuery('verse-authority-setup', AUTHORITY_SETUP_PATH, 'The setup checklist', narrowSetupReport);
 
-export interface SetupChecklistRead {
+interface SetupChecklistRead {
   /** Undefined while the first read is in flight; 'unknown' when not enabled or unanswered. */
   readiness: SetupReadiness | undefined;
   report: AuthoritySetupReportV1 | null;
@@ -131,7 +131,7 @@ export function CopyCommand({ command }: { command: string }) {
   );
 }
 
-export interface AutonomyOffStateProps {
+interface AutonomyOffStateProps {
   /** The autonomy state; null = autonomy is on (a surface's own empty line, no action). */
   state: OffState | null;
   /** The surface showing it: a "go to" action pointing here is left out. */

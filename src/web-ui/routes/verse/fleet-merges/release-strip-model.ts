@@ -2,7 +2,7 @@ import { relativeTime } from '../../../lib/relative-time.js';
 import { safeHref } from '../cloud/cloud-model.js';
 import type { ReleaseCheck, ReleasePrData, ReleasePrResult } from '../fleet/release-pr-query.js';
 
-export interface ReleaseStripView {
+interface ReleaseStripView {
   text: string; tone: 'danger' | 'warning' | 'ok' | 'neutral'; href: string | null;
   failing: string[]; checks: ReleaseCheck[];
 }

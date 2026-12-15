@@ -8,7 +8,7 @@ export interface FleetJobOverlapArgs {
   limit: number;
 }
 
-export interface FleetJobOverlapV1 extends JobOverlapResult {
+interface FleetJobOverlapV1 extends JobOverlapResult {
   snapshotKind: 'local-persisted';
   authority: 'none';
   generatedAt: string;

@@ -63,7 +63,7 @@ export function CapacityChip({
   );
 }
 
-export function SeatWindowMeter({
+function SeatWindowMeter({
   windowView,
   ariaPrefix,
   prominent = false,

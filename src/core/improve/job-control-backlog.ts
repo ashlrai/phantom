@@ -85,7 +85,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 export const JOB_CONTROL_BACKLOG_MAX_ITEMS = 4;
 const JOB_CONTROL_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const JOB_CONTROL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const JOB_CONTROL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on request timestamps, same convention the sibling folds apply. */
 const JOB_CONTROL_FUTURE_SKEW_MS = 60_000;
 /** Unacknowledged requests the cell needs inside the window before they count as recurring. */
@@ -107,7 +107,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The `by` surface vocabulary the writer records (cli, desktop, mobile, ...); same shape readLedger accepts. */
 const BY_PATTERN = /^[a-z][a-z0-9-]{0,23}$/;
 
-export interface JobControlItemsOptions {
+interface JobControlItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/job-control.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -126,7 +126,7 @@ export interface JobControlItemsOptions {
 type RecordedStatus = 'requested' | 'applied' | 'refused';
 
 /** One folded steering request: the request row's fields with its last recorded status. */
-export interface JobControlRecord {
+interface JobControlRecord {
   requestId: string;
   action: JobControlAction;
   job: string;
@@ -142,7 +142,7 @@ export interface JobControlRecord {
   by: string | null;
 }
 
-export interface JobControlJournalFold {
+interface JobControlJournalFold {
   /** Folded requests whose request timestamp landed inside the window. */
   requests: JobControlRecord[];
   /** Folded requests whose `at` did not parse — valid rows that cannot be windowed. */
@@ -218,7 +218,7 @@ export function foldJobControlJournal(text: string, nowMs: number, windowMs: num
 // ---------------------------------------------------------------------------
 
 /** The one recurring cell: folded requests still standing at 'requested'. */
-export interface JobControlUnackedCell {
+interface JobControlUnackedCell {
   kind: 'unacked';
   /** Unacknowledged requests inside the window. */
   requests: number;

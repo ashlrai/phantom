@@ -34,7 +34,7 @@ export interface FleetClaimExecutionResponse {
   report: ClaimExecutionReport;
 }
 
-export interface FleetClaimExecutionApiDeps {
+interface FleetClaimExecutionApiDeps {
   /** Reader seam for tests. Default: readClaimExecution(). */
   read?: () => Promise<ClaimExecutionReport>;
   /** Clock seam for tests; stamps generatedAt and a degraded report's asOf. */

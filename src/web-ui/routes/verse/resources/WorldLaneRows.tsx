@@ -76,7 +76,7 @@ const PROVIDER: Record<LaneEngine, string> = {
 };
 
 /** The one state chip an expanded row shows: live, stale with its age, or not connected. */
-export function laneStateChip(row: WorldLaneRow): string {
+function laneStateChip(row: WorldLaneRow): string {
   if (row.freshness === 'fresh') return `live · ${row.age === 'just now' ? 'now' : row.age.replace(' ago', '')}`;
   if (row.freshness === 'stale') return row.age === 'unknown' ? 'stale' : `stale · ${row.age}`;
   return 'not connected';

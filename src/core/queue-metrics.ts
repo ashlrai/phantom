@@ -17,7 +17,7 @@ export interface QueueStationMetrics {
   rho: number | null;
   W: number | null;
 }
-export interface QueueReport {
+interface QueueReport {
   schema: 'phantom-queue-report/v1';
   window: { start: string; end: string; hours: number } | null;
   units: { rates: 'jobs/hour'; W: 'hours' };

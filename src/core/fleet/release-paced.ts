@@ -40,10 +40,10 @@ const TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SHA = /^[0-9a-f]{40}$/;
 const MAX_STATE_BYTES = 4096;
 
-export type ReleasePacedOutcome = ReleaseAdvanceOnceReport['outcome'] | 'deferred';
-export type ReleasePacedState = 'none' | 'cooling' | 'due' | 'clock-rollback' | 'unreadable' | 'recorded' | 'record-failed';
+type ReleasePacedOutcome = ReleaseAdvanceOnceReport['outcome'] | 'deferred';
+type ReleasePacedState = 'none' | 'cooling' | 'due' | 'clock-rollback' | 'unreadable' | 'recorded' | 'record-failed';
 
-export interface ReleasePacedRecord { version: 1; repo: string; tag: string; candidateSha: string; acceptedAtMs: number }
+interface ReleasePacedRecord { version: 1; repo: string; tag: string; candidateSha: string; acceptedAtMs: number }
 
 export interface ReleasePacedReport {
   version: 1;

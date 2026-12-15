@@ -2,7 +2,7 @@ import type { ExecutionFeedbackCaseRead } from '../../../../core/verse/execution
 import type { ExecutionCaseStage, ExecutionCaseTimelineEntry } from '../../../../core/fleet/execution-feedback-case-types.js';
 import { OUTCOME_LABELS } from './execution-feedback-model.js';
 
-export const EXECUTION_CASE_ID = /^h:(?:[a-f0-9]{16}:){3}[a-f0-9]{16}$/;
+const EXECUTION_CASE_ID = /^h:(?:[a-f0-9]{16}:){3}[a-f0-9]{16}$/;
 export const CASE_STAGE_LABELS: Record<ExecutionCaseStage, string> = {
   produced: 'Execution recorded', verified: 'Verification', 'pr-opened': 'Pull request opened',
   merged: 'Merged', 'post-merge': 'After merge', reverted: 'Reverted',

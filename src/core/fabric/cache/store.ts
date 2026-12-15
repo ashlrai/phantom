@@ -63,7 +63,7 @@ const SCHEMA_VERSION = 1 as const;
 // Public types
 // ---------------------------------------------------------------------------
 
-export type CacheEngineTier = 'local' | 'mid' | 'frontier';
+type CacheEngineTier = 'local' | 'mid' | 'frontier';
 
 /** One persisted cache entry. */
 export interface CacheEntry {

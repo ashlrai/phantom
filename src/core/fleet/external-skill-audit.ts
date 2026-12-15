@@ -810,7 +810,7 @@ function parseFrontmatter(source: string): { name: string; description: string }
   return { name, description };
 }
 
-export interface ExternalSkillCandidateMetadataV1 {
+interface ExternalSkillCandidateMetadataV1 {
   name: string;
   description: string;
   contentHash: string;

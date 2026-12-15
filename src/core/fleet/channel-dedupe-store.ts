@@ -28,7 +28,7 @@ export interface ChannelDedupeStore {
 }
 
 /** One decoded receipt row: the store hash it sits under plus its receipt. */
-export interface ChannelReceiptEntry {
+interface ChannelReceiptEntry {
   readonly hash: string;
   readonly receipt: ChannelReceipt;
 }

@@ -115,7 +115,7 @@ export function revertCandidatesFromExport(text: string): { candidates: RevertCa
   return { candidates, rows, skipped };
 }
 
-export interface RevertScanRef {
+interface RevertScanRef {
   /** The ref that resolved (the requested one, or the first default that did). */
   ref: string;
   /** Its head commit — the newest history the scan can see. */

@@ -21,7 +21,7 @@
  * worth it, and a wholesale replacement is a truthful rendering anyway. */
 const LCS_LINE_LIMIT = 1200;
 
-export type DiffOp = { kind: 'same' | 'add' | 'del'; text: string };
+type DiffOp = { kind: 'same' | 'add' | 'del'; text: string };
 
 /**
  * Longest-common-subsequence line diff. O(n·m) time and memory, which is why
@@ -89,7 +89,7 @@ export function diffLines(oldLines: readonly string[], newLines: readonly string
   return ops;
 }
 
-export interface UnifiedDiffOptions {
+interface UnifiedDiffOptions {
   /** Path written into the `---`/`+++` headers. */
   path: string;
   /** Context lines kept around each change. */
@@ -176,7 +176,7 @@ export function splitLines(text: string): string[] {
  * its text is a rewrite, not an edit — `null`, and the caller shows the rows
  * plainly rather than a confetti of highlights.
  */
-export interface IntralineSpans {
+interface IntralineSpans {
   /** [start, end) of the changed text in the old line. */
   old: [number, number];
   /** [start, end) of the changed text in the new line. */

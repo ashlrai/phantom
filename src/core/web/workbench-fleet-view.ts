@@ -67,7 +67,7 @@ export const WB_FLEET_PATH = '/api/wb/v1/fleet';
 type SectionState = 'ok' | 'unknown';
 type FileReadState = 'ok' | 'missing' | 'invalid';
 
-export interface WorkbenchLaneView {
+interface WorkbenchLaneView {
   lane: string;
   queueDepth: number | null;
   liveJobs: number | null;
@@ -75,7 +75,7 @@ export interface WorkbenchLaneView {
   credit: FleetLaneSnapshot['lanes'][number]['credit'];
 }
 
-export interface WorkbenchLanesSection {
+interface WorkbenchLanesSection {
   /** 'unavailable' only when the lane projection itself threw. */
   state: 'ok' | 'unavailable';
   generatedAt: string | null;
@@ -85,7 +85,7 @@ export interface WorkbenchLanesSection {
   sources: FleetLaneSnapshot['sources'] | null;
 }
 
-export interface WorkbenchJobRow {
+interface WorkbenchJobRow {
   id: string | null;
   /** Normalized uppercase status. */
   status: string;
@@ -102,7 +102,7 @@ export interface WorkbenchJobRow {
   source: 'queue.v1' | 'ready.tsv';
 }
 
-export interface WorkbenchJobsSection {
+interface WorkbenchJobsSection {
   state: SectionState;
   /** 'missing' = no queue files exist; 'invalid' = files exist, none parsed. */
   reason: 'missing' | 'invalid' | null;
@@ -115,7 +115,7 @@ export interface WorkbenchJobsSection {
   jobs: WorkbenchJobRow[];
 }
 
-export interface WorkbenchPrRow {
+interface WorkbenchPrRow {
   /** Repo basename on disk. */
   repo: string;
   /** `owner/name` when the remote resolved; null otherwise. */
@@ -130,7 +130,7 @@ export interface WorkbenchPrRow {
   checks: VerseGithubSnapshot['repos'][number]['prs'][number]['checks'];
 }
 
-export interface WorkbenchPrsSection {
+interface WorkbenchPrsSection {
   state: SectionState;
   /** 'unavailable' = no gh read has ever succeeded on this cfg. */
   reason: 'unavailable' | null;
@@ -145,7 +145,7 @@ export interface WorkbenchPrsSection {
   open: WorkbenchPrRow[];
 }
 
-export interface WorkbenchLeaderSection {
+interface WorkbenchLeaderSection {
   state: SectionState;
   /** 'missing' = no leader state or memos on disk; 'unavailable' = the build threw. */
   reason: 'missing' | 'unavailable' | null;
@@ -183,7 +183,7 @@ export interface WorkbenchLeaderSection {
   } | null;
 }
 
-export interface WorkbenchFleetView {
+interface WorkbenchFleetView {
   v: 1;
   schema: 'workbench.fleet.v1';
   generatedAt: string;

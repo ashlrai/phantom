@@ -24,7 +24,7 @@ export interface ChatSourceEntry {
   turnKeys: string[];
 }
 
-export interface ChatSources {
+interface ChatSources {
   entries: ChatSourceEntry[];
   byKind: Record<VerseSourceKind, number>;
 }
@@ -88,7 +88,7 @@ export function buildChatSources(turns: readonly TurnBlock[], injected: readonly
   return { entries, byKind };
 }
 
-export interface ReasoningThought {
+interface ReasoningThought {
   key: string;
   text: string;
   redacted: boolean;
@@ -97,7 +97,7 @@ export interface ReasoningThought {
   kind: VerseThinkingKind | null;
 }
 
-export interface ReasoningTurnEntry {
+interface ReasoningTurnEntry {
   turnKey: string;
   /** 1-based position in the chat. */
   index: number;

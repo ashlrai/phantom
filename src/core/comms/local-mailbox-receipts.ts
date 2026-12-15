@@ -23,13 +23,13 @@ import {
   releaseLocalStoreLock,
 } from '../fleet/local-store-lock.js';
 
-export interface LocalMailboxIdentity {
+interface LocalMailboxIdentity {
   channel: string;
   senderId: string;
   idempotencyKey: string;
 }
 
-export type LocalMailboxOnceResult =
+type LocalMailboxOnceResult =
   | { state: 'accepted' | 'duplicate'; requestId: string }
   | { state: 'declined' | 'unavailable' };
 

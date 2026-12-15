@@ -16,7 +16,7 @@ interface Props {
   onSelect: (id: string | null) => void;
 }
 
-export const participantsText = (c: Conversation) => c.participants.map(p => p.known ? p.name : `${p.label} (${p.name})`).join(', ');
+const participantsText = (c: Conversation) => c.participants.map(p => p.known ? p.name : `${p.label} (${p.name})`).join(', ');
 
 export function ConversationsPanel({ conversations, now, selectedId, onSelect }: Props) {
   return <section className={styles.conversations} aria-label="Conversations">

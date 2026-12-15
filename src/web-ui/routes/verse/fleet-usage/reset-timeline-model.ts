@@ -20,7 +20,7 @@ const DAY_MS = 24 * HOUR_MS;
 const DAY_SCALE_FROM_MS = 36 * HOUR_MS;
 const MAX_TICKS = 8;
 
-export interface ResetMark {
+interface ResetMark {
   key: string;
   provider: AccountProvider;
   /** "Codex Team · Primary" */
@@ -36,7 +36,7 @@ export interface ResetMark {
   limit: boolean;
 }
 
-export interface UndatedReset { key: string; name: string; why: string }
+interface UndatedReset { key: string; name: string; why: string }
 export interface ResetTick { leftPct: number; label: string }
 
 export interface ResetTimeline {

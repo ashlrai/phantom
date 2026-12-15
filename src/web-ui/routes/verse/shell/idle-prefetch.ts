@@ -41,7 +41,7 @@ type IdleWindow = Pick<Window, 'setTimeout' | 'clearTimeout'> & {
 
 type GateDocument = Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>;
 
-export interface IdleGateOptions {
+interface IdleGateOptions {
   /** No operator input for this long before anything runs. */
   quietMs?: number;
   /** How often a wait re-checks `busy` once the quiet period is met. */
@@ -66,8 +66,8 @@ export interface IdleGate {
 
 export const IDLE_QUIET_MS = 2_000;
 export const IDLE_POLL_MS = 250;
-export const IDLE_TIMEOUT_MS = 3_000;
-export const IDLE_STEP_GAP_MS = 400;
+const IDLE_TIMEOUT_MS = 3_000;
+const IDLE_STEP_GAP_MS = 400;
 
 /** What counts as the operator doing something. */
 export const IDLE_INPUT_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const;

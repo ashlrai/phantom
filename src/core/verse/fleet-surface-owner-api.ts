@@ -14,21 +14,21 @@ export const VERSE_FLEET_SURFACE_OWNER_PATH = '/api/verse/fleet/runtime-identity
 /** The closed surface enum the route advertises, sorted for stable output. */
 const SURFACE_NAMES = [...Object.keys(SURFACES)].sort();
 
-export interface FleetSurfaceOwnerReportResponse {
+interface FleetSurfaceOwnerReportResponse {
   v: 1;
   authority: 'none';
   generatedAt: string;
   report: SurfaceOwnerReport;
 }
 
-export interface FleetSurfaceOwnerListResponse {
+interface FleetSurfaceOwnerListResponse {
   v: 1;
   authority: 'none';
   generatedAt: string;
   surfaces: SurfaceOwnerReport[];
 }
 
-export interface FleetSurfaceOwnerApiDeps {
+interface FleetSurfaceOwnerApiDeps {
   /** Reader seam for tests. Default: readSurfaceOwner with the shared git history reader. */
   read?: (surface: string) => Promise<SurfaceOwnerReport | null>;
   /** Clock seam for tests; stamps generatedAt and a degraded report's asOf. */

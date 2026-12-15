@@ -30,7 +30,7 @@ export interface AgentOsEpochCoordinationLeaseV1 {
   readonly effectAuthority: false;
 }
 
-export type AgentOsEpochCoordinationLeaseResultV1 =
+type AgentOsEpochCoordinationLeaseResultV1 =
   | { readonly state: 'acquired'; readonly lease: AgentOsEpochCoordinationLeaseV1 }
   | { readonly state: 'contended' | 'invalid' | 'unavailable'; readonly lease: null };
 

@@ -44,9 +44,9 @@ const DEFAULT_TOTAL_TIMEOUT_MS = 30 * 60 * 1_000;
 const MAX_TOTAL_TIMEOUT_MS = 60 * 60 * 1_000;
 const TEMP_PREFIX = 'ashlr-detached-postmerge-';
 
-export type DetachedPostMergeRunnerTerminal = 'pass' | 'fail' | 'unknown';
-export type DetachedPostMergeRunnerCleanup = 'removed' | 'failed' | 'not-created';
-export type DetachedPostMergeRunnerReason =
+type DetachedPostMergeRunnerTerminal = 'pass' | 'fail' | 'unknown';
+type DetachedPostMergeRunnerCleanup = 'removed' | 'failed' | 'not-created';
+type DetachedPostMergeRunnerReason =
   | 'verified'
   | 'code-failure'
   | 'verification-infrastructure'

@@ -12,11 +12,11 @@ export function releaseRepo(name: string): string | null {
 }
 type Classification = 'cut' | 'automate' | 'hard-limit';
 type Status = 'human step' | 'gate (keep)' | 'ok' | 'unknown';
-export interface AutonomyGate { id: string; where: string; kind: string; classification: Classification; reason: string }
-export interface AuditItem { id: string; status: Status; detail: string }
-export interface RepoAudit { repo: string; defaultBranch: string | null; allowAutoMerge: boolean | null; mergeQueue: boolean | null; rulesets: unknown; environments: unknown; workflows: unknown; autoTag: { exists: boolean | null; conclusion: string | null }; publishHold: boolean | null; items: AuditItem[] }
+interface AutonomyGate { id: string; where: string; kind: string; classification: Classification; reason: string }
+interface AuditItem { id: string; status: Status; detail: string }
+interface RepoAudit { repo: string; defaultBranch: string | null; allowAutoMerge: boolean | null; mergeQueue: boolean | null; rulesets: unknown; environments: unknown; workflows: unknown; autoTag: { exists: boolean | null; conclusion: string | null }; publishHold: boolean | null; items: AuditItem[] }
 export interface AutonomyReport { repos: RepoAudit[]; gates: AutonomyGate[]; complete: boolean }
-export interface AuditOptions { repo?: string; read?: (endpoint: string) => Promise<unknown>; publishHold?: { on: boolean | null; sourceState: string } }
+interface AuditOptions { repo?: string; read?: (endpoint: string) => Promise<unknown>; publishHold?: { on: boolean | null; sourceState: string } }
 export class GitHubNotFoundError extends Error { constructor() { super('GitHub resource not found'); } }
 const obj = (v: unknown): Record<string, unknown> => asReleaseRecord(v) ?? {};
 const arr = (v: unknown): unknown[] => Array.isArray(v) ? v : [];

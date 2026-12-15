@@ -39,13 +39,13 @@ export function claimHolderWakeId(envelopeId: string, owner: string): string {
  * label (`agent:<handle>` for a registered sender, the bare callsign for a
  * peer post).
  */
-export interface WorkStatusPoster {
+interface WorkStatusPoster {
   identityId: string | null;
   label: string;
   from: string;
 }
 
-export interface WorkStatusEffectsOptions {
+interface WorkStatusEffectsOptions {
   /** Coordination store root — the bus root (`~/.ashlr/fleet`); default ashlrHome()/fleet. */
   root?: string;
   /** Parent of `bus/wake-queue.jsonl`; default ASHLR_RUNS_DIR or ~/.ashlr-runs. */

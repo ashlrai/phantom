@@ -7,8 +7,8 @@ import { listIntents } from '../intent/read.js';
 import { emptyLedger, type IntentItem, type IntentStatus } from '../intent/schema.js';
 import { isStale, summarize, type IntentSummary } from '../intent/summary.js';
 
-export const ORDERS_MAX_ITEMS = 50;
-export const ORDERS_MAX_TITLE = 200;
+const ORDERS_MAX_ITEMS = 50;
+const ORDERS_MAX_TITLE = 200;
 
 export interface OrderRow {
   id: string;

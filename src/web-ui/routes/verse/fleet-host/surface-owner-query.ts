@@ -2,7 +2,7 @@ import { apiGet, ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
 /** Kept local to the web bundle; the report is narrowed at the display boundary. */
-export interface SurfaceOwnerResponse {
+interface SurfaceOwnerResponse {
   v: 1;
   authority: 'none';
   generatedAt: string;

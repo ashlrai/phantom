@@ -13,7 +13,7 @@
 
 export const TEAM_PROTOCOL_VERSION = 1 as const;
 
-export type ActorKind = 'human' | 'agent';
+type ActorKind = 'human' | 'agent';
 export type TeamRole = 'owner' | 'admin' | 'member' | 'agent';
 /** Locus-style ownership boundary; context never crosses client boundaries. */
 export type OwnerScope = 'personal' | 'company' | `client:${string}`;

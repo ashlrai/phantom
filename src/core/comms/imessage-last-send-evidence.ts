@@ -2,7 +2,7 @@ import { constants, closeSync, fstatSync, openSync, readSync } from 'node:fs';
 import { join } from 'node:path';
 import { imessageStateDir } from '../integrations/imessage.js';
 
-export type LastSendEvidence =
+type LastSendEvidence =
   | { sourceState: 'missing' | 'unreadable' }
   | { sourceState: 'ok'; ok: boolean; at: string };
 

@@ -85,9 +85,9 @@ export interface SelfLoopPassEvent {
  * counts, no further pass is admitted, and the summary carries
  * observerError with termination 'observer-error'.
  */
-export type SelfLoopPassObserver = (event: SelfLoopPassEvent) => void | Promise<void>;
+type SelfLoopPassObserver = (event: SelfLoopPassEvent) => void | Promise<void>;
 
-export interface SelfLoopSummary {
+interface SelfLoopSummary {
   v: 1;
   startedAt: string;
   endedAt: string;
@@ -140,7 +140,7 @@ export interface RunSelfLoopOptions {
 }
 
 /** The admission-stop verdict the injected stop seam returns per read. */
-export type SelfLoopStopVerdict = 'continue' | 'stop';
+type SelfLoopStopVerdict = 'continue' | 'stop';
 
 /** The default sleep: real time, interruptible by the abort signal. */
 export function sleepCancellable(ms: number, signal: AbortSignal): Promise<void> {
@@ -303,7 +303,7 @@ export async function runSelfLoop(options: RunSelfLoopOptions): Promise<SelfLoop
 }
 
 /** The wired admission-stop source for one explicit stop-file path. */
-export interface SelfLoopStopAdmission {
+interface SelfLoopStopAdmission {
   checkStop: () => Promise<SelfLoopStopVerdict>;
   stopObserved: () => Promise<void>;
   /** Releases the directory watch; idempotent. */

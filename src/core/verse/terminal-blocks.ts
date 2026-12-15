@@ -30,7 +30,7 @@ import {
   type VerseTerminalBlock,
 } from './workbench-types.js';
 
-export interface BlockTrackerOptions {
+interface BlockTrackerOptions {
   tabId: string;
   /** The tab's shell nonce; null = no integration was injected (marks from a program the operator runs still count). */
   nonce: string | null;
@@ -65,7 +65,7 @@ interface BlockRecord {
   urlCarry: string;
 }
 
-export const BLOCK_LOCAL_URLS_MAX = 3;
+const BLOCK_LOCAL_URLS_MAX = 3;
 const URL_CARRY_CHARS = 256;
 // eslint-disable-next-line no-control-regex
 const ANSI_RE = /\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[()][A-Za-z0-9]|.)/g;
@@ -118,7 +118,7 @@ export function trimPromptSp(bytes: Buffer): Buffer {
 }
 
 /** `\r` returns to the line's start and what follows overwrites it — as a terminal would draw it. */
-export function overwriteCarriageReturns(text: string): string {
+function overwriteCarriageReturns(text: string): string {
   return text.split('\n').map((line) => {
     const parts = line.replace(/\r+$/, '').split('\r');
     return parts.reduce((acc, part) => (part.length >= acc.length ? part : part + acc.slice(part.length)), '');

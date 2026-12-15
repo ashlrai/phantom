@@ -131,7 +131,7 @@ export function useGrantFlow(actions: SurfaceActions): GrantFlow {
   };
 }
 
-export interface AutonomyBarProps {
+interface AutonomyBarProps {
   read: OptionalRead<AuthorityStatusV1> | undefined;
   loading: boolean;
   budgetMode: BudgetMode | null;
@@ -368,7 +368,7 @@ function usePaletteCommands({ read, status, budgetMode, actions, chip, onSwitch,
   useCommandHandler('budget.reserve', toBudget('reserve'), ready);
 }
 
-export function BudgetPill({ mode, onOpen }: { mode: BudgetMode | null; onOpen: () => void }) {
+function BudgetPill({ mode, onOpen }: { mode: BudgetMode | null; onOpen: () => void }) {
   return (
     <button type="button" className={styles.pill} aria-haspopup="dialog" onClick={onOpen}>
       <span className={styles.pillLabel}>Budget</span>

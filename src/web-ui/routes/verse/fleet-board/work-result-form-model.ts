@@ -13,13 +13,13 @@ export interface WorkResultForm {
   head?: string;
 }
 
-export type WorkResultPayload =
+type WorkResultPayload =
   | { pr: number; head: string }
   | { tests: string }
   | { artifact: string }
   | { blocked: string };
 
-export const BLOCKED_MAX = 200;
+const BLOCKED_MAX = 200;
 
 export type BuildResult = { ok: true; result: WorkResultPayload } | { ok: false; message: string };
 

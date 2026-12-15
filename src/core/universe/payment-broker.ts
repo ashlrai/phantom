@@ -11,7 +11,7 @@ export interface PaymentBrokerPolicy {
   maxPerRequestMinor: number; maxPerDayMinor: number;
 }
 export interface PaymentBrokerRequest { requestId: string; merchantId: string; scopeId: string; currency: string; amountMinor: number }
-export type PaymentBrokerDenial = 'merchant-not-allowed' | 'scope-not-allowed' | 'currency-not-allowed' | 'request-cap' | 'day-cap' | 'caller-denied';
+type PaymentBrokerDenial = 'merchant-not-allowed' | 'scope-not-allowed' | 'currency-not-allowed' | 'request-cap' | 'day-cap' | 'caller-denied';
 export interface PaymentBrokerEntry {
   request: PaymentBrokerRequest; requestDigest: string; status: 'requested' | 'denied' | 'reserved' | 'settled' | 'held';
   requestedAtMs: number; reservedAtMs: number | null; settledAtMs: number | null;
@@ -25,7 +25,7 @@ type PaymentBrokerAction =
   { schemaVersion: 1; kind: 'reserve' | 'deny'; nowMs: number; requestId: string; requestDigest: string } |
   { schemaVersion: 1; kind: 'settle'; nowMs: number; requestId: string; requestDigest: string;
     reservationDigest: string; outcome: 'succeeded' | 'failed' | 'unknown' };
-export interface PaymentBrokerReceipt {
+interface PaymentBrokerReceipt {
   schemaVersion: 1; simulation: true; effect: 'none'; policyDigest: string; requestId: string;
   requestDigest: string; reservationDigest: string | null; atMs: number;
   decision: PaymentBrokerEntry['status'] | 'rejected'; reason: string; replayed: boolean;

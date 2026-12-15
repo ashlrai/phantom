@@ -13,7 +13,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export const CONTEXT_ROLLUP_ACTION = 'daemon:context-rollup';
 export const CONTEXT_ROLLUP_SUMMARY = 'Autonomous context metadata rollup recorded.';
-export const CONTEXT_ROLLUP_POLICY_VERSION = 'context-rollup-v1' as const;
+const CONTEXT_ROLLUP_POLICY_VERSION = 'context-rollup-v1' as const;
 
 export const CONTEXT_ROLLUP_COUNT_KEYS = [
   'eligibleEvents',
@@ -25,18 +25,18 @@ export const CONTEXT_ROLLUP_COUNT_KEYS = [
   'failed',
 ] as const;
 
-export type ContextRollupCountKey = typeof CONTEXT_ROLLUP_COUNT_KEYS[number];
-export type ContextRollupCounts = Partial<Record<ContextRollupCountKey, number>> & {
+type ContextRollupCountKey = typeof CONTEXT_ROLLUP_COUNT_KEYS[number];
+type ContextRollupCounts = Partial<Record<ContextRollupCountKey, number>> & {
   eligibleEvents: number;
   uniqueTrajectories: number;
 };
 
-export interface ContextRollupContract {
+interface ContextRollupContract {
   cadenceMs: number;
   minimumTerminalTrajectories: number;
 }
 
-export interface ContextRollupInput {
+interface ContextRollupInput {
   observedAt: unknown;
   eligibleEventCount: unknown;
   latestSourceAt: unknown;
@@ -50,7 +50,7 @@ export interface ContextRollupOptions {
   contract?: Partial<ContextRollupContract>;
 }
 
-export type ContextRollupNoopReason =
+type ContextRollupNoopReason =
   | 'malformed-input'
   | 'below-trajectory-threshold'
   | 'cadence-active'

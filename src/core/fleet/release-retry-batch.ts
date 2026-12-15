@@ -51,13 +51,13 @@ const REPORT_KEYS = ['version', 'apply', 'total', 'succeeded', 'unsuccessful', '
 const RETRY_KEYS = ['version', 'apply', 'input', 'retried', 'skipped', 'batch'];
 const ENTRY_KEYS = ['version', 'repo', 'tag', 'apply', 'outcome', 'reason', 'lock', 'receipt', 'advance'];
 
-export interface ReleaseRetryBatchEntry {
+interface ReleaseRetryBatchEntry {
   repo: string;
   tag: string;
   previousOutcome: ReleaseAdvanceOnceOutcome;
 }
 
-export interface ReleaseRetryBatchSelection {
+interface ReleaseRetryBatchSelection {
   /** Entries read from the supplied report. */
   input: number;
   /** Unsuccessful entries, in supplied order — the fresh batch's input. */
@@ -73,7 +73,7 @@ export interface ReleaseRetryBatchReport extends ReleaseRetryBatchSelection {
   batch: ReleaseAdvanceBatchReport | null;
 }
 
-export type ReleaseRetryBatchParse =
+type ReleaseRetryBatchParse =
   | { ok: true; selection: ReleaseRetryBatchSelection }
   | { ok: false; reason: string };
 

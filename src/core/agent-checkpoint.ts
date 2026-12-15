@@ -20,20 +20,20 @@ export interface AgentCheckpoint {
 }
 
 /** Machine-checkable snapshot of the world the checkpoint was written against. */
-export interface CheckpointFreshness {
+interface CheckpointFreshness {
   savedAt: string;
   worktreeHead: string;
   /** sha256 of the porcelain status, excluding the checkpoint file itself. */
   worktreeStatusDigest: string;
 }
 
-export interface CheckpointFreshnessVerdict {
+interface CheckpointFreshnessVerdict {
   state: 'fresh' | 'stale' | 'unverifiable';
   reasons: string[];
 }
 
 /** A checkpoint older than this is treated as stale even if the worktree is unchanged. */
-export const CHECKPOINT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const CHECKPOINT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 export class AgentCheckpointError extends Error {}
 

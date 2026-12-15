@@ -14,7 +14,7 @@ import { inFlightCount } from './cloud-model.js';
 import { CLOUD_POLL_MS, cloudQuery } from './cloud-queries.js';
 import styles from './cloud.module.css';
 
-export interface CloudLaneChipClasses {
+interface CloudLaneChipClasses {
   lane?: string;
   name?: string;
   sep?: string;

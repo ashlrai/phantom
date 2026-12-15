@@ -24,7 +24,7 @@ export const clock = (ms: number): string => new Date(ms).toLocaleString(undefin
 /** The sample the board is reading (its place in the samples, or null) and how a chart changes it. */
 export interface BoardCursor { index: number | null; pick: (index: number | null) => void }
 /** A chart's share of the cursor: its slider name and what it says for one sample. */
-export interface ChartCursor extends BoardCursor { name: string; words: (index: number) => string }
+interface ChartCursor extends BoardCursor { name: string; words: (index: number) => string }
 
 // Every chart's slider carries this mark, so a pointer leaving one chart does not let go of a sample another chart holds
 // by keyboard, and Tab from one chart to the next keeps the moment being read.

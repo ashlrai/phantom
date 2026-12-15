@@ -96,7 +96,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is three outcomes plus oversize. */
-export const DEVIN_REVIEW_BACKLOG_MAX_ITEMS = 6;
+const DEVIN_REVIEW_BACKLOG_MAX_ITEMS = 6;
 const DEVIN_REVIEW_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const DEVIN_REVIEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -128,10 +128,10 @@ const MAX_PROMPT_TALLIES = 4;
 const MAX_EXAMPLES = 3;
 
 /** The adverse cell kinds the fold emits; 'requested'/'triggered' are valid but not evidence. */
-export type DevinReviewCellKind = 'failed' | 'quota-exhausted' | 'orphaned-request';
+type DevinReviewCellKind = 'failed' | 'quota-exhausted' | 'orphaned-request';
 
 /** One validated journal row. */
-export interface DevinReviewRow {
+interface DevinReviewRow {
   atMs: number;
   utcDay: string;
   /** The reviewed pull request's repository, owner/name as recorded. */
@@ -148,7 +148,7 @@ export interface DevinReviewRow {
   status: string | null;
 }
 
-export interface DevinReviewItemsOptions {
+interface DevinReviewItemsOptions {
   /** Backlog target in owner/name form; cells emit only for rows whose repo names it. */
   repo: string;
   /** Journal override (default: join(devinHome(), 'pr-reviews.jsonl') — the writer's own path). */
@@ -259,7 +259,7 @@ export function parseDevinReviewJournal(text: string): { rows: DevinReviewRow[];
 // ---------------------------------------------------------------------------
 
 /** Per-cell in-window fold before the recurring bars apply. */
-export interface DevinReviewCellFold {
+interface DevinReviewCellFold {
   kind: DevinReviewCellKind;
   /** In-window adverse rows carrying the cell's evidence. */
   rows: number;
@@ -279,7 +279,7 @@ export interface DevinReviewCellFold {
   lastMs: number | null;
 }
 
-export interface DevinReviewFold {
+interface DevinReviewFold {
   /** In-window on-contract rows for the target repository — the share denominator. */
   rows: number;
   cells: Map<DevinReviewCellKind, DevinReviewCellFold>;
@@ -365,13 +365,13 @@ export function foldDevinReviewRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface DevinReviewTally {
+interface DevinReviewTally {
   /** Sanitized recorded text. */
   text: string;
   count: number;
 }
 
-export interface DevinReviewCell {
+interface DevinReviewCell {
   kind: DevinReviewCellKind;
   /** In-window adverse rows carrying the cell's evidence. */
   rows: number;

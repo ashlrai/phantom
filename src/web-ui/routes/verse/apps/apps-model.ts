@@ -19,10 +19,7 @@ import type { McpSeat, McpServer, McpSnapshot } from '../mcp/mcp-contract.js';
 import { reasonSentence, SEAT_REASON_COPY } from '../mcp/mcp-contract.js';
 import type { AccountStatus, CapacityRow } from '../usage/capacity-strip-model.js';
 
-/** SPEC-310C §4 order. */
-export const APPS_GROUP_ORDER = ['accounts', 'desktop', 'terminal-agents', 'local-models', 'mcp-servers'] as const;
-export type AppsGroupId = (typeof APPS_GROUP_ORDER)[number];
-
+/** SPEC-310C §4 order: accounts, desktop, terminal-agents, local-models, mcp-servers. */
 const HEALTH_TONE: Readonly<Record<VerseAppHealthState, HealthTone | 'off'>> = {
   ok: 'success',
   warn: 'warning',
@@ -109,7 +106,7 @@ export function launchCommand(row: VerseAppRow, choice: LaunchChoice): string[] 
 // Accounts
 // ---------------------------------------------------------------------------
 
-export type AccountActionKind = 'reconnect' | 'check-again' | 'fix' | 'edit-budget';
+type AccountActionKind = 'reconnect' | 'check-again' | 'fix' | 'edit-budget';
 
 export interface AccountAction {
   kind: AccountActionKind;
@@ -189,7 +186,7 @@ export function mcpSeatRows(snapshot: McpSnapshot): McpSeatRow[] {
 }
 
 /** Where an Add can write: the hub registry, and each account whose config is JSON. */
-export interface McpTargetOption {
+interface McpTargetOption {
   id: string;
   label: string;
   /** Why this target cannot take a write, or null. */

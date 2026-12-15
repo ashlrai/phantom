@@ -26,7 +26,7 @@ export class ResourceSupervisorError extends Error {
     super(message); this.name = 'ResourceSupervisorError';
   }
 }
-export const MAX_RESOURCE_SUPERVISOR_JOBS = 256;
+const MAX_RESOURCE_SUPERVISOR_JOBS = 256;
 const MAX_STATE_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_TOTAL_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -373,7 +373,7 @@ export function previewResourceConsolePoolEvolution(value: unknown, options: {
   return decodeResourceConsoleState(next, { ...options.to, workspace: options.workspace, configHistory });
 }
 
-export interface ResourceConsoleProjectPreview {
+interface ResourceConsoleProjectPreview {
   bindings: ResourceConsoleProjectBinding[] | undefined;
   projects: ResourceConsoleProject[] | undefined;
   registration: 'persisted' | 'would-register' | 'not-configured';

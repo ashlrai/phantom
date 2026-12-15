@@ -119,7 +119,7 @@ const JOBS_LEDGER_TAIL_BYTES = 32 * 1024 * 1024;
 const FLEET_REPO_NAME = 'phantom';
 const HOUR_MS = 3_600_000;
 
-export interface FleetGapItemsOptions {
+interface FleetGapItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding the dispatch-events candidates, metrics/jobs.jsonl and queue/clock-samples.json; $ASHLR_RUNS_DIR wins when set. */
@@ -137,7 +137,7 @@ export interface FleetGapItemsOptions {
 }
 
 /** Per-cell recurrence tally: episodes, the days they span and the work they cost. */
-export interface GapCellTally {
+interface GapCellTally {
   /** In-window gap episodes the production fold emitted for this cell. */
   episodes: number;
   /** Distinct UTC days those episodes' starts fall on. */
@@ -155,7 +155,7 @@ export interface GapCellTally {
 }
 
 /** The fold's measured evidence; every count is over in-window production gaps only. */
-export interface FleetGapEvidence {
+interface FleetGapEvidence {
   /** 'known' when the tick spine read (report.count is a number); 'unknown' is no evidence, never a zero. */
   state: 'known' | 'unknown';
   windowHours: number;

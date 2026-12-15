@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const WHATS_NEW_MAX_BULLETS = 8;
+const WHATS_NEW_MAX_BULLETS = 8;
 const MAX_CHANGELOG_BYTES = 8 * 1024 * 1024;
 const MAX_BULLET_CHARS = 280;
 

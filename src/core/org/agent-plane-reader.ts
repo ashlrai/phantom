@@ -28,7 +28,7 @@ export function orgStoreErrorMessage(error: unknown, fallback: string): string {
   return error instanceof OrgStoreError ? error.message : fallback;
 }
 
-export interface OrgPlanePaths {
+interface OrgPlanePaths {
   anchor: string;
   dir: string;
   file: string;
@@ -45,7 +45,7 @@ export function undeliveredLedgerEntries(plane: OrgPlane): OrgPlane['ledger'] {
   return plane.ledger.filter(row => !row.busDelivered);
 }
 
-export type OrgPlaneCliArgsResult =
+type OrgPlaneCliArgsResult =
   | { kind: 'help' }
   | { kind: 'usage' }
   | { kind: 'ok'; json: boolean; apply: boolean; runsDir: string | undefined };

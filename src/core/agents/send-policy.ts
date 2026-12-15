@@ -1,5 +1,5 @@
 import type { AgentProfile } from './agent-profile.js';
-export interface SendDecision { decision: 'allow' | 'draft' | 'deny'; reason: string; }
+interface SendDecision { decision: 'allow' | 'draft' | 'deny'; reason: string; }
 /** Pure fail-closed policy. A portable profile cannot prove a verified self identity. */
 export function checkSend(profile: AgentProfile, channel: string, recipient: string, countToday: number): SendDecision {
   const result = (decision: SendDecision['decision'], reason: string): SendDecision => ({ decision, reason });

@@ -82,7 +82,7 @@ export interface BusHopsArgs {
   topic?: string;
 }
 
-export interface BusHopsReadOptions {
+interface BusHopsReadOptions {
   /** Fleet store root: the hop log resolves to `<root>/bus/hops.jsonl` and the identity registry to `<root>` — the same pair every `--root`-taking bus read honors. */
   root?: string;
 }

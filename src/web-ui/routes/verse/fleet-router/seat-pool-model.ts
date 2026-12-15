@@ -17,7 +17,7 @@ import { ROUTER_DIFFICULTIES, ROUTER_TASKS, routeAt, seatBrand, type BudgetRoute
 /** `unnamed` = the router answered for that kind of work and did not mention this seat; `unknown` = it gave no answer. */
 export type SeatStanding = 'first' | 'later' | 'held' | 'unnamed' | 'unknown';
 
-export interface SeatCell {
+interface SeatCell {
   task: RoutingTask;
   difficulty: RoutingDifficulty;
   standing: SeatStanding;

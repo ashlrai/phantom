@@ -3,7 +3,7 @@ export const BUDGET_POOLS = ['codex-personal', 'devin', 'claude', 'grok-build', 
 export type BudgetPool = typeof BUDGET_POOLS[number];
 type JournalBudgetPool = BudgetPool | 'codex-cmp';
 export type BudgetBucket = 'weeklyPct' | 'credits' | 'acus' | 'capacity';
-export type BudgetSource = 'cli' | 'log' | 'manual';
+type BudgetSource = 'cli' | 'log' | 'manual';
 export interface BudgetReading {
   pool: JournalBudgetPool;
   bucket: BudgetBucket;

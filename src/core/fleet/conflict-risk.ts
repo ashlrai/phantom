@@ -59,7 +59,7 @@ import { readMergeBacklogStates } from './merge-backlog-read.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerPhase, ledgerPrUrl } from './empty-cause.js';
 
-export const CONFLICT_RISK_SCHEMA = 'fleet.conflict-risk.v1' as const;
+const CONFLICT_RISK_SCHEMA = 'fleet.conflict-risk.v1' as const;
 
 export const CONFLICT_RISK_DEFAULT_NEXT = 5;
 export const CONFLICT_RISK_MAX_NEXT = 32;
@@ -101,11 +101,11 @@ const defaultGh: CloudGh = async (args) => {
   return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
 };
 
-export type ConflictRiskTier = 'ready' | 'behind' | 'pending';
-export type ConflictRiskBand = 'high' | 'medium' | 'low' | 'none';
+type ConflictRiskTier = 'ready' | 'behind' | 'pending';
+type ConflictRiskBand = 'high' | 'medium' | 'low' | 'none';
 
 /** One validated open-PR row: the parsed GitHub view plus the fields the predictor reads. */
-export interface ConflictRiskOpenPr {
+interface ConflictRiskOpenPr {
   /** null when gh could not describe the PR — it still counts as unreadable. */
   github: FleetPrGhState | null;
   createdAt?: string;
@@ -118,14 +118,14 @@ export interface ConflictRiskOpenPr {
 }
 
 /** One validated merged-PR row — churn evidence, nothing else. */
-export interface ConflictRiskMergedPr {
+interface ConflictRiskMergedPr {
   number: number;
   /** Parseable `mergedAt` as epoch ms, else null (never invented). */
   mergedAt: number | null;
   files: string[];
 }
 
-export interface ConflictRiskPredictedMerge {
+interface ConflictRiskPredictedMerge {
   number: number;
   /** 1-based position in the predicted merge order. */
   position: number;
@@ -133,7 +133,7 @@ export interface ConflictRiskPredictedMerge {
   files: number;
 }
 
-export interface ConflictRiskThreat {
+interface ConflictRiskThreat {
   /** Predicted merge that threatens this PR. */
   number: number;
   position: number;
@@ -144,7 +144,7 @@ export interface ConflictRiskThreat {
   hot: number;
 }
 
-export interface ConflictRiskEntry {
+interface ConflictRiskEntry {
   number: number;
   /** Scrubbed, bounded — a title is untrusted text. */
   title: string;
@@ -333,7 +333,7 @@ function bandOf(score: number): ConflictRiskBand {
   return score >= CONFLICT_RISK_BAND_HIGH ? 'high' : score >= CONFLICT_RISK_BAND_MEDIUM ? 'medium' : score > 0 ? 'low' : 'none';
 }
 
-export interface ConflictRiskScoreInput {
+interface ConflictRiskScoreInput {
   open: readonly ConflictRiskOpenPr[];
   window: readonly MergeBacklogEntry[];
   filesByPr: ReadonlyMap<number, Set<string>>;
@@ -551,7 +551,7 @@ async function ghPrList(repo: string, state: 'open' | 'merged', limit: number, f
   }
 }
 
-export interface ReadConflictRiskInput {
+interface ReadConflictRiskInput {
   repo: string;
   gh?: CloudGh;
   /** jobs.jsonl text for the velocity fallback; null = unreadable, absent = not attempted. */

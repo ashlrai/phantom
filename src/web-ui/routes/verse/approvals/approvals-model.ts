@@ -120,9 +120,9 @@ export function kindLabel(kind: ProposalKind | string): string {
  * — cut at 80 characters, mid-word, sometimes mid-quote. This is the one
  * place that cut is made readable.
  */
-export const RUN_TITLE_GOAL_CAP = 80;
+const RUN_TITLE_GOAL_CAP = 80;
 
-export interface ReadableTitle {
+interface ReadableTitle {
   /** "Claude run" when the title carried an `engine run:` prefix; null otherwise. */
   eyebrow: string | null;
   /** The title to print: never ends mid-word; a cut one ends in "…". */
@@ -182,7 +182,7 @@ export function readableTitle(title: string): ReadableTitle {
  * (core/run/sandboxed-engine.ts); anything else parses to null and is shown
  * verbatim.
  */
-export interface RunFacts {
+interface RunFacts {
   partial: boolean;
   /** The server's source label, verbatim ("TITRR", "Best-of-N winner"). */
   source: string;

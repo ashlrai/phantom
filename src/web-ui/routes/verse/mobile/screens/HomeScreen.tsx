@@ -21,7 +21,7 @@ const loadBody = () => import('./HomeGlance.js');
 const Body = preloadedLazy<object>(() => loadBody().then((m) => m.HomeGlance));
 
 /** Drawn until the four parts arrive. */
-export function HomeSkeleton() {
+function HomeSkeleton() {
   return <SkeletonList rows={4} label="Loading Home" />;
 }
 

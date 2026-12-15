@@ -16,7 +16,7 @@ import { canonicalFilesystemPathIdentity, killSwitchOn } from '../sandbox/policy
 
 type ObserverDependencies = NonNullable<RunResolutionObserverOptions['deps']>;
 
-export interface ResolutionObserverChildDependencies {
+interface ResolutionObserverChildDependencies {
   runObserver?: typeof runResolutionObserver;
   killSwitchOn?: () => boolean;
   acquireFence?: typeof acquireOutwardMutationFence;

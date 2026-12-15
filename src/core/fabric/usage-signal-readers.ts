@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { isAbsolute } from 'node:path';
 import { USAGE_POOLS, type UsagePool } from './usage-signal-writer.js';
 
-export type UsageReaderCommands = Partial<Record<UsagePool, string>>;
+type UsageReaderCommands = Partial<Record<UsagePool, string>>;
 
 /** Operator-provisioned read-only executables, with no arguments or inline credentials. */
 export function usageReaderCommands(value: unknown): UsageReaderCommands {

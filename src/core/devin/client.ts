@@ -49,7 +49,7 @@ export type DevinFetch = (url: string, init: {
   redirect?: 'manual';
 }) => Promise<{ status: number; headers: { get(name: string): string | null }; text(): Promise<string>; body?: ReadableStream<Uint8Array> | null; arrayBuffer?(): Promise<ArrayBuffer> }>;
 
-export interface DevinClientOptions {
+interface DevinClientOptions {
   /** The `cog_` key, read by the caller from custody / the Keychain. */
   apiKey: string;
   /** Base URL override for tests (default DEVIN_API_BASE_URL). */
@@ -156,7 +156,7 @@ export interface DevinSessionAttachment {
  * `source` is `devin` | `user`; `created_at` is an integer whose unit the docs
  * do not state (kept as given, only for ordering).
  */
-export interface DevinSessionMessage {
+interface DevinSessionMessage {
   eventId: string;
   source: 'devin' | 'user';
   message: string;
@@ -164,7 +164,7 @@ export interface DevinSessionMessage {
 }
 
 /** SessionCreateRequest fields Verse sends. https://docs.devin.ai/api-reference/v3/sessions/post-organizations-sessions */
-export interface DevinCreateSessionInput {
+interface DevinCreateSessionInput {
   prompt: string;
   /** Explicit human attribution for a service-user key; requires ImpersonateOrgSessions. */
   createAsUserId?: string;

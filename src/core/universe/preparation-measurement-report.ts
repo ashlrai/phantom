@@ -11,20 +11,20 @@ const REASONS = ['HARNESS_INITIALIZATION_FAILED', 'FIXTURE_SETUP_FAILED', 'CANDI
   'WORKFLOW_CANDIDATE_STARTUP_FAILED', 'WORKFLOW_CANDIDATE_BEHAVIOR_FAILED', 'WORKFLOW_CANDIDATE_SHUTDOWN_FAILED',
   'CANDIDATE_CONFINEMENT_UNAVAILABLE', 'PROCESS_SETTLEMENT_UNCONFIRMED'];
 
-export interface PreparationMeasurementRequest {
+interface PreparationMeasurementRequest {
   id: number;
   method: string;
   processes: number;
   blobProcesses: number;
 }
-export interface PreparationMeasurementWorkflow {
+interface PreparationMeasurementWorkflow {
   name: 'manager' | 'successor';
   processes: number;
   blobProcesses: number;
   requests: PreparationMeasurementRequest[];
 }
 export type PreparationMeasurementWorkload = 'preparation-workflows-v1' | 'preparation-workflows-v2';
-export interface PreparationMeasurementQualification {
+interface PreparationMeasurementQualification {
   name: 'runtime-drift' | 'source-drift';
   processes: number;
   blobProcesses: number;

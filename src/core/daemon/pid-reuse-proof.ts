@@ -28,7 +28,7 @@ export const PID_REUSE_MIN_SILENCE_MS = 3 * 30_000;
 /** Default silence for the resident daemon state, matching the daemon lock's default stale window. */
 export const RESIDENT_PID_REUSE_STALE_MS = 10 * 60_000;
 
-export type ProcessStartedAtMs = (pid: number, nowMs: number) => number | null;
+type ProcessStartedAtMs = (pid: number, nowMs: number) => number | null;
 
 /** Epoch ms `pid` started, from `ps -o etime=` ([[dd-]hh:]mm:ss); null when unprovable. */
 export function processStartedAtMs(pid: number, nowMs: number): number | null {

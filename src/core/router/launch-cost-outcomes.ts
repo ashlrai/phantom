@@ -127,7 +127,7 @@ export const LAUNCH_COST_OUTCOMES_MAX_CELLS = 20;
  * mean and peak CPU as percent of one core, non-negative with mean
  * never exceeding peak under the producer's contract.
  */
-export type LaunchCostSignal = 'peak_processes' | 'mean_cpu_pct' | 'peak_cpu_pct';
+type LaunchCostSignal = 'peak_processes' | 'mean_cpu_pct' | 'peak_cpu_pct';
 
 /**
  * The recorded probe band a signal figure lands in. The process
@@ -141,7 +141,7 @@ export type LaunchCostSignal = 'peak_processes' | 'mean_cpu_pct' | 'peak_cpu_pct
  * `cpu_800_plus`. Band edges are the fold's fixed ladder —
  * roughly-quadrupling steps landing on the feed's own storm bounds.
  */
-export type LaunchCostBand =
+type LaunchCostBand =
   | 'procs_1_4'
   | 'procs_5_16'
   | 'procs_17_64'

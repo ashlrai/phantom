@@ -134,7 +134,7 @@ const FLEET_REPO_NAME = 'phantom';
  */
 const AUTO_ANSWER_INTENTS = new Set(['reply', 'actionable', 'acknowledge']);
 
-export interface TeammateInboxItemsOptions {
+interface TeammateInboxItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: <runsDir>/imessage/teammates.jsonl). */
@@ -237,7 +237,7 @@ export function parseTeammateInboxText(text: string): {
 }
 
 /** One evidence cell's tally: every stale unmarked auto-answer text on one worker intent. */
-export interface TeammateInboxCell {
+interface TeammateInboxCell {
   /** The worker's auto-answer intent ('reply' | 'actionable' | 'acknowledge'). */
   intent: string;
   /** Stable cell identity for item ids and dedupe. */
@@ -255,7 +255,7 @@ export interface TeammateInboxCell {
 }
 
 /** Present-tense designed-hold counts, reported as context and never as cells. */
-export interface TeammateInboxContext {
+interface TeammateInboxContext {
   /** 'leader'-intent texts unmarked past the staleness bar — Mason's designed escalation queue. */
   leaderPending: number;
   /** In-window texts from task-peer senders — envelope protocol, answered through the task ledger. */

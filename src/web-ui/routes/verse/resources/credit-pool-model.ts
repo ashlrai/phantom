@@ -76,7 +76,7 @@ export function narrowCreditPoolsRead(raw: unknown): CreditPoolReadView | null {
   } catch { return null; }
 }
 
-export interface CreditPoolDisplay {
+interface CreditPoolDisplay {
   title: string;
   amountText: string;
   sourceText: string;

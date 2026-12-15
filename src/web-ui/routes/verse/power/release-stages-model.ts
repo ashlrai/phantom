@@ -3,7 +3,7 @@ export interface ReleaseStagesView {
   tag: string | null;
   stages: ReadonlyArray<{ stage: string; status: string; version: string | null; reason: string | null }>;
 }
-export interface ReleaseStageRow { label: string; state: 'ok' | 'missing' | 'unknown'; text: string }
+interface ReleaseStageRow { label: string; state: 'ok' | 'missing' | 'unknown'; text: string }
 
 const SHOWN_ASSETS = 4;
 

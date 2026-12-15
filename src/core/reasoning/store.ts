@@ -86,7 +86,7 @@ const SOURCES = new Set<ReasoningSource>(['verse', 'fleet', 'codex-rollout', 'gr
 const KINDS = new Set<ReasoningStepKind>(['thinking', 'summary', 'progress']);
 const OUTCOMES = new Set<ReasoningOutcome>(['ok', 'error', 'cancelled']);
 
-export type StoreKind = 'steps' | 'features';
+type StoreKind = 'steps' | 'features';
 
 // ---------------------------------------------------------------------------
 // Paths
@@ -597,7 +597,7 @@ export async function readJsonl(
   }
 }
 
-export interface ScanWindow {
+interface ScanWindow {
   /** Inclusive lower bound (epoch ms). */
   fromMs: number;
   /** Inclusive upper bound (epoch ms). */

@@ -1,7 +1,7 @@
 /** Wire shapes the /verse/ interject box sends and reads; pure so the server-side e2e test shares them. */
 export const INTERJECT_POST_PATH = '/api/verse/fleet/runs/inbox';
 export const INTERJECT_ACK_READ_PATH = '/api/verse/fleet/runs/inbox?limit=100';
-export const INTERJECT_SOURCE = 'Phantom desktop';
+const INTERJECT_SOURCE = 'Phantom desktop';
 
 export type InboxAck = 'acked' | 'skipped' | 'pending' | 'unknown';
 

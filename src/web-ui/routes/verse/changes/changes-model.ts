@@ -17,7 +17,7 @@ import { formatDateTime } from '../../../components/format/locale-format.js';
 
 export type Span = [number, number];
 
-export interface WordSpans {
+interface WordSpans {
   old: Span[];
   new: Span[];
 }
@@ -193,7 +193,7 @@ export function undecided(preview: VerseCheckpointPreviewResponse, resolutions: 
   return out;
 }
 
-export interface PlanCounts {
+interface PlanCounts {
   restore: number;
   remove: number;
   conflicts: number;

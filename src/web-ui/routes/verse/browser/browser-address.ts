@@ -32,7 +32,7 @@ function portOf(url: URL): string {
 }
 
 /** True when `url` points at the Verse server this page came from. */
-export function isVerseAddress(url: URL, verseOrigin: string): boolean {
+function isVerseAddress(url: URL, verseOrigin: string): boolean {
   let verse: URL;
   try {
     verse = new URL(verseOrigin);

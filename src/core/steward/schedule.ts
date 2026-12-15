@@ -7,7 +7,7 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 
-export const STEWARD_LABEL = 'ai.ashlr.phm.steward';
+const STEWARD_LABEL = 'ai.ashlr.phm.steward';
 
 export interface ScheduleUnit { path: string; contents: string; activate: string[] }
 

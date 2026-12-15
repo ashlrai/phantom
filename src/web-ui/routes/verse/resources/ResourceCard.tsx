@@ -128,13 +128,13 @@ function WindowMeter({ row, w, reservePercent, current = true, nowMs }: { row: C
 }
 
 /** Rendered only for a missing reading, so other cards never subscribe to the world model. */
-export function WorldReadingLine({ seatId, engine }: { seatId: string; engine: string }) {
+function WorldReadingLine({ seatId, engine }: { seatId: string; engine: string }) {
   const world = useWorldReading(seatId, engine);
   if (world === null) return null;
   return <p className={styles.subtle} data-resource-world-reading>World model: {world.usage} · {world.remaining} · from {world.source} · {world.age}</p>;
 }
 
-export interface ResourceCardProps {
+interface ResourceCardProps {
   row: CapacityRow;
   /** Worded against the drawer's clock, with any running check applied. */
   status: AccountStatus;

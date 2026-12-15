@@ -39,7 +39,7 @@ const CLAIM_NOTICE_UNBOUND_TEXT = 128;
 
 export type ClaimNoticeDeliveryWord = 'slack-sent' | 'no-slack-receipt' | 'unknown';
 
-export interface ClaimNoticeDeliverySummary {
+interface ClaimNoticeDeliverySummary {
   sendStore: 'ok' | 'missing' | 'degraded';
   slackSent: number;
   noReceipt: number;
@@ -47,13 +47,13 @@ export interface ClaimNoticeDeliverySummary {
 }
 
 /** Fixed, sanitized reasons a pending observation could not be made. */
-export type ClaimNoticePendingUnknownReason = 'state-missing' | 'ledger-unavailable' | 'board-unavailable'
+type ClaimNoticePendingUnknownReason = 'state-missing' | 'ledger-unavailable' | 'board-unavailable'
   | 'bindings-unavailable' | 'prev-unavailable' | 'observation-failed';
 
 /** 'known' only after a successful dry-run pass, so `pending: []` under
  * 'known' means nothing awaits delivery. Under 'unknown' `pending` is `[]`
  * only for compatibility and says nothing. Diagnostic, never dispatch authority. */
-export type ClaimNoticePendingObservation =
+type ClaimNoticePendingObservation =
   | { state: 'known' }
   | { state: 'unknown'; reason: ClaimNoticePendingUnknownReason };
 

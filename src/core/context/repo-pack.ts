@@ -3,10 +3,10 @@
  * job titles against a goal by plain keyword and path match. Pure and offline:
  * callers supply the file list, reference lines and titles.
  */
-export const REPO_PACK_SCHEMA = 'phantom.context-pack.v1';
-export const REPO_PACK_MAX_BYTES = 4096;
+const REPO_PACK_SCHEMA = 'phantom.context-pack.v1';
+const REPO_PACK_MAX_BYTES = 4096;
 
-export interface RepoPackInput {
+interface RepoPackInput {
   goal: string;
   files: readonly string[];
   /** Command rows from docs/CLI-REFERENCE.md (plain text, one per row). */
@@ -16,7 +16,7 @@ export interface RepoPackInput {
   maxFiles?: number;
 }
 
-export interface RepoPack {
+interface RepoPack {
   schema: typeof REPO_PACK_SCHEMA;
   verdict: 'found' | 'unknown';
   keywords: string[];
@@ -31,7 +31,7 @@ const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into
   'repo', 'src', 'docs', 'deliver', 'goal', 'task']);
 const SKIP_PATH = /(^|\/)(node_modules|dist|\.git)\//;
 
-export function keywordsOf(text: string, limit = 24): string[] {
+function keywordsOf(text: string, limit = 24): string[] {
   const seen = new Set<string>();
   for (const raw of text.toLowerCase().split(/[^a-z0-9]+/)) {
     if (raw.length < 3 || STOP.has(raw) || /^\d+$/.test(raw)) continue;

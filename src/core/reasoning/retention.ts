@@ -47,7 +47,7 @@ interface RetentionState {
   lastRunAt: string | null;
 }
 
-export interface RetentionResult {
+interface RetentionResult {
   textPrunedFiles: number;
   textPrunedRows: number;
   removedFiles: number;
@@ -56,7 +56,7 @@ export interface RetentionResult {
   bytesAfter: number;
 }
 
-export interface RetentionOptions {
+interface RetentionOptions {
   root?: string;
   nowMs?: number;
   /** Override the byte ceiling (tests). */

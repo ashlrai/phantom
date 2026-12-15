@@ -32,7 +32,7 @@ import {
 } from './workbench-types.js';
 
 /** Same cap as a turn's own text (VERSE_MAX_TURN_TEXT_BYTES). */
-export const VERSE_QUEUE_TEXT_MAX_BYTES = 64 * 1024;
+const VERSE_QUEUE_TEXT_MAX_BYTES = 64 * 1024;
 
 export class VerseQueueError extends Error {
   readonly code: 'VERSE_INVALID' | 'VERSE_TOO_LARGE' | 'VERSE_QUEUE_FULL';
@@ -53,7 +53,7 @@ interface QueueState {
   sendNow: string | null;
 }
 
-export interface TurnQueueOptions {
+interface TurnQueueOptions {
   now?: () => Date;
   randomId?: () => string;
   /** Diagnostic sink for a queue file that could not be written. */
@@ -99,7 +99,7 @@ function isQueuedTurn(value: unknown, sessionId: string): value is VerseQueuedTu
  * (the text rides on argv, where a NUL makes spawn throw after the turn was
  * already recorded).
  */
-export function validateQueuedText(text: unknown): string {
+function validateQueuedText(text: unknown): string {
   if (typeof text !== 'string' || text.trim().length === 0) throw new VerseQueueError('VERSE_INVALID', 'text is required');
   if (Buffer.byteLength(text, 'utf8') > VERSE_QUEUE_TEXT_MAX_BYTES) {
     throw new VerseQueueError('VERSE_TOO_LARGE', `text exceeds ${VERSE_QUEUE_TEXT_MAX_BYTES} bytes`);

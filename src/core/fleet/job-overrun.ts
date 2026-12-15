@@ -18,7 +18,7 @@ export interface FinishedJobDuration {
   durationMs: number | null | undefined;
 }
 
-export interface LaneMedianOptions {
+interface LaneMedianOptions {
   /** Newest finished durations kept per lane. Default 200. */
   window?: number;
   /** A lane needs at least this many valid durations to report a median. Default 5. */
@@ -67,7 +67,7 @@ export function laneMedians(finished: Iterable<FinishedJobDuration>, options: La
 }
 
 /** A running job as the fleet read reports it; every field is optional evidence. */
-export interface OverrunJob {
+interface OverrunJob {
   lane?: string | null;
   /** Already-measured elapsed ms; wins over ageSeconds and startedAt. */
   elapsedMs?: number | null;
@@ -78,12 +78,12 @@ export interface OverrunJob {
 }
 
 /** The measured overrun: elapsed ÷ lane median, and the median it ran against. */
-export interface OverrunFlag {
+interface OverrunFlag {
   ratio: number;
   medianMs: number;
 }
 
-export interface OverrunOptions {
+interface OverrunOptions {
   /** Flag threshold: elapsed must exceed ratio × lane median. Default 2. */
   ratio?: number;
   /** Flag threshold: elapsed must also exceed this floor. Default 20 minutes. */

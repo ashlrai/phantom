@@ -71,7 +71,7 @@ export interface VersePrPlanGitProbe {
   nameWithOwner(path: string): string | null;
 }
 
-export interface VersePrPlanOptions {
+interface VersePrPlanOptions {
   git?: VersePrPlanGitProbe;
 }
 

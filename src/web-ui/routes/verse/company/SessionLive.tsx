@@ -8,10 +8,10 @@ import { JobControls } from '../fleet-job-log/JobControls.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './compute.module.css';
 
-export const SESSION_TAIL_LINES = 200;
+const SESSION_TAIL_LINES = 200;
 
 /** fleet.job.tail.v1 for one session: the snapshot `phm sessions tail <id> --json` starts from. */
-export function sessionTailQuery(job: string): QueryDef<FleetJobTailV1> {
+function sessionTailQuery(job: string): QueryDef<FleetJobTailV1> {
   return {
     key: `fleet-session-tail:${job}`, fetch: async signal => {
       const value = await apiGet<FleetJobTailV1>(`/api/fleet/job/tail?id=${encodeURIComponent(job)}&lines=${SESSION_TAIL_LINES}`, signal);

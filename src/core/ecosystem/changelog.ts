@@ -9,7 +9,7 @@ import {
 } from './map.js';
 import { ECOSYSTEM_CHANGELOG_LINKS, type EcosystemChangelogLink } from './changelog-links.js';
 
-export type ChangelogSource = 'changelog' | 'release' | 'pull-request';
+type ChangelogSource = 'changelog' | 'release' | 'pull-request';
 export interface EcosystemChange {
   id: string;
   repository: string;
@@ -39,7 +39,7 @@ export interface EcosystemChangelog {
     changes: EcosystemChange[];
   }>;
 }
-export interface CollectEcosystemChangelogOptions {
+interface CollectEcosystemChangelogOptions {
   /** Parent of the local repository directories, never inferred from HOME. */
   root: string;
   repositories?: readonly EcosystemChangelogRepository[];

@@ -78,7 +78,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is subjects × four levels. */
-export const USAGE_LIVE_ALERTS_BACKLOG_MAX_ITEMS = 12;
+const USAGE_LIVE_ALERTS_BACKLOG_MAX_ITEMS = 12;
 const USAGE_LIVE_ALERTS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const USAGE_LIVE_ALERTS_WINDOW_HOURS = 168;
@@ -89,7 +89,7 @@ export const USAGE_LIVE_ALERTS_MIN_DAYS = 2;
 /** ...and at least this many distinct resetAt instants, so one saturated window re-alerted cannot mint a pattern. */
 export const USAGE_LIVE_ALERTS_MIN_WINDOWS = 2;
 /** Bounded no-follow tail; the writer never compacts, so the tail is the whole recent record. */
-export const USAGE_LIVE_ALERTS_TAIL_BYTES = 512 * 1024;
+const USAGE_LIVE_ALERTS_TAIL_BYTES = 512 * 1024;
 /** The fleet's own repository label: usage-alert evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** ±5-minute future skew, the sibling folds' tolerance for clock drift on journal timestamps. */
@@ -103,10 +103,10 @@ const MAX_PROMPT_DAYS = 4;
 /** The writer's subjects are lane, budget-lane and site identifiers; control characters and oversized text reject the row. */
 const MAX_SUBJECT_CHARS = 120;
 
-export type UsageLiveAlertLevel = 'cap-80' | 'cap-95' | 'expire-unspent' | 'needs-signin';
+type UsageLiveAlertLevel = 'cap-80' | 'cap-95' | 'expire-unspent' | 'needs-signin';
 const ALERT_LEVELS = new Set<string>(['cap-80', 'cap-95', 'expire-unspent', 'needs-signin']);
 
-export interface UsageLiveAlertsItemsOptions {
+interface UsageLiveAlertsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: join(runsDir, 'bus', 'usage-live-alerts.jsonl')). */
@@ -208,7 +208,7 @@ function projectAlert(row: Record<string, unknown>): UsageAlertRow | null {
 // ---------------------------------------------------------------------------
 
 /** Per-cell in-window fold before the recurring bars apply. */
-export interface UsageLiveAlertCellFold {
+interface UsageLiveAlertCellFold {
   level: UsageLiveAlertLevel;
   subject: string;
   /** In-window rows for this (level, subject). */
@@ -223,7 +223,7 @@ export interface UsageLiveAlertCellFold {
   lastMs: number | null;
 }
 
-export interface UsageLiveAlertsFold {
+interface UsageLiveAlertsFold {
   /** In-window parsed alert rows — the share denominator the prompts quote. */
   alerts: number;
   cells: Map<string, UsageLiveAlertCellFold>;
@@ -289,7 +289,7 @@ export function foldUsageLiveAlerts(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface UsageLiveAlertCell {
+interface UsageLiveAlertCell {
   kind: 'usage-live-alert';
   level: UsageLiveAlertLevel;
   subject: string;

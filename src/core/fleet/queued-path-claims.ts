@@ -12,7 +12,7 @@ const MAX_QUEUED_FILES = 400;
 /** A real prompt is a few KB; anything larger is not queue evidence. */
 const MAX_PROMPT_BYTES = 16 * 1024;
 
-export type QueuedClaimsSourceState = 'healthy' | 'missing' | 'degraded';
+type QueuedClaimsSourceState = 'healthy' | 'missing' | 'degraded';
 
 export interface QueuedPathClaims {
   sourceState: QueuedClaimsSourceState;
@@ -26,7 +26,7 @@ export interface QueuedCollision {
   queued: string[];
 }
 
-export interface ReadQueuedPathClaimsDeps {
+interface ReadQueuedPathClaimsDeps {
   runsRoot?: string;
   readDir?: (dir: string) => Promise<string[]>;
   readFile?: (path: string) => Promise<string>;

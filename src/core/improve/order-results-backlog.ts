@@ -112,7 +112,7 @@ const FLEET_REPO_NAME = 'phantom';
  */
 export const ORDER_RESULTS_OWED_MS = 72 * 60 * 60 * 1000;
 /** The owed-receipts cell emits at this many stale receipts; each is already a completed non-delivery. */
-export const ORDER_RESULTS_OWED_MIN = 1;
+const ORDER_RESULTS_OWED_MIN = 1;
 /** Example receipts quoted inside one prompt. */
 const MAX_EXAMPLES = 5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -120,7 +120,7 @@ const MAX_TITLE_CHARS = 200;
 /** Per-field cap for scrubbed quoted values. */
 const FIELD_MAX = 160;
 
-export interface OrderResultsItemsOptions {
+interface OrderResultsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/, leader/ and metrics/; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -145,7 +145,7 @@ export interface OwedOrderResult {
 }
 
 /** The emit-worthy cell: owed receipts stale by merge stamp. */
-export interface OrderResultsCell {
+interface OrderResultsCell {
   kind: 'owed-receipts';
   /** Owed receipts whose merge stamp is older than ORDER_RESULTS_OWED_MS. */
   stale: number;

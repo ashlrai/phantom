@@ -36,7 +36,7 @@ export function waitWords(elapsedMs: number): string {
   return `No reply after ${seconds}s. A reply is cut off at ${REPLY_LIMIT_SECONDS} seconds, so an answer or a refusal is due.`;
 }
 
-export interface AskGate {
+interface AskGate {
   can: boolean;
   /** The button's tooltip: what Ask now does, or why it cannot right now. */
   why: string;

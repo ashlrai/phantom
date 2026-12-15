@@ -18,9 +18,9 @@ import {
   type AutofixHost, type LaunchdJob, type LedgerLine, type RunsSample,
 } from './types.js';
 
-export type CrashReason = 'active' | 'no-samples' | 'stale' | 'gap' | 'flat' | 'below-threshold';
+type CrashReason = 'active' | 'no-samples' | 'stale' | 'gap' | 'flat' | 'below-threshold';
 
-export interface CrashAssessment {
+interface CrashAssessment {
   active: boolean;
   reason: CrashReason;
   hourDelta: number;
@@ -94,7 +94,7 @@ export function assessCrashRate(samples: readonly RunsSample[], nowMs: number): 
   return { active: true, reason: 'active', ...base, hourDelta, recentDelta };
 }
 
-export type OperatorBlock = 'plist' | 'rollback' | 'unknown-plist';
+type OperatorBlock = 'plist' | 'rollback' | 'unknown-plist';
 
 /** A recent plist write or `.rollback.*` sibling is a deliberate operator start. */
 export function operatorStartRecent(plistMtimeMs: number | null, rollbackMtimeMs: number | null, nowMs: number): OperatorBlock | null {

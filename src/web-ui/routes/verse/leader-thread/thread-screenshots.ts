@@ -8,7 +8,7 @@
  * LEADER_ATTACHMENT_NAME_RE — keep in step). Only that exact marker becomes
  * an image; every other bracket stays plain text for the bubble.
  */
-export type ThreadTextSegment =
+type ThreadTextSegment =
   | { kind: 'text'; text: string }
   | { kind: 'shot'; name: string; raw: string };
 

@@ -18,7 +18,7 @@ import styles from './reply-attachment.module.css';
 
 interface Thumb { url: string; bytes: number }
 
-export interface ReplyAttachmentProps {
+interface ReplyAttachmentProps {
   draft: string;
   onDraft: (text: string) => void;
   /** Sending, or a read-only console: nothing can be attached. */

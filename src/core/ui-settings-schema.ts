@@ -5,7 +5,7 @@
  * and the browser). File IO lives in ./ui-settings.ts.
  */
 
-export type UiSettingsField =
+type UiSettingsField =
   | { kind: 'enum'; values: readonly string[]; def: string }
   | { kind: 'int'; min: number; max: number; def: number; wrap?: boolean }
   | { kind: 'bool'; def: boolean };
@@ -33,7 +33,7 @@ export const UI_SETTINGS_SCHEMA = {
   },
 } as const satisfies Record<string, Record<string, UiSettingsField>>;
 
-export type UiSettingsGroup = keyof typeof UI_SETTINGS_SCHEMA;
+type UiSettingsGroup = keyof typeof UI_SETTINGS_SCHEMA;
 export type UiSettings = { [G in UiSettingsGroup]: Record<string, string | number | boolean> };
 /** A partial document: any subset of groups, any subset of keys. */
 export type UiSettingsPatch = { [G in UiSettingsGroup]?: Record<string, unknown> };

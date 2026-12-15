@@ -9,7 +9,7 @@ import { readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import type { DetachedPostMergeRunnerInput } from './detached-post-merge-runner.js';
 
-export type GuardianTerminal = 'pass' | 'fail' | 'unknown';
+type GuardianTerminal = 'pass' | 'fail' | 'unknown';
 
 export interface GuardianStateEntry {
   key: string;

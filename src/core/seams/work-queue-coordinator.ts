@@ -40,7 +40,7 @@ export interface QueueClaimGeneration {
   readonly generationId: string;
 }
 
-export interface ClaimedWorkItem {
+interface ClaimedWorkItem {
   readonly item: WorkItem;
   readonly claim: QueueClaimGeneration;
 }

@@ -2,8 +2,8 @@ import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { LEADER_ATTACHMENT_NAME_RE, MIME_BY_EXT, leaderAttachmentDir } from './leader-attachment-api.js';
 
-export interface LeaderAttachment { name: string; bytes: number; type: string; modifiedAt: string }
-export interface LeaderAttachmentList { state: 'ok' | 'absent' | 'unavailable'; items: LeaderAttachment[] }
+interface LeaderAttachment { name: string; bytes: number; type: string; modifiedAt: string }
+interface LeaderAttachmentList { state: 'ok' | 'absent' | 'unavailable'; items: LeaderAttachment[] }
 
 export async function listLeaderAttachments({ limit = 24, runsDir }: { limit?: number; runsDir?: string } = {}): Promise<LeaderAttachmentList> {
   const dir = runsDir === undefined ? leaderAttachmentDir() : join(runsDir, 'inbox-attachments');

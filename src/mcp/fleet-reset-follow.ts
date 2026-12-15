@@ -24,10 +24,10 @@ export const MAX_FLEET_RESET_FOLLOW_MS = 60_000;
 export const MAX_FLEET_RESET_FOLLOW_RECORDS = 200;
 export interface FleetResetFollowArgs { timeoutMs: number; pollMs?: number; lane?: string; after?: string }
 /** The emitted release fields, identical to the follower's public record minus its envelope. */
-export type FleetResetFollowRelease = Omit<Extract<ResetFollowRecord, { type: 'release' }>, 'v' | 'type'>;
+type FleetResetFollowRelease = Omit<Extract<ResetFollowRecord, { type: 'release' }>, 'v' | 'type'>;
 /** 'invalid' can never reach the boundary (arguments are validated first); 'limit' is wrapper-only. */
-export type FleetResetFollowOutcome = 'deadline' | 'cancelled' | 'failed' | 'limit';
-export interface FleetResetFollowResult {
+type FleetResetFollowOutcome = 'deadline' | 'cancelled' | 'failed' | 'limit';
+interface FleetResetFollowResult {
   v: 1; authority: 'none'; outcome: FleetResetFollowOutcome;
   /** Audit reads the follower performed. */
   reads: number;

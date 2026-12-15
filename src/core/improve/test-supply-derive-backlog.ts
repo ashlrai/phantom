@@ -264,7 +264,7 @@ const REVIEW_DEFECT_REASONS: ReadonlySet<string> = new Set([
  * `merged:false` and `ci_first_pass` never qualify — see the module
  * header for why each is excluded.
  */
-export type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_defect' | 'review_gap' | 'task_failed' | 'failure_class';
+type TestSupplyDeriveBucket = 'reverted' | 'broke_master' | 'review_defect' | 'review_gap' | 'task_failed' | 'failure_class';
 
 export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket | null {
   if (o.reverted === true) return 'reverted';
@@ -282,7 +282,7 @@ export function testSupplyDeriveBucket(o: RouterOutcome): TestSupplyDeriveBucket
 }
 
 /** One source area's recorded adverse tally inside the retained window. */
-export interface TestSupplyDeriveArea {
+interface TestSupplyDeriveArea {
   /** The batch's recorded source-area label (`src/<a>/<b>`, `<top>/<a>`, `test/<a>` or `family:<PFX>`). */
   area: string;
   /** Outcomes carrying this area label — the denominator context. */
@@ -308,7 +308,7 @@ export interface TestSupplyDeriveArea {
   examples: string[];
 }
 
-export interface TestSupplyDeriveFold {
+interface TestSupplyDeriveFold {
   /** Qualifying areas (adverse >= TEST_SUPPLY_DERIVE_MIN_ADVERSE), adverse-desc then area-asc, capped. */
   areas: TestSupplyDeriveArea[];
   /** Adverse outcomes whose job carried no area label — the unlabeled cohort. */

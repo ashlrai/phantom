@@ -6,11 +6,11 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-export type SafariImportStatus = 'asked' | 'done';
-export interface SafariImportState { v: 1; status: SafariImportStatus; askedAt?: string; doneAt?: string }
-export type SafariImportPlan = 'ask' | 'waiting' | 'done';
+type SafariImportStatus = 'asked' | 'done';
+interface SafariImportState { v: 1; status: SafariImportStatus; askedAt?: string; doneAt?: string }
+type SafariImportPlan = 'ask' | 'waiting' | 'done';
 
-export const SAFARI_IMPORT_LINE =
+const SAFARI_IMPORT_LINE =
   'Safari for Phantom: open Safari > File > Import From > Google Chrome once (passwords, bookmarks, history), then run: ashlr fleet safari-import --done';
 
 export class SafariImportStateError extends Error {
@@ -62,7 +62,7 @@ function writeState(runsDir: string, state: SafariImportState): void {
   renameSync(tmp, path);
 }
 
-export interface SafariImportApplyInput { runsDir: string; now: () => Date; appendNeedsLine: (line: string) => void }
+interface SafariImportApplyInput { runsDir: string; now: () => Date; appendNeedsLine: (line: string) => void }
 
 export function applySafariImport(input: SafariImportApplyInput): SafariImportPlan {
   const plan = planSafariImport(readSafariImportState(input.runsDir));

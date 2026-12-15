@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { listBusInboxAfter, type BusInboxReceipt } from './bus-inbox.js';
 import type { FeedbackCoverage, FeedbackSignal } from './feedback-triage.js';
 
-export interface FeedbackIngestDeps {
+interface FeedbackIngestDeps {
   gh: (args: string[], signal: AbortSignal) => Promise<string>;
   pollComms: (since: number, signal: AbortSignal) => Promise<FeedbackSignal[]>;
   pause: () => Promise<void>;

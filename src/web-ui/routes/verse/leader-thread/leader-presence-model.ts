@@ -11,11 +11,11 @@ import { fleetInbox } from './thread-merge-model.js';
 import { isFlagOnlyText, isStatusAskText } from './thread-noise-model.js';
 
 /** A pass this far past its due time is no longer "late": nothing is reading the inbox. */
-export const PASS_STALLED_MS = 30 * 60_000;
+const PASS_STALLED_MS = 30 * 60_000;
 
-export type PresenceState = 'reading' | 'unknown' | 'due' | 'late' | 'stalled';
+type PresenceState = 'reading' | 'unknown' | 'due' | 'late' | 'stalled';
 
-export interface LeaderPresenceView {
+interface LeaderPresenceView {
   state: PresenceState;
   /** The one line that answers "is the Leader reading". */
   headline: string;

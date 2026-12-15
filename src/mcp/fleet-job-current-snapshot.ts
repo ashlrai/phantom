@@ -38,7 +38,7 @@ export interface FleetJobCurrentSnapshotArgs {
   snapshot: string;
 }
 
-export interface FleetJobCurrentSnapshotDeps {
+interface FleetJobCurrentSnapshotDeps {
   read?: typeof jobCurrentSnapshot;
 }
 
@@ -49,7 +49,7 @@ export interface FleetJobCurrentSnapshotDeps {
  * matched commit (or null), the per-status summary and per-path tree entries
  * with mode, type and OID on each side.
  */
-export interface FleetJobCurrentSnapshotV1 extends JobCurrentSnapshotReport {
+interface FleetJobCurrentSnapshotV1 extends JobCurrentSnapshotReport {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

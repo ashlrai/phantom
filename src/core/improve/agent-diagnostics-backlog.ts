@@ -120,7 +120,7 @@ const STALL_REASONS: ReadonlySet<string> = new Set(['idle-stall', 'loop-stall', 
 /** 'config-recovery' is the one signal that is not an outcome — it groups invocations that needed mid-run config repair. */
 const CONFIG_RECOVERY_SIGNAL = 'config-recovery';
 
-export interface AgentDiagnosticItemsOptions {
+interface AgentDiagnosticItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -152,7 +152,7 @@ export interface AgentDiagnosticRow {
 }
 
 /** One (engine, signal) cell: recurring adverse invocations plus the engine's total invocation context. */
-export interface AgentDiagnosticCell {
+interface AgentDiagnosticCell {
   /** Sanitized recorded engine name. */
   engine: string;
   /**

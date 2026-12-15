@@ -13,7 +13,7 @@ import {
 } from './adapter.js';
 
 export interface CliRunResult { code: number | null; stdout: string; stderr: string; timedOut: boolean; missing: boolean }
-export type CliRunner = (command: string, args: readonly string[], opts: { stdin: string; cwd?: string; timeoutMs: number }) => Promise<CliRunResult>;
+type CliRunner = (command: string, args: readonly string[], opts: { stdin: string; cwd?: string; timeoutMs: number }) => Promise<CliRunResult>;
 
 export interface CliAdapterDeps {
   /** Absolute binary path per CLI; default is the first executable on PATH. */
@@ -24,7 +24,7 @@ export interface CliAdapterDeps {
 const OUTPUT_CAP = 2_000_000;
 const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
 
-export const defaultCliRunner: CliRunner = (command, args, opts) => new Promise((resolve) => {
+const defaultCliRunner: CliRunner = (command, args, opts) => new Promise((resolve) => {
   let stdout = '', stderr = '', timedOut = false;
   const child = spawn(command, args, { cwd: opts.cwd, stdio: ['pipe', 'pipe', 'pipe'] });
   const timer = setTimeout(() => { timedOut = true; child.kill('SIGTERM'); }, opts.timeoutMs);
@@ -35,7 +35,7 @@ export const defaultCliRunner: CliRunner = (command, args, opts) => new Promise(
   child.stdin.on('error', () => undefined).end(opts.stdin);
 });
 
-export function findOnPath(name: string, path = process.env['PATH'] ?? ''): string | null {
+function findOnPath(name: string, path = process.env['PATH'] ?? ''): string | null {
   for (const dir of path.split(delimiter)) {
     if (!dir || !isAbsolute(dir)) continue;
     try { accessSync(join(dir, name), fsConstants.X_OK); return join(dir, name); } catch { /* next */ }

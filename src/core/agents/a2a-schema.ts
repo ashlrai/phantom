@@ -3,7 +3,7 @@ import { z } from 'zod';
 const nonBlank = z.string().trim().min(1);
 
 /** Configuration shape only. Evidence must be verified before any future use. */
-export const a2aCounterpartSchema = z.object({
+const a2aCounterpartSchema = z.object({
   localOptIn: z.literal(true),
   remoteOptInEvidence: nonBlank,
   channel: z.enum(['email', 'slack', 'imessage']),
@@ -15,4 +15,3 @@ export const a2aConfigSchema = z.object({
   counterparts: z.array(a2aCounterpartSchema).default([]),
 }).strict();
 
-export type A2aConfig = z.infer<typeof a2aConfigSchema>;

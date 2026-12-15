@@ -1,7 +1,7 @@
 import { classifyLaneJob } from '../../../../core/fleet/lane-class-share.js';
 import type { FleetRuns } from '../ops/ops-runs-model.js';
 
-export interface RunningMixRow {
+interface RunningMixRow {
   lane: string;
   running: number;
   phx: number;

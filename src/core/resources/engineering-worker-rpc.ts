@@ -8,13 +8,13 @@ const METHOD = /^[a-zA-Z][a-zA-Z0-9.]{0,95}$/;
 export class EngineeringWorkerRpcError extends Error {
   constructor(readonly code: string, readonly uncertain = false) { super(`Engineering host RPC ${code}`); this.name = 'EngineeringWorkerRpcError'; }
 }
-export interface EngineeringWorkerRpcClientOptions {
+interface EngineeringWorkerRpcClientOptions {
   port: { postMessage(value: unknown): void };
   closeFlag: Int32Array;
   timeoutMs?: number;
   maxBytes?: number;
 }
-export interface EngineeringWorkerRpcHostOptions {
+interface EngineeringWorkerRpcHostOptions {
   handlers: Readonly<Record<string, (input: unknown) => unknown>>;
   closeFlag: Int32Array;
   maxBytes?: number;

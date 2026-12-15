@@ -98,7 +98,7 @@ const PLANNER_PASS_ITEM_HARD_MAX = 25;
  * fleet-evidence sources apply — long enough for a login that dies
  * every few days to recur inside it.
  */
-export const PLANNER_PASS_WINDOW_HOURS = 168;
+const PLANNER_PASS_WINDOW_HOURS = 168;
 /**
  * Failed LEADER rows an executor needs inside the window before its
  * cell counts as recurring — the fleet's three-adverse-rows bar.
@@ -122,7 +122,7 @@ const EVENT_ROW = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z][A-Z0-9_-]{0,6
  */
 const LEADER_FAILED = /^\S+\s+rc=/;
 
-export interface PlannerPassItemsOptions {
+interface PlannerPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding the dispatch-events candidates; $ASHLR_RUNS_DIR wins when set. */
@@ -140,7 +140,7 @@ export interface PlannerPassItemsOptions {
 }
 
 /** Per-executor recurrence tally over the in-window LEADER rows. */
-export interface PlannerPassCell {
+interface PlannerPassCell {
   /** The executor token exactly as the row recorded it (already scrubbed). */
   executor: string;
   /** Failed LEADER rows (`<token> rc=` shape) inside the window. */
@@ -160,7 +160,7 @@ export interface PlannerPassCell {
 }
 
 /** The fold's measured evidence; every count is over in-window LEADER rows only. */
-export interface PlannerPassEvidence {
+interface PlannerPassEvidence {
   /** 'known' when a dispatch-events candidate read; 'unknown' is no evidence, never a zero. */
   state: 'known' | 'unknown';
   windowHours: number;

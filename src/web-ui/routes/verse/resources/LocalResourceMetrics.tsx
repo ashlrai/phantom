@@ -8,7 +8,7 @@ import { localObservationAge } from './resources-model.js';
 import styles from './ResourcesDrawer.module.css';
 
 /** Do not join speed to installed-model labels: only the backend knows its endpoint binding. */
-export function speedEvidence(raw: unknown): LocalModelBadge[] {
+function speedEvidence(raw: unknown): LocalModelBadge[] {
   if (!Array.isArray(raw)) return [];
   const rows = raw.filter((value): value is LocalModelBadge => value !== null && typeof value === 'object' &&
     typeof value.seatId === 'string' && value.seatId.length > 0 && typeof value.model === 'string' && value.model.length > 0 &&

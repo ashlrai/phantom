@@ -90,7 +90,7 @@ function laidOut(children: ReactNode, viewport: ViewportClass): ReactNode[] {
   return items.map((child) => (isCell(child) ? cloneElement(child, { layoutSpan: spans[k++] }) : child));
 }
 
-export interface SurfaceProps {
+interface SurfaceProps {
   /** Accessible name and visible title ("Command"). */
   title: string;
   /** Right side of the strip (refresh indicator, etc.). */
@@ -181,7 +181,7 @@ export function MicroLabel({ children }: { children: ReactNode }) {
 }
 
 /** A surface panel whose code loads on first use; `preload()` fetches it ahead of time. */
-export type LazyPanel<P extends object> = ComponentType<P> & { preload: () => Promise<ComponentType<P>> };
+type LazyPanel<P extends object> = ComponentType<P> & { preload: () => Promise<ComponentType<P>> };
 
 /**
  * `lazy()` for a surface's panels, plus `preload()` for the idle warm-up

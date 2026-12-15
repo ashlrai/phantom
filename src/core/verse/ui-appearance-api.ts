@@ -40,7 +40,7 @@ export const VERSE_BRAND_IMAGE_PATH = '/api/verse/appearance/brand-image';
  */
 export const VERSE_APPEARANCE_SETTINGS_PATH = '/api/verse/appearance/settings';
 
-export interface AppearanceSettingsResponse {
+interface AppearanceSettingsResponse {
   appearance: AppearanceSettings;
   /** false = nothing saved yet, these are the defaults. */
   saved: boolean;

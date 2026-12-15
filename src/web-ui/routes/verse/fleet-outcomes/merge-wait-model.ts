@@ -1,6 +1,6 @@
 import { safeHref } from '../cloud/cloud-model.js';
 
-export interface MergeWaitRow {
+interface MergeWaitRow {
   job: string;
   lane: string | null;
   number: number | null;

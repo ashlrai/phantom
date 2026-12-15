@@ -90,7 +90,7 @@ export interface LocusWorkspaceIdentityLedgerDependenciesV1 {
   now?: () => Date;
 }
 
-export interface LocusWorkspaceIdentityLedgerRecordV1 {
+interface LocusWorkspaceIdentityLedgerRecordV1 {
   schemaVersion: 1;
   protocol: typeof PROTOCOL;
   recordType: typeof RECORD_TYPE;
@@ -141,7 +141,7 @@ export interface LocusWorkspaceIdentityLedgerRecordV1 {
   attestation: string;
 }
 
-export type LocusWorkspaceIdentityBindingAdmissionV1 =
+type LocusWorkspaceIdentityBindingAdmissionV1 =
   | {
     mode: 'direct-unverified';
     capabilityId: null;
@@ -159,7 +159,7 @@ export type LocusWorkspaceIdentityBindingAdmissionV1 =
     expiresAt: string;
   };
 
-export type LocusWorkspaceIdentityLedgerWriteDispositionV1 =
+type LocusWorkspaceIdentityLedgerWriteDispositionV1 =
   | 'recorded'
   | 'invalid-capability'
   | 'invalid-observation'
@@ -183,11 +183,11 @@ export type LocusWorkspaceIdentityLedgerWriteDispositionV1 =
   | 'store-unavailable'
   | 'persistence-failed';
 
-export type LocusWorkspaceIdentityLedgerWriteResultV1 =
+type LocusWorkspaceIdentityLedgerWriteResultV1 =
   | { disposition: 'recorded'; record: LocusWorkspaceIdentityLedgerRecordV1 }
   | { disposition: Exclude<LocusWorkspaceIdentityLedgerWriteDispositionV1, 'recorded'>; record: null };
 
-export type LocusWorkspaceIdentityLedgerStopReasonV1 =
+type LocusWorkspaceIdentityLedgerStopReasonV1 =
   | ImmutablePrivateRecordReadStopReason
   | 'key-unavailable'
   | 'invalid-chain'
@@ -203,7 +203,7 @@ export type LocusWorkspaceIdentityLedgerStopReasonV1 =
   | 'capacity-exhausted'
   | 'rollover-unimplemented';
 
-export interface LocusWorkspaceIdentityLedgerReadResultV1 {
+interface LocusWorkspaceIdentityLedgerReadResultV1 {
   records: LocusWorkspaceIdentityLedgerRecordV1[];
   tip: LocusWorkspaceIdentityLedgerRecordV1 | null;
   sourceState: 'missing' | 'healthy' | 'degraded';
@@ -952,7 +952,7 @@ export function verifyLocusWorkspaceIdentityLedgerRecordV1(
   return key?.length === 32 ? reconstructRecord(value, key) : null;
 }
 
-export interface AdmitLocusWorkspaceIdentityObservationInputV1 {
+interface AdmitLocusWorkspaceIdentityObservationInputV1 {
   capabilityBytes: Uint8Array;
   capabilityContext: LocusBindingCapabilityVerificationContextV1;
   observationBytes: Uint8Array;

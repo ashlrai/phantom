@@ -69,10 +69,10 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the closed signal set is three kinds. */
-export const COMPRESSOR_OUTCOME_MAX_ITEMS = 4;
+const COMPRESSOR_OUTCOME_MAX_ITEMS = 4;
 const COMPRESSOR_OUTCOME_ITEM_HARD_MAX = 12;
 /** Window both the fold and the prompts anchor on, in days. */
-export const COMPRESSOR_OUTCOME_WINDOW_DAYS = 30;
+const COMPRESSOR_OUTCOME_WINDOW_DAYS = 30;
 const COMPRESSOR_OUTCOME_WINDOW_MS = COMPRESSOR_OUTCOME_WINDOW_DAYS * 24 * 3_600_000;
 /**
  * Valid in-window rows before any share can count as recurring — the
@@ -81,9 +81,9 @@ const COMPRESSOR_OUTCOME_WINDOW_MS = COMPRESSOR_OUTCOME_WINDOW_DAYS * 24 * 3_600
  */
 export const COMPRESSOR_OUTCOME_MIN_ROWS = 20;
 /** A role or the 'unknown' agent bucket must cover at least this share of the window's valid rows. */
-export const COMPRESSOR_OUTCOME_DOMINANT_SHARE = 0.5;
+const COMPRESSOR_OUTCOME_DOMINANT_SHARE = 0.5;
 /** Retained lines failing the recorded shape before the contract-drift item emits. */
-export const COMPRESSOR_OUTCOME_CORRUPT_MIN = 10;
+const COMPRESSOR_OUTCOME_CORRUPT_MIN = 10;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: compression evidence is this install's machinery, never another target's. */
@@ -91,7 +91,7 @@ const FLEET_REPO = 'ashlrai/phantom';
 /** Bounded tail read; the live journal is ~1.3 MB and append-only. */
 const COMPRESSOR_OUTCOME_TAIL_BYTES = 4 * 1024 * 1024;
 
-export interface CompressorOutcomeItemsOptions {
+interface CompressorOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (tests); default <ashlrHome>/compressor-outcomes.jsonl. */
@@ -107,7 +107,7 @@ export interface CompressorOutcomeItemsOptions {
 }
 
 /** One validated outcome row: when it triggered and the recorded agent, tier and measured fields. */
-export interface CompressorOutcomeRow {
+interface CompressorOutcomeRow {
   agent: string;
   role: string;
   triggeredAtMs: number;
@@ -117,7 +117,7 @@ export interface CompressorOutcomeRow {
 }
 
 /** The window's fold: valid-row count, per-role and per-agent tallies, sums and the corrupt-line count. */
-export interface CompressorOutcomeFold {
+interface CompressorOutcomeFold {
   /** Valid rows whose triggeredAt landed inside the window. */
   rows: number;
   /** Per-role counts over the valid rows (role string as recorded, 'unknown-role' never guessed). */

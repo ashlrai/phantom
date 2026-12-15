@@ -59,8 +59,8 @@ const REF_RE = /^(?!\/)(?!.*(?:^|\/)\.\.?\/)(?!.*\/\/)[A-Za-z0-9._/-]{1,240}$/;
 const NODE_ID_RE = /^[A-Za-z0-9_+/=-]{1,240}$/;
 const OPERATION_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
 
-export type HostMergeRevocationPhaseV1 = 'prepared' | 'armed' | 'revoked' | 'consumed';
-export type HostMergeRevocationActionV1 = 'prepare' | 'arm' | 'revoke' | 'consume';
+type HostMergeRevocationPhaseV1 = 'prepared' | 'armed' | 'revoked' | 'consumed';
+type HostMergeRevocationActionV1 = 'prepare' | 'arm' | 'revoke' | 'consume';
 
 export interface HostMergeRevocationIdentityV1 {
   nameWithOwner: string;
@@ -79,7 +79,7 @@ export interface HostMergeRevocationIdentityV1 {
   expiresAt: string;
 }
 
-export interface HostMergeRevocationReceiptV1 {
+interface HostMergeRevocationReceiptV1 {
   schemaVersion: 1;
   protocol: typeof PROTOCOL;
   authorityId: string;
@@ -98,7 +98,7 @@ export interface HostMergeRevocationReceiptV1 {
   hostAutoMergeEnabled: false;
 }
 
-export interface HostMergeRevocationStateV1 {
+interface HostMergeRevocationStateV1 {
   schemaVersion: 1;
   protocol: typeof PROTOCOL;
   authorityId: string;
@@ -114,7 +114,7 @@ export interface HostMergeRevocationStateV1 {
   hostAutoMergeEnabled: false;
 }
 
-export type HostMergeRevocationReadResult =
+type HostMergeRevocationReadResult =
   | {
       state: 'missing';
       authorityId: string;
@@ -155,13 +155,13 @@ export type HostMergeRevocationWriteResult =
       hostAutoMergeEnabled: false;
     };
 
-export interface PrepareHostMergeRevocationInputV1 {
+interface PrepareHostMergeRevocationInputV1 {
   identity: HostMergeRevocationIdentityV1;
   operationId: string;
   now?: Date;
 }
 
-export interface TransitionHostMergeRevocationInputV1 {
+interface TransitionHostMergeRevocationInputV1 {
   identity: HostMergeRevocationIdentityV1;
   action: Exclude<HostMergeRevocationActionV1, 'prepare'>;
   operationId: string;

@@ -23,14 +23,14 @@ import type { AgentRecord } from './types.js';
 
 const FILE_VERSION = 1;
 /** Archived agents kept (for Restore) — the oldest beyond this are dropped from the file. */
-export const KEEP_ARCHIVED = 200;
+const KEEP_ARCHIVED = 200;
 const AGENT_ID_RE = /^ag_[a-z0-9]{8,32}$/;
 
-export function agentsDir(): string {
+function agentsDir(): string {
   return join(homedir(), '.ashlr', 'verse', 'agents');
 }
 
-export function agentsFile(): string {
+function agentsFile(): string {
   return join(agentsDir(), 'agents.json');
 }
 

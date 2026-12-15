@@ -3,7 +3,7 @@ import { isNoFleet, NO_FLEET_TEXT } from '../fleet/no-fleet.js';
 
 const MINUTE = 60_000;
 export const MAX_GAP_MS = 5 * MINUTE;
-export interface LanePoint { atMs: number; running: number; target: number; queued: number; held: boolean }
+interface LanePoint { atMs: number; running: number; target: number; queued: number; held: boolean }
 export interface LaneSeries { lane: string; points: LanePoint[]; fillPct: number | null; idleSlotMinutes: number; heldMinutes: number; stallMinutes: number }
 export interface SparkPoint { atMs: number; running: number | null; target: number | null }
 

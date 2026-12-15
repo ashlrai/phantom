@@ -34,7 +34,7 @@ export const USAGE_SITES: readonly UsageSite[] = [
     hosts: ['aistudio.google.com'], lane: null, budgetLane: 'gemini', unit: 'percent' },
 ];
 
-export interface VisibleWindow { label: string; used: number; limit: number; resetAt: string | null }
+interface VisibleWindow { label: string; used: number; limit: number; resetAt: string | null }
 
 const MINUTE = 60_000;
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];

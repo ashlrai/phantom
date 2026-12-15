@@ -32,7 +32,7 @@ export interface AllowedOptions {
 }
 
 /** The first option a verb does not accept, with the message to print for it. */
-export interface UnknownOption {
+interface UnknownOption {
   token: string;
   kind: 'unknown' | 'missing-value';
   message: string;

@@ -75,7 +75,7 @@ export function skillGuidanceQuery(
   };
 }
 
-export interface PreparedSkillGuidance {
+interface PreparedSkillGuidance {
   /** Rendered markdown block, '' when nothing eligible was selected. */
   block: string;
   /** The verified selection the block was rendered from (empty when none). */

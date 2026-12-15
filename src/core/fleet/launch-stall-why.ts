@@ -31,7 +31,7 @@ export interface LaunchStallFacts {
   headLines: Array<{ id: string; blockedBy?: string }>;
 }
 
-export interface LaunchStallVerdict {
+interface LaunchStallVerdict {
   lane: string;
   stalled: boolean;
   reasons: string[];

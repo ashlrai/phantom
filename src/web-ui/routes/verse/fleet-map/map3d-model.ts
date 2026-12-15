@@ -12,12 +12,12 @@ import { layoutOrgGroups3D, ORG_LAYER, ORG_MIN_RING, type OrgGroupLabel3D } from
 /** World units each node gets on the ring under the org (computers and pools). */
 const ARC = 120;
 /** The camera looks down on the rings by this much, so layers read as layers. */
-export const TILT_DEG = 22;
+const TILT_DEG = 22;
 /** Slow auto-rotate: one turn a minute. */
 export const DEGREES_PER_SECOND = 6;
 
-export interface Node3D extends LiveMapNode { x: number; y: number; z: number }
-export interface MapLayout3D { nodes: Node3D[]; at: Map<string, Node3D>; labels: OrgGroupLabel3D[]; radius: number; height: number }
+interface Node3D extends LiveMapNode { x: number; y: number; z: number }
+interface MapLayout3D { nodes: Node3D[]; at: Map<string, Node3D>; labels: OrgGroupLabel3D[]; radius: number; height: number }
 
 /**
  * Every node of the map is placed, grouped by who it reports to. A group id in `collapsed` shows only

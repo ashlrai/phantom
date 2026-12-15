@@ -12,8 +12,8 @@ import { listAskBatch, type AskBatch, type FleetHandled } from './asks-batch.js'
 import { listAsks, raiseAsk, runsDirOf, type AsksOptions, type RaiseAskResult } from './asks.js';
 import { readUsageSamples, USAGE_RUNWAY_STALE_MS, type UsageReading } from './usage-history.js';
 
-export interface SensorReading { pool: string; pctUsed: number; resetAt: string | null; sensor: string; at: string }
-export interface SensorDeps { readSamples?: (opts: { runsDir: string; nowMs: number }) => Promise<UsageReading[]> }
+interface SensorReading { pool: string; pctUsed: number; resetAt: string | null; sensor: string; at: string }
+interface SensorDeps { readSamples?: (opts: { runsDir: string; nowMs: number }) => Promise<UsageReading[]> }
 
 /** The newest fresh sensor reading for a pool, or null (none, or too old to trust). */
 export async function readUsageSensor(pool: string, options: AsksOptions = {}, deps: SensorDeps = {}): Promise<SensorReading | null> {

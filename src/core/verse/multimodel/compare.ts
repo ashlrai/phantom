@@ -28,7 +28,7 @@ export interface CompareTarget {
   engine: string;
 }
 
-export interface FanOutDeps {
+interface FanOutDeps {
   /** Create a chat on `target` (POST /api/verse/sessions); resolves to its id. */
   createSession(target: CompareTarget): Promise<{ id: string }>;
   /** Send turn 1 (POST /api/verse/sessions/:id/turns). */
@@ -126,13 +126,13 @@ export function defaultCompareSet(choice: SeatAdviceOption | null, alternatives:
  * model's work — the same producer-not-judge line the fleet holds (a decision
  * left to Mason, 3.15).
  */
-export const NEVER_AUTO_REVIEWER_ENGINES: ReadonlySet<string> = new Set(['devin']);
+const NEVER_AUTO_REVIEWER_ENGINES: ReadonlySet<string> = new Set(['devin']);
 
 export function crossFamilyReviewer(authorEngine: string, ranked: readonly SeatAdviceOption[]): SeatAdviceOption | null {
   return ranked.find((o) => o.engine !== authorEngine && !NEVER_AUTO_REVIEWER_ENGINES.has(o.engine)) ?? null;
 }
 
-export interface ReviewSubject {
+interface ReviewSubject {
   /** What Mason asked, when reviewing an answer. */
   question?: string | null;
   /** The answer under review. */

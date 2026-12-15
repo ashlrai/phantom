@@ -57,7 +57,7 @@ import { scanBusInbox, type BusInboxOptions, type BusInboxReceipt, type BusInbox
 export type JobBusFilterInput = Omit<BusPageQueryInput, 'after' | 'limit' | 'matched' | 'with'> & { with?: string };
 
 /** The validated filter set `readJobBus` applies inside the job scope. */
-export interface JobBusFilters {
+interface JobBusFilters {
   /** Address refs that resolved through `busPageAddressMatchers`' rule —
    * `to`/`from`/`excludeFrom` only; `with` never lands here because it binds
    * the job label, not a `to` anchor. */
@@ -68,7 +68,7 @@ export interface JobBusFilters {
   with?: string;
 }
 
-export type JobBusFilterParse =
+type JobBusFilterParse =
   | { ok: true; filters: JobBusFilters }
   | { ok: false; error: string };
 
@@ -92,12 +92,12 @@ export function parseJobBusFilters(input: JobBusFilterInput): JobBusFilterParse 
   return { ok: true, filters: { refs: parsed.refs, filters: parsed.filters, with: withPeer } };
 }
 
-export interface FleetJobBusMessage extends BusInboxReceipt {
+interface FleetJobBusMessage extends BusInboxReceipt {
   /** `broadcast` when the envelope was addressed `to` `all`, else `direct`. */
   category: 'direct' | 'broadcast';
 }
 
-export interface FleetJobBusResult {
+interface FleetJobBusResult {
   schema: 'fleet.job.bus.v1';
   job: string;
   source: 'missing' | 'available' | 'unavailable';
@@ -112,12 +112,12 @@ export interface FleetJobBusResult {
   skipped?: number;
 }
 
-export interface JobBusReadOptions extends BusInboxOptions {
+interface JobBusReadOptions extends BusInboxOptions {
   /** Test/caller store override — the same injection the sibling bus reads take. */
   scan?: typeof scanBusInbox;
 }
 
-export type JobBusRead = { code: 0 | 1 | 2; result: FleetJobBusResult };
+type JobBusRead = { code: 0 | 1 | 2; result: FleetJobBusResult };
 
 /**
  * The per-row predicate the validated filters describe: the job scope

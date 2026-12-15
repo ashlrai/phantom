@@ -93,13 +93,13 @@ const AUDIT_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its outcome counts as recurring. */
 export const AUDIT_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const AUDIT_MIN_DAYS = 2;
+const AUDIT_MIN_DAYS = 2;
 /**
  * Bounded tail per date partition; audit rows run a few hundred bytes
  * each, so 1 MiB retains well over a thousand rows of the busiest
  * partition while keeping a discovery pass cheap.
  */
-export const AUDIT_FILE_TAIL_BYTES = 1024 * 1024;
+const AUDIT_FILE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -116,7 +116,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 type CellKind = 'refused' | 'error';
 
-export interface AuditItemsOptions {
+interface AuditItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Audit directory override (default: auditDir(), the writer's own resolver); tests only. */

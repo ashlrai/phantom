@@ -11,7 +11,7 @@ import type { DeliverResult } from '../agents/channel-policy.js';
 export const COMMS_TRANSPORTS = ['email', 'imessage', 'linkedin', 'bus', 'slack', 'telegram', 'handoff'] as const;
 export type CommsTransport = (typeof COMMS_TRANSPORTS)[number];
 
-export const LINKEDIN_MODES = ['official-api', 'sanctioned-connector', 'scrape', 'unspecified'] as const;
+const LINKEDIN_MODES = ['official-api', 'sanctioned-connector', 'scrape', 'unspecified'] as const;
 export type LinkedInMode = (typeof LINKEDIN_MODES)[number];
 
 export type KillState = 'inactive' | 'active' | 'unknown';
@@ -33,7 +33,7 @@ export interface SendAttempt {
   promptText?: string;
 }
 
-export interface SendPolicyContext {
+interface SendPolicyContext {
   kill: KillState;
   paused: boolean;
   approvals: readonly StandingApproval[];
@@ -50,7 +50,7 @@ export function isCommsTransport(value: string): value is CommsTransport {
   return (COMMS_TRANSPORTS as readonly string[]).includes(value);
 }
 
-export function isLinkedInMode(value: string): value is LinkedInMode {
+function isLinkedInMode(value: string): value is LinkedInMode {
   return (LINKEDIN_MODES as readonly string[]).includes(value);
 }
 

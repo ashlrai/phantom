@@ -57,10 +57,10 @@ export const MISSING_MODEL_BACKOFF_MS = 30 * 60 * 1000;
 const MISSING_MODEL_POLL_MS = 30 * 1000;
 
 /** What a start attempt should do about a model that may be absent. */
-export type MissingModelDecision = 'run' | 'blocked' | 'retry-after';
+type MissingModelDecision = 'run' | 'blocked' | 'retry-after';
 
 /** Facts {@link decideMissingModel} needs — nothing it has to read itself. */
-export interface MissingModelDecisionInput {
+interface MissingModelDecisionInput {
   /** The model file exists at the path the shim will exec. */
   modelExists: boolean;
   /** The file is missing BUT the shim re-resolved a usable replacement. */
@@ -154,7 +154,7 @@ export function missingModelBlockedLine(modelName: string): string {
 // ---------------------------------------------------------------------------
 
 /** What an attempt should do, derived from the file, the store and the stamp. */
-export interface MissingModelCheck {
+interface MissingModelCheck {
   decision: MissingModelDecision;
   /**
    * How long this attempt should hold before exiting nonzero — the full
@@ -166,7 +166,7 @@ export interface MissingModelCheck {
   line: string | null;
 }
 
-export interface CheckMissingModelOptions {
+interface CheckMissingModelOptions {
   /** The model path the shim is about to exec. */
   modelPath: string;
   /**
@@ -232,7 +232,7 @@ export function checkMissingModel(options: CheckMissingModelOptions): MissingMod
 // back.
 // ---------------------------------------------------------------------------
 
-export interface WaitMissingModelBackoffOptions {
+interface WaitMissingModelBackoffOptions {
   modelPath: string;
   /** Total hold requested by {@link checkMissingModel}, ms. */
   waitMs: number;

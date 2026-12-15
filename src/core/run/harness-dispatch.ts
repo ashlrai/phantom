@@ -68,7 +68,7 @@ export interface DispatchHarness {
 }
 
 /** What one engine invocation should run with; null fields = engine default. */
-export interface EngineHarnessTuning {
+interface EngineHarnessTuning {
   versionId: string | null;
   lane: FleetEngine;
   effort: HarnessEffort | null;
@@ -78,7 +78,7 @@ export interface EngineHarnessTuning {
 }
 
 /** The harness settings that reached (or could not reach) one invocation. */
-export interface HarnessApplication {
+interface HarnessApplication {
   /** e.g. `effort=high`, `temperature=0.2`, `effort=xhigh (requested max)`. */
   applied: string[];
   /** e.g. `temperature: claude has no sampling flag`. */
@@ -146,7 +146,7 @@ function inBounds(value: unknown, min: number, max: number, integer: boolean): n
 // ---------------------------------------------------------------------------
 
 /** Facts about the binary a CLI command will exec, resolved by the caller. */
-export interface EngineCommandContext {
+interface EngineCommandContext {
   /**
    * The claude build the command will run (e.g. `2.1.257`), or null/absent
    * when unknown. `--effort` is only sent to a build known to accept it
@@ -259,7 +259,7 @@ export function applyHarnessToEngineCommand(
 // ---------------------------------------------------------------------------
 
 /** Request fields for the OpenAI-compatible client; absent = provider default. */
-export interface ApiModelHarnessRequest {
+interface ApiModelHarnessRequest {
   temperature?: number;
   topP?: number;
   /** Per-call output cap; the caller still takes the MIN with its own governed cap. */

@@ -59,7 +59,7 @@ export function scopeLabel(scope: KnowledgeScope): string {
 
 type TrialEffect = NonNullable<KnowledgeNoteV1['trial']>;
 
-export const TRIAL_VERDICT_TEXT: Readonly<Record<TrialEffect['verdict'], string>> = {
+const TRIAL_VERDICT_TEXT: Readonly<Record<TrialEffect['verdict'], string>> = {
   helps: 'helps',
   hurts: 'hurts',
   'no-difference': 'no clear effect',

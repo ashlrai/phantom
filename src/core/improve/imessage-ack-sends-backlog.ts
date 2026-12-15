@@ -70,14 +70,14 @@ import { imessageStateDir } from '../integrations/imessage.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is a single kind. */
-export const IMESSAGE_ACK_SENDS_BACKLOG_MAX_ITEMS = 2;
+const IMESSAGE_ACK_SENDS_BACKLOG_MAX_ITEMS = 2;
 const IMESSAGE_ACK_SENDS_ITEM_HARD_MAX = 10;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const IMESSAGE_ACK_SENDS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const IMESSAGE_ACK_SENDS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const IMESSAGE_ACK_SENDS_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows the failed cell needs inside the window before its recurrence counts. */
-export const IMESSAGE_ACK_SENDS_MIN_ROWS = 3;
+const IMESSAGE_ACK_SENDS_MIN_ROWS = 3;
 /** Distinct UTC days those rows must span — recurring means recorded across days. */
 export const IMESSAGE_ACK_SENDS_MIN_DAYS = 2;
 /**
@@ -85,7 +85,7 @@ export const IMESSAGE_ACK_SENDS_MIN_DAYS = 2;
  * rotation — the same shape as the sibling comms journals — so the tail
  * bound is the fold's own coverage choice, matching teammate-inbox's.
  */
-export const ACK_SENDS_TAIL_BYTES = 8 * 1024 * 1024;
+const ACK_SENDS_TAIL_BYTES = 8 * 1024 * 1024;
 /** The fleet's own repository label: the journal describes this install's comms, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -98,7 +98,7 @@ const RECEIPT_RE = /^[a-f0-9]{64}$/;
 const SENDS = new Set(['sent', 'failed']);
 type AckSend = 'sent' | 'failed';
 
-export interface ImessageAckSendsItemsOptions {
+interface ImessageAckSendsItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Journal override (default: join(imessageStateDir(runsDir), 'ack-sends.jsonl')). */
@@ -114,7 +114,7 @@ export interface ImessageAckSendsItemsOptions {
 }
 
 /** One validated journal row. */
-export interface ImessageAckSendRow {
+interface ImessageAckSendRow {
   atMs: number;
   utcDay: string;
   /** chat.db ROWID of the receipted message — counted, never emitted. */
@@ -179,7 +179,7 @@ export function parseImessageAckSendJournal(text: string): { rows: ImessageAckSe
 // Fold — one pass over the journal tail
 // ---------------------------------------------------------------------------
 
-export interface ImessageAckSendsFold {
+interface ImessageAckSendsFold {
   /** In-window on-contract rows — the share/context denominator. */
   rows: number;
   /** In-window 'failed' rows — attempted sends whose outbox call did not report ok. */
@@ -235,7 +235,7 @@ export function foldImessageAckSendRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface ImessageAckSendCell {
+interface ImessageAckSendCell {
   kind: 'failed-send';
   /** In-window failed send rows. */
   rows: number;

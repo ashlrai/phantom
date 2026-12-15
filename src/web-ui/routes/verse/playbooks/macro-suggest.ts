@@ -29,7 +29,7 @@ export function matchPlaybookMacros(allRows: readonly PlaybookSummary[], query: 
   return [...prefix, ...rest].slice(0, limit);
 }
 
-export interface MacroSuggestions {
+interface MacroSuggestions {
   rows: PlaybookSummary[] | null;
   /** Why there is nothing to show (no route, unreachable); null while loading or when rows exist. */
   reason: string | null;

@@ -5,7 +5,7 @@
  * receipt is evidence, not authority: it does not complete or release a
  * claim. Pure: no I/O. */
 
-export interface WorkResultInput {
+interface WorkResultInput {
   pr?: number | string;
   head?: string;
   tests?: string;

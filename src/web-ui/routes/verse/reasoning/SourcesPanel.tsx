@@ -39,7 +39,7 @@ const KIND_WORD: Record<VerseSourceKind, string> = {
   file: 'file', url: 'page', search: 'web search', doc: 'doc', memory: 'memory', knowledge: 'knowledge',
 };
 
-export interface SourcesPanelProps extends SourceActions {
+interface SourcesPanelProps extends SourceActions {
   turns: readonly TurnBlock[];
   session?: Pick<VerseSession, 'memoryEnabled' | 'projectPath'> | null;
   jumpToTurn: (turnKey: string) => void;
@@ -103,7 +103,7 @@ export function SourcesPanel({ turns, session = null, openFile, jumpToTool, jump
 }
 
 /** What "Cite" puts in the message: `@path:12-40` for a file, the address for a page. Null = nothing citable. */
-export function citeText(entry: ChatSourceEntry, show: (path: string) => string): string | null {
+function citeText(entry: ChatSourceEntry, show: (path: string) => string): string | null {
   const s = entry.citation.source;
   if (s.url) return s.url;
   if (s.path) return `@${show(s.path)}${entry.citation.ranges.length > 0 ? `:${formatRanges(entry.citation.ranges)}` : ''}`;

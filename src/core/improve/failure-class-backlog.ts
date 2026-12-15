@@ -116,7 +116,7 @@ export const FAILURE_CLASS_MIN_JOBS = 4;
 /** Resolved merge verdicts a cell or the baseline needs before rates mean anything. */
 export const FAILURE_CLASS_MIN_RESOLVED = 6;
 /** Held-merge-rate deficit against the no-failure cohort that counts as adverse. */
-export const FAILURE_CLASS_MERGE_GAP = 0.25;
+const FAILURE_CLASS_MERGE_GAP = 0.25;
 /** Reverts a cell needs before the share signal can fire at all. */
 const FAILURE_CLASS_MIN_REVERTS = 2;
 /** Finish verdicts a cell needs before the empty-share signal can fire at all. */
@@ -181,7 +181,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 const rate = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(3));
 
 /** The no-recorded-failure cohort's realized merge tallies — the comparison baseline. */
-export interface FailureClassBaseline {
+interface FailureClassBaseline {
   /** Outcomes whose standing failure_class stayed null (no recognized failure label in the retained window). */
   jobs: number;
   /** Of those, outcomes whose standing merge verdict is recorded. */
@@ -220,7 +220,7 @@ export function foldFailureClassBaseline(outcomes: readonly RouterOutcome[]): Fa
 }
 
 /** Which adverse signals a class cell crossed against the baseline; denominators must be deep enough. */
-export interface FailureClassSignals {
+interface FailureClassSignals {
   /** The cell's held-merge rate trails the no-failure cohort's by the recorded gap. */
   merge_gap: boolean;
   /** Standing reverts cover at least a third of the cell's resolved verdicts. */

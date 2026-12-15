@@ -86,23 +86,23 @@ const TELEMETRY_QUALITY_ITEM_HARD_MAX = 25;
 /** Bounded tail read of the telemetry journal; ~16 MiB matches the router outcome ledger bound. */
 export const TELEMETRY_JOURNAL_MAX_BYTES = 16 * 1024 * 1024;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const TELEMETRY_QUALITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const TELEMETRY_QUALITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds tolerate. */
 const TELEMETRY_QUALITY_FUTURE_SKEW_MS = 60_000;
 /** Production-shipped merges an agent needs in-window before its mean quality means anything — gatherProposals' own bar. */
-export const TELEMETRY_QUALITY_MIN_SHIPPED = 3;
+const TELEMETRY_QUALITY_MIN_SHIPPED = 3;
 /** Mean quality below this marks the cell adverse — the metrics-quality proposal's own threshold. */
-export const TELEMETRY_QUALITY_MAX = 0.5;
+const TELEMETRY_QUALITY_MAX = 0.5;
 /** Distinct UTC days the shipped merges must span — recurring means recorded across days. */
-export const TELEMETRY_QUALITY_MIN_DAYS = 2;
+const TELEMETRY_QUALITY_MIN_DAYS = 2;
 /** Contract-failing journal lines inside the retained tail needed before corruption is itself work. */
-export const TELEMETRY_QUALITY_CORRUPT_MIN_ROWS = 3;
+const TELEMETRY_QUALITY_CORRUPT_MIN_ROWS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: telemetry evidence is this install's machinery. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface TelemetryQualityItemsOptions {
+interface TelemetryQualityItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Most items one call emits (default TELEMETRY_QUALITY_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -176,7 +176,7 @@ function validTelemetryInput(v: Record<string, unknown>): boolean {
   return text(v['sessionId']) && text(v['agent']);
 }
 
-export interface TelemetryQualityParse {
+interface TelemetryQualityParse {
   /** Contract-valid events (v/id/ts restored), in journal order. */
   events: TelemetryEvent[];
   /** Journal lines skipped: unparseable JSON or off-contract rows. */
@@ -210,7 +210,7 @@ const prKey = (p: PrRef): string => `${p.repo.toLowerCase()}#${p.number}`;
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 const clip = (value: string, max: number): string => (value.length <= max ? value : `${value.slice(0, max - 1)}…`);
 
-export interface TelemetryQualityCell {
+interface TelemetryQualityCell {
   agent: string;
   /** Production-deployed merges attributed to the agent inside the window (replays count once per PR). */
   shipped: number;
@@ -233,7 +233,7 @@ export interface TelemetryQualityCell {
   ratingSum: number;
 }
 
-export interface TelemetryQualityFold {
+interface TelemetryQualityFold {
   /** Contract-valid in-window events folded. */
   events: number;
   /** Events skipped: outside the window or future-dated beyond skew. */

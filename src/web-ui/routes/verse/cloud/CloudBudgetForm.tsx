@@ -16,7 +16,7 @@ import { Switch } from '../../../components/primitives/Switch.js';
 import { BUDGET_FIELDS, budgetFormFrom, budgetPatch, type BudgetErrors, type BudgetForm } from './cloud-model.js';
 import styles from './cloud.module.css';
 
-export interface CloudBudgetFormProps {
+interface CloudBudgetFormProps {
   budget: CloudBudgetV1;
   /** Runs the save (through the caller's token gate); the form keeps its values until the new budget lands. */
   onSave: (update: CloudBudgetUpdate) => void;

@@ -27,7 +27,7 @@ export interface BrowserTab {
   reloadKey: number;
 }
 
-export interface BrowserTabsState {
+interface BrowserTabsState {
   tabs: BrowserTab[];
   activeId: string;
   nextId: number;

@@ -34,7 +34,7 @@ import {
 
 export const FLEET_PROOF_OUTCOMES_SCHEMA = 'fleet.proof-outcomes.v1' as const;
 
-export type ProofState =
+type ProofState =
   /** Marker + envelope valid and every integrity check passed. */
   | 'verified'
   /** Envelope readable, but verification raised flags (missing tests, unknown risk, ...). */
@@ -64,7 +64,7 @@ export interface ProofOutcomeRow {
   predicted: 'correct' | 'wrong' | null;
 }
 
-export interface ProofStateRollup {
+interface ProofStateRollup {
   state: ProofState;
   merged: number;
   resolved: number;
@@ -93,7 +93,7 @@ export interface ProofOutcomeReport {
   pullRequests: ProofOutcomeRow[];
 }
 
-export interface ProofOutcomeDeps {
+interface ProofOutcomeDeps {
   /** Test seam; defaults to the real, hardened verifier. */
   verify?: (publishPath: string) => ProofReview;
   /** Test seam; defaults to a bounded, no-follow file read. null when unreadable. */

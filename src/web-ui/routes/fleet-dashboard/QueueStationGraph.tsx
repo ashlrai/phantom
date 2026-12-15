@@ -28,7 +28,7 @@ const NODE_W = 108;
 const NODE_H = 58;
 const GAP = 26;
 
-export interface QueueStationGraphProps {
+interface QueueStationGraphProps {
   /** Stats window in seconds (the route's `?window=`); default 1 hour. */
   windowSec?: number;
   /** Poll cadence in milliseconds; default 15s. */

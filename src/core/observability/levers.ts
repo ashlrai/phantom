@@ -1,9 +1,9 @@
 import type { ActivityRollup } from '../types.js';
 import type { FleetDigest } from '../fleet/digest.js';
 
-export type MetricsLeverId = 'lane-imbalance' | 'template-merge-rate' | 'wait-time' | 'empty-jobs';
+type MetricsLeverId = 'lane-imbalance' | 'template-merge-rate' | 'wait-time' | 'empty-jobs';
 
-export interface MetricsLever {
+interface MetricsLever {
   rank: number;
   id: MetricsLeverId;
   /** Opportunity index from 0 to 100, not predicted impact; null means unknown. */

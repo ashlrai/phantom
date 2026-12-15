@@ -20,10 +20,10 @@ import { escapeRegExp } from './schema.js';
 
 const run = promisify(execFile);
 const GIT_DUPCHECK_SCHEMA = 'jobs.dupcheck.v1';
-export type GitDupcheckVerdict = 'new' | 'partly on master' | 'likely done';
-export type GitAnchorKind = 'command' | 'flag' | 'file' | 'name';
-export interface GitAnchor { kind: GitAnchorKind; text: string; found: boolean; where: string | null }
-export interface GitDupcheckReport {
+type GitDupcheckVerdict = 'new' | 'partly on master' | 'likely done';
+type GitAnchorKind = 'command' | 'flag' | 'file' | 'name';
+interface GitAnchor { kind: GitAnchorKind; text: string; found: boolean; where: string | null }
+interface GitDupcheckReport {
   schema: 'jobs.dupcheck.v1';
   verdict: GitDupcheckVerdict;
   summary: string;

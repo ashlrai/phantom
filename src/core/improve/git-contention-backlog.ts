@@ -84,10 +84,10 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is three operations, so the cap bounds nothing real. */
-export const GIT_CONTENTION_MAX_ITEMS = 8;
+const GIT_CONTENTION_MAX_ITEMS = 8;
 const GIT_CONTENTION_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days — the recurring-flake/sibling convention for jobs-ledger evidence. */
-export const GIT_CONTENTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const GIT_CONTENTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Adverse rows one cell needs inside the window before it counts as recurring. */
 export const GIT_CONTENTION_MIN_UNITS = 3;
 /** Distinct UTC days those rows must span — recurring means across days, not one burst. */
@@ -110,7 +110,7 @@ const MAX_MACHINE_CHARS = 120;
 /** Distinct lane tallies quoted inside one prompt. */
 const MAX_PROMPT_TALLIES = 4;
 
-export interface GitContentionItemsOptions {
+interface GitContentionItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -141,7 +141,7 @@ export interface GitOperationRecord {
 }
 
 /** One adverse cell: recorded lock failures or fetch/push retries for one operation. */
-export interface GitContentionCell {
+interface GitContentionCell {
   kind: GitContentionKind;
   /** Adverse rows inside the window (index.lock failures, or fetch/push rows with retries > 0). */
   rows: number;

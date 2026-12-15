@@ -17,13 +17,13 @@ import { VerseMutationLockedError } from '../verse-queries.js';
 import styles from './library.module.css';
 
 export const LIBRARY_PINS_PATH = '/api/verse/library/pins';
-export const LIBRARY_PINS_KEY = 'verse-library-pins';
+const LIBRARY_PINS_KEY = 'verse-library-pins';
 const TITLE_MAX = 160;
 
 interface PinsResponse { v: 1; pins: LibraryPin[] }
 
 /** A server without the route answers 404: no pins there, and no toggles either. */
-export const libraryPinsQuery: QueryDef<PinsResponse | null> = {
+const libraryPinsQuery: QueryDef<PinsResponse | null> = {
   key: LIBRARY_PINS_KEY,
   fetch: async (signal) => {
     try { return await apiGet<PinsResponse>(LIBRARY_PINS_PATH, signal); } catch (err) {

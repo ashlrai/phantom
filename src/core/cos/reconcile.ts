@@ -15,8 +15,8 @@ import {
 } from './intake.js';
 
 export type CosReconcileVerdict = 'delivered' | 'retry';
-export interface CosReconcileOptions { runsDir?: string; now?: () => number; staleSendingMs?: number }
-export interface CosReconcileResult { id: string; from: 'uncertain' | 'sending'; to: 'sent' | 'cleared' }
+interface CosReconcileOptions { runsDir?: string; now?: () => number; staleSendingMs?: number }
+interface CosReconcileResult { id: string; from: 'uncertain' | 'sending'; to: 'sent' | 'cleared' }
 
 const STALE_SENDING_MS = 10 * 60 * 1000;
 

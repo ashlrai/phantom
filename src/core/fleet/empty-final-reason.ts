@@ -43,7 +43,7 @@ export function classifyFinalEmpty(log: string | null): FinalEmptyVerdict {
 }
 
 export interface FinalEmptyJob { id: string; lane: string; verdict: FinalEmptyVerdict }
-export interface FinalEmptyExample { id: string; lane: string; sentence: string | null }
+interface FinalEmptyExample { id: string; lane: string; sentence: string | null }
 export interface FinalEmptyReport {
   schema: 'jobs.empty-final.v1';
   reasons: Record<FinalEmptyReason, number>;
@@ -52,7 +52,7 @@ export interface FinalEmptyReport {
   /** The newest examples per reason, newest first; reasons with no job are omitted. */
   examples: Partial<Record<FinalEmptyReason, FinalEmptyExample[]>>;
 }
-export const FINAL_EMPTY_EXAMPLES = 5;
+const FINAL_EMPTY_EXAMPLES = 5;
 
 const zero = (): Record<FinalEmptyReason, number> => Object.fromEntries(FINAL_EMPTY_REASONS.map(r => [r, 0])) as Record<FinalEmptyReason, number>;
 

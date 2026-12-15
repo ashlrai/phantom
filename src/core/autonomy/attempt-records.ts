@@ -124,13 +124,13 @@ export type AttemptCausalGapCause =
   | 'missing-learning-epoch'
   | 'stale-learning-epoch';
 
-export interface AttemptCausalGapGroup {
+interface AttemptCausalGapGroup {
   key: string;
   count: number;
   sampleRefs: string[];
 }
 
-export interface AttemptCausalGapDiagnostics {
+interface AttemptCausalGapDiagnostics {
   blockedCurrentLabels: number;
   causes: Array<{ cause: AttemptCausalGapCause; count: number; sampleRefs: string[] }>;
   actionableCauses: Array<{ cause: AttemptCausalGapCause; count: number; sampleRefs: string[] }>;
@@ -141,12 +141,12 @@ export interface AttemptCausalGapDiagnostics {
   byLearningKind: AttemptCausalGapGroup[];
 }
 
-export interface AttemptCoverageMetric {
+interface AttemptCoverageMetric {
   count: number;
   rate: number;
 }
 
-export interface AttemptGeneratedRepairSummary {
+interface AttemptGeneratedRepairSummary {
   attempts: number;
   proposalsCreated: number;
   noProposal: number;
@@ -236,7 +236,7 @@ export interface AttemptRecordReadDeps {
   loadWorkedLedger?: () => WorkedLedger;
 }
 
-export interface AttemptRecordListOptions {
+interface AttemptRecordListOptions {
   windowHours?: number;
   limit?: number;
   deps?: AttemptRecordReadDeps;

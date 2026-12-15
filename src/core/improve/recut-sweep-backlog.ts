@@ -88,15 +88,15 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const RECUT_SWEEP_MAX_ITEMS = 8;
+const RECUT_SWEEP_MAX_ITEMS = 8;
 const RECUT_SWEEP_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const RECUT_SWEEP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RECUT_SWEEP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on row timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift.
  */
-export const RECUT_SWEEP_FUTURE_SKEW_MS = 60_000;
+const RECUT_SWEEP_FUTURE_SKEW_MS = 60_000;
 /** Rows one PR cell needs inside the window… */
 export const RECUT_SWEEP_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -110,7 +110,7 @@ export const RECUT_SWEEP_CHURN_MIN_PRS = 3;
  * ~120-byte row and the sweep caps at --limit 5 per invocation, so 256
  * KiB covers tens of thousands of mints — far beyond any honest window.
  */
-export const RECUT_SWEEP_TAIL_BYTES = 256 * 1024;
+const RECUT_SWEEP_TAIL_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Distinct minted job ids quoted inside one prompt before the remainder is summarized. */
@@ -128,7 +128,7 @@ const fleetRepoName = (repo: string): string =>
 // ---------------------------------------------------------------------------
 
 /** One validated mint row inside the recut-sweep.jsonl tail. */
-export interface RecutSweepRow {
+interface RecutSweepRow {
   atMs: number;
   utcDay: string;
   pr: number;
@@ -184,7 +184,7 @@ export function parseRecutSweepLedger(text: string): { rows: RecutSweepRow[]; ma
 // ---------------------------------------------------------------------------
 
 /** One recurring mint cell: per-PR recurrence or fleet-wide churn. */
-export interface RecutSweepCell {
+interface RecutSweepCell {
   kind: 'pr-recut' | 'recut-churn';
   /** The source PR for pr-recut cells; null for the fleet-wide churn cell. */
   pr: number | null;
@@ -359,7 +359,7 @@ function corruptItem(repo: string, malformed: number, truncated: boolean): Cloud
   };
 }
 
-export interface RecutSweepItemsOptions {
+interface RecutSweepItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger override (default: <runsDir>/queue/recut-sweep.jsonl). */

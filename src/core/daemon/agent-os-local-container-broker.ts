@@ -66,7 +66,7 @@ const AGENT_OS_LOCAL_CONTAINER_BROKER_MAX_SETTLEMENT_MS_V1 = 10_000;
 
 const MAX_FRAME_WAIT_MS = 5_000;
 
-export const AGENT_OS_LOCAL_CONTAINER_BROKER_NO_AUTHORITY_V1 = Object.freeze({
+const AGENT_OS_LOCAL_CONTAINER_BROKER_NO_AUTHORITY_V1 = Object.freeze({
   authority: 'observation-only' as const,
   executionAuthority: false as const,
   effectAuthority: false as const,
@@ -80,13 +80,13 @@ export const AGENT_OS_LOCAL_CONTAINER_BROKER_NO_AUTHORITY_V1 = Object.freeze({
   dockerEnforcementVerified: false as const,
 });
 
-export interface AgentOsLocalContainerBrokerInputV1 {
+interface AgentOsLocalContainerBrokerInputV1 {
   request: AgentOsObservationSandboxRequestV1;
   permit: AgentOsLocalContainerDispatchPermitEnvelopeV1;
   capacityEvidence: ExecutionCapacityEvidenceEnvelopeV1;
 }
 
-export type AgentOsLocalContainerBrokerReasonV1 =
+type AgentOsLocalContainerBrokerReasonV1 =
   | 'succeeded'
   | 'disabled'
   | 'invalid-dependencies'
@@ -114,7 +114,7 @@ export type AgentOsLocalContainerBrokerReasonV1 =
   | 'capacity-release-failed'
   | 'lifecycle-lock-release-failed';
 
-export interface AgentOsLocalContainerBrokerResultV1
+interface AgentOsLocalContainerBrokerResultV1
   extends Readonly<typeof AGENT_OS_LOCAL_CONTAINER_BROKER_NO_AUTHORITY_V1> {
   state: 'completed' | 'withheld' | 'unavailable';
   reason: AgentOsLocalContainerBrokerReasonV1;
@@ -129,7 +129,7 @@ export interface AgentOsLocalContainerBrokerResultV1
   capacityReleased: boolean;
 }
 
-export interface AgentOsLocalContainerBrokerRecoveryResultV1
+interface AgentOsLocalContainerBrokerRecoveryResultV1
   extends Readonly<typeof AGENT_OS_LOCAL_CONTAINER_BROKER_NO_AUTHORITY_V1> {
   state: 'recovered' | 'clean' | 'withheld' | 'unavailable';
   recoveredRuns: number;

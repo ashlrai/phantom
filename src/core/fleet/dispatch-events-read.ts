@@ -27,7 +27,7 @@ const DISPATCH_EVENTS_TAIL = 8 * 1024 * 1024;
  * same {text, truncated} shape readJobsTail and the idle-slots log read
  * return, so a caller folding launch→finish joins can disclose a severed
  * join instead of passing partial counts off as whole history. */
-export interface DispatchEventsWindow {
+interface DispatchEventsWindow {
   /** Retained tail text; null when the journal is absent or unreadable. */
   text: string | null;
   /** True when dispatch-events.log exceeded the tail bound; older lines were not read. */

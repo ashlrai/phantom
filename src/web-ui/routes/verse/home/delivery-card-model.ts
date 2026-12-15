@@ -2,7 +2,7 @@
 import type { ThroughputReport } from '../../../../core/fleet/throughput.js';
 
 /** Home is a glance; the Throughput pane holds every lane. */
-export const DELIVERY_LANE_LIMIT = 5;
+const DELIVERY_LANE_LIMIT = 5;
 
 /** Only a well-formed throughput.v1 payload is a report: an older server or an error body is not a measurement. */
 export function throughputOf(data: unknown): ThroughputReport | null {

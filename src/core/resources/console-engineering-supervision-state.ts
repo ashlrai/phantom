@@ -38,7 +38,7 @@ export interface ResourceConsoleEngineeringSupervisionState {
   entries: Array<{ enrollmentId: string; enrollmentDigest: string; attempts: number;
     lastEvidenceDigest: string | null; lastOutcome: 'attempting' | 'settled' | 'unavailable' | null }>;
 }
-export interface ResourceConsoleEngineeringSupervisionStateScope {
+interface ResourceConsoleEngineeringSupervisionStateScope {
   config: ResourceConsoleEngineeringSupervisionConfig;
   /** Exact identity projection from independently verified registrations. */
   catalog: Array<{ id: string; enrollmentDigest: string }>;

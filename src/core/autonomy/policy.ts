@@ -19,9 +19,9 @@ import {
   type AutonomyEvidencePack,
 } from './evidence-pack.js';
 
-export type AutonomyTier = 'T0' | 'T1' | 'T2' | 'T3' | 'T4' | 'T5';
+type AutonomyTier = 'T0' | 'T1' | 'T2' | 'T3' | 'T4' | 'T5';
 
-export type AutonomyAction =
+type AutonomyAction =
   | 'escalate-human'
   | 'propose-only'
   | 'apply-local-branch'

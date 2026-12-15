@@ -285,7 +285,7 @@ function handleWbBudget(res: ServerResponse): void {
  * carry id + shared_with, and queue lines carry id, status, priority, pool,
  * tier and a bounded scope. sanitizePublicJson still runs over the whole body.
  */
-export interface WbSteerDeps {
+interface WbSteerDeps {
   /** fleet.json location; defaults to {@link fleetInventoryPath}. */
   fleetPath?: string;
   /** The public seat inventory; defaults to `discoverSeats(cfg).seats`. */

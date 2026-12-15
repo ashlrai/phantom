@@ -25,7 +25,7 @@ export type ReloadDecision =
   | { show: false }
   | { show: true; reason: 'chunk-missing' | 'interface-behind' | 'server-restarted'; message: string; sha: string | null };
 
-export interface DecideReloadInput {
+interface DecideReloadInput {
   /** A dynamic import failed while this page was open. */
   chunkError: boolean;
   /** The first healthy reading captured after page load — the restart baseline. */

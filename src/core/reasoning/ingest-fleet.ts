@@ -57,12 +57,12 @@ interface FileCursor {
   offset?: number;
 }
 
-export interface FleetIngestOptions {
+interface FleetIngestOptions {
   root?: string;
   logsDir?: string;
 }
 
-export interface FleetIngestResult {
+interface FleetIngestResult {
   filesSeen: number;
   filesRead: number;
   invocations: number;
@@ -74,7 +74,7 @@ export interface FleetIngestResult {
 // Legacy .log parsing
 // ---------------------------------------------------------------------------
 
-export interface LegacyInvocation {
+interface LegacyInvocation {
   index: number;
   at: string | null;
   engine: string;

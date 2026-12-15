@@ -56,12 +56,12 @@ import type { CapacityHistoryResponse } from '../../../../core/routing/capacity-
 /** A read that is allowed to be absent (the autonomy folder's shape, reused). */
 export type OptionalRead<T> = OptionalFleetRead<T>;
 
-export const AUTHORITY_PATH = '/api/verse/authority';
+const AUTHORITY_PATH = '/api/verse/authority';
 export const AUTHORITY_DRAFT_PATH = '/api/verse/authority/draft';
 export const FLEET_LIVE_PATH = '/api/verse/fleet/live';
-export const LEADER_PATH = '/api/verse/leader';
-export const BURN_PATH = '/api/usage/burn';
-export const LEARNING_PATH = '/api/verse/learning';
+const LEADER_PATH = '/api/verse/leader';
+const BURN_PATH = '/api/usage/burn';
+const LEARNING_PATH = '/api/verse/learning';
 export const FLEET_HISTORY_PATH = '/api/verse/fleet/history?days=90';
 
 /**
@@ -76,7 +76,7 @@ export function fleetHistoryPath(now: Date = new Date()): string {
 }
 export const REASONING_DIGEST_PATH = '/api/reasoning/digest?days=30';
 /** Eight days: the whole weekly window plus the day before it opened. */
-export const SEAT_HISTORY_PATH = '/api/verse/budget/history?days=8';
+const SEAT_HISTORY_PATH = '/api/verse/budget/history?days=8';
 
 export const SURFACE_KEYS = Object.freeze({
   authority: 'verse-authority',

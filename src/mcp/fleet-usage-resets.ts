@@ -8,9 +8,9 @@ import { readUsageResets, type UsageResetRow, type UsageResetsV1 } from '../core
 import { scrubPrivateText } from '../core/util/scrub.js';
 import { MAX_FLEET_LANES } from './fleet-lanes.js';
 
-export type FleetUsageResetState = UsageResetRow['state'];
+type FleetUsageResetState = UsageResetRow['state'];
 
-export interface FleetUsageResetRow {
+interface FleetUsageResetRow {
   lane: string;
   state: FleetUsageResetState;
   held: boolean;
@@ -22,7 +22,7 @@ export interface FleetUsageResetRow {
   releasable: boolean;
 }
 
-export interface FleetUsageResetsV1 {
+interface FleetUsageResetsV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

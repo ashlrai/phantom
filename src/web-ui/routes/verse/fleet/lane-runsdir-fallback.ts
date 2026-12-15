@@ -19,7 +19,7 @@ import { formatRelative } from '../autonomy/format.js';
 export const STALE_STANDING_LANES = STALE_STANDING_TICK_REASON;
 
 /** A runs read older than this cannot stand in for the missing standing tick. */
-export const RUNS_READ_MAX_AGE_MS = 15 * 60_000;
+const RUNS_READ_MAX_AGE_MS = 15 * 60_000;
 
 /**
  * The dispatchd lane (queue/status.json id, see LANES in

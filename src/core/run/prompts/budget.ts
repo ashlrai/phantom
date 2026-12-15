@@ -20,7 +20,7 @@ export interface BudgetPart {
   essential: boolean;
 }
 
-export interface ComposeResult {
+interface ComposeResult {
   system: string;
   included: PromptLayer['key'][];
   chars: number;

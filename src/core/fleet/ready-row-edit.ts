@@ -64,7 +64,7 @@ export interface RewriteReadyRowsOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export interface RewriteReadyRowsResult {
+interface RewriteReadyRowsResult {
   /** Rows whose id's raw-line multiset differs before vs after the edit. */
   changed: number;
   /** Writes actually performed (1 per attempt). */
@@ -73,7 +73,7 @@ export interface RewriteReadyRowsResult {
   verified: boolean;
 }
 
-export interface ReadyRowsParse {
+interface ReadyRowsParse {
   rows: ReadyRow[];
   /** True when the row bound cut the parse short — `rows` is a prefix, never the whole file. */
   truncated: boolean;

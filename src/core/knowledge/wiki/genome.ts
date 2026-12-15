@@ -18,7 +18,7 @@ const MAX_NOTES = 80;
 const MAX_NOTE_BYTES = 48 * 1024;
 const MAX_NOTE_CHARS = 4_000;
 
-export interface GenomeSnapshot {
+interface GenomeSnapshot {
   notes: WikiGenomeNote[];
   /** rel path -> line count, merged into the wiki's citation index. */
   lines: Record<string, number>;

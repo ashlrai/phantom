@@ -129,7 +129,7 @@ export interface McpSeat {
   notes: string[];
 }
 
-export interface McpScope {
+interface McpScope {
   available: boolean;
   pinned: boolean;
   aliasRef: string | null;
@@ -147,7 +147,7 @@ export interface McpSnapshot {
   notes: string[];
 }
 
-export interface CliHealthRow {
+interface CliHealthRow {
   accountId: string;
   label: string;
   provider: string;

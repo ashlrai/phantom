@@ -10,7 +10,7 @@ const RESET_AT = /(?:reset(?:s| at)?|try again(?: after)?|until)\s*(?:[:=]\s*)?(
 // quadratically on long runs of whitespace after a "reset" word.
 const LIMITED = /rate limit|usage limit|too many requests|429|quota exceeded/i;
 
-export interface CliCooldown {
+interface CliCooldown {
   backend: string;
   /** Epoch ms of a reset strictly after the observation; null when unknown. */
   untilMs: number | null;

@@ -14,7 +14,7 @@
 
 import type { AshlrConfig } from '../types.js';
 
-export interface VerifyToGreenCfg {
+interface VerifyToGreenCfg {
   enabled?: boolean;
   /** Max repair iterations (clamped 1–5, default 3). */
   maxIterations?: number;
@@ -24,7 +24,7 @@ export interface VerifyToGreenCfg {
   failureTailBytes?: number;
 }
 
-export interface IterateToGreenResult {
+interface IterateToGreenResult {
   green: boolean;
   /** Repair iterations actually spent (0 when disabled). */
   iterations: number;

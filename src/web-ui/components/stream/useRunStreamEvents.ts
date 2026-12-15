@@ -47,7 +47,7 @@ export interface RunStreamOutputChunk {
   text: string;
 }
 
-export interface RunStreamTaskStarted {
+interface RunStreamTaskStarted {
   taskId: string;
   index: number;
   goal: string;
@@ -59,12 +59,12 @@ export interface RunStreamDoneEvent {
   terminationReason: string | null;
 }
 
-export type SseTransportStatus = 'connecting' | 'open' | 'reconnecting' | 'complete' | 'unavailable';
+type SseTransportStatus = 'connecting' | 'open' | 'reconnecting' | 'complete' | 'unavailable';
 
 /** A lost response may reconnect, but cannot claim a complete capture forever. */
 export const RUN_STREAM_RECONNECT_TIMEOUT_MS = 30_000;
 
-export interface RunStreamEventsState {
+interface RunStreamEventsState {
   status: SseTransportStatus;
   chunks: RunStreamChunk[];
   /** v333: live output-chunk frames tailed from the durable stream file —

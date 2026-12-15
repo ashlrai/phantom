@@ -36,12 +36,12 @@ import type { KnowledgeNoteOutcomes } from './types.js';
 /** Joined runs a note needs before its outcome tallies publish. */
 export const MIN_KNOWLEDGE_OUTCOME_JOINS = 3;
 
-export interface KnowledgeOutcomeDeps {
+interface KnowledgeOutcomeDeps {
   readRuns?: typeof readKnowledgeRuns;
   listJoinQuality?: (opts?: TrajectoryJoinQualityOptions) => TrajectoryJoinQualityResult;
 }
 
-export interface KnowledgeOutcomeOptions {
+interface KnowledgeOutcomeOptions {
   windowHours?: number;
   limit?: number;
   deps?: KnowledgeOutcomeDeps;

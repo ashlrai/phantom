@@ -78,7 +78,7 @@ export function defaultTestSupplyCandidatesPath(homeDir: string = homedir()): st
 /** Journal read verdicts — 'absent' is the designed empty source. */
 export type TestSupplyCandidatesState = 'absent' | 'read' | 'unreadable' | 'not-file' | 'too-large';
 
-export interface TestSupplyCandidatesRead {
+interface TestSupplyCandidatesRead {
   state: TestSupplyCandidatesState;
   /** Valid v:1 candidate rows in file order — planner input, semantics unchecked. */
   cases: TestSupplyCase[];
@@ -153,7 +153,7 @@ export function readTestSupplyCandidatesFile(path: string): TestSupplyCandidates
 }
 
 /** One row an agent or producer appends to the journal. */
-export interface TestSupplyCandidateAppend {
+interface TestSupplyCandidateAppend {
   repo: string;
   file: string;
   title: string;

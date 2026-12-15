@@ -28,9 +28,9 @@ export function resolveBestOfNCount(value: unknown): number {
 // ---------------------------------------------------------------------------
 
 
-export type AutonomousDifficulty = 'low' | 'medium' | 'high';
+type AutonomousDifficulty = 'low' | 'medium' | 'high';
 
-export interface AutonomousBestOfNInput {
+interface AutonomousBestOfNInput {
   difficulty: AutonomousDifficulty;
   /** Earlier failed attempts at this work item (rejects, reverts, empty diffs). */
   priorFailures: number;

@@ -85,14 +85,14 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is one kind. */
-export const NEEDS_YOU_AUTO_BACKLOG_MAX_ITEMS = 2;
+const NEEDS_YOU_AUTO_BACKLOG_MAX_ITEMS = 2;
 const NEEDS_YOU_AUTO_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const NEEDS_YOU_AUTO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const NEEDS_YOU_AUTO_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const NEEDS_YOU_AUTO_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows the failed cell needs inside the window before its recurrence counts. */
-export const NEEDS_YOU_AUTO_MIN_ROWS = 3;
+const NEEDS_YOU_AUTO_MIN_ROWS = 3;
 /** Distinct UTC days those rows must span — recurring means recorded across days. */
 export const NEEDS_YOU_AUTO_MIN_DAYS = 2;
 /** The fleet's own repository label: the ledger describes this install's needs-you machinery, never another target's. */
@@ -109,7 +109,7 @@ const MAX_TITLE_CHARS = 200;
 const AUDIT_FILE = 'needs-you-auto.jsonl';
 export const NEEDS_YOU_AUTO_READ_MAX = 256 * 1024;
 
-export interface NeedsYouAutoItemsOptions {
+interface NeedsYouAutoItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(runsDir, 'needs-you-auto.jsonl')). */
@@ -125,7 +125,7 @@ export interface NeedsYouAutoItemsOptions {
 }
 
 /** One validated audit row — ledger content fields are checked for contract, never carried. */
-export interface NeedsYouAutoRow {
+interface NeedsYouAutoRow {
   atMs: number;
   utcDay: string;
   /** True on result:'failed' rows — the resolve attempt did not resolve. */
@@ -194,7 +194,7 @@ export function parseNeedsYouAutoJournal(text: string): { rows: NeedsYouAutoRow[
 // Fold — one pass over the audit tail
 // ---------------------------------------------------------------------------
 
-export interface NeedsYouAutoFold {
+interface NeedsYouAutoFold {
   /** In-window on-contract rows — the share/context denominator. */
   rows: number;
   /** In-window 'failed' rows — auto items the resolve left unresolved. */
@@ -253,7 +253,7 @@ export function foldNeedsYouAutoRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface NeedsYouAutoCell {
+interface NeedsYouAutoCell {
   kind: 'failed-auto-resolve';
   /** In-window failed rows. */
   rows: number;

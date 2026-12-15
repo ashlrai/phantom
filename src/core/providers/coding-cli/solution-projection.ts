@@ -47,7 +47,7 @@ export interface SolutionVariableRow {
 export type RecordedPrimalValues = Readonly<Record<string, number>>;
 
 /** The variable a job's recorded solution selected. */
-export interface SolutionSelection {
+interface SolutionSelection {
   jobId: string;
   poolId: string;
   consumer: string | null;
@@ -56,7 +56,7 @@ export interface SolutionSelection {
 }
 
 /** Diagnostic only. Not a schedule, admission or dispatch decision. */
-export interface SolutionProjection {
+interface SolutionProjection {
   /** One entry per selected job, in first-selected order. */
   selections: SolutionSelection[];
   provenance: {

@@ -121,7 +121,7 @@ const LOOP_HINTS_ITEM_HARD_MAX = 25;
  * side of the recurrence bar — long enough to prove a constraint is not a
  * one-off window, short enough that resolved history cannot pile up.
  */
-export const LOOP_REPORT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const LOOP_REPORT_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /**
  * Freshness bound on the newest report and (through parseSelectionHints)
  * the hints file: 72 hours, the same staleness bound bottleneck-ideas
@@ -154,7 +154,7 @@ const FIELD_MAX = 200;
 /** The fleet's own repository label: loop evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface LoopHintsItemsOptions {
+interface LoopHintsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/; default $ASHLR_RUNS_DIR or ~/.ashlr-runs. */
@@ -176,7 +176,7 @@ const finiteNonNeg = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** One validated report: its stamp and the binding constraint topConstraint computes from it. */
-export interface LoopConstraintReport {
+interface LoopConstraintReport {
   atMs: number;
   name: string;
   evidence: string;
@@ -250,7 +250,7 @@ export function parseLoopReport(value: unknown): LoopConstraintReport | null {
 }
 
 /** One report's contribution to the recurrence fold: filename day plus the parsed verdict. */
-export interface LoopConstraintEvidence {
+interface LoopConstraintEvidence {
   /** The writer's local-day bucket, loop-YYYYMMDD — distinct filenames are distinct run days. */
   dayKey: string;
   atMs: number;
@@ -259,7 +259,7 @@ export interface LoopConstraintEvidence {
 }
 
 /** The single constraint cell: the recurring verdict plus the coverage the prompt quotes. */
-export interface LoopConstraintCell {
+interface LoopConstraintCell {
   name: string;
   /** The newest in-window report's own evidence sentence. */
   evidence: string;

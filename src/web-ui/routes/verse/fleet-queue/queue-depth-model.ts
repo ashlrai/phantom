@@ -7,14 +7,14 @@ export interface QueueDepthLane {
   held: boolean;
 }
 
-export interface QueueDepthInput {
+interface QueueDepthInput {
   readyCount: number;
   lanes: readonly QueueDepthLane[];
   /** Age of each queued line in ms; null = unknown (unknown ages are never stale). */
   lineAgesMs: readonly (number | null)[];
 }
 
-export interface QueueDepth {
+interface QueueDepth {
   liveCap: number;
   ratio: number | null;
   verdict: 'empty' | 'thin' | 'ok' | 'deep';

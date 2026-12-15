@@ -27,7 +27,7 @@ export function projectFleetSlackReplies(status: SlackBridgeStatus) {
   return projectCommsSlackReplies(status);
 }
 
-export type FleetSlackRepliesDeps = CommsSlackRepliesDeps;
+type FleetSlackRepliesDeps = CommsSlackRepliesDeps;
 
 /**
  * One bounded reply-binding read through the shared offline bridge

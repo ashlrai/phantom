@@ -3,8 +3,8 @@ import { dirname } from 'node:path';
 import { assertRepo, defaultGh, type Gh } from './autopilot/github.js';
 
 export interface CockpitPr { number: number; title: string; body: string; mergeable: string; checks: string | null; autoMerge: boolean }
-export interface CockpitRepo { repo: string; observedAt: string; prs: CockpitPr[] }
-export interface CockpitCache { version: 1; snapshots: CockpitRepo[] }
+interface CockpitRepo { repo: string; observedAt: string; prs: CockpitPr[] }
+interface CockpitCache { version: 1; snapshots: CockpitRepo[] }
 const QUERY = `query($owner:String!,$name:String!,$cursor:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$cursor,states:OPEN,orderBy:{field:CREATED_AT,direction:ASC}){pageInfo{hasNextPage endCursor} nodes{number title body mergeable autoMergeRequest{enabledAt} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}} rateLimit{remaining resetAt}}`;
 
 /** One query per page, bounded; no individual PR/check requests. */

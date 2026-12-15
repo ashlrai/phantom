@@ -86,7 +86,7 @@ function receiptRows(lines: readonly string[]): { rows: Record<string, unknown>[
   return { rows, skipped };
 }
 
-export interface DeliveryReceiptsRead {
+interface DeliveryReceiptsRead {
   receipts: Record<string, MessageReceipts>;
   truncated: boolean;
   skipped: number;
@@ -129,7 +129,7 @@ export function readReceipts(runsDir: string, messageIds: readonly string[]): Re
  */
 const RECEIPT_CHANNELS = ['desktop', 'telegram', 'email', 'imessage', 'slack'] as const;
 const RECEIPT_CHANNEL_SET: ReadonlySet<string> = new Set(RECEIPT_CHANNELS);
-export type DeliveryReceiptChannel = typeof RECEIPT_CHANNELS[number];
+type DeliveryReceiptChannel = typeof RECEIPT_CHANNELS[number];
 
 /** Whether a channel label is inside the writer's receipt vocabulary — the
  * channels an outbound owner-thread send can leave a receipt for. */
@@ -137,7 +137,7 @@ export function isDeliveryReceiptChannel(channel: string): channel is DeliveryRe
   return RECEIPT_CHANNEL_SET.has(channel);
 }
 
-export interface LatestDeliveredRead {
+interface LatestDeliveredRead {
   latest: Partial<Record<DeliveryReceiptChannel, string>>;
   truncated: boolean;
   skipped: number;

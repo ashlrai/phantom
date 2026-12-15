@@ -10,10 +10,10 @@ import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { parse } from 'smol-toml';
 
-export const OWNER_ADAPTERS_FILE = 'owner-adapters.toml';
+const OWNER_ADAPTERS_FILE = 'owner-adapters.toml';
 
 /** iMessage needs no secret, so it starts on. The other channels start off. */
-export const STARTER_OWNER_ADAPTERS = `# Which phone channels Phantom may use to reach Mason. Edit with: phm owner-live enable|disable imessage
+const STARTER_OWNER_ADAPTERS = `# Which phone channels Phantom may use to reach Mason. Edit with: phm owner-live enable|disable imessage
 [imessage]
 # Local bridge, no secret needed. Remove this line or run phm owner-live disable imessage to turn it off.
 bridge = "loopback"
@@ -31,7 +31,7 @@ bridge = "loopback"
 # secretHandle = "phm_SLACK_BOT_TOKEN"
 `;
 
-export interface EnsureResult { file: string; created: boolean }
+interface EnsureResult { file: string; created: boolean }
 
 /** Write the starter only when no file exists (flag wx: an existing file is never touched). */
 export function ensureOwnerAdaptersFile(configDir: string): EnsureResult {
@@ -46,7 +46,7 @@ export function ensureOwnerAdaptersFile(configDir: string): EnsureResult {
   }
 }
 
-export interface SetBridgeResult { file: string; changed: boolean; bridge: 'loopback' | 'off' }
+interface SetBridgeResult { file: string; changed: boolean; bridge: 'loopback' | 'off' }
 
 /**
  * Turn iMessage on (`bridge = "loopback"`) or off (`bridge = "off"`), editing

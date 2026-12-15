@@ -42,13 +42,13 @@ import {
 } from './workbench-types.js';
 
 export const TERMINAL_HISTORY_FILE = 'terminal-history.jsonl';
-export const TERMINAL_HISTORY_MAX_LINES = 50_000;
-export const TERMINAL_HISTORY_MAX_CMD_CHARS = 4_096;
+const TERMINAL_HISTORY_MAX_LINES = 50_000;
+const TERMINAL_HISTORY_MAX_CMD_CHARS = 4_096;
 /** Distinct directories / repos remembered per command (for the cwd / repo signals). */
 const PLACES_PER_COMMAND = 32;
 
 /** One line of the file. */
-export interface TerminalHistoryRecord {
+interface TerminalHistoryRecord {
   cmd: string;
   cwd: string | null;
   repo: string | null;
@@ -67,7 +67,7 @@ export interface TerminalHistoryQuery {
   limit?: number;
 }
 
-export interface TerminalHistoryInput {
+interface TerminalHistoryInput {
   cmd: string;
   cwd: string | null;
   exit: number | null;
@@ -87,7 +87,7 @@ export interface TerminalHistoryStore {
   readonly path: string;
 }
 
-export interface TerminalHistoryOptions {
+interface TerminalHistoryOptions {
   /** Directory holding the file (default ~/.ashlr/verse). */
   dir?: string;
   maxLines?: number;
@@ -153,7 +153,7 @@ export function parseHistoryLine(line: string): TerminalHistoryRecord | null {
  * Rank aggregates for a query (pure; exported for tests and for other units
  * that hold their own records).
  */
-export function rankHistory(
+function rankHistory(
   aggregates: Iterable<Aggregate>,
   query: { q: string; cwd: string | null; repo: string | null; limit: number },
 ): VerseTerminalHistoryEntry[] {

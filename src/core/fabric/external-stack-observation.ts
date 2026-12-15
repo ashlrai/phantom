@@ -97,7 +97,7 @@ export interface StackObservationManifestV1 {
   manifestDigest: string;
 }
 
-export interface ExternalStackObservationV1 {
+interface ExternalStackObservationV1 {
   schemaVersion: 1;
   protocol: 'ashlr-stack-observation-v1';
   recordType: 'external-stack-observation';
@@ -163,7 +163,7 @@ export interface ExternalStackObservationV1 {
   observationDigest: string;
 }
 
-export type ExternalStackObservationIssueV1 =
+type ExternalStackObservationIssueV1 =
   | 'invalid-bytes'
   | 'oversized-manifest'
   | 'non-canonical-json'
@@ -176,7 +176,7 @@ export type ExternalStackObservationIssueV1 =
   | 'invalid-resources'
   | 'invalid-phantom-metadata';
 
-export type ExternalStackObservationResultV1 =
+type ExternalStackObservationResultV1 =
   | { ok: true; observation: ExternalStackObservationV1; issues: [] }
   | { ok: false; observation: null; issues: [ExternalStackObservationIssueV1] };
 

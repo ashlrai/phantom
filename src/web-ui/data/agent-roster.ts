@@ -25,13 +25,13 @@ import type { VerseEngine, VerseSeat } from '../../core/verse/types.js';
 import { scrubSecrets } from '../../core/util/scrub.js';
 import { seatRows, type SeatRow } from '../routes/verse/agents/agents-model.js';
 
-export const FLEET_SCHEMA = 'fleet.v1';
+const FLEET_SCHEMA = 'fleet.v1';
 
 // ---------------------------------------------------------------------------
 // Pools — fleet.v1's canonical pool ids (docs/router/fleet-v1.md)
 // ---------------------------------------------------------------------------
 
-export const ROSTER_POOL_IDS = [
+const ROSTER_POOL_IDS = [
   'codex-personal',
   'claude-max',
   'devin',
@@ -40,7 +40,7 @@ export const ROSTER_POOL_IDS = [
   'cursor',
   'omlx',
 ] as const;
-export type RosterPoolId = (typeof ROSTER_POOL_IDS)[number];
+type RosterPoolId = (typeof ROSTER_POOL_IDS)[number];
 
 /** Scheduler aliases fleet.v1 maps onto canonical pools. */
 const POOL_ALIASES: Readonly<Record<string, RosterPoolId>> = {
@@ -49,7 +49,7 @@ const POOL_ALIASES: Readonly<Record<string, RosterPoolId>> = {
   local: 'omlx',
 };
 
-export const POOL_LABELS: Readonly<Record<RosterPoolId, string>> = {
+const POOL_LABELS: Readonly<Record<RosterPoolId, string>> = {
   'codex-personal': 'Codex personal',
   'claude-max': 'Claude Max',
   devin: 'Devin',
@@ -93,10 +93,10 @@ export function resolvePool(value: unknown): RosterPoolId | null {
 // ---------------------------------------------------------------------------
 
 export const ROSTER_COLORS = ['blue', 'green', 'amber', 'red', 'violet', 'teal', 'pink', 'slate'] as const;
-export type RosterColor = (typeof ROSTER_COLORS)[number];
+type RosterColor = (typeof ROSTER_COLORS)[number];
 
 export const AVATAR_SHAPES = ['circle', 'square', 'hexagon', 'diamond'] as const;
-export type AvatarShape = (typeof AVATAR_SHAPES)[number];
+type AvatarShape = (typeof AVATAR_SHAPES)[number];
 
 export interface RosterAvatar {
   color: RosterColor;
@@ -110,7 +110,7 @@ export interface RosterAvatar {
 // ---------------------------------------------------------------------------
 
 /** One claimed task, as fleet.v1 reports it. An unclaimed agent has none. */
-export interface RosterClaim {
+interface RosterClaim {
   repo: string | null;
   task: string | null;
   expiresAt: string | null;
@@ -135,7 +135,7 @@ export interface RosterAgent {
   claims: RosterClaim[];
 }
 
-export interface RosterPool {
+interface RosterPool {
   id: RosterPoolId;
   label: string;
   /** Cursor draws on Grok Ultra; it is never additional capacity. */
@@ -155,7 +155,7 @@ export interface AgentRoster {
 // Preferences — presentation overrides, validated field by field
 // ---------------------------------------------------------------------------
 
-export interface AgentPreference {
+interface AgentPreference {
   name?: string;
   color?: RosterColor;
   shape?: AvatarShape;
@@ -168,7 +168,7 @@ export interface AgentPreference {
   pool?: RosterPoolId | null;
 }
 
-export type RosterPreferences = Readonly<Record<string, AgentPreference>>;
+type RosterPreferences = Readonly<Record<string, AgentPreference>>;
 
 const MAX_AGENTS = 1_000;
 const MAX_CLAIMS_PER_AGENT = 50;
@@ -323,7 +323,7 @@ export function defaultAvatar(id: string, name: string): RosterAvatar {
 // The adapter
 // ---------------------------------------------------------------------------
 
-export interface BuildRosterInput {
+interface BuildRosterInput {
   /** The parsed `fleet.json` document. */
   fleet: unknown;
   /** Verse seats; omitted or empty means no per-agent detail. */
@@ -391,7 +391,7 @@ function compareAgents(a: RosterAgent, b: RosterAgent): number {
 // Sidebar sections
 // ---------------------------------------------------------------------------
 
-export interface RosterSection {
+interface RosterSection {
   /** `Pinned`, then each team; the key a collapsed-state store can use. */
   title: string;
   agents: RosterAgent[];

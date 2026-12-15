@@ -98,13 +98,13 @@ const CATALOG_REFRESH_ITEM_HARD_MAX = 25;
  * honest "recurring" bar for this cadence — the sibling feeds' 7-day
  * window would usually hold a single report and could never recur.
  */
-export const CATALOG_REFRESH_WINDOW_MS = 28 * 24 * 60 * 60 * 1000;
+const CATALOG_REFRESH_WINDOW_MS = 28 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on report timestamps, same convention the sibling folds tolerate. */
 const CATALOG_REFRESH_FUTURE_SKEW_MS = 60_000;
 /** Distinct in-window reports a cell needs before its state counts as recurring. */
-export const CATALOG_REFRESH_MIN_REPORTS = 2;
+const CATALOG_REFRESH_MIN_REPORTS = 2;
 /** Distinct UTC days those reports must span — recurring means across days, not one burst. */
-export const CATALOG_REFRESH_MIN_DAYS = 2;
+const CATALOG_REFRESH_MIN_DAYS = 2;
 /** Newest report files opened per call; weekly cadence makes 24 ≈ half a year of history. */
 const CATALOG_REFRESH_MAX_FILES = 24;
 /** Per-report read bound; reports are catalog-sized JSON docs far below this. */
@@ -127,7 +127,7 @@ const KEY_MAX = 512;
 /** The fleet's own repository label: catalog evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface CatalogRefreshItemsOptions {
+interface CatalogRefreshItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Catalog artifact dir holding catalog-refresh-*.json; default <ashlr home>/router/catalog. */
@@ -154,7 +154,7 @@ const boundedText = (value: unknown, max = KEY_MAX): string | null =>
   typeof value === 'string' && value.trim() !== '' ? value.trim().slice(0, max) : null;
 
 /** One validated report: the four evidence lists the fold reads, keyed for lookup. */
-export interface CatalogRefreshReport {
+interface CatalogRefreshReport {
   generatedAtMs: number;
   utcDay: string;
   /** Source id → probe status, inside the writer's 'ok' | 'unknown' vocabulary. */

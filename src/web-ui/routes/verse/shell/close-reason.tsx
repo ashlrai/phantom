@@ -22,7 +22,7 @@ import type { NeedsYouAction } from '../../../../core/verse/workbench-types.js';
 import { Input } from '../../../components/primitives/Input.js';
 
 /** Mirrors core/cloud/pr-actions.ts CLOUD_CLOSE_REASON_MAX (that module is server-only). */
-export const CLOSE_REASON_MAX = 200;
+const CLOSE_REASON_MAX = 200;
 
 /** `/api/verse/cloud/tasks/<id>/close` or `/api/verse/devin/tasks/<id>/close` — the only routes that take a reason. */
 const CLOSE_ROUTE_RE = /^\/api\/verse\/(?:cloud|devin)\/tasks\/[^/]+\/close$/;

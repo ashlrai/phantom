@@ -64,7 +64,7 @@ type DialogState =
   | { kind: 'merge'; root: string; pin: PinnedMerge }
   | null;
 
-export interface BranchBarTestProps {
+interface BranchBarTestProps {
   /** Test seam for the status reads. */
   statusOptions?: GitStatusesOptions;
 }

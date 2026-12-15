@@ -2,7 +2,7 @@ import { apiGet, ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
 /** Kept local to the web bundle; `check` is narrowed at the display boundary by parseBridgeCheck. */
-export interface BridgeCheckResponse {
+interface BridgeCheckResponse {
   v: 1;
   authority: 'none';
   check: unknown;

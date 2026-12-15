@@ -24,7 +24,7 @@ import { BrandMark } from '../../../components/primitives/BrandMark.js';
 
 const FINISHED_SHOWN = 20;
 
-export interface TasksPaneProps {
+interface TasksPaneProps {
   /** This chat's calls since its last ask (running first). */
   turnTasks: readonly TurnTask[];
   otherChats: readonly ChatTask[];

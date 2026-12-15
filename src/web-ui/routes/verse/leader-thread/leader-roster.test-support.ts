@@ -7,7 +7,7 @@ import type { FleetSessionV1 } from '../../../../core/fleet/runs-sessions.js';
 import type { FleetSessionMap, MapSession } from '../../../../core/fleet/sessions-view.js';
 import type { SubagentRecord } from '../../../../core/subagent/spawn.js';
 
-export const ROSTER_NOW = Date.parse('2026-11-17T12:00:00Z');
+const ROSTER_NOW = Date.parse('2026-11-17T12:00:00Z');
 const ago = (minutes: number) => new Date(ROSTER_NOW - minutes * 60_000).toISOString();
 const local = (job: string, lane: string, over: Partial<FleetSessionV1> = {}) => ({ job, lane, repo: 'phantom', tier: 'frontier',
   model: 'fixture-model', startedAt: ago(30), lastOutputAt: ago(2), prUrl: null, ...over }) as FleetSessionV1;

@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { OUTCOME_SIGNALS, PROMPT_KINDS, THREAD_RELATIONS, type SeatOutcome, type ThreadLink } from './types.js';
 
 export const OUTCOMES_READ_MAX_BYTES = 1024 * 1024;
-export const LINKS_MAX = 2_000;
+const LINKS_MAX = 2_000;
 
 export interface MultimodelStore {
   appendOutcome(outcome: SeatOutcome): Promise<void>;

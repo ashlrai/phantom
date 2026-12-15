@@ -15,7 +15,7 @@ const MAX_ENROLLED = 1_024;
 const MAX_EVIDENCE_ROWS = 25_000;
 const MAX_WINDOW_MS = 365 * 24 * 60 * 60 * 1_000;
 
-export type PostMergePopulationExclusionReason =
+type PostMergePopulationExclusionReason =
   | 'not-applied'
   | 'repo-missing'
   | 'repo-not-enrolled'
@@ -30,7 +30,7 @@ export type PostMergePopulationExclusionReason =
   | 'outside-window'
   | 'receipt-invalid';
 
-export type PostMergePopulationRefusalReason =
+type PostMergePopulationRefusalReason =
   | 'invalid-input'
   | 'proposal-source-incomplete'
   | 'enrollment-source-incomplete'
@@ -103,7 +103,7 @@ export interface PostMergePopulationV2 {
   members: PostMergePopulationMemberV2[];
 }
 
-export type BuildPostMergePopulationV2Result =
+type BuildPostMergePopulationV2Result =
   | { ok: true; population: PostMergePopulationV2 }
   | { ok: false; reason: PostMergePopulationRefusalReason };
 

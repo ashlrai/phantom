@@ -68,12 +68,12 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; alert identities are bounded upstream but unbounded in practice. */
-export const PASSK_ALERT_MAX_ITEMS = 8;
+const PASSK_ALERT_MAX_ITEMS = 8;
 const PASSK_ALERT_ITEM_HARD_MAX = 25;
 /** Distinct eval reports an alert identity needs before recurrence alone emits it. */
-export const PASSK_ALERT_MIN_REPORTS = 2;
+const PASSK_ALERT_MIN_REPORTS = 2;
 /** Alert evidence older than this never emits; nightly cadence makes a month generous. */
-export const PASSK_ALERT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const PASSK_ALERT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on alert timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: an alert stamped further ahead
@@ -81,7 +81,7 @@ export const PASSK_ALERT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
  * reaches a cell — it cannot become the identity's newest stamp, count
  * toward its distinct reports or inflate its row tally.
  */
-export const PASSK_ALERT_FUTURE_SKEW_MS = 60_000;
+const PASSK_ALERT_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded identity fields are unbounded; flatten and cap before they reach a prompt. */
@@ -93,7 +93,7 @@ const RATE_EPS = 1e-9;
 const ALERT_KINDS: ReadonlySet<string> = new Set(['task-regressed', 'passk-drop', 'dimension-drop']);
 const DIMENSIONS: ReadonlySet<string> = new Set(['tests', 'diffQuality', 'instructions']);
 
-export interface PasskAlertItemsOptions {
+interface PasskAlertItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the eval store (PassKStoreOptions semantics; default: ASHLR_HOME or ~/.ashlr). */

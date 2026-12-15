@@ -5,8 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
 import { semanticDedupe } from './semantic-dedupe.js';
 
-export interface DedupeRepeat { id: string; repeatOf: string; repo: string; file: string; match: 'acceptance' | 'quoted' | 'semantic-goal'; reason?: 'semantic-goal-overlap'; jaccard?: number; }
-export interface DedupeReport { schema: 'queue.dedupe.v1'; count: number; repeats: DedupeRepeat[]; unknown: { id: string | null; line: number; reason: string }[]; applied: boolean; }
+interface DedupeRepeat { id: string; repeatOf: string; repo: string; file: string; match: 'acceptance' | 'quoted' | 'semantic-goal'; reason?: 'semantic-goal-overlap'; jaccard?: number; }
+interface DedupeReport { schema: 'queue.dedupe.v1'; count: number; repeats: DedupeRepeat[]; unknown: { id: string | null; line: number; reason: string }[]; applied: boolean; }
 const filePattern = /(?:[\w.-]+\/)*[\w.-]+\.(?:tsx?|mjs|cjs|jsx?|py|rs|go|md|json|ya?ml|toml|sh|css|html)\b/i;
 const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 

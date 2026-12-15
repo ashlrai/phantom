@@ -167,7 +167,7 @@ export interface PreparedToolEffect {
   liveLock: LocalStoreLock;
 }
 
-export type PrepareToolEffectResult =
+type PrepareToolEffectResult =
   | { ok: true; effect: PreparedToolEffect }
   | { ok: false; reason: 'duplicate' | 'invalid' | 'capacity' | 'unavailable'; phase?: EffectRecord['phase'] };
 
@@ -178,7 +178,7 @@ export interface EffectJournalReadResult {
   limitExceeded: boolean;
 }
 
-export interface EffectJournalCompactionResult {
+interface EffectJournalCompactionResult {
   ok: boolean;
   reason: 'compacted' | 'nothing-to-compact' | 'unsupported' | 'degraded' | 'capacity';
   packedRecords: number;

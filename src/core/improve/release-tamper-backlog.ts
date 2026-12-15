@@ -91,12 +91,12 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the two adverse cell kinds bound the cells. */
-export const RELEASE_TAMPER_BACKLOG_MAX_ITEMS = 4;
+const RELEASE_TAMPER_BACKLOG_MAX_ITEMS = 4;
 const RELEASE_TAMPER_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RELEASE_TAMPER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
-export const RELEASE_TAMPER_FUTURE_SKEW_MS = 60_000;
+const RELEASE_TAMPER_FUTURE_SKEW_MS = 60_000;
 /** Adverse verdicts a cell needs inside the window before the count means recurring. */
 export const RELEASE_TAMPER_MIN_FAILS = 3;
 /** Distinct UTC days the adverse evidence must span — recurring means recorded across days. */
@@ -107,7 +107,7 @@ export const RELEASE_TAMPER_MIN_DAYS = 2;
  * invocation, so a verdict stamped further past checked_at belongs to
  * a later run whose status write did not land.
  */
-export const RELEASE_TAMPER_STATUS_LAG_MS = 5 * 60_000;
+const RELEASE_TAMPER_STATUS_LAG_MS = 5 * 60_000;
 /**
  * Bounded tail of the launchd verdict log. The writer caps the file
  * at 1 MiB with one .1 rotation and a run appends one ~60-byte line,
@@ -122,9 +122,9 @@ const RELEASE_TAMPER_TAIL_BYTES = 4 * 1024 * 1024;
  */
 const RELEASE_TAMPER_STATUS_MAX_BYTES = 1024 * 1024;
 /** Journal path under the runs dir: the launchd job's shared stdout/stderr log. */
-export const RELEASE_TAMPER_LOG_RELATIVE = 'watch/release-tamper-check.launchd.log';
+const RELEASE_TAMPER_LOG_RELATIVE = 'watch/release-tamper-check.launchd.log';
 /** Status snapshot path under the runs dir: the writer's atomic per-run detail doc. */
-export const RELEASE_TAMPER_STATUS_RELATIVE = 'watch/release-tamper-status.json';
+const RELEASE_TAMPER_STATUS_RELATIVE = 'watch/release-tamper-status.json';
 /** The fleet's own repository label: release-tamper evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -140,7 +140,7 @@ const FAILED_IDS_MAX = 3;
 /** Defensive cap on findings scanned for the reason histogram. */
 const MAX_STATUS_FINDINGS = 500;
 
-export interface ReleaseTamperItemsOptions {
+interface ReleaseTamperItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding watch/release-tamper-check.launchd.log and watch/release-tamper-status.json; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */
@@ -160,10 +160,10 @@ export interface ReleaseTamperItemsOptions {
 }
 
 /** The verdict classes the writer's ok= field produces. */
-export type ReleaseTamperVerdict = 'ok' | 'fail';
+type ReleaseTamperVerdict = 'ok' | 'fail';
 
 /** One validated journal line inside or outside the evidence window. */
-export interface ReleaseTamperLine {
+interface ReleaseTamperLine {
   atMs: number;
   utcDay: string;
   verdict: ReleaseTamperVerdict;
@@ -178,7 +178,7 @@ export interface ReleaseTamperLine {
  * parsed under the writer's contract; the other states are file- or
  * content-level facts the prompts quote verbatim.
  */
-export interface ReleaseTamperStatusView {
+interface ReleaseTamperStatusView {
   availability: 'read' | 'missing' | 'unreadable' | 'unparseable';
   /** status.checked_at as epoch ms; null unless availability is 'read' and the stamp parsed. */
   checkedAtMs: number | null;
@@ -364,7 +364,7 @@ export function parseReleaseTamperStatus(text: string): ReleaseTamperStatusView 
 // ---------------------------------------------------------------------------
 
 /** Per-verdict evidence accumulated inside the window. */
-export interface ReleaseTamperStat {
+interface ReleaseTamperStat {
   verdict: ReleaseTamperVerdict;
   /** Lines of this verdict recorded inside the window. */
   count: number;
@@ -380,7 +380,7 @@ export interface ReleaseTamperStat {
   lastMs: number | null;
 }
 
-export interface ReleaseTamperFold {
+interface ReleaseTamperFold {
   /** Per-verdict stats for every verdict seen inside the window. */
   stats: Map<ReleaseTamperVerdict, ReleaseTamperStat>;
   /** Parsed lines inside the window. */
@@ -458,10 +458,10 @@ export function foldReleaseTamperEvidence(
 // ---------------------------------------------------------------------------
 
 /** The adverse cell kinds that can emit an item. */
-export type ReleaseTamperCellKind = 'check-failed' | 'status-stale';
+type ReleaseTamperCellKind = 'check-failed' | 'status-stale';
 
 /** One emittable cell with the evidence it folds. */
-export interface ReleaseTamperCell {
+interface ReleaseTamperCell {
   kind: ReleaseTamperCellKind;
   /** The fail stat for check-failed; null for status-stale. */
   stat: ReleaseTamperStat | null;

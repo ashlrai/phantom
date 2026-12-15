@@ -18,7 +18,7 @@ import { RESOURCE_LIVE_STALE_MS } from './types.js';
 const RESET_THRESHOLD_PCT = 95;
 const RESET_MIN_HOURS_LEFT = 24;
 const RESET_WEEK_MS = 7 * 24 * 3_600_000;
-export const RESET_DECISION_SCHEMA = 'resource-live.reset-decision.v1' as const;
+const RESET_DECISION_SCHEMA = 'resource-live.reset-decision.v1' as const;
 
 export const EMPTY_RESET_STATE: ResetRuleState = { fable: null, weekly: null, last_decision_file: null };
 
@@ -39,7 +39,7 @@ function withinWeek(entry: ResetRuleState[ResetDraftKind], nowMs: number): boole
   return Number.isFinite(at) && at <= nowMs && nowMs - at < RESET_WEEK_MS;
 }
 
-export interface ResetRuleResult {
+interface ResetRuleResult {
   drafts: ResetDraft[];
   state: ResetRuleState;
 }
@@ -83,7 +83,7 @@ export function evaluateResetRule(
   return { drafts, state: next };
 }
 
-export interface ResetDecision {
+interface ResetDecision {
   schema: typeof RESET_DECISION_SCHEMA;
   id: string;
   created_at: string;

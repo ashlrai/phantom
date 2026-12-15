@@ -97,7 +97,7 @@ export const SELF_AWARE_RECURRING = 3;
  */
 export const SELF_AWARE_OPEN_STUCK_MS = 6 * 3_600_000;
 /** Evidence window: three days matches the sibling fleet-evidence feeds. */
-export const SELF_AWARE_WINDOW_HOURS = 72;
+const SELF_AWARE_WINDOW_HOURS = 72;
 /** Bounded tail for the detector ledger; a row is ~1-3 KB so this covers tens of thousands of events. */
 const INCIDENTS_TAIL_BYTES = 4 * 1024 * 1024;
 /** Ledger file under <runsDir>/ledger/ — shared with the autofix IncidentStatusLine rows. */
@@ -119,7 +119,7 @@ const MAX_PROMPT_TALLIES = 4;
 /** The fleet's own repository label: detector evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface SelfAwareItemsOptions {
+interface SelfAwareItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/incidents.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -135,10 +135,10 @@ export interface SelfAwareItemsOptions {
 }
 
 /** The fold classes; they need different fixes so they never share a cell. */
-export type SelfAwareClass = 'lane-stall' | 'launchd-exit' | 'launchd-runs' | 'host-load' | 'detector';
+type SelfAwareClass = 'lane-stall' | 'launchd-exit' | 'launchd-runs' | 'host-load' | 'detector';
 
 /** One validated detector event: when it happened (epoch ms) and the row's own recorded fields. */
-export interface SelfAwareEvent {
+interface SelfAwareEvent {
   detector: string;
   event: 'open' | 'resolved' | 'withdrawn' | 'sample';
   key: string;
@@ -170,7 +170,7 @@ export interface SelfAwareEvent {
 }
 
 /** One (class, group) cell: the detector episodes recorded inside the window. */
-export interface SelfAwareCell {
+interface SelfAwareCell {
   cls: SelfAwareClass;
   /** Sanitized group label — the lane, launchd label, 'load', or '<detector>:<key>'. */
   group: string;

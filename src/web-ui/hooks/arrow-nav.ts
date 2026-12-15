@@ -9,7 +9,7 @@
  */
 import type { KeyboardEvent } from 'react';
 
-export const NAV_ITEM_SELECTOR = '[data-nav-item]';
+const NAV_ITEM_SELECTOR = '[data-nav-item]';
 
 export function arrowNavKeyDown(event: KeyboardEvent<HTMLElement>): void {
   if (event.altKey || event.ctrlKey || event.metaKey) return;

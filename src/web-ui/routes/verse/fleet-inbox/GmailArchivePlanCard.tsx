@@ -6,7 +6,7 @@ import { CopyPill } from '../apps/CopyPill.js';
 import { gmailEvidenceLine, readGmailEvidence, triageAge } from './gmail-triage-model.js';
 import styles from './fleet-inbox.module.css';
 
-export const GMAIL_ARCHIVE_PLAN_PATH = '/api/verse/comms/gmail-triage/archive-plan';
+const GMAIL_ARCHIVE_PLAN_PATH = '/api/verse/comms/gmail-triage/archive-plan';
 const SCHEMA = 'fleet.gmail-archive-plan-latest.v1';
 const COMMAND = 'ashlr fleet gmail-archive-plan';
 const STALE_MS = 24 * 3_600_000;

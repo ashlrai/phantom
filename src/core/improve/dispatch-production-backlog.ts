@@ -82,7 +82,7 @@ const ADVERSE_OUTCOMES = new Set<DispatchProductionEvent['outcome']>([
   'unknown',
 ]);
 
-export interface DispatchProductionBacklogItemsOptions {
+interface DispatchProductionBacklogItemsOptions {
   /** Backlog target in owner/name form; cells emit only when the event repo basename matches its name. */
   repo: string;
   /** Most items one call emits (default DISPATCH_PRODUCTION_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -93,14 +93,14 @@ export interface DispatchProductionBacklogItemsOptions {
   now?: Date;
 }
 
-export interface DispatchProductionTally {
+interface DispatchProductionTally {
   /** Sanitized closed-vocabulary label. */
   text: string;
   count: number;
 }
 
 /** One (repo, outcome, backend) cell of recurring adverse production outcomes. */
-export interface DispatchProductionCell {
+interface DispatchProductionCell {
   repoName: string;
   outcome: DispatchProductionEvent['outcome'];
   /** Recorded backend label, or 'unreported' when the event carries none. */
@@ -127,7 +127,7 @@ export interface DispatchProductionCell {
 }
 
 /** File-level read tallies every prompt states alongside the per-cell bound note. */
-export interface DispatchProductionCoverage {
+interface DispatchProductionCoverage {
   /** In-window events the fold saw before repo/outcome filtering. */
   events: number;
   proposalCreated: number;

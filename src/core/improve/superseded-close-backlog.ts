@@ -86,16 +86,16 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the repo's cell set is small and closed. */
-export const SUPERSEDED_CLOSE_MAX_ITEMS = 8;
+const SUPERSEDED_CLOSE_MAX_ITEMS = 8;
 const SUPERSEDED_CLOSE_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const SUPERSEDED_CLOSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SUPERSEDED_CLOSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Failed rows one cell needs inside the window… */
-export const SUPERSEDED_CLOSE_MIN_ROWS = 3;
+const SUPERSEDED_CLOSE_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const SUPERSEDED_CLOSE_MIN_DAYS = 2;
+const SUPERSEDED_CLOSE_MIN_DAYS = 2;
 /** …and, for the shared close-path cell, across at least this many distinct PRs. */
-export const SUPERSEDED_CLOSE_MIN_PRS = 2;
+const SUPERSEDED_CLOSE_MIN_PRS = 2;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const SUPERSEDED_CLOSE_FUTURE_SKEW_MS = 60_000;
 /**
@@ -105,7 +105,7 @@ const SUPERSEDED_CLOSE_FUTURE_SKEW_MS = 60_000;
  * volume is a handful of ~200-byte rows per invocation — 1 MiB
  * retains far more than the 7-day window at any plausible cadence.
  */
-export const SUPERSEDED_CLOSE_TAIL_BYTES = 1024 * 1024;
+const SUPERSEDED_CLOSE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -126,7 +126,7 @@ const fleetRepoName = (repo: string): string =>
 
 type CellKind = 'failed' | 'close-path';
 
-export interface SupersededCloseItemsOptions {
+interface SupersededCloseItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: the runs-dir locations below). */
@@ -245,7 +245,7 @@ function trackRow(track: AdverseTrack, row: SupersededCloseRow, errorMax = TRACK
 }
 
 /** The fold's output: per-PR cells plus the shared close-path tally and healthy context. */
-export interface SupersededCloseFold {
+interface SupersededCloseFold {
   /** pr → failed-attempt track. */
   failed: Map<number, AdverseTrack>;
   /** ok:false rows across all PRs — the shared close path itself. */

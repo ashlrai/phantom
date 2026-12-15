@@ -12,7 +12,7 @@
 import { flatTree, sessionAge, spoke, type LiveSessionsV1 } from '../../../../core/fleet/live-sessions.js';
 import { canAim } from './leader-roster-model.js';
 
-export interface MentionOption {
+interface MentionOption {
   /** The job id written after `@`. */
   id: string;
   lane: string;
@@ -25,7 +25,7 @@ export interface MentionOption {
   said: string | null;
 }
 
-export interface MentionOptions {
+interface MentionOptions {
   /** The matches shown, best first. */
   shown: MentionOption[];
   /** Matches beyond the shown ones. */
@@ -36,7 +36,7 @@ export interface MentionOptions {
   unnamed: number;
 }
 
-export const MENTION_LIMIT = 6;
+const MENTION_LIMIT = 6;
 
 /**
  * The running workers and helpers matching what was typed after `@`. A match
@@ -70,7 +70,7 @@ export function stepOption(count: number, index: number, delta: 1 | -1): number 
   return count === 0 ? -1 : (Math.min(Math.max(index, 0), count - 1) + delta + count) % count;
 }
 
-export const RECALL_LIMIT = 20;
+const RECALL_LIMIT = 20;
 
 /** What Mason already said, oldest first, without blanks or back-to-back repeats; the newest `limit` are kept. */
 export function recallable(texts: readonly string[], limit = RECALL_LIMIT): string[] {
@@ -82,7 +82,7 @@ export function recallable(texts: readonly string[], limit = RECALL_LIMIT): stri
   return out.slice(-Math.max(0, limit));
 }
 
-export interface RecallStep {
+interface RecallStep {
   /** The position in the recall list now shown, or null when the box is back to empty. */
   at: number | null;
   text: string;

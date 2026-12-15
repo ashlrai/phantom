@@ -161,7 +161,7 @@ export function parseFleetForumArgs(args: Record<string, unknown>): FleetForumAr
   return out;
 }
 
-export interface FleetForumDeps {
+interface FleetForumDeps {
   /** The shared forum MCP handler; tests inject a spy or a bound real handler. */
   handle?: typeof handleForumTool;
 }
@@ -174,7 +174,7 @@ interface FleetForumMeta {
 }
 
 /** The handler's own document — `{ok:true, view}` / `{ok:true, commitments}` / `{ok:false, reason}` — plus the MCP envelope metadata on every member. */
-export type FleetForumResult = FleetForumMeta & Record<string, unknown>;
+type FleetForumResult = FleetForumMeta & Record<string, unknown>;
 
 /**
  * One forum read through the shared `handleForumTool` — the identical

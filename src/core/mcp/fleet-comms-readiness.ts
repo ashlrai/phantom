@@ -16,9 +16,9 @@ import {
 import type { CommsReadinessDeps } from '../comms/cutover-readiness-mcp.js';
 import type { CommsCutoverReport } from '../comms/cutover-readiness.js';
 
-export type FleetCommsReadinessArgs = Record<string, never>;
-export type FleetCommsReadinessDeps = CommsReadinessDeps;
-export type FleetCommsReadinessResult = CommsCutoverReport;
+type FleetCommsReadinessArgs = Record<string, never>;
+type FleetCommsReadinessDeps = CommsReadinessDeps;
+type FleetCommsReadinessResult = CommsCutoverReport;
 
 /** Validate MCP arguments into the shared readiness read — the shared core parser. */
 export function parseFleetCommsReadinessArgs(args: Record<string, unknown>): FleetCommsReadinessArgs | null {

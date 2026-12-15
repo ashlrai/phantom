@@ -17,7 +17,7 @@ import review from '../git/DiffPane.module.css';
 import styles from './ChangesPanel.module.css';
 import { keyHint } from '../shell/command-keys.js';
 
-export interface CommentEditorProps {
+interface CommentEditorProps {
   /** The visible label of the text box ("Comment on line 42"). */
   label: string;
   initial?: string;

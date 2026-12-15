@@ -66,8 +66,8 @@ import { VERSE_MEMORY_BLOCK_MAX_BYTES, VERSE_MEMORY_MAX_BYTES, type VerseProject
 // Constants
 // ---------------------------------------------------------------------------
 
-export const VERSE_MEMORY_DIRNAME = 'memory';
-export const VERSE_MEMORY_FILE = 'MEMORY.md';
+const VERSE_MEMORY_DIRNAME = 'memory';
+const VERSE_MEMORY_FILE = 'MEMORY.md';
 /** Hard cap on the system-prompt block, instructions included. */
 export { VERSE_MEMORY_BLOCK_MAX_BYTES }; // defined in types.ts so the browser mirrors it exactly
 /** Longest MEMORY.md the UI is shown; agents can outgrow the write cap, and a view must not truncate silently below it. */

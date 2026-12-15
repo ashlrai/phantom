@@ -111,7 +111,7 @@ import { scrubSecrets } from '../util/scrub.js';
 /** The fleet's own repository label: observer health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: one state-damage cell plus the latest-run-outcome cell. */
-export const RESOLUTION_OBSERVER_MAX_ITEMS = 4;
+const RESOLUTION_OBSERVER_MAX_ITEMS = 4;
 /**
  * Evidence window for the failing cell — the observer is scheduled
  * after every durable resident tick, so a latest-run completedAt older
@@ -143,7 +143,7 @@ const FAILURE_OUTCOMES: ReadonlySet<ResolutionObserverOutcome> = new Set([
   'write-failed',
 ]);
 
-export interface ResolutionObserverItemsOptions {
+interface ResolutionObserverItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Checkpoint reader override (default: the writer's own readResolutionObserverCheckpoint). */
@@ -178,10 +178,10 @@ function fieldText(value: unknown, max: number): string {
 // Cells — recorded health shapes only
 // ---------------------------------------------------------------------------
 
-export type ResolutionObserverKind = 'state-damaged' | 'run-failing';
+type ResolutionObserverKind = 'state-damaged' | 'run-failing';
 
 /** One emitted cell: a machinery-health shape recorded in the two durable files. */
-export interface ResolutionObserverCell {
+interface ResolutionObserverCell {
   kind: ResolutionObserverKind;
   /**
    * Stable cell key hashed into the item id: the damaged-side set for

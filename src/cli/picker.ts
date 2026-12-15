@@ -20,7 +20,7 @@ function isTTY(): boolean {
   return Boolean(process.stdin.isTTY && process.stdout.isTTY);
 }
 
-export interface SelectionFailure {
+interface SelectionFailure {
   message: string;
   /** 2 when a headless caller omitted the query. 1 when nothing was selected. */
   code: number;

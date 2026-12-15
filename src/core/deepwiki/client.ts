@@ -10,13 +10,13 @@
  */
 
 export const DEEPWIKI_MCP_URL = 'https://mcp.deepwiki.com/mcp';
-export const DEEPWIKI_TIMEOUT_MS = 15_000;
-export const DEEPWIKI_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const DEEPWIKI_TIMEOUT_MS = 15_000;
+const DEEPWIKI_MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 const NOT_INDEXED_RE = /not (?:found|indexed)|no (?:wiki|documentation)|has not been indexed|private repo/i;
 
-export type DeepWikiResult =
+type DeepWikiResult =
   | { status: 'ok'; text: string }
   | { status: 'not_indexed'; reason: string }
   | { status: 'unavailable'; reason: string };

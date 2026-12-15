@@ -1,6 +1,6 @@
 import { isFlagOnlyText, isStatusAskText } from '../leader-thread/thread-noise-model.js';
 
-export type InboxEntryKind = 'order' | 'status-ask' | 'misfire';
+type InboxEntryKind = 'order' | 'status-ask' | 'misfire';
 
 /** Classify an inbox entry for display only; the underlying inbox data is never changed. */
 export function inboxEntryKind(entry: { text: string }): InboxEntryKind {

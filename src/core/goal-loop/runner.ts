@@ -50,7 +50,7 @@ import type {
 // ---------------------------------------------------------------------------
 
 /** Per-milestone outcome line in a run summary. */
-export interface MilestoneOutcome {
+interface MilestoneOutcome {
   milestone: string;
   title: string;
   /** 'skipped' when already complete in state; otherwise the reported status. */
@@ -60,7 +60,7 @@ export interface MilestoneOutcome {
 }
 
 /** What a Goal Loop run did, and where (if anywhere) it paused. */
-export interface GoalLoopRunSummary {
+interface GoalLoopRunSummary {
   roadmap: string;
   /** Outcomes in execution order. */
   outcomes: MilestoneOutcome[];
@@ -76,7 +76,7 @@ export interface GoalLoopRunSummary {
 // Options
 // ---------------------------------------------------------------------------
 
-export interface RunGoalLoopOptions {
+interface RunGoalLoopOptions {
   /** Roadmap directory (where state.json lives). */
   dir: string;
   /** Loaded hub config. */
@@ -205,7 +205,7 @@ const DEFAULT_MILESTONE_TIMEOUT_MS = 2 * 60 * 60_000;
  * the per-milestone context reset this loop depends on. M86 local-first rule:
  * api-model (cloud API) engines require ctx.allowCloud (--allow-cloud).
  */
-export const defaultRunMilestone: RunMilestoneFn = async (doc, ctx) => {
+const defaultRunMilestone: RunMilestoneFn = async (doc, ctx) => {
   const engine = ctx.engine ?? ((process.env['ASHLR_ENGINE'] as EngineId | undefined) ?? 'claude');
   const model = process.env['ASHLR_MODEL'] ?? process.env['AC_MODEL'];
 
@@ -249,7 +249,7 @@ export const defaultRunMilestone: RunMilestoneFn = async (doc, ctx) => {
 // ---------------------------------------------------------------------------
 
 /** Build the single-milestone agent prompt: the file, what's done, the strict contract. */
-export function buildMilestonePrompt(doc: MilestoneDoc, dryRun: boolean): string {
+function buildMilestonePrompt(doc: MilestoneDoc, dryRun: boolean): string {
   const alreadyDone = doc.steps.filter((s) => s.checked).map((s) => s.id);
   const fileBody = doc.lines.join('\n');
 

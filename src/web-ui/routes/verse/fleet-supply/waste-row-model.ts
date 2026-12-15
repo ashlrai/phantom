@@ -16,7 +16,7 @@ import { resetText, type WasteForecast } from './waste-forecast-model.js';
 const WEEK_MS = 7 * 86_400_000;
 const format = (value: number): string => new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 }).format(value);
 
-export interface WasteRow {
+interface WasteRow {
   lane: string;
   tone: WasteForecast['tone'];
   verdict: 'High' | 'Watch' | 'On track';

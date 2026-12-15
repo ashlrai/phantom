@@ -54,11 +54,11 @@ export function agentKindForApp(appId: string | null | undefined): VerseTerminal
 }
 
 /** Agents whose own hooks we can install for one launch. */
-export function agentSupportsHooks(kind: VerseTerminalAgentKind): boolean {
+function agentSupportsHooks(kind: VerseTerminalAgentKind): boolean {
   return kind === 'claude-code' || kind === 'codex';
 }
 
-export const AGENT_TOKEN_BYTES = 24;
+const AGENT_TOKEN_BYTES = 24;
 export function newAgentToken(): string {
   return randomBytes(AGENT_TOKEN_BYTES).toString('hex');
 }
@@ -97,13 +97,13 @@ function currentWindowsUserSid(): string | null {
 }
 
 /** The per-user parent of every tab's hook directory. */
-export function defaultAgentHooksRoot(): string {
+function defaultAgentHooksRoot(): string {
   const uid = typeof process.getuid === 'function' ? process.getuid() : null;
   const sid = process.platform === 'win32' ? currentWindowsUserSid() : null;
   return join(tmpdir(), agentHooksRootName(agentHooksOwnerKey(process.platform, uid, sid)));
 }
 
-export interface HooksRootAssurance {
+interface HooksRootAssurance {
   (path: string, kind: 'directory', mode: 'secure-created' | 'inspect-existing', options: { anchorPath: string; platform: 'win32' }): PrivateStorageAssurance;
 }
 
@@ -298,7 +298,7 @@ export async function removeAgentHooks(dir: string): Promise<void> {
 // The callback's body
 // ---------------------------------------------------------------------------
 
-export const AGENT_MESSAGE_MAX_CHARS = 200;
+const AGENT_MESSAGE_MAX_CHARS = 200;
 
 /**
  * What a hook callback tells us beyond its state: Claude Code's Notification

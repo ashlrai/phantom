@@ -25,7 +25,7 @@ const FORECAST_ON_PACE_FRACTION = 0.15;
 
 export type ForecastVsReset = 'early' | 'on-pace' | 'underuse' | 'unknown';
 
-export const USAGE_SENSOR_LANES = [
+const USAGE_SENSOR_LANES = [
   'devin',
   'devin-swe-flash',
   'devin-weekly',
@@ -48,7 +48,7 @@ export type UsageSensorLane = (typeof USAGE_SENSOR_LANES)[number];
 
 export const ACTIVE_USAGE_SENSOR_LANES = USAGE_SENSOR_LANES.filter(lane => lane !== 'codex-cmp');
 
-export const USAGE_SENSOR_SOURCES = [
+const USAGE_SENSOR_SOURCES = [
   'anthropic-admin-cost',
   'devin-api-v3-daily',
   'devin-api-v3-org-cycle',

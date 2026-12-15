@@ -24,7 +24,7 @@ export const APPROVALS_PATH = '/api/verse/agent-bus/needs-mason/approvals';
 export const APPROVALS_ANSWER_PATH = `${APPROVALS_PATH}/answer`;
 export const approvalAsksQuery: QueryDef<ApprovalsList> = { key: 'approval-asks', fetch: signal => apiGet(APPROVALS_PATH, signal) };
 const KIND: Record<Approval['kind'], string> = { approval: '', password: 'Password', '2fa': '2FA code', device: 'Device approval', payment: 'Payment', outreach: 'Message outside the team', usage: 'Your usage number' };
-export const DECISIONS_EMPTY = 'Nothing needs you';
+const DECISIONS_EMPTY = 'Nothing needs you';
 
 const label = (option: string): string => option.charAt(0).toUpperCase() + option.slice(1);
 
@@ -46,7 +46,7 @@ function listOf(data: unknown): ApprovalsList | null {
   return list.schema === 'approvals.asks.v1' && Array.isArray(list.approvals) ? list as ApprovalsList : null;
 }
 
-export interface ApprovalsCardProps {
+interface ApprovalsCardProps {
   visible?: boolean;
   /** Which of Mason's screens this is; recorded as the answer's channel. */
   from?: 'desktop' | 'phone';

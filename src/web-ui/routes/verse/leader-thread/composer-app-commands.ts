@@ -22,9 +22,9 @@ import { APP_ACTIONS_API, actionLine, narrowAppActions, needsLook } from '../fle
 export const MAC_APPS_API = '/api/verse/apps/mac';
 export const APP_CONTROL_API = '/api/verse/apps/control';
 /** Log entries `/apps` asks for: enough to find the newest one that needs a look. */
-export const APPS_LOG_LIMIT = 50;
+const APPS_LOG_LIMIT = 50;
 
-export type AppCommandAction = 'open' | 'focus';
+type AppCommandAction = 'open' | 'focus';
 
 export interface AppCommandDeps {
   /** The known Mac apps; null when the answer is not that report. */
@@ -119,7 +119,7 @@ export async function runAppsCommand(deps: AppCommandDeps, nowMs: number): Promi
   return `${state} ${log}${tail}`;
 }
 
-export type NamedApp = { kind: 'one'; row: MacAppRow } | { kind: 'several'; names: string[] } | { kind: 'none' };
+type NamedApp = { kind: 'one'; row: MacAppRow } | { kind: 'several'; names: string[] } | { kind: 'none' };
 
 /** The app a typed name means: its id or full name first, then the only app whose id or name starts with it. */
 export function namedApp(report: MacAppsReport, typed: string): NamedApp {

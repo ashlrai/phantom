@@ -59,7 +59,7 @@ export interface BusWorkFeedQueryInput {
   limit?: string;
 }
 
-export type BusWorkFeedQuery =
+type BusWorkFeedQuery =
   | { ok: true; claims: boolean; filters: BusWorkFeedViewFilters; limit?: number }
   | { ok: false; error: string };
 

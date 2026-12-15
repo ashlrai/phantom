@@ -30,7 +30,7 @@ export function selfTickLogPath(home: string): string {
   return join(home, '.ashlr', 'logs', 'self-tick.jsonl');
 }
 
-export interface SelfTickLogCapResult {
+interface SelfTickLogCapResult {
   state: 'absent' | 'under' | 'capped' | 'skipped';
   bytesBefore?: number;
   bytesAfter?: number;

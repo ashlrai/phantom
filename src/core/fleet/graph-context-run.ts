@@ -14,7 +14,7 @@ const path = (s: unknown): s is string => typeof s === 'string' && isAbsolute(s)
 const directory = (s: unknown): s is string =>
   typeof s === 'string' && isAbsolute(s) && !s.includes('\0') && statSync(s).isDirectory();
 
-export interface GraphContextRunOptions {
+interface GraphContextRunOptions {
   /** Whole-apply execution budget in milliseconds (default 900000, valid range
    * 1..3600000). One monotonic deadline shared by scheduling, control reads and
    * every child: a launched worker only ever receives the remaining time, never

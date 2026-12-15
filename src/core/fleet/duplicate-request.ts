@@ -202,7 +202,7 @@ export function claimedRequestHashes(
 }
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface DuplicateRequestIo {
+interface DuplicateRequestIo {
   /** dispatchd's rd(f[4]) for one prompt cell: full text with universal
    * newlines translated, strict UTF-8, '' on any failure (missing file,
    * unreadable, non-UTF-8 — Python's text read raises and rd returns its
@@ -210,7 +210,7 @@ export interface DuplicateRequestIo {
   readPrompt?: (path: string) => Promise<string>;
 }
 
-export interface DuplicateRequestReadOptions {
+interface DuplicateRequestReadOptions {
   io?: DuplicateRequestIo;
 }
 

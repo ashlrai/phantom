@@ -62,7 +62,7 @@ const AUTHORITY_ID_DOMAIN = 'ashlr.operational-proposal-projection.authority.v1'
 const PROJECTION_ID_DOMAIN = 'ashlr.operational-proposal-projection.id.v1';
 const PROJECTION_DIGEST_DOMAIN = 'ashlr.operational-proposal-projection.seal.v1';
 
-export type OperationalProposalClass = Exclude<OperationalProposalMembershipType, null>;
+type OperationalProposalClass = Exclude<OperationalProposalMembershipType, null>;
 
 const OPERATIONAL_PROPOSAL_CLASSES = new Set<OperationalProposalClass>([
   'lifecycle',
@@ -70,7 +70,7 @@ const OPERATIONAL_PROPOSAL_CLASSES = new Set<OperationalProposalClass>([
   'rejected-partial-recovery',
 ]);
 
-export interface OperationalProposalProjectionMemberV1 {
+interface OperationalProposalProjectionMemberV1 {
   proposalId: string;
   class: OperationalProposalClass;
   status: ProposalStatus;
@@ -80,7 +80,7 @@ export interface OperationalProposalProjectionMemberV1 {
   proposalDigest: string;
 }
 
-export interface OperationalProposalProjectionV1 {
+interface OperationalProposalProjectionV1 {
   schemaVersion: 1;
   generation: number;
   projectionId: string;
@@ -91,7 +91,7 @@ export interface OperationalProposalProjectionV1 {
   projectionDigest: string;
 }
 
-export type OperationalProposalProjectionDegradedReason =
+type OperationalProposalProjectionDegradedReason =
   | 'legacy-unmigrated'
   | 'legacy-source-unavailable'
   | 'projection-unavailable'
@@ -104,7 +104,7 @@ export type OperationalProposalProjectionDegradedReason =
   | 'migration-input-invalid'
   | 'projection-write-failed';
 
-export type OperationalProposalsReadResult =
+type OperationalProposalsReadResult =
   | {
     state: 'cold-start';
     proposals: [];
@@ -122,11 +122,11 @@ export type OperationalProposalsReadResult =
     projection: null;
   };
 
-export interface ReadOperationalProposalsOptions {
+interface ReadOperationalProposalsOptions {
   status?: ProposalStatus;
 }
 
-export interface MigrateOperationalProposalProjectionOptions {
+interface MigrateOperationalProposalProjectionOptions {
   proposals: Proposal[];
   storeLock: ProposalStoreMutationLock;
   nowMs?: number;

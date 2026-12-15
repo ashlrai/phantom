@@ -37,7 +37,7 @@ import { handOffToPalette } from './palette-handoff.js';
 
 export type VoiceSurface = 'composer' | 'leader' | 'palette' | 'terminal';
 
-export interface VoiceTarget {
+interface VoiceTarget {
   id: string;
   surface: VoiceSurface;
   /** `verbatim` for the terminal: no cleanup, no backticks, no lexicon. */
@@ -53,9 +53,9 @@ export interface VoiceTarget {
   onListening?: (listening: boolean) => void;
 }
 
-export type VoiceBackend = 'native' | 'web-speech' | 'none';
+type VoiceBackend = 'native' | 'web-speech' | 'none';
 
-export interface VoiceSessionView {
+interface VoiceSessionView {
   id: string;
   targetId: string | null;
   origin: 'button' | 'hotkey';
@@ -71,7 +71,7 @@ export interface VoiceErrorView {
   targetId: string | null;
 }
 
-export interface VoiceNotice {
+interface VoiceNotice {
   /** "Inserted" / "Sent to ⌘K" / the orphan text. */
   kind: 'inserted' | 'palette' | 'orphan';
   text: string;
@@ -188,7 +188,7 @@ export function registerVoiceTarget(target: VoiceTarget): () => void {
 }
 
 /** Focused target, else last-focused, else the chat composer, else any. */
-export function pickHotkeyTarget(activeElement: Element | null = safeActiveElement()): VoiceTarget | null {
+function pickHotkeyTarget(activeElement: Element | null = safeActiveElement()): VoiceTarget | null {
   const live = [...targets.values()].filter((t) => t.element()?.isConnected !== false);
   if (activeElement) {
     const focused = live.find((t) => t.element()?.contains(activeElement));
@@ -263,7 +263,7 @@ function beginSession(session: VoiceSessionView): void {
 }
 
 /** Start dictating into `targetId` (a mic button). */
-export function startVoice(targetId: string): void {
+function startVoice(targetId: string): void {
   ensureInit();
   const target = targets.get(targetId);
   if (!target || snapshot.session) return;
@@ -460,11 +460,11 @@ async function deliverFinal(
 
 // ── reading it ───────────────────────────────────────────────────────────────
 
-export function getVoiceSnapshot(): VoiceSnapshot {
+function getVoiceSnapshot(): VoiceSnapshot {
   return snapshot;
 }
 
-export function subscribeVoice(listener: () => void): () => void {
+function subscribeVoice(listener: () => void): () => void {
   ensureInit();
   listeners.add(listener);
   return () => {

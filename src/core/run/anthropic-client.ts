@@ -40,7 +40,7 @@ function integer(value: unknown): value is number { return Number.isSafeInteger(
 function refuse(reason: string): never { throw new ClaudeApiRequestError(reason, false); }
 
 /** Closed diagnostics: provider bodies, keys, prompts and transport errors never escape. */
-export class ClaudeApiRequestError extends Error {
+class ClaudeApiRequestError extends Error {
   readonly usageKnown: boolean;
   readonly usage?: { tokensIn: number; tokensOut: number };
   constructor(reason: string, contacted: boolean) {

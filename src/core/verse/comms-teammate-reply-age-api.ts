@@ -24,14 +24,14 @@ import { readRows, type TeammateRow, type TeammateSourceState } from '../comms/i
 export const VERSE_COMMS_TEAMMATE_REPLY_AGE_PATH = '/api/verse/comms/teammate-reply-age';
 const SCHEMA = 'comms.teammate-reply-age.v1';
 
-export interface CommsTeammateReplyAgeApiDeps {
+interface CommsTeammateReplyAgeApiDeps {
   /** Default: the fixed owner runs dir (neither env nor the request picks it). */
   runsDir?: string;
   /** Reader seam: the teammates.jsonl rows. Defaults to the inbox's own readRows. */
   read?: (runsDir: string) => { rows: TeammateRow[]; state: TeammateSourceState };
 }
 
-export interface TeammateReplyAge {
+interface TeammateReplyAge {
   lastInboundAt: string | null;
   lastOutboundAt: string | null;
   answered: boolean | null;

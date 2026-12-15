@@ -1,8 +1,8 @@
 /** Pure model for the "Where PRs wait" card. Reads the merge-latency response;
  * a stage that is not known stays null ("unknown"), never 0. */
 
-export type WaitStageKey = 'queue' | 'checks' | 'merge';
-export interface WaitStage { key: WaitStageKey; label: string; medianS: number | null; slowestS: number | null; known: number; total: number }
+type WaitStageKey = 'queue' | 'checks' | 'merge';
+interface WaitStage { key: WaitStageKey; label: string; medianS: number | null; slowestS: number | null; known: number; total: number }
 export interface RetryRow { key: string; label: string; href: string | null; detail: string }
 export interface MergeWaitView {
   ledger: 'present' | 'missing';

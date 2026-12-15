@@ -13,13 +13,12 @@ import {
   parseAgentBusPresenceArgs, readAgentBusPresence,
 } from '../core/agents/bus-presence-mcp.js';
 import type {
-  AgentBusPresenceArgs, AgentBusPresenceDeps, AgentBusPresenceMember, AgentBusPresenceResult,
+  AgentBusPresenceArgs, AgentBusPresenceDeps, AgentBusPresenceResult,
 } from '../core/agents/bus-presence-mcp.js';
 
 export type FleetBusPresenceArgs = AgentBusPresenceArgs;
-export type FleetBusPresenceDeps = AgentBusPresenceDeps;
-export type FleetBusPresenceMember = AgentBusPresenceMember;
-export type FleetBusPresenceResult = AgentBusPresenceResult;
+type FleetBusPresenceDeps = AgentBusPresenceDeps;
+type FleetBusPresenceResult = AgentBusPresenceResult;
 
 /** Validate MCP arguments into the shared room presence snapshot — the shared core parser. */
 export function parseFleetBusPresenceArgs(args: Record<string, unknown>): FleetBusPresenceArgs | null {

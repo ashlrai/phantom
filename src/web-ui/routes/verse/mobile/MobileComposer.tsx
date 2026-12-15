@@ -12,7 +12,7 @@ import { MicButton } from './MicButton.js';
 import styles from './parts.module.css';
 import { Button } from './ui.js';
 
-export interface MobileComposerProps {
+interface MobileComposerProps {
   value: string;
   onChange: (value: string) => void;
   /** Resolve when sent (the caller clears the box); reject to keep the words. */

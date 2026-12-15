@@ -14,9 +14,9 @@ import { isUsageLimitText } from '../classify/engine-errors.js';
 import { parseResetAt } from './planner-failover.js';
 
 export const EXIT_CLASS_SCHEMA = 'fleet.incident-exit.v1';
-export type ExitKind = 'plan-limit' | 'crash' | 'unknown';
+type ExitKind = 'plan-limit' | 'crash' | 'unknown';
 
-export interface ExitEvidence {
+interface ExitEvidence {
   /** Process exit code when known. */
   exitCode?: number | null;
   /** Message or log tail. Treated as data only; never echoed. */
@@ -24,7 +24,7 @@ export interface ExitEvidence {
   nowMs: number;
 }
 
-export interface ExitClassification {
+interface ExitClassification {
   v: 1;
   schema: typeof EXIT_CLASS_SCHEMA;
   kind: ExitKind;

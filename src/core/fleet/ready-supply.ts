@@ -6,7 +6,7 @@ import { readSource } from './runs-parked-queue.js';
 /** router-queue.md is append-mostly Markdown history; same 32 MiB bound the other market readers use. */
 const ROUTER_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
 
-export interface ReadySupplyLane {
+interface ReadySupplyLane {
   lane: string;
   phxReady: number;
   phxParked: number;

@@ -12,7 +12,7 @@ import { readLeaderJournal } from '../fleet/leader-journal.js';
 import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export const LEADER_STATUS_SNAPSHOT_SCHEMA = 'leader.status-snapshot.v1';
+const LEADER_STATUS_SNAPSHOT_SCHEMA = 'leader.status-snapshot.v1';
 // Match fleet/status-api: dispatcher observations expire after 60 seconds.
 const MAX_QUEUE_AGE_MS = 60_000;
 const MAX_STATUS_BYTES = 1024 * 1024;
@@ -23,7 +23,7 @@ export interface LeaderStatusCollectionError {
   source: 'queue' | 'guardian' | 'journal';
   code: 'missing' | 'unavailable' | 'empty' | 'invalid' | 'stale' | 'failed';
 }
-export interface LeaderStatusSnapshot {
+interface LeaderStatusSnapshot {
   schema: typeof LEADER_STATUS_SNAPSHOT_SCHEMA;
   collectedAt: string;
   /** Source tick, retained even when stale; null without a parseable timestamp. */

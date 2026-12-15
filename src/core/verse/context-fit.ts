@@ -41,8 +41,8 @@ import { isDirectoryPathAsync, physicalPathAsync } from './path-guard.js';
 import { VerseServiceError } from './preferences.js';
 import { VERSE_MAX_WORKSPACE_ROOTS, type VerseContextFit, type VerseContextFitRoot } from './types.js';
 
-export const CONTEXT_FIT_DEFAULT_MAX_FILES = 20_000;
-export const CONTEXT_FIT_DEFAULT_TIMEOUT_MS = 5_000;
+const CONTEXT_FIT_DEFAULT_MAX_FILES = 20_000;
+const CONTEXT_FIT_DEFAULT_TIMEOUT_MS = 5_000;
 export const CONTEXT_FIT_CACHE_TTL_MS = 60_000;
 /** Files larger than this are data, vendored bundles or fixtures — not read whole. */
 export const CONTEXT_FIT_MAX_FILE_BYTES = 1024 * 1024;
@@ -51,7 +51,7 @@ const HEAD_TIMEOUT_MS = 2_000;
 const CACHE_MAX_ENTRIES = 256;
 
 /** Extensions that are never source text. Lower-case, with the dot. */
-export const CONTEXT_FIT_BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
+const CONTEXT_FIT_BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
   // images
   '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.icns', '.tif', '.tiff', '.psd', '.heic', '.avif',
   // media
@@ -75,7 +75,7 @@ export const CONTEXT_FIT_BINARY_EXTENSIONS: ReadonlySet<string> = new Set([
  * read whole by an agent — counting them would inflate every JS/Rust/Python
  * working set with tokens nobody will spend.
  */
-export const CONTEXT_FIT_SKIP_FILENAMES: ReadonlySet<string> = new Set([
+const CONTEXT_FIT_SKIP_FILENAMES: ReadonlySet<string> = new Set([
   'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml', 'bun.lock', 'bun.lockb',
   'Cargo.lock', 'poetry.lock', 'Pipfile.lock', 'uv.lock', 'Gemfile.lock', 'composer.lock', 'go.sum',
   'Podfile.lock', 'pubspec.lock', 'mix.lock', 'flake.lock',
@@ -87,7 +87,7 @@ const WALK_SKIP_DIRS: ReadonlySet<string> = new Set([
   '.cache', 'coverage', '.venv', 'venv', '__pycache__', '.gradle', '.idea', 'vendor', 'Pods', 'DerivedData',
 ]);
 
-export interface ContextFitOptions {
+interface ContextFitOptions {
   maxFiles?: number;
   timeoutMs?: number;
   now?: () => Date;

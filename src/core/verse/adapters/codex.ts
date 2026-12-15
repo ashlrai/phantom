@@ -295,7 +295,7 @@ export const strictConfigVerified: readonly string[] = [
  * nothing otherwise (codex then keeps its own default). Sent on every turn,
  * like the other overrides, so a resumed turn reasons out loud as turn 1 did.
  */
-export function codexReasoningOverrides(launch: VerseSeatLaunch): string[] {
+function codexReasoningOverrides(launch: VerseSeatLaunch): string[] {
   return thinkingDisplayEnabled(launch) ? ['-c', 'model_reasoning_summary="detailed"'] : [];
 }
 
@@ -450,7 +450,7 @@ function describeResult(item: JsonObject): { output: string; isError: boolean } 
 const TOOL_ITEM_TYPES = new Set(['command_execution', 'file_change', 'mcp_tool_call', 'web_search']);
 
 /** Options for the codex parser. `now` is the clock (a test seam). */
-export interface CodexParserOptions {
+interface CodexParserOptions {
   now?: () => number;
 }
 

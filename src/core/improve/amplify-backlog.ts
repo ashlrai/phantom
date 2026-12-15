@@ -94,11 +94,11 @@ import { readLedgerTail } from '../router/outcomes.js';
 export const AMPLIFY_BACKLOG_MAX_ITEMS = 8;
 const AMPLIFY_ITEM_HARD_MAX = 25;
 /** Recommending ticks a cell needs inside the window before it counts as recurring. */
-export const AMPLIFY_MIN_TICKS = 3;
+const AMPLIFY_MIN_TICKS = 3;
 /** Distinct UTC days those ticks must span — recurring means recorded across days. */
-export const AMPLIFY_MIN_DAYS = 2;
+const AMPLIFY_MIN_DAYS = 2;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const AMPLIFY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const AMPLIFY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on tick timestamps, same convention the sibling folds tolerate. */
 const AMPLIFY_FUTURE_SKEW_MS = 60_000;
 /**
@@ -108,7 +108,7 @@ const AMPLIFY_FUTURE_SKEW_MS = 60_000;
  * a contract-violating larger file still folds its newest rows flagged
  * as a lower bound.
  */
-export const AMPLIFY_TAIL_BYTES = 8 * 1024 * 1024;
+const AMPLIFY_TAIL_BYTES = 8 * 1024 * 1024;
 /** Journal path under the runs root: metrics/amplify.jsonl, amplifyRunsDir()'s own layout. */
 const AMPLIFY_JOURNAL_RELATIVE = join('metrics', 'amplify.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -126,7 +126,7 @@ const AMPLIFY_TICK_SCHEMA = 'amplify.tick.v1';
  * src/core/amplify/snapshot.ts — the only kinds projectAmplify ever
  * proposes. Anything else is off-contract and never counts.
  */
-export type AmplifyActionKind =
+type AmplifyActionKind =
   | 'refresh-evidence'
   | 'check-heartbeat'
   | 'use-expiring-capacity'
@@ -141,7 +141,7 @@ const AMPLIFY_ACTION_KINDS: ReadonlySet<string> = new Set<AmplifyActionKind>([
   'review-merge-flow',
 ]);
 
-export interface AmplifyItemsOptions {
+interface AmplifyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/amplify.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */
@@ -159,7 +159,7 @@ export interface AmplifyItemsOptions {
 }
 
 /** One validated action entry inside a tick: the recorded recommendation's closed-vocabulary identity. */
-export interface AmplifyActionRec {
+interface AmplifyActionRec {
   kind: AmplifyActionKind;
   /** Ledger pool key, or null for the fleet-scope kinds. */
   pool: string | null;
@@ -168,14 +168,14 @@ export interface AmplifyActionRec {
 }
 
 /** One validated amplify.tick.v1 row: a completed advisory pass and its recommended actions. */
-export interface AmplifyTick {
+interface AmplifyTick {
   atMs: number;
   utcDay: string;
   actions: AmplifyActionRec[];
 }
 
 /** One (kind, pool) cell: the recurring recommendation identity the prompt quotes. */
-export interface AmplifyCell {
+interface AmplifyCell {
   kind: AmplifyActionKind;
   pool: string | null;
   /** Distinct in-window ticks that recommended this cell at least once. */

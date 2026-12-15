@@ -42,10 +42,10 @@ const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const WORKFLOW_DISPATCH = /^repos\/ashlrai\/phantom\/actions\/workflows\/(attest-ci-build|dependency-audit|publish-canonical-npm|ci|release-please|finalize-github-release)\.yml\/dispatches$/;
 const RELEASE_SUBJECT = /^chore\([^)\r\n]+\): release (0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?: \(#\d+\))?/;
 
-export type KillObservation = 'inactive' | 'active' | 'unknown';
+type KillObservation = 'inactive' | 'active' | 'unknown';
 export type Ancestry = 'ancestor' | 'identical' | 'diverged' | 'behind' | 'unknown';
 /** Required GitHub Actions checks on one commit. Missing or unfinished is pending, not green. */
-export type CandidateCi = 'green' | 'red' | 'pending' | 'unknown';
+type CandidateCi = 'green' | 'red' | 'pending' | 'unknown';
 type StepStatus = 'complete' | 'pending' | 'stopped' | 'hooked';
 const ACTIONS_APP_ID = 15368;
 
@@ -103,7 +103,7 @@ export function judgeRequiredChecks(
   return pending ? 'pending' : 'green';
 }
 
-export interface FinalizeRunRecord {
+interface FinalizeRunRecord {
   status: string;
   conclusion: string | null;
   createdAt: string | null;
@@ -194,8 +194,8 @@ export async function listFinalizeRuns(read: (path: string) => Promise<unknown>,
   throw new Error('incomplete finalize run inventory');
 }
 
-export interface ReleaseAsset { name: string; created_at: string | null }
-export interface ReleaseRow {
+interface ReleaseAsset { name: string; created_at: string | null }
+interface ReleaseRow {
   id: number;
   tag_name: string;
   draft: boolean;
@@ -324,7 +324,7 @@ export type ReleaseWrite =
   | { method: 'POST'; path: 'graphql'; body: { query: string; variables: { pullRequestId: string; expectedHeadOid?: string } } }
   | { method: 'POST'; path: string; body: { ref: string; inputs: Record<string, string | boolean> } };
 
-export interface TrainPlan { state: TrainState; writes: ReleaseWrite[]; exitCode: 0 | 1 }
+interface TrainPlan { state: TrainState; writes: ReleaseWrite[]; exitCode: 0 | 1 }
 
 function fleetKillPath(home = homedir()): string { return join(home, '.ashlr', 'KILL'); }
 function readLocalTrainStop(home = homedir()): KillObservation {
@@ -344,9 +344,9 @@ export function releaseTrainStopRecordPath(home = homedir()): string {
   return join(home, '.ashlr-runs', RELEASE_TRAIN_STOP_RECORD);
 }
 
-export interface ReleaseTrainStopGhResult { status: number | null; stdout: string }
+interface ReleaseTrainStopGhResult { status: number | null; stdout: string }
 export type ReleaseTrainStopGhRunner = (args: string[], timeout: number) => ReleaseTrainStopGhResult;
-export interface ReleaseTrainStopDeps {
+interface ReleaseTrainStopDeps {
   home?: string;
   gh?: ReleaseTrainStopGhRunner;
   now?: () => Date;
@@ -672,7 +672,7 @@ export const RELEASE_GATE_RECEIPT = Object.freeze([
   ['Release suites (build + signing path)', 'any'],
 ] as const);
 
-export type ReleaseGateReceipt = 'green' | 'red' | 'pending' | 'unknown';
+type ReleaseGateReceipt = 'green' | 'red' | 'pending' | 'unknown';
 
 /** Green only when every receipt row is present. Missing or running is pending. A bad conclusion is red. */
 export function releaseGateReceipt(
@@ -1191,7 +1191,7 @@ async function ancestorReleaseMessage(read: (path: string) => Promise<unknown>, 
   return null;
 }
 
-export interface ReleasePrQueueState {
+interface ReleasePrQueueState {
   queued: boolean;
   /**
    * createdAt of the newest merge-queue removal, only when it is the latest

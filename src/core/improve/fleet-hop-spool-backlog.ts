@@ -94,7 +94,7 @@ const MAX_PROMPT_STATIONS = 6;
 /** The writer's schema tag on every spooled row's properties. */
 const HOP_SCHEMA = 'queue.v1';
 
-export interface FleetHopSpoolItemsOptions {
+interface FleetHopSpoolItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Spool override (default: fleetHopSpoolPath(), ~/.ashlr/telemetry/fleet-hop-spool.jsonl). */
@@ -164,7 +164,7 @@ function projectHop(parsed: unknown): FleetHopRow | null {
 // Fold — one pass over the spool tail
 // ---------------------------------------------------------------------------
 
-export interface FleetHopSpoolFold {
+interface FleetHopSpoolFold {
   /** Contract-valid pending rows — every one still awaits delivery confirmation. */
   hops: number;
   /** Of those, rows the writer marked test:true synthetic traffic. */
@@ -214,7 +214,7 @@ export function foldFleetHopSpool(texts: readonly string[]): FleetHopSpoolFold {
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface FleetHopSpoolCell {
+interface FleetHopSpoolCell {
   kind: 'fleet-hop-spool';
   /** Contract-valid pending rows in the retained tail. */
   hops: number;

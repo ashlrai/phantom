@@ -19,16 +19,16 @@ import { assertRepo, createPr, defaultGh, queuePrMerge, readViewer, type Gh } fr
 import { scrubSecrets } from '../util/scrub.js';
 import { FetchDeferredError, retryReads, type RetryOptions } from './retry.js';
 
-export const PUBLISH_RESUME_SCHEMA = 'publish.resume.v1';
-export const PUBLISH_ORPHANS_SCHEMA = 'publish.orphans.v1';
-export const PUBLISH_BRANCH_PREFIX = 'codex-bridge/';
-export const PUBLISH_UPSTREAM_OWNER = 'ashlrai';
+const PUBLISH_RESUME_SCHEMA = 'publish.resume.v1';
+const PUBLISH_ORPHANS_SCHEMA = 'publish.orphans.v1';
+const PUBLISH_BRANCH_PREFIX = 'codex-bridge/';
+const PUBLISH_UPSTREAM_OWNER = 'ashlrai';
 /** Same allowlist as the pinned publisher. */
 export const PUBLISH_REPOS = ['phantom', 'phantom-secrets', 'ashlr-plugin', 'locus', 'lexicon', 'ashlr-md', 'ashlr-stack'] as const;
-export const ORPHAN_WINDOW_MS = 48 * 3_600_000;
+const ORPHAN_WINDOW_MS = 48 * 3_600_000;
 const BRANCH = /^codex-bridge\/[A-Za-z0-9._-]{1,80}$/;
 
-export type PublishResumeStatus = 'opened' | 'already-open' | 'already-merged' | 'already-on-main' | 'missing' | 'deferred';
+type PublishResumeStatus = 'opened' | 'already-open' | 'already-merged' | 'already-on-main' | 'missing' | 'deferred';
 
 export interface PublishResumeResult {
   schema: typeof PUBLISH_RESUME_SCHEMA;
@@ -42,8 +42,8 @@ export interface PublishResumeResult {
   deferred?: { reason: string; attempts: number; retry: string };
 }
 
-export interface PublishOrphan { branch: string; sha: string; pushed_at: string; age_hours: number }
-export interface PublishOrphansResult {
+interface PublishOrphan { branch: string; sha: string; pushed_at: string; age_hours: number }
+interface PublishOrphansResult {
   schema: typeof PUBLISH_ORPHANS_SCHEMA;
   repo: string;
   window_hours: 48;
@@ -57,7 +57,7 @@ const get = async (gh: Gh, path: string): Promise<unknown> =>
   JSON.parse(await gh(['api', '-H', 'Accept: application/vnd.github+json', path]));
 
 /** `phantom` or `ashlrai/phantom` → `phantom`; anything outside the allowlist throws. */
-export function resolveRepoName(input = 'phantom'): string {
+function resolveRepoName(input = 'phantom'): string {
   const name = input.startsWith(`${PUBLISH_UPSTREAM_OWNER}/`) ? input.slice(PUBLISH_UPSTREAM_OWNER.length + 1) : input;
   if (!(PUBLISH_REPOS as readonly string[]).includes(name)) {
     throw new Error(`Repo "${input}" is not one of: ${PUBLISH_REPOS.join(', ')}.`);

@@ -26,7 +26,7 @@ function field(raw: string, min: number, max: number): number[] {
 }
 
 /** Convert only cron expressions representable without changing their calendar semantics. */
-export function cronToRrule(cron: string): string {
+function cronToRrule(cron: string): string {
   const parts = cron.trim().split(/\s+/);
   if (parts.length !== 5) return fail('Cron must have five fields: minute hour day-of-month month day-of-week.');
   const [minute, hour, day, month, weekday] = parts as [string, string, string, string, string];

@@ -115,7 +115,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The readLocalFleetSnapshot result shape, named for option and fold signatures. */
 export type LocalFleetRead = LocalFleetSnapshotRead;
 
-export interface LocalFleetItemsOptions {
+interface LocalFleetItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -132,7 +132,7 @@ export interface LocalFleetItemsOptions {
 // Fold (pure — no I/O)
 // ---------------------------------------------------------------------------
 
-export type LocalFleetCell =
+type LocalFleetCell =
   | { kind: 'unreadable'; reason: string }
   | {
       kind: 'runtime-down';

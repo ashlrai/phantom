@@ -15,7 +15,7 @@ import type { UniverseCampaignSeedIntent, UniverseCampaignSeedResult, UniverseRu
 class SeedStopped extends Error {
   constructor(readonly status: 'cancelled' | 'timed-out') { super('Seed evaluation stopped'); }
 }
-export interface CampaignSeedEvaluationOutcome { status: 'measured' | 'held'; reason: string | null }
+interface CampaignSeedEvaluationOutcome { status: 'measured' | 'held'; reason: string | null }
 const held = (reason: string): CampaignSeedEvaluationOutcome => ({ status: 'held', reason });
 
 /** No model reservation, trial, elite or generation is created by this operation. */

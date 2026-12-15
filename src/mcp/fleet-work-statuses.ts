@@ -18,8 +18,8 @@ import type {
 } from '../core/agents/bus-work-statuses-mcp.js';
 
 export type FleetWorkStatusesArgs = AgentBusWorkStatusesArgs;
-export type FleetWorkStatusesDeps = AgentBusWorkStatusesDeps;
-export type FleetWorkStatusesResult = AgentBusWorkStatusesResult;
+type FleetWorkStatusesDeps = AgentBusWorkStatusesDeps;
+type FleetWorkStatusesResult = AgentBusWorkStatusesResult;
 
 /** Validate MCP arguments into the shared work-status registry listing — the shared core parser. */
 export function parseFleetWorkStatusesArgs(args: Record<string, unknown>): FleetWorkStatusesArgs | null {

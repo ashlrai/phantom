@@ -104,7 +104,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema literal (batcher.TUNING_SCHEMA). */
 export const BATCH_TUNING_SCHEMA = 'dispatchd.batch-tuning.v1';
 /** Journal path under the runs dir: queue/batch-tuning.json, the writer's own location. */
-export const BATCH_TUNING_RELATIVE = join('queue', 'batch-tuning.json');
+const BATCH_TUNING_RELATIVE = join('queue', 'batch-tuning.json');
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const BATCH_TUNING_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** The writer's MIN_SIZE (batcher.py): the floor a pinned lane cannot tune below. */
@@ -112,9 +112,9 @@ export const BATCH_TUNING_FLOOR_SIZE = 2;
 /** The writer's MAX_SIZE (batcher.py): the cap a healthy lane cannot tune above. */
 export const BATCH_TUNING_MAX_SIZE = 10;
 /** Recurring bar: adverse moves inside the window before a lane earns an item. */
-export const BATCH_TUNING_MIN_ADVERSE = 3;
+const BATCH_TUNING_MIN_ADVERSE = 3;
 /** Recurring bar: distinct UTC days those adverse moves must span. */
-export const BATCH_TUNING_MIN_DAYS = 2;
+const BATCH_TUNING_MIN_DAYS = 2;
 /** Future-skew allowance on move timestamps, the sibling folds' clock-drift tolerance. */
 const BATCH_TUNING_FUTURE_SKEW_MS = 60_000;
 /** The document is a few KB at the writer's 20-move cap; anything past this is not its shape. */
@@ -127,7 +127,7 @@ const MAX_MOVES_PER_LANE = 200;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Items one call may emit; lane cells stay well under this. */
-export const BATCH_TUNING_MAX_ITEMS = 8;
+const BATCH_TUNING_MAX_ITEMS = 8;
 const BATCH_TUNING_ITEM_HARD_MAX = 25;
 
 const REASON_TIMEOUT = 'timeout';
@@ -137,7 +137,7 @@ const REASON_HOLD = /^hold completion \d+\.\d{2}$/;
 const ANY_REASON = /^(?:timeout|batch slower than single|completion \d+\.\d{2}|hold completion \d+\.\d{2})$/;
 
 /** One validated tuning move: when the reap landed, which way the size moved, and the writer's verdict. */
-export interface BatchTuningMove {
+interface BatchTuningMove {
   /** Move timestamp as epoch ms (the writer records epoch seconds). */
   tsMs: number;
   /** Size direction: grew, shrank, or held level (level moves only occur pinned at the floor). */
@@ -149,19 +149,19 @@ export interface BatchTuningMove {
 }
 
 /** A lane's validated tuning state: current size plus its retained move receipts. */
-export interface BatchTuningLane {
+interface BatchTuningLane {
   size: number;
   moves: BatchTuningMove[];
 }
 
 /** The validated document: lane name → tuning state, in the file's own lane order. */
-export interface BatchTuningDocument {
+interface BatchTuningDocument {
   lanes: Array<{ lane: string; state: BatchTuningLane }>;
   /** History rows skipped as malformed (prompt evidence: the tail may undercount). */
   malformedMoves: number;
 }
 
-export interface BatchTuningItemsOptions {
+interface BatchTuningItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/batch-tuning.json; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -177,7 +177,7 @@ export interface BatchTuningItemsOptions {
 }
 
 /** A lane that cleared the recurring bar: the recorded evidence behind one item. */
-export interface BatchTuningCell {
+interface BatchTuningCell {
   lane: string;
   /** The lane's recorded current size — always the floor for an emitted cell. */
   size: number;

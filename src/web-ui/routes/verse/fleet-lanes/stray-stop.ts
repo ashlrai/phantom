@@ -2,7 +2,7 @@ import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js
 import { ApiError, apiPost } from '../../../data/client.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
 
-export const STRAY_STOP_PATH = '/api/verse/fleet/control/stray-slots';
+const STRAY_STOP_PATH = '/api/verse/fleet/control/stray-slots';
 
 export async function postStrayStop(lane: string, job: string, pid: number): Promise<unknown> {
   const token = getMutationToken();

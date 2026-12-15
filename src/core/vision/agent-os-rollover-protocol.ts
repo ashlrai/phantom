@@ -85,12 +85,12 @@ export interface AgentOsEpochSourceTipV1 {
   bundleDigest: string;
 }
 
-export interface AgentOsEpochSnapshotTipV1 {
+interface AgentOsEpochSnapshotTipV1 {
   sequence: number;
   envelopeDigest: string;
 }
 
-export interface AgentOsEpochFirstSourceV1 {
+interface AgentOsEpochFirstSourceV1 {
   epochSequence: 1;
   bundleDigest: string;
   previousBundleDigest: string;
@@ -98,7 +98,7 @@ export interface AgentOsEpochFirstSourceV1 {
   policyGeneration: number;
 }
 
-export interface AgentOsEpochSnapshotBaseV1 {
+interface AgentOsEpochSnapshotBaseV1 {
   nextSequence: 1;
   previousEnvelopeDigest: string;
 }
@@ -432,7 +432,7 @@ export type AgentOsMonotonicAnchorCasResultV1 =
   | { state: 'unavailable' }
   | { state: 'indeterminate' };
 
-export type AgentOsRolloverOperationalStateV1 =
+type AgentOsRolloverOperationalStateV1 =
   | 'uncommissioned'
   | 'legacy-detected'
   | 'healthy'
@@ -445,7 +445,7 @@ export type AgentOsRolloverOperationalStateV1 =
   | 'capacity-exhausted'
   | 'degraded';
 
-export type AgentOsRolloverRecoveryActionV1 =
+type AgentOsRolloverRecoveryActionV1 =
   | 'none'
   | 'halt-writes'
   | 'prepare-rollover'
@@ -453,7 +453,7 @@ export type AgentOsRolloverRecoveryActionV1 =
   | 'recover-local-pointer'
   | 'run-first-observation';
 
-export type AgentOsRolloverBlockerV1 =
+type AgentOsRolloverBlockerV1 =
   | 'not-commissioned'
   | 'anchor-missing'
   | 'anchor-unavailable'
@@ -815,7 +815,7 @@ export interface AgentOsRolloverPreflightInputV1 extends AgentOsRolloverStatusIn
  * Exact closure tuple supplied by an authenticated ledger reader. It is not a
  * standalone authenticated artifact and carries no key or rollback assurance.
  */
-export interface AgentOsEpochClosureEvidenceV1 {
+interface AgentOsEpochClosureEvidenceV1 {
   epoch: number;
   epochHeadDigest: string;
   sourceTip: AgentOsEpochSourceTipV1;

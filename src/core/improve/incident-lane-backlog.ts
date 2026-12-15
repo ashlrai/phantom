@@ -101,7 +101,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const INCIDENT_LANE_BACKLOG_MAX_ITEMS = 8;
 const INCIDENT_LANE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const INCIDENT_LANE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const INCIDENT_LANE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds tolerate. */
 const INCIDENT_LANE_FUTURE_SKEW_MS = 60_000;
 /** In-window rows a cell needs before its outcome counts as recurring. */
@@ -137,7 +137,7 @@ const PREFIX_SCOPE = /^[a-g]$/;
 
 type CellKind = 'ended-silent' | 'ended-empty' | 'ended-other' | 'requeued' | 'reopened';
 
-export interface IncidentLaneItemsOptions {
+interface IncidentLaneItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/incident-lane.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -153,7 +153,7 @@ export interface IncidentLaneItemsOptions {
 }
 
 /** One validated journal row inside the evidence window. */
-export interface IncidentLaneRow {
+interface IncidentLaneRow {
   atMs: number;
   utcDay: string;
   /** Detector prefix letter (a–g) or 'other' when the key's shape is foreign. */
@@ -220,7 +220,7 @@ export function parseIncidentLaneJournal(text: string): { rows: IncidentLaneRow[
 }
 
 /** One evidence cell's recurring tally across the in-window rows. */
-export interface IncidentLaneCell {
+interface IncidentLaneCell {
   kind: CellKind;
   /** Detector prefix scope ('a'–'g', 'other', or 'all' for the silent-ending aggregate). */
   prefix: string;
@@ -237,7 +237,7 @@ export interface IncidentLaneCell {
 }
 
 /** Per-prefix windowed context tallies quoted inside prompts. */
-export interface IncidentLanePrefixTotals {
+interface IncidentLanePrefixTotals {
   launches: number;
   done: number;
   ended: number;
@@ -246,7 +246,7 @@ export interface IncidentLanePrefixTotals {
   closed: number;
 }
 
-export interface IncidentLaneFold {
+interface IncidentLaneFold {
   cells: IncidentLaneCell[];
   /** In-window rows that passed the row contract. */
   records: number;

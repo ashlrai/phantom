@@ -27,4 +27,3 @@ export const COMMS_AGENT_ROLE = {
   policies: ['comms-send-policy'],
 } as const;
 
-export const COMMS_SEND_POLICY_ID = COMMS_AGENT_ROLE.policies[0];

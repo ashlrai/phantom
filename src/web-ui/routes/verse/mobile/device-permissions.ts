@@ -38,7 +38,7 @@ import { useAuthPhase, useMutationHold } from '../../../data/hooks.js';
 
 export type ActPermission = 'unlocked' | 'locked' | 'unavailable';
 
-export interface DeviceScopes {
+interface DeviceScopes {
   read: boolean;
   act: boolean;
   /** How the transport names this device ("Mason's iPhone"), shown on More. */
@@ -57,7 +57,7 @@ export interface DevicePermissions {
   deviceLabel: string | null;
 }
 
-export interface PermissionInput {
+interface PermissionInput {
   authenticated: boolean;
   /** Bootstrap's `dispatchEnabled`; null while it has not answered. */
   dispatchEnabled: boolean | null;
@@ -112,14 +112,14 @@ export function useDevicePermissions(dispatchEnabled: boolean | null): DevicePer
 // Step-up (transport seam)
 // ---------------------------------------------------------------------------
 
-export interface StepUpRequest {
+interface StepUpRequest {
   /** The button the operator pressed: "Land", "Stop the fleet". */
   action: string;
   /** Cannot be undone from the phone (a merge, a veto, the kill switch). */
   irreversible: boolean;
 }
 
-export type StepUpProvider = (request: StepUpRequest) => Promise<boolean>;
+type StepUpProvider = (request: StepUpRequest) => Promise<boolean>;
 
 let stepUp: StepUpProvider | null = null;
 

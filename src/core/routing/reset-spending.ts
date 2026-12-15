@@ -132,7 +132,7 @@ export function nextResetSpendingWake(status: ResetSpendingStatus, nowMs: number
 }
 
 /** Reset-calendar projection: per-pool required pace plus the spend lane order. */
-export interface ResetCalendarStatus {
+interface ResetCalendarStatus {
   checkedAt: string;
   /** Percent used the calendar aims to land on at each reset. */
   targetUsedPercent: number;

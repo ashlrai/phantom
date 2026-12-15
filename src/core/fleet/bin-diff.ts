@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 
-export type BinDiffState = 'in-sync' | 'drifted' | 'missing' | 'pinned';
-export interface BinDiffEntry {
+type BinDiffState = 'in-sync' | 'drifted' | 'missing' | 'pinned';
+interface BinDiffEntry {
   file: string;
   source: string;
   status: BinDiffState;
@@ -11,7 +11,7 @@ export interface BinDiffEntry {
   liveSha256: string | null;
 }
 
-export interface ManifestFile { src?: unknown; name?: unknown; root?: unknown; class?: unknown; sha256?: unknown }
+interface ManifestFile { src?: unknown; name?: unknown; root?: unknown; class?: unknown; sha256?: unknown }
 
 /** The `files` array of fleet/manifest.json; throws on a malformed manifest. */
 export async function readManifestFiles(repo: string): Promise<ManifestFile[]> {

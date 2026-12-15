@@ -25,7 +25,7 @@ export const VERSE_LEADER_ATTACHMENT_PATH = '/api/verse/leader/attachment';
 export const LEADER_ATTACHMENT_MAX_BYTES = 8 * 1024 * 1024;
 
 const EXT = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' } as const;
-export type AttachmentType = keyof typeof EXT;
+type AttachmentType = keyof typeof EXT;
 /** Extension → declared Content-Type, the inverse of EXT (the read route's lookup). */
 export const MIME_BY_EXT = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' } as const satisfies Record<string, AttachmentType>;
 /** The stored name shape: sha256-first-16 plus the extension its magic declared. */

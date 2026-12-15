@@ -132,7 +132,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The `[src:… id:…]` marker's own id alphabet (inboxAckEntry) — anything else is never quoted. */
 const ENTRY_ID_RE = /^[A-Za-z0-9._:-]{1,64}$/;
 
-export interface InboxAcksItemsOptions {
+interface InboxAcksItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding leader/MASON-INBOX.md and queue/inbox-acks.jsonl; default $ASHLR_RUNS_DIR else ~/.ashlr-runs (the reader's own resolution). */
@@ -145,7 +145,7 @@ export interface InboxAcksItemsOptions {
   limit?: number;
 }
 
-export interface InboxAckTally {
+interface InboxAckTally {
   /** Sanitized recorded text (a channel, reason or 'unknown'). */
   text: string;
   count: number;
@@ -176,7 +176,7 @@ export interface InboxAckCell {
   pendingUpperBound: boolean;
 }
 
-export interface InboxAckFoldResult {
+interface InboxAckFoldResult {
   cells: InboxAckCell[];
   /** Pending/no-channel rows whose entry timestamp could not be parsed — never aged, never counted. */
   unstamped: number;

@@ -109,14 +109,14 @@ export const LOCAL_NOT_APPLICABLE =
 export type WindowTone = 'ok' | 'warn' | 'danger';
 
 /** Provenance of a measured window, shown to the operator as a source line. */
-export type WindowSource = 'account-observation' | 'subscription-tracker';
+type WindowSource = 'account-observation' | 'subscription-tracker';
 
 export const WINDOW_SOURCE_LABEL: Record<WindowSource, string> = {
   'account-observation': 'from this account’s observed windows',
   'subscription-tracker': 'from the subscription tracker',
 };
 
-export interface MeasuredWindow {
+interface MeasuredWindow {
   id: string;
   label: string;
   /** 0–100, clamped. Never synthesized — only ever a real reading. */
@@ -126,7 +126,7 @@ export interface MeasuredWindow {
   tone: WindowTone;
 }
 
-export type WindowSignal =
+type WindowSignal =
   | {
       kind: 'measured';
       source: WindowSource;
@@ -456,13 +456,13 @@ export function buildDailySpendSeries(observation: DaemonObservation | undefined
 // GET /api/verse/control — defensive projection
 // ---------------------------------------------------------------------------
 
-export interface ConfiguredFoundryLimit {
+interface ConfiguredFoundryLimit {
   engine: string;
   window: string;
   max: number;
 }
 
-export interface VerseControlProjection {
+interface VerseControlProjection {
   available: boolean;
   reason: string | null;
   dailyBudgetUsd: number | null;

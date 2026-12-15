@@ -42,7 +42,7 @@ export async function readKeyFile(path: string | undefined): Promise<Map<string,
   return keys;
 }
 
-export async function readKeychainKey(id: string, exec: KeychainExec = defaultKeychain): Promise<string | null> {
+async function readKeychainKey(id: string, exec: KeychainExec = defaultKeychain): Promise<string | null> {
   if (process.env.PHANTOM_FORUM_KEYCHAIN !== '1' || process.platform !== 'darwin' || !isAgentId(id)) return null;
   try {
     const output = (await exec(['find-generic-password', '-s', 'phantom-forum-agent', '-a', id, '-w'])).trim();

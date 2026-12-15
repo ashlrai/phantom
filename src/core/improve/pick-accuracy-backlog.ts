@@ -93,7 +93,7 @@ import { GRADE_WINDOWS, type GradeWindow } from '../fleet/pick-grader.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; two windows × two kinds bounds the set at four. */
-export const PICK_ACCURACY_BACKLOG_MAX_ITEMS = 4;
+const PICK_ACCURACY_BACKLOG_MAX_ITEMS = 4;
 const PICK_ACCURACY_ITEM_HARD_MAX = 25;
 /**
  * A cell needs this many valid in-window grades before a rate means
@@ -104,7 +104,7 @@ export const PICK_ACCURACY_MIN_GRADES = 12;
 /** Distinct UTC days the in-window evidence must span — recurring means recorded across days. */
 export const PICK_ACCURACY_MIN_DAYS = 2;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const PICK_ACCURACY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PICK_ACCURACY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds apply. */
 const PICK_ACCURACY_FUTURE_SKEW_MS = 300_000;
 /**
@@ -114,7 +114,7 @@ const PICK_ACCURACY_FUTURE_SKEW_MS = 300_000;
  */
 const PICK_ACCURACY_TAIL_BYTES = 16 * 1024 * 1024;
 /** Hit rate below this is worse than an uninformative 50/50 call. */
-export const PICK_ACCURACY_HIT_FLOOR = 0.5;
+const PICK_ACCURACY_HIT_FLOOR = 0.5;
 /**
  * Mean |predicted − realized| at or above this is no better than a
  * predictor that ignores its inputs: for two independent uniform [0,1]
@@ -122,7 +122,7 @@ export const PICK_ACCURACY_HIT_FLOOR = 0.5;
  * "no signal" bound — a conservative bar that only fires on clearly
  * miscalibrated scores, never on ordinary spread.
  */
-export const PICK_ACCURACY_MAE_BAR = 0.4;
+const PICK_ACCURACY_MAE_BAR = 0.4;
 /** Pick ids are never quoted in prompts (they carry queue identities); counted only. */
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -133,7 +133,7 @@ const GRADE_WINDOW_IDS = Object.keys(GRADE_WINDOWS) as GradeWindow[];
 
 type AccuracyKind = 'anti-predictive' | 'uncalibrated';
 
-export interface PickAccuracyItemsOptions {
+interface PickAccuracyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home for the default grades journal (default: os.homedir()). */
@@ -166,7 +166,7 @@ const isoOrNull = (ms: number | null): string | null => (ms === null ? null : ne
 // ---------------------------------------------------------------------------
 
 /** Per-window accuracy tallies over the in-window valid grades. */
-export interface WindowAccuracy {
+interface WindowAccuracy {
   window: GradeWindow;
   /** Valid in-window grade rows. */
   grades: number;
@@ -184,7 +184,7 @@ export interface WindowAccuracy {
   newestMs: number | null;
 }
 
-export interface PickAccuracyFold {
+interface PickAccuracyFold {
   /** Valid grade rows parsed across all windows (in- and out-of-window). */
   rows: number;
   /** Non-blank lines that were not usable grade rows. */
@@ -279,7 +279,7 @@ export function foldPickAccuracyJournal(text: string, nowMs: number): PickAccura
 }
 
 /** One adverse accuracy cell: a (window, kind) pair that cleared the bars. */
-export interface AccuracyCell {
+interface AccuracyCell {
   kind: AccuracyKind;
   window: GradeWindow;
   stat: WindowAccuracy;

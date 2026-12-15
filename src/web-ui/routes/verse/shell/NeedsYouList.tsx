@@ -55,7 +55,7 @@ const SOURCE_WORD: Readonly<Record<NeedsYouItem['source'], string>> = {
   accounts: 'Account',
 };
 
-export interface NeedsYouListProps {
+interface NeedsYouListProps {
   items: readonly NeedsYouItem[];
   selectedId: string | null;
   onSelect: (id: string) => void;

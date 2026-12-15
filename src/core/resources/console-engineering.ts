@@ -32,7 +32,7 @@ export interface ResourceConsoleEngineeringCatalog {
   schemaVersion: 1;
   enrollments: Array<{ id: string; projectId: string; graphId: string; graphRoot: string; host: FirmEngineeringControlHost }>;
 }
-export interface ResourceConsoleEngineeringOwnerOptions {
+interface ResourceConsoleEngineeringOwnerOptions {
   /** Synchronous mission ownership/deadline veto, including already running work. */
   isExecutionStopped?: () => boolean;
   catalog?: ResourceConsoleEngineeringCatalog;
@@ -65,7 +65,7 @@ export interface ResourceConsoleEngineeringOwner {
   cancel(id: string): ResourceConsoleEngineeringJob;
   close(): Promise<void>;
 }
-export interface ResourceConsoleEngineeringLaunchControls {
+interface ResourceConsoleEngineeringLaunchControls {
   signal?: AbortSignal;
   /** Must be writer-safe: no graph/controller/campaign ledger reads. */
   isExecutionStopped?: () => boolean;
@@ -144,7 +144,7 @@ function readEngineeringOwnership(value: Pick<ResourceConsoleEngineeringPrepared
   return { launch, cancel };
 }
 
-export interface ResourceConsoleEngineeringGraphCompletion {
+interface ResourceConsoleEngineeringGraphCompletion {
   enrollmentId: string; enrollmentDigest: string; graphId: string; definitionDigest: string;
   graphDigest: string; ownershipDigest: string; launchedAt: string; deadlineAt: string;
 }

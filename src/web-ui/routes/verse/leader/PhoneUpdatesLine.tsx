@@ -10,8 +10,8 @@ import type { QueryDef } from '../../../data/queries.js';
 import type { OwnerLiveStatusV1 } from '../../../../core/comms/owner-live-status.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 
-export const OWNER_LIVE_PATH = '/api/verse/fleet/runs/owner-live';
-export const ownerLiveQuery: QueryDef<OwnerLiveStatusV1 | null> = {
+const OWNER_LIVE_PATH = '/api/verse/fleet/runs/owner-live';
+const ownerLiveQuery: QueryDef<OwnerLiveStatusV1 | null> = {
   key: 'owner-live-status',
   fetch: async signal => {
     const body = await apiGet<Partial<OwnerLiveStatusV1>>(OWNER_LIVE_PATH, signal);

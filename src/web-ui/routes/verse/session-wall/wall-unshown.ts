@@ -8,7 +8,7 @@
  */
 import type { SessionWallRead, WallScope } from './session-wall-model.js';
 
-export interface UnshownNotice {
+interface UnshownNotice {
   /** `warn` when a session that is running, or whose state is not known, is off screen. */
   tone: 'warn' | 'plain';
   text: string;

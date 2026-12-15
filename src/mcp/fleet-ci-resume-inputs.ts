@@ -38,14 +38,14 @@ export interface FleetCiResumeInputsArgs {
   head: string;
 }
 
-export interface FleetCiResumeInputsDeps {
+interface FleetCiResumeInputsDeps {
   /** Repository root the planner inspects; default the server process cwd (test seam). */
   cwd?: string;
   /** Git runner; default the production runner inside planCiResumeInputs (test seam). */
   git?: GitRunner;
 }
 
-export interface FleetCiResumeInputsV1 {
+interface FleetCiResumeInputsV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

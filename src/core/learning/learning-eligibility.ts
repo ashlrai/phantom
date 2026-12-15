@@ -41,7 +41,7 @@ export type LearningEligibilityRefusalCode =
   | 'denominator-incomplete'
   | 'selection-propensity-unavailable';
 
-export interface LearningEligibilityStagesV1 {
+interface LearningEligibilityStagesV1 {
   dispatch: 'observed';
   proposal: 'observed' | 'not-produced' | 'missing';
   verification: 'passed' | 'failed' | 'missing';
@@ -50,7 +50,7 @@ export interface LearningEligibilityStagesV1 {
   postMerge: 'adverse' | 'inconclusive' | 'unobserved';
 }
 
-export interface LearningEligibilityMemberV1 {
+interface LearningEligibilityMemberV1 {
   subjectDigest: string;
   proposalDigest?: string;
   terminalOutcome: TrajectoryTerminalOutcome;
@@ -61,7 +61,7 @@ export interface LearningEligibilityMemberV1 {
   recursiveLearningEligible: false;
 }
 
-export interface LearningEligibilityProjectionV1 {
+interface LearningEligibilityProjectionV1 {
   schemaVersion: 1;
   authority: 'observation-only';
   policyVersion: typeof LEARNING_ELIGIBILITY_POLICY_VERSION;
@@ -77,7 +77,7 @@ export interface LearningEligibilityProjectionV1 {
   members: LearningEligibilityMemberV1[];
 }
 
-export interface LearningEligibilityProjectionInput {
+interface LearningEligibilityProjectionInput {
   records: readonly TrajectoryRecord[];
   population?: PostMergePopulationV2;
   trajectorySourceComplete: boolean;

@@ -2,7 +2,7 @@
  * "unknown" stays "unknown": a missing or unavailable reading is never shown as 0 or offline. */
 import { formatAge } from './runtime-identity-model.js';
 
-export interface DotEvidenceRow { label: string; text: string; tone?: 'warn' | 'unknown' }
+interface DotEvidenceRow { label: string; text: string; tone?: 'warn' | 'unknown' }
 export interface DotEvidenceView { generatedAt: string; rows: DotEvidenceRow[]; missing: string[] }
 
 const MISSING_TEXT: Record<string, string> = {

@@ -57,7 +57,7 @@ export interface AgentWorkTransitionV1 {
   observedAt: string;
 }
 
-export interface AgentWorkTransitionDraftV1 {
+interface AgentWorkTransitionDraftV1 {
   phase: AgentWorkPhaseV1;
   transition: AgentWorkTransitionCodeV1;
   trigger: AgentWorkTriggerV1;
@@ -65,7 +65,7 @@ export interface AgentWorkTransitionDraftV1 {
   observedAt: string;
 }
 
-export interface AgentWorkTransitionSequenceProjectionV1 {
+interface AgentWorkTransitionSequenceProjectionV1 {
   state: 'available' | 'withheld';
   transitions: AgentWorkTransitionV1[];
 }

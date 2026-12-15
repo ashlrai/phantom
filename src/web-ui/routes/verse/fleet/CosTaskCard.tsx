@@ -7,7 +7,7 @@ import { approveCosTask, cosTaskLine, isCosRouteAbsent, readCosTask, reconcileCo
 export const COS_LAST_KEY = 'phantom.cosTask.last';
 const POLL_MS = 15_000;
 
-export function rememberCosTask(id: string): void {
+function rememberCosTask(id: string): void {
   try { window.localStorage.setItem(COS_LAST_KEY, id); } catch { /* Storage can be unavailable. */ }
 }
 export function lastCosTask(): string | null {

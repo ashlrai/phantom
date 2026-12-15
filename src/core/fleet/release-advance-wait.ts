@@ -3,10 +3,10 @@ import { advanceReleaseCandidate, type ReleaseAdvanceReport } from './release-ad
 import { advanceReleaseCandidateOnce, type ReleaseAdvanceOnceReport } from './release-advance-once.js';
 import type { GitRunner } from '../verse/git-ops.js';
 
-export type WaitStop = 'attested' | 'published' | 'planned' | 'blocked' | 'refused' | 'unavailable' | 'timeout' | 'aborted';
+type WaitStop = 'attested' | 'published' | 'planned' | 'blocked' | 'refused' | 'unavailable' | 'timeout' | 'aborted';
 /** Serialized-dispatch truth from the once lock path; the advance evidence stays in `latest`. */
-export type WaitSerialization = Pick<ReleaseAdvanceOnceReport, 'outcome' | 'reason' | 'lock' | 'receipt'>;
-export interface ReleaseAdvanceWaitReport {
+type WaitSerialization = Pick<ReleaseAdvanceOnceReport, 'outcome' | 'reason' | 'lock' | 'receipt'>;
+interface ReleaseAdvanceWaitReport {
   version: 1;
   stopReason: WaitStop;
   observations: number;

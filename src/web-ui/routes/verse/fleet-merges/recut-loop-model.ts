@@ -1,4 +1,4 @@
-export interface RecutLoopView { off: boolean; lastTickAt: string | null }
+interface RecutLoopView { off: boolean; lastTickAt: string | null }
 
 export function narrowRecutLoop(raw: unknown): RecutLoopView | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;

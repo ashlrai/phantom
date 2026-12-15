@@ -79,7 +79,7 @@ export function aggregateOutcomes(outcomes: readonly SeatOutcome[], nowMs: numbe
   return table;
 }
 
-export interface LearnedTilt {
+interface LearnedTilt {
   /** Added to the seat's ranking position: NEGATIVE moves it up. 0 = no evidence. */
   tilt: number;
   /** "you've rated Codex well for reviews (4 of 5 up)" — null when no tilt. */

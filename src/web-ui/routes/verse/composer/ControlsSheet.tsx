@@ -24,7 +24,7 @@ const RunInCloudAction = lazy(() => import('../cloud/RunInCloudAction.js').then(
 const RunInDevinAction = lazy(() => import('../devin/RunInDevinAction.js').then((m) => ({ default: m.RunInDevinAction })));
 const UsePlaybookAction = lazy(() => import('../playbooks/UsePlaybookAction.js').then((m) => ({ default: m.UsePlaybookAction })));
 
-export interface ControlsSheetProps {
+interface ControlsSheetProps {
   open: boolean;
   onClose: () => void;
   children: ReactNode;

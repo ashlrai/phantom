@@ -28,7 +28,7 @@
 import { useEffect, useRef } from 'react';
 
 /** What a palette argument (Tab) filled in, or what a caller passes along. */
-export interface CommandArgument {
+interface CommandArgument {
   kind: 'seat' | 'project' | 'section' | 'session';
   id: string;
   label: string;
@@ -41,7 +41,7 @@ export interface CommandInvocation {
 }
 
 /** Return false to decline (the next handler is asked); anything else = handled. */
-export type CommandHandler = (invocation: CommandInvocation) => void | boolean;
+type CommandHandler = (invocation: CommandInvocation) => void | boolean;
 
 const handlers = new Map<string, CommandHandler[]>();
 

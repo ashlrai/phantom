@@ -4,12 +4,12 @@
  * body is rejected whole rather than shown as a partial (or empty) list, and
  * every string renders as plain text.
  */
-export const LEADER_FILE_PREVIEW_MAX = 240;
+const LEADER_FILE_PREVIEW_MAX = 240;
 
-export interface LeaderFile { name: string; size: number; modifiedAt: string; preview: string }
-export type LeaderFilesState = 'unavailable' | 'absent';
+interface LeaderFile { name: string; size: number; modifiedAt: string; preview: string }
+type LeaderFilesState = 'unavailable' | 'absent';
 export interface LeaderFilesResponse { v: 1; observedAt: string; files: LeaderFile[]; state?: LeaderFilesState }
-export interface LeaderFileRow { key: string; label: string; age: string; size: string; preview: string }
+interface LeaderFileRow { key: string; label: string; age: string; size: string; preview: string }
 
 const record = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const isTime = (x: unknown): x is string => typeof x === 'string' && Number.isFinite(Date.parse(x));

@@ -5,7 +5,7 @@
 import type { HostLoadItem } from './host-load.js';
 
 export const HOST_TOP_SCHEMA = 'host.top.v1';
-export type HostTopAction = 'quit' | 'stop' | 'wait' | 'lower-lanes';
+type HostTopAction = 'quit' | 'stop' | 'wait' | 'lower-lanes';
 const round1 = (value: number): number => Math.round(value * 10) / 10;
 const QUIT_UNUSED = 'quit it if you are not using it';
 /** `says` starts the plain line ("Docker is using ..."); `advice` ends it. No advice means nothing is ever suggested. */
@@ -58,7 +58,7 @@ export interface HostTopReport {
 /** The free-disk floor the trend measures to, in GB: the same reuse-only line as the fleet's disk guards. */
 export const HOST_DISK_FLOOR_GB = 100;
 /** Reaching the floor in fewer hours than this is a warning. */
-export const HOST_DISK_WARN_HOURS = 12;
+const HOST_DISK_WARN_HOURS = 12;
 /** A change smaller than this many GB per hour reads as holding steady. */
 const HOST_DISK_FLAT_GB_PER_HOUR = 0.1;
 
@@ -127,7 +127,7 @@ const diskHoursWords = (hours: number): string =>
   hours < 1 ? 'under an hour' : `about ${hours < 10 ? Math.round(hours * 10) / 10 : Math.round(hours)} hours`;
 
 /** The free-disk part of the host line. Unknown is said as unknown. */
-export function describeHostDisk(disk: HostDiskTrend | null | undefined): string {
+function describeHostDisk(disk: HostDiskTrend | null | undefined): string {
   if (!disk || disk.freeGb === null) return 'free disk unknown';
   const free = `${disk.freeGb} GB`;
   if (disk.direction === 'unknown') return `free disk ${free}, no trend yet`;

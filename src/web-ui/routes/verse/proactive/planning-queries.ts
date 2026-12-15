@@ -8,8 +8,8 @@ import type { ProactiveResourceEvidenceResponse, ProactiveResourceEvidenceRow } 
 import { apiGet, apiPost } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export const PLANNING_PATH = '/api/verse/proactive-agents/planning';
-export const RESOURCE_EVIDENCE_KEY = 'verse-proactive-resource-evidence';
+const PLANNING_PATH = '/api/verse/proactive-agents/planning';
+const RESOURCE_EVIDENCE_KEY = 'verse-proactive-resource-evidence';
 function text(value: unknown): value is string { return typeof value === 'string'; }
 function nullableText(value: unknown): value is string | null { return value === null || text(value); }
 function strings(value: unknown): value is string[] { return Array.isArray(value) && value.every(text); }
@@ -57,8 +57,8 @@ export interface ReleaseReadinessResponse {
   notes: string[]; releaseAuthorized: false;
 }
 export type PlanningCommand = Exclude<RoutingLabCommand, { kind: 'preview' }> | { kind: 'preview'; requestId: string; expectedRevision: number; taskId: string };
-export const PLANNING_KEY = 'verse-proactive-planning-lab';
-export const RELEASE_READINESS_KEY = 'verse-proactive-release-readiness';
+const PLANNING_KEY = 'verse-proactive-planning-lab';
+const RELEASE_READINESS_KEY = 'verse-proactive-release-readiness';
 function validEvaluation(value: unknown): value is RoutingLabEvaluation {
   if (!value || typeof value !== 'object') return false;
   const row = value as RoutingLabEvaluation;

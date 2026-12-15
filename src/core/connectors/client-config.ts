@@ -7,10 +7,10 @@
 import { stringify } from 'smol-toml';
 import { assertMetadata, ConnectorError, readProfile, name as nameSchema } from './profile.js';
 
-export const CLIENTS = ['claude', 'cursor', 'codex'] as const;
+const CLIENTS = ['claude', 'cursor', 'codex'] as const;
 export type Client = typeof CLIENTS[number];
 type Server = { command: string; args: string[] } | { type?: 'http'; url: string };
-export interface ClientConfig {
+interface ClientConfig {
   client: Client;
   lane: string;
   format: 'json' | 'toml';

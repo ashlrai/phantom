@@ -11,7 +11,7 @@ import { INBOX_MAX_CHARS } from './mason-inbox.js';
 
 const LOCAL_OPERATOR = 'local-operator';
 
-export type AppSteerResult =
+type AppSteerResult =
   | { ok: true; status: 'accepted' | 'duplicate'; channel: 'cli'; dedupeKey: string; at: string; publish: string }
   | { ok: false; reason: string };
 

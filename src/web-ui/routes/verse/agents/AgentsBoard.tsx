@@ -470,7 +470,7 @@ interface CardViewProps {
   onToggleSelect: () => void;
 }
 
-export function CardView({ card, now, active, selected, onFocus, onOpen, onDetails, onToggleSelect }: CardViewProps) {
+function CardView({ card, now, active, selected, onFocus, onOpen, onDetails, onToggleSelect }: CardViewProps) {
   const time = card.startedAt ? elapsedLabel(card.startedAt, now) : agoLabel(card.updatedAt, now);
   const ci = ciLabel(card);
   const tone = spendTone(card.spend);

@@ -85,7 +85,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const DISPATCHD_HEALTH_MAX_ITEMS = 8;
+const DISPATCHD_HEALTH_MAX_ITEMS = 8;
 const DISPATCHD_HEALTH_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const DISPATCHD_HEALTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -95,7 +95,7 @@ export const DISPATCHD_HEALTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * than the evaluation time is corrupt or replayed evidence and never
  * reaches a cell.
  */
-export const DISPATCHD_HEALTH_FUTURE_SKEW_MS = 60_000;
+const DISPATCHD_HEALTH_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
 export const DISPATCHD_HEALTH_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -106,7 +106,7 @@ export const DISPATCHD_HEALTH_MIN_DAYS = 2;
  * rare next to the tick telemetry, so the window is normally covered
  * whole; truncation is stated as a lower bound when it is not.
  */
-export const DISPATCHD_HEALTH_TAIL_BYTES = 8 * 1024 * 1024;
+const DISPATCHD_HEALTH_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -121,7 +121,7 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export type DispatchdHealthKind =
+type DispatchdHealthKind =
   | 'job-watchdog' | 'batch-reap' | 'metric-finish'
   | 'autobackoff' | 'authbackoff'
   | 'autopilot-disk-level' | 'fleet-controller-plan' | 'fleet-controller-state'
@@ -129,7 +129,7 @@ export type DispatchdHealthKind =
   | 'disk-maintenance' | 'worktree-maintenance';
 
 /** One validated degradation line inside the dispatchd.log tail. */
-export interface DispatchdHealthRow {
+interface DispatchdHealthRow {
   atMs: number;
   utcDay: string;
   kind: DispatchdHealthKind;
@@ -349,7 +349,7 @@ export function parseDispatchdHealthLog(text: string): DispatchdHealthRow[] {
 // ---------------------------------------------------------------------------
 
 /** One recurring degradation cell inside the window. */
-export interface DispatchdHealthCell {
+interface DispatchdHealthCell {
   kind: DispatchdHealthKind;
   /** Lane name for lane-keyed kinds; null otherwise. */
   lane: string | null;
@@ -366,7 +366,7 @@ export interface DispatchdHealthCell {
 }
 
 /** The fold's output: cells keyed 'kind' or 'kind:lane'. */
-export interface DispatchdHealthFold {
+interface DispatchdHealthFold {
   cells: Map<string, DispatchdHealthCell>;
 }
 
@@ -481,7 +481,7 @@ function cellItem(cell: DispatchdHealthCell, repo: string, truncated: boolean): 
   };
 }
 
-export interface DispatchdHealthItemsOptions {
+interface DispatchdHealthItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Log override (default: <runsDir>/dispatchd.log). */

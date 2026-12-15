@@ -15,7 +15,7 @@ import { dotReplyAge, type DotReplyAgeRead } from './DotReplyAge.model.js';
 export const DOT_REPLY_AGE_PATH = '/api/verse/comms/teammate-reply-age';
 
 /** The route may not be served by this build; a 404 means "unknown", never an error state. */
-export const dotReplyAgeQuery: QueryDef<DotReplyAgeRead | null> = {
+const dotReplyAgeQuery: QueryDef<DotReplyAgeRead | null> = {
   key: 'verse-comms-teammate-reply-age',
   fetch: async signal => {
     try {

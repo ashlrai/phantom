@@ -92,7 +92,7 @@ import type { HostDiskSample } from '../fleet/host-top-view.js';
 import { readSource, type Source } from '../fleet/runs-parked-queue.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const DISK_MAX_ITEMS = 2;
+const DISK_MAX_ITEMS = 2;
 const DISK_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: seven days, the same convention the friction,
@@ -124,7 +124,7 @@ const DISK_SAMPLE_MAX_BYTES = 5 * 1024 * 1024;
 const HOUR_S = 3600;
 const HOUR_MS = 3_600_000;
 
-export interface DiskItemsOptions {
+interface DiskItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/host-disk-samples.json and queue/disk-growth-history.json; $ASHLR_RUNS_DIR wins when set. */
@@ -138,7 +138,7 @@ export interface DiskItemsOptions {
 }
 
 /** One sample file's read state plus its parsed rows; 'invalid' is a readable body that is not the {at, free_gb} array contract. */
-export type DiskSourceState = Source | 'invalid';
+type DiskSourceState = Source | 'invalid';
 
 export interface DiskSampleSource {
   /** Queue-relative file name, for evidence and prompts. */
@@ -151,7 +151,7 @@ export interface DiskSampleSource {
 }
 
 /** Recurring-hour tally for one evidence axis: qualifying buckets and the days they span. */
-export interface DiskHourEvidence {
+interface DiskHourEvidence {
   /** Distinct judged hour buckets closing on the axis's verdict inside the window. */
   hours: number;
   /** Distinct UTC days those buckets fall on. */
@@ -159,7 +159,7 @@ export interface DiskHourEvidence {
 }
 
 /** The fold's measured evidence; every count is over in-window merged rows only. */
-export interface DiskEvidence {
+interface DiskEvidence {
   /** Valid merged samples inside the window (deduped by timestamp across both files). */
   samples: number;
   /** Rows that failed the sample contract in either file, plus unparseable bodies. */

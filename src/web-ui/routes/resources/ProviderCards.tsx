@@ -1,8 +1,6 @@
-import { useEffect } from 'react';
 import { buildProviderCards, type ProviderCard } from '../../../core/fabric/provider-cards.js';
 import type { PoolResourceView, ResourceView } from '../../../core/fabric/resource-view.js';
 import { apiGet } from '../../data/client.js';
-import { useQuery, useRefetch } from '../../data/hooks.js';
 import type { QueryDef } from '../../data/queries.js';
 import { BurnDown } from '../../components/charts/BurnDown.js';
 import { Meter } from '../../components/primitives/Meter.js';
@@ -47,7 +45,7 @@ function PoolRow({ pool, generatedAt }: { pool: PoolResourceView; generatedAt: s
   </li>;
 }
 
-export function ProviderCardView({ card, generatedAt }: { card: ProviderCard; generatedAt: string }) {
+function ProviderCardView({ card, generatedAt }: { card: ProviderCard; generatedAt: string }) {
   return <article className={styles.card} aria-label={`${card.label} capacity`}>
     <header className={styles.cardHeader}>
       <span className={styles.mark}><BrandMark brand={card.provider} size={18} title={`${card.label} mark`} /></span>
@@ -71,12 +69,3 @@ export function ProviderCards({ view }: { view: ResourceView }) {
   </div>;
 }
 
-export function useResourceView(intervalMs = 15_000) {
-  const query = useQuery(resourceViewQuery);
-  const refetch = useRefetch(resourceViewQuery);
-  useEffect(() => {
-    const timer = window.setInterval(refetch, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [refetch, intervalMs]);
-  return query;
-}

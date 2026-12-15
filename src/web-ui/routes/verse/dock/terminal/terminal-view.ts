@@ -18,7 +18,7 @@
  */
 import type { ITheme, Terminal as XtermTerminal } from '@xterm/xterm';
 
-export interface TerminalViewDisposable {
+interface TerminalViewDisposable {
   dispose(): void;
 }
 
@@ -135,7 +135,7 @@ export const createXtermView: TerminalViewFactory = async (opts) => {
 // ---------------------------------------------------------------------------
 
 /** ITheme key → the custom property TerminalPane.module.css declares for it. */
-export const TERMINAL_THEME_VARS: Readonly<Record<keyof Omit<ITheme, 'extendedAnsi'>, string>> = {
+const TERMINAL_THEME_VARS: Readonly<Record<keyof Omit<ITheme, 'extendedAnsi'>, string>> = {
   foreground: '--term-fg',
   background: '--term-bg',
   cursor: '--term-cursor',
@@ -172,7 +172,7 @@ let canvasCtx: CanvasRenderingContext2D | null | undefined;
  * accepts every syntax the browser does (hsl, color-mix, oklch) and the pixel
  * is plain sRGB, which is what xterm parses. Falls back to the input.
  */
-export function normalizeCssColor(value: string): string {
+function normalizeCssColor(value: string): string {
   if (typeof document === 'undefined') return value;
   if (canvasCtx === undefined) {
     try {

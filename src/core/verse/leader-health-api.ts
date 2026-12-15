@@ -18,7 +18,7 @@ import type { VerseApiContext } from './verse-api.js';
 export const VERSE_LEADER_HEALTH_PATH = '/api/verse/leader/health';
 export const LEADER_HEALTH_MIN_INTERVAL_MS = 15_000;
 
-export type LeaderHealthRoute = (ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, method: string) => Promise<boolean>;
+type LeaderHealthRoute = (ctx: VerseApiContext, req: IncomingMessage, res: ServerResponse, method: string) => Promise<boolean>;
 
 export function createLeaderHealthRoute(
   read: () => Promise<FleetLeaderHealth> = () => readFleetLeaderHealth(),

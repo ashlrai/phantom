@@ -113,17 +113,17 @@ import {
 export const SESSION_OUTCOME_BACKLOG_MAX_ITEMS = 8;
 const SESSION_OUTCOME_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling telemetry feeds anchor on. */
-export const SESSION_OUTCOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_OUTCOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds tolerate. */
 const SESSION_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /** Ended sessions an agent needs in-window before its non-success share means anything. */
-export const SESSION_OUTCOME_MIN_ENDED = 10;
+const SESSION_OUTCOME_MIN_ENDED = 10;
 /** failure+abandoned rows an agent needs in-window before recurrence is claimed. */
-export const SESSION_OUTCOME_MIN_ADVERSE = 4;
+const SESSION_OUTCOME_MIN_ADVERSE = 4;
 /** Non-success must be at least this share of ended rows — half or more ended without a successful verdict. */
-export const SESSION_OUTCOME_MIN_ADVERSE_SHARE = 0.5;
+const SESSION_OUTCOME_MIN_ADVERSE_SHARE = 0.5;
 /** Distinct UTC days the ended rows must span — recurring means recorded across days. */
-export const SESSION_OUTCOME_MIN_DAYS = 2;
+const SESSION_OUTCOME_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -133,7 +133,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Distinct repo attributions quoted inside one prompt before the rest is summarized. */
 const PROMPT_REPO_SAMPLES_MAX = 4;
 
-export interface SessionOutcomeItemsOptions {
+interface SessionOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Most items one call emits (default SESSION_OUTCOME_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -177,7 +177,7 @@ function attemptKey(e: { sessionId: string; ts: string }): string {
 }
 
 /** Usage tallies joined onto one agent cell's ended rows. */
-export interface SessionUsageJoin {
+interface SessionUsageJoin {
   /** Non-success ended rows that paired with exactly one usage row. */
   sessions: number;
   inputTokens: number;
@@ -215,7 +215,7 @@ function mergeUsage(join: SessionUsageJoin, e: UsageEvent): void {
 }
 
 /** One agent attribution's session-outcome cell inside the window. */
-export interface SessionOutcomeCell {
+interface SessionOutcomeCell {
   agent: string;
   /** session.ended rows attributed to the agent inside the window. */
   ended: number;
@@ -237,7 +237,7 @@ export interface SessionOutcomeCell {
   repoOverflow: boolean;
 }
 
-export interface SessionOutcomeFold {
+interface SessionOutcomeFold {
   /** Contract-valid in-window session.ended and usage rows folded. */
   events: number;
   /** session.ended/usage rows skipped: outside the window or future-dated beyond skew. */

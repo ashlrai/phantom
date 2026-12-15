@@ -13,10 +13,10 @@ const SEVERITIES = ['info', 'warn', 'high'] as const;
 const STATES = ['healthy', 'missing', 'degraded', 'unavailable'] as const;
 const EXPIRES_SOON_MS = 30 * 60_000;
 
-export type InboxSource = (typeof SOURCES)[number];
+type InboxSource = (typeof SOURCES)[number];
 export type InboxKind = (typeof KINDS)[number];
-export type InboxSeverity = (typeof SEVERITIES)[number];
-export type InboxSourceState = (typeof STATES)[number];
+type InboxSeverity = (typeof SEVERITIES)[number];
+type InboxSourceState = (typeof STATES)[number];
 
 export interface UnifiedInboxEntry {
   id: string;
@@ -126,7 +126,7 @@ const STATE_MEANINGS: Record<Exclude<InboxSourceState, 'healthy'>, string> = {
   missing: 'not set up on this Mac', degraded: 'read partly; some items may be missing', unavailable: 'could not be read',
 };
 
-export interface SourceProblem { source: InboxSource; name: string; meaning: string; command: string }
+interface SourceProblem { source: InboxSource; name: string; meaning: string; command: string }
 
 /** One entry per source that is not healthy; a source absent from the response counts as unreadable. */
 export function sourceProblems(sources: UnifiedInboxSources): SourceProblem[] {

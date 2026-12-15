@@ -163,7 +163,7 @@ export function ActivityPanel({ snapshot }: { snapshot: VerseControlSnapshot }) 
   );
 }
 
-export function AuditTrail() {
+function AuditTrail() {
   const [actionDraft, setActionDraft] = useState('');
   const [action, setAction] = useState('');
   const [result, setResult] = useState<ResultFilter>('');

@@ -21,8 +21,8 @@ import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { projectLocalModels, type SeriesWindow } from './usage-contract.js';
 
-export const USAGE_FRONTIER_KEY = 'verse-usage-frontier';
-export const USAGE_VERSE_CONTROL_KEY = 'verse-usage-control';
+const USAGE_FRONTIER_KEY = 'verse-usage-frontier';
+const USAGE_VERSE_CONTROL_KEY = 'verse-usage-control';
 
 /** GET /api/usage — per-engine frontier usage (see core/usage/frontier-usage.ts). */
 export const frontierUsageQuery: QueryDef<FrontierUsage> = {
@@ -30,7 +30,7 @@ export const frontierUsageQuery: QueryDef<FrontierUsage> = {
   fetch: (signal) => apiGet<FrontierUsage>('/api/usage', signal),
 };
 
-export interface VerseControlRead {
+interface VerseControlRead {
   /** Raw body; narrowed by `projectVerseControl` (owner B's types are not landed). */
   raw: unknown;
   available: boolean;
@@ -76,9 +76,9 @@ export const verseControlQuery: QueryDef<VerseControlRead> = {
 // so a field-name drift between T's route and this client degrades to an
 // honest "unknown" instead of throwing at render time.
 
-export const USAGE_ACCOUNTS_KEY = 'verse-usage-accounts';
-export const USAGE_LOCAL_MODELS_KEY = 'verse-usage-local-models';
-export const USAGE_SERIES_KEY_PREFIX = 'verse-usage-series';
+const USAGE_ACCOUNTS_KEY = 'verse-usage-accounts';
+const USAGE_LOCAL_MODELS_KEY = 'verse-usage-local-models';
+const USAGE_SERIES_KEY_PREFIX = 'verse-usage-series';
 
 /** A read that is allowed to be absent. `raw` is null when it was. */
 export interface OptionalRead {
@@ -218,7 +218,7 @@ export function usageSeriesQuery(window: SeriesWindow): QueryDef<OptionalRead> {
 // usage-resources-model.ts — a drifted payload degrades to unavailable too.
 // ---------------------------------------------------------------------------
 
-export const USAGE_RESOURCES_KEY = 'verse-usage-resources';
+const USAGE_RESOURCES_KEY = 'verse-usage-resources';
 
 /** GET /api/verse/usage-resources — all twelve operator resources, one read. */
 export const usageResourcesQuery: QueryDef<OptionalRead> = {

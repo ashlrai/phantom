@@ -5,7 +5,7 @@ import { isRemoteMobileMode } from '../../../data/remote-mode.js';
 export interface StuckFix {
   job: string; repo: string | null; prUrl: string; publishedAt: string; ageMinutes: number;
 }
-export interface StuckFixesData {
+interface StuckFixesData {
   v: 1; generatedAt: string; known: boolean; thresholdMinutes: number; stuck: StuckFix[];
 }
 export type StuckFixesRead = { kind: 'available'; data: StuckFixesData } | { kind: 'notInBuild' };

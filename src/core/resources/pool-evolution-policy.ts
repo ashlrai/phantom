@@ -48,7 +48,7 @@ export function validateResourcePoolAdditiveEvolution(from: ResourcePoolConfigSn
   return { addedWorkerIds, annotatedWorkerIds };
 }
 /** Explicit enrollment changes locators only. This is not identity or execution authority. */
-export function validateResourcePoolNativeCommissioning(from: ResourcePoolConfigSnapshot, to: ResourcePoolConfigSnapshot): string[] {
+function validateResourcePoolNativeCommissioning(from: ResourcePoolConfigSnapshot, to: ResourcePoolConfigSnapshot): string[] {
   if (canonical(from.pool) !== canonical(to.pool) || from.poolDigest === to.poolDigest || from.bindings.length !== to.bindings.length) throw new Error('Invalid native commissioning policy');
   const changed: string[] = [];
   for (let index = 0; index < from.bindings.length; index++) {

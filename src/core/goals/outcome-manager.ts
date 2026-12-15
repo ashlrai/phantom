@@ -7,7 +7,7 @@ import { outcomeDigest, outcomeToken, type OutcomeState, type OutcomeWrite } fro
 import { managerGeneration, managerWorkItemId, outcomeManagerBasis, validOutcomeManagerRoute,
   type OutcomeManagerIntent, type OutcomeManagerRoute, type OutcomeManagerStage } from './outcome-manager-types.js';
 
-export interface OutcomeManagerMessageRef { sessionId: string; messageId: string; eventSeq: number }
+interface OutcomeManagerMessageRef { sessionId: string; messageId: string; eventSeq: number }
 export interface OutcomeManagerAdmission extends OutcomeAdmission {
   /** Host-only coverage of an immutable target by its current admitted workspace.
    * Absence retains the legacy exact-target execution check. This cannot admit

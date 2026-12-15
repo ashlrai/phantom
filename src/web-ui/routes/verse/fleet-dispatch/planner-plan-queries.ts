@@ -25,7 +25,7 @@ const record = (x: unknown): x is Record<string, unknown> => typeof x === 'objec
 const nullableString = (x: unknown): x is string | null => x === null || typeof x === 'string';
 const sources: readonly string[] = ['ok', 'missing', 'invalid', 'unavailable'];
 
-export function narrowPlannerPlan(x: unknown): PlannerPlanView | null {
+function narrowPlannerPlan(x: unknown): PlannerPlanView | null {
   if (!record(x) || x.v !== 1 || typeof x.generatedAt !== 'string' || typeof x.path !== 'string'
     || !sources.includes(String(x.source)) || !nullableString(x.nextResetAt)
     || !(x.choice === null || (record(x.choice) && typeof x.choice.provider === 'string' && typeof x.choice.reason === 'string'))

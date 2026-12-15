@@ -88,7 +88,7 @@ const MAX_EXAMPLE_ERRORS = 2;
 /** Per-example character bound after scrubbing. */
 const MAX_EXAMPLE_CHARS = 160;
 
-export interface DiscoveryErrorsItemsOptions {
+interface DiscoveryErrorsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-discovery.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -191,7 +191,7 @@ interface SourceAccum {
   lastAdded: number | null;
 }
 
-export interface DiscoveryErrorsFold {
+interface DiscoveryErrorsFold {
   /** Per-source accumulators for in-window pass rows. */
   sources: Map<string, SourceAccum>;
   /** Passes seen inside the window (rows with a usable timestamp). */
@@ -262,7 +262,7 @@ export function foldDiscoveryErrors(rows: readonly DiscoveryPassRow[], nowMs: nu
 // ---------------------------------------------------------------------------
 
 /** One recurring error source: a '<source>' prefix across passes and days. */
-export interface DiscoveryErrorsCell {
+interface DiscoveryErrorsCell {
   source: string;
   /** Passes carrying this source inside the window. */
   passes: number;

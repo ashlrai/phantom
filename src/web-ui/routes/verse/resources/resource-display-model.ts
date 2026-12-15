@@ -4,7 +4,7 @@ import { DEFAULT_RESOURCE_OBSERVATION_MAX_AGE_MS } from '../../../../core/resour
 import { currentQuotaReading } from '../../../../core/verse/quota-freshness.js';
 import { missingReadingReason } from './missing-reading-reason.js';
 
-export type ResourceUsageDisplayState = 'current' | 'retained' | 'historical' | 'missing' | 'signed-out' | 'not-applicable';
+type ResourceUsageDisplayState = 'current' | 'retained' | 'historical' | 'missing' | 'signed-out' | 'not-applicable';
 
 export interface ResourceDisplayView {
   usage: {

@@ -45,7 +45,7 @@ export interface ForumDeps {
   keychain?: KeychainExec;
 }
 
-export interface ForumPostRequest {
+interface ForumPostRequest {
   authorId: string;
   authorKind: 'agent' | 'human';
   channelId: string;
@@ -61,7 +61,7 @@ export interface ForumPostRequest {
   trustedPrincipal?: string;
 }
 
-export type ForumResult<T> = { ok: true } & T | { ok: false; reason: ForumReason };
+type ForumResult<T> = { ok: true } & T | { ok: false; reason: ForumReason };
 
 interface Draft {
   authorId: string;

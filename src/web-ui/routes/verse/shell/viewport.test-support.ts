@@ -21,7 +21,7 @@ export const COMPACT_WIDTH = 375;
 export const MEDIUM_WIDTH = 768;
 export const WIDE_WIDTH = 1440;
 
-export interface ViewportMockOptions {
+interface ViewportMockOptions {
   /** Answer for `(prefers-color-scheme: dark)`. Default false. */
   dark?: boolean;
   /** Answer for `(prefers-reduced-motion: reduce)`. Default false. */

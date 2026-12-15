@@ -2,8 +2,8 @@
 import type { AgentMessage, AgentMessages, AgentRef } from '../../../../core/fleet/agent-messages.js';
 
 export type { AgentMessage, AgentMessages, AgentRef };
-export const MESSAGE_KINDS = ['ask', 'reply', 'handoff', 'status', 'blocker'] as const;
-export const TALKING_WINDOW_MS = 15 * 60_000;
+const MESSAGE_KINDS = ['ask', 'reply', 'handoff', 'status', 'blocker'] as const;
+const TALKING_WINDOW_MS = 15 * 60_000;
 
 const record = (x: unknown): x is Record<string, unknown> => typeof x === 'object' && x !== null && !Array.isArray(x);
 const text = (x: unknown): x is string => typeof x === 'string';
@@ -48,7 +48,7 @@ export function byAgent(messages: readonly AgentMessage[], agent: string): Agent
   return messages.filter(m => [m.from.name, m.to.name, m.from.lane, m.to.lane].some(v => v?.toLowerCase() === want));
 }
 
-export interface TalkLine { conversation: string; a: AgentRef; b: AgentRef; messages: number; lastTs: string }
+interface TalkLine { conversation: string; a: AgentRef; b: AgentRef; messages: number; lastTs: string }
 /** One line per conversation between two distinct agents in the last 15 minutes. */
 export function talkingNow(messages: readonly AgentMessage[], now = Date.now()): TalkLine[] {
   const recent = messages.filter(m => { const at = Date.parse(m.ts); return at <= now && now - at <= TALKING_WINDOW_MS && m.from.name !== m.to.name; });

@@ -1,9 +1,9 @@
 /** Strict display model for the bridge-check verdict. Unknown stays unknown; READY is never inferred. */
 
-export const BRIDGE_SECTIONS = ['runtime', 'claims', 'peers'] as const;
-export type BridgeSectionName = (typeof BRIDGE_SECTIONS)[number];
+const BRIDGE_SECTIONS = ['runtime', 'claims', 'peers'] as const;
+type BridgeSectionName = (typeof BRIDGE_SECTIONS)[number];
 
-export interface BridgeSectionView {
+interface BridgeSectionView {
   name: BridgeSectionName;
   status: string;
   source: string;
@@ -11,7 +11,7 @@ export interface BridgeSectionView {
   reason: string | null;
 }
 
-export interface BridgeRuntimeIdentity {
+interface BridgeRuntimeIdentity {
   host: string | null;
   stateRoot: string | null;
   fleetStateAgeSec: number | null;

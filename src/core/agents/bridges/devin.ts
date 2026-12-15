@@ -3,7 +3,7 @@ import { messageDevinTask } from '../../devin/service.js';
 import { DEVIN_ORG_ID_PATTERN, DEVIN_SESSION_ID_PATTERN } from '../../devin/types.js';
 import type { DeliverResult } from '../channel-policy.js';
 
-export const DEVIN_MESSAGE_MAX = 4_000;
+const DEVIN_MESSAGE_MAX = 4_000;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export interface DevinMessageClient {
@@ -14,12 +14,12 @@ export interface DevinTrackedSend {
   (taskId: string, text: string): Promise<{ ok: boolean }>;
 }
 
-export async function defaultTrackedDevinSend(taskId: string, text: string): Promise<{ ok: boolean }> {
+async function defaultTrackedDevinSend(taskId: string, text: string): Promise<{ ok: boolean }> {
   const result = await messageDevinTask(taskId, text);
   return { ok: result.ok };
 }
 
-export async function sendDevinRestMessage(client: DevinMessageClient, orgId: string, sessionId: string, text: string): Promise<void> {
+async function sendDevinRestMessage(client: DevinMessageClient, orgId: string, sessionId: string, text: string): Promise<void> {
   await client.sendMessage(orgId, sessionId, text);
 }
 

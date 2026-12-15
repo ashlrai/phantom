@@ -6,7 +6,7 @@ import { formatRelative } from '../autonomy/format.js';
  * Minimal local shape of GET /api/verse/fleet/recheck → `{ recheck: FleetRecheck }`.
  * Declared here on purpose: the web bundle must not import src/core.
  */
-export interface RecheckResp {
+interface RecheckResp {
   recheck?: {
     asOf?: string;
     overall?: { state?: string; missing?: string[] };
@@ -25,7 +25,7 @@ export const recheckVerdictQuery: QueryDef<RecheckResp | null> = {
   },
 };
 
-export interface RecheckLine { text: string; ok: boolean | 'unknown'; }
+interface RecheckLine { text: string; ok: boolean | 'unknown'; }
 
 const PREFIX = 'Server recheck';
 const MAX_REASON = 120;

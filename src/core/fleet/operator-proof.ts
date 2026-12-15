@@ -6,10 +6,10 @@ import { join } from 'node:path';
 import { readEnvironmentCredential } from '../integrations/secrets.js';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
 
-export type OperatorSecretState = 'absent' | 'invalid' | 'ready';
+type OperatorSecretState = 'absent' | 'invalid' | 'ready';
 
 /** A pairing secret is 16–128 characters with no whitespace. */
-export function operatorSecretState(value: string | undefined): OperatorSecretState {
+function operatorSecretState(value: string | undefined): OperatorSecretState {
   if (value === undefined || value.length === 0) return 'absent';
   if (value.length < 16 || value.length > 128 || /\s/.test(value)) return 'invalid';
   return 'ready';

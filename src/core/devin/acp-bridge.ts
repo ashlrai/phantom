@@ -68,7 +68,7 @@ import { cleanDevinTurnText as clean, DEVIN_TURN_EXIT, type DevinTurnIo } from '
 import { acpMcpServers, createAcpTerminalRouter } from './acp-terminal.js';
 import { isDevinRecord as isRecord } from './types.js';
 
-export interface DevinAcpDeps {
+interface DevinAcpDeps {
   spawn?: typeof nodeSpawn;
   /** Env for the CLI (default: the turn process's own). */
   env?: NodeJS.ProcessEnv;
@@ -137,7 +137,7 @@ function modelStem(id: string): string {
   return parts.join('-');
 }
 
-export type DevinModelStep =
+type DevinModelStep =
   | { kind: 'set'; configId: string; value: string }
   | { kind: 'done' }
   | { kind: 'unplannable'; reason: string };

@@ -41,7 +41,7 @@ export interface TeammateChatEvent {
   ts: number;
 }
 
-export interface TeammateStatus {
+interface TeammateStatus {
   name: string;
   channel: string;
   handleMasked: string | null;

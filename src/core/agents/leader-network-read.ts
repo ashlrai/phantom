@@ -22,13 +22,13 @@ import { busBodyJobIds } from './bus-unified.js';
 
 /** The writer's own MAX_RECORD_BYTES cap (leader-network.ts); the read never
  * accepts a larger state file than the writer can produce. */
-export const LEADER_NETWORK_STATE_MAX_BYTES = 8 * 1024 * 1024;
+const LEADER_NETWORK_STATE_MAX_BYTES = 8 * 1024 * 1024;
 
 const REQUEST_KEY = /^[a-f0-9]{64}$/;
 
 /** The reply receipt a route recorded, reduced to the flags delivery state
  * needs — never the reply text or its fingerprint. */
-export interface LeaderNetworkReplyFact {
+interface LeaderNetworkReplyFact {
   delivered: boolean;
   attempted: boolean;
   /** Epoch ms the reply was recorded (`reply.at`). */

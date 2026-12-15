@@ -20,9 +20,9 @@ import type {
 
 export type FleetBotsArgs = AgentBusBotsArgs;
 export type FleetBotArgs = AgentBusBotArgs;
-export type FleetBotsDeps = AgentBusBotsDeps;
-export type FleetBotsResult = AgentBusBotsResult;
-export type FleetBotResult = AgentBusBotResult;
+type FleetBotsDeps = AgentBusBotsDeps;
+type FleetBotsResult = AgentBusBotsResult;
+type FleetBotResult = AgentBusBotResult;
 
 /** Validate MCP arguments into the shared roster read — the shared core parser. */
 export function parseFleetBotsArgs(args: Record<string, unknown>): FleetBotsArgs | null {

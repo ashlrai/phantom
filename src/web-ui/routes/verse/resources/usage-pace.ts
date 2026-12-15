@@ -1,4 +1,4 @@
-export interface UsagePaceInput {
+interface UsagePaceInput {
   usedFrac: number | null;
   ratePerHour: number | null;
   resetAt: string | null;

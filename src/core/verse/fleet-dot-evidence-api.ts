@@ -15,14 +15,14 @@ import { readFleetBoard } from '../fleet/coordination.js';
 
 export const VERSE_FLEET_DOT_EVIDENCE_PATH = '/api/verse/fleet/runtime-identity/dot-evidence';
 
-export interface FleetDotEvidenceResponse {
+interface FleetDotEvidenceResponse {
   v: 1;
   authority: 'none';
   generatedAt: string;
   packet: DotEvidencePacket;
 }
 
-export interface FleetDotEvidenceApiDeps {
+interface FleetDotEvidenceApiDeps {
   /** Packet deps seam for tests. Default: the CLI's readers plus the resolved owner. */
   packetDeps?: (owner: string | null) => DotEvidenceDeps;
   /** Owner resolver seam for tests. Default: resolveDotBridgeOwner. */

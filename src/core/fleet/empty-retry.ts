@@ -196,7 +196,7 @@ export interface EmptyRetryIo {
   gitBase?: (repoDir: string) => Promise<string | null>;
 }
 
-export interface EmptyRetryReadOptions {
+interface EmptyRetryReadOptions {
   /** The home dispatchd's H expands to; defaults to os.homedir(). */
   home?: string;
   /** Evaluation instant (epoch ms); defaults to Date.now. */

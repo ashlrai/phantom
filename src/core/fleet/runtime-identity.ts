@@ -171,7 +171,7 @@ export function defaultRuntimeIdentityDeps(): RuntimeIdentityDeps {
 }
 
 /** Runs one candidate binary with the read's fixed args; throws when missing or failing. */
-export type TailscaleSpawn = (file: string, args: readonly string[]) => string;
+type TailscaleSpawn = (file: string, args: readonly string[]) => string;
 
 /** The bounds the fleet's tailscale reads already use: fixed args, 5 s cap. */
 const liveTailscaleSpawn: TailscaleSpawn = (file, args) => execFileSync(file, [...args], {

@@ -110,7 +110,7 @@ export const RANKING_FRESH_MS = 30 * 60_000;
  * alone is never evidence — dominance is.
  */
 export const RANKING_UNKNOWN_MIN_JOBS = 8;
-export const RANKING_UNKNOWN_MIN_SHARE = 0.5;
+const RANKING_UNKNOWN_MIN_SHARE = 0.5;
 /**
  * The unresolved-outcome cell emits at this many distinct ready jobs
  * sitting at 'unknown_outcomes' — cohorts whose 24h launches all lack
@@ -122,7 +122,7 @@ const RANKING_MAX_BYTES = 4 * 1024 * 1024;
 /** The writer's own decision cap (queue/batches.ts rankingSchema). */
 const RANKING_MAX_DECISIONS = 10000;
 /** Journal path under the runs dir: queue/ranking.json, the writer's own location. */
-export const RANKING_RELATIVE = join('queue', 'ranking.json');
+const RANKING_RELATIVE = join('queue', 'ranking.json');
 /** Job ids name queue rows; the same bounded shape the sibling jobs-ledger readers enforce. */
 const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -140,7 +140,7 @@ const OUTCOMES = new Set(['ready', 'DONE-NOOP']);
 /** The two reasons that mean the merge-rate prior could not score the job. */
 const UNKNOWN_REASONS = new Set(['unknown_sample', 'unknown_outcomes']);
 
-export interface RankingItemsOptions {
+interface RankingItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/ranking.json; $ASHLR_RUNS_DIR wins when set. */
@@ -154,7 +154,7 @@ export interface RankingItemsOptions {
 }
 
 /** One validated decision: the ranker's recorded verdict for a single ready candidate. */
-export interface RankingDecision {
+interface RankingDecision {
   job: string;
   reason: string;
   outcome: string;
@@ -165,7 +165,7 @@ export interface RankingDecision {
 }
 
 /** The validated document: when the pass ran and every contract-valid decision it recorded. */
-export interface RankingSnapshot {
+interface RankingSnapshot {
   /** `at` as epoch ms. */
   atMs: number;
   decisions: RankingDecision[];
@@ -228,7 +228,7 @@ function fleetRepoName(repo: string): string {
 const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** The two emit-worthy cells; they need different investigations so they never share one. */
-export type RankingCellKind = 'unknown-evidence' | 'unresolved-outcomes';
+type RankingCellKind = 'unknown-evidence' | 'unresolved-outcomes';
 
 /** One emitted cell: the ready set's recorded evidence starvation, split by failure mode. */
 export interface RankingCell {

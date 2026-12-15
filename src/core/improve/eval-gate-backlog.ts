@@ -77,7 +77,7 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT } from '../router/outcomes.
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the bucket set is closed at four. */
-export const EVAL_GATE_BACKLOG_MAX_ITEMS = 4;
+const EVAL_GATE_BACKLOG_MAX_ITEMS = 4;
 const EVAL_GATE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const EVAL_GATE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -120,7 +120,7 @@ const EVAL_GATE_REASONS = new Set([
 ]);
 
 /** The adverse cells the fold emits, one item each at the recurring bars. */
-export type EvalGateBucket = 'scorer' | 'apply' | 'input' | 'unresolved';
+type EvalGateBucket = 'scorer' | 'apply' | 'input' | 'unresolved';
 
 const BUCKET_OF_REASON: Record<string, EvalGateBucket> = {
   'evaluation-failed': 'scorer',
@@ -130,7 +130,7 @@ const BUCKET_OF_REASON: Record<string, EvalGateBucket> = {
   'invalid-data': 'input',
 };
 
-export interface EvalGateItemsOptions {
+interface EvalGateItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Evidence window in ms (default EVAL_GATE_WINDOW_MS). */
@@ -172,7 +172,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 // ---------------------------------------------------------------------------
 
 /** One contract-valid journal row, in append order. */
-export interface EvalGateDecisionRow {
+interface EvalGateDecisionRow {
   /** Parsed `at` in ms epoch. */
   atMs: number;
   candidateId: string;
@@ -184,7 +184,7 @@ export interface EvalGateDecisionRow {
 }
 
 /** Per-bucket adverse evidence before the recurring bars apply. */
-export interface EvalGateBucketEvidence {
+interface EvalGateBucketEvidence {
   /** Adverse rows (or unresolved checkpoints) inside the window. */
   rows: number;
   /** Distinct UTC days the rows landed on. */
@@ -209,7 +209,7 @@ const bump = (map: Map<string, number>, key: string): void => {
   map.set(key, (map.get(key) ?? 0) + 1);
 };
 
-export interface EvalGateFold {
+interface EvalGateFold {
   /** Contract-valid rows inside the window (all statuses). */
   rows: number;
   /** Non-blank lines that failed the writer's row contract. */
@@ -373,7 +373,7 @@ export function foldEvalGateRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface EvalGateCell {
+interface EvalGateCell {
   bucket: EvalGateBucket;
   /** Adverse rows inside the window. */
   rows: number;

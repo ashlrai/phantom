@@ -33,7 +33,7 @@ async function readOptional(path: string, maxBytes = MAX_FILE_BYTES): Promise<st
 }
 
 /** The read seams a caller may substitute; both default to the bounded local reads. */
-export interface PromptTextIo {
+interface PromptTextIo {
   /** File text, or null when the file is absent, unreadable or over the read bound. */
   read?: (path: string) => Promise<string | null>;
   /** Canonical path resolution for the queue/prompts realpath check. */

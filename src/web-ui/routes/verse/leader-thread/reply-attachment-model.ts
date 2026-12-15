@@ -9,7 +9,7 @@ import { splitScreenshotMarkers } from './thread-screenshots.js';
 /** The reply box's own `maxLength`; an attachment that would pass it is refused rather than cut. */
 export const REPLY_BOX_MAX = 6000;
 
-export interface DraftShot {
+interface DraftShot {
   /** The stored file name, `<16 hex>.<png|jpg|webp>`. */
   name: string;
   /** The whole marker as it stands in the draft. */
@@ -31,7 +31,7 @@ export function draftShots(draft: string): DraftShot[] {
   return out;
 }
 
-export type AddShotResult = { text: string; error?: undefined } | { error: string; text?: undefined };
+type AddShotResult = { text: string; error?: undefined } | { error: string; text?: undefined };
 
 /** The draft with the screenshot's line at its end; unchanged when it already carries that file. */
 export function addShotLine(draft: string, path: string, max = REPLY_BOX_MAX): AddShotResult {

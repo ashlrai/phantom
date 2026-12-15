@@ -27,11 +27,11 @@ function safePath(path: string): boolean {
     !path.startsWith('/') && !/^[A-Za-z]:/.test(path) && !path.split('/').some((s) => !s || s === '.' || s === '..');
 }
 
-export interface CiAnnotation {
+interface CiAnnotation {
   level: string; path: string; startLine: number; endLine: number;
   startColumn: number | null; endColumn: number | null; title: string; message: string;
 }
-export interface CiAnnotations {
+interface CiAnnotations {
   version: 1; repo: string; job: number; run: number | null; check: number | null; headSha: string | null;
   source: { status: 'ok' | 'job_unavailable' | 'job_invalid' | 'job_truncated' | 'annotations_unavailable' | 'annotations_invalid' | 'annotations_truncated'; truncated: boolean; outputTruncated: boolean };
   annotations: CiAnnotation[];

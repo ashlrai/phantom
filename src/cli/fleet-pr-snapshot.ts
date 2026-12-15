@@ -18,9 +18,9 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 
 /** A 500-PR page with files is ~5 MiB; 32 MiB is generous headroom. */
-export const MAX_SNAPSHOT_INPUT_BYTES = 32 * 1024 * 1024;
+const MAX_SNAPSHOT_INPUT_BYTES = 32 * 1024 * 1024;
 
-export interface PrSnapshotDeps {
+interface PrSnapshotDeps {
   /** Input source read when not a TTY; defaults to process.stdin. */
   stdin?: Readable;
   /** Overrides TTY detection on `stdin` (tests). */
@@ -31,7 +31,7 @@ export interface PrSnapshotDeps {
   root?: string;
 }
 
-export type PrSnapshotRead =
+type PrSnapshotRead =
   | { ok: true; text: string; source: 'input-file' | 'stdin' | 'state-file'; path: string | null }
   | { ok: false; state: 'missing' | 'unreadable' | 'too-large'; detail: string };
 

@@ -25,7 +25,7 @@
  * Pure: no IO.
  */
 
-export interface DestructiveMatch {
+interface DestructiveMatch {
   /** Stable id: "Allow for chat" allows this rule. */
   rule: string;
   /** One sentence for the confirmation card. */
@@ -110,7 +110,7 @@ function basename(word: string): string {
 }
 
 /** The program and its arguments, past env assignments and wrappers (and their numeric/flag operands). */
-export function programOf(argv: string[]): { program: string; args: string[]; sudo: boolean } {
+function programOf(argv: string[]): { program: string; args: string[]; sudo: boolean } {
   let i = 0;
   let sudo = false;
   while (i < argv.length) {
@@ -147,7 +147,7 @@ function hasFlag(args: string[], ...flags: string[]): boolean {
 }
 
 /** Hosts a command names (URLs and user@host:path / host:path forms). */
-export function hostsIn(args: string[]): string[] {
+function hostsIn(args: string[]): string[] {
   const hosts: string[] = [];
   for (const arg of args) {
     const url = /^[a-z][a-z0-9+.-]*:\/\/([^/:?#\s]+)/i.exec(arg);

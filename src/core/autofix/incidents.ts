@@ -29,16 +29,16 @@ export const INCIDENT_FIXER_TABLE = {
   g: 'autorun-hold',
 } as const;
 
-export type IncidentPrefix = keyof typeof INCIDENT_FIXER_TABLE;
-export type IncidentFixer = (typeof INCIDENT_FIXER_TABLE)[IncidentPrefix];
+type IncidentPrefix = keyof typeof INCIDENT_FIXER_TABLE;
+type IncidentFixer = (typeof INCIDENT_FIXER_TABLE)[IncidentPrefix];
 
-export interface ParsedIncident {
+interface ParsedIncident {
   key: string;
   prefix: IncidentPrefix;
   fixer: IncidentFixer;
 }
 
-export interface RejectedIncident {
+interface RejectedIncident {
   key: string;
   reason: 'unknown-prefix';
 }

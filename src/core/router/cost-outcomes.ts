@@ -112,7 +112,7 @@ export const COST_OUTCOMES_MAX_CELLS = 24;
  * spend; `pool_pct_used` the reward ledger's subscription-pool
  * percentage points in [0, 100]. The four units never mix.
  */
-export type CostSignal = 'cost_usd' | 'tokens_total' | 'acus' | 'pool_pct_used';
+type CostSignal = 'cost_usd' | 'tokens_total' | 'acus' | 'pool_pct_used';
 
 /**
  * The recorded cost band a signal figure lands in. Each signal
@@ -126,7 +126,7 @@ export type CostSignal = 'cost_usd' | 'tokens_total' | 'acus' | 'pool_pct_used';
  * `pct_64_plus` — the figure's bounded [0, 100] tail). A null
  * figure joins no cell.
  */
-export type CostBand =
+type CostBand =
   | 'usd_0_1'
   | 'usd_1_4'
   | 'usd_4_16'

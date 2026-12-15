@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-wakes-mcp.js';
 
 export type FleetAgentWakesArgs = AgentBusWakesArgs;
-export type FleetAgentWakesDeps = AgentBusWakesDeps;
-export type FleetAgentWakesResult = AgentBusWakesResult;
+type FleetAgentWakesDeps = AgentBusWakesDeps;
+type FleetAgentWakesResult = AgentBusWakesResult;
 
 /** Validate MCP arguments into the shared wake page — the shared core parser. */
 export function parseFleetAgentWakesArgs(args: Record<string, unknown>): FleetAgentWakesArgs | null {

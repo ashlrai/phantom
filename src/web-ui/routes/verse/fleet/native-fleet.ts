@@ -12,7 +12,7 @@
  */
 
 export type NativeFleetOp = 'resident-start' | 'resident-restart' | 'resident-stop' | 'custody-install';
-export type NativeFleetPhase = 'confirming' | 'running' | 'done' | 'failed' | 'cancelled';
+type NativeFleetPhase = 'confirming' | 'running' | 'done' | 'failed' | 'cancelled';
 
 export interface NativeFleetEvent {
   id: string;

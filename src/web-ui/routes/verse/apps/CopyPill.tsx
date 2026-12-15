@@ -20,7 +20,7 @@ import styles from './Apps.module.css';
 export { copyText };
 
 /** SPEC-310C §4. */
-export const COPY_CONFIRM_MS = 1_200;
+const COPY_CONFIRM_MS = 1_200;
 
 export function CopyPill({ text, label, what }: { text: string; label?: string; /** "the Codex launch command" */ what: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');

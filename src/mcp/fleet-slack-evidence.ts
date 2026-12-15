@@ -19,7 +19,7 @@ import type {
 } from '../core/comms/slack-evidence-mcp.js';
 
 export type FleetSlackEvidenceArgs = CommsSlackEvidenceArgs;
-export type FleetSlackEvidenceBundle = CommsSlackEvidenceBundle;
+type FleetSlackEvidenceBundle = CommsSlackEvidenceBundle;
 export type FleetSlackEvidenceDeps = CommsSlackEvidenceDeps;
 
 /** Validate MCP arguments into the shared Slack evidence read — the shared core parser. */

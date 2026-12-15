@@ -8,11 +8,11 @@
 import { execFileSync } from 'node:child_process';
 import { win32 } from 'node:path';
 
-export type WindowsPowerShellReader = (file: string, args: string[]) => string;
+type WindowsPowerShellReader = (file: string, args: string[]) => string;
 
 /** PowerShell cold start and CIM/registry queries need more than a syscall
  * budget; still bounded so a wedged host reads unknown, not stuck. */
-export const WINDOWS_POWERSHELL_TIMEOUT_MS = 5_000;
+const WINDOWS_POWERSHELL_TIMEOUT_MS = 5_000;
 
 export const readWindowsPowerShell: WindowsPowerShellReader = (file, args) => execFileSync(file, args, {
   encoding: 'utf8', timeout: WINDOWS_POWERSHELL_TIMEOUT_MS, maxBuffer: 64 * 1024,

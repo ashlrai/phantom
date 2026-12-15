@@ -134,7 +134,7 @@ export interface AgentOsEpochSourceRenewalActiveContextProviderV1 {
   readAuthenticatedActiveEpochContext(): AgentOsEpochSourceRenewalActiveContextV1 | null;
 }
 
-export type AgentOsEpochSourceRenewalVerificationIssueV1 =
+type AgentOsEpochSourceRenewalVerificationIssueV1 =
   | 'invalid-input'
   | 'active-context-unavailable'
   | 'active-context-changed'
@@ -144,7 +144,7 @@ export type AgentOsEpochSourceRenewalVerificationIssueV1 =
   | 'signature-invalid'
   | 'verifier-mutated';
 
-export type AgentOsEpochSourceRenewalVerificationResultV1 =
+type AgentOsEpochSourceRenewalVerificationResultV1 =
   | (AgentOsEpochRecordAuthorityV1 & {
       ok: true;
       renewal: Readonly<AgentOsEpochSourceRenewalV1>;

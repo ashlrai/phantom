@@ -104,7 +104,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; cells are bounded by family x lane x closed-vocabulary diversity. */
-export const BACKOFF_CONTAINMENT_MAX_ITEMS = 8;
+const BACKOFF_CONTAINMENT_MAX_ITEMS = 8;
 const BACKOFF_CONTAINMENT_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const BACKOFF_CONTAINMENT_WINDOW_HOURS = 168;
@@ -121,7 +121,7 @@ export const BACKOFF_CONTAINMENT_MIN_JOBS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const BACKOFF_CONTAINMENT_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const BACKOFF_CONTAINMENT_EVENTS_RELATIVE = 'dispatch-events.log';
+const BACKOFF_CONTAINMENT_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: wall-verdict evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
@@ -144,12 +144,12 @@ const MAX_CELL_LANES = 6;
 const MAX_SUFFIX_SAMPLES = 3;
 
 /** The two scanner families the SEEN verbs name; they stay separate cells because they fail differently. */
-export type BackoffContainmentFamily = 'usage' | 'auth';
+type BackoffContainmentFamily = 'usage' | 'auth';
 
 /** The verdict kinds a well-formed SEEN row can carry. */
-export type BackoffContainmentKind = 'containment' | 'helper-skip' | 'produced-work' | 'unrecognized';
+type BackoffContainmentKind = 'containment' | 'helper-skip' | 'produced-work' | 'unrecognized';
 
-export interface BackoffContainmentItemsOptions {
+interface BackoffContainmentItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -167,7 +167,7 @@ export interface BackoffContainmentItemsOptions {
 }
 
 /** One recurring cell: a (family, lane) containment group or a per-family unrecognized-verdict group. */
-export interface BackoffContainmentCell {
+interface BackoffContainmentCell {
   /** 'containment:<family>:<lane>' for refusal cells, 'unrecognized:<family>' for verdict drift. */
   cellKey: string;
   /** The scanner family the verb names. */
@@ -193,7 +193,7 @@ export interface BackoffContainmentCell {
   lastSeen: string | null;
 }
 
-export interface BackoffContainmentFold {
+interface BackoffContainmentFold {
   cells: BackoffContainmentCell[];
   /** Timestamped SEEN rows whose body failed the event/lane/job/pattern contract. */
   malformedLines: number;

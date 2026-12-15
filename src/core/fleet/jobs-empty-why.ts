@@ -8,7 +8,7 @@ import { jobKind } from './slot-yield.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 const JOB_EMPTY_REASONS = ['pool-cap', 'no-diff', 'already-on-main', 'precheck-catchable', 'tool-error', 'unknown'] as const;
-export type JobEmptyReason = typeof JOB_EMPTY_REASONS[number];
+type JobEmptyReason = typeof JOB_EMPTY_REASONS[number];
 interface EmptyWhyJob { id: string; family: string; lane: string; generator: string; cause: EmptyJobCause; reason: JobEmptyReason; tokens: number | null }
 export interface EmptyWhyOptions { lane?: string; last?: number }
 export interface JobsEmptyWhy {

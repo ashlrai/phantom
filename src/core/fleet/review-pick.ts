@@ -44,8 +44,8 @@ const CLAIMED_TSV_MAX_BYTES = 8 * 1024 * 1024;
 /** Default per-read deadline for asynchronous collection reads (ms). */
 const READ_TIMEOUT_MS = 15_000;
 
-export type ReviewPickSourceId = 'claimed-tsv' | 'bus-work-claims' | 'coordination' | 'live-workers';
-export type ReviewPickSourceState = 'read' | 'missing' | 'unavailable';
+type ReviewPickSourceId = 'claimed-tsv' | 'bus-work-claims' | 'coordination' | 'live-workers';
+type ReviewPickSourceState = 'read' | 'missing' | 'unavailable';
 const SOURCE_IDS: readonly ReviewPickSourceId[] = ['claimed-tsv', 'bus-work-claims', 'coordination', 'live-workers'];
 
 /** One validated open-PR row: the shape `gh pr list` returns for REVIEW_PICK_GH_FIELDS. */
@@ -71,7 +71,7 @@ export interface ReviewPickClaims {
   liveWorkers: LiveWorkersSnapshot;
 }
 
-export interface ReviewPickInput {
+interface ReviewPickInput {
   repo: string;
   prs: ReviewPickPr[];
   claims: ReviewPickClaims;
@@ -89,19 +89,19 @@ export interface ReviewPickPicked {
   reason: string;
 }
 
-export interface ReviewPickSkipped {
+interface ReviewPickSkipped {
   pr: number;
   owner: string | null;
   why: string;
 }
 
-export interface ReviewPickSource {
+interface ReviewPickSource {
   prs: 'read' | 'unavailable';
   claims: Record<ReviewPickSourceId, ReviewPickSourceState>;
   unavailable: ReviewPickSourceId[];
 }
 
-export interface ReviewPickResult {
+interface ReviewPickResult {
   schema: typeof REVIEW_PICK_SCHEMA;
   as_of: string;
   repo: string;
@@ -137,7 +137,7 @@ function bounded(value: unknown, max: number): string | null {
 }
 
 /** Row validator; null when the row cannot name a PR at all. */
-export function validReviewPickPr(row: unknown): ReviewPickPr | null {
+function validReviewPickPr(row: unknown): ReviewPickPr | null {
   if (row === null || typeof row !== 'object' || Array.isArray(row)) return null;
   const pr = row as Record<string, unknown>;
   const number = pr['number'];

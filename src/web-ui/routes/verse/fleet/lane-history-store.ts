@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from 'react';
 import type { FleetEngine, FleetLiveSnapshotV1 } from '../../../../core/fleet/fleet-types.js';
 
-export interface LaneSample { at: number; busy: number; slots: number }
-export interface LaneSummary { points: number[]; first: number; last: number; spanMs: number }
+interface LaneSample { at: number; busy: number; slots: number }
+interface LaneSummary { points: number[]; first: number; last: number; spanMs: number }
 
 export const MAX_SAMPLES = 120;
 export const MIN_GAP_MS = 4_000;

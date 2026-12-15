@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, relative, resolve } from 'node:path';
 
-export interface TestSelection { base: string; changed: string[]; tests: string[]; mode: 'related' | 'full'; reason: string }
+interface TestSelection { base: string; changed: string[]; tests: string[]; mode: 'related' | 'full'; reason: string }
 const moduleFile = /\.[cm]?[jt]sx?$/;
 const testFile = /(?:^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/;
 

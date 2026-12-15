@@ -59,7 +59,7 @@ const KIND_KEYS: Record<AgentSemanticEventKind, string[]> = {
 type UnsignedAgentSemanticEvent = AgentSemanticEventV1 extends infer Event
   ? Event extends unknown ? Omit<Event, 'eventId'> : never
   : never;
-export type AgentSemanticEventDraft = UnsignedAgentSemanticEvent extends infer Event
+type AgentSemanticEventDraft = UnsignedAgentSemanticEvent extends infer Event
   ? Event extends unknown
     ? Omit<Event,
       'schemaVersion' | 'sequence' | 'subjectRef' | 'producerRole' |
@@ -67,7 +67,7 @@ export type AgentSemanticEventDraft = UnsignedAgentSemanticEvent extends infer E
     : never
   : never;
 
-export interface AgentSemanticProducerV1 {
+interface AgentSemanticProducerV1 {
   subjectRef: string;
   producerRole: AgentSemanticEventV1['producerRole'];
   producerModelFamily: AgentSemanticEventV1['producerModelFamily'];

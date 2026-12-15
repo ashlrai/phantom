@@ -6,7 +6,7 @@ import {
   normalizeRepoPath,
 } from '../authority/protected-paths.js';
 
-export type CiRiskTier = 'smoke' | 'full' | 'blocked';
+type CiRiskTier = 'smoke' | 'full' | 'blocked';
 export interface CiRiskDecision {
   schema: 'ci-risk-tier.v1';
   tier: CiRiskTier;

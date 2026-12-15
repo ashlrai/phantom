@@ -15,7 +15,7 @@ export const AGENT_OS_EPOCH_MAX_POLICY_GENERATION_V1 = 1_000_000;
 export const AGENT_OS_EPOCH_PRIVATE_DIRECTORY_MODE = 0o700;
 export const AGENT_OS_EPOCH_PRIVATE_FILE_MODE = 0o600;
 
-export interface CanonicalEpochBounds {
+interface CanonicalEpochBounds {
   minBytes: number;
   maxBytes: number;
   maxDepth: number;
@@ -36,7 +36,7 @@ export const ROLLOVER_CANONICAL_EPOCH_BOUNDS: Readonly<CanonicalEpochBounds> = O
   maxNodes: 2_048,
 });
 
-export interface EpochStatIdentityLike {
+interface EpochStatIdentityLike {
   readonly dev: bigint;
   readonly ino: bigint;
 }
@@ -131,7 +131,7 @@ export function ownDataPropertyValue(value: unknown, key: string): unknown {
   }
 }
 
-export interface PlainDataGraphOptions {
+interface PlainDataGraphOptions {
   maxDepth?: number;
   maxNodes?: number;
   allowArrays?: boolean;

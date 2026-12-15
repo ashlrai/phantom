@@ -17,7 +17,7 @@ import { isCodexHomePath } from '../core/usage/resource-usage-types.js';
 
 const USAGE = 'Usage: phm usage live [--json] [--watch] [--browser [--headed]] [--interval <seconds>] [--queue-dir <abs>] [--bus-dir <abs>]';
 
-export interface UsageLiveDeps {
+interface UsageLiveDeps {
   launch?: typeof playwrightLauncher;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;

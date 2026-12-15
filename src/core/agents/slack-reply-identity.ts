@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export const SLACK_REQUEST_ID_PATTERN = /^[a-f0-9]{64}$/;
+const SLACK_REQUEST_ID_PATTERN = /^[a-f0-9]{64}$/;
 
 export const isSlackRequestId = (value: unknown): value is string =>
   typeof value === 'string' && SLACK_REQUEST_ID_PATTERN.test(value);

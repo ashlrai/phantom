@@ -4,7 +4,7 @@ import { gatewayViaMarker, resolveGatewayTarget, type GatewayResolution, type Ga
 const ORIGIN = 'https://api.openai.com';
 const MAX_BYTES = 2 * 1024 * 1024;
 const TIMEOUT_MS = 15_000;
-export interface AgentsReadClientOptions {
+interface AgentsReadClientOptions {
   /** Called only when an explicit read command executes. Never persisted or passed to a sandbox. */
   readApiKey: () => string | undefined;
   fetch?: typeof fetch;
@@ -16,7 +16,7 @@ export interface AgentsReadClientOptions {
    */
   gateways?: unknown;
 }
-export interface ReadPageOptions { limit?: number; after?: string }
+interface ReadPageOptions { limit?: number; after?: string }
 
 /**
  * GET-only client. One page per call; no automatic pagination or mutation

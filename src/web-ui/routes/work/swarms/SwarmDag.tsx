@@ -25,7 +25,7 @@ import styles from './SwarmDag.module.css';
 
 const PHASE_ORDER: Record<string, number> = { scaffold: 0, build: 1, integrate: 2, verify: 3, review: 4 };
 
-export interface DagTaskNode {
+interface DagTaskNode {
   id: string;
   phase: string;
   goal: string;

@@ -17,7 +17,7 @@ const sources = new Set(['github-issue', 'pr-comment', 'comms', 'ci-failure', 'r
 const refPattern = /^(?:https:\/\/github\.com\/ashlrai\/phantom\/(?:issues\/\d+|pull\/\d+|actions\/runs\/\d+|commit\/[a-f0-9]{40})(?:#[a-z0-9-]+)?|comms:[a-zA-Z0-9._:-]{1,100})$/;
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 24).toUpperCase();
 export const feedbackJobId = (key: string): string => `FB${key}`;
-export const normalizeFeedback = (s: string): string => s.normalize('NFKC').toLowerCase()
+const normalizeFeedback = (s: string): string => s.normalize('NFKC').toLowerCase()
   .replace(/^(?:bridge:|fix:|bug:|feat:|feature:)\s*/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 const canonicalRef = (ref: string): string => ref.toLowerCase().replace(/#.*$/, '');
 

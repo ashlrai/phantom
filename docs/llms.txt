@@ -511,6 +511,7 @@ Every other page under `docs/`. Each is also served as Markdown at `/docs/<path>
 - [Outcome-driven router weight proposals](router/tune.md): phm router tune [--root <runs-dir>] [--min-sample <n>] [--max-shift <0<f<=1>] [--apply] [--json] reads local files and prints a router.tune.report.v1 JSON document with --json,...
 - [Unwired Self-Improvement Modules](self-improvement/unwired-modules.md): Modules in the self-improvement core of src/core/ that have no non-test importer. Paths below are relative to src/core/.
 - [Constraints and guardrails ledger](strategy/CONSTRAINTS.md): Status: docs-only proposal for RQ-RETHINK-CONSTRAINTS-1. Source baseline: 00b72c2ea60de124051bb687a80f94663378d3b5, inspected 2026-11-13.
+- [Dead-code report](strategy/DEADCODE-REPORT.md): Last scan: 2026-12-15 (job RQ-EO-PHX-DEADCODE-1215). This page records what the scan found, what was removed, and — just as important — what it deliberately left in place.
 - [Phantom end-state architecture](strategy/ENDSTATE.md): Status: proposed architecture, docs and spec only. Job: RQ-RETHINK-ENDSTATE-1.
 - [Strategy: the Spawn fleet model vs Phantom's architecture](strategy/spawn-fleet-model.md): Job: RQ-SWE5-RESEARCH-LOOP (pool claude, tier frontier, repo phantom).
 <!-- docs-index:end -->

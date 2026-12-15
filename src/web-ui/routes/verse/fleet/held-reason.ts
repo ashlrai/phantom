@@ -9,7 +9,7 @@
  * Framework-free; tested directly.
  */
 
-export interface HeldReason {
+interface HeldReason {
   /** Short human label, never null. */
   label: string;
   /** Normalised ISO timestamp (seconds included, UTC "Z" suffix), or null. */

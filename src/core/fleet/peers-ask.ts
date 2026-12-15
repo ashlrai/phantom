@@ -1,7 +1,7 @@
 /** Exact short peer-budget asks; longer requests stay with the Leader. */
 import { peerPairSelectorSchema, type PeerPairSelector } from '../agentnet/peer-ledger.js';
 
-export type PeersAsk = { kind: 'aggregate' } | { kind: 'pair'; pair: PeerPairSelector };
+type PeersAsk = { kind: 'aggregate' } | { kind: 'pair'; pair: PeerPairSelector };
 
 const AGGREGATE = /^(?:peers|peer budget|peer ledger)$/;
 const PAIR = /^peer (?:budget|ledger) from ([a-z][a-z0-9-]{0,31}) to ([a-z][a-z0-9-]{0,31})$/;

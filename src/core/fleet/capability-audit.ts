@@ -19,14 +19,14 @@ export type CapabilityDomain =
   | 'tool-mesh'
   | 'computer-use';
 
-export type CapabilityStatus =
+type CapabilityStatus =
   | 'parity'
   | 'partial'
   | 'gap'
   | 'deferred'
   | 'gates-held';
 
-export type GapLeverage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
+type GapLeverage = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 
 export interface CapabilitySurface {
   id: string;

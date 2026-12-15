@@ -23,7 +23,7 @@ export interface FleetJobPatchArgs {
   path?: string;
 }
 
-export interface FleetJobPatchDeps {
+interface FleetJobPatchDeps {
   read?: typeof jobPatch;
 }
 

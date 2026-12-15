@@ -112,7 +112,7 @@ function observation(x: unknown): x is ReleaseRepositoryObservation {
     && oneOf(x.ownership.publication, ['commissioned', 'uncommissioned', 'unknown']) && array(x.ownership.blockers, 32, text);
 }
 const canonicalRepo = (repo: string): string => repo === 'ashlrai/ashlr-hub' ? 'ashlrai/phantom' : repo;
-export interface ReleaseDependencyTask {
+interface ReleaseDependencyTask {
   id: string; dependsOn: string[]; workflow: string | null; purpose: string;
   status: 'held' | 'pending-independent-verification'; holds: string[];
 }

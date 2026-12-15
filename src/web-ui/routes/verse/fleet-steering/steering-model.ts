@@ -17,13 +17,13 @@ import { stateWord, type OrderTraceJob } from '../fleet-inbox/order-trace-model.
  * pure arithmetic on the parsed digits and never touches `Date`.
  */
 
-export interface SteeringEvent {
+interface SteeringEvent {
   at: string;
   kind: string;
   text: string;
 }
 
-export interface ReactionCounts {
+interface ReactionCounts {
   passes: number;
   launches: number;
   publishes: number;
@@ -164,7 +164,7 @@ export function buildSteering(snapshot: unknown): SteeringEntry[] {
   });
 }
 
-export type UnansweredOrder<T extends SteeringEntry = SteeringEntry> = T & { ageMinutes: number };
+type UnansweredOrder<T extends SteeringEntry = SteeringEntry> = T & { ageMinutes: number };
 
 /** Inbox stamps are Eastern wall times; exclude invalid and future timestamps. */
 export function unansweredOrders<T extends SteeringEntry>(entries: readonly T[], nowMs: number, minMinutes = 30): UnansweredOrder<T>[] {

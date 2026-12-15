@@ -1,5 +1,5 @@
 /** Explicit reset deadlines from usage-readings.log, without provider calls or global state. */
-export interface PoolResetWindow {
+interface PoolResetWindow {
   pool: string;
   resetAt: string;
   window: 'daily' | 'weekly';
@@ -36,7 +36,7 @@ function parseReading(line: string): PoolResetWindow | null {
   return { pool, resetAt: new Date(millis).toISOString(), window };
 }
 
-export interface PoolResetSchedule {
+interface PoolResetSchedule {
   readonly windows: readonly Readonly<PoolResetWindow>[];
   /** Fractional hours until the earliest future deadline, or null when unknown/elapsed. */
   hoursToReset(pool: string, now: Date | number): number | null;

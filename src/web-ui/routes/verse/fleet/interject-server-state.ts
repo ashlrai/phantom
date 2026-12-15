@@ -1,7 +1,7 @@
 import type { OrderRow, OrderState } from '../fleet-board/order-state-model.js';
 import type { OrderStateResult } from '../fleet-board/order-state-query.js';
 
-export interface EntryContract {
+interface EntryContract {
   state: OrderState;
   missing: string[];
   asOf: string;

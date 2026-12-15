@@ -36,16 +36,16 @@ import {
 import { resetWords } from './command-model.js';
 
 /** How the item's meter and value are toned. A word always rides with it. */
-export type SeatLevel = 'ok' | 'low' | 'out' | 'unknown';
+type SeatLevel = 'ok' | 'low' | 'out' | 'unknown';
 
 /**
  *   eligible / held / off / no-reading  the budget route's own verdict
  *   conflict   the budget says eligible, readiness says the seat cannot run
  *   none       the budget route has not answered
  */
-export type SeatAutonomyKind = 'eligible' | 'held' | 'off' | 'no-reading' | 'conflict' | 'none';
+type SeatAutonomyKind = 'eligible' | 'held' | 'off' | 'no-reading' | 'conflict' | 'none';
 
-export interface SeatAutonomy {
+interface SeatAutonomy {
   kind: SeatAutonomyKind;
   /** Short chip text: "Eligible", "Held back", "Off", "No reading", "Status unknown", "Not reported". */
   word: string;
@@ -235,7 +235,7 @@ function budgetOnlyItems(view: BudgetView, now: number): SeatStripItem[] {
   return out.sort((a, b) => Number(a.engine === 'local') - Number(b.engine === 'local') || a.name.localeCompare(b.name));
 }
 
-export interface SeatStripInputs {
+interface SeatStripInputs {
   /** Capacity rows (`buildCapacityRows`) — the rail's own projection of the roster. */
   rows: readonly CapacityRow[];
   /** The budget view, for autonomy eligibility; null before it answers. */

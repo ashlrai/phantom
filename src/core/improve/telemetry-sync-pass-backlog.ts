@@ -79,7 +79,7 @@ import {
 } from './telemetry-sync-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const TELEMETRY_SYNC_BACKLOG_MAX_ITEMS = 10;
+const TELEMETRY_SYNC_BACKLOG_MAX_ITEMS = 10;
 const TELEMETRY_SYNC_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const TELEMETRY_SYNC_MIN_PASSES = 3;
@@ -94,7 +94,7 @@ export const TELEMETRY_SYNC_WINDOW_HOURS = 168;
  * so a day of silence already means many missed cadences or a
  * recovered condition.
  */
-export const TELEMETRY_SYNC_SIGNAL_RECENT_HOURS = 24;
+const TELEMETRY_SYNC_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one row per cadence pass keeps months inside this. */
 const TELEMETRY_SYNC_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -146,7 +146,7 @@ const SOURCE_STATE_TEXT: Record<string, string> = {
   'too-large': 'reports \'too-large\' — the ledger exceeds the bounded tail read',
 };
 
-export interface TelemetrySyncItemsOptions {
+interface TelemetrySyncItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-telemetry-sync.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -235,7 +235,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface TelemetrySyncFold {
+interface TelemetrySyncFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */

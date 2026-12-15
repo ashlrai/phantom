@@ -37,7 +37,7 @@ export function saveLastSent(storage: Pick<Storage, 'setItem' | 'removeItem'>, s
   } catch { /* Storage can be unavailable. */ }
 }
 
-export function correctionPrefix(id: string): string {
+function correctionPrefix(id: string): string {
   return `CORRECTION to ${id}: `;
 }
 

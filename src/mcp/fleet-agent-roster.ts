@@ -65,7 +65,7 @@ interface FleetAgentRosterMeta {
 }
 
 /** The shared roster union with the MCP envelope metadata on every member. */
-export type FleetAgentRosterResult = FleetAgentRosterMeta & (
+type FleetAgentRosterResult = FleetAgentRosterMeta & (
   | AgentRoster
   | { status: 'unavailable'; reason: 'agent-roster-unreadable' }
 );

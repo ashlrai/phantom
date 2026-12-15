@@ -25,8 +25,8 @@ export const ROUTABLE_ENGINES: readonly BudgetEngine[] = ['claude', 'codex', 'de
 
 /** Existing conversation continuity preference in ranking positions.
  * Hard and cheap-first work retain the weaker configured preference. */
-export const STICKINESS = 3.5;
-export const STICKINESS_WEAK = 1.25;
+const STICKINESS = 3.5;
+const STICKINESS_WEAK = 1.25;
 /** Where a tool-less local model lands for edit work: behind everything. */
 const NO_TOOLS_PENALTY = 3;
 const EDIT_KINDS: ReadonlySet<PromptKind> = new Set(['code', 'debug', 'refactor', 'bulk']);
@@ -50,7 +50,7 @@ export interface AdvisorSeat {
   cheaper?: { model: string; capacity: SeatCapacity } | null;
 }
 
-export interface AdviseInput {
+interface AdviseInput {
   classification: PromptClassification;
   seats: readonly AdvisorSeat[];
   policy: BudgetPolicy;
@@ -91,7 +91,7 @@ function windowlessNote(basis: CostBasis | undefined): string {
 }
 
 /** "free · private on this Mac" / "62% of its 5-hour window left" / "no usage reading". */
-export function seatNote(seat: AdvisorSeat, nowMs: number): string {
+function seatNote(seat: AdvisorSeat, nowMs: number): string {
   if (seat.local) return seat.private ? 'free · private on this Mac' : 'free · local runtime';
   if (seat.capacity.windowless) return windowlessNote(seat.capacity.costBasis);
   const assessed = assessSeat(seat.capacity, { seatId: seat.seatId, enabled: true, reservePercent: 0 }, { nowMs });

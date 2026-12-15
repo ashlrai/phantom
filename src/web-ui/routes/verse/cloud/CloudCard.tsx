@@ -80,7 +80,7 @@ function OutLink({ href, children, label }: { href: string; children: string; la
   );
 }
 
-export function CloudTaskRow({ task, actions, now }: { task: CloudTaskV1; actions: SurfaceActions; now: number }) {
+function CloudTaskRow({ task, actions, now }: { task: CloudTaskV1; actions: SurfaceActions; now: number }) {
   const session = safeHref(task.sessionUrl, 'claude.ai');
   const pr = task.pr ? safeHref(task.pr.url, 'github.com') : null;
   const detail = taskDetail(task, now);

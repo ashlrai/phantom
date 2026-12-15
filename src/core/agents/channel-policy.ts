@@ -4,7 +4,7 @@ import { BUS_CHANNELS, type BusEnvelope } from '../fleet/bus-envelope.js';
 
 export const CHANNEL_IDS = BUS_CHANNELS;
 export type ChannelId = typeof CHANNEL_IDS[number];
-export type BusMessage = BusEnvelope;
+type BusMessage = BusEnvelope;
 export interface DeliverResult {
   status: 'sent' | 'drafted' | 'refused';
   reason: string;

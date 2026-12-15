@@ -96,7 +96,7 @@ export const REROUTE_WINDOW_HOURS = 168;
  * dominate the file, so this covers the recent decision stream and
  * prompts state any truncation as a lower bound.
  */
-export const REROUTE_TAIL_BYTES = 32 * 1024 * 1024;
+const REROUTE_TAIL_BYTES = 32 * 1024 * 1024;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const REROUTE_FUTURE_SKEW_SECONDS = 300;
 /** A job emits a churn cell at this many recorded re-hints... */
@@ -150,7 +150,7 @@ const dayOf = (tsSeconds: number): string => new Date(tsSeconds * 1000).toISOStr
 // ---------------------------------------------------------------------------
 
 /** Per-job reroute evidence inside the window. */
-export interface RerouteJobFold {
+interface RerouteJobFold {
   job: string;
   /** Recorded queue_reroute receipts for the job. */
   rows: number;
@@ -168,7 +168,7 @@ export interface RerouteJobFold {
   lastMs: number | null;
 }
 
-export interface RerouteFold {
+interface RerouteFold {
   /** Valid in-window queue_reroute rows (rows that passed the producer contract). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -267,7 +267,7 @@ export function foldRerouteJournal(text: string, nowMs: number, windowHours: num
 // ---------------------------------------------------------------------------
 
 /** Per-lane not-held evidence: distinct rerouted jobs the reward ledger resolved merged:false. */
-export interface RerouteLaneCell {
+interface RerouteLaneCell {
   lane: string;
   /** Distinct rerouted jobs whose newest receipt targeted this lane and resolved not-held. */
   jobs: number;
@@ -279,7 +279,7 @@ export interface RerouteLaneCell {
   lastSeen: string | null;
 }
 
-export interface RerouteChurnCell {
+interface RerouteChurnCell {
   job: string;
   rows: number;
   days: string[];
@@ -440,7 +440,7 @@ function notHeldPrompt(cell: RerouteLaneCell, coverage: { resolved: number; held
   ].join('\n');
 }
 
-export interface QueueRerouteBacklogOptions {
+interface QueueRerouteBacklogOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */

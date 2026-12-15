@@ -42,7 +42,7 @@ export function frameRect(stage: Rect, device: DevicePreset): Rect {
   });
 }
 
-export function roundRect(r: Rect): Rect {
+function roundRect(r: Rect): Rect {
   const x = Math.round(r.x);
   const y = Math.round(r.y);
   return { x, y, width: Math.max(1, Math.round(r.x + r.width) - x), height: Math.max(1, Math.round(r.y + r.height) - y) };
@@ -57,7 +57,7 @@ export function isUsableRect(r: Rect): boolean {
   return [r.x, r.y, r.width, r.height].every(Number.isFinite) && r.width >= 40 && r.height >= 40;
 }
 
-export const ZOOM_STEPS: readonly number[] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+const ZOOM_STEPS: readonly number[] = [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 
 export function stepZoom(current: number, direction: -1 | 1): number {
   const index = ZOOM_STEPS.findIndex((z) => Math.abs(z - current) < 0.001);

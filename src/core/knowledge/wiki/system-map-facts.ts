@@ -22,7 +22,7 @@ export const mapFactsSchema = z.object({
 type Facts = z.infer<typeof mapFactsSchema>;
 const LIMIT = 512;
 
-export function safeMapPath(file: string): boolean {
+function safeMapPath(file: string): boolean {
   // eslint-disable-next-line no-control-regex
   return file.length <= 500 && !/[\\\u0000-\u001f\u007f\ufffd]/u.test(file) &&
     !/(?:^|\/)[a-f0-9]{32,}(?:[./]|$)/i.test(file) &&

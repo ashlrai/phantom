@@ -1,7 +1,7 @@
 import { join } from 'node:path';
 import { readSource } from './runs-parked-queue.js';
 
-export interface LaunchCost {
+interface LaunchCost {
   schema: 'fleet.launch-cost.v1'; lane: string; launchId: string; startedAt: string | null;
   windowSeconds: 60; sampledSeconds: number; samples: number;
   peakProcesses: number | null; meanCpuPercentOneCore: number | null; peakCpuPercentOneCore: number | null;

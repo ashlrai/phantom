@@ -29,8 +29,8 @@ import type {
 export const FLEET_NOTIFY_UPDATE_MAX_BYTES = COMMS_NOTIFY_UPDATE_MAX_BYTES;
 
 export type FleetNotifyRouteArgs = CommsNotifyRouteArgs;
-export type FleetNotifyDeps = CommsNotifyDeps;
-export type FleetNotifyRulesResult = CommsNotifyRulesResult;
+type FleetNotifyDeps = CommsNotifyDeps;
+type FleetNotifyRulesResult = CommsNotifyRulesResult;
 export type FleetNotifyRouteResult = CommsNotifyRouteResult;
 
 /**

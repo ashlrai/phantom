@@ -19,12 +19,12 @@ import { formatDuration } from '../autonomy/format.js';
 import type { FeedFilter, FeedItem, FeedKind } from './feed-model.js';
 
 /** Under this gap between last-seen and the newest unseen item, no card. */
-export const AWAY_MIN_MINUTES = 45;
+const AWAY_MIN_MINUTES = 45;
 export const AWAY_MIN_MS = AWAY_MIN_MINUTES * 60_000;
 
-export type AwayGroupId = 'merge' | 'release' | 'hold' | 'ask' | 'other';
+type AwayGroupId = 'merge' | 'release' | 'hold' | 'ask' | 'other';
 
-export interface AwayPart {
+interface AwayPart {
   id: AwayGroupId;
   /** Unseen items in this group. */
   count: number;

@@ -209,7 +209,7 @@ function writeAtomically(target: string, content: string): void {
 // Root resolution
 // ---------------------------------------------------------------------------
 
-export interface ResolvedRoots {
+interface ResolvedRoots {
   /** The session cwd, and the value `projectPath` carries. */
   primary: string;
   /** Everything else, deduped, in order, never containing the primary. */
@@ -313,7 +313,7 @@ export function engineSupportsExtraRoots(engine: string): boolean {
   return engine === 'claude' || engine === 'local' || engine === 'codex';
 }
 
-export interface RootStatusOptions {
+interface RootStatusOptions {
   /** Engine the roots will be handed to; decides `reachable`. */
   engine?: string;
 }
@@ -364,10 +364,10 @@ export async function rootGitIdentityAsync(path: string): Promise<VerseRootGit |
 }
 
 /** Roots whose facts are gathered at once; each runs up to three git processes. */
-export const DESCRIBE_ROOTS_CONCURRENCY = 4;
+const DESCRIBE_ROOTS_CONCURRENCY = 4;
 
 /** Test seams for {@link describeRootsAsync}; production passes none. */
-export interface DescribeRootsDeps {
+interface DescribeRootsDeps {
   isDirectory?: (path: string) => Promise<boolean>;
   isEnrolled?: (path: string) => Promise<boolean>;
   gitIdentity?: (path: string) => Promise<VerseRootGit | null>;
@@ -486,7 +486,7 @@ export interface VerseWorkspaceStore {
 
 type GuardedCheck = ReturnType<typeof checkWorkspaceRootPath>;
 
-export interface VerseWorkspaceStoreOptions {
+interface VerseWorkspaceStoreOptions {
   /** Store root. Default `~/.ashlr/verse`. */
   root?: string;
   now?: () => Date;
@@ -697,7 +697,7 @@ export function createVerseWorkspaceStore(opts: VerseWorkspaceStoreOptions = {})
 // Autonomy scope view — ordering over what enrollment already permits
 // ---------------------------------------------------------------------------
 
-export interface AutonomyScopeInputs {
+interface AutonomyScopeInputs {
   workspaces: readonly VerseWorkspace[];
   priorities: Readonly<Record<string, VerseRootPriority>>;
   focusSectionId: string | null;

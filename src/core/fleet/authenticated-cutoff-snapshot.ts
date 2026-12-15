@@ -6,7 +6,7 @@ const SNAPSHOT_KINDS = new Set<AuthenticatedCutoffSnapshotKind>([
   'enrollment', 'proposals', 'post-merge-observations', 'post-merge-stability',
 ]);
 
-export type AuthenticatedCutoffSnapshotKind =
+type AuthenticatedCutoffSnapshotKind =
   | 'enrollment'
   | 'proposals'
   | 'post-merge-observations'
@@ -26,7 +26,7 @@ export interface AuthenticatedCutoffEnvelopeV2 {
   snapshotDigest: string;
 }
 
-export interface AuthenticatedCutoffSnapshotInput {
+interface AuthenticatedCutoffSnapshotInput {
   kind: AuthenticatedCutoffSnapshotKind;
   capturedAt: string;
   sourcePayload: unknown[];

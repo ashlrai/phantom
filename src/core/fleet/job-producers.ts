@@ -4,10 +4,10 @@
  * (or a `src`/`producer` field on its launch row); with neither it is `unknown`, never guessed.
  */
 export const PRODUCER_WINDOW_HOURS = 6;
-export const UNKNOWN_PRODUCER = 'unknown';
+const UNKNOWN_PRODUCER = 'unknown';
 
-export interface ProducerRow { producer: string; starts: number; jobs: number; hourly: number[] }
-export interface JobProducersReport {
+interface ProducerRow { producer: string; starts: number; jobs: number; hourly: number[] }
+interface JobProducersReport {
   schema: 'jobs.producers.v1'; version: 1; window_hours: number; known: boolean;
   /** Queue file state: unreadable means every producer comes from launch rows or is unknown. */
   queue_known: boolean;

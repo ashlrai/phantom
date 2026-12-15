@@ -91,7 +91,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by the closed reason vocabulary. */
-export const DEVIN_STOP_MAX_ITEMS = 8;
+const DEVIN_STOP_MAX_ITEMS = 8;
 const DEVIN_STOP_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const DEVIN_STOP_WINDOW_HOURS = 168;
@@ -114,7 +114,7 @@ export const DEVIN_STOP_MIN_ROWS = 2;
 /** …spread across at least this many distinct UTC days (a same-day pair is one incident). */
 export const DEVIN_STOP_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file the stop script appends to (never queue/dispatch-events.log, a different stream). */
-export const DEVIN_STOP_EVENTS_RELATIVE = 'dispatch-events.log';
+const DEVIN_STOP_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: stop evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's JID contract for the triggering job token. */
@@ -136,7 +136,7 @@ const MAX_REASON_CHARS = 64;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface DevinStopItemsOptions {
+interface DevinStopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -154,7 +154,7 @@ export interface DevinStopItemsOptions {
 }
 
 /** One recurring cell: a recorded reason's stop episodes, its distinct jobs and bounds. */
-export interface DevinStopCell {
+interface DevinStopCell {
   /** '<reason>' for typed cells, 'fleet:unrecognized' for the drift bucket. */
   cellKey: string;
   /** The recorded reason id; null on the drift cell. */
@@ -178,7 +178,7 @@ export interface DevinStopCell {
   lastSeen: string | null;
 }
 
-export interface DevinStopFold {
+interface DevinStopFold {
   cells: DevinStopCell[];
   /** Timestamped DEVIN_STOP rows whose body failed the event/job contract. */
   malformedLines: number;

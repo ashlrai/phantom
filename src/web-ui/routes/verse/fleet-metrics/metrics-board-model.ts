@@ -2,7 +2,7 @@
 import type { MetricsLane } from '../../../../core/fleet/metrics-glance.js';
 import type { FleetMetricsSeries, MetricsHour } from '../../../../core/fleet/metrics-series.js';
 
-export interface RepoShare {
+interface RepoShare {
   repo: string;
   /** PRs merged in the 24 hourly buckets. */
   merged: number;

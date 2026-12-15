@@ -58,14 +58,14 @@ import { readLedgerTail, ROUTER_CROSS_REVIEW_LEDGER_RELATIVE } from '../router/o
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; finding cells are bounded upstream but unbounded in practice. */
-export const XREVIEW_MAX_ITEMS = 8;
+const XREVIEW_MAX_ITEMS = 8;
 const XREVIEW_ITEM_HARD_MAX = 25;
 /** Contributing rows a cell needs before it counts as recurring — the fleet's RECURRING_FAILURES convention. */
-export const XREVIEW_MIN_ROWS = 3;
+const XREVIEW_MIN_ROWS = 3;
 /** Distinct pull requests the same evidence must span — one PR's re-reviews are one job's problem. */
-export const XREVIEW_MIN_PRS = 2;
+const XREVIEW_MIN_PRS = 2;
 /** Review evidence older than this never emits; the nightly cadence makes a month generous. */
-export const XREVIEW_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const XREVIEW_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /** Example PR refs named inside one prompt before the remainder is summarized. */
 const PROMPT_EXAMPLE_PRS = 5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -90,7 +90,7 @@ const REPO_LABEL = /^[\w.-]+\/[\w.-]+$/;
 const IDENTIFIER_LABEL = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const FAILURE_LABEL = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-export interface XreviewItemsOptions {
+interface XreviewItemsOptions {
   /** Backlog target in owner/name form; review rows must name the same repository. */
   repo: string;
   /** ASHLR home root holding fleet/cross-review.jsonl (default: ashlrHome(), ASHLR_HOME honored). */

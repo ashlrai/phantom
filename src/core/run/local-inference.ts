@@ -45,7 +45,7 @@ const PROVIDER_DEFAULT_BASE_URL: Readonly<Record<LocalInferenceProvider, string 
   'openai-compat': null,
 });
 
-export type LocalUrlRefusal =
+type LocalUrlRefusal =
   | 'base-url-invalid'
   | 'scheme-not-allowed'
   | 'userinfo-not-allowed'
@@ -57,7 +57,7 @@ export type LocalUrlRefusal =
   | 'remote-not-allowed'
   | 'remote-requires-https';
 
-export type LocalUrlCheck =
+type LocalUrlCheck =
   | { ok: true; baseUrl: string; host: string; loopback: boolean; warning: 'remote-local-inference' | null }
   | { ok: false; reason: LocalUrlRefusal };
 
@@ -154,7 +154,7 @@ export function isAbliteratedModel(model: string): boolean {
 
 const DIGEST_PIN = /@sha256:[a-f0-9]{64}$/;
 
-export interface LocalInferenceConfig {
+interface LocalInferenceConfig {
   provider: LocalInferenceProvider;
   baseUrl: string;
   loopback: boolean;
@@ -164,7 +164,7 @@ export interface LocalInferenceConfig {
   allowAbliterated: boolean;
 }
 
-export type LocalInferenceParse =
+type LocalInferenceParse =
   | { ok: true; config: LocalInferenceConfig | null }
   | { ok: false; problems: string[] };
 
@@ -251,7 +251,7 @@ export function isForbiddenLocalKey(key: string): boolean {
   return /^phm_/i.test(k) || /^sk-ant-oat/i.test(k) || /^ya29\./.test(k) || /^gho_|^ghu_/.test(k);
 }
 
-export type OpenAICompatTarget =
+type OpenAICompatTarget =
   | { ok: true; baseUrl: string; host: string; loopback: boolean; warning: 'remote-local-inference' | null; apiKey: string; keyDropped: boolean }
   | { ok: false; reason: LocalUrlRefusal | 'local-inference-config-invalid' };
 

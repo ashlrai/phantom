@@ -18,7 +18,7 @@ export async function readPublishLogLines(runsDir: string, name: string): Promis
   } finally { await file.close(); }
 }
 
-export interface PublishAbort {
+interface PublishAbort {
   /** Index of the "Create a pull request for '<branch>'" line: proof the push landed. */
   pushed: number;
   /** The last result line, e.g. `RESULT ABORT default-fetch` or the older bare `ABORT default-fetch`. */

@@ -11,7 +11,7 @@
  */
 import { DEVIN_PR_TITLE_PREFIX, DEVIN_REPORT_FENCE, type DevinTaskV1 } from './types.js';
 
-export interface DevinChatPromptOptions {
+interface DevinChatPromptOptions {
   /** The chat's permission mode is Plan: Devin is asked to plan and change nothing. */
   planOnly?: boolean;
   /** 3.15: the rendered playbook block (playbooks/resolve.ts) when the first message used a `!macro`. */

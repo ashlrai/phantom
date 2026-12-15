@@ -99,16 +99,16 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; (kind, source, task, pair) cells stay well under this on a real fleet. */
-export const SEAT_SHADOW_MAX_ITEMS = 10;
+const SEAT_SHADOW_MAX_ITEMS = 10;
 const SEAT_SHADOW_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
-export const SEAT_SHADOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SEAT_SHADOW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const SEAT_SHADOW_FUTURE_SKEW_MS = 300_000;
 /** Divergences a cell needs before it counts as recurring. */
-export const SEAT_SHADOW_MIN_DIVERGENCES = 3;
+const SEAT_SHADOW_MIN_DIVERGENCES = 3;
 /** Distinct UTC days the divergence must span — recurring means recorded across days. */
-export const SEAT_SHADOW_MIN_DAYS = 2;
+const SEAT_SHADOW_MIN_DAYS = 2;
 /** Per-file record cap handed to the checked reader (its own maximum). */
 const SEAT_SHADOW_READ_LIMIT = 500;
 /** The checked reader's byte bound per file tail (4 MiB inside readShadowDecisionsChecked). */
@@ -138,7 +138,7 @@ const BACKEND_ENGINE_CLASS: Readonly<Record<string, BudgetEngine>> = Object.free
 /** Record sources that describe real fleet behavior; 'test' rows are fixture evidence. */
 const FLEET_SOURCES: ReadonlySet<ShadowDecisionSource> = new Set(['daemon', 'gateway', 'best-of-n', 'leader', 'verse']);
 
-export interface SeatShadowItemsOptions {
+interface SeatShadowItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Routing dir holding decisions.jsonl and its rotated decisions.1.jsonl; default routingDir() (~/.ashlr/routing). */
@@ -240,7 +240,7 @@ interface SeatShadowCell {
   lastMs: number | null;
 }
 
-export interface SeatShadowFold {
+interface SeatShadowFold {
   /** In-window records that carried a comparable actual. */
   records: number;
   /** In-window records skipped because neither side could be compared. */
@@ -319,7 +319,7 @@ function fileMayBeTruncated(file: string, decisions: number): boolean {
  * fold failure yields an empty result rather than throwing into
  * discovery.
  */
-export function foldSeatShadowJournal(
+function foldSeatShadowJournal(
   files: readonly string[],
   nowMs: number,
   windowMs: number,

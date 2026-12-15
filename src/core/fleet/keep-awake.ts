@@ -13,11 +13,11 @@ const KEEP_AWAKE_SCHEMA = 'fleet.awake.v1';
 const KEEP_AWAKE_FILE = 'queue/keep-awake.on';
 const LAST_FILE = 'queue/keep-awake-last.json';
 
-export type AwakeState = 'off' | 'held' | 'queue-empty' | 'on-battery' | 'power-unknown' | 'not-macos' | 'unavailable';
-export interface AwakeLast { at: string; state: AwakeState; queued: number | null }
+type AwakeState = 'off' | 'held' | 'queue-empty' | 'on-battery' | 'power-unknown' | 'not-macos' | 'unavailable';
+interface AwakeLast { at: string; state: AwakeState; queued: number | null }
 export type Power = 'ac' | 'battery' | 'unknown';
 
-export interface AwakeStatus {
+interface AwakeStatus {
   schema: typeof KEEP_AWAKE_SCHEMA;
   enabled: boolean;
   /** Absolute path of the switch file. */
@@ -35,7 +35,7 @@ export function setAwake(runsDir: string, on: boolean): void {
   else { try { unlinkSync(path); } catch { /* already off */ } }
 }
 
-export function readAwakeLast(runsDir: string): AwakeLast | null {
+function readAwakeLast(runsDir: string): AwakeLast | null {
   try {
     const v = JSON.parse(readFileSync(join(runsDir, LAST_FILE), 'utf8')) as AwakeLast;
     return typeof v.at === 'string' && typeof v.state === 'string' ? v : null;
@@ -68,7 +68,7 @@ export interface AwakeDeps {
   now?: () => number;
 }
 
-export interface AwakeHold { state: AwakeState; release: () => void }
+interface AwakeHold { state: AwakeState; release: () => void }
 
 function defaultSpawn(args: string[]): { kill: () => void } | null {
   try {

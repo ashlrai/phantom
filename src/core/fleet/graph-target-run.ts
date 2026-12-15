@@ -8,7 +8,7 @@ import { graphArgvRun } from './graph-argv-run.js';
 type Row = { id: string; status: string; exitCode: number | null };
 type Task = { id: string; dependsOn?: string[]; argv: string[]; cwd?: string };
 /** ids only: the report never echoes argv, cwd or raw child output. */
-export interface GraphTargetResult {
+interface GraphTargetResult {
   status: string;
   target: string;
   selected: string[];

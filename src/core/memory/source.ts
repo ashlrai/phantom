@@ -32,7 +32,7 @@ export function memorySourceQuotePresent(quote: string, current: string): boolea
  * Chat remarks and an agent's own reasoning never retire a cited quote: only file and commit evidence counts.
  */
 export interface MemoryEvidenceRef { locator: string; quote: string; observedAt: string }
-export type MemoryQuoteRetirement = 'same-line' | 'diff' | 'message' | 'file-message' | null;
+type MemoryQuoteRetirement = 'same-line' | 'diff' | 'message' | 'file-message' | null;
 const QUALIFIED_IDENTIFIER = /[A-Za-z][A-Za-z0-9]*(?:[_:.-][A-Za-z0-9]+)+/g;
 export function memoryQuoteRetiredBy(older: MemoryEvidenceRef, newer: MemoryEvidenceRef): MemoryQuoteRetirement {
   if (newer.observedAt <= older.observedAt || !/^file:/i.test(older.locator)) return null;

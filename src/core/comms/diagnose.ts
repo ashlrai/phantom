@@ -43,8 +43,8 @@ import type { DeliveryReceiptCoverage } from '../leader/delivery-receipts.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } from './owner-channel.js';
 import type { AshlrConfig } from '../types.js';
 
-export type CommsDiagnoseState = 'ok' | 'blocked' | 'unavailable' | 'unsupported';
-export interface CommsDiagnoseCheck { id: string; state: CommsDiagnoseState; reason: string; nextStep: string }
+type CommsDiagnoseState = 'ok' | 'blocked' | 'unavailable' | 'unsupported';
+interface CommsDiagnoseCheck { id: string; state: CommsDiagnoseState; reason: string; nextStep: string }
 
 /** The `commsStatus` fields the diagnose leg keeps — the pending
  * inbox/draft depths, the KILL/pause halt flags the send gate answers
@@ -66,7 +66,7 @@ export type CommsAgentStatusRead = Pick<
  * read itself fails — unknown stays unknown, never a fabricated zero.
  * `halted` mirrors the send gate's own `kill !== 'inactive' || paused`
  * verdict. */
-export interface CommsDiagnoseAgentLeg {
+interface CommsDiagnoseAgentLeg {
   inbox: number | null;
   drafts: number | null;
   lastRun: { source: 'missing' | 'available' | 'unavailable'; at: string | null };

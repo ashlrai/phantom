@@ -76,7 +76,7 @@ export const JOB_NOTES_RECURRING = 3;
 /** Evidence window: one week of notes gives recurring steering patterns room without letting stale evidence linger. */
 export const JOB_NOTES_WINDOW_HOURS = 168;
 /** Tail bound on the notes ledger — the same 256 KiB window the sibling fleet-evidence feeds apply. */
-export const JOB_NOTES_MAX_BYTES = 256 * 1024;
+const JOB_NOTES_MAX_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: note evidence is this install's machinery, never another target's. */
@@ -84,7 +84,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** `by` is caller-controlled surface text; only ledger-shaped tokens count as distinct senders. */
 const SAFE_SENDER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$/;
 
-export interface JobNotesItemsOptions {
+interface JobNotesItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/job-notes.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs — the writer's own resolveRunsDir precedence. */
@@ -100,7 +100,7 @@ export interface JobNotesItemsOptions {
 }
 
 /** One job's recorded steering notes inside the window. */
-export interface JobNotesCell {
+interface JobNotesCell {
   /** The job id every note named. */
   job: string;
   /** Distinct recorded notes inside the window. */

@@ -162,7 +162,7 @@ async function corpusFor(manifest: WikiManifest): Promise<Passage[]> {
 
 const VIA_WEIGHT: Record<Passage['via'], number> = { wiki: 1.25, genome: 1.1, index: 1 };
 
-export interface ScoredPassage {
+interface ScoredPassage {
   passage: Passage;
   score: number;
   /** Fraction of distinct query terms the passage contains. */

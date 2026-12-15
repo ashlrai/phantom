@@ -34,7 +34,7 @@ const OWNER_JOB = /^RQ-[A-Z0-9][A-Z0-9-]{0,79}$/;
 const OWNER_LANE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 /** Per-reader bound: a hung trace, live or lanes read degrades instead of
  * stalling the desktop endpoint. */
-export const VERSE_FLEET_ORDER_STATE_TIMEOUT_MS = 8_000;
+const VERSE_FLEET_ORDER_STATE_TIMEOUT_MS = 8_000;
 
 /** Bounded read: a throw or timeout rejects so the caller can degrade. The
  * timer is cleared on settle, and a reader that finishes or rejects after
@@ -61,7 +61,7 @@ function ownerOf(job: { id: string; lane: string | null } | undefined): { job: s
 }
 const MAX_SINCE_HOURS = 720;
 
-export interface FleetOrderStateApiDeps {
+interface FleetOrderStateApiDeps {
   /** Reader seam for tests. Default: readOrderTrace(). */
   read?: (opts: { now?: () => number }) => Promise<OrderTraceV1>;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */

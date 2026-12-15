@@ -11,18 +11,18 @@ import { formatAge, type RuntimeIdentityView } from '../fleet-host/runtime-ident
 import type { CoordLedgerView } from './coordination-claims-query.js';
 import type { ChannelHealthRow, ChannelHealthView } from '../fleet-channels/channel-health-model.js';
 
-export type CoordVerdict = 'REACHABLE' | 'BLOCKED' | 'LOADING';
+type CoordVerdict = 'REACHABLE' | 'BLOCKED' | 'LOADING';
 
-export interface CoordAnswerRow {
+interface CoordAnswerRow {
   label: string;
   value: string;
   /** true = confirmed good, false = confirmed failed, 'unknown' = unmeasurable. */
   ok: boolean | 'unknown';
 }
 
-export interface CoordExampleTask { id: string; state: string; channelRef: string | null; }
+interface CoordExampleTask { id: string; state: string; channelRef: string | null; }
 
-export interface CoordAnswer {
+interface CoordAnswer {
   verdict: CoordVerdict;
   rows: CoordAnswerRow[];
   /** Plain-words reasons the answer is not fully REACHABLE. */
@@ -33,7 +33,7 @@ export interface CoordAnswer {
   lastVerified: CoordLastVerified | null;
 }
 
-export interface CoordLastVerified { id: string; owner: string; asOf: string; }
+interface CoordLastVerified { id: string; owner: string; asOf: string; }
 
 /** The work-board payload as the strip reads it: every field optional — the
  * route is absent on older builds and pre-claim payloads lack the

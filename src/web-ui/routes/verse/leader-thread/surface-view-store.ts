@@ -1,9 +1,9 @@
 /** Only view metadata crosses a mount: never conversation or composer text. */
 export const SURFACE_VIEW_KEY = 'phantom.leaderSurface.v1';
-export interface SurfaceView { session: string | null; split: number }
+interface SurfaceView { session: string | null; split: number }
 const EMPTY: SurfaceView = { session: null, split: 44 };
 
-export function parseSurfaceView(raw: string | null): SurfaceView {
+function parseSurfaceView(raw: string | null): SurfaceView {
   try {
     const value: unknown = JSON.parse(raw ?? 'null');
     if (!value || typeof value !== 'object' || Array.isArray(value)) return EMPTY;

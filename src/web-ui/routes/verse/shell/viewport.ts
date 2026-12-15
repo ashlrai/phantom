@@ -66,7 +66,7 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-export interface ViewportState {
+interface ViewportState {
   viewport: ViewportClass;
   /** < 480: phone layout. */
   compact: boolean;

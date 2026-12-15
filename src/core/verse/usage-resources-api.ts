@@ -16,7 +16,7 @@ import type { VerseApiContext } from './verse-api.js';
 
 export const USAGE_RESOURCES_PATH = '/api/verse/usage-resources';
 
-export type UsageResourcesRead = (ctx: VerseApiContext) => Promise<UsageResourcesSnapshot>;
+type UsageResourcesRead = (ctx: VerseApiContext) => Promise<UsageResourcesSnapshot>;
 
 let readForTest: UsageResourcesRead | null = null;
 

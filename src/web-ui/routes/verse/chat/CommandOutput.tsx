@@ -29,7 +29,7 @@ const PREVIEW_LINES = 20;
 /** Hard ceiling: past this, the DOM cost stops being worth it. */
 const MAX_RENDER_CHARS = 200_000;
 
-export interface CommandOutputProps {
+interface CommandOutputProps {
   command: CommandFacts | null;
   output: string;
   /** The tool reported failure for this call. */

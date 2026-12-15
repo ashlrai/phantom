@@ -47,7 +47,7 @@ const DRAFT_TIER = 'work';
 const TITLE_CHARS = 160;
 const DETAIL_CHARS = 500;
 
-export interface IdeasDraftResult {
+interface IdeasDraftResult {
   draftId: string;
   collisions: QueuedCollision[];
   /** False when the draft was held for collisions or already existed. */

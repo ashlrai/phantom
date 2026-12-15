@@ -15,7 +15,7 @@ const RUNTIME_RELEASE_CANARY_ROLLBACK_EVIDENCE_AUTHORITY =
 
 const REVISION_RE = /^[a-f0-9]{40}$/;
 
-export type RuntimeReleaseCanaryRollbackEvidenceBlockerCode =
+type RuntimeReleaseCanaryRollbackEvidenceBlockerCode =
   | 'observation-disabled'
   | 'expected-binding-invalid'
   | 'candidate-envelope-identity-mismatch'
@@ -31,7 +31,7 @@ export type RuntimeReleaseCanaryRollbackEvidenceBlockerCode =
   | 'rollback-target-mismatch'
   | 'rollback-self-reference';
 
-export interface RuntimeReleaseCanaryRollbackEvidenceBlocker {
+interface RuntimeReleaseCanaryRollbackEvidenceBlocker {
   code: RuntimeReleaseCanaryRollbackEvidenceBlockerCode;
   detail: string;
 }
@@ -42,7 +42,7 @@ export interface RuntimeReleaseCanaryRollbackEvidenceArtifact {
   trustRoot: string | Buffer;
 }
 
-export interface RuntimeReleaseCanaryRollbackExpectedBindings {
+interface RuntimeReleaseCanaryRollbackExpectedBindings {
   candidateEnvelopeSha256: string;
   candidateManifestDigest: string;
   candidateRevision: string;
@@ -60,7 +60,7 @@ export interface RuntimeReleaseCanaryRollbackEvidenceInput {
   expected: RuntimeReleaseCanaryRollbackExpectedBindings;
 }
 
-export interface RuntimeReleaseCanaryRollbackVerifiedRelease {
+interface RuntimeReleaseCanaryRollbackVerifiedRelease {
   envelopeSha256: string;
   expiresAt: string;
   issuedAt: string;
@@ -70,7 +70,7 @@ export interface RuntimeReleaseCanaryRollbackVerifiedRelease {
   signatureVerified: true;
 }
 
-export interface RuntimeReleaseCanaryRollbackEvidenceDecision {
+interface RuntimeReleaseCanaryRollbackEvidenceDecision {
   schemaVersion: typeof RUNTIME_RELEASE_CANARY_ROLLBACK_EVIDENCE_SCHEMA_VERSION;
   authority: typeof RUNTIME_RELEASE_CANARY_ROLLBACK_EVIDENCE_AUTHORITY;
   verdict: 'disabled' | 'blocked' | 'release-pair-verified';

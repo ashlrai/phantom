@@ -10,7 +10,7 @@ const panes = [
   ['fleet-supply', 'Supply'], ['fleet-host', 'Host'], ['fleet-timeline', 'Timeline'],
 ] as const;
 
-export const CURATED_FLEET_WORKSPACE = ['fleet-mission', 'fleet-lanes', 'fleet-inbox', 'fleet-merges', 'fleet-bus', 'fleet-releases', 'fleet-usage'] as const;
+const CURATED_FLEET_WORKSPACE = ['fleet-mission', 'fleet-lanes', 'fleet-inbox', 'fleet-merges', 'fleet-bus', 'fleet-releases', 'fleet-usage'] as const;
 
 export function hubEmptyState(runs: FleetRuns | null): { kind: 'no-fleet' | 'not-landed' } | null {
   if (runs === null || runs.sources.runsDir === 'not-landed') return { kind: 'not-landed' };

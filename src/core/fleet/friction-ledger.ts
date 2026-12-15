@@ -13,7 +13,7 @@ export const FRICTION_MAX_BYTES = 256 * 1024;
 /** Public-shape ledger id; queue lines carry it as `friction_id=<id>`. */
 export const FRICTION_ID = /^[a-z][a-z0-9._-]{0,63}(?::[A-Za-z0-9][A-Za-z0-9._-]{0,63}){0,3}$/;
 /** Consecutive DONE-NOOP retirements that turn a queue line into friction (PSEL-4's streak). */
-export const NOOP_CHURN_STREAK = 2;
+const NOOP_CHURN_STREAK = 2;
 
 export interface FrictionItem {
   /** FRICTION_ID-shaped; carried verbatim as `friction_id` on lines and picks. */

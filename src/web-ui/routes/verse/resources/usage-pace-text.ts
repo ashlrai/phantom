@@ -1,4 +1,4 @@
-export interface PaceTextRow { pool?: string; projectedPercent?: unknown; hoursLeft?: unknown; unusedPercent?: unknown }
+interface PaceTextRow { pool?: string; projectedPercent?: unknown; hoursLeft?: unknown; unusedPercent?: unknown }
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 

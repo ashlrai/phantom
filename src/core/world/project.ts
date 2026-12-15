@@ -122,7 +122,7 @@ function isField(value: unknown): value is Field<unknown> {
 }
 
 /** One blind spot per unknown or stale field. Ids are derived from the path. */
-export function blindSpotsFrom(model: Omit<WorldModel, 'blindSpots'>): { spots: BlindSpot[]; fresh: number } {
+function blindSpotsFrom(model: Omit<WorldModel, 'blindSpots'>): { spots: BlindSpot[]; fresh: number } {
   const spots: BlindSpot[] = [];
   let fresh = 0;
   const walk = (node: unknown, path: string): void => {

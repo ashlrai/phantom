@@ -27,7 +27,7 @@ function shownStorage(): Storage | null {
   }
 }
 
-export interface ThreadAppActions {
+interface ThreadAppActions {
   /** Whether app actions are drawn in the conversation (Mason's choice, kept across reloads). */
   show: boolean;
   setShow: (show: boolean) => void;

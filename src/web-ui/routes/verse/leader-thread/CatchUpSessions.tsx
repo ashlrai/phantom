@@ -22,7 +22,7 @@ import type { AwayWindow } from './leader-catchup-model.js';
 import { openConversationFromLeader, useIsReading } from './leader-reading.js';
 import styles from './catchup-sessions.module.css';
 
-export interface AwaySessionsView {
+interface AwaySessionsView {
   rows: readonly AwaySession[];
   /** Why the endings cannot be known, or null when the list answered (or is still being read). */
   unknown: string | null;

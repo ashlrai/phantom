@@ -1,7 +1,7 @@
 import { durationText } from '../ops/ops-lane-model.js';
 import type { PlannerHealthRow, PlannerLimitedRow, PlannerPlanView } from './planner-plan-queries.js';
 
-export type PlannerLineTone = 'ok' | 'warn' | 'bad';
+type PlannerLineTone = 'ok' | 'warn' | 'bad';
 export interface PlannerLine { text: string; tone: PlannerLineTone }
 
 // "Nov 7 15:16" — reset times are rendered in fleet time (Eastern), like the

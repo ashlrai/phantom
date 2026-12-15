@@ -11,8 +11,8 @@ import type { UniverseGenerationConfig } from './types.js';
 import type { UniverseFileOperationEvidence } from './file-operations-types.js';
 
 interface FileIdentity { dev: number; ino: number; size: number; mode: number; mtimeMs: number; ctimeMs: number }
-export interface FileOperationInput { path: string; contentDigest: string | null; content: string | null; stat: FileIdentity | null }
-export interface FileOperationsSnapshot {
+interface FileOperationInput { path: string; contentDigest: string | null; content: string | null; stat: FileIdentity | null }
+interface FileOperationsSnapshot {
   root: string;
   rootIdentity: { dev: number; ino: number };
   runtime: { path: string; stat: FileIdentity };
@@ -21,7 +21,7 @@ export interface FileOperationsSnapshot {
   files: FileOperationInput[];
   contextFiles: FileOperationInput[];
 }
-export type FileOperation = { op: 'create' | 'replace'; path: string; content: string } | { op: 'delete'; path: string };
+type FileOperation = { op: 'create' | 'replace'; path: string; content: string } | { op: 'delete'; path: string };
 export class FileOperationsTimeoutError extends Error {}
 
 function fail(message: string): never { throw new Error(`Model file operations: ${message}`); }

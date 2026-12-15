@@ -263,7 +263,7 @@ function validateReadSession(
   return revocations.isRevoked(session.id, nowMs) ? null : session;
 }
 
-export type ReadAuthority = { kind: 'header' } | { kind: 'session'; session: ValidReadSession };
+type ReadAuthority = { kind: 'header' } | { kind: 'session'; session: ValidReadSession };
 function readAuthority(
   req: IncomingMessage,
   token: string,
@@ -286,7 +286,7 @@ function sessionCookie(value: string, maxAgeSeconds: number, cookieName = READ_S
 }
 
 
-export interface ReadSessionBoundary {
+interface ReadSessionBoundary {
   readonly readToken: string;
   authority(req: IncomingMessage, url: URL): ReadAuthority | null;
   handleSession(req: IncomingMessage, res: ServerResponse, url: URL): boolean;

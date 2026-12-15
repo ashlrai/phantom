@@ -26,8 +26,8 @@ export const FLEET_CAPABILITIES = [
   { name: 'model-check', argv: ['models', 'check'], proof: ['check [--diff'] },
 ] as const satisfies readonly FleetCapability[];
 
-export interface FleetCapability { name: string; argv: readonly string[]; proof: readonly string[] }
-export type CapabilityName = typeof FLEET_CAPABILITIES[number]['name'];
+interface FleetCapability { name: string; argv: readonly string[]; proof: readonly string[] }
+type CapabilityName = typeof FLEET_CAPABILITIES[number]['name'];
 export type FeatureState = 'live' | 'missing' | 'unknown';
 export interface FeatureRow { name: CapabilityName; command: string; state: FeatureState }
 

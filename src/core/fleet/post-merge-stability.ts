@@ -106,7 +106,7 @@ export interface PostMergeStabilityWitnessInput {
   attestation?: string;
 }
 
-export interface PostMergeStabilityManifestMember {
+interface PostMergeStabilityManifestMember {
   witnessId: string;
   witnessDigest: string;
 }
@@ -140,7 +140,7 @@ export interface PostMergeStabilityWriteResult {
   witnessesRecorded: number;
 }
 
-export type PostMergeStabilityStopReason =
+type PostMergeStabilityStopReason =
   | 'file-limit'
   | 'byte-limit'
   | 'row-limit'
@@ -152,7 +152,7 @@ export type PostMergeStabilityStopReason =
   | 'key-unavailable'
   | 'io-error';
 
-export interface PostMergeStabilityReadOptions {
+interface PostMergeStabilityReadOptions {
   maxFiles?: number;
   maxBytes?: number;
   maxRows?: number;
@@ -270,7 +270,7 @@ export function postMergeStabilityRepoDigest(repo: string): string | null {
 type WitnessIdentity = Pick<PostMergeStabilityWitness,
   'cohortId' | 'repoDigest' | 'proposalId' | 'mergeCommit'>;
 
-export function postMergeStabilityWitnessId(value: WitnessIdentity): string {
+function postMergeStabilityWitnessId(value: WitnessIdentity): string {
   return createHash('sha256').update(JSON.stringify([
     'ashlr:post-merge-stability-witness-id:v1', value.cohortId, value.repoDigest,
     value.proposalId, value.mergeCommit,

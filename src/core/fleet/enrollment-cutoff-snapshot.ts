@@ -44,7 +44,7 @@ export type EnrollmentCutoffSnapshotV2 = EnrollmentSnapshotV2 & AuthenticatedCut
   repositoryIdentities: RepositoryIdentity[];
 };
 
-export type CaptureEnrollmentCutoffSnapshotResult =
+type CaptureEnrollmentCutoffSnapshotResult =
   | { ok: true; snapshot: EnrollmentCutoffSnapshotV2 }
   | { ok: false; reason: 'source-incomplete' | 'source-changed' | 'branch-unavailable' |
       'branch-changed' | 'invalid-time' | 'key-unavailable' | 'deadline-exceeded' |

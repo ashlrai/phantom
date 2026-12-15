@@ -12,7 +12,7 @@
  * the feature test (an older desktop shell has no `voice` key either).
  */
 
-export const NATIVE_VOICE_EVENT = 'ashlr:voice';
+const NATIVE_VOICE_EVENT = 'ashlr:voice';
 
 export type VoiceMode = 'prose' | 'verbatim' | 'command';
 export type MicStatus = 'granted' | 'denied' | 'restricted' | 'undetermined' | 'no-usage-description' | 'unsupported';

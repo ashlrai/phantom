@@ -94,7 +94,7 @@ export const RED_MASTER_OUTCOMES_MAX_CELLS = 4;
  * (`minutes_to_fix` null — including a fix that landed after it),
  * `fixed` once the journal recorded the detection→fix span.
  */
-export type RedMasterIncidentState = 'unresolved' | 'fixed';
+type RedMasterIncidentState = 'unresolved' | 'fixed';
 
 export interface RedMasterOutcomeTally {
   /** Which recorded incident state the cell tallies — the standing red-master record's own verdict. */

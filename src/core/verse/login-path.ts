@@ -37,7 +37,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute } from 'node:path';
 
-export type LoginPathSource = 'login-shell' | 'fallback';
+type LoginPathSource = 'login-shell' | 'fallback';
 
 export interface LoginPathResult {
   /** Ready for `env.PATH`. */
@@ -51,7 +51,7 @@ export interface LoginPathResult {
   resolvedAt: string;
 }
 
-export interface ShellRunResult {
+interface ShellRunResult {
   stdout: string;
   /** Exit code; null when killed. */
   code: number | null;
@@ -65,7 +65,7 @@ export type ShellRunner = (
   opts: { timeoutMs: number; env: Record<string, string> },
 ) => Promise<ShellRunResult>;
 
-export interface LoginPathOptions {
+interface LoginPathOptions {
   runShell?: ShellRunner;
   env?: NodeJS.ProcessEnv;
   home?: string;
@@ -76,7 +76,7 @@ export interface LoginPathOptions {
 }
 
 /** A startup file that waits on input or prints a banner forever must not stall a request. */
-export const LOGIN_SHELL_TIMEOUT_MS = 3_000;
+const LOGIN_SHELL_TIMEOUT_MS = 3_000;
 
 /**
  * Where macOS tools install, in resolution order. `~` is the home directory.
@@ -245,7 +245,7 @@ const MAX_PROBE_STDOUT = 1024 * 1024;
 export const LOGIN_SHELL_EXIT_GRACE_MS = 250;
 
 /** The seams `createShellRunner` spawns and kills through (tests pass fakes). */
-export interface ShellRunnerDeps {
+interface ShellRunnerDeps {
   spawn?: (file: string, args: string[], opts: SpawnOptions) => ChildProcess;
   /** Kill every process in the probe's own process group. Never throws. */
   killGroup?: (pid: number) => void;

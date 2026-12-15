@@ -9,7 +9,7 @@ import styles from './fleet-map.module.css';
 
 const STATE_WORD: Readonly<Record<string, string>> = { running: 'Running', waiting: 'Waiting', done: 'Done', failed: 'Failed', unknown: 'Unknown' };
 
-export interface MapFilterBarProps { map: Pick<FleetLiveMap, 'nodes'>; filter: MapFilter; onChange: (next: MapFilter) => void }
+interface MapFilterBarProps { map: Pick<FleetLiveMap, 'nodes'>; filter: MapFilter; onChange: (next: MapFilter) => void }
 
 export function MapFilterBar({ map, filter, onChange }: MapFilterBarProps) {
   const choices = mapFilterChoices(map);

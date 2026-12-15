@@ -27,7 +27,7 @@ import styles from './Agents.module.css';
 
 type Tab = 'overview' | 'checks';
 
-export interface AgentDetailsProps {
+interface AgentDetailsProps {
   card: AgentCard;
   now: number;
   busy: string | null;

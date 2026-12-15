@@ -14,7 +14,7 @@ import styles from './home.module.css';
 export const LEADER_REPLIES_PATH = '/api/verse/fleet/runs/leader-replies';
 /** One cached read per size: three on desktop Home, the newest one on the phone. */
 export const leaderRepliesQuery = (limit: number): QueryDef<LeaderRepliesV1> => ({ key: `leader-replies-${limit}`, fetch: signal => apiGet(`${LEADER_REPLIES_PATH}?limit=${limit}`, signal) });
-export const LEADER_REPLIES_EMPTY = 'No replies yet.';
+const LEADER_REPLIES_EMPTY = 'No replies yet.';
 
 /** Only a well-formed leader.replies.v1 payload is a report; anything else (an older server, an error body) hides the card. */
 function reportOf(data: unknown): LeaderRepliesV1 | null {

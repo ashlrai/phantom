@@ -63,7 +63,7 @@ export function nativeUpdateLabel(state: DesktopUpdateState | null): string | nu
 }
 
 let missing: ApiError | null = null;
-export const selfUpdateBadgeQuery: QueryDef<unknown> = {
+const selfUpdateBadgeQuery: QueryDef<unknown> = {
   key: 'verse-self-update-badge',
   fetch: async signal => {
     if (missing) throw missing;

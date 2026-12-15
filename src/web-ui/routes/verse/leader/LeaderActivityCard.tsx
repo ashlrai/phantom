@@ -12,8 +12,8 @@ import { triageAge } from '../fleet-inbox/gmail-triage-model.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './leader.module.css';
 
-export const LEADER_ACTIVITY_PATH = '/api/verse/comms/leader-brief';
-export const LEADER_ACTIVITY_POLL_MS = 5 * 60_000;
+const LEADER_ACTIVITY_PATH = '/api/verse/comms/leader-brief';
+const LEADER_ACTIVITY_POLL_MS = 5 * 60_000;
 const SCHEMA = 'leader.brief.v1';
 const SHOWN_BETS = 6;
 const COMMAND = 'phm leader brief';
@@ -24,7 +24,7 @@ type Result = 'published' | 'no_change' | 'running' | 'queued' | 'failed';
 export interface Bet { id: string; title: string; result: Result; prState: 'open' | 'merged' | null; url: string | null; gap: string | null; at: string | null }
 interface Pool { id: string; hoursToReset: number | null }
 type Part<T> = { known: true; value: T } | { known: false; reason: string };
-export interface LeaderActivity { bets: Part<Bet[]>; passAt: Part<string>; bottleneck: Part<string>; heldBack: Part<string | null>; pools: Part<Pool[]> }
+interface LeaderActivity { bets: Part<Bet[]>; passAt: Part<string>; bottleneck: Part<string>; heldBack: Part<string | null>; pools: Part<Pool[]> }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v : null);

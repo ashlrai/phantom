@@ -19,7 +19,7 @@ import { toneColor } from '../../../components/charts/colors.js';
 import { calendarDayStart } from '../growth/calendar-day.js';
 import { pathKey } from './project-label.js';
 
-export const INSIGHT_KINDS: readonly ReasoningInsightKind[] = ['loop', 'struggle', 'verification-gap', 'uncertainty', 'backtrack', 'win'];
+const INSIGHT_KINDS: readonly ReasoningInsightKind[] = ['loop', 'struggle', 'verification-gap', 'uncertainty', 'backtrack', 'win'];
 
 export const KIND_LABEL: Readonly<Record<ReasoningInsightKind, string>> = {
   loop: 'Loops',
@@ -66,7 +66,7 @@ function sameFolder(repo: string | null | undefined, facet: string): boolean {
   return !!repo && (repo === facet || pathKey(repo) === pathKey(facet));
 }
 
-export interface InsightMatrix {
+interface InsightMatrix {
   rows: MatrixAxisItem[];
   columns: MatrixAxisItem[];
   values: (number | null)[][];
@@ -130,7 +130,7 @@ export function reasoningTrendSeries(digest: ReasoningDigest | null): AreaTrendS
 // ---------------------------------------------------------------------------
 
 /** The chip shows only the insight kinds that mean "this chat is stuck". */
-export const CHIP_KINDS: ReadonlySet<ReasoningInsightKind> = new Set(['loop', 'struggle']);
+const CHIP_KINDS: ReadonlySet<ReasoningInsightKind> = new Set(['loop', 'struggle']);
 
 /**
  * Does `insight` cite chat `sessionId`? Verse evidence refs are

@@ -19,7 +19,7 @@ export interface AmplifyAction {
   priority: number;
   recommendation: string;
 }
-export interface AmplifyPool {
+interface AmplifyPool {
   pool: string; source: 'ledger' | 'overrides' | 'status'; observed_at: string | null;
   state: 'fresh' | 'stale' | 'unknown'; used_pct: number | null;
   reset_at: string | null; expires_at: string | null; seconds_to_reset: number | null; seconds_to_expiry: number | null;

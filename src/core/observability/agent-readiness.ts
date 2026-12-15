@@ -43,7 +43,7 @@ const MAX_TEXT_BYTES = 1024 * 1024;
 // implementation walks a directory; the memory implementation backs tests.
 // ---------------------------------------------------------------------------
 
-export interface AgentReadinessSource {
+interface AgentReadinessSource {
   /** POSIX-relative paths of every regular file under the root. */
   listFiles(): string[];
   /** UTF-8 text of a file, or undefined when absent, non-regular, or oversized. */
@@ -172,9 +172,9 @@ export const AGENT_READINESS_WEIGHTS: Readonly<Record<AgentReadinessCheckId, num
   pageWeight: 5,
 };
 
-export type AgentReadinessTargetKind = 'site' | 'repo';
+type AgentReadinessTargetKind = 'site' | 'repo';
 
-export interface AgentReadinessCheckResult {
+interface AgentReadinessCheckResult {
   id: AgentReadinessCheckId;
   weight: number;
   /** False when the check cannot apply to this target kind (excluded from the denominator). */
@@ -186,7 +186,7 @@ export interface AgentReadinessCheckResult {
   findings: string[];
 }
 
-export interface AgentReadinessReport {
+interface AgentReadinessReport {
   schema: typeof AGENT_READINESS_SCHEMA;
   generatedAt: string;
   target: { kind: AgentReadinessTargetKind; path: string; label: string };
@@ -598,7 +598,7 @@ const CHECK_RUNNERS: Record<AgentReadinessCheckId, (source: AgentReadinessSource
   pageWeight: scorePageWeight,
 };
 
-export interface ScoreAgentReadinessOptions {
+interface ScoreAgentReadinessOptions {
   kind: AgentReadinessTargetKind;
   source: AgentReadinessSource;
   /** Display path recorded in the artifact; defaults to the source root label. */
@@ -726,7 +726,7 @@ export function readAgentReadinessArtifact(path: string): AgentReadinessReport |
   return parseAgentReadinessArtifact(text);
 }
 
-export interface WriteAgentReadinessResult {
+interface WriteAgentReadinessResult {
   path: string;
   report: AgentReadinessReport;
 }

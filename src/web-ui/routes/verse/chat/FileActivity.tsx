@@ -28,7 +28,7 @@ const VERB: Record<TurnFileEntry['action'], string> = {
   delete: 'deleted',
 };
 
-export interface FileActivityProps {
+interface FileActivityProps {
   files: readonly TurnFileEntry[];
   /** Scroll to the tool call that did the work. */
   onJump: (toolUseId: string) => void;

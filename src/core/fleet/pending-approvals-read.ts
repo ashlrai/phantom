@@ -29,12 +29,12 @@ import { foldTeam } from '../teams/state.js';
 import { validId, type TeamEvent } from '../teams/protocol.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export const PENDING_APPROVAL_SOURCES = ['proposal', 'draft', 'team-approval'] as const;
-export type PendingApprovalSource = (typeof PENDING_APPROVAL_SOURCES)[number];
+const PENDING_APPROVAL_SOURCES = ['proposal', 'draft', 'team-approval'] as const;
+type PendingApprovalSource = (typeof PENDING_APPROVAL_SOURCES)[number];
 
-export type PendingApprovalSourceState = 'healthy' | 'degraded' | 'missing';
+type PendingApprovalSourceState = 'healthy' | 'degraded' | 'missing';
 
-export interface PendingApprovalRow {
+interface PendingApprovalRow {
   /** `<source>:<native id>`, unique across sources. */
   id: string;
   source: PendingApprovalSource;
@@ -45,7 +45,7 @@ export interface PendingApprovalRow {
   createdAt: string | null;
 }
 
-export interface PendingApprovalSourceReport {
+interface PendingApprovalSourceReport {
   sourceState: PendingApprovalSourceState;
   complete: boolean;
   count: number;
@@ -54,7 +54,7 @@ export interface PendingApprovalSourceReport {
   reasons: string[];
 }
 
-export interface PendingApprovalsCaps {
+interface PendingApprovalsCaps {
   /** Total rows across all sources. */
   maxItems: number;
   /** Rows per source. */
@@ -77,14 +77,14 @@ export interface PendingApprovalsReport {
   items: PendingApprovalRow[];
 }
 
-export interface PendingApprovalsReadOptions {
+interface PendingApprovalsReadOptions {
   now?: number;
   maxItems?: number;
   maxPerSource?: number;
   maxTeams?: number;
 }
 
-export const DEFAULT_PENDING_APPROVALS_CAPS: PendingApprovalsCaps = { maxItems: 200, maxPerSource: 100, maxTeams: 32 };
+const DEFAULT_PENDING_APPROVALS_CAPS: PendingApprovalsCaps = { maxItems: 200, maxPerSource: 100, maxTeams: 32 };
 const HARD_CAPS: PendingApprovalsCaps = { maxItems: 1000, maxPerSource: 500, maxTeams: 256 };
 const ID_MAX = 160;
 const KIND_MAX = 64;

@@ -2,7 +2,7 @@ import { isAbsolute, normalize } from 'node:path';
 import { ELIGIBILITY, inventoryStaging } from '../core/fleet/staging-inventory.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-export const MAX_STAGING_BATCH_INPUT_BYTES = 16 * 1024;
+const MAX_STAGING_BATCH_INPUT_BYTES = 16 * 1024;
 export type StagingScanner = (root: string) => ReturnType<typeof inventoryStaging>;
 
 export function parseStagingBatchArgs(value: Record<string, unknown>): string[] | null {

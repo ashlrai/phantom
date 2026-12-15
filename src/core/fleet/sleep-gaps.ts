@@ -26,9 +26,9 @@ const SLEEP_NOISE_MS = 2 * MIN;
 const MAX_SAMPLES = 400;
 const CLOCK_FILE = 'queue/clock-samples.json';
 
-export type GapCause = 'host-asleep' | 'dispatcher-stalled' | 'admission-blocked' | 'queue-empty' | 'unknown';
+type GapCause = 'host-asleep' | 'dispatcher-stalled' | 'admission-blocked' | 'queue-empty' | 'unknown';
 
-export interface ClockSample { wall: number; mono: number }
+interface ClockSample { wall: number; mono: number }
 export interface Tick { at: number; run: boolean | null; reason: string | null; ready: number | null; free: number | null }
 
 export interface FleetGap {
@@ -111,7 +111,7 @@ function sleptBetween(samples: readonly ClockSample[], start: number, end: numbe
   return slept < SLEEP_NOISE_MS ? 0 : slept / MIN;
 }
 
-export interface BuildGapsInput {
+interface BuildGapsInput {
   ticks: readonly Tick[] | null;
   launches: readonly number[] | null;
   samples: readonly ClockSample[] | null;

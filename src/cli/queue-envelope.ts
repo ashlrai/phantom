@@ -16,7 +16,7 @@
  * 'queue-busy', 'queue-too-large') as error.code — the same refusal vocabulary
  * the queue-order API reports as its reason — instead of the generic 'error'.
  */
-export interface QueueFailure {
+interface QueueFailure {
   /** The subcommand name the envelope reports ('stuck', 'supply', 'add', ...);
    * 'queue' for a refusal that never named a verb. */
   command: string;

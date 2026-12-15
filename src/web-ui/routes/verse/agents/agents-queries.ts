@@ -25,7 +25,7 @@ import { ApiError, DispatchDisabledError, apiGet, apiPost } from '../../../data/
 import type { QueryDef } from '../../../data/queries.js';
 import { createVerseSession, invalidateVerseLists, VerseMutationLockedError, VERSE_ACTIVITY_KEY } from '../verse-queries.js';
 
-export const AGENTS_KEY = 'verse-agents';
+const AGENTS_KEY = 'verse-agents';
 /** The board polls while visible; cards also move on the activity poll's completions. */
 export const AGENTS_POLL_MS = 5_000;
 
@@ -85,7 +85,7 @@ export const restoreAgentCard = (id: string) => post<{ agent: AgentRecord }>(at(
 export const resolveAgentCard = (cardId: string) => post<unknown>(at(cardId, 'resolve'), {});
 
 export type BulkAction = 'read' | 'stop' | 'archive' | 'pin' | 'unpin';
-export interface BulkResult {
+interface BulkResult {
   id: string;
   ok: boolean;
   skipped?: string;
@@ -125,10 +125,10 @@ export interface SpawnResult {
   archivedForCap: string[];
 }
 
-export type SpawnStage = 'workspace' | 'session' | 'adopt' | 'bind';
+type SpawnStage = 'workspace' | 'session' | 'adopt' | 'bind';
 
 /** Unknown outcomes are never eligible for replay; known artifacts stay inspectable. */
-export class SpawnFailure extends Error {
+class SpawnFailure extends Error {
   constructor(
     public readonly outcome: 'failed' | 'uncertain',
     public readonly stage: SpawnStage,

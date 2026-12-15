@@ -5,8 +5,8 @@ import type { ProviderAccountGroup, ProviderAggregationResponse, ProviderObserva
 import { DEFAULT_RESOURCE_OBSERVATION_MAX_AGE_MS } from './provider-aggregation-types.js';
 export type * from './provider-aggregation-types.js';
 
-export interface ProviderPoolProofMember { resource: ProviderResourceDescriptor; observation: ProviderScopedObservation }
-export interface ProviderAggregationOptions {
+interface ProviderPoolProofMember { resource: ProviderResourceDescriptor; observation: ProviderScopedObservation }
+interface ProviderAggregationOptions {
   nowMs: number; maxAgeMs?: number;
   observations?: readonly ProviderScopedObservation[] | unknown;
   poolRelations?: readonly ProviderPoolRelation[] | unknown;

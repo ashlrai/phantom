@@ -58,11 +58,11 @@ const GIT_PROBE_TIMEOUT_MS = 5_000;
 const TOP_DEFAULT = 20;
 const TOP_MAX = 100;
 
-export type WtCensusClass = 'safe-reap' | 'hold' | 'unknown';
-export type WtCensusRoot = 'jobs' | 'runs';
-export type WtAgeBucket = '<1d' | '1-7d' | '7-30d' | '30-90d' | '>90d' | 'unknown';
+type WtCensusClass = 'safe-reap' | 'hold' | 'unknown';
+type WtCensusRoot = 'jobs' | 'runs';
+type WtAgeBucket = '<1d' | '1-7d' | '7-30d' | '30-90d' | '>90d' | 'unknown';
 
-export const WT_CENSUS_AGE_BUCKETS: readonly WtAgeBucket[] = ['<1d', '1-7d', '7-30d', '30-90d', '>90d', 'unknown'];
+const WT_CENSUS_AGE_BUCKETS: readonly WtAgeBucket[] = ['<1d', '1-7d', '7-30d', '30-90d', '>90d', 'unknown'];
 
 /** States whose fleet evidence is a positive reason to keep the worktree. */
 const HOLD_STATES = new Set<WtAuditState>([
@@ -109,7 +109,7 @@ export function ageBucketOf(ageHours: number | null): WtAgeBucket {
   return '>90d';
 }
 
-export interface WtCensusVerdict {
+interface WtCensusVerdict {
   census: WtCensusClass;
   /** Census-only blockers; the audit's own blocker list rides alongside. */
   blockers: string[];
@@ -229,7 +229,7 @@ async function mapPool<T>(items: readonly T[], limit: number, fn: (item: T) => P
 /* Report.                                                                  */
 /* ---------------------------------------------------------------------- */
 
-export interface WtCensusEntry {
+interface WtCensusEntry {
   name: string;
   root: WtCensusRoot;
   census: WtCensusClass;
@@ -253,14 +253,14 @@ export interface WtCensusEntry {
   blockers: string[];
 }
 
-export interface WtCensusGroup {
+interface WtCensusGroup {
   worktrees: number;
   bytes: number;
   safeReap: number;
   safeReapBytes: number;
 }
 
-export interface WtCensusReport {
+interface WtCensusReport {
   schema: 'fleet.wt-census.v1';
   generatedAt: string;
   readOnly: true;

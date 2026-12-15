@@ -30,13 +30,13 @@ export interface SpecialistRoster {
   schema: typeof SPECIALIST_ROSTER_SCHEMA;
   specialists: Specialist[];
 }
-export type SpecialistOutcome = 'merged' | 'reverted' | 'empty' | 'completed' | 'failed';
+type SpecialistOutcome = 'merged' | 'reverted' | 'empty' | 'completed' | 'failed';
 
 export function specialistRosterDirectory(): string {
   return join(homedir(), '.ashlr-runs', 'queue', 'specialists');
 }
 
-export function validateSpecialistId(id: unknown): asserts id is string {
+function validateSpecialistId(id: unknown): asserts id is string {
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{0,63}$/.test(id)) throw new Error('Invalid specialist id');
 }
 

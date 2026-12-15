@@ -25,11 +25,11 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 const exec = promisify(execFile);
 
 export const MAX_FLEET_PATH_HISTORY = 100;
-export const DEFAULT_FLEET_PATH_HISTORY = 20;
+const DEFAULT_FLEET_PATH_HISTORY = 20;
 /** Fixed scan ref: the planner asks about landed work, so only origin/master counts. */
-export const FLEET_PATH_HISTORY_REF = 'origin/master';
+const FLEET_PATH_HISTORY_REF = 'origin/master';
 /** The bounded scan covers limit × this many newest commits touching the path. */
-export const FLEET_PATH_HISTORY_SCAN_FACTOR = 3;
+const FLEET_PATH_HISTORY_SCAN_FACTOR = 3;
 
 export interface FleetPathHistoryArgs {
   /** Repository-relative literal pathspec such as src/mcp/fleet-server.ts. */
@@ -47,7 +47,7 @@ export interface FleetPathHistoryDeps {
   git?: (args: string[]) => Promise<string>;
 }
 
-export interface FleetPathHistoryV1 {
+interface FleetPathHistoryV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

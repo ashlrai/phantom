@@ -81,12 +81,12 @@ import {
 export const VERSE_HANDOFF_HEADER = '# Continuing from an earlier Phantom session';
 /** The header older handoff notes were written with; still recognised when reading one back. */
 const LEGACY_HANDOFF_HEADER = '# Continuing from an earlier Verse session';
-export const VERSE_HANDOFF_FOCUS_MAX_CHARS = 500;
+const VERSE_HANDOFF_FOCUS_MAX_CHARS = 500;
 
 export const HANDOFF_MAX_FILES = 60;
 export const HANDOFF_MAX_COMMANDS = 15;
 export const HANDOFF_MAX_ERRORS = 5;
-export const HANDOFF_LATEST_ASKS = 3;
+const HANDOFF_LATEST_ASKS = 3;
 
 const GOAL_MAX_CHARS = 2_500;
 const ASK_MAX_CHARS = 900;
@@ -97,12 +97,12 @@ const COMMAND_MAX_CHARS = 200;
 const ERROR_MAX_CHARS = 240;
 
 /** `git diff --stat` bounds, per root and in total (the preview is a synchronous request). */
-export const HANDOFF_GIT_TIMEOUT_MS = 3_000;
+const HANDOFF_GIT_TIMEOUT_MS = 3_000;
 export const HANDOFF_GIT_MAX_BYTES = 4 * 1024;
 const HANDOFF_GIT_TOTAL_BUDGET_MS = 6_000;
 
 /** Section names, in priority order (index 0 = kept longest). Reported in `stats.truncated`. */
-export const HANDOFF_SECTIONS = [
+const HANDOFF_SECTIONS = [
   'focus',
   'goal',
   'latest-asks',
@@ -113,9 +113,9 @@ export const HANDOFF_SECTIONS = [
   'repositories',
   'compactions',
 ] as const;
-export type HandoffSectionName = (typeof HANDOFF_SECTIONS)[number];
+type HandoffSectionName = (typeof HANDOFF_SECTIONS)[number];
 
-export interface HandoffPreviewOptions {
+interface HandoffPreviewOptions {
   includeLastAssistant?: boolean;
   focus?: string;
   /** Injectable for tests. Default: bounded `git -C <root> diff --stat HEAD`. */
@@ -129,7 +129,7 @@ export interface HandoffPreviewOptions {
 }
 
 /** Marks a root whose diff the total time budget left uncollected. */
-export const HANDOFF_DIFF_BUDGET_SPENT: unique symbol = Symbol('handoff-diff-budget-spent');
+const HANDOFF_DIFF_BUDGET_SPENT: unique symbol = Symbol('handoff-diff-budget-spent');
 
 // ---------------------------------------------------------------------------
 // Tool classification (claude / local share Claude Code's names; codex and

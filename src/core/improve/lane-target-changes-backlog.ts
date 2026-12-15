@@ -66,7 +66,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is lane × change-kind. */
-export const LANE_TARGET_BACKLOG_MAX_ITEMS = 8;
+const LANE_TARGET_BACKLOG_MAX_ITEMS = 8;
 const LANE_TARGET_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const LANE_TARGET_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -103,9 +103,9 @@ const HOLD_RE = /^hold (\d{1,4})m$/;
 const HOLD_MAX_MINUTES = 24 * 60;
 const RELEASE_CHANGE = 'held->released';
 
-export type LaneTargetCellKind = 'lane-hold' | 'lane-target-churn';
+type LaneTargetCellKind = 'lane-hold' | 'lane-target-churn';
 
-export interface LaneTargetChangesOptions {
+interface LaneTargetChangesOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Runs dir holding queue/lane-target-changes.log; $ASHLR_RUNS_DIR wins when set. */
@@ -236,7 +236,7 @@ interface ChurnTally {
   lastMs: number;
 }
 
-export interface LaneTargetFold {
+interface LaneTargetFold {
   /** In-window on-contract audit lines. */
   lines: number;
   /** On-contract lines outside the window — the tail read can reach past it. */
@@ -310,7 +310,7 @@ export function foldLaneTargetRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface LaneTargetCell {
+interface LaneTargetCell {
   kind: LaneTargetCellKind;
   lane: string;
   /** In-window adverse audit lines (holds) or transitions (churn). */

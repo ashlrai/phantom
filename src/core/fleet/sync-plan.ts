@@ -6,9 +6,9 @@ import type { DriftFile, DriftReport } from './drift.js';
 
 const run = promisify(execFile);
 
-export type SyncAction = 'copy' | 'skip';
-export interface SyncStep { step: 'backup' | 'syntax' | 'copy' | 'verify'; detail: string }
-export interface SyncPlanRow {
+type SyncAction = 'copy' | 'skip';
+interface SyncStep { step: 'backup' | 'syntax' | 'copy' | 'verify'; detail: string }
+interface SyncPlanRow {
   file: string;
   action: SyncAction;
   /** Plain words: why this file is copied or left alone. */
@@ -18,7 +18,7 @@ export interface SyncPlanRow {
   /** Present for copy rows: the exact steps, in order. Nothing has run. */
   steps: SyncStep[];
 }
-export interface SyncPlan {
+interface SyncPlan {
   schema: 'fleet.sync-plan.v1';
   dryRun: true;
   runtimeDir: string;
@@ -28,7 +28,7 @@ export interface SyncPlan {
   counts: { copy: number; skip: number };
 }
 
-export interface SyncDeps {
+interface SyncDeps {
   /** Syntax check for one repo file: null when fine or not checkable, else the error line. */
   syntax?: (path: string) => Promise<string | null>;
 }

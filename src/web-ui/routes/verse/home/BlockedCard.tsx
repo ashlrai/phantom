@@ -19,7 +19,7 @@ import home from './home.module.css';
 export const BLOCKED_LIVE_PATH = '/api/verse/fleet/live';
 export const blockedLiveQuery: QueryDef<FleetLiveSnapshotV1> = { key: 'home-blocked-live', fetch: signal => apiGet(BLOCKED_LIVE_PATH, signal) };
 /** Where the card's rows and its one action lead: the pane that steers lanes. */
-export const BLOCKED_PANE_ID = 'fleet-lanes';
+const BLOCKED_PANE_ID = 'fleet-lanes';
 // A hold or a stall lasts minutes; the Lanes banner reads the stall on the same cadence.
 const POLL_MS = 30_000;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;

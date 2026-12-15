@@ -116,7 +116,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the axes are two singletons. */
-export const IDEATION_TICK_MAX_ITEMS = 4;
+const IDEATION_TICK_MAX_ITEMS = 4;
 const IDEATION_TICK_ITEM_HARD_MAX = 8;
 /**
  * Bounded tail of the journal. Documents run a few KiB each (the
@@ -125,7 +125,7 @@ const IDEATION_TICK_ITEM_HARD_MAX = 8;
  * contract-violating larger file still folds its newest lines
  * flagged as a lower bound.
  */
-export const IDEATION_TICK_TAIL_BYTES = 1024 * 1024;
+const IDEATION_TICK_TAIL_BYTES = 1024 * 1024;
 /** Consecutive recorded runs an adverse verdict needs before it counts as recurring. */
 export const IDEATION_TICK_MIN_RUNS = 3;
 /** The fleet's own repository label: ideation evidence is this install's machinery, never another target's. */
@@ -147,7 +147,7 @@ const STATUS_VOCABULARY = new Set(['scheduled', 'already-scheduled', 'planned', 
 /** The writer's per-proposal outcome vocabulary (ideationQuality in src/core/research/ideation.ts). */
 const OUTCOME_VOCABULARY = new Set(['merged', 'died', 'unresolved']);
 
-export interface IdeationTickItemsOptions {
+interface IdeationTickItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/ideation.jsonl. */
@@ -159,7 +159,7 @@ export interface IdeationTickItemsOptions {
 }
 
 /** The ideationQuality fold a journaled document carries, kept as recorded context. */
-export interface IdeationTickQuality {
+interface IdeationTickQuality {
   merged: number;
   died: number;
   unresolved: number;
@@ -170,7 +170,7 @@ export interface IdeationTickQuality {
 }
 
 /** One validated ideation.jsonl document: a completed `phm fleet ideation … --json` run's result. */
-export interface IdeationTickDoc {
+interface IdeationTickDoc {
   /** The day's session id, e.g. RQ-IDEATION-20261124 — writer-fixed shape, safe to quote. */
   session: string;
   status: 'scheduled' | 'already-scheduled' | 'planned' | 'completed';
@@ -189,7 +189,7 @@ export type IdeationTickRun =
   | { kind: 'doc'; doc: IdeationTickDoc };
 
 /** Journal coverage the prompts state: what the bounded read and line parse actually saw. */
-export interface IdeationTickCoverage {
+interface IdeationTickCoverage {
   /** Lines that looked like documents — JSON that fails the contract, or '{'-led text that never parsed — never guessed. */
   invalidDocs: number;
   /** Non-empty lines that are neither the error line nor document-shaped — stderr noise between runs, counted never quoted. */
@@ -206,7 +206,7 @@ export interface IdeationTickCoverage {
  * non-application singleton. Both key on 'tick' — there is one
  * journal and one scheduled verb.
  */
-export type IdeationTickCell =
+type IdeationTickCell =
   | {
       kind: 'failure';
       key: 'tick';

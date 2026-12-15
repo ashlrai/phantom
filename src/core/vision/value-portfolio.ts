@@ -8,13 +8,13 @@
 
 import { createHash } from 'node:crypto';
 
-export const VALUE_PORTFOLIO_PROTOCOL = 'living-end-state-portfolio-shadow-v1' as const;
-export const VALUE_PORTFOLIO_SCORING_POLICY = 'product-value-v1' as const;
+const VALUE_PORTFOLIO_PROTOCOL = 'living-end-state-portfolio-shadow-v1' as const;
+const VALUE_PORTFOLIO_SCORING_POLICY = 'product-value-v1' as const;
 export const MAX_VALUE_HYPOTHESES = 12;
 export const MAX_ACTIVE_VALUE_BETS = 3;
-export const MIN_PORTFOLIO_RESERVE_FRACTION = 0.1;
-export const MAX_PORTFOLIO_RESERVE_FRACTION = 0.5;
-export const MAX_VALUE_BET_FRACTION = 0.4;
+const MIN_PORTFOLIO_RESERVE_FRACTION = 0.1;
+const MAX_PORTFOLIO_RESERVE_FRACTION = 0.5;
+const MAX_VALUE_BET_FRACTION = 0.4;
 
 const SHA256_RE = /^(?:sha256:)?[a-f0-9]{64}$/;
 const KEY_RE = /^[a-z0-9](?:[a-z0-9._-]{0,78}[a-z0-9])?$/;
@@ -106,7 +106,7 @@ export interface ValueHypothesisV1 {
 }
 
 /** Neutral data format. This tag is not an authentication or truth claim. */
-export interface OutcomeEvidenceV1 {
+interface OutcomeEvidenceV1 {
   format: 'outcome-evidence-v1';
   observerDigest: Digest;
   receiptDigest: Digest;
@@ -268,7 +268,7 @@ export interface PortfolioShadowV1 {
   portfolioDigest: Digest;
 }
 
-export type PortfolioShadowBuildResultV1 =
+type PortfolioShadowBuildResultV1 =
   | { ok: true; portfolio: PortfolioShadowV1; issues: [] }
   | { ok: false; portfolio: null; issues: string[] };
 

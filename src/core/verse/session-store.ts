@@ -91,14 +91,14 @@ const LAUNCH_SUFFIX = '.launch.json';
 const ARCHIVE_SUFFIX = '.events.archive.jsonl';
 
 /** Sessions whose seq index is held in memory at once (LRU). */
-export const VERSE_EVENT_INDEX_CACHE_MAX = 32;
+const VERSE_EVENT_INDEX_CACHE_MAX = 32;
 /**
  * Append descriptors kept open at once (LRU). Opening + closing the log per
  * event cost ~0.5–1.5 ms on macOS (measured, with endpoint security active)
  * — 200 streamed deltas a turn made that the dominant server cost of a live
  * chat. A cached O_APPEND fd writes in ~0.07 ms.
  */
-export const VERSE_APPEND_FD_CACHE_MAX = 8;
+const VERSE_APPEND_FD_CACHE_MAX = 8;
 /**
  * When compaction trims a log that passed the cap, it keeps at most this
  * fraction of the cap, so the next few turns do not each rewrite the file.
@@ -361,7 +361,7 @@ function writeAllSync(fd: number, bytes: Buffer, position: number | null): void 
   }
 }
 
-export interface AtomicWriteOptions {
+interface AtomicWriteOptions {
   /**
    * Name the temp file `.<target name>.<pid>.<hex>.tmp` (a dot-file) instead
    * of `<target name>.<pid>.<hex>.tmp`. For a directory whose readers treat
@@ -649,7 +649,7 @@ function serializeEvents(events: readonly VerseEvent[]): string {
   return out;
 }
 
-export interface VerseCompactionResult {
+interface VerseCompactionResult {
   /** The hot log was rewritten. */
   changed: boolean;
   eventsBefore: number;

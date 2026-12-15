@@ -31,7 +31,7 @@ export const FLEET_WORK_FEED_LIMIT_MAX = AGENT_BUS_WORK_FEED_LIMIT_MAX;
 export const FLEET_WORK_FEED_LIMIT_DEFAULT = AGENT_BUS_WORK_FEED_LIMIT_DEFAULT;
 
 export type FleetWorkFeedArgs = AgentBusWorkFeedArgs;
-export type FleetWorkFeedDeps = AgentBusWorkFeedDeps;
+type FleetWorkFeedDeps = AgentBusWorkFeedDeps;
 
 /** Validate MCP arguments into the shared feed query — the shared core parser. */
 export function parseFleetWorkFeedArgs(args: Record<string, unknown>): FleetWorkFeedArgs | null {

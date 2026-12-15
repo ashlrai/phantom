@@ -7,7 +7,7 @@ import type { VerseProjectMemoryView } from '../context/context-queries.js';
 import { projectName } from '../verse-model.js';
 
 export const PREVIEW_LINES = 3;
-export const PREVIEW_LINE_MAX_CHARS = 160;
+const PREVIEW_LINE_MAX_CHARS = 160;
 /** The server refuses a shorter query (session-search.ts). */
 export const SEARCH_MIN_CHARS = 2;
 
@@ -37,7 +37,7 @@ export function recentProjects(sessions: readonly Pick<VerseSession, 'projectPat
   return [...byPath.values()].sort((a, b) => b.latest - a.latest || a.path.localeCompare(b.path)).slice(0, Math.max(0, limit));
 }
 
-export interface MemorySummary {
+interface MemorySummary {
   lines: number;
   bytes: number;
   preview: string[];

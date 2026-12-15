@@ -11,7 +11,7 @@ import { slotSpan } from './capacity-board-model.js';
 /** `loading`: no answer yet. `failed`: no answer and the read threw. `stale`: an earlier answer, the refresh failed. */
 export type PoolsRead = 'loading' | 'failed' | 'ok' | 'stale';
 
-export interface LaneUsageBar {
+interface LaneUsageBar {
   /** The bar read aloud. */
   words: string;
   /** Null draws the hatched track: there is no reading to draw. */
@@ -22,7 +22,7 @@ export interface LaneUsageBar {
   ending: PoolBarEnding;
 }
 
-export interface LaneUsageView {
+interface LaneUsageView {
   /** `window`: a measured plan window. `unknown`: a window, or a lane, with no reading. `plain`: nothing resets. */
   kind: 'window' | 'unknown' | 'plain';
   /** The reading itself: "62% used", "usage unknown", "no usage window". */

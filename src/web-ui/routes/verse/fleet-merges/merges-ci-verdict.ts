@@ -13,7 +13,7 @@ export interface CiRunFactsV1 {
   recent: Array<{ runId: number; workflow: string; event: string; headBranch: string; prNumber: number | null; conclusion: string | null; status: string; failureClass: 'bind-artifact' | 'code' | null; createdAt: string; url: string }>;
 }
 
-export interface CiVerdict {
+interface CiVerdict {
   tone: 'ok' | 'artifact' | 'code' | 'running' | 'none';
   label: string;
   url: string | null;

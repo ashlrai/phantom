@@ -51,7 +51,7 @@ function renderEntry(row: BusInboxReceipt): string {
  * to make room, and a budget that cannot carry even framing plus the marker
  * returns null rather than emitting a section that hides the omission.
  */
-export function buildBusThreadSection(thread: BusThreadResult, byteBudget: number): string | null {
+function buildBusThreadSection(thread: BusThreadResult, byteBudget: number): string | null {
   if (!Number.isSafeInteger(byteBudget) || byteBudget < 1 || byteBudget > THREAD_RUN_MAX_BYTE_BUDGET) {
     return null;
   }
@@ -86,7 +86,7 @@ export function buildBusThreadSection(thread: BusThreadResult, byteBudget: numbe
   return THREAD_SECTION_START + header + entries.join('') + THREAD_SECTION_END;
 }
 
-export interface ThreadWorkerRunOptions {
+interface ThreadWorkerRunOptions {
   /** Root message id whose full retained conversation is cited. */
   id: string;
   /** Absolute path to the runner snapshot JSON; the runner re-validates it. */
@@ -103,7 +103,7 @@ export interface ThreadWorkerRunOptions {
   timeoutMs?: number;
 }
 
-export interface ThreadWorkerRunDependencies {
+interface ThreadWorkerRunDependencies {
   /** Injectable inbox scanner; defaults to the durable local bus inbox. */
   scan?: typeof scanBusInbox;
 }

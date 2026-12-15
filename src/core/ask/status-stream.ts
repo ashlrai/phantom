@@ -17,13 +17,13 @@
  * timestamp are skipped; malformed JSON and non-object lines throw.
  */
 
-export const ASK_STATUS_SCHEMA = 'ask.status.v1' as const;
+const ASK_STATUS_SCHEMA = 'ask.status.v1' as const;
 
-export const ASK_STATUS_STATES = [
+const ASK_STATUS_STATES = [
   'refused', 'queued', 'claimed', 'running', 'verifying', 'pr_open',
   'in_merge_queue', 'merged', 'reverted', 'publish_only', 'failed',
 ] as const;
-export type AskStatusState = (typeof ASK_STATUS_STATES)[number];
+type AskStatusState = (typeof ASK_STATUS_STATES)[number];
 
 export const ASK_POOLS = [
   'codex-cmp', 'codex-personal', 'claude', 'devin',

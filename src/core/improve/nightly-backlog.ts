@@ -36,7 +36,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import type { NightlyCause, NightlyLesson, NightlyProposal } from '../learn/retro/nightly-types.js';
 
 /** Items one call may emit; the proposal list is bounded by the state reader but unbounded in practice. */
-export const NIGHTLY_LEARNING_MAX_ITEMS = 8;
+const NIGHTLY_LEARNING_MAX_ITEMS = 8;
 const NIGHTLY_LEARNING_ITEM_HARD_MAX = 25;
 /** Evidence references named inside one item prompt before the remainder is summarized. */
 const PROMPT_EVIDENCE_MAX = 10;
@@ -45,7 +45,7 @@ const MAX_TITLE_CHARS = 200;
 
 const NIGHTLY_CAUSES: ReadonlySet<string> = new Set<NightlyCause>(['verification', 'scope', 'safety', 'review', 'execution']);
 
-export interface NightlyLearningItemsOptions {
+interface NightlyLearningItemsOptions {
   /** Backlog target in owner/name form; nightly proposals must name the same repository. */
   repo: string;
   /** Most items one call emits (default NIGHTLY_LEARNING_MAX_ITEMS, hard-capped). */

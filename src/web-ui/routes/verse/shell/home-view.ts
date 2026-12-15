@@ -24,7 +24,7 @@ export function isHomeChoice(value: unknown): value is HomeChoice {
 }
 export type HomeLayout = 'compact' | 'wide';
 
-export interface HomeViewInput {
+interface HomeViewInput {
   /** The stored value, untrusted (a hand-edited or future blob must not break launch). */
   persisted: unknown;
   width: number;

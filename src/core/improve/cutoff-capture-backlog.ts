@@ -102,14 +102,14 @@ import { scrubSecrets } from '../util/scrub.js';
 /** The fleet's own repository label: capture health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: one state-damage cell plus the recurring-evidence cells. */
-export const CUTOFF_CAPTURE_MAX_ITEMS = 6;
+const CUTOFF_CAPTURE_MAX_ITEMS = 6;
 /**
  * Evidence window for missed capture days and the failing cell's
  * lastFailureAt freshness — two weeks of a daily-cadence job is enough
  * resolved days to call a gap recurring without reaching past month-old
  * state the scheduler may simply have stopped refreshing.
  */
-export const CUTOFF_CAPTURE_EVIDENCE_WINDOW_MS = 14 * 24 * 60 * 60 * 1_000;
+const CUTOFF_CAPTURE_EVIDENCE_WINDOW_MS = 14 * 24 * 60 * 60 * 1_000;
 /**
  * Elapsed UTC days inside the window holding no released checkpoint
  * before the gaps cell fires — daily-cadence jitter can skip one
@@ -125,7 +125,7 @@ const MAX_FIELD_CHARS = 120;
 /** Example timestamps/reasons quoted inside one prompt. */
 const MAX_EXAMPLES = 5;
 
-export interface CutoffCaptureItemsOptions {
+interface CutoffCaptureItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Scheduler-state reader override (default: the writer's own readCutoffCaptureSchedulerState). */
@@ -168,10 +168,10 @@ function fieldText(value: unknown, max: number): string {
 // Cells — recorded health shapes only
 // ---------------------------------------------------------------------------
 
-export type CutoffCaptureKind = 'state-damaged' | 'capture-failing' | 'capture-gaps';
+type CutoffCaptureKind = 'state-damaged' | 'capture-failing' | 'capture-gaps';
 
 /** One emitted cell: a machinery-health shape recorded in the two durable files. */
-export interface CutoffCaptureCell {
+interface CutoffCaptureCell {
   kind: CutoffCaptureKind;
   /**
    * Stable cell key hashed into the item id: the damaged-side set for

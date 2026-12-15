@@ -5,8 +5,8 @@ import { pausedFamily, readLaunchFamilies } from './family-yield.js';
 
 type Check = { name: string; status: string; conclusion: string; startedAt: string; detailsUrl: string; log?: string };
 export type RedfixPr = { number: number; title: string; headRefName: string; updatedAt: string; files: { path: string }[]; changedFiles?: number; body?: string; statusCheckRollup: Check[] };
-export type RedfixMerged = { title: string; body: string };
-export type RedfixCandidate = { pr: number; bucket: 'TYPE' | 'TEST' | null; failingCheck: string | null; kept: boolean; reason: string };
+type RedfixMerged = { title: string; body: string };
+type RedfixCandidate = { pr: number; bucket: 'TYPE' | 'TEST' | null; failingCheck: string | null; kept: boolean; reason: string };
 const repo = 'ashlrai/phantom';
 const stem = (title: string): string | undefined => /\bRQ-[A-Z0-9-]+\b/i.exec(title)?.[0].replace(/C\d+[BCD]?$/i, '').toUpperCase();
 const bridge = /^(?:bridge:\s*RQ-|bridge\(RQ-)/i;
@@ -38,8 +38,8 @@ export const RED_BUCKETS = {
   'WEB/SERVER': ['src/core/web/**', 'src/core/website/**', 'src/server/**'],
 } as const;
 export type RedBucket = keyof typeof RED_BUCKETS;
-export type RedScan = { open: RedfixPr[]; merged: RedfixMerged[] };
-export type RedCandidates = { state: 'known' | 'unknown'; candidates: { number: number; title: string; failingCheck: string; files: string[] }[]; rejected: { number: number; why: string }[] };
+type RedScan = { open: RedfixPr[]; merged: RedfixMerged[] };
+type RedCandidates = { state: 'known' | 'unknown'; candidates: { number: number; title: string; failingCheck: string; files: string[] }[]; rejected: { number: number; why: string }[] };
 
 /** Oldest untouched PR first; all changed paths must match the requested bucket. */
 export function redCandidates(open: readonly RedfixPr[], paths: readonly string[], merged: readonly RedfixMerged[], now = Date.now()): RedCandidates {
@@ -59,7 +59,7 @@ export function redCandidates(open: readonly RedfixPr[], paths: readonly string[
 }
 
 /** One read-only scan; capped or unavailable evidence throws instead of reporting an empty scan. */
-export async function readRedfixScan(gh: Gh = defaultGh): Promise<RedScan> {
+async function readRedfixScan(gh: Gh = defaultGh): Promise<RedScan> {
   const list = async <T>(state: string, fields: string, limit: number): Promise<T[]> => {
     const rows = JSON.parse(await gh(['pr', 'list', '--repo', repo, '--base', 'master', '--state', state, '--limit', String(limit), '--json', fields])) as T[];
     if (!Array.isArray(rows) || rows.length >= limit) throw new Error('PR list unavailable or incomplete');

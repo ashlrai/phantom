@@ -30,9 +30,9 @@ import { isProtectedModelPath } from '../local-runtime/model-roots.js';
  * report  — measure and warn only.
  */
 export type StewardAction = 'delete' | 'archive' | 'report';
-export interface StewardRoot { id: string; path: string; retentionDays: number; quotaMB: number; action: StewardAction; nativeHint?: string }
-export interface StewardPolicy { roots: StewardRoot[]; minAgeMinutes: number; archiveDir: string }
-export interface RootReport { id: string; path: string; exists: boolean; files: number; bytes: number; quotaBytes: number; overQuota: boolean; reclaimable: { files: number; bytes: number }; action: StewardAction; nativeHint?: string }
+interface StewardRoot { id: string; path: string; retentionDays: number; quotaMB: number; action: StewardAction; nativeHint?: string }
+interface StewardPolicy { roots: StewardRoot[]; minAgeMinutes: number; archiveDir: string }
+interface RootReport { id: string; path: string; exists: boolean; files: number; bytes: number; quotaBytes: number; overQuota: boolean; reclaimable: { files: number; bytes: number }; action: StewardAction; nativeHint?: string }
 export interface StewardReport { applied: boolean; roots: RootReport[]; totalBytes: number; reclaimableBytes: number; deleted: { files: number; bytes: number }; archived: { files: number; bytes: number }; generatedAt: string | null }
 
 export function defaultStewardPolicy(home = homedir()): StewardPolicy {

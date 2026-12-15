@@ -31,13 +31,13 @@ import {
 } from './verse/preferences.js';
 import { fsyncDirectory } from './util/durability.js';
 
-export const TRAIL_SCHEMA_VERSION = 1;
+const TRAIL_SCHEMA_VERSION = 1;
 export const TRAIL_MAX_CLAIMS = 1024;
-export const TRAIL_MAX_CLAIM_BYTES = 64 * 1024;
+const TRAIL_MAX_CLAIM_BYTES = 64 * 1024;
 export const TRAIL_MAX_NOTE = 1024;
 export const TRAIL_DEFAULT_LEASE_MS = 600_000;
 /** Orphaned checkpoint slots are swept once their mtime passes this age. */
-export const TRAIL_CHECKPOINT_MAX_AGE_MS = 7 * 24 * 3_600_000;
+const TRAIL_CHECKPOINT_MAX_AGE_MS = 7 * 24 * 3_600_000;
 
 export class TrailError extends Error {
   constructor(message: string, readonly code: 'invalid' | 'unreadable' | 'io') { super(message); }
@@ -84,19 +84,19 @@ export interface TrailClaimView {
 }
 
 /** Holder reported when the shared coordination table, not a marker, blocks the claim. */
-export interface TrailCoordinationHolder { owner: string; claimKey: string; leaseUntil: number }
+interface TrailCoordinationHolder { owner: string; claimKey: string; leaseUntil: number }
 
 export type TrailAcquireResult =
   | { status: 'claimed'; token: string; claim: TrailClaimView }
   | { status: 'conflict'; source: 'trail'; holder: TrailClaimView }
   | { status: 'conflict'; source: 'coordination'; holder: TrailCoordinationHolder };
 
-export type TrailRefusal = 'unknown-claim' | 'bad-token' | 'expired' | 'lost-race' | 'invalid-lease' | 'unavailable';
+type TrailRefusal = 'unknown-claim' | 'bad-token' | 'expired' | 'lost-race' | 'invalid-lease' | 'unavailable';
 export type TrailMutateResult =
   | { status: 'ok'; claim: TrailClaimView }
   | { status: 'refused'; reason: TrailRefusal };
 
-export interface TrailListResult { claims: TrailClaimView[]; unreadable: number }
+interface TrailListResult { claims: TrailClaimView[]; unreadable: number }
 /** The store-level marker read fleet surfaces share: 'missing' a
  * verified-absent claims dir (no marker can exist without it), 'available'
  * the classified views, 'unavailable' any read that cannot prove the
@@ -111,14 +111,14 @@ export interface TrailClaimsRead {
   unreadable: number;
   truncated: boolean;
 }
-export interface TrailSweepResult { removedClaims: number; removedCheckpoints: number; keptClaims: number }
+interface TrailSweepResult { removedClaims: number; removedCheckpoints: number; keptClaims: number }
 export type TrailResumeResult =
   | { status: 'ok'; claim: TrailClaimView; checkpoint: AgentCheckpoint | null }
   | { status: 'refused'; reason: TrailRefusal };
 export type TrailReleaseResult =
   | { status: 'released'; outcome: 'released' | 'completed'; claimKey: string }
   | { status: 'refused'; reason: TrailRefusal };
-export type TrailSaveResult =
+type TrailSaveResult =
   | { status: 'saved'; claimKey: string; checkpoint: string }
   | { status: 'refused'; reason: TrailRefusal };
 

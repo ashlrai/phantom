@@ -12,7 +12,7 @@ export interface GmailMessage {
   autoSubmitted?: string;
 }
 export type GmailClassification = 'update' | 'reply' | 'review';
-export interface GmailBridgeDependencies {
+interface GmailBridgeDependencies {
   /** Must be backed by a credential broker restricted to Gmail read methods. */
   readInbox: () => Promise<readonly GmailMessage[]>;
   classify: (message: GmailMessage) => Promise<GmailClassification>;

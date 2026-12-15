@@ -11,7 +11,7 @@
  */
 import type { WorkbenchSectionId } from '../../../../core/verse/workbench-types.js';
 
-export interface NavEntry {
+interface NavEntry {
   section: WorkbenchSectionId;
   /** The chat open at the time; only meaningful when `section` is chat. */
   sessionId: string | null;
@@ -77,7 +77,7 @@ export interface RecentCycle {
   at: number;
 }
 
-export const RECENT_CYCLE_WINDOW_MS = 1_500;
+const RECENT_CYCLE_WINDOW_MS = 1_500;
 export const RECENT_CHATS_LIMIT = 10;
 
 export function cycleRecent(

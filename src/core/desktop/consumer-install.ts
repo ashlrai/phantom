@@ -44,7 +44,7 @@ export interface ConsumerTransaction {
   launchedAppIsOwned(io: ConsumerInstallIo): boolean;
   installLocalApp(input: Record<string, unknown>, io: ConsumerInstallIo): Promise<unknown>;
 }
-export interface ShellCliObservation {
+interface ShellCliObservation {
   name: 'phm' | 'ashlr'; target: string | null; version: string | null;
   versionSource: 'executed-managed' | 'unknown';
 }

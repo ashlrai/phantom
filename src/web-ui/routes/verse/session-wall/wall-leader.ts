@@ -23,7 +23,7 @@ export const WALL_LEADER_MIN_PX = 1000;
 export const OPEN_LEADER_MIN_PX = 1360;
 
 /** 0: no room for the Leader beside anything. 1: beside the cards. 2: beside an open conversation as well. */
-export type LeaderRoom = 0 | 1 | 2;
+type LeaderRoom = 0 | 1 | 2;
 
 export function leaderRoom(width: number): LeaderRoom {
   return width >= OPEN_LEADER_MIN_PX ? 2 : width >= WALL_LEADER_MIN_PX ? 1 : 0;

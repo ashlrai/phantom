@@ -84,7 +84,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; there are only fourteen decision kinds. */
-export const JEV_BACKLOG_MAX_ITEMS = 10;
+const JEV_BACKLOG_MAX_ITEMS = 10;
 const JEV_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const JEV_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -97,7 +97,7 @@ export const JEV_KIND_MIN_FALLBACK = 4;
 /** Distinct UTC days the fallback rows must span — recurring means recorded across days. */
 export const JEV_KIND_MIN_DAYS = 2;
 /** Fallbacks must be at least this share of the kind's in-window decisions. */
-export const JEV_KIND_MIN_FALLBACK_SHARE = 0.5;
+const JEV_KIND_MIN_FALLBACK_SHARE = 0.5;
 /**
  * Bounded tail per day file. A record is a few hundred bytes, so 512 KiB
  * retains well over a thousand decisions per day; a busier day reads as
@@ -145,7 +145,7 @@ const RECORDED_REASONS: ReadonlySet<string> = new Set([
   'escalate-only',
 ]);
 
-export interface JevItemsOptions {
+interface JevItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger directory override (default: jevLedgerDir(), $ASHLR_HOME/jev/decisions). */
@@ -200,7 +200,7 @@ interface ParsedDecision {
 }
 
 /** Per-kind in-window fold before the recurring bars apply. */
-export interface JevKindFold {
+interface JevKindFold {
   kind: string;
   /** Valid in-window records for the kind (jev + fallback paths). */
   decisions: number;
@@ -223,7 +223,7 @@ export interface JevKindFold {
   pricedCalls: number;
 }
 
-export interface JevFold {
+interface JevFold {
   /** Valid in-window DecisionRecords across all kinds. */
   records: number;
   /** Non-blank lines that failed JSON parse or the producer contract. */
@@ -319,13 +319,13 @@ export function foldJevDecisions(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface JevReasonTally {
+interface JevReasonTally {
   reason: string;
   count: number;
 }
 
 /** One emitted fallback-dominance cell: the kind plus the recorded detail the prompt quotes. */
-export interface JevKindCell {
+interface JevKindCell {
   kind: string;
   /** In-window records for the kind (jev + fallback). */
   decisions: number;

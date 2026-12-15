@@ -1,7 +1,7 @@
 /** Read-only evidence for required checks on recent pull request heads. */
 import { execFile } from 'node:child_process';
 
-export type MergePathResult = {
+type MergePathResult = {
   repo: string;
   branch: string;
   signal: 'MERGE_PATH_BROKEN' | 'MERGE_PATH_OK' | 'MERGE_PATH_UNKNOWN';

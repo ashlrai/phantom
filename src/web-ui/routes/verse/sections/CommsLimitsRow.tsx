@@ -21,7 +21,7 @@ type CommsLimits =
   | { state: 'unknown' }
   | { state: 'known'; confirmed: boolean; path: string };
 
-export function parseCommsLimits(value: unknown): CommsLimits {
+function parseCommsLimits(value: unknown): CommsLimits {
   if (!value || typeof value !== 'object') return { state: 'unknown' };
   const row = value as Record<string, unknown>;
   if (row['schema'] !== 'comms.limits.v1' || typeof row['confirmedByMason'] !== 'boolean') return { state: 'unknown' };

@@ -19,7 +19,7 @@ export type CVE = {
   url?: string;
 };
 
-export type AdvisoryReport = {
+type AdvisoryReport = {
   cves: CVE[];
   maxSeverity: BinshieldRiskLevel;
   riskLevel: BinshieldRiskLevel;
@@ -237,7 +237,7 @@ function reportSummary(parsed: unknown, cves: CVE[], max: BinshieldRiskLevel): s
   return `${cves.length} CVE${cves.length === 1 ? '' : 's'} found; max severity ${max}`;
 }
 
-export function parseAdvisoryReport(
+function parseAdvisoryReport(
   raw: string,
   context: { packageName?: string; fromVersion?: string; targetVersion?: string } = {},
 ): AdvisoryReport {

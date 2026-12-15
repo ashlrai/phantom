@@ -91,10 +91,10 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is action × adverse outcome. */
-export const WB_ACTION_AUDIT_BACKLOG_MAX_ITEMS = 8;
+const WB_ACTION_AUDIT_BACKLOG_MAX_ITEMS = 8;
 const WB_ACTION_AUDIT_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const WB_ACTION_AUDIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const WB_ACTION_AUDIT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const WB_ACTION_AUDIT_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows a cell needs inside the window before its recurrence counts. */
@@ -140,9 +140,9 @@ const OUTCOMES = new Set([
 const ADVERSE_OUTCOMES = new Set(['refused', 'replay', 'unavailable']);
 const ATTEMPT_OUTCOMES = new Set(['dry-run-attempt', 'apply-attempt']);
 
-export type WbAuditOutcome = 'refused' | 'replay' | 'unavailable';
+type WbAuditOutcome = 'refused' | 'replay' | 'unavailable';
 
-export interface WbActionAuditItemsOptions {
+interface WbActionAuditItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet install only. */
   repo: string;
   /** Wb directory override (default: join(homeDir ?? os.homedir(), '.ashlr', 'wb')). */
@@ -158,7 +158,7 @@ export interface WbActionAuditItemsOptions {
 }
 
 /** One validated journal row. */
-export interface WbAuditRow {
+interface WbAuditRow {
   /** The writer's fixed action name — 'invalid' when no body parsed. */
   action: string;
   /** The writer's fixed outcome name. */
@@ -230,7 +230,7 @@ export function parseWbAuditJournal(text: string): { rows: WbAuditRow[]; invalid
 // Fold — one pass over the journal tail
 // ---------------------------------------------------------------------------
 
-export interface WbActionAuditFold {
+interface WbActionAuditFold {
   /** In-window on-contract dated rows — the share/context denominator. */
   rows: number;
   /** In-window 'dry-run-attempt' + 'apply-attempt' rows — requests that reached execute(). */
@@ -300,7 +300,7 @@ export function foldWbAuditRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface WbActionAuditCell {
+interface WbActionAuditCell {
   action: string;
   outcome: WbAuditOutcome;
   /** In-window adverse rows. */

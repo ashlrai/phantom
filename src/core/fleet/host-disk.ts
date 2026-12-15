@@ -16,8 +16,8 @@ import type { HostDiskSample } from './host-top-view.js';
 import { WORKTREES_PLAN_COMMAND, WORKTREES_SAFE_AGE_HOURS, defaultRunsRoot } from './worktrees.js';
 import { readWtAudit, type WtAuditDeps, type WtAuditEntry, type WtAuditReport } from './wt-audit.js';
 
-export const HOST_DISK_SCHEMA = 'host.disk.v1';
-export const FREEZE_KEY = 'compact.lanes.raise_freeze_below_gb';
+const HOST_DISK_SCHEMA = 'host.disk.v1';
+const FREEZE_KEY = 'compact.lanes.raise_freeze_below_gb';
 export const BURN_WINDOW_HOURS = 6;
 /** Under this many hours left, the digest carries a `disk_low` warning. */
 export const DISK_LOW_HOURS = 24;
@@ -31,11 +31,11 @@ const STEADY_GB_PER_HOUR = 0.1;
 const LARGEST = 5;
 const round1 = (n: number): number => Math.round(n * 10) / 10;
 
-export type HostDiskStatus = 'unknown' | 'steady' | 'falling' | 'below-threshold';
+type HostDiskStatus = 'unknown' | 'steady' | 'falling' | 'below-threshold';
 
-export interface HostDiskFolder { job: string; gb: number; ageHours: number | null; finished: boolean | null }
+interface HostDiskFolder { job: string; gb: number; ageHours: number | null; finished: boolean | null }
 
-export interface HostDiskWorktrees {
+interface HostDiskWorktrees {
   /** Job folders on disk; null when the folder list could not be read. */
   folders: number | null;
   finished: number | null;

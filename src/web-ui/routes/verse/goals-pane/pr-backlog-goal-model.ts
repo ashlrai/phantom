@@ -5,11 +5,11 @@
  */
 import type { RepoBacklogRow } from '../fleet-merges/repo-backlog-model.js';
 
-export const PR_BACKLOG_GOAL_LABEL = 'Unresolved PRs across enrolled repos → 0';
+const PR_BACKLOG_GOAL_LABEL = 'Unresolved PRs across enrolled repos → 0';
 
-export type PrBacklogGoalTone = 'met' | 'open' | 'unknown';
+type PrBacklogGoalTone = 'met' | 'open' | 'unknown';
 
-export interface PrBacklogGoal {
+interface PrBacklogGoal {
   label: string;
   value: string;
   tone: PrBacklogGoalTone;

@@ -4,8 +4,8 @@ import type { AgentBusMeshDeps, AgentBusMeshResult } from '../core/agents/bus-me
 import type { MeshFilters } from '../core/agents/mesh.js';
 
 export { parseAgentBusMeshArgs as parseFleetAgentMeshArgs } from '../core/agents/bus-mesh-mcp.js';
-export type FleetAgentMeshDeps = AgentBusMeshDeps;
-export type FleetAgentMeshResult = AgentBusMeshResult;
+type FleetAgentMeshDeps = AgentBusMeshDeps;
+type FleetAgentMeshResult = AgentBusMeshResult;
 
 export function readFleetAgentMesh(
   filters?: MeshFilters,

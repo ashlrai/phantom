@@ -13,7 +13,7 @@ export type JobCompareReader = (ids: string[]) => Promise<JobCurrentBatchReport>
  * different: one or both landed objects differ, or only one side left one.
  * both-absent: both commits left no object here (a shared landed deletion).
  */
-export type JobCompareStatus = 'identical' | 'different' | 'both-absent';
+type JobCompareStatus = 'identical' | 'different' | 'both-absent';
 
 export interface JobCompareEntry {
   path: string;
@@ -24,7 +24,7 @@ export interface JobCompareEntry {
   atSecond: JobTreeEntry | null;
 }
 
-export interface JobCompareSide {
+interface JobCompareSide {
   jobId: string;
   matched: boolean;
   commit: JobCurrentReport['commit'];

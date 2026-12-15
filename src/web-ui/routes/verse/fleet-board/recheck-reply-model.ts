@@ -8,7 +8,7 @@ export const REPLY_MAX = 900;
  * Local shape of GET /api/verse/fleet/recheck?reply=1. Declared here on
  * purpose: the web bundle must not import src/core.
  */
-export interface RecheckReplyResp { reply?: unknown }
+interface RecheckReplyResp { reply?: unknown }
 
 /** `null` = the route (or the `reply` option) is absent on this build. */
 export const recheckReplyQuery: QueryDef<RecheckReplyResp | null> = {
@@ -22,8 +22,8 @@ export const recheckReplyQuery: QueryDef<RecheckReplyResp | null> = {
   },
 };
 
-export type ReplyPreviewState = 'loading' | 'absent' | 'unreadable' | 'ready';
-export interface ReplyPreview { state: ReplyPreviewState; text: string }
+type ReplyPreviewState = 'loading' | 'absent' | 'unreadable' | 'ready';
+interface ReplyPreview { state: ReplyPreviewState; text: string }
 
 /** `undefined` = loading; `null`/'error' = absent; anything else is validated, not trusted. */
 export function deriveReplyPreview(resp: RecheckReplyResp | null | 'error' | undefined): ReplyPreview {

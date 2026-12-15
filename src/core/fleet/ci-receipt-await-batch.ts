@@ -70,13 +70,13 @@ export interface CiReceiptAwaitBatchReport {
   /** One entry per input target, in input order. */
   entries: CiReceiptAwaitBatchEntry[];
 }
-export interface CiReceiptAwaitBatchResult {
+interface CiReceiptAwaitBatchResult {
   report: CiReceiptAwaitBatchReport;
   /** Bounded per-target evidence lines for stderr. */
   diagnostics: string[];
 }
 
-export type CiReceiptAwaitBatchParse =
+type CiReceiptAwaitBatchParse =
   | { ok: true; targets: CiReceiptAwaitBatchTarget[] }
   | { ok: false; reason: string };
 
@@ -110,7 +110,7 @@ export function parseCiReceiptAwaitBatchInput(text: string): CiReceiptAwaitBatch
   return { ok: true, targets };
 }
 
-export interface CiReceiptAwaitBatchOptions {
+interface CiReceiptAwaitBatchOptions {
   /** Total batch bound shared by every target; at most one hour. */
   timeoutMs: number;
   /** Optional cap on each wait, within the remaining shared deadline. */

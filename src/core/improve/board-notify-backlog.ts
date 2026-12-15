@@ -88,13 +88,13 @@ import { scrubSecrets } from '../util/scrub.js';
 export const BOARD_NOTIFY_BACKLOG_MAX_ITEMS = 12;
 const BOARD_NOTIFY_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const BOARD_NOTIFY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BOARD_NOTIFY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds tolerate. */
 const BOARD_NOTIFY_FUTURE_SKEW_MS = 60_000;
 /** In-window rows a cell needs before its outcome counts as recurring. */
 export const BOARD_NOTIFY_MIN_UNITS = 3;
 /** Distinct UTC days the rows must span — recurring means recorded across days. */
-export const BOARD_NOTIFY_MIN_DAYS = 2;
+const BOARD_NOTIFY_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal; rows are a few hundred bytes each and a
  * stuck item re-drops once per self-tick pass, so 512 KiB retains far
@@ -129,7 +129,7 @@ const PLAN_DROP_SIGNALS: Readonly<Record<string, string>> = {
   'VERIFIED dropped: no PR, head or test artifact': 'verified-no-artifact',
 };
 
-export interface BoardNotifyItemsOptions {
+interface BoardNotifyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding work-board-notify/attempts.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -147,7 +147,7 @@ export interface BoardNotifyItemsOptions {
 }
 
 /** One validated attempt row inside the evidence window. */
-export interface BoardNotifyAttempt {
+interface BoardNotifyAttempt {
   atMs: number;
   utcDay: string;
   stage: 'plan' | 'send';

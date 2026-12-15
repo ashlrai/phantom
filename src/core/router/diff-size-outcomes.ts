@@ -95,7 +95,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 export const DIFF_SIZE_OUTCOMES_MAX_CELLS = 16;
 
 /** The cell key for outcomes whose probe recorded files but no usable line total. */
-export const DIFF_SIZE_OUTCOMES_UNMEASURED = 'unmeasured';
+const DIFF_SIZE_OUTCOMES_UNMEASURED = 'unmeasured';
 
 /**
  * The recorded size band an outcome joins. Measured bands key on
@@ -106,7 +106,7 @@ export const DIFF_SIZE_OUTCOMES_UNMEASURED = 'unmeasured';
  * total unknowable). Both figures null — no recorded finish
  * measurement — joins no cell.
  */
-export type DiffSizeBand =
+type DiffSizeBand =
   | 'lines_0'
   | 'lines_1_99'
   | 'lines_100_499'

@@ -15,7 +15,7 @@ import { STATE_WORD, WALL_STATES, type WallEntry, type WallServes, type WallStat
 /** The key of the "no message cited" group. A served message's key is an inbox id or a time, never this. */
 export const UNTIED = '\u0000untied';
 
-export interface WallRequest {
+interface WallRequest {
   key: string;
   /** The message's time as the inbox wrote it: Eastern wall time to the minute. */
   at: string;
@@ -33,7 +33,7 @@ export interface WallRequest {
 }
 
 /** The message a session stands under: its own, or for a helper the one its worker serves. */
-export function servedOf(entry: WallEntry, byId: ReadonlyMap<string, WallEntry>): WallServes | null {
+function servedOf(entry: WallEntry, byId: ReadonlyMap<string, WallEntry>): WallServes | null {
   if (entry.serves) return entry.serves;
   const parent = entry.session.kind === 'subagent' && entry.session.parentId ? byId.get(entry.session.parentId) : undefined;
   return parent?.serves ?? null;

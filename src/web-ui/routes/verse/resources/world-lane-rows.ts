@@ -15,7 +15,7 @@ import { relativeTime } from '../../../lib/relative-time.js';
 export const WORLD_LANE_STALE_MS = USAGE_SENSOR_STALE_MS;
 
 export type LaneFreshness = 'fresh' | 'stale' | 'unknown';
-export type LaneForecast = 'early' | 'on-pace' | 'underuse' | 'unknown';
+type LaneForecast = 'early' | 'on-pace' | 'underuse' | 'unknown';
 export type LaneEngine = 'claude' | 'codex' | 'grok' | 'local' | 'devin' | 'cursor' | 'gemini' | 'dot' | 'other';
 
 export interface WorldLaneRow {

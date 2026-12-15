@@ -43,9 +43,9 @@ export const orgMembershipBodySchema = z.object({
 }).strict().refine(body => body.claimKey === `org:${body.roleId}`, 'org claim must identify the role');
 
 /** planned: not yet attempted; posted/duplicate: delivered; blocked: known not delivered; unknown: delivery unconfirmed. */
-export type OutboxState = 'planned' | 'posted' | 'duplicate' | 'blocked' | 'unknown';
+type OutboxState = 'planned' | 'posted' | 'duplicate' | 'blocked' | 'unknown';
 export interface OutboxEvent { revision: number; roleId: string; id: string; state: OutboxState; reason?: string }
-export interface OutboxResult { events: OutboxEvent[]; persisted: boolean; complete: boolean }
+interface OutboxResult { events: OutboxEvent[]; persisted: boolean; complete: boolean }
 export interface OutboxDeps {
   busRoot?: string;
   gate?: () => unknown;

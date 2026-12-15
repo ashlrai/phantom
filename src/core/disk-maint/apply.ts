@@ -46,7 +46,7 @@ import { worktreeActivity, worktreeHasUnpushed, worktreeHold, worktreeOutcomes, 
 const execFileAsync = promisify(execFile);
 
 export type ApplyStatus = 'done' | 'refused' | 'failed';
-export interface ApplyItemResult {
+interface ApplyItemResult {
   path: string;
   action: MaintCandidate['action'];
   status: ApplyStatus;
@@ -54,14 +54,14 @@ export interface ApplyItemResult {
   freedBytes: number;
   detail?: string;
 }
-export interface ApplyClassResult {
+interface ApplyClassResult {
   id: MaintClassId;
   results: ApplyItemResult[];
   freedBytes: number;
   failures: number;
   refusals: number;
 }
-export interface DiskMaintApplyResult {
+interface DiskMaintApplyResult {
   schema: 'disk-maint-apply.v1';
   generatedAt: string;
   freeGb: number | null;

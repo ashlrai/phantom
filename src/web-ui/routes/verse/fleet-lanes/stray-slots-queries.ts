@@ -8,7 +8,7 @@ const record = (value: unknown): value is Record<string, unknown> => value !== n
 const count = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const date = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
-export function isStraySlotsV1(value: unknown): value is StraySlotsV1 {
+function isStraySlotsV1(value: unknown): value is StraySlotsV1 {
   if (!record(value) || value.v !== 1 || !date(value.generatedAt)
     || (value.source !== 'ok' && value.source !== 'unavailable') || !Array.isArray(value.lanes)) return false;
   return value.lanes.every((lane: unknown) => record(lane) && typeof lane.lane === 'string' && lane.lane.length > 0

@@ -8,7 +8,7 @@ export const GMAIL_TRIAGE_SAMPLE_NOTE = 'Counts cover the triaged sample only, n
 
 const SCHEMA = 'fleet.gmail-triage-latest.v1';
 
-export type GmailTriageView =
+type GmailTriageView =
   | { state: 'never' }
   | {
     state: 'read'; at: string; scanned: number; drafted: number; review: number; failed: number;
@@ -18,7 +18,7 @@ export type GmailTriageView =
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
 
-export type GmailEvidence = { scope: 'saved-export-sample' | 'unknown'; liveInbox: 'unknown'; archiveRun: 'unverified' };
+type GmailEvidence = { scope: 'saved-export-sample' | 'unknown'; liveInbox: 'unknown'; archiveRun: 'unverified' };
 
 export function readGmailEvidence(data: unknown): GmailEvidence {
   const evidence = isRecord(data) && isRecord(data.evidence) ? data.evidence : null;

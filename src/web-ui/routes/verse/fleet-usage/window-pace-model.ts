@@ -8,7 +8,7 @@
  */
 import type { UsageWindowRow } from './usage-pane-model.js';
 
-export interface WindowPace {
+interface WindowPace {
   /** Share of the window's time already gone, 0 to 100, one decimal. */
   elapsedPct: number;
   startsAt: string;

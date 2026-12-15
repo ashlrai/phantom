@@ -115,7 +115,7 @@ export interface AgentOsAuthenticatedActiveEpochAttemptClosureV1
   writerProtocolDigest: string;
 }
 
-export type AgentOsAuthenticatedActiveEpochAttemptClosureReadV1 =
+type AgentOsAuthenticatedActiveEpochAttemptClosureReadV1 =
   | {
       state: 'authenticated';
       closure: AgentOsAuthenticatedActiveEpochAttemptClosureV1;
@@ -129,7 +129,7 @@ export type AgentOsAuthenticatedActiveEpochAttemptClosureReadV1 =
  * it afresh at every commit fence and never accepts closure data from a write
  * caller.
  */
-export interface AgentOsAuthenticatedActiveEpochAttemptClosureProviderV1 {
+interface AgentOsAuthenticatedActiveEpochAttemptClosureProviderV1 {
   readAuthenticatedClosure(): AgentOsAuthenticatedActiveEpochAttemptClosureReadV1;
 }
 
@@ -143,12 +143,12 @@ export interface AgentOsEpochAttemptHistoricalSourceLineageV1 {
   attemptAuthenticatorKeyId: string;
 }
 
-export interface AgentOsEpochAttemptAuthenticatedHistoricalSourceLineageV1
+interface AgentOsEpochAttemptAuthenticatedHistoricalSourceLineageV1
   extends AgentOsEpochAttemptHistoricalSourceLineageV1 {
   attemptAuthenticatorGeneration: number;
 }
 
-export type AgentOsEpochAttemptHistoricalSourceVerificationResolutionV1 =
+type AgentOsEpochAttemptHistoricalSourceVerificationResolutionV1 =
   | {
       state: 'authenticated';
       lineage: Readonly<AgentOsEpochAttemptAuthenticatedHistoricalSourceLineageV1>;
@@ -259,14 +259,14 @@ export interface AgentOsEpochAttemptRuntimeCommitGuardV1 {
   isCommitAuthorized(): boolean;
 }
 
-export interface BeginAgentOsEpochAttemptV2Input {
+interface BeginAgentOsEpochAttemptV2Input {
   durableTickDigest: string;
   startedAt: string;
   coordinationLease: AgentOsEpochCoordinationLeaseV1;
   observationLock: LocalStoreLock;
 }
 
-export interface CompleteAgentOsEpochAttemptV2Input {
+interface CompleteAgentOsEpochAttemptV2Input {
   durableTickDigest: string;
   outcome: AgentOsEpochAttemptOutcomeV2;
   snapshotEnvelopeDigest: string | null;
@@ -275,7 +275,7 @@ export interface CompleteAgentOsEpochAttemptV2Input {
   observationLock: LocalStoreLock;
 }
 
-export type AgentOsEpochAttemptStoreWriteReasonV1 =
+type AgentOsEpochAttemptStoreWriteReasonV1 =
   | 'recorded'
   | 'receipt-replay'
   | 'invalid-input'
@@ -295,7 +295,7 @@ export type AgentOsEpochAttemptStoreWriteReasonV1 =
   | 'publication-conflict'
   | 'publication-failed';
 
-export interface AgentOsEpochAttemptStoreAuthorityV1 {
+interface AgentOsEpochAttemptStoreAuthorityV1 {
   authority: 'observation-only';
   writesAuthorized: false;
   pointerMutationAuthorized: false;
@@ -317,7 +317,7 @@ export interface AgentOsEpochAttemptStoreAuthorityV1 {
   sameUserTamperResistant: false;
 }
 
-export interface AgentOsEpochAttemptStoreWriteResultV1
+interface AgentOsEpochAttemptStoreWriteResultV1
   extends AgentOsEpochAttemptStoreAuthorityV1 {
   disposition: 'recorded' | 'replayed' | 'conflicted' | 'withheld' | 'unavailable' | 'failed';
   reason: AgentOsEpochAttemptStoreWriteReasonV1;
@@ -328,7 +328,7 @@ export interface AgentOsEpochAttemptStoreWriteResultV1
   durable: boolean;
 }
 
-export type AgentOsEpochAttemptStoreStopReasonV1 =
+type AgentOsEpochAttemptStoreStopReasonV1 =
   | ImmutablePrivateRecordReadStopReason
   | 'platform-unsupported'
   | 'closure-unavailable'
@@ -342,7 +342,7 @@ export type AgentOsEpochAttemptStoreStopReasonV1 =
   | 'snapshot-v2-unverified'
   | 'capacity-exhausted';
 
-export interface AgentOsEpochAttemptStoreReadResultV1
+interface AgentOsEpochAttemptStoreReadResultV1
   extends AgentOsEpochAttemptStoreAuthorityV1 {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
@@ -362,7 +362,7 @@ export interface AgentOsEpochAttemptStoreReadResultV1
   closureAuthenticated: boolean;
 }
 
-export interface AgentOsEpochAttemptSetDigestInputV1 {
+interface AgentOsEpochAttemptSetDigestInputV1 {
   epoch: number;
   attemptNamespaceDigest: string;
   receipts: ReadonlyArray<Readonly<{
@@ -372,7 +372,7 @@ export interface AgentOsEpochAttemptSetDigestInputV1 {
   }>>;
 }
 
-export interface AgentOsEpochAttemptStartReceiptQueryV1 {
+interface AgentOsEpochAttemptStartReceiptQueryV1 {
   epoch: number;
   anchoredHeadDigest: string;
   epochManifestDigest: string;
@@ -381,7 +381,7 @@ export interface AgentOsEpochAttemptStartReceiptQueryV1 {
   durableTickDigest: string;
 }
 
-export type AgentOsEpochAttemptStartReceiptReadV1 =
+type AgentOsEpochAttemptStartReceiptReadV1 =
   | {
       state: 'authenticated';
       startReceiptDigest: string;
@@ -390,7 +390,7 @@ export type AgentOsEpochAttemptStartReceiptReadV1 =
     }
   | { state: 'missing' | 'unavailable' | 'degraded' };
 
-export interface AgentOsEpochAttemptStartReceiptProviderV1 {
+interface AgentOsEpochAttemptStartReceiptProviderV1 {
   readAuthenticatedStartReceipt(
     query: Readonly<AgentOsEpochAttemptStartReceiptQueryV1>,
   ): AgentOsEpochAttemptStartReceiptReadV1;

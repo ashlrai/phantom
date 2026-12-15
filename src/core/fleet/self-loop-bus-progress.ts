@@ -40,12 +40,12 @@ export interface SelfLoopBusConfig {
 }
 
 /** Parsed bus config validation result; value is null when the group is absent. */
-export type SelfLoopBusParseResult =
+type SelfLoopBusParseResult =
   | { ok: true; value: SelfLoopBusConfig | null }
   | { ok: false; reason: string };
 
 /** One post attempt back from the bus write seam. */
-export type BusPostOutcome =
+type BusPostOutcome =
   | { status: 'posted' | 'duplicate'; id: string; cursor: number }
   | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 

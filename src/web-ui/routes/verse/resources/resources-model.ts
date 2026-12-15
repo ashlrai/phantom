@@ -39,7 +39,7 @@ export function localObservationAge(at: string | null | undefined, now: number):
  *   alert    something is spent, signed out or unavailable
  *   unknown  nothing has been read yet — no dot at all (never "all good")
  */
-export type ResourcesTone = 'ok' | 'tight' | 'alert' | 'unknown';
+type ResourcesTone = 'ok' | 'tight' | 'alert' | 'unknown';
 
 export interface ResourcesSummary {
   tone: ResourcesTone;
@@ -165,7 +165,7 @@ const STATE_WORD: Readonly<Record<ServingRuntimeSnapshot['state'], string>> = {
   unknown: 'State not reported',
 };
 
-export interface RuntimeView {
+interface RuntimeView {
   name: string;
   state: ServingRuntimeSnapshot['state'];
   word: string;
@@ -221,7 +221,7 @@ export const LOCAL_MODELS_SHOWN = 6;
 // Local runtimes (3.14): Ollama, LM Studio and llama-server as ONE resource
 // ---------------------------------------------------------------------------
 
-export interface LocalRuntimeLine {
+interface LocalRuntimeLine {
   id: 'ollama' | 'lmstudio' | 'llama-server';
   name: string;
   /** Status-line tone: answering with something loaded = success. */
@@ -330,7 +330,7 @@ export interface ResourceFactsView {
 }
 
 /** Shown before "+N more". */
-export const FACTS_MODELS_SHOWN = 3;
+const FACTS_MODELS_SHOWN = 3;
 
 /** "Opus 5.5, Sonnet 5, Haiku +2 more" — never empty-looking, never a bare "…". */
 export function modelsLine(labels: readonly string[], max = FACTS_MODELS_SHOWN): string | null {

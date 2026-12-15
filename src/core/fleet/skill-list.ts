@@ -20,13 +20,13 @@ import type {
 } from '../autonomy/trajectory-records.js';
 import type { SkillCard, SkillCardStatus } from '../types.js';
 
-export const SKILL_LIST_DEFAULT_LIMIT = 50;
+const SKILL_LIST_DEFAULT_LIMIT = 50;
 export const SKILL_LIST_MAX_LIMIT = 200;
 export const SKILL_LIST_TEXT_CAP = 240;
 
 const STATUSES: readonly SkillCardStatus[] = ['candidate', 'verified', 'deprecated', 'revoked'];
 
-export interface SkillListEntry {
+interface SkillListEntry {
   skillId: string;
   revision: number;
   name: string;
@@ -82,7 +82,7 @@ export interface SkillListReport {
   skills: SkillListEntry[];
 }
 
-export interface SkillListOptions {
+interface SkillListOptions {
   status?: SkillCardStatus;
   limit?: number;
   /**

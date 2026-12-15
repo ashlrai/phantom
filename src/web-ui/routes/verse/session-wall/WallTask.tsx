@@ -27,7 +27,7 @@ export function taskHint(task: ThreadTask): string {
   return `${FROM_WORDS[task.from]}${task.truncated ? ', cut to fit' : ''}. Quoted from the record, not summarised.`;
 }
 
-export interface TaskLineProps {
+interface TaskLineProps {
   /** Undefined: the server sent no `task`. Null: it did, and knows no line. */
   task: ThreadTask | null | undefined;
   /** `rail` is one line and says nothing when no line is known; `thread` is the conversation's own heading line. */

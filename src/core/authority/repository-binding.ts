@@ -24,7 +24,7 @@ export function isHubRepositoryLabel(name: string): boolean {
   return normalized === HUB_REPOSITORY_IDENTITY.legacyName || normalized === HUB_REPOSITORY_IDENTITY.renamedName;
 }
 
-export interface HubRepositoryReference {
+interface HubRepositoryReference {
   readonly nameWithOwner: HubRepositoryLabel;
   readonly repositoryId: number;
   readonly repositoryNodeId: string;
@@ -32,7 +32,7 @@ export interface HubRepositoryReference {
   readonly ownerLogin: string;
 }
 
-export interface HubRepositoryBinding extends HubRepositoryReference {
+interface HubRepositoryBinding extends HubRepositoryReference {
   readonly defaultBranch: string;
 }
 

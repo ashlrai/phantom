@@ -5,7 +5,7 @@
 import type { AshlrConfig } from '../types.js';
 import type { LeaderRunMode } from './leader-types.js';
 
-export type LeaderSpeedClass = 'fast' | 'large' | 'unknown';
+type LeaderSpeedClass = 'fast' | 'large' | 'unknown';
 
 /**
  * Speed class from an Ollama tag. `fast`: ≤ 20B parameters, or a sparse MoE
@@ -38,7 +38,7 @@ function leaderCfg(cfg: AshlrConfig | undefined): Record<string, unknown> {
  * then `foundry.leader.localModels` (a list). Named tags go first, in that
  * order; everything else follows by speed class.
  */
-export function preferredLeaderLocalModels(cfg: AshlrConfig | undefined): string[] {
+function preferredLeaderLocalModels(cfg: AshlrConfig | undefined): string[] {
   const leader = leaderCfg(cfg);
   const one = typeof leader['localModel'] === 'string' ? stringList([leader['localModel']]) : [];
   return [...new Set([...one, ...stringList(leader['localModels'])])];
@@ -76,12 +76,12 @@ const MIN = 60_000;
  * seat the same morning. A check-in asks for far less output, so every class
  * gets a shorter leash.
  */
-export const LEADER_ATTEMPT_TIMEOUTS_MS: Readonly<Record<LeaderRunMode, Readonly<Record<'cli' | LeaderSpeedClass, number>>>> = Object.freeze({
+const LEADER_ATTEMPT_TIMEOUTS_MS: Readonly<Record<LeaderRunMode, Readonly<Record<'cli' | LeaderSpeedClass, number>>>> = Object.freeze({
   full: Object.freeze({ cli: 8 * MIN, fast: 6 * MIN, unknown: 12 * MIN, large: 18 * MIN }),
   checkin: Object.freeze({ cli: 4 * MIN, fast: 3 * MIN, unknown: 5 * MIN, large: 8 * MIN }),
 });
 
-export const LEADER_OUTPUT_TOKENS: Readonly<Record<LeaderRunMode, number>> = Object.freeze({ full: 3_072, checkin: 1_024 });
+const LEADER_OUTPUT_TOKENS: Readonly<Record<LeaderRunMode, number>> = Object.freeze({ full: 3_072, checkin: 1_024 });
 
 /**
  * The context the Leader asks a local runtime for: prompt + output + slack,

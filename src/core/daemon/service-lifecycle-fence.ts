@@ -9,7 +9,7 @@ import {
 
 const DEFAULT_LIFECYCLE_FENCE_WAIT_MS = 2_000;
 
-export function daemonServiceLifecycleFencePath(homeDir = homedir()): string {
+function daemonServiceLifecycleFencePath(homeDir = homedir()): string {
   return join(resolve(homeDir), '.ashlr', 'locks', 'daemon-service-lifecycle.lock');
 }
 

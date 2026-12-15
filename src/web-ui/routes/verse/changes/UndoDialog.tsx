@@ -17,7 +17,7 @@ import { Dialog } from '../../../components/primitives/Dialog.js';
 import { initialResolutions, planCounts, plural, undecided, type Resolutions } from './changes-model.js';
 import styles from './ChangesPanel.module.css';
 
-export interface UndoDialogProps {
+interface UndoDialogProps {
   open: boolean;
   preview: VerseCheckpointPreviewResponse | null;
   /** "Turn 3" — what the operator is undoing. */

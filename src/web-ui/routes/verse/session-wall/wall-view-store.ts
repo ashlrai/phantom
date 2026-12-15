@@ -15,7 +15,7 @@ export const WALL_VIEW_KEY = 'phantom.sessionWallView.v1';
 /** Longer than anything typed to find a session; a stored value past it is cut, not trusted. */
 const MAX_FIND = 200;
 
-export interface WallViewState { find: string; scope: WallScope }
+interface WallViewState { find: string; scope: WallScope }
 
 const EVERYTHING: WallViewState = { find: '', scope: NO_SCOPE };
 

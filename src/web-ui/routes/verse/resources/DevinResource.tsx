@@ -97,7 +97,7 @@ function Reply({ task }: { task: DevinTaskV1 }) {
   );
 }
 
-export interface DevinResourceProps {
+interface DevinResourceProps {
   /** 3.15: tier · cost basis · models — the facts row every card carries (the drawer builds it from the Devin seats). */
   facts?: ResourceFactsView | null;
   /** Every cost basis the Devin seats span (cloud ACU credits, the CLI's plan). */

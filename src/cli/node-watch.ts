@@ -7,11 +7,11 @@
  */
 import { setTimeout as delay } from 'node:timers/promises';
 
-export const NODE_WATCH_DEFAULT_SECONDS = 10;
+const NODE_WATCH_DEFAULT_SECONDS = 10;
 /** Sessions and claims expire 30 s after the last beat/renew; the interval stays well inside that. */
-export const NODE_WATCH_MAX_SECONDS = 25;
+const NODE_WATCH_MAX_SECONDS = 25;
 /** Sub-second passes would spin the store's fsync'd transactions for no lease benefit. */
-export const NODE_WATCH_MIN_SECONDS = 1;
+const NODE_WATCH_MIN_SECONDS = 1;
 
 export interface NodeWatchFlags {
   /** Verb arguments with --watch/--every removed; everything else passes through verbatim. */
@@ -81,7 +81,7 @@ export function parseNodeWatchFlags(args: string[]): NodeWatchFlags | { error: s
   return { base, everyMs: Math.round(seconds * 1000), everySeconds: seconds };
 }
 
-export interface NodeWatchLoopDeps {
+interface NodeWatchLoopDeps {
   /** One verb pass; the caller supplies the dispatch (pool-aware where it matters). */
   run: (args: string[]) => Promise<number>;
   /** Per-pass arguments, called each pass; defaults to the caller's base flags verbatim. */
@@ -98,7 +98,7 @@ export interface NodeWatchLoopDeps {
   signal?: AbortSignal;
 }
 
-export interface NodeWatchLoopOptions extends NodeWatchLoopDeps {
+interface NodeWatchLoopOptions extends NodeWatchLoopDeps {
   /** Envelope `command` field on the stop line ('beat', 'renew'). */
   command: string;
   flags: NodeWatchFlags;

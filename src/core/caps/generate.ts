@@ -43,7 +43,7 @@ const PIN_STAGE = Object.freeze({
   stagedRoot: '~/.ashlr-runs/staged/caps',
 });
 
-export interface CapsArtifact {
+interface CapsArtifact {
   /** POSIX path relative to the output directory. */
   path: string;
   surface: string | null;
@@ -61,7 +61,7 @@ export interface CapsBundle {
   manifestContent: string;
 }
 
-export interface CapsManifest {
+interface CapsManifest {
   schema: 'caps.adapters.v1';
   registrySchema: typeof CAPS_SCHEMA_ID;
   generator: 'phm caps generate';

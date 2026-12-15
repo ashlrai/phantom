@@ -105,22 +105,22 @@ import { scrubSecrets } from '../util/scrub.js';
 export const AUTOFIX_BACKLOG_MAX_ITEMS = 8;
 const AUTOFIX_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const AUTOFIX_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTOFIX_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const AUTOFIX_FUTURE_SKEW_MS = 60_000;
 /** Adverse action rows a (fixer, action, result) cell needs inside the window. */
-export const AUTOFIX_MIN_ROWS = 3;
+const AUTOFIX_MIN_ROWS = 3;
 /** Distinct UTC days those rows must span — recurring means recorded across days. */
-export const AUTOFIX_MIN_DAYS = 2;
+const AUTOFIX_MIN_DAYS = 2;
 /** Distinct incident keys an incident-class cell needs inside the window. */
-export const AUTOFIX_MIN_INCIDENTS = 3;
+const AUTOFIX_MIN_INCIDENTS = 3;
 /**
  * Bounded tail per ledger. Rows run a few hundred bytes (before/after are
  * small recorded objects), so 512 KiB covers well over a thousand rows —
  * far past a week of Eng Ops ticks; a contract-violating larger file
  * still folds its newest rows flagged as a lower bound.
  */
-export const AUTOFIX_TAIL_BYTES = 512 * 1024;
+const AUTOFIX_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -139,7 +139,7 @@ const RESULT_VOCABULARY = new Set([
 ]);
 /** Results that are adverse evidence; the rest are valid records that never join a cell. */
 const ADVERSE_ACTION_RESULTS = ['failed', 'refused', 'refused_admitted', 'refused_stale', 'detect-only'] as const;
-export type AutofixAdverseResult = (typeof ADVERSE_ACTION_RESULTS)[number];
+type AutofixAdverseResult = (typeof ADVERSE_ACTION_RESULTS)[number];
 const ADVERSE_RESULT_SET: ReadonlySet<string> = new Set(ADVERSE_ACTION_RESULTS);
 const isAdverseResult = (result: string): result is AutofixAdverseResult => ADVERSE_RESULT_SET.has(result);
 /** The writer's closed fixer vocabulary: FIXER_IDS plus the ledger-only 'pinned-hand-edit' pseudo-fixer. */
@@ -148,12 +148,12 @@ const FIXER_VOCABULARY = new Set<string>([...FIXER_IDS, 'pinned-hand-edit']);
 const INCIDENT_STATUS_VOCABULARY = new Set(['fixed', 'failed', 'intentional', 'refused']);
 /** Incident statuses that are adverse evidence; fixed and intentional are success/by-design. */
 const ADVERSE_INCIDENT_STATUSES = ['failed', 'refused'] as const;
-export type AutofixAdverseIncidentStatus = (typeof ADVERSE_INCIDENT_STATUSES)[number];
+type AutofixAdverseIncidentStatus = (typeof ADVERSE_INCIDENT_STATUSES)[number];
 const ADVERSE_INCIDENT_STATUS_SET: ReadonlySet<string> = new Set(ADVERSE_INCIDENT_STATUSES);
 const isAdverseIncidentStatus = (status: string): status is AutofixAdverseIncidentStatus =>
   ADVERSE_INCIDENT_STATUS_SET.has(status);
 
-export interface AutofixItemsOptions {
+interface AutofixItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/autofix.jsonl and ledger/incidents.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -169,7 +169,7 @@ export interface AutofixItemsOptions {
 }
 
 /** One validated autofix.jsonl row: the fixer action outcome the ledger recorded. */
-export interface AutofixActionRow {
+interface AutofixActionRow {
   atMs: number;
   utcDay: string;
   fixer: string;
@@ -179,7 +179,7 @@ export interface AutofixActionRow {
 }
 
 /** One validated incidents.jsonl row: an incident's recorded outcome transition. */
-export interface AutofixIncidentRow {
+interface AutofixIncidentRow {
   atMs: number;
   utcDay: string;
   /** The incident key exactly as recorded (INCIDENT_KEY_RE shape). */
@@ -190,14 +190,14 @@ export interface AutofixIncidentRow {
   reason: string;
 }
 
-export interface AutofixTally {
+interface AutofixTally {
   /** Sanitized recorded text (a result or reason label). */
   text: string;
   count: number;
 }
 
 /** One (fixer, action, result) cell: recurring adverse action outcomes plus the recorded detail the prompt quotes. */
-export interface AutofixActionCell {
+interface AutofixActionCell {
   fixer: string;
   action: string;
   result: AutofixAdverseResult;
@@ -217,7 +217,7 @@ export interface AutofixActionCell {
 }
 
 /** One (class, status) cell: recurring incident outcomes plus the recorded detail the prompt quotes. */
-export interface AutofixIncidentCell {
+interface AutofixIncidentCell {
   cls: string;
   status: AutofixAdverseIncidentStatus;
   /** Distinct incident keys the journal recorded inside the window. */

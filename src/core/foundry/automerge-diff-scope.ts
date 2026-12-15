@@ -2,7 +2,7 @@ const MAX_DIFF_BYTES = 8 * 1024 * 1024;
 const MAX_DIFF_LINES = 250_000;
 const MAX_DIFF_FILES = 10_000;
 
-export type AutoMergeDiffScopeInvalidReason =
+type AutoMergeDiffScopeInvalidReason =
   | 'empty-diff'
   | 'diff-capacity-exceeded'
   | 'malformed-diff-header'
@@ -21,7 +21,7 @@ export type AutoMergeDiffScopeInvalidReason =
 
 type GitPatchMode = '100644' | '100755' | '120000' | '160000';
 
-export interface AutoMergeDiffScopeFile {
+interface AutoMergeDiffScopeFile {
   oldPath: string | null;
   newPath: string | null;
   renamed: boolean;
@@ -29,7 +29,7 @@ export interface AutoMergeDiffScopeFile {
   deletions: number;
 }
 
-export type AutoMergeDiffScopeResult =
+type AutoMergeDiffScopeResult =
   | {
       ok: true;
       files: number;
@@ -41,7 +41,7 @@ export type AutoMergeDiffScopeResult =
     }
   | { ok: false; reason: AutoMergeDiffScopeInvalidReason };
 
-export type AutoMergeDiffScopeGateResult =
+type AutoMergeDiffScopeGateResult =
   | { ok: true; files: number; lines: number; touchedPaths: string[] }
   | { ok: false; reason: AutoMergeDiffScopeInvalidReason };
 

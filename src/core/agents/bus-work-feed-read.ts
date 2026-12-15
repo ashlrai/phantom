@@ -62,7 +62,7 @@ export interface BusWorkFeedJob extends WorkJob {
 export type BusWorkFeedHoldCoverage = 'complete' | 'truncated' | 'unknown';
 
 /** The per-key hold coverage one job's declared claim keys carry — the same tri-state `work mine` reports. */
-export interface BusWorkFeedJobHold {
+interface BusWorkFeedJobHold {
   /** Declared keys with no shown live hold — null unless hold coverage is complete. */
   freeKeys: string[] | null;
   /** Declared keys with at least one shown live hold — null when the hold set itself is unknown. */

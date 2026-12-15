@@ -5,14 +5,14 @@ import { dirname } from 'node:path';
 
 const exec = promisify(execFile);
 const GB_HOUR = 1e9 * 3_600_000;
-export interface ProcessMemory {
+interface ProcessMemory {
   pid: number;
   ppid: number;
   rssBytes: number;
   /** null means unavailable, never inferred from machine-wide swap. */
   swapBytes: number | null;
 }
-export interface JobMemory {
+interface JobMemory {
   schemaVersion: 1;
   sampleCount: number;
   observedMs: number;
@@ -112,7 +112,7 @@ export class JobMemoryAccumulator {
  * macOS ps does not, so its swap attribution remains explicitly unknown.
  * Commands and environments are deliberately never collected.
  */
-export async function sampleProcessTree(rootPid: number): Promise<ProcessMemory | null> {
+async function sampleProcessTree(rootPid: number): Promise<ProcessMemory | null> {
   if (!Number.isSafeInteger(rootPid) || rootPid <= 0) throw new Error('Invalid root PID');
   const { stdout } = await exec('ps', ['-axo', 'pid=,ppid=,rss='], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024 });
   const rows: ProcessMemory[] = [];

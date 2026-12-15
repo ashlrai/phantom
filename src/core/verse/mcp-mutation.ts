@@ -70,9 +70,9 @@ import type { VerseMcpScopeGate } from './mcp-scope.js';
  *                     whose native config is JSON qualify; Codex and Grok keep
  *                     TOML and are refused by name below.
  */
-export type VerseMcpTargetId = 'hub' | `account:${string}`;
+type VerseMcpTargetId = 'hub' | `account:${string}`;
 
-export type VerseMcpRefusal =
+type VerseMcpRefusal =
   | 'mcp-target-unknown'
   | 'mcp-target-not-json'
   | 'mcp-target-unresolved'
@@ -90,7 +90,7 @@ export const VERSE_MCP_FORBIDDEN_FILES: readonly string[] = [
   'KILL',
 ];
 
-export interface VerseMcpTarget {
+interface VerseMcpTarget {
   id: VerseMcpTargetId;
   /** Absolute path. SERVER-SIDE ONLY — projected to `ref` for transport. */
   path: string;
@@ -189,7 +189,7 @@ function printable(value: unknown, maxBytes: number): value is string {
   });
 }
 
-export type VerseMcpSpecParse =
+type VerseMcpSpecParse =
   | { ok: true; spec: McpServerSpec; warnings: string[] }
   | { ok: false; error: string };
 
@@ -308,7 +308,7 @@ export interface VerseMcpRefusalResult {
   note: string;
 }
 
-export const VERSE_MCP_PROPOSAL_NOTE =
+const VERSE_MCP_PROPOSAL_NOTE =
   'Nothing has been written. An MCP server is arbitrary code that runs with the agent\'s ' +
   'privileges: read the command, arguments and environment keys above, then confirm with the ' +
   'digest shown to apply it.';
@@ -345,7 +345,7 @@ function readTarget(path: string): { bytes: string; servers: Record<string, unkn
  * target file's current bytes. Env values are deliberately outside it: the
  * digest must be reproducible from what was displayed.
  */
-export function verseMcpProposalDigest(input: {
+function verseMcpProposalDigest(input: {
   server: VerseMcpServerView;
   targetId: string;
   targetBytes: string;
@@ -360,7 +360,7 @@ export function verseMcpProposalDigest(input: {
   );
 }
 
-export interface VerseMcpProposalOptions {
+interface VerseMcpProposalOptions {
   targetId: string;
   server: unknown;
   accountsRoot: string;
@@ -488,11 +488,11 @@ export interface VerseMcpApplyResult {
   note: string;
 }
 
-export const VERSE_MCP_APPLIED_NOTE =
+const VERSE_MCP_APPLIED_NOTE =
   'Written. The server is listed above exactly as it was persisted, with every environment value ' +
   'redacted. It takes effect the next time a client that reads this registry starts.';
 
-export interface VerseMcpApplyOptions extends VerseMcpProposalOptions {
+interface VerseMcpApplyOptions extends VerseMcpProposalOptions {
   /** The digest returned by the proposal. A mismatch is a refusal. */
   digest: string;
 }

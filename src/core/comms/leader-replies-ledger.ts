@@ -110,7 +110,7 @@ export interface LeaderReplyPending {
 }
 
 /** One outbox reply no ledger row has ever claimed — owed its first send attempt. */
-export interface LeaderReplyUnclaimed {
+interface LeaderReplyUnclaimed {
   /** The reply-content fingerprint — item identity, never displayed as text. */
   readonly hash: string;
   /** The newest outbox entry's recorded time (`''` when its heading carried none) — the same stamp the sender claims under. */

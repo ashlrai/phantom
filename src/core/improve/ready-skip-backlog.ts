@@ -114,7 +114,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by the closed detail vocabulary. */
-export const READY_SKIP_MAX_ITEMS = 8;
+const READY_SKIP_MAX_ITEMS = 8;
 const READY_SKIP_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const READY_SKIP_WINDOW_HOURS = 168;
@@ -131,7 +131,7 @@ export const READY_SKIP_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const READY_SKIP_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const READY_SKIP_EVENTS_RELATIVE = 'dispatch-events.log';
+const READY_SKIP_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: skip evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Job-id shape the sibling folds apply to this journal's job tokens (dispatchd.py's JID contract, bounded for prompt safety). */
@@ -176,7 +176,7 @@ function normalizeDetail(value: string): string | null {
   return text !== '' && SAFE_DETAIL.test(text) ? text : null;
 }
 
-export interface ReadySkipItemsOptions {
+interface ReadySkipItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -194,16 +194,16 @@ export interface ReadySkipItemsOptions {
 }
 
 /** The skip verdicts this feed folds; 'unrecognized' is the drift bucket. */
-export type ReadySkipDetail = 'retired-check' | 'retired' | 'done' | 'batched' | 'unrecognized';
+type ReadySkipDetail = 'retired-check' | 'retired' | 'done' | 'batched' | 'unrecognized';
 
 /** One recorded detail tally entry: the normalized reason/owner/suffix and its row count. */
-export interface ReadySkipDetailCount {
+interface ReadySkipDetailCount {
   value: string;
   count: number;
 }
 
 /** One recurring cell: a skip verdict's rows, its distinct jobs and its recorded detail tallies. */
-export interface ReadySkipCell {
+interface ReadySkipCell {
   /** 'retired-check', 'retired', 'done', 'batched' or 'fleet:unrecognized'. */
   cellKey: string;
   detail: ReadySkipDetail;
@@ -226,7 +226,7 @@ export interface ReadySkipCell {
   lastSeen: string | null;
 }
 
-export interface ReadySkipFold {
+interface ReadySkipFold {
   cells: ReadySkipCell[];
   /** Timestamped family rows whose body failed the event/job contract. */
   malformedLines: number;

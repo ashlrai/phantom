@@ -20,14 +20,14 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { frictionFeedbackDir, parseFrictionFlag } from './feedback-queue.js';
 import { triageFeedback } from '../fleet/feedback-triage.js';
 
-export interface ChangeRequestStatusRow { v: 1; id: string; jobId: string; surface: string; createdAt: string; status: 'queued'; }
+interface ChangeRequestStatusRow { v: 1; id: string; jobId: string; surface: string; createdAt: string; status: 'queued'; }
 export type ChangeRequestPr = { url: string; state: 'open' | 'merged' | 'closed' | null };
-export interface ChangeRequestListItem extends ChangeRequestStatusRow {
+interface ChangeRequestListItem extends ChangeRequestStatusRow {
   ageSeconds: number; fate: DropJobFate | null; pr: ChangeRequestPr | null;
 }
 export interface ChangeRequestDeps { statusRoot?: string; runsRoot?: string; now?: () => number; }
 
-export type ChangeRequestResult =
+type ChangeRequestResult =
   | { status: 'queued'; jobId: string }
   | { status: 'duplicate'; jobId: string }
   | { status: 'deferred'; reason: 'queue-full' }

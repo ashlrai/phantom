@@ -10,9 +10,9 @@ import type { QueryDef } from '../../../data/queries.js';
 import { Panel } from './SettingRow.js';
 import styles from './WhatsNewPanel.module.css';
 
-export const WHATS_NEW_PATH = '/api/verse/app/whats-new';
-export interface WhatsNewLine { text: string; count: number }
-export interface WhatsNew {
+const WHATS_NEW_PATH = '/api/verse/app/whats-new';
+interface WhatsNewLine { text: string; count: number }
+interface WhatsNew {
   installed: string | null;
   headline: string[];
   sections: { heading: string; lines: WhatsNewLine[] }[];

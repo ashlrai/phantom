@@ -6,7 +6,7 @@ import { dotEvidenceView, type DotEvidenceView } from './dot-evidence-model.js';
 import styles from './fleet-host.module.css';
 
 /** Kept local to the web bundle; narrowed at the display boundary by dotEvidenceView. */
-export const dotEvidenceQuery: QueryDef<unknown | null> = {
+const dotEvidenceQuery: QueryDef<unknown | null> = {
   key: 'verse-fleet-dot-evidence',
   async fetch(signal) {
     try {
@@ -18,7 +18,7 @@ export const dotEvidenceQuery: QueryDef<unknown | null> = {
   },
 };
 
-export function DotEvidenceBody({ view }: { view: DotEvidenceView }) {
+function DotEvidenceBody({ view }: { view: DotEvidenceView }) {
   return <>
     <dl className={styles.identity}>
       {view.rows.map((row, i) => <div key={`${i}:${row.label}`} style={{ display: 'contents' }}>

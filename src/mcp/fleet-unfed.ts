@@ -57,7 +57,7 @@ export function parseFleetUnfedArgs(args: Record<string, unknown>): FleetUnfedAr
   return { windowHours };
 }
 
-export interface FleetUnfedDeps {
+interface FleetUnfedDeps {
   /** Report reader; defaults to the shared `readUnfedReport` assembly `phm fleet unfed` runs. */
   report?: (input: FleetUnfedArgs) => Promise<UnfedReport>;
 }
@@ -70,7 +70,7 @@ interface FleetUnfedMeta {
 }
 
 /** The shared `fleet.unfed.v1` report with the MCP envelope metadata on every member. */
-export type FleetUnfedResult = FleetUnfedMeta & (
+type FleetUnfedResult = FleetUnfedMeta & (
   | UnfedReport
   | { status: 'unavailable'; reason: 'unfed-read-unavailable' }
 );

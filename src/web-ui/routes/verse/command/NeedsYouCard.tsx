@@ -36,7 +36,7 @@ import type { ConfirmSpec, SurfaceActions } from './actions.js';
 import styles from './command.module.css';
 import { commandShortcut } from '../shell/command-keys.js';
 
-export const NEEDS_YOU_CARD_LIMIT = 5;
+const NEEDS_YOU_CARD_LIMIT = 5;
 
 /** Relative ages ("38 days ago") only need to stay true to the minute. */
 const AGE_TICK_MS = 30_000;
@@ -52,7 +52,7 @@ const SOURCE_WORD: Record<string, string> = {
 };
 
 /** Generic confirmation for the kinds the drawer always confirms (approve / reject / veto). */
-export function confirmFor(item: NeedsYouItem, action: NeedsYouAction): ConfirmSpec | undefined {
+function confirmFor(item: NeedsYouItem, action: NeedsYouAction): ConfirmSpec | undefined {
   if (action.confirm) return { ...action.confirm, destructive: action.destructive };
   if (action.kind === 'approve' || action.kind === 'reject' || action.kind === 'veto') {
     const verb = action.kind === 'approve' ? 'Approve' : action.kind === 'reject' ? 'Reject' : 'Veto';
@@ -122,7 +122,7 @@ function Meta({ item, view, seatNames }: { item: NeedsYouItem; view: NeedsYouRow
   );
 }
 
-export function NeedsYouRow({ item, actions, now, seatNames }: { item: NeedsYouItem; actions: SurfaceActions; now: number; seatNames?: SeatNames }) {
+function NeedsYouRow({ item, actions, now, seatNames }: { item: NeedsYouItem; actions: SurfaceActions; now: number; seatNames?: SeatNames }) {
   const link = targetLink(item);
   const runnable = item.actions.filter((a) => a.request !== null);
   const view = needsYouRowView(item, now);

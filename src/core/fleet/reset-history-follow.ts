@@ -18,11 +18,11 @@ export const RESET_FOLLOW_MAX_POLL_MS = 60 * 60 * 1000;
 export const RESET_FOLLOW_DEFAULT_POLL_MS = 60_000;
 /** The reader's own cap and the dedupe-set bound (oldest half evicted when full). */
 const READ_CAP = 200;
-export const RESET_FOLLOW_SEEN_CAP = 4096;
+const RESET_FOLLOW_SEEN_CAP = 4096;
 export const RESET_FOLLOW_SOURCE_LIMIT =
   'capped audit tail — releases can scroll out between polls, so history may have gaps; not durable exactly-once';
 
-export type ResetFollowOutcome = 'deadline' | 'cancelled' | 'failed';
+type ResetFollowOutcome = 'deadline' | 'cancelled' | 'failed';
 export type ResetFollowRecord =
   // release carries the same public fields `fleet reset-history` prints.
   | { v: 1; type: 'release'; lane: string | null; at: string | null;
@@ -34,7 +34,7 @@ export type ResetFollowRecord =
 type PublicRow = Omit<Extract<ResetFollowRecord, { type: 'release' }>, 'v' | 'type'>;
 export interface ResetFollowResult
   { outcome: ResetFollowOutcome | 'invalid'; reads: number; emitted: number; lastError: string | null; inFlight?: true }
-export interface ResetFollowOptions {
+interface ResetFollowOptions {
   /** 1..RESET_FOLLOW_MAX_TIMEOUT_MS. */ timeoutMs: number;
   /** 1..RESET_FOLLOW_MAX_POLL_MS, default 60 s. */ pollMs?: number;
   /** Exclusive ISO watermark: only releases with a newer `at` emit. Default invocation time. */

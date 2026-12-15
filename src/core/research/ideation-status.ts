@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { ideationConfig } from './ideation-loop.js';
 import { readResearchFile } from './queue.js';
 
-export type IdeationDayState = 'completed' | 'scheduled' | 'absent' | 'unknown';
-export interface IdeationStatusRow {
+type IdeationDayState = 'completed' | 'scheduled' | 'absent' | 'unknown';
+interface IdeationStatusRow {
   day: string; session: string; state: IdeationDayState; selected: string[]; archivedCount: number; strategyDoc: boolean;
 }
 export interface IdeationStatusReport {

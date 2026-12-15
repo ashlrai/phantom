@@ -104,7 +104,7 @@ function getDockPaneFocus(): { open: boolean; active: string | null } {
 // V3.15: the Sources / Reasoning sheet loads only when first opened.
 const ReasoningSheet = lazy(() => import('./reasoning/ReasoningSheet.js').then((m) => ({ default: m.ReasoningSheet })));
 
-export interface TranscriptProps {
+interface TranscriptProps {
   transcript: TranscriptModel;
   loaded: boolean;
   loadError: string | null;
@@ -155,7 +155,7 @@ export function describeCompaction(item: Pick<CompactionItem, 'trigger' | 'preTo
  * What an error `code` (V3.10, VERSE_ERROR_CODES) means for the operator.
  * The message itself is the CLI's own words; this is the "so what now".
  */
-export function errorCodeHint(code: string | null): string | null {
+function errorCodeHint(code: string | null): string | null {
   switch (code) {
     case 'native-thread-missing':
       return 'The CLI no longer has this chat’s saved conversation (it may have expired). Continue in a fresh chat — the transcript here is intact.';

@@ -103,13 +103,13 @@ import { scrubSecrets } from '../util/scrub.js';
 export const SELF_TICK_BACKLOG_MAX_ITEMS = 12;
 const SELF_TICK_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const SELF_TICK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SELF_TICK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const SELF_TICK_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its outcome counts as recurring. */
 export const SELF_TICK_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const SELF_TICK_MIN_DAYS = 2;
+const SELF_TICK_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal; the writer keeps the newest 500 records
  * of a few hundred bytes each, so 512 KiB retains the whole live file.
@@ -140,7 +140,7 @@ const HOOK_ADVERSE_STATES = new Set(['failed', 'not-recorded']);
 
 type CellKind = 'step-failed' | 'tick-busy' | 'hook-failed' | 'hook-unrecorded' | 'family-stop';
 
-export interface SelfTickItemsOptions {
+interface SelfTickItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/self-tick.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -156,27 +156,27 @@ export interface SelfTickItemsOptions {
 }
 
 /** One failedSteps entry that passed the writer's contract. */
-export interface SelfTickFailedStep {
+interface SelfTickFailedStep {
   step: string;
   error: string | null;
 }
 
 /** One hooks entry that passed the writer's contract. */
-export interface SelfTickHookRow {
+interface SelfTickHookRow {
   hook: string;
   state: string;
   note: string | null;
 }
 
 /** One familyStops entry that passed the writer's contract. */
-export interface SelfTickFamilyStop {
+interface SelfTickFamilyStop {
   family: string;
   until: number;
   why: string;
 }
 
 /** One validated run record inside the evidence window. */
-export interface SelfTickRecord {
+interface SelfTickRecord {
   atMs: number;
   utcDay: string;
   mode: string;

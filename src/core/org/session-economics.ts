@@ -22,8 +22,8 @@ const vitals = z.object({
   fresh: z.array(sample).max(32),
 }).strict();
 
-export type SessionAction = 'keep' | 'spawn' | 'drain' | 'retire' | 'hold';
-export interface SessionSizing {
+type SessionAction = 'keep' | 'spawn' | 'drain' | 'retire' | 'hold';
+interface SessionSizing {
   action: SessionAction;
   sizing: { batchDepth: number; fanOut: number; plannedTasks: number; tokensPerTask: number } | null;
 }

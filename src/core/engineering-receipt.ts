@@ -12,11 +12,11 @@ export type ReceiptEvent =
   | { type: 'edit'; path: string }
   | { type: 'command'; command: string; exitCode: number | null; output?: string };
 
-export type CheckKind = 'typecheck' | 'test' | 'integration' | 'build';
+type CheckKind = 'typecheck' | 'test' | 'integration' | 'build';
 export type Scope = 'local' | 'ci' | 'staging' | 'prod';
-export interface SuiteCounts { command: string; passed: number; failed: number; skipped: number; exitCode: number | null; afterLastEdit: boolean }
+interface SuiteCounts { command: string; passed: number; failed: number; skipped: number; exitCode: number | null; afterLastEdit: boolean }
 export interface Claim { text: string; kind: ClaimKind; status: 'supported' | 'UNVERIFIED'; reason: string | null }
-export type ClaimKind = 'tests' | 'typecheck' | 'build' | 'deploy' | 'commit' | 'integration' | 'other';
+type ClaimKind = 'tests' | 'typecheck' | 'build' | 'deploy' | 'commit' | 'integration' | 'other';
 
 export interface Receipt {
   task: string | null;

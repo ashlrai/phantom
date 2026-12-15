@@ -11,7 +11,7 @@ export interface ContextCheckedRunIO extends ContextWorkerIO {
   /** LocalGateDeps seams for tests; production leaves this undefined. */
   gate?: LocalGateDeps;
 }
-export type ContextCheckedRunGateVerdict = 'pass' | 'fail' | 'skipped' | 'error';
+type ContextCheckedRunGateVerdict = 'pass' | 'fail' | 'skipped' | 'error';
 
 /** One fixed-shape stderr line; key order is part of the contract. */
 function resultLine(workerExit: number, gateVerdict: ContextCheckedRunGateVerdict): string {

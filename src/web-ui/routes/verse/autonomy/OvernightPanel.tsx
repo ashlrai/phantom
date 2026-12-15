@@ -95,7 +95,7 @@ const STOP_OPTIONS: ReadonlyArray<{ value: OvernightStopRuleKind; label: string 
 const DEFAULT_STOP_TIME = '07:00';
 const DEFAULT_ITERATIONS = '20';
 
-export interface OvernightPanelProps {
+interface OvernightPanelProps {
   read: OptionalFleetRead<OvernightStatus> | null;
   /** For the pause sentinel and the enrolled-repo count — the same snapshot
    *  every other panel here reads, so this one cannot disagree with them. */

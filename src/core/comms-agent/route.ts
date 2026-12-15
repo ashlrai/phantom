@@ -9,7 +9,7 @@ import type { EngineId, WorkItem } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { COMMS_AGENT_ROLE } from './role.js';
 
-export function commsWorkItem(nowIso: string): WorkItem {
+function commsWorkItem(nowIso: string): WorkItem {
   return {
     id: 'role:comms',
     repo: 'phantom',

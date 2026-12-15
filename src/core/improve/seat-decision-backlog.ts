@@ -93,7 +93,7 @@ import { RUNTIME_JOURNAL_ADVERSE_KINDS } from './runtime-journal-backlog.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; one blind cell, five surface sources and bounded seat cells stay under this. */
-export const SEAT_DECISION_BACKLOG_MAX_ITEMS = 10;
+const SEAT_DECISION_BACKLOG_MAX_ITEMS = 10;
 const SEAT_DECISION_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const SEAT_DECISION_WINDOW_HOURS = 168;
@@ -125,7 +125,7 @@ const SAFE_ENGINE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const ROUTING_TASKS: ReadonlySet<string> = new Set(['code', 'review', 'plan', 'bulk', 'leader']);
 const ROUTING_DIFFICULTIES: ReadonlySet<string> = new Set(['low', 'medium', 'high']);
 
-export interface SeatDecisionItemsOptions {
+interface SeatDecisionItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: decisionsLogPath(), the writer's own ~/.ashlr/routing/decisions.jsonl). */
@@ -289,7 +289,7 @@ function parseRow(line: string): { row: ParsedRow | null; invalid: boolean } {
   };
 }
 
-export interface SeatDecisionFold {
+interface SeatDecisionFold {
   /** Valid in-window records the fold classified (comparison + surface). */
   rows: number;
   /** Retained-tail lines that failed JSON parse or the writer's record contract. */
@@ -405,9 +405,9 @@ export function foldSeatDecisionJournal(texts: readonly string[], nowMs: number,
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export type SeatDecisionCellKind = 'shadow-blind' | 'no-seat' | 'seat-excluded';
+type SeatDecisionCellKind = 'shadow-blind' | 'no-seat' | 'seat-excluded';
 
-export interface SeatDecisionCell {
+interface SeatDecisionCell {
   kind: SeatDecisionCellKind;
   /** Surface source for 'no-seat'; seat id for 'seat-excluded'; null for 'shadow-blind'. */
   name: string | null;

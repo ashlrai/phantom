@@ -95,7 +95,7 @@ export const PHASE_TIME_OUTCOMES_MAX_CELLS = 24;
  * `ci_complete` check wall (`ci_wall_s`) — post-publish evidence, so
  * it sorts last.
  */
-export type PhaseTimePhase = 'queue_wait' | 'publish_wait' | 'ci_wall';
+type PhaseTimePhase = 'queue_wait' | 'publish_wait' | 'ci_wall';
 
 /**
  * The recorded duration band a phase figure lands in. Bands key on
@@ -111,7 +111,7 @@ export type PhaseTimePhase = 'queue_wait' | 'publish_wait' | 'ci_wall';
  * `secs_0_59` collects the sub-minute figures — same-tick boundary
  * pairs, instant handoffs and the fastest checks.
  */
-export type PhaseTimeBand =
+type PhaseTimeBand =
   | 'secs_0_59'
   | 'secs_60_299'
   | 'secs_300_899'

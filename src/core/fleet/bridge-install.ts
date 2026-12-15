@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 
 export interface BridgeInstallDeps { fs?: typeof fs; now?: () => Date; source?: string }
 interface Manifest { schemaVersion: 1; releaseId: string; time: string; files: Record<string, string> }
-export interface BridgeInstallResult {
+interface BridgeInstallResult {
   schemaVersion: 1; root: string; releaseId: string; applied: boolean; unchanged: boolean;
   started: false; files: { name: string; status: 'new' | 'changed' | 'same' | 'removed'; sha256?: string }[];
 }

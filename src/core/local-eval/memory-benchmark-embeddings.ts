@@ -37,14 +37,14 @@ function groups(report: MemoryBenchmarkReport): Record<string, Record<string, [n
   }
   return out;
 }
-export function memoryEmbedBuilder(vectors: ReadonlyMap<string, readonly number[]>, minScore: number, singleTermFloor: number | null = null): MemoryBenchmarkBuilder {
+function memoryEmbedBuilder(vectors: ReadonlyMap<string, readonly number[]>, minScore: number, singleTermFloor: number | null = null): MemoryBenchmarkBuilder {
   return (snapshot, query, options) => {
     const semantic = memorySemanticOption(snapshot, query, vectors, minScore, singleTermFloor);
     const base = (options ?? { changedSourceIds: [] }) as Record<string, unknown>;
     return buildMemoryContextPack(snapshot, query, semantic ? { ...base, semantic } : base);
   };
 }
-export interface MemoryEmbedComparison {
+interface MemoryEmbedComparison {
   protocol: 'phantom-memory-embedding-comparison-v1'; model: string; casesDigest: string; thresholds: number[];
   tuningPassesByThreshold: Record<string, number>; chosenThreshold: number;
   /** Tuning passes at the chosen threshold for each single-term floor; `off` is the threshold alone. A floor is kept only when it passes more. */

@@ -47,10 +47,10 @@ import {
   type KeptWorktrees, type WorktreeMeasurement,
 } from '../worktree-retention.js';
 
-export const WT_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
-export const WT_AUDIT_MAX_FILE_BYTES = 256 * 1024;
+const WT_AUDIT_MAX_JOBS_BYTES = 8 * 1024 * 1024;
+const WT_AUDIT_MAX_FILE_BYTES = 256 * 1024;
 /** Same launch grace dispatchd applies before a .base/.log pair counts as finished. */
-export const WT_AUDIT_GRACE_MS = 180_000;
+const WT_AUDIT_GRACE_MS = 180_000;
 /** Shared measurement budget across every folder, like `phm disk`. */
 const MEASURE_BUDGET_MS = 20_000;
 const HOUR_MS = 3_600_000;
@@ -67,7 +67,7 @@ export type WtAuditState =
   | 'recorded' | 'orphaned' | 'unknown';
 
 export type WtReapVia = 'reap-one' | 'worktree-remove';
-export type PublishClass = 'pr' | 'empty' | 'archived' | 'denied' | 'abort' | 'secret-shape' | 'other';
+type PublishClass = 'pr' | 'empty' | 'archived' | 'denied' | 'abort' | 'secret-shape' | 'other';
 
 /** Filesystem surface the audit needs; every call fails soft so a missing
  * path is indistinguishable from an absent marker. */
@@ -364,7 +364,7 @@ export interface WtAuditEntry {
   };
 }
 
-export interface WtAuditContext {
+interface WtAuditContext {
   now: number;
   /** Safety gates that failed globally; each name becomes a blocker.
    * `runs` = the runs-dir listing (can't see .base/.publish), `keep` =

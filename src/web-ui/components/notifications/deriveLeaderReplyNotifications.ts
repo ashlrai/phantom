@@ -3,10 +3,10 @@ import type { LabeledLine } from '../../routes/verse/leader-thread/owner-thread-
 import type { AppNotification } from './types.js';
 
 /** Individual rows shown at once; anything older collapses into one "N more" row. */
-export const LEADER_REPLY_CAP = 3;
+const LEADER_REPLY_CAP = 3;
 const BODY_MAX = 140;
 
-export interface LeaderReplyInput {
+interface LeaderReplyInput {
   /** The Leader pane's merged lines (fleet thread + outbox + owner thread). */
   lines: readonly LabeledLine[];
   /** Epoch ms of the newest line already told or seen; null before the first seed. */

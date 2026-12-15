@@ -115,14 +115,14 @@ import { scrubSecrets } from '../util/scrub.js';
 /** The fleet's own repository label: watch-store health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: invalid, capacity, and per-repo stall cells. */
-export const POST_MERGE_WATCH_MAX_ITEMS = 8;
+const POST_MERGE_WATCH_MAX_ITEMS = 8;
 /**
  * The writer's own store bound (MAX_STORE_BYTES in post-merge-watch.ts,
  * not exported): readLedgerFile reports 'too-large' past it, which is
  * exactly the size at which the writer's readStableRegularFile refuses —
  * so the bound doubles as the invalid evidence line.
  */
-export const POST_MERGE_WATCH_STORE_MAX_BYTES = 8 * 1024 * 1024;
+const POST_MERGE_WATCH_STORE_MAX_BYTES = 8 * 1024 * 1024;
 /** The writer's watches-array cap (MAX_WATCHES, not exported). */
 const WATCH_STORE_MAX_WATCHES = 1_000;
 /** Capacity cell fires at 90% of the writer's cap — early enough to act before registration throws. */
@@ -147,7 +147,7 @@ const MAX_FIELD_CHARS = 120;
 /** Example landing ids / repos quoted inside one prompt. */
 const MAX_EXAMPLES = 5;
 
-export interface PostMergeWatchItemsOptions {
+interface PostMergeWatchItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Store override (default: postMergeWatchPath() — ~/.ashlr/authority/post-merge-watch.json). */
@@ -184,7 +184,7 @@ const isoMs = (value: unknown): number | null =>
 // Store — the writer's parseStore contract, mirrored field for field
 // ---------------------------------------------------------------------------
 
-export interface PostMergeWatchStore {
+interface PostMergeWatchStore {
   watches: PostMergeWatch[];
   /** Open watches (phase !== 'done') at read time. */
   openCount: number;
@@ -238,7 +238,7 @@ export function parsePostMergeWatchStore(text: string): PostMergeWatchStore | nu
 // Cells — recorded stall shapes only
 // ---------------------------------------------------------------------------
 
-export type PostMergeWatchKind =
+type PostMergeWatchKind =
   | 'invalid'
   | 'capacity'
   | 'overdue'
@@ -247,7 +247,7 @@ export type PostMergeWatchKind =
   | 'pending-ledger';
 
 /** One emitted cell: a machinery-health shape recorded in the store. */
-export interface PostMergeWatchCell {
+interface PostMergeWatchCell {
   kind: PostMergeWatchKind;
   /** Recorded landing repo for per-repo cells; '' for aggregate cells. */
   repo: string;

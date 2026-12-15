@@ -10,7 +10,7 @@ import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
 export { plainAge };
-export const AGENT_CONVERSATIONS_API = '/api/verse/fleet/control/agent-conversations';
+const AGENT_CONVERSATIONS_API = '/api/verse/fleet/control/agent-conversations';
 const MAX_THREADS = 200, MAX_ITEMS = 100, MAX_TEXT = 160;
 
 type Obj = Record<string, unknown>;
@@ -45,7 +45,7 @@ export const conversationsQuery: QueryDef<Conversation[] | null> = {
 };
 
 /** A map line from thread talk: two map nodes, how many messages in the last 10 minutes, and whether one waits for a reply. */
-export interface ThreadLine { key: string; a: string; b: string; count: number; waiting: boolean; threadId: string }
+interface ThreadLine { key: string; a: string; b: string; count: number; waiting: boolean; threadId: string }
 
 /**
  * Pairs of drawn agents that exchanged a message in the last 10 minutes. `threadId` is the newest thread on the line,

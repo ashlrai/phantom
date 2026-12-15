@@ -133,7 +133,7 @@ const realExec: Exec = (cmd, args, cwd) => {
 };
 
 /** Drafts only. This loop has no standing-policy/protected-merge admission. */
-export interface OpenPrOptions { /** Refused before any effect; use the existing protected merge process. */ autoMerge?: boolean }
+interface OpenPrOptions { /** Refused before any effect; use the existing protected merge process. */ autoMerge?: boolean }
 
 function assertProposal(p: Proposal): void {
   if (!p || typeof p.id !== 'string' || !/^[a-f0-9]{10}$/.test(p.id)) throw new Error('Invalid proposal id.');
@@ -352,7 +352,7 @@ export interface ProposalPrRecord {
   kind: string | null;
 }
 
-export interface AppendProposalPrInput {
+interface AppendProposalPrInput {
   proposalId: string;
   /** The PR URL openProposalPr returned (gh pr create output). */
   url: string;
@@ -360,7 +360,7 @@ export interface AppendProposalPrInput {
   kind?: string | null;
 }
 
-export interface ProposalPrJournalOptions {
+interface ProposalPrJournalOptions {
   /** Journal override (default: proposalPrJournalPath()). */
   journalPath?: string;
   /** Timestamp source (default: now). */

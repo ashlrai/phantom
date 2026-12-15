@@ -14,7 +14,7 @@
  */
 import type { ResourceLaneRow } from '../../routes/verse/usage/fleet-ledger-model.js';
 
-export interface ResetWasteProjection {
+interface ResetWasteProjection {
   /** 'unknown' when the row can't support a verdict (no reset, no percent
    * reading); 'wasting' when the reset is close and a large share will go
    * unused; 'on-track' otherwise. */
@@ -35,9 +35,9 @@ export interface ResetWasteProjection {
 
 const HOUR_MS = 3_600_000;
 /** Reset horizons beyond a day aren't urgent enough to warn about. */
-export const RESET_WASTE_WINDOW_HOURS = 24;
+const RESET_WASTE_WINDOW_HOURS = 24;
 /** Below this share of projected waste the bell stays quiet. */
-export const RESET_WASTE_MIN_UNUSED_PCT = 25;
+const RESET_WASTE_MIN_UNUSED_PCT = 25;
 
 const finite = (v: number | null): v is number => typeof v === 'number' && Number.isFinite(v);
 

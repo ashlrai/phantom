@@ -2,7 +2,7 @@ import { apiGet, ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
 /** Narrowed read of GET /api/verse/fleet/coordination-claims (advisory ledger). */
-export interface CoordLedgerClaim { agent: string; repo: string; task: string; expiresInSeconds: number | null; }
+interface CoordLedgerClaim { agent: string; repo: string; task: string; expiresInSeconds: number | null; }
 export interface CoordLedgerView {
   /** Server state ('known' | 'unknown'); anything unrecognised narrows to 'unknown'. */
   state: string;
@@ -15,7 +15,7 @@ const str = (v: unknown, fallback: string): string => (typeof v === 'string' && 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 /** Malformed fields narrow to null / 'unknown', never to 0. */
-export function narrowCoordLedger(raw: unknown): CoordLedgerView {
+function narrowCoordLedger(raw: unknown): CoordLedgerView {
   const o = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>;
   const list = Array.isArray(o.claims) ? o.claims : [];
   const claims = list

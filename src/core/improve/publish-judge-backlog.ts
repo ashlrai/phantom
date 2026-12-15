@@ -104,16 +104,16 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Most items one discovery pass emits from this feed (hard cap below). */
-export const PUBLISH_JUDGE_BACKLOG_MAX_ITEMS = 6;
-export const PUBLISH_JUDGE_ITEM_HARD_MAX = 25;
+const PUBLISH_JUDGE_BACKLOG_MAX_ITEMS = 6;
+const PUBLISH_JUDGE_ITEM_HARD_MAX = 25;
 /** Evidence window — the sibling fleet-evidence convention. */
-export const PUBLISH_JUDGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const PUBLISH_JUDGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** .publish lstats one pass performs; beyond it the scan is a stated lower bound. */
-export const PUBLISH_JUDGE_MAX_FILES = 2048;
+const PUBLISH_JUDGE_MAX_FILES = 2048;
 /** Per-file tail reads per pass, newest in-window first. */
-export const PUBLISH_JUDGE_DETAIL_MAX = 256;
+const PUBLISH_JUDGE_DETAIL_MAX = 256;
 /** Per-file byte bound — the publish-receipt tail publish-drip-backlog applies. */
-export const PUBLISH_JUDGE_FILE_BYTES = 64 * 1024;
+const PUBLISH_JUDGE_FILE_BYTES = 64 * 1024;
 /** Recurring bars: adverse records and distinct UTC days inside the window. */
 export const PUBLISH_JUDGE_MIN_ROWS = 3;
 export const PUBLISH_JUDGE_MIN_DAYS = 2;
@@ -153,8 +153,8 @@ const JUDGE_SKIPPED_NOTE = /^NOTE AUTO_MERGE skipped judge \(leader review\)/;
  */
 const JUDGE_INFRA_REASON = /^(?:judge unavailable:|judge exit [0-9]+|unparseable judge output|invalid judge verdict|no PUBLISH_JUDGE_CMD|no done-contract available)(?:\s|$)/;
 
-export type PublishJudgeVerdict = 'pass' | 'fail' | 'leader-review';
-export type PublishJudgeKind = 'infra' | 'crash' | 'rejected' | 'borderline';
+type PublishJudgeVerdict = 'pass' | 'fail' | 'leader-review';
+type PublishJudgeKind = 'infra' | 'crash' | 'rejected' | 'borderline';
 
 /** One publish receipt's folded judge evidence. */
 export interface PublishJudgeRecord {
@@ -175,7 +175,7 @@ export interface PublishJudgeRecord {
 }
 
 /** One (repo, kind) cell's recurrence fold. */
-export interface PublishJudgeCell {
+interface PublishJudgeCell {
   /** 'owner/repo' lowercase, or 'unknown' when no receipt named a PR. */
   repo: string;
   kind: PublishJudgeKind;
@@ -187,7 +187,7 @@ export interface PublishJudgeCell {
 }
 
 /** What one discovery pass scanned — coverage quoted inside prompts. */
-export interface PublishJudgeCoverage {
+interface PublishJudgeCoverage {
   /** Receipts folded into the pass (post detail-cap). */
   files: number;
   /** Receipts inside the window that were tail-read. */
@@ -213,7 +213,7 @@ export interface PublishJudgeCoverage {
   lowerBound: boolean;
 }
 
-export interface PublishJudgeItemsOptions {
+interface PublishJudgeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding <job>.publish receipts; absolute $ASHLR_RUNS_DIR wins, else ~/.ashlr-runs. */

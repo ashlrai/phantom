@@ -69,10 +69,10 @@ import { cosDir } from '../cos/intake.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is the two `from` states. */
-export const COS_RECONCILE_BACKLOG_MAX_ITEMS = 4;
+const COS_RECONCILE_BACKLOG_MAX_ITEMS = 4;
 const COS_RECONCILE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
-export const COS_RECONCILE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const COS_RECONCILE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const COS_RECONCILE_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows a cell needs inside the window before its recurrence counts. */
@@ -100,7 +100,7 @@ const VERDICTS = new Set(['delivered', 'retry']);
 type ReconcileFrom = 'uncertain' | 'sending';
 type ReconcileVerdict = 'delivered' | 'retry';
 
-export interface CosReconcileItemsOptions {
+interface CosReconcileItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(cosDir(runsDir), 'reconcile.jsonl')). */
@@ -116,7 +116,7 @@ export interface CosReconcileItemsOptions {
 }
 
 /** One validated ledger row. */
-export interface CosReconcileRow {
+interface CosReconcileRow {
   /** The delivery's id — counted, never emitted. */
   id: string;
   from: ReconcileFrom;
@@ -188,7 +188,7 @@ export function parseCosReconcileJournal(text: string): { rows: CosReconcileRow[
 // Fold — one pass over the ledger tail
 // ---------------------------------------------------------------------------
 
-export interface CosReconcileFold {
+interface CosReconcileFold {
   /** In-window on-contract rows — the share/context denominator. */
   rows: number;
   /** In-window 'delivered' verdicts — reconciles that confirmed a landed reply, context only. */
@@ -241,7 +241,7 @@ export function foldCosReconcileRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface CosReconcileCell {
+interface CosReconcileCell {
   from: ReconcileFrom;
   /** In-window 'retry' rows. */
   rows: number;

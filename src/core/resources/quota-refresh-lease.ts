@@ -19,7 +19,7 @@ import { createNativeMetadataLaunch, confirmNativeMetadataLaunch, inspectNativeM
   type MetadataLaunchDescriptor } from '../run/native-metadata-launch.js';
 import type { ResourceCollectorInspection, ResourceCollectorRecoveryDiagnosis } from './console-types.js';
 
-export type ResourceQuotaRefreshLeaseErrorCode = 'collector-owned' | 'reconciliation-required' |
+type ResourceQuotaRefreshLeaseErrorCode = 'collector-owned' | 'reconciliation-required' |
   'collector-unavailable' | 'cleanup-unconfirmed' | 'cancelled';
 
 /** Only verified pre-contact failures with confirmed lock cleanup permit a read-only fallback. */
@@ -220,7 +220,7 @@ function activityRecoveryBlocker(activity: ActivityRecord, root?: string, previo
   return reservationRecoveryBlocker(activity.reservations);
 }
 
-export interface ResourceNativeProcessGroupLifecycle {
+interface ResourceNativeProcessGroupLifecycle {
   preflight?(signal: AbortSignal): Promise<void>;
   prepare(): { spawned(pgid: number): void; settled(receipt: 'not-started' | 'group-exit-confirmed'): void; launcher?: MetadataLaunchDescriptor };
 }
@@ -238,7 +238,7 @@ export interface ResourceNativeActivity {
  * absent; the durable fence is untouched and the caller must keep treating this
  * owner's native cleanup as unwitnessed.
  */
-export type ResourceNativeActivityReclamation =
+type ResourceNativeActivityReclamation =
   | { state: 'idle' }
   | { state: 'reclaimed'; released: number }
   | { state: 'blocked'; reasonCode: ResourceCollectorRecoveryDiagnosis['reasonCode'] };

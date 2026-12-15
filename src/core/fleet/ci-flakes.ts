@@ -30,7 +30,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 /** Attempt rows older than this no longer count toward recurrence. */
 export const RECURRING_FLAKE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Distinct heads a test must flake on before it is recurring work, not noise. */
-export const RECURRING_FLAKE_MIN_HEADS = 3;
+const RECURRING_FLAKE_MIN_HEADS = 3;
 /** Maximum length of a complete test ID written to the rerun journal. */
 export const JOURNAL_TEST_MAX = 400;
 /** New stabilization rows appended per maintenance run. */

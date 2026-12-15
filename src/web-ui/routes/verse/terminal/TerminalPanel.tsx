@@ -245,7 +245,7 @@ const DEFAULT_DEPS: TerminalPanelDeps = {
   storage: safeLocalStorage(),
 };
 
-export const TERMINAL_PANEL_LIST_POLL_MS = 3_000;
+const TERMINAL_PANEL_LIST_POLL_MS = 3_000;
 const PREFS_KEY = 'ashlr.verse.terminal.prefs.v1';
 /** Per chat: the shells set to Raw input (their own line editor only). */
 const RAW_KEY_PREFIX = 'ashlr.verse.terminal.raw.v1:';

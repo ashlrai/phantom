@@ -120,7 +120,7 @@ export function parseFleetCommsThreadArgs(args: Record<string, unknown>): FleetC
   return { limit, ...(Object.keys(filter).length === 0 ? {} : { filter }) };
 }
 
-export interface FleetCommsThreadDeps {
+interface FleetCommsThreadDeps {
   /** Server-owned thread options; tests inject crafted runs dirs. */
   options?: OwnerThreadOptions;
   /** The shared read; tests inject a spy or a bound real read. */
@@ -135,7 +135,7 @@ interface FleetCommsThreadMeta {
 }
 
 /** The shared thread union with the MCP envelope metadata on every member. */
-export type FleetCommsThreadResult = FleetCommsThreadMeta & (
+type FleetCommsThreadResult = FleetCommsThreadMeta & (
   | ReturnType<typeof readOwnerThread>
   | { status: 'unavailable'; reason: 'owner-thread-unreadable' }
 );

@@ -18,11 +18,10 @@ import {
   parseCommsEmailDiagnosisArgs, readCommsEmailDiagnosis,
 } from '../core/comms/email-diagnosis-mcp.js';
 import type {
-  CommsEmailDiagnosisDeps, CommsEmailDiagnosisReport, CommsEmailDiagnosisSourceState,
+  CommsEmailDiagnosisDeps, CommsEmailDiagnosisReport,
 } from '../core/comms/email-diagnosis-mcp.js';
 
-export type FleetEmailDiagnosisSourceState = CommsEmailDiagnosisSourceState;
-export type FleetEmailDiagnosisReport = CommsEmailDiagnosisReport;
+type FleetEmailDiagnosisReport = CommsEmailDiagnosisReport;
 export type FleetEmailDiagnosisDeps = CommsEmailDiagnosisDeps;
 
 /** Validate MCP arguments into the shared diagnose read — the shared core parser. */

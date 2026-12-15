@@ -65,7 +65,7 @@ export function listPeers(path?: string) {
  * identity plus the enrollment counts around it, or the honest state that
  * kept authentication from answering. `sessionHash`, `userId` and `botId`
  * never leave the bindings file. */
-export type PeerWhoami =
+type PeerWhoami =
   | { status: 'ok'; callsign: string; lane: string; sessionId: string;
       expiresAt: number; teamId: string; topic: string;
       peers: number; activePeers: number }
@@ -108,7 +108,7 @@ export function readPeerWhoami(session: PeerSession,
 }
 /** What `inspectPeerBindings` reports about the bindings file every peer
  * verb authenticates against — retained counts only, never binding fields. */
-export interface PeerBindingsInspection {
+interface PeerBindingsInspection {
   /** 'missing' when the file is verifiably absent — no peer is enrolled;
    * 'unavailable' when it exists but fails the same custody, shape or
    * conflict checks `readPeerBindings` applies — the failure that makes

@@ -102,7 +102,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface JobLatencyItemsOptions {
+interface JobLatencyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -116,7 +116,7 @@ export interface JobLatencyItemsOptions {
 }
 
 /** One phase that cleared the measured-and-material bars. */
-export interface JobLatencyPhaseCell {
+interface JobLatencyPhaseCell {
   phase: string;
   /** Job attempts the phase was measured on (both boundaries recorded and unambiguous). */
   measuredJobs: number;

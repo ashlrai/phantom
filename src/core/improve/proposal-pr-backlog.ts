@@ -132,13 +132,13 @@ import {
 export const PROPOSAL_PR_BACKLOG_MAX_ITEMS = 8;
 const PROPOSAL_PR_ITEM_HARD_MAX = 25;
 /** Rejection evidence window: thirty days — the merge-bisect feeds' bound for slower signals. */
-export const PROPOSAL_PR_REJECT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
+const PROPOSAL_PR_REJECT_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 /** In-window closed-unmerged verdicts a (repo, kind) cell needs before they count as recurring. */
 export const PROPOSAL_PR_REJECT_MIN_CLOSED = 3;
 /** Distinct UTC days those rejections must span — recurring means recorded across days. */
 export const PROPOSAL_PR_REJECT_MIN_DAYS = 2;
 /** A draft awaiting verdict this long has stalled; while 'open' it also suppresses re-proposal. */
-export const PROPOSAL_PR_STALE_MS = 7 * 24 * 60 * 60 * 1000;
+const PROPOSAL_PR_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 /** Recorded drafts awaiting verdict past the bound before the stalled cell emits. */
 export const PROPOSAL_PR_STALE_MIN_PRS = 2;
 /** Future-skew allowance on journal timestamps, the sibling folds' clock-drift tolerance. */
@@ -156,7 +156,7 @@ const REPO_LABEL = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0, 10);
 
 /** One recorded draft PR joined to its newest journaled GitHub verdict. */
-export interface ProposalPrJudgedRow {
+interface ProposalPrJudgedRow {
   url: string;
   /** owner/name as the opened row recorded it; null when the PR URL never parsed. */
   repo: string | null;
@@ -173,7 +173,7 @@ export interface ProposalPrJudgedRow {
 }
 
 /** Per-(repo, kind) tallies over the judged rows. */
-export interface ProposalPrKindCell {
+interface ProposalPrKindCell {
   repo: string;
   repoKey: string;
   kind: string;
@@ -195,7 +195,7 @@ export interface ProposalPrKindCell {
 }
 
 /** Per-repo stalled-draft tallies. */
-export interface ProposalPrRepoCell {
+interface ProposalPrRepoCell {
   repo: string;
   repoKey: string;
   /** Awaiting-verdict drafts opened before now - PROPOSAL_PR_STALE_MS. */
@@ -209,7 +209,7 @@ export interface ProposalPrRepoCell {
   oldestOpenedMs: number | null;
 }
 
-export interface ProposalPrBacklogFold {
+interface ProposalPrBacklogFold {
   /** Distinct PR urls judged (one verdict each). */
   verdicts: number;
   /** Judged rows whose repo never parsed to owner/name — counted, never folded. */
@@ -456,7 +456,7 @@ function stalledItem(cell: ProposalPrRepoCell, repo: string): CloudBacklogItem {
   };
 }
 
-export interface ProposalPrBacklogItemsOptions {
+interface ProposalPrBacklogItemsOptions {
   /** Backlog target in owner/name form; the fold keeps only rows naming it. */
   repo: string;
   /** Opened journal override (default: proposalPrJournalPath()). */

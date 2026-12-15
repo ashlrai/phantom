@@ -23,7 +23,7 @@ import type {
 export type { OutcomeView, OutcomesRead, OutcomeTaskView } from '../verse/outcomes-api-types.js';
 
 /** A failed or aborted outcome task, with its run's log path when the file exists. */
-export interface OutcomeWhyTask {
+interface OutcomeWhyTask {
   key: string;
   title: string;
   repo: string | null;
@@ -43,7 +43,7 @@ export interface OutcomeWhy {
   nextStep: string;
 }
 
-export interface OutcomeWhyError {
+interface OutcomeWhyError {
   v: 1;
   /** The asked-for id, or null when every failed outcome was requested. */
   id: string | null;
@@ -51,7 +51,7 @@ export interface OutcomeWhyError {
 }
 
 /** No-id mode: every outcome whose status is 'failed'. */
-export interface OutcomeWhyList {
+interface OutcomeWhyList {
   v: 1;
   outcomes: OutcomeWhy[];
 }

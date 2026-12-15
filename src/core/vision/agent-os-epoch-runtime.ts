@@ -77,7 +77,7 @@ export interface AgentOsAuthenticatedEpochRuntimeClosureV1 {
   snapshot: AgentOsAuthenticatedActiveEpochSnapshotClosureV1;
 }
 
-export type AgentOsAuthenticatedEpochRuntimeClosureReadV1 =
+type AgentOsAuthenticatedEpochRuntimeClosureReadV1 =
   | { state: 'authenticated'; closure: AgentOsAuthenticatedEpochRuntimeClosureV1 }
   | { state: 'missing' | 'uncommissioned' | 'unavailable' | 'degraded' };
 
@@ -93,7 +93,7 @@ export interface AgentOsEpochRuntimeClockV1 {
   now(): Readonly<{ unixMs: number; iso: string }>;
 }
 
-export interface AgentOsEpochRuntimeCancellationV1 {
+interface AgentOsEpochRuntimeCancellationV1 {
   isCancellationRequested(): boolean;
 }
 
@@ -133,12 +133,12 @@ function revokeTrustReadSessionToken(token: AgentOsEpochRuntimeTrustReadSessionT
 }
 
 /** Optional synchronous read-session hint for a concrete trust composition. */
-export interface AgentOsEpochRuntimeTrustReadSessionV1 {
+interface AgentOsEpochRuntimeTrustReadSessionV1 {
   begin(token: AgentOsEpochRuntimeTrustReadSessionTokenV1): boolean;
   end(): void;
 }
 
-export interface AgentOsEpochObservationContextV1 {
+interface AgentOsEpochObservationContextV1 {
   protocol: typeof AGENT_OS_EPOCH_RUNTIME_PROTOCOL_V1;
   epoch: number;
   durableTickDigest: string;
@@ -150,7 +150,7 @@ export interface AgentOsEpochObservationContextV1 {
   externalMutationAuthority: false;
 }
 
-export interface AgentOsEpochObservationMaterialV1 {
+interface AgentOsEpochObservationMaterialV1 {
   renderedAt: string;
   observedAt: string;
   kernelCycleDigest: string;
@@ -160,7 +160,7 @@ export interface AgentOsEpochObservationMaterialV1 {
   snapshotDigest: string;
 }
 
-export interface RunAgentOsEpochObservationV1Input {
+interface RunAgentOsEpochObservationV1Input {
   durableTickDigest: string;
   deadlineUnixMs: number | null;
   cancellation: AgentOsEpochRuntimeCancellationV1 | null;
@@ -191,7 +191,7 @@ export interface AgentOsEpochRuntimeDependenciesV1 {
   maxSnapshotRecords?: number;
 }
 
-export type AgentOsEpochRuntimeReasonV1 =
+type AgentOsEpochRuntimeReasonV1 =
   | 'succeeded'
   | 'recovered-snapshot'
   | 'terminal-replay'
@@ -209,7 +209,7 @@ export type AgentOsEpochRuntimeReasonV1 =
   | 'terminal-unavailable'
   | 'reentrant-call';
 
-export interface AgentOsEpochRuntimeResultV1 {
+interface AgentOsEpochRuntimeResultV1 {
   disposition: 'completed' | 'recovered' | 'withheld' | 'open' | 'failed';
   reason: AgentOsEpochRuntimeReasonV1;
   outcome: 'succeeded' | 'failed' | 'cancelled' | 'deadline-exceeded' | null;
@@ -239,7 +239,7 @@ export interface AgentOsEpochRuntimeResultV1 {
   sameUserTamperResistant: false;
 }
 
-export interface AgentOsEpochRuntimeStoresV1 {
+interface AgentOsEpochRuntimeStoresV1 {
   attempt: AgentOsEpochAttemptStoreDependenciesV1;
   snapshot: AgentOsEpochSnapshotStoreDependenciesV1;
 }

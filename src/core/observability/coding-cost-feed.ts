@@ -8,7 +8,7 @@ import {
   uuidV5Url,
 } from './hop-events.js';
 
-export interface CodingSpendRecord {
+interface CodingSpendRecord {
   schemaVersion: 1;
   kind: 'spend';
   recordId: string;
@@ -26,7 +26,7 @@ export interface CodingSpendRecord {
   costBasis: 'reported' | 'estimated' | 'unknown';
 }
 
-export interface CodingMergeRecord {
+interface CodingMergeRecord {
   schemaVersion: 1;
   kind: 'merged';
   timestamp: string;
@@ -46,7 +46,7 @@ interface Totals {
   estimatedCostRecords: number;
 }
 
-export interface CodingCostRollup extends Totals {
+interface CodingCostRollup extends Totals {
   repo: string;
   pool: string;
   taskClass: string;

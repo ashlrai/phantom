@@ -13,15 +13,15 @@ import { join } from 'node:path';
 import { ashlrHome } from './cloud/store.js';
 import { scrubSecrets } from './util/scrub-secrets.js';
 
-export const ACTIVITY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+const ACTIVITY_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^gs_[0-9a-f]{12}$/;
 const MAX_ARG_NAMES = 20;
 const MAX_LOG_BYTES = 8 * 1024 * 1024;
 
 export type GatewayVerdict = 'allow' | 'deny' | 'approval_required' | 'revoked';
-export type GatewaySessionStatus = 'active' | 'revoked' | 'ended';
+type GatewaySessionStatus = 'active' | 'revoked' | 'ended';
 
-export interface GatewaySessionRecord {
+interface GatewaySessionRecord {
   id: string;
   caller: string;
   groups: string[];
@@ -30,8 +30,8 @@ export interface GatewaySessionRecord {
   endedAt?: string;
   revokedAt?: string;
 }
-export interface GatewaySessionView extends GatewaySessionRecord { status: GatewaySessionStatus }
-export interface GatewayActivityEntry {
+interface GatewaySessionView extends GatewaySessionRecord { status: GatewaySessionStatus }
+interface GatewayActivityEntry {
   ts: string;
   session: string;
   caller: string;
@@ -40,7 +40,7 @@ export interface GatewayActivityEntry {
   args: Record<string, '[redacted]'>;
 }
 
-export const gatewayDir = (): string => join(ashlrHome(), 'gateway');
+const gatewayDir = (): string => join(ashlrHome(), 'gateway');
 const sessionsDir = (): string => join(gatewayDir(), 'sessions');
 const sessionFile = (id: string): string => join(sessionsDir(), `${id}.json`);
 export const activityLogPath = (): string => join(gatewayDir(), 'activity.jsonl');

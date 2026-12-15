@@ -7,7 +7,7 @@ import { GUARDIAN_MAX_PATH_LENGTH, GUARDIAN_SHA_RE, hasNoControlChars } from './
 
 const NAME = 'guardian-drain-latest.json';
 const MAX_BYTES = 16 * 1024;
-export interface GuardianDrainCheckpoint {
+interface GuardianDrainCheckpoint {
   version: 1; latestOutput: string; repo: string; sha: string; completedAt: string;
 }
 

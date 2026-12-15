@@ -39,7 +39,7 @@ function typingIn(target: Element): boolean {
   return target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])') !== null;
 }
 
-export interface ResourceBoardsNavProps {
+interface ResourceBoardsNavProps {
   /** The board this switcher sits above. */
   current: string;
   /** False while the board is behind another tab. */

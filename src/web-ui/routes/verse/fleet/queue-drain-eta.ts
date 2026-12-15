@@ -52,7 +52,7 @@ function freeSlotsAtNextPass(
 /*  Public API                                                        */
 /* ------------------------------------------------------------------ */
 
-export type QueueDrainInput = {
+type QueueDrainInput = {
   running: number;
   target: number;
   queued: number;
@@ -61,7 +61,7 @@ export type QueueDrainInput = {
   nextPassMinutes?: number;
 };
 
-export type QueueDrainResult = {
+type QueueDrainResult = {
   freeSlots: number;
   drainMinutes: number | null;
   freeSlotsAtNextPass: number;

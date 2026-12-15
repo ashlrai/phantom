@@ -5,7 +5,7 @@ import { bridgeCheckAsOf, bridgeCheckHeadline, bridgeClaimsLine, bridgeRuntimeLi
 import { bridgeCheckQuery } from './bridge-check-query.js';
 import styles from './fleet-host.module.css';
 
-export function BridgeCheckBody({ view }: { view: BridgeCheckView }) {
+function BridgeCheckBody({ view }: { view: BridgeCheckView }) {
   return <>
     <h3 className={styles.title}>{bridgeCheckHeadline(view)}</h3>
     <p className={styles.muted}>{bridgeCheckAsOf(view)}. Reachability evidence only; it grants no dispatch authority.</p>

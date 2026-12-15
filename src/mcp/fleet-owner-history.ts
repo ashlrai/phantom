@@ -24,7 +24,7 @@ export const FLEET_OWNER_HISTORY_LIMIT_MAX = COMMS_OWNER_HISTORY_LIMIT_MAX;
 
 export type FleetOwnerHistoryArgs = CommsOwnerHistoryArgs;
 export type FleetOwnerHistoryDeps = CommsOwnerHistoryDeps;
-export type FleetOwnerHistoryResult = CommsOwnerHistoryResult;
+type FleetOwnerHistoryResult = CommsOwnerHistoryResult;
 
 /** Validate MCP arguments into the shared history page — the shared core parser. */
 export function parseFleetOwnerHistoryArgs(args: Record<string, unknown>): FleetOwnerHistoryArgs | null {

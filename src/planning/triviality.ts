@@ -1,11 +1,11 @@
-export type TrivialDiffCategory =
+type TrivialDiffCategory =
   | 'docs'
   | 'comments'
   | 'whitespace'
   | 'formatting'
   | 'code';
 
-export interface DiffTrivialityClassification {
+interface DiffTrivialityClassification {
   changedLines: number;
   categories: TrivialDiffCategory[];
 }

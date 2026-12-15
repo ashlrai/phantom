@@ -314,7 +314,7 @@ export function foldTaskChurnOutcomes(outcomes: readonly RouterOutcome[]): TaskC
 // Signal bars — the recorded-evidence thresholds each cell must cross
 // ---------------------------------------------------------------------------
 
-export type TaskChurnSignal = 'unresolved' | 'reverted';
+type TaskChurnSignal = 'unresolved' | 'reverted';
 
 /** Pure: which adverse signal a cell's recorded attempt history crosses — at most one, the bars are mutually exclusive. */
 export function taskChurnSignals(cell: TaskChurnCell): TaskChurnSignal[] {

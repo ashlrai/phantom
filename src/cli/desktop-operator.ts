@@ -5,7 +5,7 @@ import type { OperatorDeps, OperatorRequest, OperatorResult } from '../core/desk
 import { runDesktopOperator, scrubOperatorJson } from '../core/desktop/operator.js';
 import { deliverScreenshot } from '../core/desktop/operator-screenshot.js';
 
-export const OPERATOR_USAGE = `Usage: phm desktop list-apps [--json]
+const OPERATOR_USAGE = `Usage: phm desktop list-apps [--json]
        phm desktop windows [--app <name>] [--json]
        phm desktop focus --app <name> [--window <title>] [--json]
        phm desktop read --app <name> [--window <title>] [--json]
@@ -51,7 +51,7 @@ function integer(map: Map<string, string>, flag: string): number | undefined | '
   return Number.isSafeInteger(parsed) ? parsed : 'bad';
 }
 
-export function parseDesktopOperatorArgs(args: readonly string[]): { help: true } | { error: string } | { json: boolean; includeImage: boolean; request: OperatorRequest } {
+function parseDesktopOperatorArgs(args: readonly string[]): { help: true } | { error: string } | { json: boolean; includeImage: boolean; request: OperatorRequest } {
   if (args.length === 0 || args.some((arg) => arg === '--help' || arg === '-h' || arg === 'help')) return { help: true };
   const verb = args[0] ?? '';
   if (!isVerb(verb)) return { error: 'unknown desktop verb' };

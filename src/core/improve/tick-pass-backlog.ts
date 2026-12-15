@@ -164,7 +164,7 @@ import { scrubSecrets } from '../util/scrub.js';
  * Items one call may emit; the cell space is the scalar kinds plus one
  * gate-skip cell per distinct check name plus three direction modes.
  */
-export const TICK_PASS_MAX_ITEMS = 12;
+const TICK_PASS_MAX_ITEMS = 12;
 const TICK_PASS_ITEM_HARD_MAX = 25;
 /**
  * Ticks inside the retained window a cell needs before it counts as
@@ -173,7 +173,7 @@ const TICK_PASS_ITEM_HARD_MAX = 25;
  */
 export const TICK_PASS_RECURRING = 3;
 /** Evidence window: the daemon ticks far more often than this, so it covers the whole retained history of a live install. */
-export const TICK_PASS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const TICK_PASS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** daemon.json is metadata-only state; 4 MiB is many times the realistic size (100 ticks × bounded ledgers). */
 const TICK_PASS_MAX_STATE_BYTES = 4 * 1024 * 1024;
 /** The writer caps ticks at 100; the fold re-caps defensively. */
@@ -252,7 +252,7 @@ function gateSkipNote(check: string): string {
     ?? 'a merge-path gate or readiness check this feed has not classified yet — read runAutoMergePass in src/core/fleet/automerge-pass.ts for what the check name means';
 }
 
-export interface TickPassItemsOptions {
+interface TickPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the state file (default: ~/.ashlr, daemonStatePath()'s own resolution — ASHLR_HOME does not relocate daemon.json). */
@@ -292,7 +292,7 @@ function counter(value: unknown): number | null {
 // Tolerant fold of daemon.json's ticks[] pass summaries
 // ---------------------------------------------------------------------------
 
-export interface TickPassCell {
+interface TickPassCell {
   kind: 'judge-capped' | 'verify-capped' | 'ttl-rejected' | 'invalid-rejected' | 'handoff-unknown' | 'handoff-degraded' | 'gate-skip' | 'direction';
   /** Cell discriminator inside a kind (the restricted direction mode, or the recorded skip check name for gate-skip). */
   mode?: string;
@@ -311,7 +311,7 @@ export interface TickPassCell {
   lastSeen: string;
 }
 
-export interface TickPassFold {
+interface TickPassFold {
   /** In-window ticks the fold consumed. */
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */

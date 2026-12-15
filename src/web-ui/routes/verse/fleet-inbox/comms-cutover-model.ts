@@ -1,7 +1,7 @@
 /** The "off Grok Bot" cutover checklist from GET /api/verse/fleet/comms-status (`cutover`). Narrowed defensively; unknown ids and states are dropped, never repaired. */
 export type CutoverState = 'ready' | 'blocked' | 'unsupported' | 'unverified';
 
-export const CUTOVER_LABELS = {
+const CUTOVER_LABELS = {
   emailPolling: 'Email intake',
   emailOutbox: 'Email reply outbox',
   ownerImessageIntake: "Mason's iMessage in",
@@ -12,11 +12,11 @@ export const CUTOVER_LABELS = {
   linkedin: 'LinkedIn',
 } as const;
 
-export const CUTOVER_STATE_WORDS: Record<CutoverState, string> = {
+const CUTOVER_STATE_WORDS: Record<CutoverState, string> = {
   ready: 'Ready', blocked: 'Blocked', unsupported: 'Not on this Mac', unverified: 'Unverified',
 };
 
-export interface CutoverRow {
+interface CutoverRow {
   id: keyof typeof CUTOVER_LABELS;
   label: string;
   state: CutoverState;

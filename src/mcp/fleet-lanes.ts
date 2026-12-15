@@ -21,7 +21,7 @@ export const MAX_FLEET_LANES = 32;
 
 export type FleetLaneSourceState = 'healthy' | 'missing' | 'degraded';
 
-export interface FleetLaneRow {
+interface FleetLaneRow {
   lane: string;
   running: number | null;
   target: number | null;
@@ -37,7 +37,7 @@ export interface FleetLaneRow {
   sourceState: FleetLaneSourceState;
 }
 
-export interface FleetLanesV1 {
+interface FleetLanesV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';
@@ -46,7 +46,7 @@ export interface FleetLanesV1 {
   lanes: FleetLaneRow[];
 }
 
-export interface FleetLanesDeps {
+interface FleetLanesDeps {
   /** Slot-lane control read: targets, held, heldReason, heldUntil, attribution. */
   laneTargets?: () => Promise<LaneTargetsV1>;
   /** Host-runs projection: running counts (same status.json the ledger reads). */

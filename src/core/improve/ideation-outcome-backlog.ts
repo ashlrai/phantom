@@ -85,16 +85,16 @@ export const IDEATION_OUTCOME_DIED_RECURRING = 3;
  * selections — enough for a rate signal without letting stale history
  * hold the item open forever.
  */
-export const IDEATION_OUTCOME_WINDOW_HOURS = 24 * 7;
+const IDEATION_OUTCOME_WINDOW_HOURS = 24 * 7;
 /**
  * Future-skew ceiling on outcome timestamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: an outcome stamped
  * further ahead than the evaluation time is corrupt or replayed evidence
  * and never reaches a cell.
  */
-export const IDEATION_OUTCOME_FUTURE_SKEW_MS = 60_000;
+const IDEATION_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /** Items one call may emit; the cell is a single fleet-wide tally. */
-export const IDEATION_OUTCOME_MAX_ITEMS = 4;
+const IDEATION_OUTCOME_MAX_ITEMS = 4;
 const IDEATION_OUTCOME_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -109,7 +109,7 @@ const MAX_EXAMPLES = 5;
 /** Ledger-recorded repo labels are unbounded; flatten, scrub and cap before use. */
 const MAX_REPO_CHARS = 80;
 
-export interface IdeationOutcomeItemsOptions {
+interface IdeationOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -125,10 +125,10 @@ export interface IdeationOutcomeItemsOptions {
 }
 
 /** One proposal's recorded outcome inside the window, classified by the loop's own rules. */
-export type IdeationProposalState = 'merged' | 'died' | 'unresolved';
+type IdeationProposalState = 'merged' | 'died' | 'unresolved';
 
 /** One ideation proposal quoted inside the prompt as recorded evidence. */
-export interface IdeationOutcomeExample {
+interface IdeationOutcomeExample {
   id: string;
   state: IdeationProposalState;
   repo: string | null;
@@ -136,7 +136,7 @@ export interface IdeationOutcomeExample {
 }
 
 /** Per-repo tally of classified proposals, quoted as context. */
-export interface IdeationOutcomeRepoTally {
+interface IdeationOutcomeRepoTally {
   repo: string;
   merged: number;
   died: number;
@@ -144,7 +144,7 @@ export interface IdeationOutcomeRepoTally {
 }
 
 /** The single outcome cell: windowed proposal verdicts plus the context the prompt quotes. */
-export interface IdeationOutcomeCell {
+interface IdeationOutcomeCell {
   /** Proposals with a MERGED outcome inside the window. */
   merged: number;
   /** Proposals whose every in-window outcome is a terminal non-merge. */

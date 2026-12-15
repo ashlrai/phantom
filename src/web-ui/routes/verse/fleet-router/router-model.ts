@@ -21,7 +21,7 @@ export const ROUTER_DIFFICULTIES = [
 ] as const satisfies ReadonlyArray<{ value: RoutingDifficulty; label: string }>;
 /** Every kind of work the route table asks about: one cell per task and difficulty. */
 export const ROUTER_KINDS = ROUTER_TASKS.length * ROUTER_DIFFICULTIES.length;
-export const ROUTER_DECISIONS_LIMIT = 200;
+const ROUTER_DECISIONS_LIMIT = 200;
 export const ROUTER_DECISIONS_PATH = `/api/verse/budget/decisions?limit=${ROUTER_DECISIONS_LIMIT}`;
 export const routerPreviewPath = (task: RoutingTask, difficulty: RoutingDifficulty, autonomous: boolean): string =>
   `/api/verse/budget/preview?task=${task}&difficulty=${difficulty}&autonomous=${autonomous}`;
@@ -67,7 +67,7 @@ export const routerDecisionsQuery: QueryDef<ShadowDecisionRecord[]> = {
 export const routeAt = (routes: readonly BudgetRoute[], task: RoutingTask, difficulty: RoutingDifficulty): SeatDecision | null =>
   routes.find(route => route.task === task && route.difficulty === difficulty)?.decision ?? null;
 
-export interface TableShare {
+interface TableShare {
   /** null = the kinds of work no seat can take. */
   seatId: string | null;
   count: number;
@@ -117,7 +117,7 @@ export function routeSeats(decision: SeatDecision, view: BudgetView | null): Rou
   return [...tried, ...decision.exclusions.filter(x => !decision.candidates.includes(x.seatId)).map(x => row(x.seatId, null, x))];
 }
 
-export interface SeatShare {
+interface SeatShare {
   /** null = the router found no eligible seat for those requests. */
   seatId: string | null;
   count: number;
@@ -125,7 +125,7 @@ export interface SeatShare {
   share: number;
 }
 
-export interface DecisionLogSummary {
+interface DecisionLogSummary {
   total: number;
   /** Oldest and newest decision read; null when there are none or the times are unreadable. */
   from: string | null;

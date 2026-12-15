@@ -53,7 +53,7 @@ export const SERIES_TOO_THIN =
 export const LOCAL_CLOUD_SERIES_UNAVAILABLE =
   'The daily rollup carries no per-engine or local/cloud columns, and the only tier split available is a single aggregate with no dates on it. Apportioning the daily totals by that aggregate\u2019s ratio would invent a shape nobody measured, so no per-day split is drawn — the aggregate below is the real figure.';
 
-export type SeriesProjection =
+type SeriesProjection =
   | { available: true; series: Series[]; days: DailyUsage[] }
   | { available: false; reason: string };
 
@@ -69,7 +69,7 @@ function points(days: readonly DailyUsage[], pick: (d: DailyUsage) => number | n
   return days.map((d) => ({ x: calendarDayStart(d.day), y: pick(d) }));
 }
 
-export interface SeriesTotals {
+interface SeriesTotals {
   tokenEvidence?: RunTokenEvidence;
   tokensIn: number;
   tokensOut: number;
@@ -180,7 +180,7 @@ export function buildCacheTokenSeries(series: UsageSeries | null): SeriesProject
   };
 }
 
-export interface SeriesAverages {
+interface SeriesAverages {
   /** Per RECORDED day, not per calendar day — the denominator is stated. */
   tokensInPerDay: number | null;
   tokensOutPerDay: number | null;

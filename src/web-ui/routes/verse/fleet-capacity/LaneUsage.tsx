@@ -12,7 +12,7 @@ import { clock } from './LaneCapacityCard.js';
 import { anyMeasured, laneUsage, type LaneIdle, type PoolsRead } from './lane-usage-model.js';
 import styles from './lane-usage.module.css';
 
-export interface LanePools { view: PoolsViewV1 | undefined; read: PoolsRead; refresh: () => void }
+interface LanePools { view: PoolsViewV1 | undefined; read: PoolsRead; refresh: () => void }
 
 /** The pools view for the board: read when the pane is showing, again each minute while it stays visible. */
 export function useLanePools(active: boolean, visible: boolean): LanePools {

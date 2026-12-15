@@ -9,12 +9,12 @@ export function isEvalHelpArgs(args: readonly string[]): boolean {
   return args.includes('--help') || args.includes('-h') || args[0] === 'help';
 }
 
-export interface StrictEvalFlagSpec<B extends string, V extends string> {
+interface StrictEvalFlagSpec<B extends string, V extends string> {
   booleans: Readonly<Record<string, B>>;
   values: Readonly<Record<string, V>>;
 }
 
-export interface StrictEvalFlagResult<B extends string, V extends string> {
+interface StrictEvalFlagResult<B extends string, V extends string> {
   booleans: Record<B, boolean>;
   values: Partial<Record<V, string>>;
   usageError?: string;

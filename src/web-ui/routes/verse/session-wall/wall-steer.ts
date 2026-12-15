@@ -12,7 +12,7 @@ import type { FleetRuns } from '../ops/ops-runs-model.js';
 import type { SessionWallRead, WallEntry } from './session-wall-model.js';
 
 /** `paused`: a pause stands (asked or applied). `asked`: another request is waiting for the dispatcher. */
-export interface SteerMark { tone: 'paused' | 'asked'; text: string }
+interface SteerMark { tone: 'paused' | 'asked'; text: string }
 export interface SteerAsk { job: string; action: JobControlAction; /** The lane a move goes to. */ lane?: string }
 /** The keys a card answers: P pauses or resumes, S stops, M moves. */
 export type SteerKey = 'p' | 's' | 'm';
@@ -89,7 +89,7 @@ export function withLanded(entries: readonly WallEntry[], landed: readonly Lande
 }
 
 /** One lane M can move a job to. `blocked` is why the server would refuse it; such a lane is listed and cannot be chosen. */
-export interface MoveLane { lane: string; blocked: 'held' | 'full' | null; text: string }
+interface MoveLane { lane: string; blocked: 'held' | 'full' | null; text: string }
 
 /** Every lane but the one the job is on, in the fleet read's order, with what each is running. Held and full are the rule the conversation's Move applies. */
 export function moveLanes(lanes: FleetRuns['lanes'], from: string): MoveLane[] {

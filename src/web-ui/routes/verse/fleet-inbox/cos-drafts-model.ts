@@ -15,7 +15,7 @@ export interface CosDraft {
   draftedAt: string;
 }
 
-export const COS_ID_RE = /^cos-[a-f0-9]{32}$/;
+const COS_ID_RE = /^cos-[a-f0-9]{32}$/;
 export const COS_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
 const DELIVERIES: readonly string[] = ['pending', 'sending', 'sent', 'uncertain'];
 

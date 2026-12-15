@@ -29,7 +29,7 @@ export const MAX_FIX_GENERATIONS = 3;
 const TERMINAL: ReadonlySet<QueueStatus> = new Set(['DONE', 'RETIRED', 'DROPPED']);
 const STOP_STATUSES: ReadonlySet<QueueStatus> = new Set(['RETIRED', 'DROPPED']);
 
-export interface FixGeneration {
+interface FixGeneration {
   /** The job id to queue: the base id for generation 1, `-G<n>` after. */
   jobId: string;
   /** 1-based attempt number within the family. */

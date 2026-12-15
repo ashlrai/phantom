@@ -84,7 +84,6 @@ export const doneContractCommandSchema = z.object({
   /** Default true. Optional commands run and report but never fail the verdict. */
   required: z.boolean().optional(),
 }).strict();
-export type DoneContractCommand = z.infer<typeof doneContractCommandSchema>;
 
 const floorSchema = z.object({
   /** Check names resolved through changeCommands(): works on package.json, Cargo, pyproject, Go and CI-declared repos. */
@@ -94,7 +93,6 @@ const floorSchema = z.object({
 }).strict().refine((f) => (f.checks?.length ?? 0) > 0 || (f.commands?.length ?? 0) > 0, {
   message: 'floor needs at least one check or command',
 });
-export type DoneContractFloor = z.infer<typeof floorSchema>;
 
 const EVIDENCE = /^(notes|manual|command:[a-z0-9][a-z0-9._-]{0,63}|file:.+)$/;
 const acceptanceSchema = z.object({
@@ -110,7 +108,6 @@ const acceptanceSchema = z.object({
   evidence: z.string().regex(EVIDENCE, 'notes | manual | command:<id> | file:<path>').optional(),
   required: z.boolean().optional(),
 }).strict();
-export type DoneContractAcceptance = z.infer<typeof acceptanceSchema>;
 
 export const doneContractSchema = z.object({
   schema: z.literal(DONE_CONTRACT_SCHEMA),
@@ -290,7 +287,7 @@ export function attestedIds(notes: string): Set<string> {
 
 // ─── Command resolution and evaluation ────────────────────────────────
 
-export interface ResolvedCommand {
+interface ResolvedCommand {
   id: string;
   source: 'floor' | 'verify';
   argv: string[] | null;
@@ -332,7 +329,7 @@ function resolveCommands(contract: DoneContract, root: string): ResolvedCommand[
 }
 
 /** What the validator would do, without running anything. */
-export interface DoneContractPlan {
+interface DoneContractPlan {
   mode: 'contract' | 'notes';
   job: string | null;
   source: DoneContractSource;
@@ -372,13 +369,13 @@ export function doneContractPlan(
 }
 
 export type DoneContractRunResult = { status: number | null; error?: { message?: string } | null };
-export type DoneContractRunner = (argv: readonly string[], cwd: string, timeoutMs: number) => DoneContractRunResult;
+type DoneContractRunner = (argv: readonly string[], cwd: string, timeoutMs: number) => DoneContractRunResult;
 
 /** Runs repository code: use only with a trusted worktree. No subprocess output is published. */
 const defaultRunner: DoneContractRunner = (argv, cwd, timeoutMs) =>
   spawnSync(argv[0]!, argv.slice(1), { cwd, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, windowsHide: true });
 
-export interface DoneContractCheck {
+interface DoneContractCheck {
   id: string;
   source: 'floor' | 'verify';
   required: boolean;
@@ -387,7 +384,7 @@ export interface DoneContractCheck {
   first_error: string | null;
 }
 export type AcceptanceStatus = 'proven' | 'attested' | 'unproven' | 'manual' | 'optional-unmet';
-export interface DoneContractAcceptanceResult { id: string; text: string; status: AcceptanceStatus; detail: string | null }
+interface DoneContractAcceptanceResult { id: string; text: string; status: AcceptanceStatus; detail: string | null }
 
 export interface DoneContractVerdict {
   pass: boolean;

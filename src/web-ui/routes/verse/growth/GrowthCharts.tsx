@@ -24,7 +24,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { growthSeriesQuery } from './growth-data.js';
 import styles from './GrowthCharts.module.css';
 
-export const GROWTH_SERIES_POLL_MS = 10_000;
+const GROWTH_SERIES_POLL_MS = 10_000;
 
 const RANGE_LABEL: Record<GrowthRange, string> = {
   '1H': 'Last hour',
@@ -58,7 +58,7 @@ function latest(series: GrowthSeries): number | null {
   return null;
 }
 
-export interface GrowthChartViewProps {
+interface GrowthChartViewProps {
   report: GrowthReport | null;
   loading: boolean;
   refreshing: boolean;

@@ -7,13 +7,13 @@ import type { MapSession } from '../../../../core/fleet/sessions-view.js';
 import { providerFor, type Provider } from '../../../../core/fleet/provider.js';
 import { loadRatio } from './compute-model.js';
 
-export const MAX_AGENTS_PER_NODE = 12;
+const MAX_AGENTS_PER_NODE = 12;
 export const UNKNOWN_COLOR = '#8a8f98';
 export const AGENT_COLORS = { running: '#3fb950', idle: '#6e7f99', held: '#d29922', unknown: '#8a8f98' } as const;
-export type AgentKind = keyof typeof AGENT_COLORS | 'more';
+type AgentKind = keyof typeof AGENT_COLORS | 'more';
 
-export interface SceneAgent { job: string; kind: AgentKind; label: string; provider: Provider; node: number; base: number; top: number }
-export interface SceneNode { id: string; label: string; heat: number | null; color: string; dim: boolean; corners: number; center: number }
+interface SceneAgent { job: string; kind: AgentKind; label: string; provider: Provider; node: number; base: number; top: number }
+interface SceneNode { id: string; label: string; heat: number | null; color: string; dim: boolean; corners: number; center: number }
 export interface Scene {
   nodes: SceneNode[]; agents: SceneAgent[]; points: Float32Array; pointCount: number;
   extent: number; overflow: number; shown: number;

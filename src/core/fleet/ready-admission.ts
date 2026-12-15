@@ -34,7 +34,7 @@ export interface ReadyAdmissionIo {
   realpath?: (path: string) => Promise<string>;
 }
 
-export interface ReadyAdmissionOptions {
+interface ReadyAdmissionOptions {
   /** The home dispatchd's H expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyAdmissionIo;

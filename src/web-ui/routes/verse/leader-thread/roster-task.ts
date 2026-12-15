@@ -22,10 +22,10 @@ import { taskName } from '../session-wall/WallTask.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 
 /** How often the strip re-asks while it is on screen. */
-export const ROSTER_TASK_POLL_MS = 30_000;
+const ROSTER_TASK_POLL_MS = 30_000;
 
 /** By session id. Null: the read says it knows no line. No entry: the read does not say. */
-export type RosterTasks = ReadonlyMap<string, ThreadTask | null>;
+type RosterTasks = ReadonlyMap<string, ThreadTask | null>;
 
 const NONE: RosterTasks = new Map();
 

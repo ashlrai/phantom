@@ -25,7 +25,7 @@ import { liveSourceOptions } from '../core/usage/resource-live/config.js';
 const USAGE = 'Usage: phm usage resource-live [--json] [--watch] [--force] [--show] [--browser [--headed]] [--runs-dir <abs>]\n'
   + '       phm usage resource-live --show --provider-balance <provider=scope-sha256> [--json] [--runs-dir <abs>]';
 
-export interface UsageResourceLiveDeps {
+interface UsageResourceLiveDeps {
   launch?: typeof playwrightLauncher;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;

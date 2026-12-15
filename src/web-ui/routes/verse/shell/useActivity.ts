@@ -33,10 +33,10 @@ import { VERSE_ACTIVITY_PATH } from '../../../../core/verse/workbench-types.js';
 import { ApiError, apiGet, readFailureReason } from '../../../data/client.js';
 import { MIN_POLL_INTERVAL_MS } from './section-visibility.js';
 
-export const ACTIVITY_POLL_VISIBLE_MS = 5_000;
-export const ACTIVITY_POLL_HIDDEN_MS = 30_000;
+const ACTIVITY_POLL_VISIBLE_MS = 5_000;
+const ACTIVITY_POLL_HIDDEN_MS = 30_000;
 
-export type ActivityStatus = 'idle' | 'loading' | 'ready' | 'stale' | 'unavailable';
+type ActivityStatus = 'idle' | 'loading' | 'ready' | 'stale' | 'unavailable';
 
 export interface ActivityState {
   status: ActivityStatus;

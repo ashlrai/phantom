@@ -122,7 +122,7 @@ export interface RunResolutionObserverOptions {
   };
 }
 
-export interface ScheduledResolutionObserver {
+interface ScheduledResolutionObserver {
   disposition: 'scheduled' | 'overlap-suppressed';
   completion: Promise<ResolutionObserverRunSummary>;
 }

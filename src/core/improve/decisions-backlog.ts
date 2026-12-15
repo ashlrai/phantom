@@ -102,7 +102,7 @@ import type { DecisionEntry } from '../types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Failure-kind cells one call may emit; engine diversity is small but unbounded in principle. */
-export const DECISIONS_BACKLOG_MAX_ITEMS = 8;
+const DECISIONS_BACKLOG_MAX_ITEMS = 8;
 const DECISIONS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const DECISIONS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -113,7 +113,7 @@ export const DECISIONS_FAILURE_MIN_RECORDS = 3;
 /** Distinct UTC days those records must span — recurring means recorded across days. */
 export const DECISIONS_MIN_DAYS = 2;
 /** Distinct proposals the records must touch — recurring machinery failure shows across work, not one stubborn proposal. */
-export const DECISIONS_MIN_PROPOSALS = 2;
+const DECISIONS_MIN_PROPOSALS = 2;
 /** The fleet's own repository label: decisions evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -130,7 +130,7 @@ const MAX_PROMPT_DAYS = 4;
  * producer reason strings that record "no judge verdict could be
  * obtained at all".
  */
-export type JudgeFailureKind =
+type JudgeFailureKind =
   | 'judge-parse-failure'
   | 'judge-network-failure'
   | 'judge-unavailable';
@@ -140,7 +140,7 @@ const JUDGE_FAILURE_REASON_CODES: ReadonlySet<string> = new Set<JudgeFailureKind
   'judge-network-failure',
 ]);
 
-export interface DecisionsItemsOptions {
+interface DecisionsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Evidence window in ms (default DECISIONS_WINDOW_MS). */
@@ -158,7 +158,7 @@ export interface DecisionsItemsOptions {
 }
 
 /** Per-(kind, engine) in-window fold before the recurring bars apply. */
-export interface JudgeFailureFold {
+interface JudgeFailureFold {
   kind: JudgeFailureKind;
   /** Sanitized recorded engine/model label, 'unknown' when unrecorded. */
   engine: string;
@@ -174,7 +174,7 @@ export interface JudgeFailureFold {
 }
 
 /** One emitted recurring cell: the failure kind, engine and the recorded detail the prompt quotes. */
-export interface JudgeFailureCell {
+interface JudgeFailureCell {
   kind: JudgeFailureKind;
   engine: string;
   records: number;

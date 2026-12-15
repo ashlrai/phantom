@@ -106,7 +106,7 @@ interface Progress {
   command?: string;
 }
 
-export interface FleetControlProps {
+interface FleetControlProps {
   actions: SurfaceActions;
   grantFlow: GrantFlow;
   /** THE dark-since instant (fleet/dark-since.ts fleetDarkSince); null unless the fleet is dark. */

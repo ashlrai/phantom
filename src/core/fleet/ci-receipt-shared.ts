@@ -77,7 +77,7 @@ export function isValidCiRepo(value: unknown): value is string {
   return !owner.endsWith('-') && !owner.includes('--') && !value.endsWith('/.') && !value.endsWith('/..');
 }
 
-export interface CiReceiptTargetIdentity {
+interface CiReceiptTargetIdentity {
   repo: string;
   run: number;
   attempt: number;
@@ -162,7 +162,7 @@ export function parseSlurpedPages(value: unknown, key: string, label: string): R
   return rows;
 }
 
-export interface CiRunArtifactRow {
+interface CiRunArtifactRow {
   id: number;
   name: string;
   expired: boolean;
@@ -218,7 +218,7 @@ export function parseBoundedMsFlag(value: string | undefined, max: number): numb
     : null;
 }
 
-export type BoundedUtf8InputRead =
+type BoundedUtf8InputRead =
   | { ok: true; text: string }
   | { ok: false; reason: 'stdin_must_be_a_pipe' | 'input_too_large' | 'input_unreadable' };
 

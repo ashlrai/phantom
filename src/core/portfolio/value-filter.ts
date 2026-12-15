@@ -146,7 +146,7 @@ const METRIC_RE = /\b\d+(\.\d+)?\s*(ms|seconds?|s|kb|mb|gb|%)\b/i;
 // isTrivialItem
 // ---------------------------------------------------------------------------
 
-export interface TrivialResult {
+interface TrivialResult {
   trivial: boolean;
   reason?: string;
 }

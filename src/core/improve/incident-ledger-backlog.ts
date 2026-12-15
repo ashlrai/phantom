@@ -88,34 +88,34 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the repo's bucket set is closed at three. */
-export const INCIDENT_LEDGER_MAX_ITEMS = 8;
+const INCIDENT_LEDGER_MAX_ITEMS = 8;
 const INCIDENT_LEDGER_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const INCIDENT_LEDGER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const INCIDENT_LEDGER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on ledger timestamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: an entry stamped
  * further ahead than the evaluation time is corrupt or replayed
  * evidence and never reaches a tally.
  */
-export const INCIDENT_LEDGER_FUTURE_SKEW_MS = 60_000;
+const INCIDENT_LEDGER_FUTURE_SKEW_MS = 60_000;
 /**
  * Whole-document byte cap for incidents.v1.json via readSource's
  * non-tail path — an over-cap state file reads 'degraded' and yields no
  * items. Entries run a few hundred bytes each, so 4 MiB is thousands of
  * fingerprints, many times any realistic ledger.
  */
-export const INCIDENT_LEDGER_MAX_BYTES = 4 * 1024 * 1024;
+const INCIDENT_LEDGER_MAX_BYTES = 4 * 1024 * 1024;
 /** Distinct re-opened fingerprints the regressed cell needs… */
-export const INCIDENT_LEDGER_REGRESSED_MIN_ENTRIES = 2;
+const INCIDENT_LEDGER_REGRESSED_MIN_ENTRIES = 2;
 /** …or the single-fingerprint bar: this attempt count means the fix loop already failed three times. */
-export const INCIDENT_LEDGER_REGRESSED_MIN_ATTEMPT = 4;
+const INCIDENT_LEDGER_REGRESSED_MIN_ATTEMPT = 4;
 /** How long a critical entry must sit un-receipted before it counts as aged… */
-export const INCIDENT_LEDGER_CRITICAL_MIN_AGE_MS = 24 * 60 * 60 * 1000;
+const INCIDENT_LEDGER_CRITICAL_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 /** …and still be sighted this recently for the unresolved claim to hold. */
-export const INCIDENT_LEDGER_LIVE_MS = 48 * 60 * 60 * 1000;
+const INCIDENT_LEDGER_LIVE_MS = 48 * 60 * 60 * 1000;
 /** Contract-drifted entries the unparsed cell needs before it emits. */
-export const INCIDENT_LEDGER_UNPARSED_MIN = 3;
+const INCIDENT_LEDGER_UNPARSED_MIN = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Incident rows quoted inside one prompt before the remainder is summarized. */
@@ -137,7 +137,7 @@ const FLEET_REPO_NAME = 'phantom';
 
 type Bucket = 'regressed' | 'critical-open' | 'unparsed';
 
-export interface IncidentLedgerItemsOptions {
+interface IncidentLedgerItemsOptions {
   /** Backlog target in owner/name form; ledger rows must name the same repository (or its bare name). */
   repo: string;
   /** Ledger override (default: <runsDir>/incidents/incidents.v1.json). */
@@ -153,7 +153,7 @@ export interface IncidentLedgerItemsOptions {
 }
 
 /** One validated incidents.v1.json entry, timestamps resolved to epoch ms. */
-export interface IncidentLedgerRow {
+interface IncidentLedgerRow {
   fingerprint: string;
   jobId: string;
   attempt: number;
@@ -235,7 +235,7 @@ function parseIncidentRow(value: unknown): IncidentLedgerRow | null {
   };
 }
 
-export interface ParsedIncidentLedger {
+interface ParsedIncidentLedger {
   /** Contract-valid entries. */
   rows: IncidentLedgerRow[];
   /** Entries that failed the writer's field contract. */
@@ -271,7 +271,7 @@ export function parseIncidentLedger(text: string): ParsedIncidentLedger {
 }
 
 /** The tallies one repository's windowed ledger rows produce. */
-export interface IncidentLedgerFold {
+interface IncidentLedgerFold {
   /** Windowed rows naming the target repository. */
   rows: IncidentLedgerRow[];
   /** Rows the pipeline re-opened after a closed fix (attempt ≥ 2). */
@@ -298,7 +298,7 @@ const utcDayOf = (atMs: number): string => new Date(atMs).toISOString().slice(0,
  * the age and liveness bars here so the emit decision stays a single
  * comparison per severity.
  */
-export function foldIncidentLedger(
+function foldIncidentLedger(
   rows: readonly IncidentLedgerRow[],
   repo: string,
   nowMs: number,

@@ -8,8 +8,8 @@ import { getMutationToken, touchMutationHold } from '../../../data/auth-store.js
 import { apiPost } from '../../../data/client.js';
 import styles from './ideas.module.css';
 
-export interface IdeaDraftCollision { path: string; queued: string[] }
-export interface IdeaDraftResult {
+interface IdeaDraftCollision { path: string; queued: string[] }
+interface IdeaDraftResult {
   draftId: string;
   collisions: IdeaDraftCollision[];
   written: boolean;

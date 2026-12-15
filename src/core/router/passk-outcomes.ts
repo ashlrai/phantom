@@ -112,7 +112,7 @@ export const PASSK_OUTCOMES_MAX_CELLS = 16;
  * `score_0_50_0_75` and `score_0_75_1_00`. A null or
  * out-of-range score joins no cell.
  */
-export type PasskBand =
+type PasskBand =
   | 'score_0'
   | 'score_0_0_25'
   | 'score_0_25_0_50'

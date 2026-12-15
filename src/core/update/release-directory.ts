@@ -6,7 +6,7 @@ import { listSync, extractSync } from 'tar';
 import { credentialSpawnSync as spawnSync } from '../integrations/secrets.js';
 import { probeNpmRegistry, registryBytes } from './registry.js';
 
-export interface ReleaseUpdateResult {
+interface ReleaseUpdateResult {
   from: string | null; to: string | null; verified: boolean; rolled_back: boolean;
   log_line: string; attestation: 'unknown' | 'verified'; updated: boolean; error: string | null;
   /** True when the new release is installed but resident services were resumed on the old process, not restarted. */
@@ -21,7 +21,7 @@ export interface ReleaseUpdateResult {
  * resumes the running services on their current process so an admitted grant
  * keeps covering the code that is acting until Mason re-approves.
  */
-export type RestartGate = (candidateRoot: string, version: string) => {
+type RestartGate = (candidateRoot: string, version: string) => {
   restart: boolean; reason: string;
   /** launchd targets (label suffixes) that are always resumed in place, never relaunched, even when restart is true. */
   hold?: readonly string[];

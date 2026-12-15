@@ -85,7 +85,7 @@ export function sessionsHeadline(list: LiveSessionsV1): string {
 export const SESSION_SCOPES = ['all', 'running', 'quiet', 'failed'] as const;
 export type SessionScope = (typeof SESSION_SCOPES)[number];
 /** One visible tree row. `context` marks a parent kept only so a matching session under it stays placed. */
-export interface SessionTreeRow { node: SessionNode; depth: number; context: boolean }
+interface SessionTreeRow { node: SessionNode; depth: number; context: boolean }
 
 const inScope = (scope: SessionScope, node: SessionNode, row: LiveSessionRow | undefined): boolean =>
   scope === 'all' || (scope === 'quiet' ? row?.quiet === true : node.state === scope);

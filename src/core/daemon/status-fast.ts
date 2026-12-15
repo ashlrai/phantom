@@ -2,7 +2,7 @@
 import { lstatSync } from 'node:fs';
 import { daemonStatePath, loadDaemonStateStrict } from './state.js';
 
-export interface FastDaemonStatus { lastTickAt: string | null }
+interface FastDaemonStatus { lastTickAt: string | null }
 
 export function readFastDaemonStatus(): FastDaemonStatus {
   const unknown: FastDaemonStatus = { lastTickAt: null };

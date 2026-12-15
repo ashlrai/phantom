@@ -209,7 +209,7 @@ export function estimateLane(lane: SelfLane, state: LaneState | undefined, rows:
     source: 'estimate:phantom-accounting+last-reading', burn_pct_per_hour: burn, ...(unmeasured ? { unmeasured_jobs: unmeasured } : {}) };
 }
 
-export interface RefreshInput {
+interface RefreshInput {
   overrides: Record<string, unknown>;
   state: SelfState;
   rows: readonly JobRow[];

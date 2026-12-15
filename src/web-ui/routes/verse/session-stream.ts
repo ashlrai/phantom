@@ -59,7 +59,7 @@ import {
 /** How long a released stream stays connected before it is closed. */
 export const IDLE_CLOSE_MS = 90_000;
 /** Released-but-lingering streams kept at once (they count against the server's SSE cap). */
-export const MAX_IDLE_STREAMS = 1;
+const MAX_IDLE_STREAMS = 1;
 /** Fallback flush when requestAnimationFrame does not fire (hidden tab, occluded window). */
 const FRAME_FALLBACK_MS = 250;
 
@@ -402,7 +402,7 @@ subscribeVerseStoreLifecycle((event) => {
 // Opening a chat
 // ---------------------------------------------------------------------------
 
-export interface OpenVerseSessionOptions {
+interface OpenVerseSessionOptions {
   /** Re-fetch the detail and reconnect even when the store already holds the chat (the transcript's Retry). */
   reload?: boolean;
 }

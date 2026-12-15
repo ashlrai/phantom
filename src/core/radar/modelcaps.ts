@@ -1,11 +1,11 @@
 /** Offline RADAR model inventory comparison. No provider access or routing changes. */
-export interface RadarModel {
+interface RadarModel {
   id: string;
   /** Only explicitly advertised capabilities; absent means unknown. */
   capabilities?: string[];
 }
 
-export interface ModelcapsDiff {
+interface ModelcapsDiff {
   added: RadarModel[];
   removed: RadarModel[];
   changed: { id: string; before: string[] | null; after: string[] | null }[];

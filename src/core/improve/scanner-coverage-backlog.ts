@@ -70,7 +70,7 @@ import { loadBacklog } from '../portfolio/backlog.js';
 import type { Backlog, ScannerObservation, ScannerObservationReason } from '../types.js';
 
 /** Items one call may emit; registered scanners are a closed set of ~11. */
-export const SCANNER_COVERAGE_MAX_ITEMS = 8;
+const SCANNER_COVERAGE_MAX_ITEMS = 8;
 const SCANNER_COVERAGE_ITEM_HARD_MAX = 25;
 /**
  * Distinct enrolled repos an actionable unavailable observation must span
@@ -102,7 +102,7 @@ const MAX_REASON_KEYS = 32;
  * every quiet scan records it). 'item-observed' and
  * 'source-confirmed-empty' are not unavailable statuses.
  */
-export const SCANNER_COVERAGE_REASONS: ReadonlySet<ScannerObservationReason> = new Set([
+const SCANNER_COVERAGE_REASONS: ReadonlySet<ScannerObservationReason> = new Set([
   'scanner-deadline',
   'scanner-failed',
   'source-unavailable',
@@ -116,7 +116,7 @@ export const SCANNER_COVERAGE_REASONS: ReadonlySet<ScannerObservationReason> = n
   'source-raced',
 ]);
 
-export interface ScannerCoverageItemsOptions {
+interface ScannerCoverageItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -132,7 +132,7 @@ export interface ScannerCoverageItemsOptions {
 }
 
 /** One reason's share of a scanner's coverage gap. */
-export interface ScannerCoverageReasonTally {
+interface ScannerCoverageReasonTally {
   reason: ScannerObservationReason;
   /** Distinct enrolled repos whose newest observation carries this reason. */
   repos: number;
@@ -141,7 +141,7 @@ export interface ScannerCoverageReasonTally {
 }
 
 /** One scanner's folded coverage-gap cell. */
-export interface ScannerCoverageCell {
+interface ScannerCoverageCell {
   scannerId: string;
   domain: string;
   source: ScannerObservation['source'];

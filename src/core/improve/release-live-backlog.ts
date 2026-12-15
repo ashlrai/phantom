@@ -72,7 +72,7 @@ import { scrubSecrets } from '../util/scrub.js';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 /** Bounded tail of the observation journal — ~4 MiB covers months of heartbeat-deduped rows. */
-export const RELEASE_LIVE_TAIL_BYTES = 4 * 1024 * 1024;
+const RELEASE_LIVE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Only rows inside this window count toward recurrence. */
 const RELEASE_LIVE_WINDOW_MS = 7 * DAY_MS;
 /** The newest journal row must be this fresh — the announce pass heartbeats every 30 minutes while alive. */
@@ -80,13 +80,13 @@ const RELEASE_LIVE_FRESH_MS = 24 * 60 * 60 * 1000;
 /** A row dated further than this ahead of the fold clock is unusable. */
 const RELEASE_LIVE_FUTURE_TOLERANCE_MS = 5 * 60 * 1000;
 /** Adverse rows a (kind, version) cell needs before it can be called recurring. */
-export const RELEASE_LIVE_MIN_ROWS = 8;
+const RELEASE_LIVE_MIN_ROWS = 8;
 /** Distinct UTC days those rows must span. */
-export const RELEASE_LIVE_MIN_DAYS = 2;
+const RELEASE_LIVE_MIN_DAYS = 2;
 /** Minimum elapsed time between a cell's first and newest adverse row. */
-export const RELEASE_LIVE_MIN_SPAN_MS = 6 * 60 * 60 * 1000;
+const RELEASE_LIVE_MIN_SPAN_MS = 6 * 60 * 60 * 1000;
 /** Most items one call may emit (the still-dark gate admits at most one today). */
-export const RELEASE_LIVE_MAX_ITEMS = 4;
+const RELEASE_LIVE_MAX_ITEMS = 4;
 const RELEASE_LIVE_ITEM_HARD_MAX = 8;
 /** Backlog title cap mirrored from validBacklogItem. */
 const MAX_TITLE_CHARS = 200;
@@ -98,7 +98,7 @@ const JOURNAL_REPO = 'ashlrai/phantom';
 const VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
 const MAX_REASON_CHARS = 200;
 
-export interface ReleaseLiveItemsOptions {
+interface ReleaseLiveItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (tests); defaults to <leaderRoot>/release-live-observations.jsonl. */
@@ -209,7 +209,7 @@ function classifyRow(row: ObservationRow): { kind: DarkKind; milestone: JournalM
 // ---------------------------------------------------------------------------
 
 /** One emittable (kind, version) dark episode. */
-export interface ReleaseLiveCell {
+interface ReleaseLiveCell {
   kind: DarkKind;
   version: string;
   /** Adverse rows inside the window, chronological. */
@@ -413,7 +413,7 @@ export async function releaseLiveBacklogItems(
 // ---------------------------------------------------------------------------
 
 /** Items one call may emit. Four error stages plus locked and unobserved. */
-export const RELEASE_ANNOUNCE_BACKLOG_MAX_ITEMS = 8;
+const RELEASE_ANNOUNCE_BACKLOG_MAX_ITEMS = 8;
 const RELEASE_ANNOUNCE_ITEM_HARD_MAX = 8;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RELEASE_ANNOUNCE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -433,7 +433,7 @@ const ANNOUNCE_STAGES = ['read', 'lock', 'post', 'write'] as const;
 type AnnounceStage = typeof ANNOUNCE_STAGES[number];
 const ANNOUNCE_STAGE_SET = new Set<string>(ANNOUNCE_STAGES);
 
-export interface ReleaseAnnounceItemsOptions {
+interface ReleaseAnnounceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: <leaderRoot>/release-announce.jsonl). */
@@ -447,7 +447,7 @@ export interface ReleaseAnnounceItemsOptions {
 }
 
 /** One validated pass-journal row. */
-export interface ReleaseAnnounceRow {
+interface ReleaseAnnounceRow {
   atMs: number;
   utcDay: string;
   outcome: 'ok' | 'locked' | 'error';
@@ -551,7 +551,7 @@ export function parseReleaseAnnounceJournal(text: string): { rows: ReleaseAnnoun
   return { rows, invalidRows };
 }
 
-export interface AnnounceCellStat {
+interface AnnounceCellStat {
   kind: 'error' | 'locked' | 'unobserved';
   stage: AnnounceStage | null;
   count: number;
@@ -560,7 +560,7 @@ export interface AnnounceCellStat {
   lastMs: number | null;
 }
 
-export interface ReleaseAnnounceFold {
+interface ReleaseAnnounceFold {
   records: number;
   outsideWindow: number;
   cells: Map<string, AnnounceCellStat>;
@@ -612,7 +612,7 @@ export function foldReleaseAnnounceEvidence(
   return { records, outsideWindow, cells };
 }
 
-export interface AnnounceContext {
+interface AnnounceContext {
   postedPasses: number;
   observedRows: number;
   unobservedRows: number;

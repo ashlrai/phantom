@@ -39,7 +39,7 @@ const SOURCE_RETRY_BACKOFF_MS = 60_000;
 const SOURCE_RETRY_LIMIT = 3;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
 
-export interface ResolvedAgentOsObserverConfigV1 {
+interface ResolvedAgentOsObserverConfigV1 {
   enabled: boolean;
   valid: boolean;
   deadlineMs: number;
@@ -47,7 +47,7 @@ export interface ResolvedAgentOsObserverConfigV1 {
   trustPolicyDigest: string | null;
 }
 
-export type AgentOsObserverScheduleDispositionV1 =
+type AgentOsObserverScheduleDispositionV1 =
   | 'scheduled'
   | 'disabled'
   | 'overlap-suppressed'
@@ -64,7 +64,7 @@ export type AgentOsObserverScheduleDispositionV1 =
   | 'cancelled'
   | 'spawn-failed';
 
-export type AgentOsObserverAttemptLedgerDecisionV1 =
+type AgentOsObserverAttemptLedgerDecisionV1 =
   | { state: 'missing' }
   | { state: 'source-observed' }
   | { state: 'snapshot-repair-required' }
@@ -82,7 +82,7 @@ export type AgentOsObserverAttemptLedgerDecisionV1 =
     }
   | { state: 'degraded' };
 
-export interface AgentOsObserverChildResultV1 {
+interface AgentOsObserverChildResultV1 {
   outcome: 'completed' | 'failed' | 'timed-out' | 'cancelled' | 'degraded-stuck';
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -99,7 +99,7 @@ export interface ScheduledAgentOsObserverV1 {
 }
 
 /** Process-local visibility only. Durable truth remains in source/snapshot/attempt stores. */
-export interface AgentOsObserverSchedulerStatusV1 {
+interface AgentOsObserverSchedulerStatusV1 {
   durable: false;
   active: boolean;
   lastDisposition: AgentOsObserverScheduleDispositionV1 | null;
@@ -117,7 +117,7 @@ interface ChildHandle {
   kill(signal?: NodeJS.Signals | number): boolean;
 }
 
-export interface ScheduleAgentOsObserverOptionsV1 {
+interface ScheduleAgentOsObserverOptionsV1 {
   tick: DaemonTick;
   config: AshlrConfig;
   signal?: AbortSignal;

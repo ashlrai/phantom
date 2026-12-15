@@ -22,7 +22,7 @@ import { getMutationToken } from '../data/auth-store.js';
 import { apiPost } from '../data/client.js';
 import { APP_VERSION } from '../routes/verse/sections/app-version.js';
 
-export const DESKTOP_ERRORS_PATH = '/api/verse/desktop-errors';
+const DESKTOP_ERRORS_PATH = '/api/verse/desktop-errors';
 const MAX_REPORTS_PER_MINUTE = 5;
 const WINDOW_MS = 60_000;
 const sentAt: number[] = [];

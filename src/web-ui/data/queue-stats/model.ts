@@ -66,7 +66,7 @@ function num(row: Record<string, unknown>, key: string): number | null {
  * are null when no visit completed service in the window; `wait` is null when
  * no visit completed; `littleDrift` is null when the check had no departures.
  */
-export interface QueueWindowMetrics {
+interface QueueWindowMetrics {
   windowMs: number;
   arrivals: number;
   departures: number;
@@ -86,7 +86,7 @@ export interface QueueStationMetrics extends QueueWindowMetrics {
   label: string;
 }
 
-export interface QueuePoolMetrics extends QueueWindowMetrics {
+interface QueuePoolMetrics extends QueueWindowMetrics {
   pool: string;
 }
 
@@ -97,7 +97,7 @@ export interface QueueStatsView {
   pools: QueuePoolMetrics[];
 }
 
-export type QueueStatsParse = { ok: true; value: QueueStatsView } | { ok: false; error: string };
+type QueueStatsParse = { ok: true; value: QueueStatsView } | { ok: false; error: string };
 
 function parseWindow(row: Record<string, unknown>): QueueWindowMetrics | null {
   const windowMs = num(row, 'windowMs');
@@ -193,7 +193,7 @@ export const RHO_AMBER = 0.7;
 export const RHO_RED = 0.9;
 export type RhoBand = 'idle' | 'green' | 'amber' | 'red' | 'unknown';
 
-export function isStationActive(station: QueueStationMetrics): boolean {
+function isStationActive(station: QueueStationMetrics): boolean {
   return station.arrivals > 0 || station.currentQueueLength > 0 || station.currentWip > 0;
 }
 

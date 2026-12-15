@@ -24,7 +24,7 @@ export const poolsQuery: QueryDef<RunwaySnapshot> = { key: 'home-pool-runway', f
   return raw;
 } };
 /** Room for local workers from `phm local capacity`; the Local tile shows its plain sentence. Unreadable stays the old words. */
-export const localRoomQuery: QueryDef<string | null> = { key: 'home-local-capacity', fetch: async signal => {
+const localRoomQuery: QueryDef<string | null> = { key: 'home-local-capacity', fetch: async signal => {
   const raw = await apiGet<{ schema?: unknown; summary?: unknown }>('/api/fleet/local-capacity', signal);
   return raw?.schema === 'local.capacity.v1' && typeof raw.summary === 'string' ? raw.summary : null;
 } };
@@ -35,7 +35,7 @@ const POOLS = [['claude', 'Claude'], ['codex-personal', 'Personal Codex'], ['zai
 type PoolName = readonly [pool: string, name: string];
 const measured = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
 
-export interface PoolParts {
+interface PoolParts {
   /** Whole percent left in the window; null when there is no usage reading. */
   leftPercent: number | null;
   runway: string;

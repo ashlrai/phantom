@@ -86,7 +86,7 @@ const BET_AUDIT_ITEM_HARD_MAX = 25;
  */
 export const BET_AUDIT_RECURRING = 3;
 /** Evidence window: three days of order files gives recurring patterns room without letting stale losses linger. */
-export const BET_AUDIT_WINDOW_HOURS = 72;
+const BET_AUDIT_WINDOW_HOURS = 72;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Repo/lane strings are leader-recorded text; flatten, scrub and cap before use. */
@@ -101,7 +101,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The order-id shape the audit constructs (RQ-<token>Q8 / RQ-FIXUP-<token>Q8); anything else is never quoted. */
 const SAFE_ORDER_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 
-export interface BetAuditItemsOptions {
+interface BetAuditItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding supervisor/, queue/ and metrics/; $ASHLR_RUNS_DIR wins when set. */
@@ -116,14 +116,14 @@ export interface BetAuditItemsOptions {
   now?: Date;
 }
 
-export interface BetAuditTally {
+interface BetAuditTally {
   /** Sanitized recorded text (an order kind or a lane label). */
   text: string;
   count: number;
 }
 
 /** One order-target repo cell: recorded lost orders plus the detail the prompt quotes. */
-export interface BetAuditCell {
+interface BetAuditCell {
   /** Sanitized recorded order target, or 'unknown' when none was recorded. */
   repo: string;
   /** Lost orders inside the window — distinct order ids. */

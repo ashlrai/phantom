@@ -87,7 +87,7 @@ import type { RouterEvalJob, RouterOutcome } from './router-eval.js';
 import type { PromptExperimentSpec } from './prompt-variants.js';
 
 /** The dataset job-line shape `phm eval dataset` emits (router-eval.v1 + tag). */
-export interface PromptArmDatasetJobLine extends Omit<RouterEvalJob, 'arms'> {
+interface PromptArmDatasetJobLine extends Omit<RouterEvalJob, 'arms'> {
   v: 1;
 }
 
@@ -107,7 +107,7 @@ export interface PromptArmDatasetSkips {
   duplicate: number;
 }
 
-export interface PromptArmDatasetComputation {
+interface PromptArmDatasetComputation {
   /** Dataset job lines in input-record order, deduplicated by record id (first wins). */
   jobs: PromptArmDatasetJobLine[];
   /** Outcome-class counts over emitted lines. */

@@ -85,7 +85,7 @@ interface BalanceBucket {
   ends_on: string | null;
   reason: BalanceReason | null;
 }
-export interface ProviderBalanceView {
+interface ProviderBalanceView {
   provider: BalanceProvider;
   source: 'operator-supplied-readback' | null;
   observed_at: string | null;

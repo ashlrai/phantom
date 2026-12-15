@@ -1,7 +1,7 @@
 import { isHarnessDateStale, type HarnessDigest } from './harness-digest-reader.js';
 
 /** A single queued source, never mutating the original digest. */
-export interface RefreshQueueEntry {
+interface RefreshQueueEntry {
   id: string;
   title: string;
   urls: string[];

@@ -110,7 +110,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by the closed detail vocabulary. */
-export const DISK_GUARD_MAX_ITEMS = 8;
+const DISK_GUARD_MAX_ITEMS = 8;
 const DISK_GUARD_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const DISK_GUARD_WINDOW_HOURS = 168;
@@ -129,7 +129,7 @@ export const DISK_GUARD_MIN_ROWS = 3;
 /** …all inside this many distinct UTC days. */
 export const DISK_GUARD_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const DISK_GUARD_EVENTS_RELATIVE = 'dispatch-events.log';
+const DISK_GUARD_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: gate evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The stricter prompt-safe job-id shape used for quoted examples. */
@@ -149,7 +149,7 @@ const MAX_SAMPLE_CHARS = 160;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface DiskGuardItemsOptions {
+interface DiskGuardItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -167,10 +167,10 @@ export interface DiskGuardItemsOptions {
 }
 
 /** The gate verdicts this feed folds; 'unrecognized' is the drift bucket. */
-export type DiskGuardDetail = 'hard-stop' | 'defer' | 'unrecognized';
+type DiskGuardDetail = 'hard-stop' | 'defer' | 'unrecognized';
 
 /** One recurring cell: the hard-stop tally, the defer tally, or the drift bucket. */
-export interface DiskGuardCell {
+interface DiskGuardCell {
   /** 'hard-stop', 'defer' or 'fleet:unrecognized'. */
   cellKey: string;
   detail: DiskGuardDetail;
@@ -193,7 +193,7 @@ export interface DiskGuardCell {
   lastSeen: string | null;
 }
 
-export interface DiskGuardFold {
+interface DiskGuardFold {
   cells: DiskGuardCell[];
   /** Timestamped DISKGUARD rows whose job token failed its shape, plus other corrupt timestamped rows. */
   malformedLines: number;

@@ -77,9 +77,9 @@ export const POOL_DETECT_MIN_JOBS = 3;
 /** ...across at least this many distinct UTC days. */
 export const POOL_DETECT_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const POOL_DETECT_WINDOW_HOURS = 168;
+const POOL_DETECT_WINDOW_HOURS = 168;
 /** Newest-bytes bound retained from the append-only jobs ledger — the same tail the sibling jobs-ledger feeds read. */
-export const POOL_DETECT_LEDGER_LIMIT = 8 * 1024 * 1024;
+const POOL_DETECT_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: pool-detect evidence is this install's machinery, never another target's. */
@@ -96,7 +96,7 @@ const SAFE_JOB_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
  * provider-limit classes and receipts the first match per (job, class).
  * A kind outside this set is not a receipt this feed recognizes.
  */
-export const POOL_DETECT_KINDS: ReadonlySet<string> = new Set([
+const POOL_DETECT_KINDS: ReadonlySet<string> = new Set([
   'credits_exhausted', 'usage_limit', 'model_capacity', 'rate_limit',
 ]);
 /** Host memory readings the producer stamps on every row; both stay optional — absent or malformed reads as unrecorded, never zero. */
@@ -107,7 +107,7 @@ const swapGb = (value: unknown): number | null =>
 /** Example job ids quoted per cell inside one prompt. */
 const MAX_EXAMPLE_JOBS = 3;
 
-export interface PoolDetectItemsOptions {
+interface PoolDetectItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -125,7 +125,7 @@ export interface PoolDetectItemsOptions {
 }
 
 /** One recurring pool-detection cell: a (lane, kind) group of distinct jobs. */
-export interface PoolDetectCell {
+interface PoolDetectCell {
   /** Bounded lane identifier the producer recorded. */
   lane: string;
   /** The closed-vocabulary detection class the wall scan matched. */

@@ -20,9 +20,9 @@ export interface TodayInput {
   pools: PoolsViewV1 | null;
   asks: AskBatch | null;
 }
-export interface TodayLane { lane: string; running: number; target: number | null }
-export interface TodayPool { id: string; label: string; usedPct: number | null; returnsAt: string | null; returns: string }
-export interface TodayAsk { id: string; number: number; question: string; choices: string[]; expires: string | null; whatHappens: string }
+interface TodayLane { lane: string; running: number; target: number | null }
+interface TodayPool { id: string; label: string; usedPct: number | null; returnsAt: string | null; returns: string }
+interface TodayAsk { id: string; number: number; question: string; choices: string[]; expires: string | null; whatHappens: string }
 export interface TodayV1 {
   schema: typeof TODAY_SCHEMA;
   asOf: string;

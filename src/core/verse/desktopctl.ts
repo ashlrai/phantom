@@ -38,7 +38,7 @@ import { COMPUTER_PERMISSIONS_LINE_PREFIX, type ComputerPermissionState } from '
 // The feature flag
 // ---------------------------------------------------------------------------
 
-export interface DesktopctlFlag {
+interface DesktopctlFlag {
   enabled: boolean;
   /** Bundle id overrides per task resource (beta channels). */
   bundleIds: Partial<Record<DesktopAppId, string>>;
@@ -46,7 +46,7 @@ export interface DesktopctlFlag {
 
 export const DESKTOPCTL_FLAG_OFF: DesktopctlFlag = { enabled: false, bundleIds: {} };
 
-export type DesktopctlFlagRead =
+type DesktopctlFlagRead =
   | { ok: true; flag: DesktopctlFlag }
   | { ok: false; flag: DesktopctlFlag; error: string };
 
@@ -96,7 +96,7 @@ export function readDesktopctlFlag(path: string): DesktopctlFlagRead {
 // Permission state (parsed out of the computer_permissions answer)
 // ---------------------------------------------------------------------------
 
-export interface DesktopPermissions {
+interface DesktopPermissions {
   /** The host answered with a readable report (connected + tool present). */
   checked: boolean;
   supported: boolean | null;
@@ -108,7 +108,7 @@ export interface DesktopPermissions {
   detail: string | null;
 }
 
-export const UNKNOWN_DESKTOP_PERMISSIONS: DesktopPermissions = {
+const UNKNOWN_DESKTOP_PERMISSIONS: DesktopPermissions = {
   checked: false, supported: null, macos: null,
   screen: 'unknown', accessibility: 'unknown', postEvents: 'unknown', detail: null,
 };
@@ -144,7 +144,7 @@ function toolText(result: { content: Array<{ type: string; text?: string }> }): 
 }
 
 /** Run the read-only permission preflight through the desktop connection. */
-export async function probeDesktopPermissions(call: ToolCall): Promise<DesktopPermissions> {
+async function probeDesktopPermissions(call: ToolCall): Promise<DesktopPermissions> {
   const res = await call('computer_permissions', {});
   if (res.isError) {
     return { ...UNKNOWN_DESKTOP_PERMISSIONS, detail: toolText(res).slice(0, 200) || 'the permission check failed.' };
@@ -159,8 +159,8 @@ export async function probeDesktopPermissions(call: ToolCall): Promise<DesktopPe
 // ---------------------------------------------------------------------------
 
 export type DesktopResourceId = DesktopAppId | 'browser';
-export type DesktopResourceKind = 'task' | 'read';
-export const DESKTOP_RESOURCE_IDS: readonly DesktopResourceId[] = ['claude', 'codex', 'devin', 'browser'];
+type DesktopResourceKind = 'task' | 'read';
+const DESKTOP_RESOURCE_IDS: readonly DesktopResourceId[] = ['claude', 'codex', 'devin', 'browser'];
 
 export function isDesktopResourceId(value: string): value is DesktopResourceId {
   return (DESKTOP_RESOURCE_IDS as readonly string[]).includes(value);
@@ -241,7 +241,7 @@ function resourceReasons(input: {
   return { can, reasons };
 }
 
-export interface ProbeCapabilitiesOptions {
+interface ProbeCapabilitiesOptions {
   flag?: DesktopctlFlag;
   flagError?: string | null;
   /** The probe still runs when false; `run` answers are just not attempted. Pass false only from tests. */

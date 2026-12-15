@@ -90,7 +90,7 @@ export const REVIEW_BLOCKS_MIN_DAYS = 2;
  * so this covers the whole retained input and truncation is stated,
  * never silent.
  */
-export const REVIEW_BLOCKS_TAIL_BYTES = 8 * 1024 * 1024;
+const REVIEW_BLOCKS_TAIL_BYTES = 8 * 1024 * 1024;
 /**
  * The producer's REVIEW_BODY_MAX (src/core/learn/retro/feed.ts): an
  * input row's body is the bounded factual verdict summary, capped at
@@ -104,7 +104,7 @@ const MAX_REPO_CHARS = 200;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface ReviewBlocksBacklogOptions {
+interface ReviewBlocksBacklogOptions {
   /** Home the default journal resolves under — mirrors learnHome()'s homedir()/.ashlr (default: os.homedir()). */
   homeDir?: string;
   /** Journal path override (default: <homeDir>/.ashlr/learn/retro-input/review-blocks.jsonl). */
@@ -198,7 +198,7 @@ export function parseReviewBlockText(text: string): {
 }
 
 /** One evidence cell's tally: every in-window review-block row on one repository. */
-export interface ReviewBlockCell {
+interface ReviewBlockCell {
   /** Stable cell identity for item ids and dedupe: the owner/repo label. */
   key: string;
   repo: string;

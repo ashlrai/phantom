@@ -170,7 +170,7 @@ export function budgetLine(option: VerseModelOption | null, mode: VerseContextMo
   return budget.autoCompactAt === null ? window : `${window} · compacts ≈${formatTokens(budget.autoCompactAt)}`;
 }
 
-export interface HandoffFit {
+interface HandoffFit {
   verdict: VerseFitVerdict | null;
   /** The handoff text's own estimate (chars / 4). */
   handoffTokens: number;
@@ -393,7 +393,7 @@ export function searchTerms(query: string): string[] {
   return out;
 }
 
-export interface HighlightSegment {
+interface HighlightSegment {
   text: string;
   match: boolean;
 }
@@ -423,7 +423,7 @@ export function highlightSegments(text: string, terms: readonly string[]): Highl
   return out;
 }
 
-export interface SessionSearchGroup {
+interface SessionSearchGroup {
   sessionId: string;
   title: string;
   projectPath: string;

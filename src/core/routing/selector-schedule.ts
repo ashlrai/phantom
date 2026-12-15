@@ -2,8 +2,8 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import type { ScheduleUnit } from '../steward/schedule.js';
 
-export const SELECTOR_LABEL = 'ai.ashlr.phm.selector';
-export const SELECTOR_INTERVAL_SECONDS = 3600;
+const SELECTOR_LABEL = 'ai.ashlr.phm.selector';
+const SELECTOR_INTERVAL_SECONDS = 3600;
 
 const xml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 

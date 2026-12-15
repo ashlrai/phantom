@@ -13,12 +13,12 @@
 import { spawnSync } from 'node:child_process';
 
 export const PHANTOM_PREFLIGHT_ARGS = ['agent', 'doctor', '--json', '--strict'] as const;
-export const PHANTOM_PREFLIGHT_TIMEOUT_MS = 15_000;
+const PHANTOM_PREFLIGHT_TIMEOUT_MS = 15_000;
 const MAX_STDOUT_BYTES = 256 * 1024;
 
 export type PreflightVerdict = 'ready' | 'degraded' | 'blocked' | 'unavailable';
 
-export interface PhantomPreflightResult {
+interface PhantomPreflightResult {
   verdict: PreflightVerdict;
   /** Process exit code, or null when the process did not exit normally. */
   exit: number | null;
@@ -30,7 +30,7 @@ export interface PhantomPreflightResult {
   checkIds: string[];
 }
 
-export interface PreflightRunOutput {
+interface PreflightRunOutput {
   status: number | null;
   stdout: string;
   error?: unknown;

@@ -43,7 +43,7 @@ export interface CoordinationInboxFilterInput {
   contains?: string;
 }
 
-export type CoordinationInboxQuery = { ok: true; filters: CoordinationInboxFilters } | { ok: false };
+type CoordinationInboxQuery = { ok: true; filters: CoordinationInboxFilters } | { ok: false };
 
 function containsNeedle(value: string | undefined): string | null | undefined {
   if (value === undefined) return undefined;

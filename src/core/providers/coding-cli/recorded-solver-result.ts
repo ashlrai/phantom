@@ -60,7 +60,7 @@ export interface RecordedSolverTiming {
   budgetMs: number;
 }
 
-export type RecordedSolverStatus = 'optimal' | 'infeasible' | 'timeout' | 'failed';
+type RecordedSolverStatus = 'optimal' | 'infeasible' | 'timeout' | 'failed';
 
 /** Stable reasons for malformed evidence. Each one names the rejected field. */
 export type RecordedSolverMalformedReason =

@@ -27,7 +27,6 @@ import type {
 } from '../types.js';
 import { resolveEngineSpec } from '../run/engine-registry.js';
 
-export const EXECUTION_IDENTITY_V1_SCHEMA_VERSION = 1 as const;
 const EXECUTION_IDENTITY_V1_MAX_IDENTITIES = 32;
 const EXECUTION_IDENTITY_V1_MAX_CONCURRENT = 32;
 export const EXECUTION_IDENTITY_V1_OBSERVATION_MAX_AGE_MS = 5 * 60_000;
@@ -62,7 +61,7 @@ export function setExecutionIdentityTestHooksForTests(hooks?: ExecutionIdentityT
 
 type ExecutionIdentityDigestV1 = `sha256:${string}`;
 
-export type ExecutionIdentityV1StopReason =
+type ExecutionIdentityV1StopReason =
   | 'feature-not-shadow-only'
   | 'identity-roster-missing'
   | 'identity-roster-limit'
@@ -84,7 +83,7 @@ export type ExecutionIdentityV1StopReason =
   | 'phantom-reference-invalid'
   | 'resource-roster-mismatch';
 
-export type ExecutionIdentityResourceReasonV1 =
+type ExecutionIdentityResourceReasonV1 =
   | 'observation-missing'
   | 'observation-stale'
   | 'observed-open'
@@ -132,7 +131,7 @@ type PrivateRegistryResultV1 =
   | { ok: true; registry: PrivateRegistryV1 }
   | { ok: false; stopReasons: ExecutionIdentityV1StopReason[] };
 
-export type ResolvedExecutionIdentityRuntimeV1 =
+type ResolvedExecutionIdentityRuntimeV1 =
   | {
       ok: true;
       engine: EngineId;
@@ -153,7 +152,7 @@ export interface ExecutionIdentityPublicResourceV1 {
   reason: ExecutionIdentityResourceReasonV1;
 }
 
-export interface ExecutionIdentityShadowAssignmentV1 {
+interface ExecutionIdentityShadowAssignmentV1 {
   workItemDigest: `sha256:${string}`;
   engine: EngineId;
   executionIdentityDigest: ExecutionIdentityDigestV1;
@@ -161,14 +160,14 @@ export interface ExecutionIdentityShadowAssignmentV1 {
   executionAuthority: false;
 }
 
-export interface ExecutionIdentityShadowUnassignedV1 {
+interface ExecutionIdentityShadowUnassignedV1 {
   workItemDigest: `sha256:${string}`;
   engine: EngineId | null;
   reason: 'invalid-work-item' | 'no-trusted-capacity';
 }
 
 export interface ExecutionIdentityShadowStatusV1 {
-  schemaVersion: typeof EXECUTION_IDENTITY_V1_SCHEMA_VERSION;
+  schemaVersion: 1;
   authority: 'shadow-only';
   enabled: boolean;
   shadowOnly: true;
@@ -183,7 +182,7 @@ export interface ExecutionIdentityShadowStatusV1 {
   routingMutation: false;
 }
 
-export interface ExecutionIdentityShadowWorkV1 { id: string; engine: EngineId }
+interface ExecutionIdentityShadowWorkV1 { id: string; engine: EngineId }
 
 interface PrivateStoreOptionsV1 {
   /** Internal/test injection only. This value is never accepted from AshlrConfig. */

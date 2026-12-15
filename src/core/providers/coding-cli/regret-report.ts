@@ -30,11 +30,11 @@ const REGRET_POOL_IDS = [
   'grok-ultra-weekly',
   'metered',
 ] as const;
-export type RegretPoolId = (typeof REGRET_POOL_IDS)[number];
+type RegretPoolId = (typeof REGRET_POOL_IDS)[number];
 
 /** Consumers of the single Grok Ultra weekly limit. They are separate arms, not pools. */
 const REGRET_ULTRA_CONSUMERS = ['orchestrator', 'cloud-agent'] as const;
-export type RegretConsumer = (typeof REGRET_ULTRA_CONSUMERS)[number];
+type RegretConsumer = (typeof REGRET_ULTRA_CONSUMERS)[number];
 
 const REGRET_JOB_KINDS = [
   'coding',
@@ -45,9 +45,9 @@ const REGRET_JOB_KINDS = [
   'review',
   'merge-decision',
 ] as const;
-export type RegretJobKind = (typeof REGRET_JOB_KINDS)[number];
+type RegretJobKind = (typeof REGRET_JOB_KINDS)[number];
 
-export interface RegretScoringConfig {
+interface RegretScoringConfig {
   latencyWeight: number;
   latencyReferenceMs: number;
   tokenWeight: number;
@@ -67,7 +67,7 @@ export interface RegretArmEvidence {
   tokenObservations: number;
 }
 
-export interface RegretOutcomeEvidence {
+interface RegretOutcomeEvidence {
   jobId: string;
   jobType: RegretJobKind;
   poolId: RegretPoolId;
@@ -92,7 +92,7 @@ export interface RegretItem {
   regret: number;
 }
 
-export interface RegretReport {
+interface RegretReport {
   schema: 'fleet.coding-regret.v1';
   source: 'posterior';
   postIssues: false;

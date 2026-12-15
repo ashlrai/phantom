@@ -8,7 +8,7 @@ import { readLedgerLines } from './ledger-lines.js';
 import { yieldTally } from './slot-yield.js';
 import { supplyFamily } from './supply-floor.js';
 
-export type FamilyStats = Pick<FamilyYieldRow, 'family' | 'launches' | 'merged' | 'prs'>;
+type FamilyStats = Pick<FamilyYieldRow, 'family' | 'launches' | 'merged' | 'prs'>;
 function scores(stats: readonly FamilyStats[]) {
   const families = new Map(stats.filter(s => s.launches > 0).map(s => [s.family, s]));
   return (id: string) => {

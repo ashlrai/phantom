@@ -62,7 +62,7 @@ export function quantityStep(fraction: number): number {
 }
 
 /** Steps at or past this are the far half of the ramp from the surface (see quantityInk). */
-export const QUANTITY_INK_FLIP_STEP = 5;
+const QUANTITY_INK_FLIP_STEP = 5;
 
 /**
  * Ink for a number printed ON a quantity cell, chosen by the cell's

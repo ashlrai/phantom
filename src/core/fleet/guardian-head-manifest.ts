@@ -138,7 +138,7 @@ export async function buildGuardianHeadEntry(repo: string, branch?: string): Pro
   };
 }
 
-export interface GuardianHeadOptions extends Omit<GuardianOptions, 'manifest'> {
+interface GuardianHeadOptions extends Omit<GuardianOptions, 'manifest'> {
   /** `--head-of`: absolute repository path whose remote head is verified. */
   repo: string;
   /** `--branch`: remote branch under `origin`; defaults to `origin/HEAD`. */

@@ -4,7 +4,7 @@ import type { DriveJob } from './supervisor.js';
 /** Consecutive empty, nonzero-exit finishes that open a lane's breaker. */
 export const LANE_BREAKER_STREAK = 5;
 
-export type LaneBreakerState = 'closed' | 'open' | 'probing';
+type LaneBreakerState = 'closed' | 'open' | 'probing';
 export interface LaneBreaker {
   pool: string;
   /** closed: pool dispatches. open: held until probeAtMs. probing: a recovery job may run. */

@@ -307,7 +307,7 @@ function precheckParkState(text: string | null): Record<string, unknown> {
 }
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface PrecheckParkIo {
+interface PrecheckParkIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
   /** dispatchd's rd(f[4]) for one prompt cell: full text with universal
@@ -317,7 +317,7 @@ export interface PrecheckParkIo {
   readPrompt?: (path: string) => Promise<string>;
 }
 
-export interface PrecheckParkReadOptions {
+interface PrecheckParkReadOptions {
   /** Evaluation instant in epoch ms; dispatchd's retry_at compares in seconds. */
   now?: number;
   io?: PrecheckParkIo;

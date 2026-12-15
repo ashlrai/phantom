@@ -77,7 +77,7 @@ export function formatDollars(value: number): string {
   return `${v < 0 ? '−' : ''}$${text}`;
 }
 
-export interface CreditsMeterView {
+interface CreditsMeterView {
   /** Remaining, clamped at 0 for the bar (the text says when it went below). */
   value: number;
   max: number | null;
@@ -228,7 +228,7 @@ export function isTerminal(state: CloudTaskState): boolean {
 }
 
 /** In flight: counted by the Fleet chip and the "running" line. */
-export function isInFlight(state: CloudTaskState): boolean {
+function isInFlight(state: CloudTaskState): boolean {
   return state === 'queued' || state === 'launching' || state === 'running';
 }
 
@@ -287,7 +287,7 @@ export interface LaunchDraft {
 
 export type LaunchErrors = Partial<Record<keyof LaunchDraft, string>>;
 
-export type LaunchValidation =
+type LaunchValidation =
   | { ok: true; request: { repo: string; baseBranch?: string; prompt: string } }
   | { ok: false; errors: LaunchErrors };
 
@@ -326,7 +326,7 @@ export interface BudgetForm {
   reserve: string;
 }
 
-export type BudgetFormField = Exclude<keyof BudgetForm, 'selfImprove'>;
+type BudgetFormField = Exclude<keyof BudgetForm, 'selfImprove'>;
 export type BudgetErrors = Partial<Record<BudgetFormField, string>>;
 
 /** Field → label and bounds. Bounds are the form's sanity check; the server clamps as well. */
@@ -373,7 +373,7 @@ export function budgetFormFrom(b: CloudBudgetV1): BudgetForm {
   };
 }
 
-export type BudgetPatch = { ok: true; update: CloudBudgetUpdate; changed: boolean } | { ok: false; errors: BudgetErrors };
+type BudgetPatch = { ok: true; update: CloudBudgetUpdate; changed: boolean } | { ok: false; errors: BudgetErrors };
 
 /**
  * The form as ONE update carrying only what changed — so two people editing
@@ -414,7 +414,7 @@ export function budgetPatch(form: BudgetForm, current: CloudBudgetV1): BudgetPat
 // The composer's "Run in cloud"
 // ---------------------------------------------------------------------------
 
-export interface RunInCloudInputs {
+interface RunInCloudInputs {
   /** The cloud overview, or null when the route did not answer. */
   overview: { seat: CloudSeatStatus; budget: CloudBudgetView } | null;
   /** Why the overview is missing, when it is. */

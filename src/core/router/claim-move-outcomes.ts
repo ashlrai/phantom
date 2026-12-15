@@ -126,9 +126,9 @@ export const CLAIM_MOVE_OUTCOMES_MAX_CELLS = 128;
  * today — so the cap only bounds a pathological ledger or future
  * vocabulary growth, never the honest reasons.
  */
-export const CLAIM_MOVE_REASON_MAX = 16;
+const CLAIM_MOVE_REASON_MAX = 16;
 
-export interface ClaimMoveReasonTally {
+interface ClaimMoveReasonTally {
   /** The recorded `lane_override` code verbatim in the bounded lowercase shape. */
   reason: string;
   /** Outcomes in the cell whose standing claim recorded this override reason. */

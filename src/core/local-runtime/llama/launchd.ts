@@ -50,7 +50,7 @@ export function escapeXml(value: string): string {
 }
 
 /** Everything the plist needs. Kept explicit so generation stays pure. */
-export interface LaunchAgentSpec {
+interface LaunchAgentSpec {
   /** Absolute llama-server path. */
   binPath: string;
   /** argv after argv[0]. */
@@ -196,7 +196,7 @@ exec ${shQuote(spec.binPath)} -m "$MODEL"${rest.length > 0 ? ` ${rest.map(shQuot
 }
 
 /** Common plist fields shared by the llama-server and Anthropic proxy jobs. */
-export interface LaunchAgentPlistFields {
+interface LaunchAgentPlistFields {
   label: string; shimPath: string; workingDirectory: string; stdoutLog: string; stderrLog: string;
 }
 
@@ -306,7 +306,7 @@ export interface LaunchAgentMutation {
 }
 
 /** Parameters shared by `installLaunchAgent` and `installAnthropicProxyAgent`. */
-export interface ManagedLaunchAgentInstall {
+interface ManagedLaunchAgentInstall {
   label: string; plistPath: string; shimPath: string; shimContent: string; plistContent: string;
   afterWrite?: () => void; writeErrorSubject: string; loadedDetail: string; unloadedDetail: string;
 }
@@ -366,7 +366,7 @@ export function installManagedLaunchAgent(opts: ManagedLaunchAgentInstall): Laun
 }
 
 /** Parameters shared by `uninstallLaunchAgent` and `uninstallAnthropicProxyAgent`. */
-export interface ManagedLaunchAgentUninstall {
+interface ManagedLaunchAgentUninstall {
   label: string; plistPath: string; shimPath: string; extraRemovePaths?: readonly string[];
   removeErrorSubject: string; removedDetail: string; absentDetail: string;
 }

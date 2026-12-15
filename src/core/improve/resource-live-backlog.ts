@@ -137,13 +137,13 @@ export const RESOURCE_LIVE_OVERDUE_MS = 3 * IDLE_POLL_MS;
 /** next_poll_at may lead generated_at by about one idle interval plus tick slack; triple it as the anomaly bound. */
 export const RESOURCE_LIVE_SCHEDULE_LEAD_MAX_MS = 3 * IDLE_POLL_MS;
 /** generated_at bound for "the loop is alive": ~3 idle cycles covers scheduling slack and a slow tick. */
-export const RESOURCE_LIVE_SIDECAR_FRESH_MS = 3 * IDLE_POLL_MS;
+const RESOURCE_LIVE_SIDECAR_FRESH_MS = 3 * IDLE_POLL_MS;
 /** Verified-evidence gap that counts as dark outright. */
-export const RESOURCE_LIVE_DARK_MS = 24 * 3_600_000;
+const RESOURCE_LIVE_DARK_MS = 24 * 3_600_000;
 /** Shorter gap that still counts while the allowance is being polled and failing now. */
-export const RESOURCE_LIVE_RECENT_DARK_MS = 2 * 3_600_000;
+const RESOURCE_LIVE_RECENT_DARK_MS = 2 * 3_600_000;
 /** last_polled_at bound for "still being polled" — covers the idle cadence plus tick slack. */
-export const RESOURCE_LIVE_POLL_FRESH_MS = 45 * 60_000;
+const RESOURCE_LIVE_POLL_FRESH_MS = 45 * 60_000;
 /** Allowance cells per call — the catalog is ~20 rows; four keeps one refresh from flooding the backlog. */
 export const RESOURCE_LIVE_MAX_ALLOWANCE_ITEMS = 4;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -151,7 +151,7 @@ const MAX_TITLE_CHARS = 200;
 /** Recorded schema strings are untrusted; flatten, scrub and cap before quoting. */
 const MAX_SCHEMA_CHARS = 64;
 
-export interface ResourceLiveBacklogItemsOptions {
+interface ResourceLiveBacklogItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding state/resource-live*.json; $ASHLR_RUNS_DIR wins when non-empty, else ~/.ashlr-runs. */

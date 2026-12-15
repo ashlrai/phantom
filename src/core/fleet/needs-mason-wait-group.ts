@@ -3,9 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { NEEDS_WAIT_ID, NEEDS_WAIT_MAX_MS, waitNeedsMason, type NeedsWaitStatus } from './needs-mason-wait.js';
 
 export const NEEDS_WAIT_GROUP_MAX_IDS = 32;
-export type NeedsWaitGroupOutcome = NeedsWaitStatus;
-export interface NeedsWaitGroupItem { id: string; status: NeedsWaitStatus }
-export interface NeedsWaitGroupResult { outcome: NeedsWaitGroupOutcome; items: NeedsWaitGroupItem[] }
+type NeedsWaitGroupOutcome = NeedsWaitStatus;
+interface NeedsWaitGroupItem { id: string; status: NeedsWaitStatus }
+interface NeedsWaitGroupResult { outcome: NeedsWaitGroupOutcome; items: NeedsWaitGroupItem[] }
 
 export interface NeedsWaitGroupOptions {
   ids: string[]; timeoutMs: number; pollMs: number; runsDir?: string;

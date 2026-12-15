@@ -17,15 +17,15 @@ import {
   type DoneContractSource, type DonePlan, type DonePlanError,
 } from './done-contract-plan.js';
 
-export const DONE_EVALUATION_SCHEMA = 'done-contract.evaluation.v1' as const;
+const DONE_EVALUATION_SCHEMA = 'done-contract.evaluation.v1' as const;
 /** Cap on the summed wall time of all checks; checks past it are reported as timeouts, not run. */
-export const MAX_TOTAL_MS = 3_600_000;
+const MAX_TOTAL_MS = 3_600_000;
 
 export type CheckOutcome = 'passed' | 'failed' | 'timeout' | 'error' | 'unresolved' | 'rejected';
 export type AcceptanceStatus = 'proven' | 'attested' | 'unproven' | 'manual' | 'optional-unmet';
-export type DoneVerdict = 'passed' | 'passed-manual-pending' | 'failed';
+type DoneVerdict = 'passed' | 'passed-manual-pending' | 'failed';
 
-export interface DoneRunResult { status: number | null; error?: { code?: string } | null }
+interface DoneRunResult { status: number | null; error?: { code?: string } | null }
 /** argv array, confined absolute cwd, time bound. Must not surface child output. */
 export type DoneRunner = (argv: readonly string[], cwd: string, timeoutMs: number) => DoneRunResult;
 
@@ -34,7 +34,7 @@ const defaultRunner: DoneRunner = (argv, cwd, timeoutMs) => {
   return { status: r.status, error: r.error ? { code: (r.error as NodeJS.ErrnoException).code } : null };
 };
 
-export interface DoneCheckResult {
+interface DoneCheckResult {
   id: string;
   from: 'floor-check' | 'floor-command' | 'verify';
   required: boolean;
@@ -43,8 +43,8 @@ export interface DoneCheckResult {
   exitCode: number | null;
   secs: number;
 }
-export interface DoneAcceptanceResult { id: string; text: string; required: boolean; evidence: string; status: AcceptanceStatus; detail: string }
-export interface DoneEvaluation {
+interface DoneAcceptanceResult { id: string; text: string; required: boolean; evidence: string; status: AcceptanceStatus; detail: string }
+interface DoneEvaluation {
   schema: typeof DONE_EVALUATION_SCHEMA;
   verdict: DoneVerdict;
   pass: boolean;

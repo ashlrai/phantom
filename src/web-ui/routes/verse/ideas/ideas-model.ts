@@ -37,9 +37,9 @@ export interface RepoGroup {
 }
 
 export const UNASSIGNED = 'unassigned';
-export const UNKNOWN_SOURCE = 'unknown';
-export const NUDGE_MIN_ROWS = 10;
-export const NUDGE_SHARE = 0.8;
+const UNKNOWN_SOURCE = 'unknown';
+const NUDGE_MIN_ROWS = 10;
+const NUDGE_SHARE = 0.8;
 
 const text = (value: unknown): string | undefined =>
   typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
@@ -100,7 +100,7 @@ export function ideasHeadline(rows: readonly IdeaRow[]): string {
   return `${rows.length} candidate${rows.length === 1 ? '' : 's'} across ${repos} repo${repos === 1 ? '' : 's'}. Top: ${top.title}`;
 }
 
-export interface SourceCounts {
+interface SourceCounts {
   /** Most common first; ties by name. */
   counts: { source: string; count: number }[];
   /** Set when one source dominates a big enough list; computed from data only. */

@@ -87,7 +87,7 @@ import type { AttentionEvalReport } from '../eval/attention.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const ATTENTION_REPORT_MAX_ITEMS = 2;
+const ATTENTION_REPORT_MAX_ITEMS = 2;
 const ATTENTION_REPORT_ITEM_HARD_MAX = 25;
 /**
  * Newest saved reports the fold retains for streak and recurrence
@@ -96,7 +96,7 @@ const ATTENTION_REPORT_ITEM_HARD_MAX = 25;
  */
 export const ATTENTION_REPORT_WINDOW = 12;
 /** Future-skew allowance on report timestamps, the sibling feeds' one-minute tolerance for same-host clock drift. */
-export const ATTENTION_REPORT_FUTURE_SKEW_MS = 60_000;
+const ATTENTION_REPORT_FUTURE_SKEW_MS = 60_000;
 /** The fleet's own repository label: attention evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -142,7 +142,7 @@ export interface AttentionReportSummary {
 }
 
 /** The fold's measured evidence; every count is over the retained store only. */
-export interface AttentionReportEvidence {
+interface AttentionReportEvidence {
   /** Schema-valid reports the store returned (all of them, not just retained). */
   reports: number;
   /** Reports inside the fold window after skew exclusion. */
@@ -312,7 +312,7 @@ function attentionReportItem(id: string, title: string, prompt: string, repo: st
   };
 }
 
-export interface AttentionReportItemsOptions {
+interface AttentionReportItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Eval state root override (default: resolveEvalRoot — ASHLR_HOME else ~/.ashlr). */

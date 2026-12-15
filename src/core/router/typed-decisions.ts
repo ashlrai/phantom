@@ -134,9 +134,9 @@ export function typedDecisionSampleFrom(raw: unknown): TypedDecisionSample | nul
   return { ts, status: 'observed', decision, row: raw };
 }
 
-export interface TypedTally { key: string; decisions: number }
+interface TypedTally { key: string; decisions: number }
 
-export interface TypedMetricSummary {
+interface TypedMetricSummary {
   /** Observed rows carrying a well-formed recorded figure. */
   known: number;
   mean: number | null;

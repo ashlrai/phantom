@@ -55,9 +55,9 @@ export interface IncidentEntry {
   count: number;
   receiptedAt?: string;
 }
-export interface IncidentLedger { schema: 'incident.v1'; entries: IncidentEntry[]; admissions: Array<{ at: string; repo: string; severity: Severity }> }
+interface IncidentLedger { schema: 'incident.v1'; entries: IncidentEntry[]; admissions: Array<{ at: string; repo: string; severity: Severity }> }
 
-export type IngestResult =
+type IngestResult =
   | { status: 'enqueued'; jobId: string; severity: Severity; fingerprint: string; regression: boolean }
   | { status: 'duplicate'; jobId: string; severity: Severity; fingerprint: string }
   | { status: 'observed'; severity: Severity; fingerprint: string }
@@ -65,7 +65,7 @@ export type IngestResult =
   | { status: 'plan-limit'; resetAt: string | null; fingerprint: string; reason: string }
   | { status: 'invalid'; reason: string };
 
-export interface IncidentLimits {
+interface IncidentLimits {
   /** Soft caps; sev1 skips the per-repo cap and may use the global hard cap. */
   perRepoPerHour: number;
   globalPerHour: number;
@@ -75,7 +75,7 @@ export interface IncidentLimits {
 }
 export const DEFAULT_LIMITS: IncidentLimits = { perRepoPerHour: 2, globalPerHour: 6, globalHardPerHour: 12, reopenWindowMs: 24 * 3_600_000 };
 
-export type NotifyResult = 'sent' | 'skipped' | 'failed';
+type NotifyResult = 'sent' | 'skipped' | 'failed';
 export interface IncidentDeps {
   store: QueueStore;
   /** Ledger directory; defaults beside the queue under ~/.ashlr-runs/incidents. */

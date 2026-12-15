@@ -11,7 +11,7 @@ import type { ReactNode } from 'react';
 import './chart-tokens.css';
 import styles from './ChartContainer.module.css';
 
-export interface ChartContainerProps {
+interface ChartContainerProps {
   title: string;
   description?: string;
   /** A short, honest note about a known limitation of the data behind this

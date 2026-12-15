@@ -93,12 +93,12 @@ import { readPrivateFileTailCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the six-verb vocabulary plus the volume cell stays well under this. */
-export const FLEET_ACT_MAX_ITEMS = 8;
+const FLEET_ACT_MAX_ITEMS = 8;
 const FLEET_ACT_ITEM_HARD_MAX = 16;
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the journal stamps ISO `at`. */
 export const FLEET_ACT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bounded tail of the append-only journal — ~1 MiB covers thousands of intents, far past plausible manual volume. */
-export const FLEET_ACT_TAIL_BYTES = 1024 * 1024;
+const FLEET_ACT_TAIL_BYTES = 1024 * 1024;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const FLEET_ACT_FUTURE_SKEW_MS = 300_000;
 /** Intents one verb needs inside the window before its proposals read as recurring. */
@@ -126,7 +126,7 @@ const MAX_TARGET_REL_CHARS = 80;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface ActionIntentsItemsOptions {
+interface ActionIntentsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the writer resolves its two confinement roots from (default: os.homedir()). */
@@ -207,7 +207,7 @@ interface VerbCell {
   lastMs: number | null;
 }
 
-export interface ActionIntentsFold {
+interface ActionIntentsFold {
   /** Valid in-window intent rows (rows that passed the producer contract). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -290,7 +290,7 @@ export function foldActionJournal(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface ActionIntentCell {
+interface ActionIntentCell {
   kind: 'verb' | 'volume';
   /** The verb for kind 'verb'; null for the cross-verb volume cell. */
   verb: FleetActVerb | null;

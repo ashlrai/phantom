@@ -2,7 +2,7 @@
 import { assertRepo, defaultGh, type Gh } from '../autopilot/github.js';
 
 export type CiRunLite = { id: number; name: string; event: string; headBranch: string; prNumber: number | null; status: string; conclusion: string | null; createdAt: string; htmlUrl: string };
-export type CiFailureClass = 'bind-artifact' | 'code' | null;
+type CiFailureClass = 'bind-artifact' | 'code' | null;
 type Job = { name: string; conclusion: string | null; steps: Array<{ name: string; conclusion: string | null }> };
 export interface CiRunFactsV1 {
   v: 1; generatedAt: string; repo: string | null; windowHours: number; available: boolean; reason: string | null; total: number;

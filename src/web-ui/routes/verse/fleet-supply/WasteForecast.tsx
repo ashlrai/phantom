@@ -18,7 +18,7 @@ import styles from './waste-forecast.module.css';
 const perWorker = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 });
 const BADGE_TONE = { bad: 'danger', warn: 'warning', ok: 'success' } as const;
 
-export interface WasteForecastRowsProps {
+interface WasteForecastRowsProps {
   forecasts: readonly { forecast: WasteForecast; lane: ResourceLaneRow }[];
   /** The live lanes from `phm fleet runs`: running, target and hold, for the target that would use the window. */
   rows: readonly LaneSupply[];

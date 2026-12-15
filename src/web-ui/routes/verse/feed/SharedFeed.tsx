@@ -18,7 +18,7 @@ import { isSharedFeedReport, sharedLink } from './feed-model.js';
 import styles from './feed.module.css';
 import compact from '../../../components/layout/compact-view.module.css';
 
-export const FEED_PAGE = 30;
+const FEED_PAGE = 30;
 const LABEL: Record<FeedKind, string> = { merged: 'Merged', released: 'Released', failed: 'Failed', lane: 'Lanes', incident: 'Incidents', leader: 'Leader' };
 const ICON: Record<FeedKind, string> = { merged: '✓', released: '★', failed: '✕', lane: '⏸', incident: '!', leader: '✎' };
 const SOURCE: Record<string, string> = { jobs: 'jobs', events: 'fleet events', leader: 'Leader replies', merges: 'merges', releases: 'releases', main: 'main status' };

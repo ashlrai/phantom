@@ -74,7 +74,7 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is bounded by the reason vocabulary's recurrence, not by tick count. */
-export const DISPATCH_FUNNEL_MAX_ITEMS = 8;
+const DISPATCH_FUNNEL_MAX_ITEMS = 8;
 const DISPATCH_FUNNEL_ITEM_HARD_MAX = 25;
 /**
  * Ticks inside the retained window a cell needs before it counts as
@@ -83,7 +83,7 @@ const DISPATCH_FUNNEL_ITEM_HARD_MAX = 25;
  */
 export const DISPATCH_FUNNEL_RECURRING = 3;
 /** Evidence window: the daemon ticks far more often than this, so it covers the whole retained history of a live install. */
-export const DISPATCH_FUNNEL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DISPATCH_FUNNEL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** daemon.json is metadata-only state; 4 MiB is many times the realistic size (100 ticks × bounded ledgers). */
 const DISPATCH_FUNNEL_MAX_STATE_BYTES = 4 * 1024 * 1024;
 /** The writer caps ticks at 100; the fold re-caps defensively. */
@@ -116,7 +116,7 @@ const DAEMON_STATE_RELATIVE = 'daemon.json';
  */
 const SUPPRESSED_REASON_KEYS: ReadonlySet<string> = new Set(['dispatched', 'proposal-created', 'task-error']);
 
-export interface DispatchFunnelItemsOptions {
+interface DispatchFunnelItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the state file (default: ~/.ashlr, daemonStatePath()'s own resolution — ASHLR_HOME does not relocate daemon.json). */
@@ -172,7 +172,7 @@ function reasonKeyOf(reason: string): string {
 // Tolerant fold of daemon.json's ticks[] dispatch-funnel summaries
 // ---------------------------------------------------------------------------
 
-export interface DispatchFunnelCell {
+interface DispatchFunnelCell {
   kind: 'dispatch-errors' | 'reason' | 'drain-stalled' | 'drain-capped';
   /** Cell discriminator: the normalized reason key or the drain mode. */
   mode?: string;
@@ -193,7 +193,7 @@ export interface DispatchFunnelCell {
   lastSeen: string;
 }
 
-export interface DispatchFunnelFold {
+interface DispatchFunnelFold {
   /** In-window ticks the fold consumed. */
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */

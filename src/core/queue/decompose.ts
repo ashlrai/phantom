@@ -86,7 +86,7 @@ export interface SpawnResult {
   duplicates: string[];
 }
 
-export type SpawnRejectCode =
+type SpawnRejectCode =
   | 'invalid-document' | 'unknown-parent' | 'parent-not-active' | 'owner-mismatch'
   | 'depth-cap' | 'children-cap' | 'rate-limited'
   | 'tier-escalation' | 'priority-escalation' | 'pool-routing'
@@ -197,14 +197,14 @@ function effectiveDepth(job: QueueJob, byId: ReadonlyMap<string, QueueJob>): num
   return Math.max(job.depth ?? 0, hops);
 }
 
-export interface SpawnEvidence {
+interface SpawnEvidence {
   /** Proposals this parent already consumed inside the rate window. */
   proposalsInWindow?: number;
   /** MERGED-outcome job ids from the metrics ledger — dedup vs landed work. */
   mergedIds?: ReadonlySet<string>;
 }
 
-export interface SpawnPlan {
+interface SpawnPlan {
   parent: string;
   /** PROPOSED jobs to append, in proposal order. */
   jobs: QueueJob[];

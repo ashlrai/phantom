@@ -17,7 +17,7 @@ import {
 
 const COMMAND = 'phm fleet kept';
 
-export interface FleetKeptErrorV1 {
+interface FleetKeptErrorV1 {
   schema: typeof FLEET_KEPT_SCHEMA;
   readOnly: true;
   error: string;

@@ -75,7 +75,7 @@ export const REPO_SHARE_WINDOW_HOURS = 168;
  * so this covers the recent decision stream and prompts state any
  * truncation as a lower bound.
  */
-export const REPO_SHARE_TAIL_BYTES = 32 * 1024 * 1024;
+const REPO_SHARE_TAIL_BYTES = 32 * 1024 * 1024;
 /** Future-skew allowance on row timestamps, the sibling folds' convention. */
 const REPO_SHARE_FUTURE_SKEW_SECONDS = 300;
 /** Share rows are change-triggered; three recorded decisions carrying the code is the recurrence bar... */
@@ -124,7 +124,7 @@ const CODE_LABELS: Record<string, string> = {
   'site_freshness_stale': 'site freshness stale',
 };
 
-export interface RepoShareBacklogOptions {
+interface RepoShareBacklogOptions {
   /** Runs dir holding metrics/work-market.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Home for the default runs dir (default: os.homedir()). */
@@ -170,7 +170,7 @@ interface ShareCell {
   lastMs: number | null;
 }
 
-export interface ShareFold {
+interface ShareFold {
   /** Valid in-window repo_share rows (rows that passed the producer contract). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -260,7 +260,7 @@ export function foldShareJournal(text: string, nowMs: number, windowHours: numbe
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface ShareBacklogCell {
+interface ShareBacklogCell {
   repo: string;
   code: string;
   /** Recorded share rows carrying the code inside the window. */

@@ -88,7 +88,7 @@ export type AuthorityStatusWithLadder = AuthorityStatusV1 & { ladder: AutonomyLa
 
 export type ShadowDecisionOutcome = 'would-merge' | 'merged' | 'refused' | 'owner-lane' | 'waiting' | 'in-progress';
 
-export interface ShadowGateVerdictV1 {
+interface ShadowGateVerdictV1 {
   gate: GateId;
   verdict: GateVerdict;
   /** Stable machine reason (`protected-path`, `risk-over-cap`…). */
@@ -154,7 +154,7 @@ export const LEDGER_DECISIONS_VIEW = 'decisions';
 const GATES: readonly GateId[] = ['G0', 'G1', 'G1b', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7'];
 
 /** The ledger kinds the decisions view reads. */
-export const DECISION_LEDGER_KINDS = [
+const DECISION_LEDGER_KINDS = [
   'grant:accepted',
   'rollout:advanced',
   'rollout:regressed',
@@ -419,11 +419,11 @@ export function shadowDecisionsFromLedger(
 // ---------------------------------------------------------------------------
 
 /** How many ledger rows the decisions view reads at most (newest). */
-export const DECISIONS_ROW_CAP = 4_000;
+const DECISIONS_ROW_CAP = 4_000;
 
 let decisionsCache: { key: string; limit: number; value: ShadowDecisionsV1 } | null = null;
 
-export interface ShadowDecisionsDeps {
+interface ShadowDecisionsDeps {
   readLedger: (opts: { kinds: readonly LedgerEntry['kind'][]; limit: number }) => Promise<LedgerReadResult>;
   /**
    * The ledger head as the status evaluation already knows it (cheap), or

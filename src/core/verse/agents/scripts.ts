@@ -28,7 +28,7 @@ import type { ScriptKind, WorkspaceEnv } from './types.js';
 
 const LOG_MAX_BYTES = 256 * 1024;
 
-export interface ScriptStartInput {
+interface ScriptStartInput {
   runId: string;
   kind: ScriptKind;
   name: string;
@@ -86,7 +86,7 @@ interface ProcRun {
   status: ScriptStatus;
 }
 
-export interface ScriptLauncherDeps {
+interface ScriptLauncherDeps {
   /** The Terminal manager (lazily resolved; null = no built-in terminal in this server). */
   terminal?: () => Promise<TerminalLike | null>;
   spawnChild?: typeof spawn;
@@ -101,7 +101,7 @@ async function defaultTerminal(): Promise<TerminalLike | null> {
   }
 }
 
-export function createScriptLauncher(deps: ScriptLauncherDeps = {}): ScriptLauncher {
+function createScriptLauncher(deps: ScriptLauncherDeps = {}): ScriptLauncher {
   const terminalOf = deps.terminal ?? defaultTerminal;
   const spawnChild = deps.spawnChild ?? spawn;
   const tabs = new Map<string, { tabId: string; manager: TerminalLike; kind: ScriptKind }>();

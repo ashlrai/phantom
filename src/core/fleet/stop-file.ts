@@ -18,8 +18,8 @@ export const STOP_MARK = '# auto:phm-yield';
 export const STOP_TTL_HOURS = 24;
 export const STOP_TTL_MAX_HOURS = 72;
 
-export interface StopRow { pattern: string; until: number; reason: string; auto: boolean }
-export interface StopEmit { family: string; pattern: string; until: number; reason: string }
+interface StopRow { pattern: string; until: number; reason: string; auto: boolean }
+interface StopEmit { family: string; pattern: string; until: number; reason: string }
 /** One line of the "Stopped families" list. `family` is the pattern for a hand-written row. */
 export interface StoppedFamily { family: string; why: string; until: number; expires_in_s: number; auto: boolean }
 
@@ -80,7 +80,7 @@ export function parseStopFile(text: string): StopRow[] {
   return lines.flatMap((line, i) => { const row = parseRow(line); return row ? [{ ...row, auto: lines[i + 1]?.trim() === STOP_MARK }] : []; });
 }
 
-export interface StopFilePlan { text: string; kept_hand: number; kept_auto: number; dropped_expired: number }
+interface StopFilePlan { text: string; kept_hand: number; kept_auto: number; dropped_expired: number }
 
 /**
  * The next file text. Hand-written lines stay exactly as they are. Tool rows are rebuilt: expired ones go,

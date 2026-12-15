@@ -4,12 +4,12 @@ import { join } from 'node:path';
 
 const NOTE_GROUPS = ['New', 'Improved', 'Fixed', 'Internal'] as const;
 type NoteGroup = typeof NOTE_GROUPS[number];
-export interface ReleaseChange { text: string; prs: number[]; commits: string[] }
+interface ReleaseChange { text: string; prs: number[]; commits: string[] }
 /** The plain headings a reader sees, in reading order. At most six, so the notes stay short. */
-export type NoteHeading = 'New in the app' | 'Phone' | 'Fleet and speed' | 'Fixes' | 'Docs' | 'Under the hood';
+type NoteHeading = 'New in the app' | 'Phone' | 'Fleet and speed' | 'Fixes' | 'Docs' | 'Under the hood';
 const NOTE_HEADINGS: readonly NoteHeading[] = ['New in the app', 'Phone', 'Fleet and speed', 'Fixes', 'Docs', 'Under the hood'];
 /** One reader-facing sentence. `count` is how many near-identical changes it stands for; PR numbers live here, never in `text`. */
-export interface NoteLine { text: string; count: number; prs: number[] }
+interface NoteLine { text: string; count: number; prs: number[] }
 export interface NoteSection { heading: NoteHeading; lines: NoteLine[] }
 export interface ReleaseNotes {
   schema: 'phantom.release-notes.v1'; since: string; head: string; summary: string[];

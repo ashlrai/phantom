@@ -15,15 +15,15 @@ import { join } from 'node:path';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export const LIBRARY_PIN_KINDS = ['memory', 'bus', 'file', 'note'] as const;
+const LIBRARY_PIN_KINDS = ['memory', 'bus', 'file', 'note'] as const;
 export type LibraryPinKind = (typeof LIBRARY_PIN_KINDS)[number];
 export const LIBRARY_PINS_MAX = 50;
-export const LIBRARY_PIN_TITLE_MAX = 160;
-export const LIBRARY_PIN_REF_MAX = 512;
+const LIBRARY_PIN_TITLE_MAX = 160;
+const LIBRARY_PIN_REF_MAX = 512;
 const STORE_MAX_BYTES = 256 * 1024;
 
 export interface LibraryPin { id: string; kind: LibraryPinKind; ref: string; title: string; pinnedAt: string }
-export interface LibraryPinInput { kind: string; ref: string; title: string }
+interface LibraryPinInput { kind: string; ref: string; title: string }
 export interface LibraryPinsOptions { home?: string; now?: () => number }
 
 export class LibraryPinError extends Error {}
@@ -77,7 +77,7 @@ function field(value: unknown, name: string, max: number): string {
 }
 
 /** Validate untrusted input; throws LibraryPinError with a sentence the caller can show. */
-export function parsePinInput(input: Partial<LibraryPinInput>): LibraryPinInput & { kind: LibraryPinKind } {
+function parsePinInput(input: Partial<LibraryPinInput>): LibraryPinInput & { kind: LibraryPinKind } {
   if (!(LIBRARY_PIN_KINDS as readonly unknown[]).includes(input.kind)) throw new LibraryPinError(`kind must be one of ${LIBRARY_PIN_KINDS.join(', ')}.`);
   return { kind: input.kind as LibraryPinKind, ref: field(input.ref, 'ref', LIBRARY_PIN_REF_MAX), title: field(input.title, 'title', LIBRARY_PIN_TITLE_MAX) };
 }

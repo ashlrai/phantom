@@ -31,7 +31,7 @@ export const AGENT_OS_LOCAL_CONTAINER_DISPATCH_SCOPE_V1 = Object.freeze({
   externalMutation: false as const,
 });
 
-export const AGENT_OS_LOCAL_CONTAINER_DISPATCH_RESULT_NO_AUTHORITY_V1 = Object.freeze({
+const AGENT_OS_LOCAL_CONTAINER_DISPATCH_RESULT_NO_AUTHORITY_V1 = Object.freeze({
   authority: 'verification-only' as const,
   executionAuthority: false as const,
   effectAuthority: false as const,
@@ -83,7 +83,7 @@ export interface AgentOsLocalContainerDispatchPermitVerifierV1 {
   }>): boolean;
 }
 
-export type AgentOsLocalContainerDispatchPermitReasonV1 =
+type AgentOsLocalContainerDispatchPermitReasonV1 =
   | 'permit-verified'
   | 'invalid-input'
   | 'invalid-permit'
@@ -95,7 +95,7 @@ export type AgentOsLocalContainerDispatchPermitReasonV1 =
   | 'signature-invalid'
   | 'verifier-mutated-input';
 
-export interface AgentOsLocalContainerDispatchPermitInspectionV1
+interface AgentOsLocalContainerDispatchPermitInspectionV1
   extends Readonly<typeof AGENT_OS_LOCAL_CONTAINER_DISPATCH_RESULT_NO_AUTHORITY_V1> {
   state: 'verified' | 'withheld';
   reason: AgentOsLocalContainerDispatchPermitReasonV1;

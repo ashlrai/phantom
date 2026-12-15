@@ -10,7 +10,7 @@ import { ledgerEventName, ledgerJobId } from './empty-cause.js';
 import type { ProcessRow } from './host-load.js';
 
 export interface LeftoverEvidence { worktreeRoot: string; cwds: ReadonlyMap<number, string>; liveJobs: ReadonlyMap<string, boolean | null> }
-export interface LeftoverProcess { pid: number; job: string; tool: string; cpu: number; ageSeconds: number | null }
+interface LeftoverProcess { pid: number; job: string; tool: string; cpu: number; ageSeconds: number | null }
 export const processTool = (command: string): string =>
   scrubSecrets(basename(command.trim().split(/\s+/)[0]!)).replace(/[^\w.+-]/g, '').slice(0, 64) || 'unknown';
 export const leftoverJob = (cwd: string, root: string): string | undefined =>

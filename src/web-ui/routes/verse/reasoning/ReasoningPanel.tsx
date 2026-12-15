@@ -21,7 +21,7 @@ import type { TurnBlock } from '../chat/turn-model.js';
 import { buildReasoningTrail, reasoningTotals } from './reasoning-model.js';
 import styles from './reasoning.module.css';
 
-export interface ReasoningPanelProps {
+interface ReasoningPanelProps {
   turns: readonly TurnBlock[];
   /** The seat's engine, for the honest "not shared" wording. */
   engine?: string | null;

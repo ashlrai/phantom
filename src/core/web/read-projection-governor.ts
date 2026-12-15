@@ -27,7 +27,7 @@
 import { ReadProjectionError } from './bounded-read-worker.js';
 import type { ReadProjectionKind, ReadProjectionPayloads, ReadProjectionReader, ReadProjectionResults } from './read-projections.js';
 
-export interface ReadProjectionGovernorOptions {
+interface ReadProjectionGovernorOptions {
   /** Monotonic clock in ms. Default `performance.now`. */
   now?: () => number;
   /** Fresh window = multiplier × last build cost. Default 9 (≤10 % duty per projection). */
@@ -44,7 +44,7 @@ export interface ReadProjectionGovernorOptions {
   maxEntries?: number;
 }
 
-export interface ReadProjectionGovernorStats {
+interface ReadProjectionGovernorStats {
   /** Builds requested from the underlying reader. */
   builds: number;
   /** Reads answered from a fresh value. */
@@ -55,7 +55,7 @@ export interface ReadProjectionGovernorStats {
   backoffRejections: number;
 }
 
-export interface GovernedReadProjectionReader extends ReadProjectionReader {
+interface GovernedReadProjectionReader extends ReadProjectionReader {
   stats(): ReadProjectionGovernorStats;
 }
 

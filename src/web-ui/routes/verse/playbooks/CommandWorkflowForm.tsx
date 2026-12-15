@@ -19,7 +19,7 @@ import { Button } from '../../../components/primitives/Button.js';
 import { Input } from '../../../components/primitives/Input.js';
 import styles from './Playbooks.module.css';
 
-export interface CommandWorkflowFormProps {
+interface CommandWorkflowFormProps {
   name: string;
   template: string;
   params: readonly CommandParam[];

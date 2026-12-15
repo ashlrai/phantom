@@ -63,7 +63,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is small closed vocabularies. */
-export const RATE_LIMIT_BACKLOG_MAX_ITEMS = 12;
+const RATE_LIMIT_BACKLOG_MAX_ITEMS = 12;
 const RATE_LIMIT_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RATE_LIMIT_WINDOW_HOURS = 168;
@@ -74,7 +74,7 @@ export const RATE_LIMIT_MIN_DAYS = 2;
 /** ...and at least this many distinct provider reset windows, so one exhausted window re-sampled cannot mint a pattern. */
 export const RATE_LIMIT_MIN_WINDOWS = 2;
 /** utilization >= 1: the provider reports the window fully consumed (resource-monitor's 'exhausted' boundary). */
-export const RATE_LIMIT_EXHAUSTED_UTILIZATION = 1;
+const RATE_LIMIT_EXHAUSTED_UTILIZATION = 1;
 /** utilization >= 0.75: the monitor's 'near' band (usedPct >= 75) — sustained pressure below the wall. */
 export const RATE_LIMIT_NEAR_UTILIZATION = 0.75;
 /** The fleet's own repository label: rate-limit evidence is this install's machinery, never another target's. */
@@ -92,9 +92,9 @@ const MAX_PROMPT_DAYS = 4;
 /** The writer's sanitizeLabel already bounds these to [A-Za-z0-9_.:-]; the shape check is defense in depth. */
 const SAFE_LABEL = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/;
 
-export type RateLimitTier = 'exhausted' | 'near-limit';
+type RateLimitTier = 'exhausted' | 'near-limit';
 
-export interface RateLimitItemsOptions {
+interface RateLimitItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: claudeRateLimitEventsPath(), the writer's own ~/.ashlr/fabric path). */
@@ -127,7 +127,7 @@ const isoOrNull = (ms: number | null): string | null => ms === null ? null : new
 // ---------------------------------------------------------------------------
 
 /** Per-cell in-window fold before the recurring bars apply. */
-export interface RateLimitCellFold {
+interface RateLimitCellFold {
   rateLimitType: string;
   tier: RateLimitTier;
   /** In-window adverse rows for this (type, tier). */
@@ -144,7 +144,7 @@ export interface RateLimitCellFold {
   lastMs: number | null;
 }
 
-export interface RateLimitFold {
+interface RateLimitFold {
   /** In-window parsed rate_limit_event records — the share denominator the prompts quote. */
   events: number;
   cells: Map<string, RateLimitCellFold>;
@@ -225,7 +225,7 @@ export interface UsageTally {
   count: number;
 }
 
-export interface RateLimitCell {
+interface RateLimitCell {
   kind: 'rate-limit-window';
   rateLimitType: string;
   tier: RateLimitTier;

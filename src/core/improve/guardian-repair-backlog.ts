@@ -86,26 +86,26 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the bucket set is closed at two. */
-export const GUARDIAN_REPAIR_BACKLOG_MAX_ITEMS = 4;
+const GUARDIAN_REPAIR_BACKLOG_MAX_ITEMS = 4;
 const GUARDIAN_REPAIR_ITEM_HARD_MAX = 25;
 /** The window the slow-repair fold anchors on: the fleet's recurring-evidence week. */
-export const GUARDIAN_REPAIR_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const GUARDIAN_REPAIR_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * An enqueue with no finish row counts as stalled once it is this old —
  * past every watchdog a post-merge verification or repair job carries,
  * so the missing finish is a dropped repair, not a slow one.
  */
-export const GUARDIAN_REPAIR_STALLED_MS = 12 * 60 * 60 * 1000;
+const GUARDIAN_REPAIR_STALLED_MS = 12 * 60 * 60 * 1000;
 /**
  * A recorded enqueue→finish span counts as slow at this length — well
  * past a CI verification window, inside what a frontier repair can
  * legitimately take on a large repo.
  */
-export const GUARDIAN_REPAIR_SLOW_MS = 6 * 60 * 60 * 1000;
+const GUARDIAN_REPAIR_SLOW_MS = 6 * 60 * 60 * 1000;
 /** Distinct stalled or slow repairs a repo needs before the cell emits. */
 export const GUARDIAN_REPAIR_MIN_REPAIRS = 3;
 /** Distinct UTC days that evidence must span — recurring means recorded across days. */
-export const GUARDIAN_REPAIR_MIN_DAYS = 2;
+const GUARDIAN_REPAIR_MIN_DAYS = 2;
 /** Future-skew allowance on ledger timestamps, same convention the sibling folds apply. */
 const GUARDIAN_REPAIR_FUTURE_SKEW_MS = 60_000;
 /** Bounded tail per ledger; the repair-time report reads whole files, discovery reads tails. */
@@ -125,7 +125,7 @@ const ENQUEUE_KIND = 'FIXUP-MAIN';
 
 type Bucket = 'stalled' | 'slow';
 
-export interface GuardianRepairItemsOptions {
+interface GuardianRepairItemsOptions {
   /** Backlog target in owner/name form; items emit only for enqueues naming this repository. */
   repo: string;
   /** Enqueue-ledger override (default: <ashlr home>/guardian.jsonl). */
@@ -141,7 +141,7 @@ export interface GuardianRepairItemsOptions {
 }
 
 /** One validated FIXUP-MAIN enqueue row: the repair the guardian recorded. */
-export interface GuardianEnqueue {
+interface GuardianEnqueue {
   job: string;
   /** owner/name as recorded; matched case-insensitively. */
   repo: string;
@@ -150,7 +150,7 @@ export interface GuardianEnqueue {
 }
 
 /** An enqueue joined to its recorded finish (null when no finish row exists). */
-export interface GuardianRepair extends GuardianEnqueue {
+interface GuardianRepair extends GuardianEnqueue {
   finishMs: number | null;
   /** finishMs - atMs when the pairing is sane; null when unfinished or skewed. */
   durationMs: number | null;
@@ -234,7 +234,7 @@ export function parseJobFinishes(text: string): Map<string, number> {
   return earliest;
 }
 
-export interface GuardianRepairFold {
+interface GuardianRepairFold {
   /** Every parsed enqueue for the repo, each joined to its finish when one exists. */
   repairs: GuardianRepair[];
   /** Repairs with a recorded finish row (any span, windowed or not). */

@@ -82,20 +82,20 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcom
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cells are bounded by construction but the cap stays honest. */
-export const PROOF_OUTCOME_MAX_ITEMS = 4;
+const PROOF_OUTCOME_MAX_ITEMS = 4;
 const PROOF_OUTCOME_ITEM_HARD_MAX = 10;
 /**
  * Occurrences inside the window a cell needs before it counts as
  * recurring — the fleet's RECURRING_FAILURES convention the sibling feeds
  * apply to their own tallies.
  */
-export const PROOF_OUTCOME_RECURRING = 3;
+const PROOF_OUTCOME_RECURRING = 3;
 /**
  * The report window: the same 30 days postMergeBacklogItems folds,
  * generous enough for the observation passes' follow-up and stability
  * windows to have landed on the merged cohort.
  */
-export const PROOF_OUTCOME_WINDOW_DAYS = 30;
+const PROOF_OUTCOME_WINDOW_DAYS = 30;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label form normalized to owner/name for repo matching. */
@@ -107,7 +107,7 @@ const MAX_FIELD_CHARS = 96;
 /** The gh-shaped export writer bounds itself at 12 MiB; the read allows headroom, never more. */
 const MAX_PRS_EXPORT_BYTES = 16 * 1024 * 1024;
 
-export interface ProofOutcomeItemsOptions {
+interface ProofOutcomeItemsOptions {
   /** Backlog target in owner/name form; proof cells describe merges into this repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl and the <job>.publish records; $ASHLR_RUNS_DIR wins when set. */

@@ -9,8 +9,8 @@ import { triageNeedsItems, type HardLimit } from '../../../../core/fleet/needs-m
 /** Same reply text `ashlr fleet needs-triage --apply` uses (a test pins them together). */
 export const AUTO_RESOLVE_REPLY = 'auto-resolved: outside the four hard limits (t1637u)';
 
-export interface NeedsMasonTriageRow { id: string; text: string }
-export interface HardLimitRow extends NeedsMasonTriageRow { limit: HardLimit; reason: string }
+interface NeedsMasonTriageRow { id: string; text: string }
+interface HardLimitRow extends NeedsMasonTriageRow { limit: HardLimit; reason: string }
 
 export function groupNeedsMasonRows(rows: NeedsMasonTriageRow[]): { hardLimit: HardLimitRow[]; auto: NeedsMasonTriageRow[] } {
   return triageNeedsItems(rows);

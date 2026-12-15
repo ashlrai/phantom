@@ -22,12 +22,12 @@ const SLACK_ID = /^[A-Z][A-Z0-9]{1,63}(?![\s\S])/;
 const SLACK_TS = /^\d{10}\.\d{6}(?![\s\S])/;
 const KINDS = ['request', 'reply', 'note', 'status', 'decision', 'context'] as const;
 
-export interface SlackBusPeer {
+interface SlackBusPeer {
   botId: string; appId: string; userId: string;
   /** Installed policy mapping, never an agent name claimed in message text. */
   agentId: string; vendor: string; bridgeId: string;
 }
-export interface SlackBusRoute {
+interface SlackBusRoute {
   channelId: string;
   /** Only dedicated fleet coordination audiences may be configured here. */
   audience: 'fleet-coordination';
@@ -48,10 +48,10 @@ export interface SlackEventRequest {
   timestamp: string;
   signature: string;
 }
-export interface SlackContextReference {
+interface SlackContextReference {
   id: string; revision: string; observedAt: number; expiresAt: number;
 }
-export interface SlackBusIngressOptions {
+interface SlackBusIngressOptions {
   /** Explicit private local store root. No implicit read/write of real HOME. */
   root: string;
   /** Read current trusted installation policy on every receive; absence disables. */

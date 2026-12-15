@@ -67,7 +67,7 @@ export function toolSummary(name: string, input: unknown): string {
   return detail ? `${label} ${detail}` : label;
 }
 
-export const OUTPUT_MAX_LINES = 40;
+const OUTPUT_MAX_LINES = 40;
 
 /** The first `max` lines of `text`, and how many were left out. */
 export function clipLines(text: string, max: number = OUTPUT_MAX_LINES): { text: string; hidden: number } {
@@ -80,7 +80,7 @@ export function clipLines(text: string, max: number = OUTPUT_MAX_LINES): { text:
 // Assistant text
 // ---------------------------------------------------------------------------
 
-export type TextSegment = { kind: 'text'; text: string } | { kind: 'code'; text: string; lang: string | null };
+type TextSegment = { kind: 'text'; text: string } | { kind: 'code'; text: string; lang: string | null };
 
 /**
  * Split a reply at ``` fences: prose stays prose, code becomes its own block.

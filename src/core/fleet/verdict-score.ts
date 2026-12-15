@@ -18,7 +18,7 @@ import type { ManagerVerdict } from './manager.js';
  * so callers holding a loosely-typed/partial verdict (e.g. one reconstructed
  * from a ledger record) can score it without a cast.
  */
-export type ScorableVerdict = Partial<
+type ScorableVerdict = Partial<
   Pick<ManagerVerdict, 'value' | 'correctness' | 'scope' | 'alignment'>
 >;
 

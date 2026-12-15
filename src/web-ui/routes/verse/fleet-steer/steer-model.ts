@@ -11,10 +11,10 @@ import { buildAgentRoster, type AgentRoster } from '../../../data/agent-roster.j
 
 export const WB_STEER_READ_PATH = '/api/wb/v1/steer';
 /** Mirror of STRAY_ID_PATTERN (core/fleet/stray-slots.ts) — what job.stop accepts. */
-export const STEER_JOB_ID = /^[A-Za-z0-9._-]{1,80}$/;
+const STEER_JOB_ID = /^[A-Za-z0-9._-]{1,80}$/;
 export const STEER_PRIORITIES = ['P0', 'P1', 'P2', 'P3'] as const;
 /** queue.reprioritize only reaches unclaimed lines. */
-export const REPRIORITIZE_STATUSES = new Set(['READY', 'HOLD']);
+const REPRIORITIZE_STATUSES = new Set(['READY', 'HOLD']);
 /** Terminal queue states — a stop never lists those. */
 const FINISHED_STATUSES = new Set(['DONE', 'RETIRED', 'DROPPED']);
 
@@ -27,7 +27,7 @@ export interface SteerQueueLine {
   scope: string | null;
 }
 
-export type SteerSourceState = 'ok' | 'missing' | 'malformed' | 'too-large' | 'unreadable' | 'unavailable' | 'not-fleet-v1';
+type SteerSourceState = 'ok' | 'missing' | 'malformed' | 'too-large' | 'unreadable' | 'unavailable' | 'not-fleet-v1';
 
 export interface SteerSnapshot {
   generatedAt: string | null;

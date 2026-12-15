@@ -52,7 +52,7 @@ const idleSnapshot = () => 0;
  * subscribe at all — a settled row costs nothing — and reads the wall clock
  * once per render instead.
  */
-export function useSecondClock(active = true): number {
+function useSecondClock(active = true): number {
   const tick = useSyncExternalStore(active ? subscribe : idle, active ? snapshot : idleSnapshot, active ? snapshot : idleSnapshot);
   // A freshly mounted subscriber must not show the clock as it stood when the
   // previous beat fired (up to a second stale): take the later of the two.
@@ -67,7 +67,7 @@ export function startMs(since: string | number | null | undefined): number | nul
   return Number.isFinite(ms) ? ms : null;
 }
 
-export interface LiveTimerProps {
+interface LiveTimerProps {
   /** ISO start stamp or client-clock ms. Unparseable → renders nothing (an unknown start is not "0s"). */
   since: string | number | null | undefined;
   className?: string;

@@ -1,6 +1,6 @@
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 
-export type WorkflowTriggerPlan = {
+type WorkflowTriggerPlan = {
   file: string; name: string | null; action: 'keep' | 'change' | 'skip';
   removed: string[]; kept: string[]; added: string[]; cron: string | null;
   reason: string; before: string; after: string;

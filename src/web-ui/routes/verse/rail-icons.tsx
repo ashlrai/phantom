@@ -98,7 +98,7 @@ export function MindIcon(props: IconProps) {
 }
 
 /** Agents — a board of cards in columns (the attention board, ⌘6). */
-export function AgentsIcon(props: IconProps) {
+function AgentsIcon(props: IconProps) {
   return (
     <Icon {...props}>
       <rect x="2" y="2.5" width="3.4" height="11" rx="1" />

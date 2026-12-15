@@ -633,10 +633,10 @@ export function busClaimJobRef(job: BusWorkFeedJob): BusClaimJobRef {
 }
 
 /** Feed read state behind a `jobs` or `job` request; a non-ok state means blocked jobs are unknown, not absent. */
-export type BusClaimsFeedState = 'ok' | 'refused' | 'unavailable' | 'retryable' | 'invalid';
+type BusClaimsFeedState = 'ok' | 'refused' | 'unavailable' | 'retryable' | 'invalid';
 
 /** How a `job` filter resolved the named feed job once the feed read completed. */
-export interface BusClaimsJobMatch {
+interface BusClaimsJobMatch {
   /** The job id the filter named. */
   id: string;
   /** false: the feed read ok but announces no job with this id — the filtered list is then provably empty. */
@@ -1483,7 +1483,7 @@ export interface BusWorkJobClaimOptions extends BusClaimOptions {
 }
 
 /** A live coordination hold blocking one of a job's declared claim keys other than the one a claim targeted. */
-export interface BusWorkJobKeyHold {
+interface BusWorkJobKeyHold {
   claimKey: string;
   owner: string;
   leaseUntil: number;
@@ -1813,7 +1813,7 @@ export const BUS_WORK_JOB_NEXT_MAX_ATTEMPTS = 32;
  * picked "next" job says how complete the candidate set was: a skipped
  * `work.post` could have announced work the scan never saw.
  */
-export type BusWorkJobNextResult =
+type BusWorkJobNextResult =
   | { status: 'acquired'; job: BusWorkJobClaimRef; scope: BusWorkJobClaimScope;
       claim: { claimKey: string; owner: string; leaseMs: number; token: string; leaseUntil: number };
       attempted: number; skipped: number }
@@ -2059,7 +2059,7 @@ export interface BusWorkJobNextWaitOptions extends BusWorkJobNextOptions {
  * before the first scan, or scans that never completed). */
 export type BusWorkJobNextWaitResult = BusWorkJobNextResult | { status: 'timeout' | 'cancelled'; skipped?: number };
 
-export function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOptions): boolean {
+function validBusWorkJobNextWaitOptions(options: BusWorkJobNextWaitOptions): boolean {
   return Number.isSafeInteger(options.waitMs) && options.waitMs >= 1 && options.waitMs <= BUS_WORK_JOB_WAIT_MAX_MS;
 }
 

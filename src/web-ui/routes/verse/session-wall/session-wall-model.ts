@@ -22,7 +22,7 @@ const MAX_ENTRIES = 60, MAX_MESSAGES = 200, MAX_TEXT = 8_000, MAX_LINE = 400;
 
 export const WALL_STATES = ['running', 'quiet', 'idle', 'done', 'failed', 'unknown'] as const;
 export type WallState = (typeof WALL_STATES)[number];
-export interface WallMessage {
+interface WallMessage {
   key: string; kind: string; side: 'session' | 'other' | 'record'; label: string; at: string | null; text: string;
   format: 'plain' | 'mono' | 'markdown'; truncated: boolean;
 }
@@ -37,7 +37,7 @@ export interface WallSession {
   helpers: { below: number; running: number; failed: number } | null;
 }
 /** What a session's job has done, as the read's `work` key gives it: the shape, and the narrowing, an opened conversation uses for the same key. */
-export type WallWork = ThreadWork;
+type WallWork = ThreadWork;
 /** The message of Mason's a session's job serves, as the read ties them (the job's prompt cites it). */
 export interface WallServes {
   /** The same on every session serving the same message. */

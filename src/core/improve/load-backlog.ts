@@ -100,7 +100,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const LOAD_BACKLOG_MAX_ITEMS = 2;
+const LOAD_BACKLOG_MAX_ITEMS = 2;
 const LOAD_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: seven days, the same convention the friction,
@@ -114,7 +114,7 @@ export const LOAD_WINDOW_HOURS = 168;
  * and the pulse warning apply to the last hour, so a qualifying bucket
  * is one the fleet's own rule would have flagged.
  */
-export const LOAD_HOUR_MIN_BLOCKED_MINUTES = BLOCKED_LINE_OVER_MINUTES;
+const LOAD_HOUR_MIN_BLOCKED_MINUTES = BLOCKED_LINE_OVER_MINUTES;
 /**
  * Distinct blocked hour buckets that must qualify inside the window
  * before the axis counts as recurring.
@@ -144,7 +144,7 @@ const FLEET_CONTRIBUTOR_SLUGS: Record<string, string> = {
 };
 const HOUR_MS = 3_600_000;
 
-export interface LoadItemsOptions {
+interface LoadItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/host-load-history.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -160,7 +160,7 @@ export interface LoadItemsOptions {
 }
 
 /** Recurring-hour tally for one evidence axis: qualifying buckets and the days they span. */
-export interface LoadHourEvidence {
+interface LoadHourEvidence {
   /** Distinct hour buckets meeting the recurrence bar inside the window. */
   hours: number;
   /** Distinct UTC days those buckets fall on. */
@@ -168,7 +168,7 @@ export interface LoadHourEvidence {
 }
 
 /** A window contributor with its blocked-hour dominance tally. */
-export interface LoadContributorEvidence {
+interface LoadContributorEvidence {
   name: string;
   /** Share of blocked-time-weighted CPU the production fold recorded (0-100, rounded). */
   sharePercent: number;
@@ -177,7 +177,7 @@ export interface LoadContributorEvidence {
 }
 
 /** The fold's measured evidence; every count is over in-window valid rows only. */
-export interface LoadEvidence {
+interface LoadEvidence {
   /** 'known' when the window holds at least one valid snapshot; 'unknown' is no evidence, never a zero. */
   state: 'known' | 'unknown';
   /** Valid snapshot rows inside the window. */

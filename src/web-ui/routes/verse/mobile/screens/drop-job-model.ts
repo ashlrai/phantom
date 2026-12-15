@@ -1,6 +1,6 @@
 import { composeDropJobFile, validateDropJob as validateContract } from '../../../../../core/fleet/drop-job-contract.js';
 export { DROP_JOB_LANES, DROP_JOB_TIERS, DROP_JOB_ID, DROP_JOB_MAX_FILE_BYTES, dropJobHeader } from '../../../../../core/fleet/drop-job-contract.js';
-export interface DropJobPayload { id: string; repo?: string; lane: string; tier: string; body: string }
+interface DropJobPayload { id: string; repo?: string; lane: string; tier: string; body: string }
 export const dropJobBytes = (p: DropJobPayload) => new TextEncoder().encode(composeDropJobFile(p)).length;
 export function validateDropJob(payload: DropJobPayload): { ok: true; payload: DropJobPayload } | { ok: false; reason: string } {
   const result = validateContract(payload);

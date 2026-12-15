@@ -103,13 +103,13 @@ import {
  * couple of jobs cannot establish a pipeline pattern, the same
  * minimum-known convention the sibling outcome feeds apply.
  */
-export const TEST_SUPPLY_OUTCOME_MIN_EVIDENCED = 4;
+const TEST_SUPPLY_OUTCOME_MIN_EVIDENCED = 4;
 /**
  * Adverse bar: at least this many evidenced outcomes must land an
  * adverse bucket — recurring, so a single failed or reverted supply
  * job never queues a session.
  */
-export const TEST_SUPPLY_OUTCOME_MIN_ADVERSE = 2;
+const TEST_SUPPLY_OUTCOME_MIN_ADVERSE = 2;
 /**
  * Adverse job ids quoted in the prompt — recorded pointers the session
  * greps straight to each job's ledger rows. First-seen order; more
@@ -155,7 +155,7 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
  * often superseded rather than failed — which outranks a standing
  * skip-gate decline; everything else is `pending`, coverage unknown.
  */
-export type TestSupplyDeliveryBucket =
+type TestSupplyDeliveryBucket =
   | 'reverted'
   | 'broke_master'
   | 'held'
@@ -167,7 +167,7 @@ export type TestSupplyDeliveryBucket =
   | 'pending';
 
 /** The adverse subset — delivery outcomes that mean the minted supply did not hold. */
-export type TestSupplyAdverseBucket = 'reverted' | 'broke_master' | 'task_failed' | 'failure_class' | 'empty';
+type TestSupplyAdverseBucket = 'reverted' | 'broke_master' | 'task_failed' | 'failure_class' | 'empty';
 
 const ADVERSE_BUCKETS: ReadonlySet<TestSupplyDeliveryBucket> = new Set([
   'reverted', 'broke_master', 'task_failed', 'failure_class', 'empty',
@@ -193,7 +193,7 @@ export function testSupplyDeliveryBucket(o: RouterOutcome): TestSupplyDeliveryBu
 }
 
 /** One minted supply job's recorded delivery tallies inside the retained window. */
-export interface TestSupplyDeliveryTally {
+interface TestSupplyDeliveryTally {
   /** RQ-TESTSUPPLY-* outcomes in the window — every bucket summed. */
   jobs: number;
   /** Outcomes carrying a recorded delivery verdict (every bucket but 'pending'). */

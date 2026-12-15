@@ -13,7 +13,7 @@ export function isEmailNeedsCommand(text: string): boolean {
   return COMMAND.test(commandLine(text.trim()));
 }
 
-export interface EmailNeedsCommandDeps {
+interface EmailNeedsCommandDeps {
   list: typeof listNeedsMason;
   resolve: TelegramNeedsCommandDeps['resolve'];
   runsDir: string;

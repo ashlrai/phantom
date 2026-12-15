@@ -7,9 +7,7 @@
  *   start / stop / pause / resume   POST /api/verse/daemon      (autonomy/control-queries.ts runDaemonAction)
  *   budget mode                     POST /api/verse/budget      (budget/budget-queries.ts updateBudget)
  *
- * The Fleet tab's own control routes are being built alongside this app; when
- * they land, `setMobileFleetClient` swaps the implementation in one place and
- * no screen changes. Reads stay on the shared query cache (the same keys the
+ * Reads stay on the shared query cache (the same keys the
  * workbench uses), so a write here refreshes the Mac's own view too.
  *
  * The implementations are dynamic imports: a Pause from Home is rare, and the
@@ -21,18 +19,18 @@ import { apiPost } from '../../../data/client.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 import type { DaemonVerb } from './fleet-state.js';
 
-export interface FleetActionResult {
+interface FleetActionResult {
   /** The server's own sentence about what happened ("Paused dispatch."), or null. */
   note: string | null;
 }
 
-export interface MobileFleetClient {
+interface MobileFleetClient {
   daemon(verb: DaemonVerb): Promise<FleetActionResult>;
   setBudgetMode(mode: BudgetMode): Promise<FleetActionResult>;
   interject(text: string): Promise<{ at: string }>;
 }
 
-export const defaultFleetClient: MobileFleetClient = {
+const fleetClient: MobileFleetClient = {
   async daemon(verb) {
     const { runDaemonAction } = await import('../autonomy/control-queries.js');
     const result = await runDaemonAction(verb);
@@ -53,13 +51,7 @@ export const defaultFleetClient: MobileFleetClient = {
   },
 };
 
-let client: MobileFleetClient = defaultFleetClient;
-
 export function getMobileFleetClient(): MobileFleetClient {
-  return client;
+  return fleetClient;
 }
 
-/** Swap the implementation (the Fleet tab's routes, or a test fake). Null restores the default. */
-export function setMobileFleetClient(next: MobileFleetClient | null): void {
-  client = next ?? defaultFleetClient;
-}

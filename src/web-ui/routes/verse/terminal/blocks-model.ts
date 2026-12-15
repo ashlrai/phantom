@@ -155,7 +155,7 @@ export function blockStatus(block: Pick<BlockView, 'running' | 'exitCode' | 'fai
 // ---------------------------------------------------------------------------
 
 /** Output past this is cut to its tail for a chat message (the error is at the end). */
-export const CHAT_OUTPUT_MAX_CHARS = 12_000;
+const CHAT_OUTPUT_MAX_CHARS = 12_000;
 export const CHAT_OUTPUT_MAX_LINES = 200;
 
 /** A fence one backtick longer than any run inside (≥ 3), so the text cannot close it early. */

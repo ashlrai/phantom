@@ -14,8 +14,8 @@ import { canonicalJson } from '../authority/canonical-json.js';
 import { enrolledHumanActor } from '../teams/identity.js';
 import type { TeamActor } from '../teams/protocol.js';
 
-export const APPROVAL_PRESENCE_DOMAIN = 'phantom.approval.presence.v1\0';
-export const WEB_TOKEN_PRINCIPAL_PREFIX = 'web-token.';
+const APPROVAL_PRESENCE_DOMAIN = 'phantom.approval.presence.v1\0';
+const WEB_TOKEN_PRINCIPAL_PREFIX = 'web-token.';
 
 /** P-256 IEEE P1363 r||s, standard base64. */
 const PRESENCE_SIGNATURE = /^[A-Za-z0-9+/]{86}==$/;
@@ -28,7 +28,7 @@ export class HumanPresenceRequired extends Error {
   }
 }
 
-export interface WebTokenPrincipal {
+interface WebTokenPrincipal {
   kind: 'agent';
   /** Ledger id. Never the raw token. */
   id: string;

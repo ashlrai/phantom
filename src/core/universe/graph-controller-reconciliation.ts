@@ -15,7 +15,7 @@ import type { PortfolioControllerEvent, PortfolioControllerGraphDispatch, Portfo
 import type { UniversePortfolioDefinition } from './portfolio-types.js';
 
 type CampaignPin = Pick<PortfolioControllerPin, 'campaignId' | 'universeId' | 'definitionDigest' | 'manifestDigest' | 'comparatorDigest'>;
-export interface GraphControllerReconciliationOptions {
+interface GraphControllerReconciliationOptions {
   root: string;
   definition: UniversePortfolioDefinition;
   deliveryPlan: UniverseCampaignDeliveryPlan;

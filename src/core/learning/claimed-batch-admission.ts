@@ -109,7 +109,7 @@ const REPAIR_METADATA_KEYS = [
   'repairParentObjectiveHash',
 ] as const satisfies readonly (keyof WorkItem)[];
 
-export interface ClaimedBatchAdmissionMemberV1 {
+interface ClaimedBatchAdmissionMemberV1 {
   admissionUnitId: string;
   expectedAssignmentUnitId: string;
   workSource: WorkItem['source'];
@@ -128,7 +128,7 @@ type ClaimedBatchAdmissionDraftInput = ClaimedBatchAdmissionInput & {
   admissionOccurrenceDigest: string;
 };
 
-export type ClaimedBatchAdmissionDisposition =
+type ClaimedBatchAdmissionDisposition =
   | 'recorded'
   | 'replayed'
   | 'conflicted'
@@ -137,7 +137,7 @@ export type ClaimedBatchAdmissionDisposition =
   | 'fence-mismatch'
   | 'persistence-failed';
 
-export type ClaimedBatchAdmissionResult =
+type ClaimedBatchAdmissionResult =
   | {
       disposition: Extract<ClaimedBatchAdmissionDisposition, 'recorded' | 'replayed'>;
       receipt: ClaimedBatchAdmissionV1;
@@ -147,7 +147,7 @@ export type ClaimedBatchAdmissionResult =
       receipt: null;
     };
 
-export interface ExpectedPolicyAssignmentIdentityInput {
+interface ExpectedPolicyAssignmentIdentityInput {
   repo: string;
   workItemId: string;
   workSource: WorkItem['source'];
@@ -206,14 +206,14 @@ interface ClaimedBatchAdmissionCommitV1 {
   attestation: string;
 }
 
-export type ClaimedBatchAdmissionReadStopReason =
+type ClaimedBatchAdmissionReadStopReason =
   | ImmutablePrivateRecordReadStopReason
   | 'missing-store'
   | 'uncommitted-admission'
   | 'orphaned-commit'
   | 'commit-mismatch';
 
-export interface ClaimedBatchAdmissionReadResult
+interface ClaimedBatchAdmissionReadResult
   extends Omit<ImmutablePrivateRecordReadResult<ClaimedBatchAdmissionV1>, 'stopReasons'> {
   stopReasons: ClaimedBatchAdmissionReadStopReason[];
 }

@@ -1,7 +1,7 @@
 /** Pure display model for the claim-store drift card. The API body is
  * untrusted at this boundary: any bad shape parses to null. */
 export type ClaimDriftState = 'VERIFIED' | 'DRIFT' | 'UNKNOWN';
-export type ClaimDriftKind = 'bus-only' | 'coord-only' | 'owner mismatch';
+type ClaimDriftKind = 'bus-only' | 'coord-only' | 'owner mismatch';
 
 export interface ClaimDriftDisplayRow {
   kind: ClaimDriftKind;
@@ -12,7 +12,7 @@ export interface ClaimDriftDisplayRow {
   leaseUntil: string;
 }
 
-export interface ClaimDriftView {
+interface ClaimDriftView {
   state: ClaimDriftState;
   asOf: string;
   matched: number;

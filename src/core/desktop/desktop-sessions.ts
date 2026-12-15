@@ -16,7 +16,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { runDesktopOperator, type OperatorDeps } from './operator.js';
 import { forbiddenStoreText, operatorDenyReason, rosterAppId, type OperatorRosterApp } from './operator-policy.js';
 
-export interface DesktopSession {
+interface DesktopSession {
   app: string;
   bundleId: string | null;
   windowTitle: string;
@@ -25,7 +25,7 @@ export interface DesktopSession {
   rosterApp: OperatorRosterApp['id'] | null;
 }
 
-export interface DesktopSessionExport {
+interface DesktopSessionExport {
   app: string;
   bundleId?: string | null;
   windowTitle: string;

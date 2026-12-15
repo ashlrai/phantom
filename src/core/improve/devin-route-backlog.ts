@@ -85,7 +85,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; cells are bounded by reason x closed-vocabulary diversity. */
-export const DEVIN_ROUTE_MAX_ITEMS = 8;
+const DEVIN_ROUTE_MAX_ITEMS = 8;
 const DEVIN_ROUTE_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const DEVIN_ROUTE_WINDOW_HOURS = 168;
@@ -102,7 +102,7 @@ export const DEVIN_ROUTE_MIN_JOBS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const DEVIN_ROUTE_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const DEVIN_ROUTE_EVENTS_RELATIVE = 'dispatch-events.log';
+const DEVIN_ROUTE_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: routing evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
@@ -122,7 +122,7 @@ const MAX_CELL_SAMPLES = 3;
 /** Per-sample character cap inside a prompt. */
 const MAX_SAMPLE_CHARS = 160;
 
-export interface DevinRouteItemsOptions {
+interface DevinRouteItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -140,16 +140,16 @@ export interface DevinRouteItemsOptions {
 }
 
 /** The refusal reasons devin_route's contract carries, plus the drift bucket. */
-export type DevinRouteKind = 'repo-not-eligible' | 'size-not-sm' | 'unrecognized';
+type DevinRouteKind = 'repo-not-eligible' | 'size-not-sm' | 'unrecognized';
 
-export interface DevinRouteTally {
+interface DevinRouteTally {
   /** Sanitized recorded text (a landing lane label). */
   text: string;
   count: number;
 }
 
 /** One recurring cell: a refusal-reason group of distinct jobs, or the drift bucket. */
-export interface DevinRouteCell {
+interface DevinRouteCell {
   /** 'why:<reason>' for typed cells; 'unrecognized' for the drift bucket. */
   cellKey: string;
   /** The refusal clause the writer recorded; 'unrecognized' for bodies outside the pinned contract. */
@@ -171,7 +171,7 @@ export interface DevinRouteCell {
   lastSeen: string | null;
 }
 
-export interface DevinRouteFold {
+interface DevinRouteFold {
   cells: DevinRouteCell[];
   /** Timestamped DEVIN_ROUTE rows whose job or lane token failed its shape. */
   malformedLines: number;

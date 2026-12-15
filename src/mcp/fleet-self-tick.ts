@@ -11,7 +11,7 @@ import { join, resolve } from 'node:path';
 import { readSelfTickLast, type SelfTickLastView } from '../core/fleet/self-tick-last.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
-export interface FleetSelfTickLastResult {
+interface FleetSelfTickLastResult {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';
@@ -19,7 +19,7 @@ export interface FleetSelfTickLastResult {
   last: SelfTickLastView | null;
 }
 
-export interface FleetSelfTickLastDeps {
+interface FleetSelfTickLastDeps {
   /** Runs root holding queue/self-tick-last.json. Default: ASHLR_RUNS_DIR, then ~/.ashlr-runs (as the CLI resolves it). */
   runsDir?: string;
   now?: () => number;

@@ -76,11 +76,11 @@ const AUTOPILOT_OVER_DEEP_FACTOR = 3;
 /** Proposed rebase jobs per cycle are capped so a huge backlog stays reviewable. */
 const AUTOPILOT_MAX_PROPOSED = 20;
 
-export type RebaseSource = 'unconfigured' | 'ok' | 'partial' | 'degraded';
-export interface AutopilotSources { status: Source; queue: Source; slots: Source; rebase: RebaseSource }
+type RebaseSource = 'unconfigured' | 'ok' | 'partial' | 'degraded';
+interface AutopilotSources { status: Source; queue: Source; slots: Source; rebase: RebaseSource }
 
 /** Per-repo rebase coverage, reduced from readRebaseStatus to what the planner needs. */
-export interface AutopilotRebaseRepo {
+interface AutopilotRebaseRepo {
   repo: string;
   source: 'ok' | 'truncated' | 'unavailable';
   /** Open conflicting bridge PRs; null when the repo read was unavailable. */
@@ -100,7 +100,7 @@ export interface AutopilotRebaseRepo {
  * starvation on the queue's ready count — market-unmeasured stays the
  * status-quo approximation, never a guessed zero.
  */
-export interface FleetAutopilotMarket {
+interface FleetAutopilotMarket {
   /** Raw market inputs and the evaluation instant (epoch ms) for adaptive-signal freshness. */
   inputs: UnfedMarketInputs;
   /** Runnable ready rows with resolved market requirements, first row per job id. */
@@ -128,7 +128,7 @@ export interface FleetAutopilotState {
   rebase: AutopilotRebaseRepo[] | null;
 }
 
-export interface AutopilotReadDeps {
+interface AutopilotReadDeps {
   /** Returns queue/status.json text; rejects ENOENT for a missing file. */
   statusText?: (path: string) => Promise<string>;
   queue?: (opts: { runsDir: string; depDetail: boolean }) => Promise<FleetQueueV1>;
@@ -450,15 +450,15 @@ export async function readFleetAutopilotState(
 // Planner — pure, no I/O, no clock.
 // ---------------------------------------------------------------------------
 
-export type AutopilotGapKind = 'uncovered-conflicts' | 'starved-lane' | 'stale-parked-deps' | 'missing-restock';
+type AutopilotGapKind = 'uncovered-conflicts' | 'starved-lane' | 'stale-parked-deps' | 'missing-restock';
 /** Leverage order between equal severities: finished work blocked, then idle capacity, stale parks, then supply. */
 const GAP_KIND_ORDER: Record<AutopilotGapKind, number> = {
   'uncovered-conflicts': 0, 'starved-lane': 1, 'stale-parked-deps': 2, 'missing-restock': 3,
 };
-export type AutopilotNoopReason = 'fleet-healthy' | 'capacity-bound' | 'dispatch-stall' | 'admission-closed' | 'state-unreadable';
-export type AutopilotEnqueueType = 'rebase' | 'restock' | 'unpark';
+type AutopilotNoopReason = 'fleet-healthy' | 'capacity-bound' | 'dispatch-stall' | 'admission-closed' | 'state-unreadable';
+type AutopilotEnqueueType = 'rebase' | 'restock' | 'unpark';
 
-export interface AutopilotGap {
+interface AutopilotGap {
   kind: AutopilotGapKind;
   lane: string | null;
   severity: number;
@@ -467,12 +467,12 @@ export interface AutopilotGap {
   evidence: Record<string, unknown>;
 }
 
-export type AutopilotAction =
+type AutopilotAction =
   | { kind: 'enqueue'; type: AutopilotEnqueueType; count: number; lane: string | null; repos?: string[]; detail: string }
   | { kind: 'hold-lane'; lane: string; detail: string }
   | { kind: 'no-op'; reason: AutopilotNoopReason; detail: string };
 
-export interface AutopilotLane {
+interface AutopilotLane {
   lane: string;
   running: number | null;
   target: number | null;

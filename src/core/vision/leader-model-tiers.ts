@@ -3,14 +3,14 @@
 import type { AshlrConfig } from '../types.js';
 import type { LeaderRunMode } from './leader-types.js';
 
-export const LEADER_MODEL_TIERS = ['elite', 'workhorse', 'fast', 'local'] as const;
+const LEADER_MODEL_TIERS = ['elite', 'workhorse', 'fast', 'local'] as const;
 export type LeaderModelTier = typeof LEADER_MODEL_TIERS[number];
 export type LeaderTaskKind = LeaderRunMode | 'reply';
 export interface LeaderModelPreferences {
   modelTiers: Readonly<Record<LeaderModelTier, readonly string[]>>;
   taskTier: Readonly<Record<LeaderTaskKind, LeaderModelTier>>;
 }
-export type LeaderModelPreferencesResult =
+type LeaderModelPreferencesResult =
   | { status: 'absent' }
   | { status: 'invalid'; reason: string }
   | { status: 'configured'; preferences: LeaderModelPreferences };

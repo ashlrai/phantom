@@ -19,7 +19,7 @@ const checked = (data: NotifyRulesView): NotifyRulesView => {
   return data;
 };
 
-export const notifyRulesQuery: QueryDef<NotifyRulesView> = {
+const notifyRulesQuery: QueryDef<NotifyRulesView> = {
   key: 'notify-rules',
   fetch: async (signal) => checked(await apiGet<NotifyRulesView>(NOTIFY_RULES_PATH, signal)),
 };

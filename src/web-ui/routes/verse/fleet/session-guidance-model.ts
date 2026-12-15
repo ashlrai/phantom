@@ -3,13 +3,12 @@
  * for the per-session guidance read (GET /api/fleet/guidance). Pure: the
  * strategy table and kinds come from the shared core contract.
  */
-import {
-  guidanceKindInfo,
-  type GuidanceAckState,
-  type GuidanceDeliveryKind,
+import type {
+  GuidanceAckState,
+  GuidanceDeliveryKind,
 } from '../../../../core/fleet/session-guidance.js';
 
-export interface GuidanceLatest {
+interface GuidanceLatest {
   id: string;
   at: string;
   state: GuidanceAckState;
@@ -67,10 +66,6 @@ export function guidanceForJob(sessions: readonly GuidanceSessionSummary[], job:
   return sessions.find((session) => session.job === job) ?? null;
 }
 
-/** Row chip text for a stored strategy kind. */
-export function strategyChip(kind: GuidanceDeliveryKind): string {
-  return guidanceKindInfo(kind).label;
-}
 
 /**
  * The ack line a row shows: 'Queued', 'Delivered at turn N', 'Requeued'.
@@ -83,9 +78,3 @@ export function ackLabel(latest: GuidanceLatest | null): string {
   return 'Queued';
 }
 
-/** Dot color state matching the interject ack dot. */
-export function ackTone(latest: GuidanceLatest | null): 'seen' | 'waiting' | 'unknown' {
-  if (latest === null) return 'unknown';
-  if (latest.state === 'queued') return 'waiting';
-  return 'seen';
-}

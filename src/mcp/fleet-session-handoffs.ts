@@ -16,8 +16,8 @@ import {
 import type { AgentBusSessionHandoffsArgs, AgentBusSessionHandoffsDeps } from '../core/agents/session-handoff-mcp.js';
 
 export const NOTE = SESSION_HANDOFFS_NOTE;
-export type FleetSessionHandoffsArgs = AgentBusSessionHandoffsArgs;
-export type FleetSessionHandoffsDeps = AgentBusSessionHandoffsDeps;
+type FleetSessionHandoffsArgs = AgentBusSessionHandoffsArgs;
+type FleetSessionHandoffsDeps = AgentBusSessionHandoffsDeps;
 
 /** Validate MCP arguments into the shared index read — the shared core parser. */
 export function parseFleetSessionHandoffsArgs(args: Record<string, unknown>): FleetSessionHandoffsArgs | null {

@@ -113,26 +113,26 @@ export const MERGE_BISECT_TAIL_BYTES = 4 * 1024 * 1024;
 export const MERGE_BISECT_WINDOW_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Future-skew allowance on event stamps, the sibling feeds' one-minute tolerance for clock drift. */
-export const MERGE_BISECT_FUTURE_SKEW_MS = 60_000;
+const MERGE_BISECT_FUTURE_SKEW_MS = 60_000;
 /** Distinct incidents and distinct UTC days a red-master cell needs before recurrence counts. */
-export const MERGE_BISECT_RED_MASTER_MIN_INCIDENTS = 3;
-export const MERGE_BISECT_RED_MASTER_MIN_DAYS = 2;
+const MERGE_BISECT_RED_MASTER_MIN_INCIDENTS = 3;
+const MERGE_BISECT_RED_MASTER_MIN_DAYS = 2;
 /** An incident whose latest row still records no fix must be at least this old before it counts as unresolved. */
 export const MERGE_BISECT_OPEN_GRACE_MS = 24 * 60 * 60 * 1000;
 /** Absolute slow-gate bar: an hour. */
 export const MERGE_BISECT_GATE_SLOW_SECONDS = 3600;
 /** Slow-gate rows inside the window needed before the item emits. */
-export const MERGE_BISECT_GATE_SLOW_MIN = 3;
+const MERGE_BISECT_GATE_SLOW_MIN = 3;
 /** Samples each window half needs before a latency regression can be claimed. */
-export const MERGE_BISECT_GATE_REGRESSION_MIN_SAMPLES = 5;
+const MERGE_BISECT_GATE_REGRESSION_MIN_SAMPLES = 5;
 /** Late-half p95 must be at least this multiple of the early-half p95... */
-export const MERGE_BISECT_GATE_REGRESSION_FACTOR = 2;
+const MERGE_BISECT_GATE_REGRESSION_FACTOR = 2;
 /** ...and at least this many seconds, so a tiny baseline cannot manufacture a regression. */
 export const MERGE_BISECT_GATE_REGRESSION_FLOOR_SECONDS = 900;
 /** The fleet's own repository label: merge-pipeline evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Journal paths under the runs dir — the writers' own locations (merge-bisect.ts row docs). */
-export const GATE_TIMES_JOURNAL_RELATIVE = join('metrics', 'gate-times.jsonl');
+const GATE_TIMES_JOURNAL_RELATIVE = join('metrics', 'gate-times.jsonl');
 export const RED_MASTER_JOURNAL_RELATIVE = join('metrics', 'red-master.jsonl');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -180,7 +180,7 @@ export interface GateTimeRow {
   seconds: number;
 }
 
-export interface GateTimeParse {
+interface GateTimeParse {
   rows: GateTimeRow[];
   invalidRows: number;
 }
@@ -221,7 +221,7 @@ export interface RedMasterRow {
   minutesToFix: number | null;
 }
 
-export interface RedMasterParse {
+interface RedMasterParse {
   rows: RedMasterRow[];
   invalidRows: number;
 }
@@ -352,7 +352,7 @@ function percentile(sorted: readonly number[], p: number): number | null {
   return sorted[rank - 1]!;
 }
 
-export interface GateTimeCell {
+interface GateTimeCell {
   /** Contract rows inside the window. */
   samples: number;
   /** Distinct UTC days the samples span. */
@@ -429,7 +429,7 @@ export function gateRegression(cell: GateTimeCell): boolean {
 }
 
 /** One red-master incident: the last journal row recorded for its key. */
-export interface RedMasterIncident {
+interface RedMasterIncident {
   /** Identity: culprit sha (or 'unknown') + culprit PR + detection instant. */
   key: string;
   detectedMs: number;
@@ -656,7 +656,7 @@ function redMasterRecurringItem(cell: RedMasterCell, windowDays: number, repo: s
   };
 }
 
-export interface MergeBisectBacklogOptions {
+interface MergeBisectBacklogOptions {
   /** Runs dir holding metrics/gate-times.jsonl + metrics/red-master.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path overrides (default: <runsDir>/metrics/<name>). */

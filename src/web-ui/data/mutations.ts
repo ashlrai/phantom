@@ -80,7 +80,7 @@ export async function decideTeamApproval(id: string, decision: 'approve' | 'deny
   invalidate('approvals');
 }
 
-export interface OpenTargetRequest {
+interface OpenTargetRequest {
   path: string;
   target: 'editor' | 'finder';
 }

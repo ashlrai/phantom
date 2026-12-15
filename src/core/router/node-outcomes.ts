@@ -106,7 +106,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 export const NODE_OUTCOMES_MAX_CELLS = 24;
 
 /** The cell key for verdicts whose runner row recorded no usable node label. */
-export const NODE_OUTCOMES_UNLABELED = 'unlabeled';
+const NODE_OUTCOMES_UNLABELED = 'unlabeled';
 
 export interface NodeOutcomeTally {
   /**

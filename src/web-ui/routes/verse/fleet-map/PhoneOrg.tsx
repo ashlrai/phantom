@@ -13,7 +13,7 @@ import styles from './phone-org.module.css';
 
 /** Something that waits on the owner. No server read feeds this yet; the caller passes what it has. */
 export interface OrgAsk { id: string; text: string }
-export interface PhoneOrgProps {
+interface PhoneOrgProps {
   groups: FleetOrgGroups;
   asks?: readonly OrgAsk[];
   /** Open the log of the job with this id. */

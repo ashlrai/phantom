@@ -82,7 +82,7 @@ const JOB_ID_RUN_RE = /\bRQ-[A-Z0-9][A-Z0-9-]*(?![A-Za-z0-9_-])/g;
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const REPO_LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$/;
 
-export type ClaimExecutionState = 'RUNNING' | 'CLAIMED_NO_WORKER' | 'UNKNOWN';
+type ClaimExecutionState = 'RUNNING' | 'CLAIMED_NO_WORKER' | 'UNKNOWN';
 
 export interface ClaimExecutionRow {
   claimId: string;

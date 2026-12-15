@@ -5,7 +5,7 @@ import { EMAIL_DROP_MAX_BYTES, parseEmlMessage } from './email-drop-bridge.js';
 import type { GmailClassification, GmailMessage } from './gmail-bridge.js';
 import { scrubSecrets } from '../util/scrub.js';
 
-export type EmlHeaders = ReadonlyMap<string, string>;
+type EmlHeaders = ReadonlyMap<string, string>;
 const headersByMessage = new WeakMap<GmailMessage, EmlHeaders>();
 
 function parseHeaders(raw: string): Map<string, string> {
@@ -30,13 +30,13 @@ export const EML_INBOX_READ_DEFAULT = 100;
 /** Hard finite cap on one read. Planner sweeps opt into it so even a large export stays bounded. */
 export const EML_INBOX_READ_MAX = 1000;
 
-export interface EmlInboxReadOptions {
+interface EmlInboxReadOptions {
   /** Newest-first cap for this read, clamped to [1, {@link EML_INBOX_READ_MAX}]. Omit for the triage default. */
   limit?: number;
 }
 /** How much of the saved export one read covers. EML files carry no Gmail unread flag,
  * so these counts describe the local sample, never a live unread total. */
-export interface EmlInboxReadScope {
+interface EmlInboxReadScope {
   /** Cap applied to this read after clamping. */
   limit: number;
   /** Regular `.eml` files within the byte limit found in the directory. */
@@ -44,7 +44,7 @@ export interface EmlInboxReadScope {
   /** True when the cap stopped the read before every file was examined; unseen messages may remain. */
   truncated: boolean;
 }
-export interface EmlInboxRead {
+interface EmlInboxRead {
   messages: GmailMessage[];
   scope: EmlInboxReadScope;
 }

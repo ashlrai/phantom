@@ -19,7 +19,7 @@ export function parseFleetReviewPickArgs(args: Record<string, unknown>): FleetRe
 }
 
 const REPO = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
-export const FLEET_REVIEW_PICK_TIMEOUT_MS = 20_000;
+const FLEET_REVIEW_PICK_TIMEOUT_MS = 20_000;
 
 export async function readFleetReviewPick(args: FleetReviewPickArgs = {}, deps: FleetReviewPickDeps = {}): Promise<unknown> {
   if (args.repo !== undefined && (typeof args.repo !== 'string' || !REPO.test(args.repo))) {

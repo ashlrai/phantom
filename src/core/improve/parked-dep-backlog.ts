@@ -103,7 +103,7 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell set is bounded by distinct deps/jobs/drift. */
-export const PARKED_DEP_MAX_ITEMS = 8;
+const PARKED_DEP_MAX_ITEMS = 8;
 const PARKED_DEP_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const PARKED_DEP_WINDOW_HOURS = 168;
@@ -113,7 +113,7 @@ export const PARKED_DEP_WINDOW_HOURS = 168;
  */
 export const PARKED_DEP_FUTURE_SKEW_MS = 60_000;
 /** Recorded rows one cell needs inside the window… */
-export const PARKED_DEP_MIN_ROWS = 3;
+const PARKED_DEP_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const PARKED_DEP_MIN_DAYS = 2;
 /** …and, for dead-dep cells, gating at least this many distinct parked jobs. */
@@ -138,9 +138,9 @@ const PROMPT_IDS_MAX = 5;
 /** Distinct dep tokens tracked per churned job before the set stops growing. */
 const MAX_CYCLE_DEPS = 16;
 /** The journal's path inside the fleet runs dir (restock.py ev() appends it). */
-export const PARKED_DEP_EVENTS_RELATIVE = 'dispatch-events.log';
+const PARKED_DEP_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The ledger tail bound — the shared router-outcome ledger limit. */
-export const PARKED_DEP_LEDGER_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
+const PARKED_DEP_LEDGER_TAIL_BYTES = ROUTER_OUTCOME_LEDGER_LIMIT;
 /** The repository name the fleet machinery records: the last path segment, lowercased. */
 const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
@@ -184,13 +184,13 @@ export interface ParkedDepRow {
 }
 
 /** A PARKED-DEP/UNPARK-prefixed body outside the pinned grammar, with its stamp. */
-export interface UnrecognizedRow {
+interface UnrecognizedRow {
   ms: number;
   utcDay: string;
   body: string;
 }
 
-export interface ParkedDepJournal {
+interface ParkedDepJournal {
   rows: ParkedDepRow[];
   unrecognized: UnrecognizedRow[];
   malformedLines: number;
@@ -305,7 +305,7 @@ export function parseParkedDepJournal(text: string): ParkedDepJournal {
 // ---------------------------------------------------------------------------
 
 /** One dep id's gating track: the in-window PARKED-DEP events whose deps= lists name it. */
-export interface DepGateTrack {
+interface DepGateTrack {
   rows: number;
   days: Set<string>;
   jobs: Set<string>;
@@ -314,7 +314,7 @@ export interface DepGateTrack {
 }
 
 /** One job's completed park→unpark cycle track. */
-export interface CycleTrack {
+interface CycleTrack {
   cycles: number;
   days: Set<string>;
   firstMs: number;
@@ -324,7 +324,7 @@ export interface CycleTrack {
 }
 
 /** The unrecognized drift bucket. */
-export interface UnrecognizedTrack {
+interface UnrecognizedTrack {
   rows: number;
   days: Set<string>;
   firstMs: number;
@@ -332,7 +332,7 @@ export interface UnrecognizedTrack {
   samples: string[];
 }
 
-export interface ParkedDepFold {
+interface ParkedDepFold {
   /** dep id → gating track over in-window park events. */
   depGates: Map<string, DepGateTrack>;
   /** job id → completed-cycle track. */
@@ -469,7 +469,7 @@ export function foldParkedDepRows(
 // ---------------------------------------------------------------------------
 
 /** One job's dep-gate landability evidence inside the retained ledger tail. */
-export interface DepOutcomeState {
+interface DepOutcomeState {
   /** A merged_jobs()-contract MERGED receipt exists (event=outcome, state=MERGED, launched !== false). */
   mergedSeen: boolean;
   /** Latest outcome-resolved state across dialects ('MERGED', 'CLOSED', 'DONE-NOOP', 'OPEN', …), or null. */
@@ -482,7 +482,7 @@ export interface DepOutcomeState {
   latestOutcomeAt: string | null;
 }
 
-export interface DepOutcomeFold {
+interface DepOutcomeFold {
   states: Map<string, DepOutcomeState>;
   malformedLines: number;
 }
@@ -677,7 +677,7 @@ function unrecognizedPrompt(track: UnrecognizedTrack, repo: string, journalTrunc
   ].join('\n');
 }
 
-export interface ParkedDepItemsOptions {
+interface ParkedDepItemsOptions {
   /** Backlog target in owner/name form; the journals describe the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/dispatch-events.log). */

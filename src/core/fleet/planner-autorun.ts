@@ -83,16 +83,16 @@ export interface PlannerAutorunInput {
   slateState?: PlannerSlateState;
 }
 
-export type PlannerSlateState = 'missing' | 'invalid' | 'ok';
+type PlannerSlateState = 'missing' | 'invalid' | 'ok';
 
 /** One planner login and whether its pool is used up (reading at 100%, reset still ahead). */
 export interface PlannerSlateLane { provider: string; out: boolean; resetAt: string | null }
-export interface PlannerPoolOut { lane: string; resetAt: string | null }
+interface PlannerPoolOut { lane: string; resetAt: string | null }
 
-export type PlannerAutorunReason =
+type PlannerAutorunReason =
   'low-supply' | 'supply-floor' | 'enough-supply' | 'too-soon' | 'planner-failing' | 'orch-off' | 'no-free-slots';
 
-export interface PlannerAutorunDecision {
+interface PlannerAutorunDecision {
   v: 1;
   run: boolean;
   reason: PlannerAutorunReason;
@@ -121,8 +121,8 @@ const DEFAULT_LOW_SUPPLY = 24;
 const DEFAULT_SUPPLY_FLOOR = 6;
 
 /** Plain words for a slate the planner cannot fall back on; one spelling for every surface. */
-export const SLATE_MISSING_WORDS = 'No planner fallback list declared at queue/planner-candidates.json; only the usual login can run. `phm fleet planner-slate --propose` prints one for Security to declare.';
-export const SLATE_INVALID_WORDS = 'The planner fallback list at queue/planner-candidates.json cannot be read, so no fallback can run; only the usual login can. `phm fleet planner-slate --propose` prints a replacement for Security to declare.';
+const SLATE_MISSING_WORDS = 'No planner fallback list declared at queue/planner-candidates.json; only the usual login can run. `phm fleet planner-slate --propose` prints one for Security to declare.';
+const SLATE_INVALID_WORDS = 'The planner fallback list at queue/planner-candidates.json cannot be read, so no fallback can run; only the usual login can. `phm fleet planner-slate --propose` prints a replacement for Security to declare.';
 
 /** "Non-finite or negative numbers count as 0." */
 const nonneg = (value: number): number => (Number.isFinite(value) && value > 0 ? value : 0);

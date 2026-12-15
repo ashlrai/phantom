@@ -46,7 +46,7 @@ import { readWorkspaceConfig } from './workspace-config.js';
 import { reapFinishedAgentWorktree } from './worktree-reaper.js';
 
 export const TICK_MS = 4_000;
-export const CHECKS_ACTIVE_MS = 30_000;
+const CHECKS_ACTIVE_MS = 30_000;
 export const CHECKS_IDLE_MS = 120_000;
 
 export interface SupervisorDeps {
@@ -303,7 +303,7 @@ export async function withOutwardMutationFence(effect: () => Promise<string | nu
 }
 
 /** One pass over every live agent. Serial: GitHub and git are shared resources. */
-export async function superviseOnce(deps: SupervisorDeps): Promise<void> {
+async function superviseOnce(deps: SupervisorDeps): Promise<void> {
   const agents = await deps.store().list();
   for (const agent of agents) {
     if (agent.archived) continue;

@@ -26,7 +26,6 @@ export const DEVIN_ATTENTION_FAILED_WINDOW_MS = 24 * 60 * 60 * 1000;
  * drawer and the inbox judge the same set. */
 export const DEVIN_ATTENTION_TASK_LIMIT = 200;
 
-export type DevinAttentionVerdict = 'pr-review' | 'waiting' | 'launch-failed';
 
 interface DevinAttentionBase {
   readonly task: DevinTaskV1;
@@ -38,7 +37,7 @@ interface DevinAttentionBase {
   readonly since: string;
 }
 
-export type DevinTaskAttention =
+type DevinTaskAttention =
   | (DevinAttentionBase & {
       readonly verdict: 'pr-review';
       readonly severity: 'info';

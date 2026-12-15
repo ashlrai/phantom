@@ -81,7 +81,7 @@ import { scrubPrivateText } from '../util/scrub.js';
 import { changeRequestStatusPath, readRequestPrs, type ChangeRequestPr } from '../verse/change-request.js';
 
 /** Items one call may emit; the cap bounds the open-ended surface×class set. */
-export const CHANGE_REQUEST_BACKLOG_MAX_ITEMS = 10;
+const CHANGE_REQUEST_BACKLOG_MAX_ITEMS = 10;
 const CHANGE_REQUEST_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the single status journal. The writer appends one
@@ -102,7 +102,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Example request ids quoted inside one prompt before the rest is summarized. */
 const PROMPT_SAMPLES_MAX = 6;
 
-export interface ChangeRequestItemsOptions {
+interface ChangeRequestItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: changeRequestStatusPath(), the writer's own resolver); tests only. */
@@ -184,10 +184,10 @@ export function parseChangeRequestText(text: string): { rows: ChangeRequestRow[]
 }
 
 /** The adverse outcome classes a request row can land in. */
-export type ChangeRequestClass = 'rejected' | 'closed-unmerged';
+type ChangeRequestClass = 'rejected' | 'closed-unmerged';
 
 /** Every class a row can classify into — the two adverse ones plus the context classes. */
-export type ChangeRequestOutcome = ChangeRequestClass | 'merged' | 'open' | 'queued' | 'ingested' | 'unknown';
+type ChangeRequestOutcome = ChangeRequestClass | 'merged' | 'open' | 'queued' | 'ingested' | 'unknown';
 
 /**
  * Pure: classify one request row against its drop-job fate and PR state —
@@ -213,7 +213,7 @@ export function classifyChangeRequest(
 }
 
 /** One evidence cell's tally: every in-class request on one surface. */
-export interface ChangeRequestCell {
+interface ChangeRequestCell {
   surface: string;
   klass: ChangeRequestClass;
   /** Distinct request ids inside the class — recurrence is the emit gate. */

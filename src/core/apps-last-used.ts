@@ -3,7 +3,7 @@
  * `phm apps` and the Apps card. Pure: no node imports, safe in the browser bundle.
  * Unknown stays "unknown"; a never-focused app says "not yet", never 0 or now.
  */
-export interface LastUsedRow { lastFocus: 'known' | 'never' | 'unknown'; lastFocusedAt: string | null }
+interface LastUsedRow { lastFocus: 'known' | 'never' | 'unknown'; lastFocusedAt: string | null }
 
 export function lastUsedText(row: LastUsedRow, now: number = Date.now()): string {
   if (row.lastFocus === 'never') return 'not yet';

@@ -36,7 +36,7 @@ import { SETUP_COMMAND, nextCommand, type SetupReadiness } from './setup-checkli
 
 export { SETUP_COMMAND } from './setup-checklist-model.js';
 
-export type AutonomyOffKind = 'stopped' | 'setup' | 'grant' | 'off' | 'dark' | 'paused' | 'quiet';
+type AutonomyOffKind = 'stopped' | 'setup' | 'grant' | 'off' | 'dark' | 'paused' | 'quiet';
 
 export interface AutonomyOffState {
   kind: AutonomyOffKind;
@@ -58,7 +58,7 @@ export interface AutonomyOffState {
   setup: AuthoritySetupReportV1 | null;
 }
 
-export interface AutonomyOffInputs {
+interface AutonomyOffInputs {
   /** The authority read's value; null = the service did not answer. */
   authority: AuthorityStatusV1 | null;
   /** The live fleet read's value; null = the view did not answer. */

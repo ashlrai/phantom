@@ -9,12 +9,12 @@ import {
 } from './needs-mason-answer-follow.js';
 
 /** A checkpoint is at most 16 KiB and contains no reply text or filesystem path. */
-export const NEEDS_ANSWER_CHECKPOINT_MAX_BYTES = 16 * 1024;
+const NEEDS_ANSWER_CHECKPOINT_MAX_BYTES = 16 * 1024;
 type Delivery = { itemId: string; id: string; cursor: number; receivedAt: number };
-export type AnswerCheckpoint = { v: 1; root: string; ids: string[]; delivered: Delivery[] };
+type AnswerCheckpoint = { v: 1; root: string; ids: string[]; delivered: Delivery[] };
 export type AnswerFeedRecord = (Extract<NeedsAnswerFollowRecord, { type: 'answer' }> & { checkpoint: AnswerCheckpoint }) |
   Extract<NeedsAnswerFollowRecord, { type: 'end' }>;
-export interface AnswerFeedDeps extends Omit<NeedsAnswerFollowDeps, 'emit'> {
+interface AnswerFeedDeps extends Omit<NeedsAnswerFollowDeps, 'emit'> {
   emit?: (record: AnswerFeedRecord) => void | Promise<void>;
 }
 const keys = (value: object, expected: string): boolean => Object.keys(value).sort().join(',') === expected;

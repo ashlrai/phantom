@@ -25,7 +25,7 @@ import {
   type LessonsStateV1,
 } from '../../../../core/learn/retro/types.js';
 
-export const LESSONS_KEY = 'verse-learning-lessons';
+const LESSONS_KEY = 'verse-learning-lessons';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);

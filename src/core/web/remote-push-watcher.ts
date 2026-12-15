@@ -11,7 +11,7 @@ import { diffLeaderRepliesForPush, validLeaderReplies } from './remote-push-lead
 import type { RemotePushDetail, RemotePushKind } from './remote-push.js';
 
 type Activity = Pick<VerseActivityResponse, 'cursor' | 'needsYou' | 'completions' | 'sources'>;
-export interface RemotePushWatcherOptions {
+interface RemotePushWatcherOptions {
   read: (since: string | null) => Promise<unknown>;
   readFleet?: () => Promise<unknown>;
   /** Open NEEDS-MASON items as `{id, text}[]`; the first valid read is a baseline. */

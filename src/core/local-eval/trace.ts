@@ -60,7 +60,7 @@ export interface TraceHandle {
   close(): Promise<void>;
 }
 
-export interface StartTraceOptions {
+interface StartTraceOptions {
   /** Where to forward to — the shim, or llama-server itself. */
   readonly upstream: string;
   /**

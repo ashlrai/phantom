@@ -54,8 +54,8 @@ import {
 export const BACKOFF_START_MS = 2_000;
 export const BACKOFF_MAX_MS = 30_000;
 /** How often to re-check for a mutation token while none is held. */
-export const TOKEN_RECHECK_MS = 3_000;
-export const POLL_MIN_INTERVAL_MS = 250;
+const TOKEN_RECHECK_MS = 3_000;
+const POLL_MIN_INTERVAL_MS = 250;
 const SEEN_LIMIT = 500;
 const RESULT_ATTEMPTS = 3;
 
@@ -80,7 +80,7 @@ export type ComputerPrompt =
   | { kind: 'access'; id: string; sessionId: string; apps: VerseComputerAccessApp[]; reason: string; createdAt: string }
   | { kind: 'confirm'; id: string; sessionId: string; confirm: VerseComputerConfirmRequest; createdAt: string };
 
-export interface ComputerRunnerHooks {
+interface ComputerRunnerHooks {
   api: ComputerApi;
   native: NativeComputer;
   /** An access sheet or confirmation card the operator must answer. */

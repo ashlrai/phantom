@@ -3,7 +3,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import type { Unknown } from './runtime-identity-model.js';
 
 /** View model for GET /api/verse/fleet/runtime-identity/nodes: the same rows as `phm nodes --json`. */
-export type ComputerStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
+type ComputerStateCode = 'ready' | 'busy' | 'held' | 'offline' | 'not-running' | 'unknown';
 export interface ComputerCard {
   name: string;
   isSelf: boolean;

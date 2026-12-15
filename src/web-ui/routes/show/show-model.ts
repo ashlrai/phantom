@@ -10,7 +10,7 @@ import type { FleetLaneSnapshot } from '../../data/api-types.js';
 import type { JournalEntry } from '../journal/journal-model.js';
 
 export const FEED_LIMIT = 12;
-export const WINS_LIMIT = 8;
+const WINS_LIMIT = 8;
 
 /** Journal status labels that mean something concrete landed or was proven. */
 const WIN_STATUSES = new Set(['merged', 'verified', 'proposal-created', 'done']);

@@ -10,7 +10,7 @@ import {
   capabilityTable, cleanOutput, invalidInput, refuse, type AgentAppAdapter, type AgentAppProvider, type AgentAppResult, type AgentAppSession,
 } from './adapter.js';
 
-export const DESKTOP_AGENT_APP_PROVIDERS = ['devin', 'claude', 'codex', 'grok', 'cursor'] as const satisfies readonly AgentAppProvider[];
+const DESKTOP_AGENT_APP_PROVIDERS = ['devin', 'claude', 'codex', 'grok', 'cursor'] as const satisfies readonly AgentAppProvider[];
 const MODEL_IN_APP = 'Choose the model inside the desktop app; the desktop adapter cannot set it.';
 
 const failure = (result: Extract<OperatorResult, { ok: false }>) => refuse(result.code, result.error);

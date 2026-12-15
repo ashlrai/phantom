@@ -21,7 +21,7 @@ import { launchCloudTask } from './cloud-queries.js';
 import { CLOUD_DEFAULT_REPO, formatDollars, validateLaunch, type LaunchDraft, type LaunchErrors } from './cloud-model.js';
 import styles from './cloud.module.css';
 
-export interface CloudLaunchDialogProps {
+interface CloudLaunchDialogProps {
   open: boolean;
   onClose: () => void;
   actions: Pick<SurfaceActions, 'act' | 'busy'>;

@@ -14,7 +14,7 @@ export function sanitizePushDetail(value: string): string {
     .slice(0, 120);
 }
 
-export interface PushIntent extends RemotePushDetail { kind: 'fleet-merged' | 'fleet-lane-held' }
+interface PushIntent extends RemotePushDetail { kind: 'fleet-merged' | 'fleet-lane-held' }
 export type PushFleetSnapshot = Pick<FleetRunsV1, 'mergesLastHour' | 'lanes' | 'claudeLane'>;
 
 /** Validate the fields used by the diff; unavailable reads must retain the baseline. */

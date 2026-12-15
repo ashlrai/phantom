@@ -8,7 +8,7 @@ export const LEADER_PREFERENCE_FIELDS = [
 ] as const;
 export type LeaderPreferenceKey = typeof LEADER_PREFERENCE_FIELDS[number]['key'];
 export type LeaderPreferences = NonNullable<VerseCaps['leaderPreferences']>;
-export type LeaderPreferenceValues = Pick<LeaderPreferences, LeaderPreferenceKey>;
+type LeaderPreferenceValues = Pick<LeaderPreferences, LeaderPreferenceKey>;
 export type LeaderPreferenceDraft = Record<LeaderPreferenceKey, { text: string; unlimited: boolean }>;
 export type LeaderPreferenceRead = { state: 'ready'; values: LeaderPreferenceValues; defaulted: LeaderPreferenceKey[] }
   | { state: 'unsupported' | 'invalid' | 'unavailable' };

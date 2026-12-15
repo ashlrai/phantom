@@ -50,7 +50,7 @@ const MAX_FIELD = 200;
 
 export type ReleaseAdvanceOnceOutcome = ReleaseAdvanceReport['outcome'] | 'already-submitted' | 'busy';
 
-export interface ReleaseAdvanceOnceReceipt {
+interface ReleaseAdvanceOnceReceipt {
   version: 1;
   repo: string;
   tag: string;
@@ -67,8 +67,8 @@ export interface ReleaseAdvanceOnceReceipt {
   seenRunId?: number | null;
 }
 
-export type ReleaseAdvanceOnceLock = 'not-taken' | 'acquired' | 'busy' | 'unsafe';
-export type ReleaseAdvanceOnceReceiptState =
+type ReleaseAdvanceOnceLock = 'not-taken' | 'acquired' | 'busy' | 'unsafe';
+type ReleaseAdvanceOnceReceiptState =
   'none' | 'matched' | 'stale-candidate' | 'terminal-failed' | 'recorded' | 'record-failed' | 'unreadable';
 
 export interface ReleaseAdvanceOnceReport {

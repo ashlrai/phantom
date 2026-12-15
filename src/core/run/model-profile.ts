@@ -27,7 +27,7 @@ export type PromptVerbosity = 'terse' | 'standard' | 'rich';
  *              that fumble native tool calling but can emit structured text.
  *  - 'none':   no tools (no-tool contract only).
  */
-export type ToolFormat = 'native' | 'json' | 'none';
+type ToolFormat = 'native' | 'json' | 'none';
 
 export interface ModelProfile {
   /** Stable profile id (e.g. 'coder', 'general', 'small', 'default'). */

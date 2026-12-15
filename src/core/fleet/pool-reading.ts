@@ -15,11 +15,11 @@ export interface PoolReading {
   reset_at: string | null;
 }
 /** A sensor reading from any source (header probe, usage history, dispatcher). */
-export type PoolSensor = Pick<PoolReading, 'used_pct' | 'observed_at'>;
+type PoolSensor = Pick<PoolReading, 'used_pct' | 'observed_at'>;
 
 /** `measured`: a real reading stands. `refilled`: reset passed, no new reading yet or the new one. `unknown`: no usable reading. */
 export type PoolReadingState = 'measured' | 'refilled' | 'unknown';
-export interface EffectivePoolReading {
+interface EffectivePoolReading {
   used_pct: number | null;
   /** When `used_pct` was observed; null when it is the assumed 0% of a refill. */
   observed_at: string | null;

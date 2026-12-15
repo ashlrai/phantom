@@ -87,7 +87,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { defaultRouterRunsDir, readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is one per repository. */
-export const CHECK_FLAP_BACKLOG_MAX_ITEMS = 8;
+const CHECK_FLAP_BACKLOG_MAX_ITEMS = 8;
 const CHECK_FLAP_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const CHECK_FLAP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -96,11 +96,11 @@ const CHECK_FLAP_FUTURE_SKEW_MS = 60_000;
 /** Same-head recoveries a repository needs inside the window before they count as recurring. */
 export const CHECK_FLAP_MIN_FLAPS = 3;
 /** Distinct UTC days those recoveries must span — recurring means recorded across days. */
-export const CHECK_FLAP_MIN_DAYS = 2;
+const CHECK_FLAP_MIN_DAYS = 2;
 /** Distinct pull requests those recoveries must name — one stubborn PR is not a pattern. */
-export const CHECK_FLAP_MIN_PRS = 2;
+const CHECK_FLAP_MIN_PRS = 2;
 /** merge-events.jsonl retained window — the sibling merge-latency folds' bound. */
-export const CHECK_FLAP_TAIL_BYTES = 4 * 1024 * 1024;
+const CHECK_FLAP_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Example PR references quoted inside the one prompt. */
@@ -114,7 +114,7 @@ const CONCLUSIONS = new Set(['success', 'failure', 'pending']);
 /** The two event types this fold reads; every other ledger type is skipped, not invalid. */
 const READ_TYPES = new Set(['check_observed', 'checks_passed']);
 
-export interface CheckFlapCell {
+interface CheckFlapCell {
   repo: string;
   repoKey: string;
   /** Distinct (PR, head) pairs that flapped inside the window. */
@@ -133,7 +133,7 @@ export interface CheckFlapCell {
   lastMs: number | null;
 }
 
-export interface CheckFlapFold {
+interface CheckFlapFold {
   /** In-window contract rows for the two read types across all repositories. */
   rows: number;
   /** Non-blank lines that were not JSON or failed the read types' contract. */
@@ -326,7 +326,7 @@ function checkFlapItem(cell: CheckFlapCell, repo: string, truncated: boolean): C
   };
 }
 
-export interface CheckFlapItemsOptions {
+interface CheckFlapItemsOptions {
   /** Backlog target in owner/name form; the fold keeps only rows naming it. */
   repo: string;
   /** Runs dir holding metrics/merge-events.jsonl; defaultRouterRunsDir resolution. */

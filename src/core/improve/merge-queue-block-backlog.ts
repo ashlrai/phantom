@@ -88,7 +88,7 @@ export const MERGE_QUEUE_BLOCK_MIN_JOBS = 4;
 /** Resolved merge verdicts a cell or the baseline needs before rates mean anything. */
 export const MERGE_QUEUE_BLOCK_MIN_RESOLVED = 6;
 /** Held-merge-rate deficit against the no-block cohort that counts as adverse. */
-export const MERGE_QUEUE_BLOCK_MERGE_GAP = 0.25;
+const MERGE_QUEUE_BLOCK_MERGE_GAP = 0.25;
 /** Reverts a cell needs before the share signal can fire at all. */
 const MERGE_QUEUE_BLOCK_MIN_REVERTS = 2;
 /** The fleet owner bare repo names belong to — dispatchd's repo-cell vocabulary is this install's. */
@@ -149,7 +149,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 const rate = (v: number | null): string => (v === null ? 'unknown' : v.toFixed(3));
 
 /** The queue-observed unblocked cohort's realized merge tallies — the comparison baseline. */
-export interface MergeQueueBlockBaseline {
+interface MergeQueueBlockBaseline {
   /** Outcomes whose merge-queue record exists and carried no blocked row. */
   jobs: number;
   /** Of those, outcomes whose standing merge verdict is recorded. */
@@ -168,7 +168,7 @@ export interface MergeQueueBlockBaseline {
  * but whose `blocked_reasons` list is empty. Same evidence channel as
  * the reason cells, only the recorded block differs.
  */
-export function foldMergeQueueBlockBaseline(outcomes: readonly RouterOutcome[]): MergeQueueBlockBaseline {
+function foldMergeQueueBlockBaseline(outcomes: readonly RouterOutcome[]): MergeQueueBlockBaseline {
   let jobs = 0;
   let resolved = 0;
   let held = 0;
@@ -188,7 +188,7 @@ export function foldMergeQueueBlockBaseline(outcomes: readonly RouterOutcome[]):
 }
 
 /** Which adverse signals a reason cell crossed against the baseline; both denominators must be deep enough. */
-export interface MergeQueueBlockSignals {
+interface MergeQueueBlockSignals {
   /** The cell's held-merge rate trails the no-block cohort's by the recorded gap. */
   merge_gap: boolean;
   /** Standing reverts cover at least a third of the cell's resolved verdicts. */

@@ -29,7 +29,7 @@ export interface ResourceConsoleEngineeringSupervisor {
   start(): void;
   close(): Promise<void>;
 }
-export interface ResourceConsoleEngineeringSupervisorOptions {
+interface ResourceConsoleEngineeringSupervisorOptions {
   owner: ResourceConsoleEngineeringOwner;
   root: string;
   config: ResourceConsoleEngineeringSupervisionConfig;

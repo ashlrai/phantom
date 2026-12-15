@@ -97,7 +97,7 @@ const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: friction-seam evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface FrictionItemBacklogItemsOptions {
+interface FrictionItemBacklogItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** OS home the default ledger path resolves under (default: os.homedir()); the seam ignores ASHLR_HOME. */
@@ -113,7 +113,7 @@ export interface FrictionItemBacklogItemsOptions {
 }
 
 /** One persisted-open cell: the open items one writer source has kept past the grading horizon. */
-export interface FrictionItemCell {
+interface FrictionItemCell {
   /** The writer-supplied source label ('noop-streak', a FRICTION-2 writer tag, ...). */
   source: string;
   /** Open items from this source aged at least staleMs — the persisted count. */

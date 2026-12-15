@@ -15,14 +15,14 @@ export interface StrongSkillAttemptIdentity {
   proposalId?: string;
 }
 
-export interface BuildShadowSkillUseEventInput {
+interface BuildShadowSkillUseEventInput {
   identity: StrongSkillAttemptIdentity;
   selectedAt: string;
   skill: Pick<ShadowSkillSummary, 'skillId' | 'revision' | 'contentHash' | 'rank' | 'score'>;
   route: Pick<RouteSnapshot, 'backend' | 'tier' | 'model'>;
 }
 
-export interface BuildSkillUseEventInput extends BuildShadowSkillUseEventInput {
+interface BuildSkillUseEventInput extends BuildShadowSkillUseEventInput {
   mode: SkillUseMode;
   stage: SkillUseStage;
 }

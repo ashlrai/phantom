@@ -15,7 +15,7 @@ import { loadSpecialistRoster, readSpecialistFile, saveSpecialistRoster, setSpec
   specialistRosterDirectory, withSpecialistRosterLock } from './roster.js';
 
 const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-export interface OrchestrationInput {
+interface OrchestrationInput {
   snapshot: FleetSnapshot;
   events: readonly unknown[] | null;
   sourcesHealthy?: boolean;

@@ -114,7 +114,7 @@ const STATION_HINT: Record<string, string> = {
   merged: 'zero-dwell throughput marker',
 };
 
-export interface QueueVisitItemsOptions {
+interface QueueVisitItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: queueJournalPath(), the writer's own $ASHLR_HOME path). */
@@ -145,7 +145,7 @@ function fieldText(value: string, max: number): string {
 // Fold — one pass over the journal tail
 // ---------------------------------------------------------------------------
 
-export interface QueueVisitJournalFold {
+interface QueueVisitJournalFold {
   /** Latest appended snapshot per (station, pool, id), the only form every reader folds to. */
   visits: QueueVisit[];
   /** Contract-valid snapshots the tail carried (superseded ones included). */
@@ -180,7 +180,7 @@ export function foldQueueVisitJournal(text: string): QueueVisitJournalFold {
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface QueueVisitDayStats {
+interface QueueVisitDayStats {
   /** UTC date the half-open day window covered. */
   date: string;
   /** The day's window bounds in ms. */
@@ -213,7 +213,7 @@ interface CellFold {
   lastMs: number | null;
 }
 
-export interface QueueVisitSaturatedCell {
+interface QueueVisitSaturatedCell {
   kind: 'saturated';
   scope: 'station' | 'pool';
   name: string;
@@ -232,7 +232,7 @@ export interface QueueVisitSaturatedCell {
   lowerBound: boolean;
 }
 
-export interface QueueVisitStuckVisit {
+interface QueueVisitStuckVisit {
   /** The job id the visit id embeds (<job>:a<attempt>), when it matches the fleet id shape. */
   job: string;
   arrivedAt: string;
@@ -240,7 +240,7 @@ export interface QueueVisitStuckVisit {
   ageDays: number;
 }
 
-export interface QueueVisitStuckCell {
+interface QueueVisitStuckCell {
   kind: 'stuck';
   scope: 'station' | 'pool';
   name: string;
@@ -257,7 +257,7 @@ export interface QueueVisitStuckCell {
   lowerBound: boolean;
 }
 
-export type QueueVisitCell = QueueVisitSaturatedCell | QueueVisitStuckCell;
+type QueueVisitCell = QueueVisitSaturatedCell | QueueVisitStuckCell;
 
 /**
  * Pure: the UTC dates whose half-open day windows partition

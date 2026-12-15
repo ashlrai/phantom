@@ -141,7 +141,7 @@ export interface LocusBindingCapabilityDependenciesV1 {
   randomBytes: (size: number) => Buffer;
 }
 
-export type LocusBindingCapabilityIssueV1 =
+type LocusBindingCapabilityIssueV1 =
   | 'invalid-input'
   | 'key-unavailable'
   | 'entropy-unavailable'
@@ -155,11 +155,11 @@ export type LocusBindingCapabilityIssueV1 =
   | 'capability-id-mismatch'
   | 'attestation-mismatch';
 
-export type MintLocusBindingCapabilityResultV1 =
+type MintLocusBindingCapabilityResultV1 =
   | { ok: true; capability: LocusBindingCapabilityV1; issue: null }
   | { ok: false; capability: null; issue: LocusBindingCapabilityIssueV1 };
 
-export type VerifyLocusBindingCapabilityResultV1 =
+type VerifyLocusBindingCapabilityResultV1 =
   | { ok: true; expectations: ExternalLocusWorkspaceIdentityExpectationsV1; issue: null }
   | { ok: false; expectations: null; issue: LocusBindingCapabilityIssueV1 };
 

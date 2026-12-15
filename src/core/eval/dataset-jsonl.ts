@@ -21,7 +21,7 @@ export function optString(file: string, line: number, rec: Record<string, unknow
   return v;
 }
 
-export function parseDatasetLine(raw: string, file: string, line: number): Record<string, unknown> {
+function parseDatasetLine(raw: string, file: string, line: number): Record<string, unknown> {
   let value: unknown;
   try {
     value = JSON.parse(raw);

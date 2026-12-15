@@ -111,7 +111,7 @@ export const SEAT_ROUTE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * a full generation plus margin; a larger file means foreign growth and
  * the fold states the cut as a lower bound.
  */
-export const SEAT_ROUTE_TAIL_BYTES = 4 * 1024 * 1024;
+const SEAT_ROUTE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Adverse observations one cell needs inside the window before it counts as recurring. */
 export const SEAT_ROUTE_MIN_ROWS = 3;
 /** Distinct UTC days those observations must span — recurring means recorded across days. */
@@ -144,7 +144,7 @@ const TASKS: ReadonlySet<string> = new Set(ROUTING_TASKS);
  * broken or missing — never ordinary capacity or policy states. The same
  * set runtime-journal-backlog applies to the fleet dispatch journal.
  */
-export const SEAT_ROUTE_ADVERSE_KINDS: ReadonlySet<string> = new Set([
+const SEAT_ROUTE_ADVERSE_KINDS: ReadonlySet<string> = new Set([
   'unknown-usage',
   'unreachable',
   'signed-out',
@@ -163,7 +163,7 @@ const SAFE_REASON_KIND = /^[a-z][a-z0-9-]{0,39}$/;
 /** actual.engine names a dispatch backend; bounded shape keeps foreign text out of prompts. */
 const SAFE_ENGINE = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,63}$/;
 
-export interface SeatRouteItemsOptions {
+interface SeatRouteItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -440,7 +440,7 @@ export function foldSeatRouteJournal(text: string, nowMs: number, windowMs: numb
 // Cells — recurring adverse evidence only
 // ---------------------------------------------------------------------------
 
-export type SeatRouteCell =
+type SeatRouteCell =
   | {
       kind: 'no-seat';
       source: string;

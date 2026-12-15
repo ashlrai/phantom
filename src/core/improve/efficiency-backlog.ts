@@ -83,14 +83,14 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the actionable cell set is small and closed. */
-export const EFFICIENCY_BACKLOG_MAX_ITEMS = 8;
+const EFFICIENCY_BACKLOG_MAX_ITEMS = 8;
 const EFFICIENCY_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const EFFICIENCY_WINDOW_HOURS = 168;
 /** A cell emits only after appearing in `ranked` on this many distinct hourly samples... */
 export const EFFICIENCY_MIN_ROWS = 3;
 /** ...spread across at least this many distinct UTC days. */
-export const EFFICIENCY_MIN_DAYS = 2;
+const EFFICIENCY_MIN_DAYS = 2;
 /**
  * Bounded tail of the append-only ledger. Rows run ~30–40 KB (the ci and
  * worktrees detail payloads dominate), so 8 MiB retains ~200 hourly
@@ -113,7 +113,7 @@ const MAX_NAME_CHARS = 120;
 /** Distinct repo rows quoted inside the ci-wall prompt. */
 const MAX_CI_REPOS = 3;
 
-export interface EfficiencyItemsOptions {
+interface EfficiencyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/efficiency-hourly.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -198,7 +198,7 @@ const ACTIONABLE: Readonly<Record<string, ActionableSpec>> = {
 // ---------------------------------------------------------------------------
 
 /** One validated ranked sighting: the writer's recorded fields, nothing inferred. */
-export interface EfficiencySighting {
+interface EfficiencySighting {
   atMs: number;
   utcDay: string;
   /** Recorded rank inside the writer's top-N (null when the row carried none usable). */
@@ -220,7 +220,7 @@ export interface EfficiencySighting {
 }
 
 /** One actionable cell's recurrence tally plus its newest sighting. */
-export interface EfficiencyCell {
+interface EfficiencyCell {
   /** Normalized 'keySlug|unitSlug' cell identity. */
   id: string;
   /** The actionable spec this cell maps to. */
@@ -236,7 +236,7 @@ export interface EfficiencyCell {
   latest: EfficiencySighting | null;
 }
 
-export interface EfficiencyEvidence {
+interface EfficiencyEvidence {
   /** 'known' when the window holds at least one valid in-window row; 'unknown' is no evidence, never a zero. */
   state: 'known' | 'unknown';
   /** Schema-valid rows inside the window. */

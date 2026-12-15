@@ -769,7 +769,7 @@ async function captureWithChrome(
 // ---------------------------------------------------------------------------
 
 /** Options for `verifyInBrowser`. */
-export interface BrowserVerifyOptions extends OwnedProcessOptions {
+interface BrowserVerifyOptions extends OwnedProcessOptions {
   /** URL path to navigate to after the root (e.g. '/dashboard'). */
   route?: string;
   /** Invocation-owner cancellation shared by server startup and browser capture. */

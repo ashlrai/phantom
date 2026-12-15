@@ -8,9 +8,9 @@
  */
 import { assertRepo, defaultGh, type Gh } from '../autopilot/github.js';
 
-export type ActorClass = 'automation' | 'human' | 'unknown';
+type ActorClass = 'automation' | 'human' | 'unknown';
 
-export interface MergeActor {
+interface MergeActor {
   login: string;
   /** GraphQL __typename: User, Bot, Mannequin or Organization. */
   type: string;
@@ -25,7 +25,7 @@ export interface MergeRecord {
   enqueuer: MergeActor | null;
 }
 
-export interface ClassifiedMerge {
+interface ClassifiedMerge {
   number: number;
   mergedAt: string;
   class: ActorClass;

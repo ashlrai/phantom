@@ -79,7 +79,7 @@ export function parseHistory(text: string | null): LoadSnapshotRow[] {
 }
 
 /** Pure: the rows that survive the 7-day and 2,000-row limits. */
-export const trimHistory = (rows: readonly LoadSnapshotRow[], now: number): LoadSnapshotRow[] =>
+const trimHistory = (rows: readonly LoadSnapshotRow[], now: number): LoadSnapshotRow[] =>
   rows.filter(row => row.at > now - HISTORY_KEEP_MS && row.at <= now + 60_000).slice(-HISTORY_MAX_ROWS);
 
 export function readLoadHistory(runsDir: string): LoadSnapshotRow[] {
@@ -87,11 +87,11 @@ export function readLoadHistory(runsDir: string): LoadSnapshotRow[] {
   return parseHistory(file.ok ? file.text : null);
 }
 
-export type SnapshotOutcome =
+type SnapshotOutcome =
   | { state: 'taken'; row: LoadSnapshotRow }
   | { state: 'not-blocked' | 'too-soon' | 'unknown' };
 
-export interface SnapshotDeps extends HostLoadDeps {
+interface SnapshotDeps extends HostLoadDeps {
   now?: () => number;
   /** The dispatcher's admission-ctl.json text; null when absent. Tests inject it. */
   admission?: (runsDir: string) => string | null;
@@ -140,7 +140,7 @@ export async function takeLoadSnapshot(runsDir: string, deps: SnapshotDeps = {})
 
 // ── The read side ──────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface HourRow {
+interface HourRow {
   /** Start of the hour, ISO. */
   hour: string;
   snapshots: number;
@@ -150,7 +150,7 @@ export interface HourRow {
   /** The three biggest contributors, by share of this hour's blocked time. */
   top: LoadContributor[];
 }
-export interface LoadHistoryReport {
+interface LoadHistoryReport {
   schema: typeof LOAD_HISTORY_SCHEMA; version: 1; generatedAt: string; sinceHours: number;
   /** known: at least one snapshot in the window. unknown: none, so nothing here is a measurement. */
   state: 'known' | 'unknown';

@@ -59,7 +59,7 @@ export type TuneWeightsSourceName = (typeof TUNE_WEIGHTS_SOURCE_NAMES)[number];
  * whole-file reads (eval, revert_ledger, authority) always report
  * false.
  */
-export type TuneWeightsSourceState =
+type TuneWeightsSourceState =
   | LedgerReadState
   | AuthorityJoinState
   | LaneScoresRead['state'];

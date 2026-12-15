@@ -221,9 +221,9 @@ export function formatInterval(intervalMs: number | null | undefined): string {
   return `every ${formatDuration(intervalMs).replace(/ 00[ms]$/, '')}`;
 }
 
-export type BudgetState = 'stopped' | 'unknown' | 'ok' | 'warn' | 'over';
+type BudgetState = 'stopped' | 'unknown' | 'ok' | 'warn' | 'over';
 
-export interface BudgetMeter {
+interface BudgetMeter {
   state: BudgetState;
   /** 0-100, clamped. Null when there is nothing honest to draw. */
   percent: number | null;

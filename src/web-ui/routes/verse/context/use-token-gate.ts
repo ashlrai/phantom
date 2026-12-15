@@ -22,7 +22,7 @@ import { ApiError, DispatchDisabledError } from '../../../data/client.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 import { tidyProse } from '../autonomy/format.js';
 
-export interface TokenGateDialogProps {
+interface TokenGateDialogProps {
   open: boolean;
   reason: string;
   onClose: () => void;

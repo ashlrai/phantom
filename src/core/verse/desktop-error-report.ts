@@ -46,12 +46,12 @@ export interface DesktopErrorInput {
   appVersion?: string;
 }
 
-export interface DesktopErrorRecord extends DesktopErrorInput {
+interface DesktopErrorRecord extends DesktopErrorInput {
   at: string;
   fingerprint: string;
 }
 
-export interface DesktopErrorWriteResult {
+interface DesktopErrorWriteResult {
   /** False when the same fingerprint was recorded inside the dedupe window. */
   recorded: boolean;
   fingerprint: string;

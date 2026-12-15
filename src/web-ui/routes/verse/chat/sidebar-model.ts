@@ -62,7 +62,7 @@ export interface SidebarRow {
   needsYou: boolean;
 }
 
-export type SidebarGroupKind = 'pinned' | 'project' | 'archived';
+type SidebarGroupKind = 'pinned' | 'project' | 'archived';
 
 export interface SidebarGroup {
   id: string;
@@ -74,7 +74,7 @@ export interface SidebarGroup {
   rows: SidebarRow[];
 }
 
-export interface SidebarModel {
+interface SidebarModel {
   groups: SidebarGroup[];
   counts: Record<SidebarFilter, number>;
   /** Meta is known (C1's route answered) — pin/archive controls can work. */

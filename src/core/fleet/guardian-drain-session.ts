@@ -9,7 +9,7 @@ import { isAbsolute, join } from 'node:path';
 export const GUARDIAN_DRAIN_SESSION_PREFIX = 'guardian-drain-';
 
 /** Bounded from the core drain's stop-file contract: non-ENOENT means unusable. */
-export type GuardianDrainStopStatus = 'stopped' | 'unsafe' | null;
+type GuardianDrainStopStatus = 'stopped' | 'unsafe' | null;
 
 /** Reports 'stopped' when the stop file exists and 'unsafe' on any other
  * lstat failure; mirrors the core drain's pre-flight so the CLI never

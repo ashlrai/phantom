@@ -65,7 +65,7 @@ export interface BlockListExtras {
   canRerun: boolean;
 }
 
-export interface BlockListProps {
+interface BlockListProps {
   blocks: readonly BlockView[];
   /** Terminal blocks: the output as the shell wrote it. Agent blocks carry theirs. */
   loadOutput?: (block: BlockView) => Promise<string>;

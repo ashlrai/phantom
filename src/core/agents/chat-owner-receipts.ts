@@ -10,7 +10,7 @@ import type { BusEnvelope } from '../fleet/bus-envelope.js';
 export class OwnerChatCapacityError extends Error {}
 const MAX_BYTES = 512 * 1024;
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-export const ownerReceiptSchema = z.object({ id: z.string().regex(/^owner-chat-[a-f0-9]{32}$/),
+const ownerReceiptSchema = z.object({ id: z.string().regex(/^owner-chat-[a-f0-9]{32}$/),
   recipients: z.array(z.string().regex(/^agt_[a-f0-9]{20}$/)).min(1).max(256).refine(ids => new Set(ids).size === ids.length),
   contentDigest: hash, envelopeDigest: hash, state: z.enum(['pending', 'accepted', 'rejected']),
   cursor: z.number().int().safe().nonnegative(), receivedAt: z.number().int().safe().nonnegative(),

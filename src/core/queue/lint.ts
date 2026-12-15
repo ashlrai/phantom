@@ -2,7 +2,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { QUEUE_ID_PATTERN, QUEUE_TIERS } from './schema.js';
 
-export interface QueueLintFinding { line: number; id: string | null; reason: string }
+interface QueueLintFinding { line: number; id: string | null; reason: string }
 const lanes = new Set(['codex-personal', 'claude', 'devin', 'claude-api', 'codex-local']);
 const tiers = new Set<string>(QUEUE_TIERS);
 

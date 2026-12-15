@@ -97,7 +97,7 @@ const NATIVE_CONFIG_FILE: Record<VerseAccountProvider, { file: string; format: '
 // ---------------------------------------------------------------------------
 
 /** Why a seat loads what it loads. Machine-readable, verbatim, never prose. */
-export type VerseMcpSeatReason =
+type VerseMcpSeatReason =
   /** The adapter pins an empty --mcp-config: this seat loads nothing. */
   | 'mcp-seat-isolated-by-adapter'
   /** The account's private config file does not exist. */
@@ -171,28 +171,28 @@ export interface VerseMcpSnapshot {
 // Notes (plain language, no machine codes)
 // ---------------------------------------------------------------------------
 
-export const VERSE_MCP_ISOLATED_NOTE =
+const VERSE_MCP_ISOLATED_NOTE =
   'Every turn on this seat is launched with --strict-mcp-config and an empty --mcp-config, ' +
   'so it loads no MCP servers at all regardless of what any config file holds. ' +
   "The one exception is Phantom’s own server (ashlr-verse: terminal and browser tools), on a chat where you switched agent tools on.";
 
-export const VERSE_MCP_TOML_NOTE =
+const VERSE_MCP_TOML_NOTE =
   'This account keeps its MCP servers in a TOML config, which is read by the provider CLI ' +
   'itself and is not parsed here. Phantom does not change the servers listed there. ' +
   "Phantom’s own server (ashlr-verse) reaches Codex per turn on the command line, and a Grok " +
   "account through one entry Phantom keeps in that account's private profile — only on chats " +
   'where you switched agent tools on.';
 
-export const VERSE_MCP_PER_ACCOUNT_NOTE =
+const VERSE_MCP_PER_ACCOUNT_NOTE =
   'This account runs against its own private state directory, so a server configured for ' +
   'another account does not reach it.';
 
-export const VERSE_MCP_MACHINE_UNUSED_NOTE =
+const VERSE_MCP_MACHINE_UNUSED_NOTE =
   'These servers are configured in this machine\'s home-level configs. No Phantom account reads ' +
   'them: Claude and local seats are launched with an empty --mcp-config, and Codex and Grok ' +
   'seats read their own per-account config instead.';
 
-export const VERSE_MCP_MACHINE_EMPTY_NOTE =
+const VERSE_MCP_MACHINE_EMPTY_NOTE =
   'No MCP servers are configured in this machine\'s home-level configs.';
 
 // ---------------------------------------------------------------------------
@@ -439,7 +439,7 @@ function machineRegistryFrom(specs: readonly McpServerSpec[], home: string): Ver
   };
 }
 
-export interface VerseMcpSnapshotOptions {
+interface VerseMcpSnapshotOptions {
   accountsRoot: string;
   /** Seats to describe. Callers pass `discoverSeats()`'s public seat list. */
   seats: readonly VerseMcpSeatInput[];

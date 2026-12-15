@@ -1,6 +1,6 @@
 /** Local completion notification, never an authorization or dispatch command. */
 export const AGENT_DECISION_EVENT = 'ashlr:agent-decision';
-export interface AgentDecisionDetail {
+interface AgentDecisionDetail {
   id: string;
   decision: 'approve' | 'deny';
 }

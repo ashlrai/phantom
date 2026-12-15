@@ -55,7 +55,7 @@ const COMMENT_CHARS = 1_200;
 const FAILED_LOG_TAIL_CHARS = 12_000;
 const FIX_PROMPT_MAX_BYTES = 48 * 1024;
 
-export interface CheckRow {
+interface CheckRow {
   name: string;
   state: 'passing' | 'failing' | 'pending' | 'skipped';
   url: string | null;
@@ -220,7 +220,7 @@ export async function isSelfRepo(root: string, run: GitRunner = defaultGitRunner
 /** Repository hooks, fsmonitor and diff drivers off: reading a diff must never run code from the agent's branch. */
 const SAFE_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'diff.external='];
 
-export interface PrDiffEvidence { paths: string[]; patch: string }
+interface PrDiffEvidence { paths: string[]; patch: string }
 
 /**
  * The PR's exact change: git's diff from the merge base with the PR's base

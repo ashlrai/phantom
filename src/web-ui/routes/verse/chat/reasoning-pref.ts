@@ -28,9 +28,9 @@ export const REASONING_DISPLAY_LABEL: Readonly<Record<ReasoningDisplay, string>>
 };
 
 export const REASONING_DISPLAY_KEY = 'ashlr.verse.reasoning.v1';
-export const DEFAULT_REASONING_DISPLAY: ReasoningDisplay = 'collapsed';
+const DEFAULT_REASONING_DISPLAY: ReasoningDisplay = 'collapsed';
 
-export function isReasoningDisplay(value: unknown): value is ReasoningDisplay {
+function isReasoningDisplay(value: unknown): value is ReasoningDisplay {
   return typeof value === 'string' && (REASONING_DISPLAYS as readonly string[]).includes(value);
 }
 
@@ -62,7 +62,7 @@ export function setReasoningDisplay(next: ReasoningDisplay): void {
   for (const listener of [...listeners]) listener();
 }
 
-export function subscribeReasoningDisplay(listener: () => void): () => void {
+function subscribeReasoningDisplay(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }

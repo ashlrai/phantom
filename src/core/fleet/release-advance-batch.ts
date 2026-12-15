@@ -41,7 +41,7 @@ const TAG = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 /** Outcomes that keep the aggregate batch successful. */
 const SUCCESSFUL: ReadonlySet<ReleaseAdvanceOnceOutcome> = new Set(['planned', 'submitted', 'no-op', 'already-submitted']);
 
-export interface ReleaseAdvanceBatchCandidate { repo: string; tag: string }
+interface ReleaseAdvanceBatchCandidate { repo: string; tag: string }
 
 export interface ReleaseAdvanceBatchReport {
   version: 1;
@@ -93,7 +93,7 @@ function validCandidate(value: unknown): value is ReleaseAdvanceBatchCandidate {
   return typeof repo === 'string' && typeof tag === 'string' && validRepo(repo) && TAG.test(tag);
 }
 
-export type ReleaseAdvanceBatchParse =
+type ReleaseAdvanceBatchParse =
   | { ok: true; candidates: ReleaseAdvanceBatchCandidate[] }
   | { ok: false; reason: string };
 

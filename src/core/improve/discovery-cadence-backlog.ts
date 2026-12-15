@@ -78,7 +78,7 @@ const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: discovery evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface DiscoveryCadenceItemsOptions {
+interface DiscoveryCadenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-discovery.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */

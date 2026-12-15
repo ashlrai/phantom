@@ -1,6 +1,6 @@
 import type { FleetMemoryView } from '../../../../core/fleet/memory-view.js';
 
-export interface MemoryGuardCardView {
+interface MemoryGuardCardView {
   tone: 'ok' | 'warn' | 'neutral';
   lines: string[];
   /** Job ids the guard reports as stopped; null when the file does not say. */

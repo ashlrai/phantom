@@ -15,8 +15,8 @@ import styles from './home.module.css';
 export const PULSE_LANES_PATH = '/api/verse/fleet/runs/pulse/lanes';
 export const pulseLanesQuery: QueryDef<PulseLanesV1> = { key: 'fleet-pulse-lanes', fetch: signal => apiGet(PULSE_LANES_PATH, signal) };
 
-export const PULSE_ALERTS_PATH = '/api/verse/fleet/runs/pulse/alerts';
-export const pulseAlertsQuery: QueryDef<PulseAlertsV1> = { key: 'fleet-pulse-alerts', fetch: signal => apiGet(PULSE_ALERTS_PATH, signal) };
+const PULSE_ALERTS_PATH = '/api/verse/fleet/runs/pulse/alerts';
+const pulseAlertsQuery: QueryDef<PulseAlertsV1> = { key: 'fleet-pulse-alerts', fetch: signal => apiGet(PULSE_ALERTS_PATH, signal) };
 
 /** Only a well-formed fleet.pulse.alerts.v1 payload is an alert list. */
 export function alertsOf(data: unknown): PulseAlertsV1 | null {
@@ -27,7 +27,7 @@ export function alertsOf(data: unknown): PulseAlertsV1 | null {
 
 /** The red row under the strip: one line per active alert, each with its fix. Nothing is drawn when there are none;
  * checks that could not be made say so, because silence there would read as fine. */
-export function PulseAlertsRow({ visible = true }: { visible?: boolean }) {
+function PulseAlertsRow({ visible = true }: { visible?: boolean }) {
   const read = useQuery(pulseAlertsQuery, { enabled: visible, freshMs: 0 });
   const refresh = useRefetch(pulseAlertsQuery);
   usePollWhileVisible(refresh, 60_000, { enabled: visible });
@@ -41,12 +41,12 @@ export function PulseAlertsRow({ visible = true }: { visible?: boolean }) {
   </div>;
 }
 
-export interface StripTile { title: string; value: string; note: string; series: (number | null)[]; known: boolean }
+interface StripTile { title: string; value: string; note: string; series: (number | null)[]; known: boolean }
 
 const minutes = (s: number): string => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 360) / 10} h`;
 
 /** Only a well-formed fleet.pulse.lanes.v1 payload is a pulse. */
-export function lanesPulseOf(data: unknown): PulseLanesV1 | null {
+function lanesPulseOf(data: unknown): PulseLanesV1 | null {
   if (data === null || typeof data !== 'object') return null;
   const pulse = data as Partial<PulseLanesV1>;
   return pulse.schema === PULSE_LANES_SCHEMA && pulse.v === 1 && !!pulse.totals?.series && Array.isArray(pulse.lanes) ? pulse as PulseLanesV1 : null;
@@ -70,7 +70,7 @@ export function stripTiles(pulse: PulseLanesV1): StripTile[] {
 }
 
 /** A line through the known hours; hours with no value leave a gap. */
-export function StripSpark({ values, label }: { values: readonly (number | null)[]; label: string }) {
+function StripSpark({ values, label }: { values: readonly (number | null)[]; label: string }) {
   const known = values.filter((v): v is number => v !== null);
   if (values.length < 2 || known.length < 2) return <span className={styles.tileNote}>{values.length < 2 ? '' : 'Not enough hours to draw.'}</span>;
   const max = Math.max(1, ...known);

@@ -93,7 +93,7 @@ export interface AgentOsLocalContainerCreatePolicyV1 {
   limits: AgentOsLocalContainerLimitsV1;
 }
 
-export type AgentOsLocalContainerPolicyReasonV1 =
+type AgentOsLocalContainerPolicyReasonV1 =
   | 'policy-admitted'
   | 'invalid-input'
   | 'image-not-digest-pinned'
@@ -117,7 +117,7 @@ export type AgentOsLocalContainerPolicyReasonV1 =
   | 'restart-forbidden'
   | 'logging-forbidden';
 
-export interface AgentOsLocalContainerPolicyInspectionV1 {
+interface AgentOsLocalContainerPolicyInspectionV1 {
   schemaVersion: 1;
   mode: 'agent-os-local-container-policy-inspection-v1';
   state: 'admitted' | 'withheld';

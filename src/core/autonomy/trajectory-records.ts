@@ -82,7 +82,7 @@ const MAX_TRACE_EVENTS = 8;
 export const MIN_SKILL_OBSERVED_TRAJECTORIES = 3;
 const MAX_SKILL_OUTCOME_ROWS = 64;
 
-export type TrajectoryTimelineKind = 'dispatch' | 'proposal' | 'evidence' | 'decision' | 'post-merge' | 'agent-action';
+type TrajectoryTimelineKind = 'dispatch' | 'proposal' | 'evidence' | 'decision' | 'post-merge' | 'agent-action';
 export type TrajectoryTerminalOutcome =
   | 'merged'
   | 'rejected'
@@ -103,7 +103,7 @@ export interface TrajectoryRecordCoverage {
   skillUse: boolean;
 }
 
-export interface TrajectoryTimelineEvent {
+interface TrajectoryTimelineEvent {
   ts: string;
   kind: TrajectoryTimelineKind;
   outcome: string;
@@ -195,12 +195,12 @@ export interface TrajectoryRecord {
   timeline: TrajectoryTimelineEvent[];
 }
 
-export interface TrajectoryCoverageMetric {
+interface TrajectoryCoverageMetric {
   count: number;
   rate: number;
 }
 
-export interface TrajectorySkillObservationSummary {
+interface TrajectorySkillObservationSummary {
   eventState: 'none' | 'present';
   sampleState: 'none' | 'unavailable' | 'insufficient-sample' | 'observed';
   joined?: number;
@@ -265,7 +265,7 @@ export interface TrajectoryProducerOutcomeRow {
  * gate applies; the `'unknown'` row keeps the partition complete when records
  * carried no backend.
  */
-export interface TrajectoryProducerOutcomeSummary {
+interface TrajectoryProducerOutcomeSummary {
   /** Per-backend rows, most trajectories first. */
   backends: TrajectoryProducerOutcomeRow[];
 }
@@ -279,7 +279,7 @@ export interface TrajectoryProducerOutcomeSummary {
  * population the pooled tallies count — "did the variant we promoted
  * actually merge more" is answerable without replaying the ledger.
  */
-export interface TrajectoryPromptArmOutcomeRow {
+interface TrajectoryPromptArmOutcomeRow {
   /** Experiment class the dispatch matched (the recorded classId). */
   classId: string;
   /** Prompt variant arm the dispatch ran under (the recorded arm). */
@@ -303,12 +303,12 @@ export interface TrajectoryPromptArmOutcomeRow {
  * experiment class has no arms to attribute, and absent stays absent
  * rather than an empty claim.
  */
-export interface TrajectoryPromptArmOutcomeSummary {
+interface TrajectoryPromptArmOutcomeSummary {
   /** Per-arm rows, most trajectories first. */
   arms: TrajectoryPromptArmOutcomeRow[];
 }
 
-export interface TrajectoryRouteDiagnosticSummary {
+interface TrajectoryRouteDiagnosticSummary {
   trajectories: number;
   reasonCounts: Record<GeneratedRepairRouteReason, number>;
 }
@@ -320,7 +320,7 @@ type TraceLabelBasis = 'proposal-status' | 'dispatch-outcome' | 'judge-verdict' 
 type TraceLearningSource = 'proposal' | 'decision-ledger' | 'daemon-dispatch' | 'agent-action' | 'autonomy-evidence' | 'outcome-record' | 'worked-ledger' | 'unknown';
 
 /** A deliberately narrow, metadata-only event surface for operator traces. */
-export interface TrajectoryTraceEvent {
+interface TrajectoryTraceEvent {
   ts: string;
   kind: TrajectoryTimelineKind;
   outcome: TrajectoryTerminalOutcome | 'passed' | 'failed' | 'unknown';
@@ -341,7 +341,7 @@ export interface TrajectoryTraceEvent {
   learningSource?: TraceLearningSource;
 }
 
-export interface TrajectoryTrace {
+interface TrajectoryTrace {
   ref: string;
   latestAt: string;
   terminalOutcome: TrajectoryTerminalOutcome;
@@ -353,7 +353,7 @@ export interface TrajectoryTrace {
   events: TrajectoryTraceEvent[];
 }
 
-export interface TrajectoryTraceSummary {
+interface TrajectoryTraceSummary {
   state: 'available' | 'unavailable' | 'degraded';
   records: TrajectoryTrace[];
 }
@@ -383,7 +383,7 @@ export function suppressDegradedSkillObservation(
 
 type PublishedTrajectoryCoverage = Partial<TrajectoryRecordCoverage>;
 type PublishedCoverageMetrics = Partial<Record<keyof TrajectoryRecordCoverage, TrajectoryCoverageMetric>>;
-export type TrajectoryTerminalOutcomeCounts = Omit<
+type TrajectoryTerminalOutcomeCounts = Omit<
   Record<TrajectoryTerminalOutcome, number>,
   'cancelled'
 > & { cancelled?: number };
@@ -458,13 +458,13 @@ export interface TrajectoryRecordListOptions {
   deps?: TrajectoryRecordReadDeps;
 }
 
-export type TrajectoryJoinEdge =
+type TrajectoryJoinEdge =
   | 'dispatchToProposal'
   | 'proposalToVerification'
   | 'verifiedToProtectedRealizedMerge'
   | 'realizedMergeToPostMerge';
 
-export interface TrajectoryJoinEdgeQuality {
+interface TrajectoryJoinEdgeQuality {
   denominator: number;
   joined: number;
   unjoined: number;
@@ -474,11 +474,11 @@ export interface TrajectoryJoinEdgeQuality {
   conflictingSampleRefs: string[];
 }
 
-export interface TrajectoryAgentActionJoinQuality extends TrajectoryJoinEdgeQuality {
+interface TrajectoryAgentActionJoinQuality extends TrajectoryJoinEdgeQuality {
   excludedIdentityFree: number;
 }
 
-export interface TrajectoryJoinSourceQuality {
+interface TrajectoryJoinSourceQuality {
   sourceState: 'missing' | 'healthy' | 'degraded';
   sourcePresent: boolean;
   complete: boolean;
@@ -496,7 +496,7 @@ export interface TrajectoryJoinQualityResult {
   agentActions: TrajectoryAgentActionJoinQuality;
 }
 
-export interface TrajectoryJoinQualityDeps {
+interface TrajectoryJoinQualityDeps {
   readDispatchProductionEventsDetailed?: typeof readDispatchProductionEventsDetailed;
   listOutcomeRecordsDetailed?: typeof listOutcomeRecordsDetailed;
   readAgentActionsDetailed?: typeof readAgentActionsDetailed;

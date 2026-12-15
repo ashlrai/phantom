@@ -94,7 +94,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { scorecardSeries } from './scorecard-trend-backlog.js';
 
 /** Records requested per read — the same depth the trend fold uses (~80 days per window). */
-export const SCORECARD_SOURCE_READ_LIMIT = 160;
+const SCORECARD_SOURCE_READ_LIMIT = 160;
 /** The newest snapshot must be this fresh for its window to speak (mirrors the trend fold). */
 const SCORECARD_SOURCE_FRESH_MS = 48 * 60 * 60 * 1000;
 /** A snapshot dated further than this ahead of the fold clock is unusable (mirrors the trend fold). */
@@ -117,7 +117,7 @@ const SECTIONS = [
   'proposals', 'judge', 'merges', 'cost', 'latency', 'learning', 'memory', 'capability',
 ] as const;
 
-export interface ScorecardSourceItemsOptions {
+interface ScorecardSourceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Injected history read result (tests); skips the journal read when set. */
@@ -268,7 +268,7 @@ function snapshotDegradations(
 }
 
 /** One emittable (window, reason) degradation cell. */
-export interface ScorecardSourceCell {
+interface ScorecardSourceCell {
   window: ScorecardWindow;
   reason: string;
   /** Sections recording the reason at the window's newest snapshot, prompt order. */

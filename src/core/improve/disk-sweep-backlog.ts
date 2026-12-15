@@ -89,7 +89,7 @@ import { readFreezeLine } from '../fleet/host-disk.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit: at most one per evidence axis. */
-export const DISK_SWEEP_MAX_ITEMS = 2;
+const DISK_SWEEP_MAX_ITEMS = 2;
 const DISK_SWEEP_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: seven days, the same convention the friction,
@@ -99,14 +99,14 @@ const DISK_SWEEP_ITEM_HARD_MAX = 25;
  */
 export const DISK_SWEEP_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
-export const DISK_SWEEP_FUTURE_SKEW_MS = 60_000;
+const DISK_SWEEP_FUTURE_SKEW_MS = 60_000;
 /**
  * Bounded tail of the journal. Rows run a few hundred bytes, so 256 KiB
  * covers well over a thousand sweep runs — far past a week of even an
  * hourly timer; a contract-violating larger file still folds its
  * newest rows flagged as a lower bound.
  */
-export const DISK_SWEEP_TAIL_BYTES = 256 * 1024;
+const DISK_SWEEP_TAIL_BYTES = 256 * 1024;
 /** Adverse rows an axis needs inside the window before it counts as recurring. */
 export const DISK_SWEEP_MIN_ROWS = 3;
 /** Those rows must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
@@ -124,7 +124,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface DiskSweepItemsOptions {
+interface DiskSweepItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/disk-sweep.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -140,7 +140,7 @@ export interface DiskSweepItemsOptions {
 }
 
 /** One validated step outcome inside a journaled sweep row. */
-export interface DiskSweepStep {
+interface DiskSweepStep {
   /** The writer's closed step name. */
   name: string;
   /** Whether the step ran (false only on unswept rows). */
@@ -167,7 +167,7 @@ export interface DiskSweepRow {
 }
 
 /** Per-axis recurrence tally: adverse rows, the UTC days they span, and their recorded time bounds. */
-export interface DiskSweepAxisEvidence {
+interface DiskSweepAxisEvidence {
   /** In-window adverse rows on this axis. */
   rows: number;
   /** Distinct UTC days those rows fall on. */
@@ -178,7 +178,7 @@ export interface DiskSweepAxisEvidence {
 }
 
 /** Journal coverage the prompts state: what the bounded read actually saw. */
-export interface DiskSweepCoverage {
+interface DiskSweepCoverage {
   /** Lines that were not on-contract records — malformed JSON plus off-contract rows. */
   invalidRows: number;
   /** True when the bounded tail cut older rows: counts are a lower bound. */
@@ -188,7 +188,7 @@ export interface DiskSweepCoverage {
 }
 
 /** The fold's measured evidence; every count is over in-window rows only. */
-export interface DiskSweepEvidence {
+interface DiskSweepEvidence {
   /** Valid journaled rows inside the window. */
   rows: number;
   /** Valid rows dated outside the window or beyond the future-skew tolerance; not evidence either way. */

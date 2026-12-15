@@ -11,7 +11,7 @@ type Task = { id: string; dependsOn?: string[]; argv: string[]; cwd?: string };
 type Row = { id: string; status: string; exitCode: number | null };
 /** A node's terminal row as delivered to the progress hook. */
 export interface GraphArgvNodeResult { id: string; status: string; exitCode: number | null }
-export interface GraphArgvRunOptions {
+interface GraphArgvRunOptions {
   /** Stop launching new nodes after a spawned node fails; running nodes finish. */
   failFast?: boolean;
   /** Awaited once per node after it reaches a terminal row, strictly one

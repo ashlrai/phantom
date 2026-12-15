@@ -27,7 +27,7 @@ export interface PeerInboxMessage {
 /** The kinds `peers send` accepts — the inner `peer.kind` a `--peer-kind`
  * filter matches; every other body kind reports null and never matches. */
 export const PEER_MESSAGE_KINDS = ['task', 'review', 'handoff', 'query', 'social'] as const;
-export type PeerMessageKind = typeof PEER_MESSAGE_KINDS[number];
+type PeerMessageKind = typeof PEER_MESSAGE_KINDS[number];
 
 /** The printable-label bound every bus read applies to id/label filter values. */
 const LABEL = /^[\x21-\x7e]{1,128}$/;
@@ -98,7 +98,7 @@ export interface PeerInboxFilters {
   key?: string;
 }
 
-export type PeerInboxQuery = { ok: true; filters: PeerInboxFilters } | { ok: false };
+type PeerInboxQuery = { ok: true; filters: PeerInboxFilters } | { ok: false };
 
 /** Label validation shared by the verbatim-match fields: absent stays absent,
  * a value outside the printable bound is a usage error (`null`), never a

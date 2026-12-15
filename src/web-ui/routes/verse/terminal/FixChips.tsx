@@ -20,7 +20,7 @@ export interface AskTarget {
   label: string;
 }
 
-export interface FixChipsProps {
+interface FixChipsProps {
   /** Null = suggestions are off (the Ask chips still show). */
   load: (() => Promise<VerseTerminalFixResponse>) | null;
   onPaste: (command: string) => void;

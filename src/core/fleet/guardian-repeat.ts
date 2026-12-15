@@ -9,7 +9,7 @@ import { drainGuardianInfraRetries, type GuardianDrainDeps, type GuardianDrainSu
 // original source file is never written. Verification, eligibility, holds,
 // exclusion and exclusive-lock policy stay in the drain it delegates to. Only
 // bounded counters and the latest verified path/session are retained.
-export type GuardianRepeatTermination = GuardianDrainTermination | 'duration' | 'max-passes' | 'idle-limit';
+type GuardianRepeatTermination = GuardianDrainTermination | 'duration' | 'max-passes' | 'idle-limit';
 
 export interface GuardianRepeatOptions {
   manifest: string; sourceState: string; outputDir: string;
@@ -18,11 +18,11 @@ export interface GuardianRepeatOptions {
   apply: boolean; stopFile?: string; signal?: AbortSignal;
 }
 
-export interface GuardianRepeatDrainRequest {
+interface GuardianRepeatDrainRequest {
   manifest: string; sourceState: string; outputDir: string;
   maxRetries: number; timeoutMs: number; apply: boolean; stopFile?: string; signal?: AbortSignal;
 }
-export interface GuardianRepeatDrainResult { summary: GuardianDrainSummary; session: string | null; checkpoint?: string | null }
+interface GuardianRepeatDrainResult { summary: GuardianDrainSummary; session: string | null; checkpoint?: string | null }
 export type GuardianRepeatDrain = (request: GuardianRepeatDrainRequest) => Promise<GuardianRepeatDrainResult>;
 
 export interface GuardianRepeatDeps {

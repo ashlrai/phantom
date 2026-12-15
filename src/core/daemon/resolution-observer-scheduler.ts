@@ -20,13 +20,13 @@ const DEFAULT_KILL_CONFIRM_TIMEOUT_MS = 1_000;
 const DEFAULT_OBSERVER_DEADLINE_MS = 250;
 const DEFAULT_MAX_REPOS = 24;
 
-export type ResolutionObserverChildOutcome =
+type ResolutionObserverChildOutcome =
   | 'completed'
   | 'failed'
   | 'timed-out'
   | 'cancelled';
 
-export interface ResolutionObserverChildResult {
+interface ResolutionObserverChildResult {
   outcome: ResolutionObserverChildOutcome;
   code: number | null;
   signal: NodeJS.Signals | null;
@@ -45,7 +45,7 @@ interface ChildHandle {
   kill(signal?: NodeJS.Signals | number): boolean;
 }
 
-export interface ScheduleResolutionObserverChildOptions {
+interface ScheduleResolutionObserverChildOptions {
   completedTickAt: string;
   expectedBacklogGeneratedAt: string;
   expectedBacklogSnapshotId: string;

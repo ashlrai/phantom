@@ -89,16 +89,16 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by the window's own event diversity. */
-export const COORDINATION_MAX_ITEMS = 8;
+const COORDINATION_MAX_ITEMS = 8;
 const COORDINATION_ITEM_HARD_MAX = 25;
 /** The evidence window both cells anchor on — the sibling feeds' 7-day recurrence convention. */
-export const COORDINATION_WINDOW_MS = 7 * 86_400_000;
+const COORDINATION_WINDOW_MS = 7 * 86_400_000;
 /** Future-skew ceiling on event `at` stamps, the sibling feeds' one-minute allowance. */
-export const COORDINATION_FUTURE_SKEW_MS = 60_000;
+const COORDINATION_FUTURE_SKEW_MS = 60_000;
 /** Distinct units (reaped claims, or handoffs on one work) a cell needs inside the window. */
-export const COORDINATION_MIN_UNITS = 3;
+const COORDINATION_MIN_UNITS = 3;
 /** Distinct UTC days the units must span — recurring means recorded across days. */
-export const COORDINATION_MIN_DAYS = 2;
+const COORDINATION_MIN_DAYS = 2;
 /** Bounded tail read; the writer compacts at 80% of its 8 MiB bound, so 4 MiB covers the live half. */
 const COORDINATION_TAIL_BYTES = 4 * 1024 * 1024;
 /** A return row's message body is capped at 4 000 chars by the writer; 16 KiB is generous headroom. */
@@ -114,7 +114,7 @@ const MAX_PROMPT_EXAMPLES = 3;
 /** The fleet's own repository label: coordination evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface CoordinationItemsOptions {
+interface CoordinationItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Coordination ledger override (default: fleetCoordinationPath(), the writer's own ~/.ashlr/fleet/coordination.jsonl). */

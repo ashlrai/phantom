@@ -3,7 +3,7 @@ import { isAbsolute, resolve } from 'node:path';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const limit = 16 * 1024;
-export type RecoveryBatchRequest = { version: 1; invocationIds: string[]; root: string };
+type RecoveryBatchRequest = { version: 1; invocationIds: string[]; root: string };
 
 export function validateRecoveryBatchRequest(value: unknown): RecoveryBatchRequest {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid request');

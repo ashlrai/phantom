@@ -9,25 +9,25 @@ export interface GoldenTask extends BenchTask {
   maxChangedLines: number;
 }
 export interface EvalLane { lane: string; model: string; runner: EngineRunner }
-export interface OutputScore {
+interface OutputScore {
   taskId: string;
   tests: boolean;
   diffQuality: boolean;
   instructions: boolean;
   error?: string;
 }
-export interface LeaderboardEntry {
+interface LeaderboardEntry {
   lane: string;
   model: string;
   scores: OutputScore[];
   passRate: number;
 }
-export interface OutputReport { version: 1; entries: LeaderboardEntry[] }
+interface OutputReport { version: 1; entries: LeaderboardEntry[] }
 export interface Regression { lane: string; model: string; taskId: string; dimension: 'tests' | 'diffQuality' | 'instructions' }
 
 /** The task fields golden-output scoring reads (satisfied by GoldenTask and
  * the pass^k suite's PassKTask). */
-export interface GoldenTaskScoringView {
+interface GoldenTaskScoringView {
   id: string;
   required: string[];
   forbidden: string[];

@@ -12,7 +12,7 @@ export function parseResolveCommand(text: string): { itemId: string; reply?: str
   return reply ? { itemId, reply } : { itemId };
 }
 
-export type NeedsRefusalCode = 'unknown' | 'already-resolved' | 'reply-too-long' | 'invalid';
+type NeedsRefusalCode = 'unknown' | 'already-resolved' | 'reply-too-long' | 'invalid';
 
 export type NeedsCommandReply =
   | { status: 'usage' }

@@ -169,7 +169,7 @@ export function filterBusInboxPage(page: BusInboxPage, filters: BusPageFilters, 
 /** The same page-walk bound `readAgentInbox`'s matched scan applies. */
 const BUS_PAGE_MATCH_SCAN_PAGES = Math.ceil(BUS_INBOX_MAX_MESSAGES / BUS_INBOX_MAX_READ) + 1;
 
-export type BusPageMatchCount =
+type BusPageMatchCount =
   | { status: 'ok'; matched: number; skipped?: number }
   | { status: 'invalid' | 'unavailable' | 'retryable' | 'full' | 'conflict' };
 
@@ -246,7 +246,7 @@ export interface BusPageQueryInput {
   contains?: string;
 }
 
-export type BusPageQueryResult =
+type BusPageQueryResult =
   | { ok: true; after: number; limit: number; matched: boolean; refs: BusPageAddressRefs; filters: BusPageFilters }
   | { ok: false; error: string };
 

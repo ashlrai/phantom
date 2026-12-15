@@ -265,7 +265,7 @@ const FAILURE_TAIL_CHARS = 2 * 1024;
  * (command) verification fails, `command` names the failing command and
  * `failure` carries the tail of its output for the repair loop to feed back.
  */
-export interface StructuredVerdict extends VerifyVerdict {
+interface StructuredVerdict extends VerifyVerdict {
   /** True only when the caller requested cancellation. */
   cancelled?: boolean;
   /** The verify command that produced this verdict (when method === 'command'). */

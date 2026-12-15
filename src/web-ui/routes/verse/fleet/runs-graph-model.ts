@@ -10,7 +10,7 @@ export interface RunsData {
   switches: string[];
 }
 type Node = { id: string; kind: 'leader' | 'lane' | 'run' | 'merged' | 'overflow'; label: string; state: string; title: string; data?: { lane?: string; tier?: string; repo?: string; number?: number; overrun?: { ratio: number; medianMs: number } } };
-export interface RunsGraphModel extends Omit<WorkspaceGraphV1, 'nodes' | 'edges'> {
+interface RunsGraphModel extends Omit<WorkspaceGraphV1, 'nodes' | 'edges'> {
   nodes: Node[];
   edges: Array<WorkspaceGraphV1['edges'][number] & { title: string; inferred: boolean }>;
   counts: { leaders: number; lanes: number; jobs: number; merges: number | null };

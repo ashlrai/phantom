@@ -40,7 +40,7 @@ const quotedLines = new Map<string, FoundPlace>();
 export const foundRowPlace = (row: string): FoundPlace | null => quotedLines.get(row) ?? null;
 
 /** Keeps which line each row of `read`'s answer quotes. Only a job's row: the chat opens jobs beside it, and `/thread` opens the rest. */
-export function rememberFoundRows(read: SessionFindRead): void {
+function rememberFoundRows(read: SessionFindRead): void {
   for (const result of read.results.slice(0, FIND_ROWS)) {
     const hit = result.hits[result.hits.length - 1];
     if (hit && result.kind === 'worker') quotedLines.set(foundRow(result, read.words), { id: result.id, words: read.words, key: hit.key });
@@ -50,7 +50,7 @@ export function rememberFoundRows(read: SessionFindRead): void {
 }
 
 /** The words a `/find` argument searches for, or null when it holds none of two letters or more. */
-export const findArg = (arg: string): string | null => findQuery(arg);
+const findArg = (arg: string): string | null => findQuery(arg);
 
 /** A line cut to `max` characters around the first word found in it, with … where it was cut. */
 export function quoteAround(line: string, words: readonly string[], max = FIND_QUOTE_CHARS): string {

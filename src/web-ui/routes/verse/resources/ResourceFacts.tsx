@@ -14,7 +14,7 @@ import { COST_BASIS_LABELS, TIER_BLURBS, TIER_LABELS, type CostBasis } from '../
 import { modelsLine, type ResourceFactsView } from './resources-model.js';
 import styles from './ResourcesDrawer.module.css';
 
-export interface ResourceFactsProps {
+interface ResourceFactsProps {
   facts: ResourceFactsView;
   /** Extra cost bases a multi-seat card spans (Devin: cloud credits + CLI plan). */
   bases?: readonly CostBasis[];

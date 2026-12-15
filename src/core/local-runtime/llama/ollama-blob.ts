@@ -36,7 +36,7 @@ const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const MAX_MANIFEST_BYTES = 256 * 1024;
 
 /** A parsed `[registry/][namespace/]name[:tag]` reference. */
-export interface OllamaModelRef {
+interface OllamaModelRef {
   registry: string;
   namespace: string;
   name: string;
@@ -46,7 +46,7 @@ export interface OllamaModelRef {
 }
 
 /** A successfully resolved weights blob. */
-export interface ResolvedOllamaBlob {
+interface ResolvedOllamaBlob {
   ok: true;
   ref: OllamaModelRef;
   /** Absolute path of the manifest the digest was read from. */
@@ -60,12 +60,12 @@ export interface ResolvedOllamaBlob {
 }
 
 /** Why a blob could not be resolved. */
-export interface UnresolvedOllamaBlob {
+interface UnresolvedOllamaBlob {
   ok: false;
   reason: string;
 }
 
-export type OllamaBlobResolution = ResolvedOllamaBlob | UnresolvedOllamaBlob;
+type OllamaBlobResolution = ResolvedOllamaBlob | UnresolvedOllamaBlob;
 
 /**
  * Parse `qwen3.8:27b-ctx64k`, `library/qwen3.8:27b-ctx64k` or a fully

@@ -34,7 +34,7 @@ const DEFAULT_BUDGET: AskBudget = { tokens_max: 400_000, usd_max: 5, wall_s_max:
 /** Session list bound — the chips are a glance, not a ledger. */
 const ASK_BAR_LIST_LIMIT = 20;
 
-export interface AskBarProps {
+interface AskBarProps {
   /** The one repository the console posts asks for; intake validates it again. */
   repo?: string;
   tier?: AskV1['tier'];

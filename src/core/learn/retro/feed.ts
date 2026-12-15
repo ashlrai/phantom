@@ -682,7 +682,7 @@ async function writeMergedNightlyInput<T extends NightlyObservation>(
   );
 }
 
-export interface NightlyFeedOptions {
+interface NightlyFeedOptions {
   /** Fleet runs dir; defaults to ASHLR_RUNS_DIR then ~/.ashlr-runs (same as router outcomes). */
   runsDir?: string;
   nowMs?: number;

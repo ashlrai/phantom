@@ -34,7 +34,7 @@ import {
 // Audience snapshot (caller supplies; Slack API-shaped, ids and flags only)
 // ---------------------------------------------------------------------------
 
-export interface SlackConversationSnapshot {
+interface SlackConversationSnapshot {
   /** conversations.info channel id; when present it must equal the queried channel. */
   id?: string;
   is_channel?: boolean;
@@ -81,7 +81,7 @@ export type SlackAudienceRefusal =
   | 'member-not-allowlisted'
   | 'unproved-member';
 
-export type SlackAudienceUncertainty = 'empty-membership' | 'membership-incomplete';
+type SlackAudienceUncertainty = 'empty-membership' | 'membership-incomplete';
 
 export interface SlackAudienceResult {
   status: 'postable' | 'refused' | 'uncertain';
@@ -188,7 +188,7 @@ export function slackAudienceRecipients(
 // Outbound routing plan (bus envelope -> Slack post shape)
 // ---------------------------------------------------------------------------
 
-export interface SlackOutboundPlan {
+interface SlackOutboundPlan {
   /** Mapped Slack channel id. */
   channel: string;
   /** Root thread_ts for a reply, absent for a new channel-root post. */
@@ -201,7 +201,7 @@ export interface SlackOutboundPlan {
   topic: string;
 }
 
-export type SlackOutboundRefusal =
+type SlackOutboundRefusal =
   | 'invalid-envelope'
   | 'private-source'
   | 'own-bridge'
@@ -213,7 +213,7 @@ export type SlackOutboundRefusal =
   | 'oversize-text'
   | 'secret-shaped-text';
 
-export type SlackOutboundDecision =
+type SlackOutboundDecision =
   | { ok: true; plan: SlackOutboundPlan }
   | { ok: false; reason: SlackOutboundRefusal };
 
@@ -284,9 +284,9 @@ export function slackSendDecision(input: {
 // Rate-limit backoff (429 Retry-After + exponential full jitter)
 // ---------------------------------------------------------------------------
 
-export const SLACK_BACKOFF_BASE_MS = 1_000;
+const SLACK_BACKOFF_BASE_MS = 1_000;
 export const SLACK_BACKOFF_CAP_MS = 60_000;
-export const SLACK_RETRY_AFTER_CAP_SECONDS = 300;
+const SLACK_RETRY_AFTER_CAP_SECONDS = 300;
 export const SLACK_BACKOFF_MAX_ATTEMPTS = 8;
 
 /**

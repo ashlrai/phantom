@@ -8,7 +8,7 @@ const DEFAULT_BYTES = 64 * 1024;
 const DEFAULT_ROWS = 100;
 const MAX_ROWS = 10_000;
 
-export interface BusHopReadOptions {
+interface BusHopReadOptions {
   /** Override the log path; omitted paths are resolved at call time. */
   file?: string;
   /** Maximum bytes read, including the boundary byte (2 through 8 MiB). Default 64 KiB. */

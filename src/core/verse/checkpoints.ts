@@ -65,7 +65,7 @@ import { VERSE_GIT_PATCH_MAX_BYTES, VERSE_GIT_TIMEOUT_MS } from './workbench-typ
 // Runner — the seam tests can fake; production spawns git -C <repo> from /
 // ===========================================================================
 
-export interface CheckpointRunOptions {
+interface CheckpointRunOptions {
   /** Extra environment (GIT_INDEX_FILE, GIT_LITERAL_PATHSPECS, identity). */
   env?: Record<string, string>;
   /** Written to stdin, then closed. Absent: stdin is closed at once. */
@@ -74,7 +74,7 @@ export interface CheckpointRunOptions {
   maxStdoutBytes?: number;
 }
 
-export interface CheckpointRunResult {
+interface CheckpointRunResult {
   /** null when killed (timeout, truncation) or never started. */
   code: number | null;
   stdout: Buffer;
@@ -103,7 +103,7 @@ const REPO_ENV_KEYS = [
   'GIT_EXTERNAL_DIFF', 'GIT_DIFF_OPTS', 'GIT_CONFIG_PARAMETERS', 'GIT_CONFIG_COUNT',
 ];
 
-export function checkpointChildEnv(extra: Record<string, string> = {}): Record<string, string> {
+function checkpointChildEnv(extra: Record<string, string> = {}): Record<string, string> {
   const env = gitChildEnv();
   for (const key of REPO_ENV_KEYS) delete env[key];
   return { ...env, ...extra };
@@ -194,7 +194,7 @@ export const defaultCheckpointGit: CheckpointGitRunner = (gitRoot, args, opts = 
 // Errors — a code, an HTTP status, one operator sentence (stderr never leaks)
 // ===========================================================================
 
-export type CheckpointErrorCode =
+type CheckpointErrorCode =
   | 'VERSE_INVALID'
   | 'VERSE_NOT_FOUND'
   | 'VERSE_CHECKPOINT_UNAVAILABLE'
@@ -239,7 +239,7 @@ function failed(action: string, res: CheckpointRunResult): CheckpointError {
 // Names
 // ===========================================================================
 
-export type CheckpointRefKind = 'pre' | 'post' | 'undo' | 'undone';
+type CheckpointRefKind = 'pre' | 'post' | 'undo' | 'undone';
 
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 
@@ -329,7 +329,7 @@ export interface SnapshotLimits {
   maxChangedPaths?: number;
 }
 
-export interface SnapshotOptions extends SnapshotLimits {
+interface SnapshotOptions extends SnapshotLimits {
   run?: CheckpointGitRunner;
   /** One line for the commit subject. */
   label?: string;
@@ -473,7 +473,7 @@ async function buildTree(
   return { tree, skipped, changed: listed.length, bytes };
 }
 
-export interface CheckpointManifest {
+interface CheckpointManifest {
   head: string | null;
   skipped: VerseCheckpointSkipped[];
 }
@@ -544,7 +544,7 @@ export async function deleteCheckpointRefs(gitRoot: string, prefix: string, run:
 // Diffs between checkpoints
 // ===========================================================================
 
-export interface CheckpointDiffEntry {
+interface CheckpointDiffEntry {
   path: string;
   oldPath: string | null;
   status: VerseCheckpointFileStatus;
@@ -589,7 +589,7 @@ export async function changedPathsBetween(gitRoot: string, a: string, b: string,
   return splitZ(res.stdout);
 }
 
-export interface CheckpointPatch {
+interface CheckpointPatch {
   /** Byte-exact (latin1) text: what hunk hashes and reverts operate on. */
   raw: string;
   truncated: boolean;
@@ -710,7 +710,7 @@ async function safeTarget(gitRoot: string, realRoot: string, rel: string): Promi
   return abs;
 }
 
-export interface WriteOutResult {
+interface WriteOutResult {
   written: string[];
   deleted: string[];
   /** Paths the checkpoint names as a directory or submodule: left alone. */
@@ -805,7 +805,7 @@ export async function writeRepoFile(gitRoot: string, rel: string, content: Buffe
   await withFolderIo(() => writeFile(abs, content));
 }
 
-export async function readRepoFile(gitRoot: string, rel: string, maxBytes: number): Promise<Buffer | null> {
+async function readRepoFile(gitRoot: string, rel: string, maxBytes: number): Promise<Buffer | null> {
   const realRoot = await withFolderIo(() => realpath(gitRoot));
   const abs = await safeTarget(gitRoot, realRoot, rel);
   try {
@@ -865,7 +865,7 @@ export async function mergedBytes(ours: Buffer, base: Buffer, theirs: Buffer, ru
 // Hunks — pure, byte-exact (latin1 strings map 1:1 to bytes)
 // ===========================================================================
 
-export interface ParsedHunk {
+interface ParsedHunk {
   index: number;
   header: string;
   oldStart: number;
@@ -981,7 +981,7 @@ export function revertHunk(current: string, hunk: ParsedHunk): string | null {
 // Hunk reject on disk
 // ===========================================================================
 
-export interface RejectHunkInput {
+interface RejectHunkInput {
   gitRoot: string;
   /** Checkpoint the hunk is reverted to. */
   base: string;

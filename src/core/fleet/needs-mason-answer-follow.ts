@@ -25,7 +25,7 @@ export const NEEDS_ANSWER_FOLLOW_MAX_TIMEOUT_MS = NEEDS_MASON_AWAIT_MAX_TIMEOUT_
 export const NEEDS_ANSWER_FOLLOW_MAX_POLL_MS = NEEDS_MASON_AWAIT_MAX_POLL_MS;
 export const NEEDS_ANSWER_FOLLOW_DEFAULT_POLL_MS = NEEDS_MASON_AWAIT_DEFAULT_POLL_MS;
 
-export type NeedsAnswerFollowOutcome = 'complete' | 'timeout' | 'cancelled' | 'unavailable';
+type NeedsAnswerFollowOutcome = 'complete' | 'timeout' | 'cancelled' | 'unavailable';
 export type NeedsAnswerFollowRecord =
   | { v: 1; type: 'answer'; itemId: string; id: string; cursor: number; receivedAt: number; answer: NeedsMasonAnswer }
   | { v: 1; type: 'end'; outcome: NeedsAnswerFollowOutcome; pending: string[] };

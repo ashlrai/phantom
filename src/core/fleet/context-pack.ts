@@ -19,7 +19,7 @@ import { pinnedContextRows } from './library-pins.js';
 export interface ContextPackOptions extends BusInboxOptions {
   job: string; lane: string; runsDir: string; maxTokens?: number; merges?: number; home?: string;
 }
-export const contextIdentifier = (value: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && scrubSecrets(value) === value;
+const contextIdentifier = (value: string): boolean => /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(value) && scrubSecrets(value) === value;
 // One UTF-8 byte per token is a conservative upper bound for byte-based tokenizers.
 export const packTokens = (json: string): number => Buffer.byteLength(json + '\n', 'utf8');
 

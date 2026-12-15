@@ -8,11 +8,11 @@
  */
 import { useSyncExternalStore } from 'react';
 
-export type SettingsGroupId = 'general' | 'appearance' | 'accounts' | 'updates' | 'autonomy' | 'team' | 'about';
+type SettingsGroupId = 'general' | 'appearance' | 'accounts' | 'updates' | 'autonomy' | 'team' | 'about';
 /** `all` renders every group in order; the "All settings" nav entry. */
-export type SettingsView = SettingsGroupId | 'all';
+type SettingsView = SettingsGroupId | 'all';
 
-export interface SettingsGroup {
+interface SettingsGroup {
   id: SettingsGroupId;
   label: string;
   description: string;

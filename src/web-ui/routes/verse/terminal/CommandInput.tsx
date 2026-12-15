@@ -51,7 +51,7 @@ export interface CommandInputHandle {
   openAssist(): void;
 }
 
-export interface CommandInputProps {
+interface CommandInputProps {
   tabId: string;
   sessionId: string | null;
   cwd: string | null;

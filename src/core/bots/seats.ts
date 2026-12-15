@@ -1163,8 +1163,8 @@ export async function readSeatHandoffNotices(o: SeatOptions = {}): Promise<SeatH
   }
   return { status: 'ok', owed, skipped };
 }
-export type NoticeStatus = 'posted' | 'accepted' | 'sent' | 'duplicate' | 'halted' | 'refused' | 'unavailable' | 'failed' | 'unknown';
-export type NoticeReceipt = { bus?: NoticeStatus; owner?: NoticeStatus };
+type NoticeStatus = 'posted' | 'accepted' | 'sent' | 'duplicate' | 'halted' | 'refused' | 'unavailable' | 'failed' | 'unknown';
+type NoticeReceipt = { bus?: NoticeStatus; owner?: NoticeStatus };
 /** One journaled handoff record plus its per-channel notification receipts —
  * the element `applySeatHandoff` reports per applied record and
  * `applySeatHandoffs` carries into its per-seat result. */

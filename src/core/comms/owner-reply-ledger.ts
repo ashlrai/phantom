@@ -10,7 +10,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { readPrivateFileCapped } from '../verse/preferences.js';
 
-export const OWNER_REPLY_LEDGER_FILE = 'owner-reply.json';
+const OWNER_REPLY_LEDGER_FILE = 'owner-reply.json';
 /** The reply-id key bound `sendOwnerPlanReply` enforces: once the ledger
  * holds this many keys every new plan- reply answers 'Reply state is
  * full' — the file never prunes, so 'sent' dedupe keys fill it

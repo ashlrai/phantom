@@ -53,7 +53,7 @@ export type VerseToolAction =
   | 'other';
 
 /** Bare tool names (lower-case, transport prefix removed) → what the call does. */
-export const VERSE_TOOL_ACTION_BY_NAME: ReadonlyMap<string, VerseToolAction> = new Map<string, VerseToolAction>([
+const VERSE_TOOL_ACTION_BY_NAME: ReadonlyMap<string, VerseToolAction> = new Map<string, VerseToolAction>([
   ['read', 'read'], ['readfile', 'read'], ['read_file', 'read'], ['view', 'read'],
   ['notebookread', 'read'], ['notebook_read', 'read'], ['cat', 'read'], ['open', 'read'],
   ['read_many_files', 'read'], ['view_file', 'read'],
@@ -154,7 +154,7 @@ export function toolInputPaths(input: unknown): string[] {
 }
 
 /** `src/web-ui/App.tsx` → `App.tsx`. */
-export function pathBasename(path: string): string {
+function pathBasename(path: string): string {
   const parts = path.split(/[\\/]/).filter(Boolean);
   return parts[parts.length - 1] ?? path;
 }
@@ -164,13 +164,13 @@ export function pathBasename(path: string): string {
 // ---------------------------------------------------------------------------
 
 /** How many sources one call may contribute (a search page lists many links). */
-export const MAX_SOURCES_PER_CALL = 12;
+const MAX_SOURCES_PER_CALL = 12;
 const MAX_TITLE_CHARS = 160;
 const MAX_URL_CHARS = 2048;
 /** Output is only ever scanned at its head/tail — a build log must not cost a regex over megabytes. */
 const OUTPUT_SCAN_CHARS = 16_384;
 
-export const VERSE_SOURCE_KINDS: readonly VerseSourceKind[] = ['file', 'url', 'search', 'doc', 'memory', 'knowledge'];
+const VERSE_SOURCE_KINDS: readonly VerseSourceKind[] = ['file', 'url', 'search', 'doc', 'memory', 'knowledge'];
 
 function cleanTitle(text: string): string {
   // eslint-disable-next-line no-control-regex -- stripping control characters is the point
@@ -438,7 +438,7 @@ function pageTitle(output: string): string | null {
 
 const URL_KEYS = ['url', 'uri', 'href', 'link', 'page_url'];
 
-export interface ToolCallForSources {
+interface ToolCallForSources {
   name: string;
   input: unknown;
   /** Null while the call is still running. */
@@ -644,9 +644,9 @@ export function describeTurnWork(stats: VerseTurnStats, separator = ' · '): str
  *  - `hidden`  the provider keeps it to itself (Grok's CLI, remote agents);
  *  - `varies`  depends on the model behind the seat.
  */
-export type VerseReasoningVisibility = 'raw' | 'summary' | 'hidden' | 'varies';
+type VerseReasoningVisibility = 'raw' | 'summary' | 'hidden' | 'varies';
 
-export interface VerseReasoningPolicy {
+interface VerseReasoningPolicy {
   visibility: VerseReasoningVisibility;
   /**
    * What to say under a SETTLED turn that carried no reasoning at all. Null

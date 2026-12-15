@@ -274,7 +274,7 @@ export function parseRouterDecisions(text: string, limit = 12): MissionDecision[
   return decisions.slice(-Math.max(0, limit)).reverse();
 }
 
-export interface MissionModelHint {
+interface MissionModelHint {
   lane: string;
   tiers: { tier: string; model: string | null }[];
   lastLaunch: { model: string; tier: string | null } | null;

@@ -53,7 +53,7 @@ import styles from './PreviewPane.module.css';
 // Model
 // ---------------------------------------------------------------------------
 
-export type PreviewTab =
+type PreviewTab =
   | { id: string; kind: 'launcher' }
   | { id: string; kind: 'url'; history: string[]; index: number; reloadKey: number }
   | { id: string; kind: 'artifact'; path: string; artifactKind: VersePreviewArtifactKind; reloadKey: number };
@@ -85,7 +85,7 @@ const DEFAULT_DEPS: PreviewPaneDeps = {
 };
 
 /** How long Start waits for the server's port before saying so. */
-export const PREVIEW_START_TIMEOUT_MS = 120_000;
+const PREVIEW_START_TIMEOUT_MS = 120_000;
 const WAIT_POLL_MS = 2_000;
 const LAUNCHER_POLL_MS = 5_000;
 const STORAGE_PREFIX = 'ashlr.verse.preview.v1:';

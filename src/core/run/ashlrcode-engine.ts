@@ -62,14 +62,14 @@ import { engineInstalled, spawnEngine } from './engines.js';
 /** Minimal structural shape of a fleet work item this adapter consumes.
  * WorkItem (types.ts) satisfies this — we keep it loose so the adapter is not
  * coupled to the full WorkItem and can be fed a plain {title, detail}. */
-export interface AshlrcodeWorkItem {
+interface AshlrcodeWorkItem {
   /** Short, human-readable task title. */
   title: string;
   /** Optional longer detail / spec / context for the task. */
   detail?: string;
 }
 
-export interface RunViaAshlrcodeOptions {
+interface RunViaAshlrcodeOptions {
   /** Concrete model id to pass through (currently informational; `ac` picks
    *  its own provider/model from its settings — reserved for future routing). */
   model?: string;
@@ -82,7 +82,7 @@ export interface RunViaAshlrcodeOptions {
   surgical?: boolean;
 }
 
-export interface RunViaAshlrcodeResult {
+interface RunViaAshlrcodeResult {
   /** True when `ac` ran and exited 0. */
   ok: boolean;
   /** Unified `git diff` of the work `ac` produced (omitted when empty/uncapturable). */

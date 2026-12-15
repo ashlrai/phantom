@@ -98,7 +98,7 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the reason vocabulary is bounded in practice. */
-export const CREDIT_RELEASE_MAX_ITEMS = 8;
+const CREDIT_RELEASE_MAX_ITEMS = 8;
 const CREDIT_RELEASE_ITEM_HARD_MAX = 25;
 /**
  * Sweep passes inside the retained window a reason or cell needs before it
@@ -107,7 +107,7 @@ const CREDIT_RELEASE_ITEM_HARD_MAX = 25;
  */
 export const CREDIT_RELEASE_RECURRING = 3;
 /** Evidence window: the daemon sweeps far more often than this, so it covers the whole retained history of a live install. */
-export const CREDIT_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const CREDIT_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** daemon.json is metadata-only state; 4 MiB is many times the realistic size (100 ticks × bounded ledgers). */
 const CREDIT_RELEASE_MAX_STATE_BYTES = 4 * 1024 * 1024;
 /** The writer caps ticks at 100; the fold re-caps defensively. */
@@ -157,7 +157,7 @@ const DESIGNED_HOLD_REASONS: ReadonlySet<string> = new Set([
   'clean-window-elapsed',
 ]);
 
-export interface CreditReleaseItemsOptions {
+interface CreditReleaseItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the state file (default: ~/.ashlr, daemonStatePath()'s own resolution — ASHLR_HOME does not relocate daemon.json). */
@@ -245,7 +245,7 @@ function tickRow(value: unknown, windowStartMs: number, windowEndMs: number): Ti
   return { tsMs, ts: row['ts'], credit };
 }
 
-export interface CreditReleaseReasonTally {
+interface CreditReleaseReasonTally {
   /** Sanitized skip reason as recorded. */
   reason: string;
   /** Distinct in-window sweep ticks that recorded this reason with rows > 0. */
@@ -257,7 +257,7 @@ export interface CreditReleaseReasonTally {
   lastSeen: string;
 }
 
-export interface CreditReleaseFold {
+interface CreditReleaseFold {
   /** In-window ticks the fold consumed. */
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */

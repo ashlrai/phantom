@@ -427,7 +427,7 @@ function splitInlineThink(text: string): { reasoning: string; answer: string } |
 }
 
 /** Options for the shared parser. `now` is the clock (a test seam). */
-export interface AnthropicStreamParserOptions {
+interface AnthropicStreamParserOptions {
   now?: () => number;
   /**
    * The model the launch asked the CLI to run (the session's stored id). When
@@ -1251,7 +1251,7 @@ const UUID_RE = /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0
 
 const MAX_PROFILE_BYTES = 64 * 1024;
 
-export interface NativeProfileFacts {
+interface NativeProfileFacts {
   /** The profile directory (`…/native-profiles/<account>`). */
   directory: string;
   /** The CLI's pinned home (CLAUDE_CONFIG_DIR / GROK_HOME / CODEX_HOME), when the manifest names one. */
@@ -1357,7 +1357,7 @@ export function claudeProjectSlug(cwd: string): string {
 }
 
 /** `present`/`absent` are facts read from disk; `unknown` means the CLI home itself could not be found. */
-export type NativeConversationState = 'present' | 'absent' | 'unknown';
+type NativeConversationState = 'present' | 'absent' | 'unknown';
 
 /**
  * Does claude already hold a transcript for this session id in this cwd?
@@ -1437,7 +1437,7 @@ export function chooseNativeSession(
 }
 
 /** `--session-id <id>` or `--resume <id>` for a claude/local turn. */
-export function claudeNativeSessionArgs(session: VerseSession, launch: VerseSeatLaunch): string[] {
+function claudeNativeSessionArgs(session: VerseSession, launch: VerseSeatLaunch): string[] {
   const id = session.nativeSessionId ?? '';
   const isLocal = session.engine === 'local';
   const configDir = isLocal
@@ -1525,7 +1525,7 @@ export function firstPartyClaudeModelId(id: string): boolean {
  * Non-secret feature controls, so `buildTurnEnv`'s credential filter passes
  * them through.
  */
-export const CLAUDE_CODE_GATEWAY_MODEL_ENV: Readonly<Record<string, string>> = {
+const CLAUDE_CODE_GATEWAY_MODEL_ENV: Readonly<Record<string, string>> = {
   CLAUDE_CODE_SIMPLE_SYSTEM_PROMPT: '0',
   CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: '1',
 };

@@ -69,7 +69,7 @@ export function fleetStrip(cards: readonly LaneCard[]): { segments: StripSegment
     .map(card => `${card.lane} ${whole(card.running)} of ${whole(card.target)}`).join(', ')}` };
 }
 
-export interface LaneFact { label: string; value: string | null }
+interface LaneFact { label: string; value: string | null }
 const known = (value: number | null): value is number => value !== null && Number.isFinite(value) && value >= 0;
 const rate = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 

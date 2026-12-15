@@ -24,7 +24,7 @@ import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const PLAYBOOKS_KEY = 'verse-playbooks';
+const PLAYBOOKS_KEY = 'verse-playbooks';
 const detailKeyOf = (id: string, version: number | null) => `verse-playbook:${id}:${version ?? 'latest'}`;
 
 /** The list, or why there is none. `value: null` ⇒ `reason` says why. */

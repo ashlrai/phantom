@@ -26,8 +26,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import styles from './NoticeSlot.module.css';
 
-export const NOTICE_KINDS = ['seat-health', 'engine', 'context', 'compact'] as const;
-export type NoticeKind = (typeof NOTICE_KINDS)[number];
+type NoticeKind = 'seat-health' | 'engine' | 'context' | 'compact';
 
 const PRIORITY: Readonly<Record<NoticeKind, number>> = { 'seat-health': 0, engine: 1, context: 2, compact: 3 };
 
@@ -54,7 +53,7 @@ export function orderNotices(candidates: readonly NoticeCandidate[], pinnedId: s
     .map(({ c }) => c);
 }
 
-export interface NoticeSlotProps {
+interface NoticeSlotProps {
   notices: readonly NoticeCandidate[];
   pinnedId?: string | null;
 }

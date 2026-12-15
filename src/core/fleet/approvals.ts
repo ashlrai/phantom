@@ -24,8 +24,8 @@ import { scrubSecrets } from '../util/scrub.js';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const APPROVALS_SCHEMA = 'approvals.asks.v1';
-export const APPROVAL_ANSWER_SCHEMA = 'approvals.answer.v1';
+const APPROVALS_SCHEMA = 'approvals.asks.v1';
+const APPROVAL_ANSWER_SCHEMA = 'approvals.answer.v1';
 const APPROVAL_QUESTION_MAX = 160;
 const APPROVAL_OPTIONS_MAX = 6;
 const OPTION = /^[a-z][a-z0-9 '-]{0,23}$/;
@@ -36,7 +36,7 @@ const LINE = new RegExp(`^approval #(\\d{1,6}): (.+) \\[([^\\]]+)\\] \\(asked ${
 const LEDGER_LINE_MAX = 300;
 
 /** Surfaces an answer can come from; agent relays ('leader') are never Mason. */
-export type ApprovalChannel = Exclude<NonNullable<NeedsMasonOptions['source']>, 'leader'>;
+type ApprovalChannel = Exclude<NonNullable<NeedsMasonOptions['source']>, 'leader'>;
 const APPROVAL_CHANNELS: readonly ApprovalChannel[] = ['desktop', 'phone', 'telegram', 'cli', 'email'];
 
 export interface Approval {
@@ -69,7 +69,7 @@ export interface ApprovalsList {
   expired: number;
 }
 
-export type ApprovalAnswerStatus = 'answered' | 'already-answered' | 'unverified' | 'expired' | 'unknown' | 'ambiguous' | 'invalid' | 'unavailable';
+type ApprovalAnswerStatus = 'answered' | 'already-answered' | 'unverified' | 'expired' | 'unknown' | 'ambiguous' | 'invalid' | 'unavailable';
 export interface ApprovalAnswerResult {
   schema: typeof APPROVAL_ANSWER_SCHEMA;
   status: ApprovalAnswerStatus;
@@ -89,7 +89,7 @@ export interface ApprovalAnswerResult {
 /** Who is answering. `senderId` is the channel adapter's verified canonical id, never text from a message. */
 export interface ApprovalAnswerer { channel: ApprovalChannel; senderId: string | null }
 export interface ApprovalsOptions extends Pick<NeedsMasonOptions, 'runsDir' | 'bus'> { now?: () => number }
-export interface ApprovalAnswerDeps { resolve?: typeof resolveNeedsMasonWithInbox; readAnswer?: typeof readNeedsMasonAnswer }
+interface ApprovalAnswerDeps { resolve?: typeof resolveNeedsMasonWithInbox; readAnswer?: typeof readNeedsMasonAnswer }
 
 const runsDirOf = (options: ApprovalsOptions): string =>
   options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
@@ -146,7 +146,7 @@ export function listApprovals(options: ApprovalsOptions = {}): ApprovalsList {
   };
 }
 
-export interface RaiseApprovalInput { question: unknown; options: unknown; expires?: unknown; askedBy?: unknown }
+interface RaiseApprovalInput { question: unknown; options: unknown; expires?: unknown; askedBy?: unknown }
 export type RaiseApprovalResult =
   | { ok: true; id: string; ref: string; duplicate: boolean }
   | { ok: false; reason: string };
@@ -325,8 +325,8 @@ export function approvalsText(list: ApprovalsList): string[] {
 export const DECISIONS_SCHEMA = 'decisions.v1';
 export const DECISIONS_VERSION = 1;
 /** The one-word answers a decision takes; `y` and `n` count as yes and no. */
-export const DECISION_ANSWERS = ['yes', 'no', 'later'] as const;
-export type DecisionAnswer = typeof DECISION_ANSWERS[number];
+const DECISION_ANSWERS = ['yes', 'no', 'later'] as const;
+type DecisionAnswer = typeof DECISION_ANSWERS[number];
 const SAY_WHICH_ONE = 'Say which one';
 
 export interface DecisionRecord {
@@ -345,14 +345,14 @@ export interface DecisionRecord {
 }
 /** A reply as a channel adapter received it; `sender_id` is the adapter's verified id, never text from the message. */
 export interface DecisionReply { channel: string; sender_id: string; text: string; at: string }
-export interface DecisionState extends Required<DecisionRecord> {
+interface DecisionState extends Required<DecisionRecord> {
   state: 'waiting' | 'answered' | 'expired';
   answer: DecisionAnswer | null;
   answered_by: { channel: string; sender_id: string; at: string } | null;
 }
-export type IgnoredReason = 'unverified sender' | 'not a one-word answer' | 'unknown time' | 'unknown code'
+type IgnoredReason = 'unverified sender' | 'not a one-word answer' | 'unknown time' | 'unknown code'
   | 'nothing waiting' | 'already answered' | 'expired' | 'asked after this reply' | 'say which one';
-export interface IgnoredReply { channel: string; sender_id: string; text: string; at: string; reason: IgnoredReason }
+interface IgnoredReply { channel: string; sender_id: string; text: string; at: string; reason: IgnoredReason }
 export interface DecisionsReport {
   schema: typeof DECISIONS_SCHEMA;
   version: typeof DECISIONS_VERSION;
@@ -365,7 +365,7 @@ export interface DecisionsReport {
   /** Plain words when a bare answer fitted several waiting decisions that are still waiting, else null. */
   hint: string | null;
 }
-export interface FoldDecisionsOptions { verifiedSenderIds: readonly string[]; now: number; ledger?: ApprovalsList['ledger'] }
+interface FoldDecisionsOptions { verifiedSenderIds: readonly string[]; now: number; ledger?: ApprovalsList['ledger'] }
 
 const IGNORED_TEXT_MAX = 40;
 const answerWord = (word: string): DecisionAnswer | null => {

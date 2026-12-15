@@ -210,7 +210,7 @@ function printUnified(report: UnifiedInbox): void {
 }
 
 /** One projected MASON-INBOX entry as `comms inbox read` reports it. */
-export interface InboxReadEntry {
+interface InboxReadEntry {
   at: string;
   source: string;
   priority: string | null;
@@ -224,7 +224,7 @@ export interface InboxReadEntry {
  * the result limit hid rows. `phm fleet mason-inbox` frames and renders
  * the same lines off the shared `readCommsMasonInbox` document, which
  * carries this exact field set. */
-export interface InboxReadSnapshot {
+interface InboxReadSnapshot {
   sourceState: 'healthy' | 'missing' | 'degraded';
   entries: readonly InboxReadEntry[];
   omittedUndated?: number;

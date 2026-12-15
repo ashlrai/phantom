@@ -11,7 +11,7 @@ export interface ReleaseCadenceInput {
   now: number;
 }
 
-export interface ReleaseCadenceView { line: string; tone: 'ok' | 'warn' | 'neutral'; behind: boolean }
+interface ReleaseCadenceView { line: string; tone: 'ok' | 'warn' | 'neutral'; behind: boolean }
 
 const plain = (version: string | null) => (version ? version.replace(/^v/i, '') : 'unknown');
 

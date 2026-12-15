@@ -145,7 +145,7 @@ export interface DiskMaintPlan {
   refused: { path: string; reason: string }[];
 }
 
-export interface ReclaimAdvice {
+interface ReclaimAdvice {
   scope: 'listed-job-artifacts';
   basis: 'pre-apply-logical-bytes';
   targetFreeGb: 150;

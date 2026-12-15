@@ -1,6 +1,6 @@
 import type { EnvelopeRow } from './agent-bus-model.js';
 
-export type PostStatus = 'posted' | 'duplicate' | 'invalid' | 'conflict' | 'full' | 'unavailable' | 'locked' | 'dispatch-disabled';
+type PostStatus = 'posted' | 'duplicate' | 'invalid' | 'conflict' | 'full' | 'unavailable' | 'locked' | 'dispatch-disabled';
 export type PostOutcome = { status: PostStatus; cursor?: number };
 
 export const trimPost = (text: string) => text.trim().slice(0, 6000);

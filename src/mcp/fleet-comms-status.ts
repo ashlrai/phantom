@@ -17,9 +17,9 @@ import type {
   CommsStatusDeps, CommsStatusResult,
 } from '../core/comms/comms-status-mcp.js';
 
-export type FleetCommsStatusArgs = Record<string, never>;
+type FleetCommsStatusArgs = Record<string, never>;
 export type FleetCommsStatusDeps = CommsStatusDeps;
-export type FleetCommsStatusResult = CommsStatusResult;
+type FleetCommsStatusResult = CommsStatusResult;
 
 /** Validate MCP arguments into the shared comms status read — the shared core parser. */
 export function parseFleetCommsStatusArgs(args: Record<string, unknown>): FleetCommsStatusArgs | null {

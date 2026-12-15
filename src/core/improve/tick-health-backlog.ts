@@ -74,7 +74,7 @@ import { readSource } from '../fleet/runs-parked-queue.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; phase names and bad reasons are both bounded in practice. */
-export const TICK_HEALTH_MAX_ITEMS = 8;
+const TICK_HEALTH_MAX_ITEMS = 8;
 const TICK_HEALTH_ITEM_HARD_MAX = 25;
 /**
  * Failed outcomes inside the retained window a phase name or tick reason
@@ -83,7 +83,7 @@ const TICK_HEALTH_ITEM_HARD_MAX = 25;
  */
 export const TICK_HEALTH_RECURRING = 3;
 /** Evidence window: the daemon ticks far more often than this, so it covers the whole retained history of a live install. */
-export const TICK_HEALTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const TICK_HEALTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** daemon.json is metadata-only state; 4 MiB is many times the realistic size (100 ticks × bounded ledgers). */
 const TICK_HEALTH_MAX_STATE_BYTES = 4 * 1024 * 1024;
 /** The writer caps ticks at 100; the fold re-caps defensively. */
@@ -113,7 +113,7 @@ const BAD_TICK_REASONS: ReadonlyMap<string, string> = new Map([
 ]);
 const BUDGET_EXHAUSTED = 'tick-budget-exhausted';
 
-export interface TickHealthItemsOptions {
+interface TickHealthItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** ASHLR root override for the state file (default: ~/.ashlr, daemonStatePath()'s own resolution — ASHLR_HOME does not relocate daemon.json). */
@@ -256,7 +256,7 @@ function entryOutcome(entry: TickPhaseEntry): { kind: string; error: string | nu
   }
 }
 
-export interface TickPhaseTally {
+interface TickPhaseTally {
   /** Sanitized phase name as recorded. */
   name: string;
   /** In-window ticks that recorded the phase at all. */
@@ -287,7 +287,7 @@ export interface TickPhaseTally {
   lastFailureAt: string | null;
 }
 
-export interface TickReasonTally {
+interface TickReasonTally {
   reason: string;
   /** In-window ticks that ended with this reason. */
   count: number;
@@ -295,7 +295,7 @@ export interface TickReasonTally {
   lastSeen: string;
 }
 
-export interface TickHealthFold {
+interface TickHealthFold {
   /** In-window ticks the fold consumed. */
   ticks: number;
   /** Ticks dropped for a missing/unparseable/out-of-window timestamp. */

@@ -16,7 +16,7 @@ export interface ShippedPr {
   /** Minutes from publish to merge; null when the ledger did not time it. */
   minutes: number | null;
 }
-export interface ShippedHour {
+interface ShippedHour {
   /** Start of the UTC hour, ISO. */
   hour: string; merged: number; noPr: number; prs: ShippedPr[];
 }

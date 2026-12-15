@@ -29,7 +29,7 @@ import { fetchWorkspaceConfig, type SpawnAttempt, type SpawnInput } from './agen
 import styles from './Agents.module.css';
 import { formatChord, parseChord } from '../shell/command-keys.js';
 
-export interface NewAgentDialogProps {
+interface NewAgentDialogProps {
   open: boolean;
   multi: boolean;
   projects: readonly VerseProject[];

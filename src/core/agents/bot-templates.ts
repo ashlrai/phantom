@@ -23,8 +23,7 @@ export class BotTemplateError extends Error {
   constructor(message: string, readonly status: 400 | 404 | 409 = 400) { super(message); }
 }
 
-export const BOT_ROLES = ['leader', 'implementer', 'reviewer', 'researcher'] as const;
-export type BotRole = typeof BOT_ROLES[number];
+type BotRole = 'leader' | 'implementer' | 'reviewer' | 'researcher';
 export const BOT_ID_PATTERN = /^[a-z][a-z0-9-]{1,23}$/;
 
 export interface BotAvatar {
@@ -33,12 +32,12 @@ export interface BotAvatar {
   /** Hue, 0-359. The UI derives the colours so themes stay in control of contrast. */
   hue: number;
 }
-export interface BotTemplateCron {
+interface BotTemplateCron {
   /** Stable key (a-z, 0-9, -), appended to the automation id. */
   key: string;
   input: AutomationInput;
 }
-export interface BotTemplate {
+interface BotTemplate {
   id: string;
   name: string;
   blurb: string;
@@ -119,7 +118,7 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = Object.freeze([
   },
 ] satisfies BotTemplate[]);
 
-export function getBotTemplate(id: string): BotTemplate | undefined { return BOT_TEMPLATES.find(t => t.id === id); }
+function getBotTemplate(id: string): BotTemplate | undefined { return BOT_TEMPLATES.find(t => t.id === id); }
 
 /** Public shape for the picker: no doctrine body or cron internals. */
 export interface BotTemplateSummary {

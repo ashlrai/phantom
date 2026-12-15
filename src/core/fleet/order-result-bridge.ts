@@ -39,7 +39,7 @@ import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local
 import { pullRequest } from './order-work-state.js';
 import type { OrderTraceV1 } from './order-trace.js';
 
-export interface PlannedOrderResult {
+interface PlannedOrderResult {
   /** Stable dedupe identity `<requestId>:<jobId>`; also keys the ledger. */
   key: string;
   /** Leader-network request id from the inbox heading tag. */
@@ -146,7 +146,7 @@ export function readOrderResultsLedger(runsDir: string): Set<string> {
 
 export type OrderResultWriter = (itemId: string, replyId: string, body: WorkResultBody) => ReplyResult | Promise<ReplyResult>;
 
-export interface ApplyOrderResultsOptions {
+interface ApplyOrderResultsOptions {
   /** Bus inbox root; defaults to the same `~/.ashlr/fleet` the leader publishes to. */
   busRoot?: string;
   write?: OrderResultWriter;

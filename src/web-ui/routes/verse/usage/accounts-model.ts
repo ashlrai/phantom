@@ -177,7 +177,7 @@ export type AccountVerdictState =
   | 'probe-unsupported'
   | 'unknown';
 
-export interface AccountVerdict {
+interface AccountVerdict {
   state: AccountVerdictState;
   /** Short headline, e.g. "Usable now" — paired with a glyph, never color alone. */
   headline: string;
@@ -511,7 +511,7 @@ export interface AccountCardModel {
  * detail view. None of it is a measurement; all of it is why a measurement is
  * or is not there, which is the question a card's verdict raises.
  */
-export interface AccountEvidence {
+interface AccountEvidence {
   state: Account['state'];
   authentication: Account['authentication'];
   /**

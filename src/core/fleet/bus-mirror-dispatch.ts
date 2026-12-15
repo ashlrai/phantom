@@ -28,9 +28,9 @@ export const BUS_MIRROR_KNOWN_LANES: ReadonlySet<string> = new Set([
   'codex-personal', 'claude', 'devin', 'claude-api', 'codex-local',
   'local', 'grok-cli', 'claude-cli', 'codex', 'devin-cli',
 ]);
-export interface BusMirrorCursor { at: string; key: string }
-export type BusMirrorReason = 'ok' | 'headroom' | 'full' | 'unavailable' | 'retryable';
-export interface BusMirrorRunResult {
+interface BusMirrorCursor { at: string; key: string }
+type BusMirrorReason = 'ok' | 'headroom' | 'full' | 'unavailable' | 'retryable';
+interface BusMirrorRunResult {
   scanned: number; posted: number; duplicate: number; skipped: number;
   reason: BusMirrorReason;
   /**
@@ -52,12 +52,12 @@ export interface BusMirrorRunResult {
  * structurally; the coverage fields stay optional so injected readers that
  * predate them keep working — absent means unknown, never assumed 0/false.
  */
-export interface BusMirrorFeedPage {
+interface BusMirrorFeedPage {
   events: BusFeedEvent[];
   eventsOmitted?: number | null;
   eventsWindowed?: boolean | null;
 }
-export interface MirrorDispatchDeps {
+interface MirrorDispatchDeps {
   read?: (opts: { limit: number }) => Promise<BusMirrorFeedPage>;
   append?: (envelope: BusEnvelope, options?: BusInboxOptions) => BusInboxPost;
   inspect?: (options?: BusInboxOptions) => BusInboxInspection;
@@ -65,7 +65,7 @@ export interface MirrorDispatchDeps {
   now?: () => number;
   limit?: number;
 }
-export interface StartBusMirrorOptions extends MirrorDispatchDeps { intervalMs?: number }
+interface StartBusMirrorOptions extends MirrorDispatchDeps { intervalMs?: number }
 
 function runsDir(): string { return process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'); }
 function defaultCursorFile(): string { return join(runsDir(), 'queue', 'bus-mirror.cursor'); }
@@ -206,9 +206,9 @@ const BUS_MIRROR_LAG_STALE_MS = 5 * 60_000;
 /** Job tokens a lag verdict cites stay bounded like every other detail list. */
 const BUS_MIRROR_LAG_JOBS_MAX = 16;
 
-export type BusMirrorCursorState = 'present' | 'missing' | 'unreadable';
+type BusMirrorCursorState = 'present' | 'missing' | 'unreadable';
 
-export interface BusMirrorLagNewest {
+interface BusMirrorLagNewest {
   kind: BusFeedEventKind;
   /** ISO instant the event's timestamp proves; null when it does not parse. */
   at: string | null;
@@ -322,7 +322,7 @@ function busFeedEventMs(event: BusFeedEvent): number | null {
 
 /** The resolved inputs the lag verdict needs once a feed page exists —
  * the cursor's path, the stale-age bound and the read's frozen clock. */
-export interface BusMirrorLagResolved {
+interface BusMirrorLagResolved {
   cursorFile: string;
   staleMs: number;
   nowMs: number;
@@ -437,7 +437,7 @@ export async function readBusMirrorLag(options: BusMirrorLagOptions = {}): Promi
  * `tailFinish`/`projectEvents` with `readFleetBusFeed`, so this read and
  * the async one observe identical events and coverage on the same files.
  * `readFeedSync` is the test seam `readFeed` gives the async read. */
-export interface BusMirrorLagSyncOptions {
+interface BusMirrorLagSyncOptions {
   runsDir?: string;
   cursorFile?: string;
   staleMs?: number;
@@ -535,7 +535,7 @@ export function probeBusMirrorLagSync(options: BusMirrorLagSyncOptions = {}): Bu
 // The in-process loop — one unref'd interval per process, armed on first call.
 // ---------------------------------------------------------------------------
 
-export interface BusMirrorState {
+interface BusMirrorState {
   started: boolean; lastRunAt: string | null;
   posted: number; skipped: number; reason: BusMirrorReason | null;
   /** Last run's feed-coverage report: parsed events still hidden after the widest read, and whether the events file exceeded its read window. Null until a run reports them — unknown, never assumed clear. */

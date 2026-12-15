@@ -5,9 +5,9 @@ import { defaultCodexExec, sendCodexBridge, type CommandExec } from './codex.js'
 import { sendDevinBridge, type DevinMessageClient, type DevinTrackedSend } from './devin.js';
 import { sendClaudeBridge, sendGrokBridge } from './stubs.js';
 
-export type BridgeProvider = 'codex' | 'devin' | 'grok' | 'claude';
+type BridgeProvider = 'codex' | 'devin' | 'grok' | 'claude';
 
-export interface ProviderBridgeRequest {
+interface ProviderBridgeRequest {
   provider: BridgeProvider;
   recipientId: string;
   text: string;

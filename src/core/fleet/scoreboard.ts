@@ -14,9 +14,9 @@ import { ledgerRows, readText } from './empty-cause.js';
 export const SCOREBOARD_SCHEMA = 'fleet.scoreboard.v1';
 export const SCOREBOARD_MAX_DAYS = 30;
 /** The repo whose merged PRs count as the fleet improving itself. */
-export const SELF_REPO = 'phantom';
+const SELF_REPO = 'phantom';
 /** A change under this share of the earlier value reads as flat. */
-export const FLAT_BAND = 0.05;
+const FLAT_BAND = 0.05;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const LEDGER_TAIL_BYTES = 32 * 1024 * 1024;
@@ -25,10 +25,10 @@ const REPO = /^[\w][\w.-]{0,79}(\/[\w][\w.-]{0,79})?$/;
 
 export type Trend = 'up' | 'down' | 'flat' | 'unknown';
 export const SCORE_KEYS = ['merged', 'median_ttm_s', 'starts', 'empty_finishes', 'merged_per_start', 'empty_share', 'self_improvement_share'] as const;
-export type ScoreKey = (typeof SCORE_KEYS)[number];
+type ScoreKey = (typeof SCORE_KEYS)[number];
 
 /** One bucket, or one whole window. Every number is null when there is nothing behind it. */
-export interface ScorePoint {
+interface ScorePoint {
   start: string;
   end: string;
   merged: number | null;
@@ -45,7 +45,7 @@ export interface ScorePoint {
   self_improvement_share: number | null;
 }
 
-export interface ScoreSeries {
+interface ScoreSeries {
   span: 'hour' | 'day';
   points: ScorePoint[];
   /** The whole window, computed from events (not averaged from points). */

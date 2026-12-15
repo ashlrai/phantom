@@ -66,7 +66,7 @@ export function parseGuardianManifestSetSpecs(raw: unknown): GuardianManifestSet
   return specs;
 }
 
-export interface GuardianManifestSetOptions {
+interface GuardianManifestSetOptions {
   specs: ReadonlyArray<GuardianManifestSetSpec>;
   limitPerRepo: number;
   out: string;
@@ -77,7 +77,7 @@ export interface GuardianManifestSetDeps {
   write?: typeof writeGuardianManifest;
 }
 
-export interface GuardianManifestSetSummary {
+interface GuardianManifestSetSummary {
   written: number;
   out: string;
   repos: { repo: string; branch: string; entries: number }[];

@@ -50,7 +50,7 @@ export function setupReadiness(read: { value: AuthoritySetupReportV1 | null } | 
   return read.value.next === 'standing-grant' ? 'ready' : 'setup';
 }
 
-export const NEED_LABEL: Readonly<Record<AuthoritySetupNeed, string>> = Object.freeze({
+const NEED_LABEL: Readonly<Record<AuthoritySetupNeed, string>> = Object.freeze({
   sudo: 'sudo',
   'touch-id': 'Touch ID',
   browser: 'Browser',

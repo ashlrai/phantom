@@ -24,7 +24,7 @@ type CanonicalJsonValue =
   | CanonicalJsonValue[]
   | { [key: string]: CanonicalJsonValue };
 
-export interface CanonicalJsonBounds {
+interface CanonicalJsonBounds {
   maxDepth: number;
   maxNodes: number;
   maxBytes: number;
@@ -36,7 +36,7 @@ export interface StackSourceMetadataV1 {
   commit: string;
 }
 
-export type DecodedUtf8JsonBytes =
+type DecodedUtf8JsonBytes =
   | { ok: true; copied: Buffer; parsed: unknown }
   | { ok: false; reason: 'invalid-bytes' | 'oversized' | 'non-canonical-json' };
 

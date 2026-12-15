@@ -106,7 +106,7 @@ export interface PanelViewOptions {
 export type PanelViewFactory = (opts: PanelViewOptions) => Promise<PanelView>;
 
 /** Scrollback lines the VIEW keeps (the server keeps its own 256 KB for reattach). */
-export const PANEL_SCROLLBACK_LINES = 10_000;
+const PANEL_SCROLLBACK_LINES = 10_000;
 
 type XtermModule = typeof import('@xterm/xterm');
 type FitModule = typeof import('@xterm/addon-fit');
@@ -131,7 +131,7 @@ function loadCore() {
 }
 
 /** ⌘ on macOS, Ctrl elsewhere: the modifier that follows a link. */
-export function isLinkModifier(event: MouseEvent, mac: boolean): boolean {
+function isLinkModifier(event: MouseEvent, mac: boolean): boolean {
   return mac ? event.metaKey : event.ctrlKey;
 }
 

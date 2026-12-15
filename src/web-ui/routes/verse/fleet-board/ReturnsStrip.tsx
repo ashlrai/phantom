@@ -9,7 +9,7 @@ import { parseVerify, verdictFor, verdictLabel, verifyHeadline, type ParsedVerif
 import styles from './fleet-board.module.css';
 
 /** GitHub's second read: fetched once per click, never polled. */
-export type VerifyState = { status: 'idle' | 'loading' | 'error' } | { status: 'done'; parsed: ParsedVerify };
+type VerifyState = { status: 'idle' | 'loading' | 'error' } | { status: 'done'; parsed: ParsedVerify };
 
 /** Reuses the receipt chip colours: only merged-at-head is green; open and unknown stay neutral. */
 function chipState(checked: VerifyChecked | null): string | undefined {

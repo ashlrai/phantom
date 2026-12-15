@@ -29,10 +29,10 @@ import type {
 import { VerseMutationLockedError } from '../verse-queries.js';
 import type { GitStatusView } from './git-model.js';
 
-export const GIT_API = '/api/verse/git';
+const GIT_API = '/api/verse/git';
 
 /** Codes that mean "this root has no bar", not "something broke". */
-export const GIT_ROOT_UNAVAILABLE_CODES: ReadonlySet<string> = new Set(['VERSE_GIT_NOT_A_REPO', 'VERSE_GIT_REFUSED']);
+const GIT_ROOT_UNAVAILABLE_CODES: ReadonlySet<string> = new Set(['VERSE_GIT_NOT_A_REPO', 'VERSE_GIT_REFUSED']);
 
 async function gitGet<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(path, {

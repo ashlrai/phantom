@@ -183,7 +183,7 @@ export function heldBackText(x: SeatExclusion): string {
 // ---------------------------------------------------------------------------
 
 /** What must change before the seat can take this work again. */
-export interface EligibleAgain {
+interface EligibleAgain {
   /** Conditions a person or the fleet must meet first, in words. */
   conditions: string[];
   /** The instant every time-bound blocker has lifted (the LATEST reset among them); null when none is known. */

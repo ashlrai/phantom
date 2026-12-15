@@ -41,7 +41,7 @@ import { CONFIG_DIR, CONFIG_PATH } from './config.js';
 import { hasLocusJobEnv, withLocusJobChildEnv } from './integrations/locus-job-env.js';
 
 /** Options for callers that already know the active provider / model. */
-export interface BuildToolEnvOpts {
+interface BuildToolEnvOpts {
   /** The resolved active provider id (e.g. 'lmstudio', 'ollama', 'anthropic'). */
   provider?: string;
   /** The chosen model name to propagate to children. */

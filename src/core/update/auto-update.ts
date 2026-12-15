@@ -30,17 +30,17 @@ import * as fs from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export const UPDATER_LABEL = 'ai.ashlr.updater';
+const UPDATER_LABEL = 'ai.ashlr.updater';
 export const DAEMON_LABEL = 'ai.ashlr.daemon';
-export const REAPPROVE_COMMAND = 'ashlr authority re-approve';
+const REAPPROVE_COMMAND = 'ashlr authority re-approve';
 export const RESIDENT_START_COMMAND = 'ashlr authority resident start';
 export const HEARTBEAT_SECONDS = 60;
 export const MIN_DELAY_MS = 60_000;
 export const MAX_DELAY_MS = 30 * 60_000;
 const HISTORY = 20;
 
-export const updateStateDir = (home = homedir()): string => join(home, '.ashlr-runs', 'update');
-export const schedulePath = (home = homedir()): string => join(updateStateDir(home), 'schedule.json');
+const updateStateDir = (home = homedir()): string => join(home, '.ashlr-runs', 'update');
+const schedulePath = (home = homedir()): string => join(updateStateDir(home), 'schedule.json');
 export const residentRequestPath = (home = homedir()): string => join(updateStateDir(home), 'resident-request.json');
 
 function writePrivateJson(path: string, value: unknown): void {
@@ -57,7 +57,7 @@ function readJson<T>(path: string): T | null {
 // Learned cadence
 // ---------------------------------------------------------------------------
 
-export interface UpdateSchedule {
+interface UpdateSchedule {
   schema: 'phantom.update.schedule.v1';
   /** Latest version this host has seen published. */
   lastVersion: string | null;

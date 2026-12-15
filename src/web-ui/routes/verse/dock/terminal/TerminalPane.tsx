@@ -83,7 +83,7 @@ const DEFAULT_DEPS: TerminalPaneDeps = {
 };
 
 /** How often the tab list is refreshed while the pane is on screen. */
-export const TERMINAL_LIST_POLL_MS = 3_000;
+const TERMINAL_LIST_POLL_MS = 3_000;
 const SCREEN_READER_PREF_KEY = 'ashlr.verse.terminal.screenReader';
 /** Requests already handled, across remounts (the dock keeps its last request around). */
 let lastHandledNonce = 0;

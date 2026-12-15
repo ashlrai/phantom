@@ -2,7 +2,7 @@ import { apiGet, ApiError } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
 /** Kept local to the web bundle; the report is narrowed at the display boundary. */
-export interface PeerLedgerResponse {
+interface PeerLedgerResponse {
   v: unknown;
   authority: unknown;
   generatedAt: unknown;
@@ -10,7 +10,7 @@ export interface PeerLedgerResponse {
 }
 
 /** Server route; the web bundle cannot import src/core, so a test pins this to VERSE_FLEET_PEER_LEDGER_PATH. */
-export const PEER_LEDGER_PATH = '/api/verse/fleet/peer-ledger';
+const PEER_LEDGER_PATH = '/api/verse/fleet/peer-ledger';
 
 /**
  * The server answers with the bare report (`{ v, authority, status, asOf, ... }`).

@@ -46,8 +46,8 @@ export const RECORDED_SCHEDULE_RESULT_PROVENANCE = Object.freeze({
   grantsMergeAuthority: false,
 } as const);
 
-export type RecordedScheduleStatus = 'optimal' | 'infeasible' | 'fallback';
-export type RecordedFallbackReason = 'timeout' | 'failed';
+type RecordedScheduleStatus = 'optimal' | 'infeasible' | 'fallback';
+type RecordedFallbackReason = 'timeout' | 'failed';
 
 export interface RecordedScheduleJob {
   id: string;

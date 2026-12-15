@@ -1,6 +1,6 @@
 import { containsControlChars, isCanonicalAbsolutePath } from '../core/universe/input-guards.js';
 
-export interface PreparationEvidenceOptions {
+interface PreparationEvidenceOptions {
   universeId: string;
   root: string;
   captures: string[];

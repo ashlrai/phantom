@@ -68,7 +68,7 @@ const DENIED = new Set([
 /** Hidden names allowed through: project plumbing, never user secrets. */
 const SAFE_HIDDEN = new Set(['.github', '.gitignore', '.gitattributes', '.editorconfig']);
 
-export type SessionFilesErrorCode = 'INVALID' | 'NOT_FOUND' | 'UNAVAILABLE' | 'LIMIT';
+type SessionFilesErrorCode = 'INVALID' | 'NOT_FOUND' | 'UNAVAILABLE' | 'LIMIT';
 export class SessionFilesError extends Error {
   constructor(
     readonly code: SessionFilesErrorCode,
@@ -173,7 +173,7 @@ function translate(error: unknown): never {
   throw new SessionFilesError('UNAVAILABLE', 'project file is unsafe, changed, or unavailable');
 }
 
-export interface SessionFilesTarget {
+interface SessionFilesTarget {
   session: SessionFilesSession;
   root?: string;
 }

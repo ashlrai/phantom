@@ -117,7 +117,7 @@ export interface LeafHandle {
 
 }
 
-export interface TerminalLeafProps {
+interface TerminalLeafProps {
   tab: VerseTerminalTab;
   deps: LeafDeps;
   /** On screen (its group is active and the panel is visible). */

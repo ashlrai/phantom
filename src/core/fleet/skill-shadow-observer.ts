@@ -30,7 +30,7 @@ import {
   type StrongSkillAttemptIdentity,
 } from './skill-use-identity.js';
 
-export interface ObserveShadowSkillsInput {
+interface ObserveShadowSkillsInput {
   cards: readonly SkillCard[];
   query: SkillRetrievalQuery;
   identity: StrongSkillAttemptIdentity;
@@ -43,7 +43,7 @@ export interface ObserveShadowSkillsResult {
   events: SkillUseEvent[];
 }
 
-export interface ObserveShadowSkillsDeps {
+interface ObserveShadowSkillsDeps {
   select?: typeof selectShadowSkills;
   buildEvent?: typeof buildShadowSkillUseEvent;
   record?: typeof recordSkillUseEvent;

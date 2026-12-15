@@ -18,7 +18,7 @@ export const MIN_TAP_PX = 44;
 export const MIN_TEXT_PX = 12;
 /** Findings listed per view; the counts beside them are always complete. */
 export const MAX_FINDINGS = 20;
-export const MOBILE_SWEEP_TEST = 'src/web-ui/routes/verse/mobile/mobile-check.sweep.test.tsx';
+const MOBILE_SWEEP_TEST = 'src/web-ui/routes/verse/mobile/mobile-check.sweep.test.tsx';
 /** Where the sweep writes its report when the CLI runs it. */
 export const MOBILE_CHECK_OUT_ENV = 'PHM_MOBILE_CHECK_OUT';
 

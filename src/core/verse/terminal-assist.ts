@@ -33,11 +33,11 @@ import { ollamaLeaderTransport } from '../vision/leader-seat.js';
 import { preferredLocalTags, resolveOllamaBaseUrl } from './seats.js';
 import type { VerseTerminalAssistMode, VerseTerminalAssistResponse } from './workbench-types.js';
 
-export const ASSIST_MAX_BLOCKS = 3;
+const ASSIST_MAX_BLOCKS = 3;
 export const ASSIST_BLOCK_OUTPUT_CHARS = 1_500;
-export const ASSIST_COMMAND_MAX_CHARS = 4_000;
-export const ASSIST_TIMEOUT_MS = 45_000;
-export const ASSIST_MAX_OUTPUT_TOKENS = 400;
+const ASSIST_COMMAND_MAX_CHARS = 4_000;
+const ASSIST_TIMEOUT_MS = 45_000;
+const ASSIST_MAX_OUTPUT_TOKENS = 400;
 
 export interface AssistBlockContext {
   command: string;
@@ -46,7 +46,7 @@ export interface AssistBlockContext {
   output: string;
 }
 
-export interface AssistContext {
+interface AssistContext {
   request: string;
   cwd: string | null;
   /** e.g. "macOS (darwin 25.6.0, arm64)". Default: this machine. */
@@ -67,7 +67,7 @@ export interface AssistDeps {
   timeoutMs?: number;
 }
 
-export type TerminalAssistErrorCode = 'ASSIST_OFF' | 'ASSIST_NO_MODEL' | 'ASSIST_FAILED' | 'ASSIST_EMPTY';
+type TerminalAssistErrorCode = 'ASSIST_OFF' | 'ASSIST_NO_MODEL' | 'ASSIST_FAILED' | 'ASSIST_EMPTY';
 
 export class TerminalAssistError extends Error {
   constructor(public readonly code: TerminalAssistErrorCode, message: string) {
@@ -81,7 +81,7 @@ export function effectiveAssistMode(configured: VerseTerminalAssistMode, cloudAl
   return configured === 'auto' && !cloudAllowed ? 'local' : configured;
 }
 
-export function describeOs(): string {
+function describeOs(): string {
   const name = platform() === 'darwin' ? 'macOS' : platform() === 'linux' ? 'Linux' : platform();
   return `${name} (${platform()} ${release()}, ${arch()})`;
 }
@@ -291,22 +291,22 @@ export async function runTerminalAssist(
 
 // Local-only fix chips share this module with plain-language command drafting.
 /** What the model sees of the output: the tail (the error is at the end). */
-export const FIX_INPUT_MAX_BYTES = 4 * 1024;
-export const FIX_MAX_SUGGESTIONS = 3;
+const FIX_INPUT_MAX_BYTES = 4 * 1024;
+const FIX_MAX_SUGGESTIONS = 3;
 /** A suggestion is one shell line; longer is not a command worth a chip. */
-export const FIX_COMMAND_MAX_CHARS = 300;
-export const FIX_WHY_MAX_CHARS = 160;
+const FIX_COMMAND_MAX_CHARS = 300;
+const FIX_WHY_MAX_CHARS = 160;
 /** The local call's wall clock: a chip that takes longer than this is no help. */
-export const FIX_TIMEOUT_MS = 45_000;
+const FIX_TIMEOUT_MS = 45_000;
 
-export interface FixSuggestionInput {
+interface FixSuggestionInput {
   command: string;
   output: string;
   exitCode: number | null;
   cwd: string | null;
 }
 
-export interface FixSuggestion {
+interface FixSuggestion {
   command: string;
   why: string;
 }

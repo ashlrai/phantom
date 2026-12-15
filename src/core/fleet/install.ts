@@ -5,7 +5,7 @@ import { lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, writeFile }
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { scrubPrivateText } from '../util/scrub.js';
-export interface FleetInstallFile {
+interface FleetInstallFile {
   name: string; source: string | null; sourceSha256: string | null; liveSha256: string | null;
   pinSha256: string | null; pinState: 'matched' | 'mismatch' | 'unpinned' | 'unknown';
   state: 'same' | 'drifted' | 'missing' | 'unknown'; diff: string | null;

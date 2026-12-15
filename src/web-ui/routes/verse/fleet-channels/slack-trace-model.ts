@@ -1,5 +1,5 @@
 /** Narrowed view for GET /api/verse/fleet/control/slack-trace. Ids and timestamps only. Never throws. */
-export type SlackTraceOutcomeLabel = 'ANSWERED' | 'UNCERTAIN' | 'BUS-FAILED' | 'UNANSWERED';
+type SlackTraceOutcomeLabel = 'ANSWERED' | 'UNCERTAIN' | 'BUS-FAILED' | 'UNANSWERED';
 export interface SlackTraceViewRow { at: string; channelId?: string; threadTs: string; ingress: string; outcome: SlackTraceOutcomeLabel; replyTs: string | null }
 export interface SlackTraceView {
   asOf: string;
@@ -12,7 +12,7 @@ export interface SlackTraceView {
   header: string;
 }
 
-export const SLACK_TRACE_VIEW_ROWS = 20;
+const SLACK_TRACE_VIEW_ROWS = 20;
 const LABELS: Record<string, SlackTraceOutcomeLabel> = {
   answered: 'ANSWERED', uncertain: 'UNCERTAIN', 'bus-failed': 'BUS-FAILED', unanswered: 'UNANSWERED',
 };

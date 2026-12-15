@@ -7,7 +7,7 @@ import { hasExactEngineeringKeys as exact, isEngineeringHash, isEngineeringId,
 import type { ResourceEngineeringSuccessorJournalScope } from './engineering-successor-store.js';
 import type { ResourceEngineeringSuccessorCoordinatorSnapshot } from './engineering-successor-coordinator-types.js';
 
-export interface EngineeringSuccessorObservation {
+interface EngineeringSuccessorObservation {
   snapshot: ResourceEngineeringSuccessorCoordinatorSnapshot;
   sampledAt: string;
   recordsDigest: string;

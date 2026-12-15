@@ -324,7 +324,7 @@ export async function runUniverse(id: string, options: UniverseRunOptions = {}):
   return withUniverseExecution(id, options, (lock) => runUniverseOwned(id, options, lock));
 }
 
-export interface UniverseOwnedRunOptions extends UniverseRunOptions {
+interface UniverseOwnedRunOptions extends UniverseRunOptions {
   runId?: string;
   campaign?: UniverseRun['campaign'];
   deadlineMs?: number;

@@ -187,7 +187,7 @@ export interface NodeBridgeCodeTally {
 }
 
 /** One journaled pass: the report's decision record folded to counts and bounded samples. */
-export interface NodeBridgePassJournalRow {
+interface NodeBridgePassJournalRow {
   v: 1;
   schema: typeof NODE_BRIDGE_PASS_JOURNAL_SCHEMA;
   at: string;

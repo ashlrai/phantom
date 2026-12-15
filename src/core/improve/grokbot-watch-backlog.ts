@@ -100,7 +100,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the kind space is five. */
-export const GROKBOT_WATCH_MAX_ITEMS = 8;
+const GROKBOT_WATCH_MAX_ITEMS = 8;
 const GROKBOT_WATCH_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const GROKBOT_WATCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -108,7 +108,7 @@ export const GROKBOT_WATCH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * Future-skew ceiling on log timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift.
  */
-export const GROKBOT_WATCH_FUTURE_SKEW_MS = 60_000;
+const GROKBOT_WATCH_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
 export const GROKBOT_WATCH_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -118,7 +118,7 @@ export const GROKBOT_WATCH_MIN_DAYS = 2;
  * logs ~5 short lines, so 1 MiB covers far more than the window needs;
  * event bursts are tiny lines too.
  */
-export const GROKBOT_WATCH_TAIL_BYTES = 1024 * 1024;
+const GROKBOT_WATCH_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -133,12 +133,12 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export type GrokbotWatchKind =
+type GrokbotWatchKind =
   | 'all-sources-failed' | 'changelog-fetch-failed' | 'docs-fetch-failed'
   | 'rss-degraded' | 'docs-pages-skipped';
 
 /** One validated adverse line inside the grokbot-changelog-watch.out.log tail. */
-export interface GrokbotWatchRow {
+interface GrokbotWatchRow {
   atMs: number;
   utcDay: string;
   kind: GrokbotWatchKind;
@@ -243,7 +243,7 @@ export function parseGrokbotWatchLog(text: string): GrokbotWatchRow[] {
 // ---------------------------------------------------------------------------
 
 /** One recurring adverse cell inside the window. */
-export interface GrokbotWatchCell {
+interface GrokbotWatchCell {
   kind: GrokbotWatchKind;
   /** Adverse rows recorded inside the window. */
   rows: number;
@@ -256,7 +256,7 @@ export interface GrokbotWatchCell {
 }
 
 /** The fold's output: cells keyed by kind. */
-export interface GrokbotWatchFold {
+interface GrokbotWatchFold {
   cells: Map<GrokbotWatchKind, GrokbotWatchCell>;
 }
 
@@ -359,7 +359,7 @@ function cellItem(cell: GrokbotWatchCell, repo: string, truncated: boolean): Clo
   };
 }
 
-export interface GrokbotWatchItemsOptions {
+interface GrokbotWatchItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Log override (default: <runsDir>/logs/grokbot-changelog-watch.out.log). */

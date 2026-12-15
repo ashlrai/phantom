@@ -21,7 +21,7 @@ import type { RepoMap, RepoMapFile } from './repo-map.js';
 // ---------------------------------------------------------------------------
 
 /** Minimal shape of a work item needed for localization. */
-export interface LocalizeItem {
+interface LocalizeItem {
   title: string;
   detail?: string;
   /** Optional pre-hinted file paths (repo-relative or absolute). */
@@ -29,7 +29,7 @@ export interface LocalizeItem {
 }
 
 /** Localization result. */
-export interface LocalizeResult {
+interface LocalizeResult {
   /** Repo-relative paths of candidate edit locations, ranked by confidence. */
   files: string[];
   /**
@@ -42,7 +42,7 @@ export interface LocalizeResult {
 }
 
 /** Options for localize(). */
-export interface LocalizeOptions {
+interface LocalizeOptions {
   /** Max candidate files to return (default 10). */
   maxFiles?: number;
   /** Max keywords extracted from title+detail (default 20). */

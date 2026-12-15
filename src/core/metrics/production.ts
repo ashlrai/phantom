@@ -40,11 +40,11 @@ function pages(value: unknown): ObjectValue[] {
   if (!Array.isArray(value) || !value.every(Array.isArray)) throw new Error('Invalid paginated evidence');
   return value.flat().map(object);
 }
-export interface ProductionRow {
+interface ProductionRow {
   number: number; lane: string; merged: boolean; released: Evidence; published: Evidence;
   releases: string[];
 }
-export interface ProductionGroup {
+interface ProductionGroup {
   repo: string; lane: string; total: number; merged: number; released: number; published: number;
   releaseUnknown: number; publicationUnknown: number; productionShare: number | null;
 }

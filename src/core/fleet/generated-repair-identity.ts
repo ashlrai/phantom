@@ -6,7 +6,7 @@ const SHA256_RE = /^[a-f0-9]{64}$/;
 
 export const REPAIR_TREATMENTS = ['baseline-reslice', 'target-localization'] as const satisfies readonly RepairTreatment[];
 
-export interface RepairTreatmentUnitIdentity {
+interface RepairTreatmentUnitIdentity {
   kind: 'no-diff-reslice';
   repo: string;
   parentItemId: string;

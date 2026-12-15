@@ -43,7 +43,7 @@ import {
 /** Files one chat may hold at once; the oldest must be removed first. */
 export const VERSE_ATTACHMENTS_PER_SESSION = 24;
 /** Bytes one chat may hold at once (3 × the per-file cap). */
-export const VERSE_ATTACHMENTS_SESSION_BYTES = 3 * VERSE_ATTACHMENT_MAX_BYTES;
+const VERSE_ATTACHMENTS_SESSION_BYTES = 3 * VERSE_ATTACHMENT_MAX_BYTES;
 /** Longest display name kept (the stored name adds an 8-char prefix). */
 const NAME_MAX = 120;
 const MIME_RE = /^[a-z0-9][a-z0-9.+-]*\/[a-z0-9][a-z0-9.+-]*$/i;
@@ -77,9 +77,9 @@ function processAlive(pid: number): boolean {
 const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
 
 /** Image types the vendor CLIs read as images (claude Read, codex `--image`). */
-export const VERSE_IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const VERSE_IMAGE_MIMES: ReadonlySet<string> = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
-export class VerseAttachmentError extends Error {
+class VerseAttachmentError extends Error {
   readonly code: 'VERSE_INVALID' | 'VERSE_TOO_LARGE' | 'VERSE_SESSION_BUSY';
   constructor(code: VerseAttachmentError['code'], message: string) {
     super(message);
@@ -104,7 +104,7 @@ export function sanitizeAttachmentName(raw: string): string {
   return clean.length > 0 ? clean : 'attachment';
 }
 
-export interface AttachmentStoreOptions {
+interface AttachmentStoreOptions {
   now?: () => Date;
   /** Test seam for the random stored-name prefix. */
   randomId?: () => string;
@@ -322,7 +322,7 @@ function extensionForMime(mime: string): string | null {
 // Turn-time resolution
 // ---------------------------------------------------------------------------
 
-export interface ResolvedAttachments {
+interface ResolvedAttachments {
   /** The text with every recognised token rewritten to its absolute path. */
   text: string;
   /** Absolute paths of the files the text names (existing regular files only). */

@@ -57,7 +57,7 @@ const MAX_OUTPUT_CHARS = 20_000;
 const MINI_DIFF_LINES = 3;
 const MINI_DIFF_LINE_CHARS = 140;
 
-export interface MiniDiffLine { sign: '+' | '-'; text: string }
+interface MiniDiffLine { sign: '+' | '-'; text: string }
 
 /**
  * The first few CHANGED lines of a unified diff — what a collapsed edit row

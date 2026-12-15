@@ -21,7 +21,7 @@ export const STEP_KIND_LABEL: Record<RunStep['kind'], string> = {
   synthesize: 'Synthesize',
 };
 
-export interface LiveSessionEvent {
+interface LiveSessionEvent {
   kindLabel: string;
   summary: string;
   ts: string;
@@ -48,7 +48,7 @@ export interface LiveSession {
   estCostUsd: number;
 }
 
-export function isLiveRun(run: RunState): boolean {
+function isLiveRun(run: RunState): boolean {
   return run.status === 'running';
 }
 

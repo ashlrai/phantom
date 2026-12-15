@@ -4,9 +4,9 @@ const SHA256_HEX = /^[a-f0-9]{64}$/;
 const PROACTIVE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const NON_NEGATIVE_DECIMAL = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/u;
 
-export interface PlainDataObjectOptions { maxKeys?: number; requireEnumerable?: boolean }
-export interface DenseDataArrayOptions { exactPrototype?: boolean }
-export interface ControlCharOptions { allowMultiline?: boolean; rejectC1?: boolean }
+interface PlainDataObjectOptions { maxKeys?: number; requireEnumerable?: boolean }
+interface DenseDataArrayOptions { exactPrototype?: boolean }
+interface ControlCharOptions { allowMultiline?: boolean; rejectC1?: boolean }
 
 export function compareLex(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;

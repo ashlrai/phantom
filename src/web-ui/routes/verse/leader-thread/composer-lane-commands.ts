@@ -94,7 +94,7 @@ export function lanesLine(runs: FleetRuns, targets: LaneTargetsV1 | null, nowMs:
   ].join(' ');
 }
 
-export type NamedLane = { kind: 'one'; lane: string } | { kind: 'several'; names: string[] } | { kind: 'none' };
+type NamedLane = { kind: 'one'; lane: string } | { kind: 'several'; names: string[] } | { kind: 'none' };
 
 /** The lane a typed name means: the exact name first, then the only lane that starts with it. */
 export function namedLane(runs: FleetRuns, typed: string): NamedLane {

@@ -10,7 +10,7 @@ export interface ReleaseAwaitDeps {
   run?: ReleaseRunner;
   feed?: MilestoneReader;
 }
-export interface ReleaseAwaitResult {
+interface ReleaseAwaitResult {
   outcome: 'observed' | 'timed-out' | 'cancelled';
   repo: string; tag: string; stage: ReleaseAwaitStage;
   elapsedMs: number; attempts: number; observations: MilestoneObservation[];

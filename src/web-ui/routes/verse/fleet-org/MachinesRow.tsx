@@ -11,7 +11,7 @@ export function slotWords(computer: ComputerCard): string {
 }
 
 /** The same rows as `phm nodes --json`, one chip per computer. */
-export function MachinesChips({ computers }: { computers: ComputerCard[] | undefined }) {
+function MachinesChips({ computers }: { computers: ComputerCard[] | undefined }) {
   if (computers === undefined) return <p className={styles.quiet}>Looking for your computers…</p>;
   if (computers.length === 0) return <p className={styles.quiet}>Computers unknown.</p>;
   if (computers.length === 1 && computers[0]!.isSelf) return <p className={styles.quiet}>Only this computer.</p>;

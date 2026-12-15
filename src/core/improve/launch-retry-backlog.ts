@@ -96,9 +96,9 @@ export const LAUNCH_RETRY_MIN_JOBS = 3;
 /** ...across at least this many distinct UTC days. */
 export const LAUNCH_RETRY_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const LAUNCH_RETRY_WINDOW_HOURS = 168;
+const LAUNCH_RETRY_WINDOW_HOURS = 168;
 /** Newest-bytes bound retained from the append-only jobs ledger — the same tail the sibling jobs-ledger feeds read. */
-export const LAUNCH_RETRY_LEDGER_LIMIT = 8 * 1024 * 1024;
+const LAUNCH_RETRY_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: launch-retry evidence is this install's machinery, never another target's. */
@@ -123,7 +123,7 @@ const LAUNCH_RETRY_CLASSES: ReadonlySet<string> = new Set(['retryable', 'permane
 const MAX_EXAMPLE_JOBS = 3;
 const MAX_PROMPT_TALLIES = 4;
 
-export interface LaunchRetryItemsOptions {
+interface LaunchRetryItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -141,16 +141,16 @@ export interface LaunchRetryItemsOptions {
 }
 
 /** The receipt's two verdicts: a failure still inside the retry budget vs the terminal give-up. */
-export type LaunchRetryKind = 'retry' | 'give-up';
+type LaunchRetryKind = 'retry' | 'give-up';
 
-export interface LaunchRetryTally {
+interface LaunchRetryTally {
   /** Sanitized recorded text (a lane label or a class label). */
   text: string;
   count: number;
 }
 
 /** One recurring cell: an (action kind, reason) group of distinct jobs. */
-export interface LaunchRetryCell {
+interface LaunchRetryCell {
   /** The receipt's action verdict: 'retry' (requeued under backoff) or 'give-up' (line dropped). */
   kind: LaunchRetryKind;
   /** The producer's machine-readable failure label. */

@@ -28,8 +28,8 @@ import type {
   FleetRunLogV1,
 } from '../../../../core/fleet/fleet-control-types.js';
 
-export const FLEET_CONTROL_PATH = '/api/verse/fleet/control';
-export const FLEET_CONTROL_QUEUE_PATH = '/api/verse/fleet/control/queue';
+const FLEET_CONTROL_PATH = '/api/verse/fleet/control';
+const FLEET_CONTROL_QUEUE_PATH = '/api/verse/fleet/control/queue';
 export const LEADER_DIRECTIVES_PATH = '/api/verse/leader/directives';
 
 export const FLEET_CONTROL_KEYS = Object.freeze({

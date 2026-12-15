@@ -16,7 +16,7 @@ const MAX_TIMEOUT_MS = 5_000;
 const MAX_TEXT_LENGTH = 256;
 const MAX_FAMILIES = 16;
 
-export interface OllamaModelDetails {
+interface OllamaModelDetails {
   parent_model?: string;
   format?: string;
   family?: string;
@@ -32,7 +32,7 @@ export interface OllamaModelIdentity {
   details: OllamaModelDetails;
 }
 
-export type OllamaIdentityRefusal =
+type OllamaIdentityRefusal =
   | 'invalid-config'
   | 'non-loopback-endpoint'
   | 'cancelled'

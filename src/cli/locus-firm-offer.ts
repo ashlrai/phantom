@@ -26,19 +26,19 @@ const { bold, dim, green, cyan, yellow } = makeColors(isTty());
 // Test seams — injectable so unit tests never hang on readline or PATH
 // ---------------------------------------------------------------------------
 
-export type FirmOfferDecision =
+type FirmOfferDecision =
   | 'set'
   | 'skip'
   | 'already'
   | 'locus-absent'
   | 'declined';
 
-export interface FirmOfferResult {
+interface FirmOfferResult {
   decision: FirmOfferDecision;
   detail: string;
 }
 
-export interface FirmOfferOptions {
+interface FirmOfferOptions {
   /**
    * Non-interactive mode (`--yes` or non-TTY guidance). When true, firm is
    * enabled only if `locusFirmFlag` or `ASHLR_LOCUS_FIRM` is set — never by

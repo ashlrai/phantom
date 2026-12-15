@@ -9,13 +9,13 @@ import { runInstallCommand, type InstallRunner } from './process.js';
 import { fail, guardPath, objectFromJson, projectDirectory, readText, replaceConfig } from './storage.js';
 
 export type ResolvedInstall = Awaited<ReturnType<typeof resolveInstall>>;
-export interface InstallOptions {
+interface InstallOptions {
   dir?: string;
   dryRun?: boolean;
   resolve?: typeof resolveInstall;
   run?: InstallRunner;
 }
-export interface InstallResult {
+interface InstallResult {
   schema: 'phantom.install.result.v1';
   status: 'planned' | 'installed' | 'unchanged' | 'needs-secrets';
   source: string;

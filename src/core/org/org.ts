@@ -30,7 +30,7 @@ function assertOrgMetadata(text: string): void {
 
 export const ORG_FILE_MAX_BYTES = 256 * 1024;
 export const orgIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
-export const orgShareSchema = z.number().min(0).max(100);
+const orgShareSchema = z.number().min(0).max(100);
 /** True when `id` could be declared in org.toml. joinOrg quotes a refused id
  * into "add this" guidance only when it is declarable — an id that fails
  * orgIdSchema can never be added, so suggesting it would teach a broken edit. */
@@ -67,7 +67,7 @@ const member = z.object({
 }).strict();
 const schema = z.object({ version: z.literal(1), leader: orgIdSchema, members: z.array(member).min(1).max(64) }).strict();
 export type Org = z.infer<typeof schema>;
-export type OrgRole = typeof ROLES[number];
+type OrgRole = typeof ROLES[number];
 
 export function orgFile(): string { return join(ashlrHome(), 'org.toml'); }
 export function joinsDir(): string { return join(ashlrHome(), 'org', 'joins'); }
@@ -496,7 +496,7 @@ export function joinDeliveryNote(org: Org, record: JoinRecord, recordFile: strin
   return `Already counted on this machine: ${recordFile} sits in this computer's joins directory — \`phm org show\` and \`phm org plan\` run here see the opt-in.${elsewhere}`;
 }
 
-export interface LeaveResult {
+interface LeaveResult {
   member: string;
   machine: string;
   recordFile: string;
@@ -563,7 +563,7 @@ export interface LaneBudget {
   member: string; lane: string; pool: string | null; share: number; headroomPct: number | null;
   hoursToReset: number | null; urgency: number; budgetPct: number; usage: 'known' | 'unknown';
 }
-export interface OrgPlan {
+interface OrgPlan {
   schema: 'org.plan.v1'; generatedAt: string; leader: string; budgets: LaneBudget[];
   roles: { agent: string; member: string; lane: string; role: OrgRole; reportsTo: string | null }[];
   assignments: { job: string; member: string; agent: string; lane: string; costPct: number }[];

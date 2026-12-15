@@ -103,7 +103,7 @@ const MAX_PROMPT_DAYS = 4;
 /** The fleet's own repository label: thread evidence is this install's comms, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface LeaderThreadItemsOptions {
+interface LeaderThreadItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Undelivered-read seam (default readLeaderThreadUndelivered); tests inject a canned read. */
@@ -114,14 +114,14 @@ export interface LeaderThreadItemsOptions {
   now?: Date;
 }
 
-export interface LeaderThreadTally {
+interface LeaderThreadTally {
   /** Sanitized recorded text (a kind, channel or attempt count). */
   text: string;
   count: number;
 }
 
 /** One dead-letter cell: pending messages grouped by (kind, channel), or the whole 'failed' set. */
-export interface LeaderThreadCell {
+interface LeaderThreadCell {
   /** 'pending' cells are per (kind, channel); 'failed' is the single transport cell. */
   state: 'pending' | 'failed';
   /** Sanitized message kind; '' on the failed cell (the mix is in `kinds`). */

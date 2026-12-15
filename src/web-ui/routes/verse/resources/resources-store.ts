@@ -23,7 +23,7 @@ import type { ResourcesSummary } from './resources-model.js';
 
 export const RESOURCES_STORAGE_KEY = 'ashlr.verse.resources.v1';
 
-export interface ResourcesUiState {
+interface ResourcesUiState {
   open: boolean;
   pinned: boolean;
   /** The always-on resource bar in the rail foot (3.11.1). On by default; persisted. */

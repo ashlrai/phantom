@@ -62,7 +62,7 @@ export interface RecordedGreedyPair {
   demand: number;
 }
 
-export interface RecordedGreedyJob {
+interface RecordedGreedyJob {
   id: string;
   /** Prequalified candidates in recorded order. */
   pairs: readonly RecordedGreedyPair[];
@@ -73,7 +73,7 @@ export interface RecordedGreedyJob {
  * when every selector that is set equals the pair's value. At least one of
  * poolId or consumer must be set.
  */
-export interface RecordedSharedConstraint {
+interface RecordedSharedConstraint {
   id: string;
   poolId?: string;
   consumer?: string;
@@ -87,7 +87,7 @@ export interface RecordedGreedyInput {
   sharedConstraints?: readonly RecordedSharedConstraint[];
 }
 
-export type RecordedGreedyDeferralReason = 'concurrency' | 'quota' | 'shared-constraint';
+type RecordedGreedyDeferralReason = 'concurrency' | 'quota' | 'shared-constraint';
 
 export interface RecordedGreedyAssignment {
   jobId: string;
@@ -99,7 +99,7 @@ export interface RecordedGreedyAssignment {
   quota: 'known' | 'unknown';
 }
 
-export interface RecordedGreedyDeferral {
+interface RecordedGreedyDeferral {
   jobId: string;
   poolId: string;
   consumer: string | null;
@@ -108,13 +108,13 @@ export interface RecordedGreedyDeferral {
   constraintId: string | null;
 }
 
-export interface RecordedGreedyPoolUsage {
+interface RecordedGreedyPoolUsage {
   poolId: string;
   admitted: number;
   demand: number;
 }
 
-export interface RecordedGreedyResult {
+interface RecordedGreedyResult {
   provenance: typeof RECORDED_GREEDY_PROVENANCE;
   /** Admitted assignments in job order. */
   assignments: RecordedGreedyAssignment[];

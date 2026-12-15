@@ -58,7 +58,7 @@ export function restoredLabel(saved: SavedDraft, now: number): string {
     : `Draft restored, last edited ${formatRelative(new Date(saved.at).toISOString(), now)}.`;
 }
 
-export interface LimitNote {
+interface LimitNote {
   tone: 'near' | 'full';
   text: string;
   /** How much of the last stretch before the limit is used, 0 to 1. */

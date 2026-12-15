@@ -81,7 +81,7 @@ import styles from '../command/command.module.css';
 const HOUR = 3_600_000;
 
 /** Fast reads: the switch, the fleet and the inbox move while nobody clicks. */
-export const COMMAND_FAST_POLL_MS = 10_000;
+const COMMAND_FAST_POLL_MS = 10_000;
 /** Slow reads: the Leader, budgets (the collector samples every 30 s). */
 export const COMMAND_SLOW_POLL_MS = 30_000;
 /** History and learning change daily. */

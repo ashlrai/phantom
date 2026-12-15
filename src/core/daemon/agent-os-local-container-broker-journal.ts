@@ -31,7 +31,7 @@ import {
   rawEpochDigest,
 } from '../vision/agent-os-epoch-shared.js';
 
-export const AGENT_OS_LOCAL_CONTAINER_BROKER_JOURNAL_V1 =
+const AGENT_OS_LOCAL_CONTAINER_BROKER_JOURNAL_V1 =
   'ashlr-agent-os-local-container-broker-journal-v1' as const;
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -112,7 +112,7 @@ export interface AgentOsLocalContainerBrokerJournalRecordV1
   recordDigest: string;
 }
 
-export interface AgentOsLocalContainerBrokerJournalInspectionV1 {
+interface AgentOsLocalContainerBrokerJournalInspectionV1 {
   enabled: boolean;
   sourceState: 'disabled' | 'missing' | 'healthy' | 'degraded';
   complete: boolean;
@@ -130,7 +130,7 @@ export interface AgentOsLocalContainerBrokerJournalInspectionV1 {
   activationAuthority: false;
 }
 
-export interface AgentOsLocalContainerBrokerJournalDependenciesV1 {
+interface AgentOsLocalContainerBrokerJournalDependenciesV1 {
   anchorPath: string;
   rootPath: string;
   enabled?: boolean;
@@ -140,7 +140,7 @@ export interface AgentOsLocalContainerBrokerJournalDependenciesV1 {
   maxRecords?: number;
 }
 
-export type AgentOsLocalContainerBrokerJournalMutationV1 =
+type AgentOsLocalContainerBrokerJournalMutationV1 =
   | { ok: true; record: Readonly<AgentOsLocalContainerBrokerJournalRecordV1> }
   | { ok: false; reason: string; record: null };
 

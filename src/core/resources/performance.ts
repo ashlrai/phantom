@@ -3,7 +3,7 @@ import { validateResourcePool, WORKER_1M_CONTEXT_CREDITS_STOP_REASON, type Resou
 import type { ResourceTaskReceipt } from './pool-runtime.js';
 
 export const MAX_RESOURCE_EXECUTION_DURATION_MS = 86_400_000;
-export const RESOURCE_USAGE_SCOPES = ['codex-turn', 'claude-main-loop', 'local-chat-completion'] as const;
+const RESOURCE_USAGE_SCOPES = ['codex-turn', 'claude-main-loop', 'local-chat-completion'] as const;
 export type ResourceUsageScope = typeof RESOURCE_USAGE_SCOPES[number];
 export interface ResourceExecutionMeasurement {
   schemaVersion: 1;
@@ -14,7 +14,7 @@ export interface ResourceExecutionMeasurement {
   usageScope: ResourceUsageScope | null;
 }
 export type ResourcePerformanceStatus = Exclude<ResourceTaskReceipt['status'], 'reserved'>;
-export interface ResourcePerformanceDuration {
+interface ResourcePerformanceDuration {
   status: ResourcePerformanceStatus;
   attempts: number;
   samples: number;
@@ -23,7 +23,7 @@ export interface ResourcePerformanceDuration {
   p50Ms: number | null;
   p95Ms: number | null;
 }
-export interface ResourcePerformanceUsage {
+interface ResourcePerformanceUsage {
   reportedAttempts: number;
   unknownAttempts: number;
   reportedInputTokens: number | null;
@@ -34,7 +34,7 @@ export interface ResourcePerformanceUsage {
   /** Null retains legacy/unavailable provenance instead of reinterpreting old counters. */
   scopes: Array<{ scope: ResourceUsageScope | null; attempts: number; reportedAttempts: number }>;
 }
-export interface ResourceWorkerPerformance {
+interface ResourceWorkerPerformance {
   workerId: string;
   provider: ResourceWorker['provider'];
   model: string;

@@ -42,7 +42,7 @@ export function stackProjectConfigured(repo: string): boolean {
   }
 }
 
-export interface StackStatus {
+interface StackStatus {
   ok: boolean;
   /** Service names stack reports as wired (best-effort parse). */
   services?: string[];
@@ -118,7 +118,7 @@ export function stackStatus(repo?: string): StackStatus {
 // M73: stackRun — thin, bounded passthrough runner
 // ---------------------------------------------------------------------------
 
-export interface StackRunResult {
+interface StackRunResult {
   /** Whether the process exited 0. */
   ok: boolean;
   /** Combined stdout captured (may be empty for streaming calls). */

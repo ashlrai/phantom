@@ -150,7 +150,7 @@ const SCORED_PR_FIELDS: ReadonlyArray<{ name: keyof Omit<PrRef, 'repo' | 'number
   { name: 'reviewFindings', consumer: "the quality fold's reviewFindings adverse tally" },
 ];
 
-export interface TelemetryFieldItemsOptions {
+interface TelemetryFieldItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (default: join(ashlrHome(), 'metrics', 'events.jsonl'), metricsFile()'s resolution). */

@@ -16,9 +16,9 @@ export interface DotReplyAgeRead {
   source?: string | null;
 }
 
-export type DotReplyAgeBucket = 'answered' | 'ok' | 'late' | 'unknown';
+type DotReplyAgeBucket = 'answered' | 'ok' | 'late' | 'unknown';
 
-export interface DotReplyAgeView {
+interface DotReplyAgeView {
   bucket: DotReplyAgeBucket;
   answered: boolean;
   ageMinutes: number | null;

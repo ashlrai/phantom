@@ -8,12 +8,12 @@
  */
 import { stableFieldId } from '../world/types.js';
 
-export const GROWTH_SCHEMA = 'growth.series.v1' as const;
+const GROWTH_SCHEMA = 'growth.series.v1' as const;
 
 export const GROWTH_RANGES = ['1H', '1D', '1W', '1M'] as const;
 export type GrowthRange = (typeof GROWTH_RANGES)[number];
 
-export const GROWTH_SERIES_IDS = [
+const GROWTH_SERIES_IDS = [
   'mergesPerHour',
   'pullsOpened',
   'pullsMerged',
@@ -63,7 +63,7 @@ export interface GrowthScorecard {
   points: { ts: string; costPerMergedChangeUsd: number | null }[];
 }
 
-export const GROWTH_EXPORT_STALE_MS = 30 * 60 * 1000;
+const GROWTH_EXPORT_STALE_MS = 30 * 60 * 1000;
 
 export interface GrowthHourCount {
   at: number;
@@ -84,7 +84,7 @@ export interface GrowthExportClock {
   cost: string | null;
 }
 
-export type GrowthFreshness = 'fresh' | 'stale' | 'unknown';
+type GrowthFreshness = 'fresh' | 'stale' | 'unknown';
 
 export interface GrowthFacts {
   nowMs: number;
@@ -111,7 +111,7 @@ export interface GrowthFacts {
   scorecard30d: GrowthScorecard | null;
 }
 
-export interface GrowthPoint {
+interface GrowthPoint {
   /** Bucket start, ISO-8601. */
   t: string;
   y: number | null;
@@ -133,7 +133,7 @@ export interface GrowthSeries {
   points: GrowthPoint[];
 }
 
-export interface GrowthBlindSpot {
+interface GrowthBlindSpot {
   id: string;
   path: string;
   freshness: 'unknown' | 'stale';
@@ -454,7 +454,7 @@ const EXPORT_CLOCK: Partial<Record<GrowthSeriesId, keyof GrowthExportClock>> = {
   costPerMergedPr: 'cost',
 };
 
-export function exportFreshness(observedAt: string | null, nowMs: number): GrowthFreshness {
+function exportFreshness(observedAt: string | null, nowMs: number): GrowthFreshness {
   if (!observedAt) return 'unknown';
   const at = Date.parse(observedAt);
   if (!Number.isFinite(at)) return 'unknown';
@@ -517,7 +517,7 @@ export function growthSnapshot(facts: GrowthFacts): GrowthSnapshot {
   };
 }
 
-export function growthBlindSpots(facts: GrowthFacts): GrowthBlindSpot[] {
+function growthBlindSpots(facts: GrowthFacts): GrowthBlindSpot[] {
   const snap = growthSnapshot(facts);
   const spots: GrowthBlindSpot[] = [];
   for (const id of GROWTH_SERIES_IDS) {

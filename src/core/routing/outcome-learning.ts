@@ -18,7 +18,7 @@ import { isNodePoolLedgerRow, ledgerEventTs, ledgerLifecycleEvent, ledgerOutcome
 import { hasRevertEvidence } from '../fleet/slot-yield.js';
 import type { MergeQueueEvidence } from '../router/outcomes.js';
 
-export const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
+const OUTCOME_LEARNING_SCHEMA = 'routing.outcome-learning.v1' as const;
 
 /** Three failures is the smallest run that is more than a pair of coincidences. */
 const RECURRING_FAILURES = 3;
@@ -37,9 +37,9 @@ const SLOW_MERGE_MIN_MERGES = 3;
  */
 const SLOW_MERGE_RATIO = 3;
 
-export type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'ci-failure' | 'low-merge' | 'slow-merge';
+type ImprovementPattern = 'breakage' | 'revert' | 'dirty' | 'fixup' | 'empty-failure' | 'launch-death' | 'publish-death' | 'pool-cap' | 'provider-wall' | 'empty-cause' | 'review-reject' | 'ci-failure' | 'low-merge' | 'slow-merge';
 export type LearnedPriority = 'critical' | 'normal';
-export type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
+type LearnedAction = 'dispatch' | 'wait' | 'nowhere';
 
 export interface OutcomeCellView {
   resource: string;
@@ -316,12 +316,12 @@ export interface CensorOptions {
 }
 
 /** The `router` slice of the config that switches censoring on. */
-export interface CensorConfig {
+interface CensorConfig {
   censorUnmerged?: boolean;
   censorHorizonHours?: number;
 }
 
-export interface RouteLearningOptions {
+interface RouteLearningOptions {
   nowMs: number;
   /** Thompson sampling. Absent still explores, so a cold resource can be tried. */
   explore?: boolean;
@@ -549,7 +549,7 @@ export function resourceWords(resource: string): string {
   return RESOURCE_WORDS[resource] ?? resource.replace(/[-_]+/g, ' ');
 }
 
-export function modelWords(model: string): string {
+function modelWords(model: string): string {
   return MODEL_WORDS[model] ?? model.replace(/[-_]+/g, ' ');
 }
 

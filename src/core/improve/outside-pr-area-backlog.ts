@@ -135,7 +135,7 @@ export const OUTSIDE_PR_AREA_WINDOW_HOURS = 24 * 30;
  * evaluation time is corrupt or replayed evidence and never reaches a
  * cell.
  */
-export const OUTSIDE_PR_AREA_FUTURE_SKEW_MS = 60_000;
+const OUTSIDE_PR_AREA_FUTURE_SKEW_MS = 60_000;
 /** Journal tail cap — the same 8 MiB bound the sync's dedup read applies. */
 const OUTSIDE_PR_AREA_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -150,7 +150,7 @@ const MAX_EXAMPLES = 3;
 const MAX_AGENTS = 3;
 
 /** One recorded failed submission inside a cell: a reverted merge or a non-superseded closure. */
-export interface OutsidePrAreaFailure {
+interface OutsidePrAreaFailure {
   /** 'reverted' — a merge whose standing revert verdict is 'yes'; 'closed' — closed without merging. */
   kind: 'reverted' | 'closed';
   number: number;
@@ -162,7 +162,7 @@ export interface OutsidePrAreaFailure {
 }
 
 /** One (repo, area) cell's in-window submission tallies plus quoted evidence. */
-export interface OutsidePrAreaBacklogCell {
+interface OutsidePrAreaBacklogCell {
   /** The fleet repository the outside PRs landed on (owner/name as gh reported it). */
   repo: string;
   /** The journaled directory-surface label, e.g. 'src/core' or 'docs/guide'. */
@@ -423,7 +423,7 @@ function outsidePrAreaItem(
   };
 }
 
-export interface OutsidePrAreaBacklogOptions {
+interface OutsidePrAreaBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

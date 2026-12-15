@@ -84,7 +84,7 @@ import { scrubSecrets } from '../util/scrub.js';
 export const JOB_REISSUE_MAX_ITEMS = 8;
 const JOB_REISSUE_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days — the recurring-flake/sibling convention for fleet-evidence feeds. */
-export const JOB_REISSUE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const JOB_REISSUE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the sibling folds apply. */
 const JOB_REISSUE_FUTURE_SKEW_MS = 60_000;
 /** Rescue rows one family needs inside the window before it counts as recurring. */
@@ -94,7 +94,7 @@ export const JOB_REISSUE_CHAIN_MIN_DAYS = 2;
 /** Distinct rescued families the wave cell needs inside the window. */
 export const JOB_REISSUE_WAVE_MIN_STEMS = 3;
 /** Distinct UTC days the wave's families must span. */
-export const JOB_REISSUE_WAVE_MIN_DAYS = 2;
+const JOB_REISSUE_WAVE_MIN_DAYS = 2;
 /** Bounded tail for the audit ledger; a row is a few hundred bytes so this covers thousands of rescues. */
 const JOB_REISSUE_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -114,7 +114,7 @@ const TO_JOB_ID = /^[A-Z0-9]{3,40}$/;
 /** The family key nextReissueId computes: the bare id minus one trailing R<n> group. */
 const REISSUE_SUFFIX = /R\d+$/;
 
-export interface JobReissueItemsOptions {
+interface JobReissueItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/job-reissues.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -132,7 +132,7 @@ export interface JobReissueItemsOptions {
 }
 
 /** One validated audit row: the recorded rescue the fold needs. */
-export interface JobReissueRecord {
+interface JobReissueRecord {
   /** The rescued prompt id, RQ-PHX-… form. */
   from: string;
   /** The published bare id (<stem>R<n>), which lands as RQ-PHX-<to>. */
@@ -149,7 +149,7 @@ export interface JobReissueRecord {
   utcDay: string;
 }
 
-export interface JobReissueJournalFold {
+interface JobReissueJournalFold {
   /** Validated rows whose timestamp landed inside the window. */
   records: JobReissueRecord[];
   /** Retained-tail lines that failed JSON parse or never formed a valid row. */
@@ -223,7 +223,7 @@ export function foldJobReissueJournal(text: string, nowMs: number, windowMs: num
 // ---------------------------------------------------------------------------
 
 /** One recurring family: the same stem rescued often enough to be a pattern. */
-export interface JobReissueChainCell {
+interface JobReissueChainCell {
   kind: 'chain';
   /** The family stem (uppercase alnum job-code text, quoted as an opaque id). */
   stem: string;
@@ -245,7 +245,7 @@ export interface JobReissueChainCell {
 }
 
 /** The breadth cell: enough distinct families rescued to read as a fleet-wide pattern. */
-export interface JobReissueWaveCell {
+interface JobReissueWaveCell {
   kind: 'wave';
   /** Distinct family stems rescued inside the window. */
   stems: number;
@@ -264,7 +264,7 @@ export interface JobReissueWaveCell {
   lowerBound: boolean;
 }
 
-export type JobReissueCell = JobReissueChainCell | JobReissueWaveCell;
+type JobReissueCell = JobReissueChainCell | JobReissueWaveCell;
 
 function tallyOf(map: Map<string, number>, max: number): [string, number][] {
   return [...map.entries()]

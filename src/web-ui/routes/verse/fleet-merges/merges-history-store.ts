@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-export interface MergeSample { generatedAt: string; at: number; count: number }
+interface MergeSample { generatedAt: string; at: number; count: number }
 export interface MergeSummary { spark: string; first: number; last: number; spanMinutes: number }
 
 export const MAX_SAMPLES = 180;

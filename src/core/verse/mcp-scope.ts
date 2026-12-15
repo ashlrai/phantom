@@ -43,7 +43,7 @@ import {
  * Why scope is what it is. Machine-readable and verbatim — prose belongs in
  * the web UI, the same split `VerseAccountRecord.reason` already uses.
  */
-export type VerseMcpScopeReason =
+type VerseMcpScopeReason =
   /** `locus` is not installed or not on PATH. */
   | 'mcp-scope-locus-unavailable'
   /** Locus answered but reports no pin, so there is no tenant to scope to. */

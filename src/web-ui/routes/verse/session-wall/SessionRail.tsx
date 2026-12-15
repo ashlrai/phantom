@@ -56,7 +56,7 @@ export function newLabel(count: number): string {
   return `${count} conversation${count === 1 ? ' has' : 's have'} new messages`;
 }
 
-export interface SessionRailProps {
+interface SessionRailProps {
   /** The wall's last read; null until it answers. */
   read: SessionWallRead | null;
   /** The wall's read failed and there is no earlier one to show. */

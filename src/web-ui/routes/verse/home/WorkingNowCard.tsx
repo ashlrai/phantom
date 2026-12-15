@@ -17,7 +17,7 @@ import styles from './working-now.module.css';
 export const WORKING_NOW_LIMIT = 6;
 const POLL_MS = 15_000;
 
-export interface WorkingRow { node: SessionNode; quiet: boolean }
+interface WorkingRow { node: SessionNode; quiet: boolean }
 
 /** Workers that are running, or failed in the tree's last hour: quiet first, then running, then failed. The tree's own order (most recent first) is kept within each. */
 export function workingRows(list: LiveSessionsV1): WorkingRow[] {

@@ -106,12 +106,12 @@ export function recutIdentities(loopText: string | null): ReadonlyMap<string, st
 }
 
 /** The filesystem seam a caller may substitute; defaults to local probes. */
-export interface RecutReadIo {
+interface RecutReadIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface RecutReadOptions {
+interface RecutReadOptions {
   io?: RecutReadIo;
 }
 

@@ -27,14 +27,14 @@ export interface BrowserRunResult { code: number | null; stdout: string; stderr:
 export type BrowserRunner = (file: string, args: readonly string[]) => Promise<BrowserRunResult>;
 
 export interface BrowserTab { id: string; window: number; index: number; url: string; title: string }
-export interface BrowserDoctor {
+interface BrowserDoctor {
   safaridriver: 'found' | 'missing' | 'unknown';
   safaridriverVersion: string | null;
   remoteAutomation: 'enabled' | 'disabled' | 'unknown';
   /** The one step for the owner, or null when nothing is needed. */
   fix: string | null;
 }
-export interface BrowserShot { path: string; at: string; bytes: number }
+interface BrowserShot { path: string; at: string; bytes: number }
 export interface BrowserReport {
   schema: 'phm.browser/1';
   /** Bumps only on a breaking change; new fields are additive. */
@@ -68,7 +68,7 @@ export interface BrowserDeps {
 }
 
 export const REMOTE_AUTOMATION_FIX = 'In Safari, open Settings > Developer and turn on "Allow remote automation".';
-export const AUTOMATION_PANE = 'System Settings > Privacy & Security > Automation';
+const AUTOMATION_PANE = 'System Settings > Privacy & Security > Automation';
 export const SCREEN_RECORDING_PANE = 'System Settings > Privacy & Security > Screen & System Audio Recording';
 const CHROME_REASON = 'Chrome is your own browser, and Phantom never touches it. Phantom drives only Safari.';
 const SAFARI = 'application id "com.apple.Safari"';
@@ -81,7 +81,7 @@ const SCRIPTS = {
 
 export const defaultShotFile = (): string => join(ashlrHome(), 'browser', 'latest.png');
 
-export function defaultBrowserRunner(platform = process.platform): BrowserRunner | null {
+function defaultBrowserRunner(platform = process.platform): BrowserRunner | null {
   if (platform !== 'darwin') return null;
   return (file, args) => new Promise((done) => {
     try {
@@ -96,7 +96,7 @@ export function defaultBrowserRunner(platform = process.platform): BrowserRunner
 const oneLine = (text: string, max = 300): string => scrubSecrets(text.replace(/\p{Cc}/gu, ' ')).trim().slice(0, max);
 
 /** The plain reason when a browser name, address or file path points at Chrome; null otherwise. */
-export function chromeRefusal(...targets: Array<string | undefined>): string | null {
+function chromeRefusal(...targets: Array<string | undefined>): string | null {
   return targets.some(t => /^(google ?)?chrom(e|ium)|^com\.google\.chrome|[\\/](Google[\\/]Chrome|Chromium)([\\/]|$)/i.test(t?.trim() ?? '')) ? CHROME_REASON : null;
 }
 
@@ -109,7 +109,7 @@ function defaultFeed(entry: { action: BrowserAction; outcome: BrowserOutcome; de
   } catch { return false; }
 }
 
-export function parseTabs(text: string): BrowserTab[] {
+function parseTabs(text: string): BrowserTab[] {
   return text.split('\n').slice(1).flatMap((line) => {
     const [window, index, url, ...title] = line.split('\t');
     return /^\d+$/.test(window ?? '') && /^\d+$/.test(index ?? '')

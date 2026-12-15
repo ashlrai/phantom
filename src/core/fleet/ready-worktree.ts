@@ -34,14 +34,14 @@ const KEEP_MAX_BYTES = 64 * 1024;
 const PUBLISH_MAX_BYTES = 256 * 1024;
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface ReadyWorktreeIo {
+interface ReadyWorktreeIo {
   /** Directory probe matching os.path.isdir — false on any error. */
   isDirectory?: (path: string) => Promise<boolean>;
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyWorktreeOptions {
+interface ReadyWorktreeOptions {
   /** The home dispatchd's H expands to; defaults to os.homedir(). */
   home?: string;
   io?: ReadyWorktreeIo;

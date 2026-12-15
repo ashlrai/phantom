@@ -5,7 +5,7 @@ import type { SeatBudgetPolicy } from './types.js';
 import type { AccountSchedulingView, ResetProvenance, TaskWorkForecast } from './scheduling-types.js';
 import { narrowClaudeApiGrantReadView } from '../resources/claude-api-grant-types.js';
 
-export const UNKNOWN_RESET: Readonly<ResetProvenance> = Object.freeze({ kind: 'unknown', at: null, description: null, source: null });
+const UNKNOWN_RESET: Readonly<ResetProvenance> = Object.freeze({ kind: 'unknown', at: null, description: null, source: null });
 
 /** Refuse inconsistent timestamps/semantics; a date alone never proves expiry. */
 export function validResetProvenance(value: unknown): value is ResetProvenance {
@@ -192,7 +192,7 @@ export function resetPace(pool: ResetCalendarPool, nowMs: number, target = RESET
   return { pool: pool.pool, resetAt: pool.resetAt, remainingPercent: remaining, hoursToReset, pacePerHour };
 }
 
-export type ResetLaneKind = 'weekly' | 'credits';
+type ResetLaneKind = 'weekly' | 'credits';
 
 /** One spend lane inside a pool, in the order the router should spend it. */
 export interface ResetLane {
@@ -251,7 +251,7 @@ export function resetLaneOrder(pools: readonly ResetCalendarPool[], nowMs: numbe
 }
 
 /** The current window of a wall-clock recurring reset, e.g. weekly Sunday 8:21 PM in a named zone. */
-export interface RecurringResetWindow {
+interface RecurringResetWindow {
   startsAt: string;
   resetAt: string;
 }

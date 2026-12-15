@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
 
-export const SAFARI_IMPORT_HELPER_MODES: ReadonlySet<string> = new Set(['status', 'begin-import']);
+const SAFARI_IMPORT_HELPER_MODES: ReadonlySet<string> = new Set(['status', 'begin-import']);
 export const SAFARI_IMPORT_HELPER_USAGE = 'ashlr fleet safari-import <status|begin-import> [--root <dir>] [--timeout <1-120>] [--json]';
 const DEFAULT_TIMEOUT_SECONDS = 15;
 /** Grace the child gets past its own --timeout before the bound kills it. */
@@ -26,7 +26,7 @@ export interface SafariImportExecOptions {
   maxBuffer: number;
   windowsHide: true;
 }
-export type SafariImportExec =
+type SafariImportExec =
   (file: string, argv: readonly string[], options: SafariImportExecOptions) => Promise<{ stdout: string; stderr: string }>;
 
 export interface SafariImportHelperDeps {

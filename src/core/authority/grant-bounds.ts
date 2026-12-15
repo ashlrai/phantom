@@ -11,7 +11,7 @@ import { MERGE_RISK_RANK, type MergeRisk } from '../fleet/fleet-types.js';
 import type { AshlrConfig } from '../types.js';
 import { STANDING_GRANT_CEILINGS } from './types.js';
 
-export interface AuthorityBoundsConfig {
+interface AuthorityBoundsConfig {
   authority?: {
     grantLifetimeMs?: number;
     localEnforcementMaxRisk?: string;

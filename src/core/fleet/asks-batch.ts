@@ -12,7 +12,7 @@ import type { OwnerChannel } from '../comms/leader-mailbox.js';
 import { fixedOwnerConfigDir, loadOwnerThreadSettings, ownerAllowed, type OwnerThreadSettings } from '../comms/owner-channel.js';
 import { answerAsk, ASK_REPLIES, askTypeOf, isMasonOnly, listAsks, type Ask, type AskType, type AskAnswerResult, type AskKind, type AsksList, type AsksOptions } from './asks.js';
 
-export type AskResponseKind = 'yes-no' | 'pick-one' | 'short-value';
+type AskResponseKind = 'yes-no' | 'pick-one' | 'short-value';
 /** The four limits only Mason may cross. null = the ask does not say. */
 export type HardLimit = 'secrets' | 'money' | 'outside-send' | 'data-loss';
 
@@ -120,7 +120,7 @@ const FROM_KIND: Record<AskKind | 'signin', Pick<OpenAsk, 'kind' | 'choices' | '
   approval: { kind: 'yes-no', hardLimit: 'money', whatHappens: 'Recorded as your decision. Nothing is spent by this answer.', fleetDid: 'Waiting: nothing was spent.' },
 };
 
-export const openAskOf = (ask: Ask, fleetDid?: string | null): OpenAsk => ({
+const openAskOf = (ask: Ask, fleetDid?: string | null): OpenAsk => ({
   id: ask.id, question: ask.request, askedAt: ask.created, expires: ask.expires, ...FROM_KIND[ask.kind], ...(ask.unblocks ? { whatHappens: ask.unblocks } : {}),
   type: askTypeOf(ask.kind), ...(fleetDid ? { fleetDid } : {}),
 });
@@ -163,9 +163,9 @@ export function parseThreadReply(text: string, batch: Pick<AskBatch, 'asks'>): {
 
 // ---- answering ----------------------------------------------------------------
 
-export interface AskSender { channel: OwnerChannel; senderId: string }
-export type OwnerAnswerStatus = 'answered' | 'already-answered' | 'conflict' | 'refused' | 'invalid' | 'unknown' | 'unavailable';
-export interface OwnerAnswerResult {
+interface AskSender { channel: OwnerChannel; senderId: string }
+type OwnerAnswerStatus = 'answered' | 'already-answered' | 'conflict' | 'refused' | 'invalid' | 'unknown' | 'unavailable';
+interface OwnerAnswerResult {
   schema: 'asks.owner-answer.v1';
   status: OwnerAnswerStatus;
   id: string | null;

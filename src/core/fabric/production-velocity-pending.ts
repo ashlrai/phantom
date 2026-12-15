@@ -4,7 +4,7 @@ type PendingProposalConfig = Pick<AshlrConfig, 'foundry'> | undefined;
 
 type PendingProposalFreshness = Partial<Pick<Proposal, 'createdAt' | 'status'>>;
 
-export type ProductionVelocityRaw = boolean | Record<string, unknown> | null;
+type ProductionVelocityRaw = boolean | Record<string, unknown> | null;
 
 export interface PendingProposalBlockingOptions {
   now?: Date | number | string;

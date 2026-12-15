@@ -11,7 +11,7 @@ import { apiGet, apiPost } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import type { WorkWindow } from './model-work-model.js';
 
-export const MODELS_PATH = '/api/verse/fleet/control/models';
+const MODELS_PATH = '/api/verse/fleet/control/models';
 
 /** Another shape (an older server, a wrong route) is unreadable, not an empty registry. */
 export const modelRegistryQuery: QueryDef<ModelRegistryList> = {

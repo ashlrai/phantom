@@ -34,8 +34,8 @@ export type RepoProjectKind =
   | 'just'
   | 'bats'
   | 'verify-contract';
-export type RepoVerifyContractMode = 'replace-detected' | 'augment-detected';
-export type RepoVerifyContractSource =
+type RepoVerifyContractMode = 'replace-detected' | 'augment-detected';
+type RepoVerifyContractSource =
   | 'tracked-clean'
   | 'untracked'
   | 'ignored'
@@ -43,7 +43,7 @@ export type RepoVerifyContractSource =
   | 'missing'
   | 'unavailable';
 
-export interface RepoVerifyContractSummary {
+interface RepoVerifyContractSummary {
   present: boolean;
   valid: boolean;
   schemaVersion?: 1;
@@ -60,7 +60,7 @@ export interface RepoVerifyContractSummary {
   errors: string[];
 }
 
-export interface RepoProjectProfile {
+interface RepoProjectProfile {
   root: string;
   relativeRoot: string;
   kind: RepoProjectKind;
@@ -115,7 +115,7 @@ function verifyContractSource(repoRoot: string, trustedGitRead?: (args: readonly
   }
 }
 
-export interface CanonicalVerifyCommand {
+interface CanonicalVerifyCommand {
   kind: VerifyCommand['kind'];
   cmd: string[];
   id?: string;
@@ -125,7 +125,7 @@ export interface CanonicalVerifyCommand {
   profiles?: VerifyCommandProfile[];
 }
 
-export interface MergeVerifyContractScannerSource {
+interface MergeVerifyContractScannerSource {
   inputState: 'complete' | 'malformed' | 'unreadable';
   detector: {
     maxDepth: number;

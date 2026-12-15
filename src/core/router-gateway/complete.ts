@@ -42,7 +42,7 @@ const GRANT_ENGINE: Record<NativeRoleEngine, string> = { claude: 'claude-cli', c
 /** Gateway calls are worker turns: a seat must be granted for the producer role. */
 const GRANT_ROLE = 'producer';
 
-export interface RouterGatewayCallOptions {
+interface RouterGatewayCallOptions {
   timeoutMs: number;
   maxOutputTokens: number;
   contextTokens: number | null;
@@ -87,19 +87,19 @@ export interface RoutedCompletionRequest {
   signal?: AbortSignal;
 }
 
-export interface RouterSeatStep {
+interface RouterSeatStep {
   seatId: string;
   engine: RouterGatewayEngine;
   model: string;
 }
 
-export interface RouterAttempt extends RouterSeatStep {
+interface RouterAttempt extends RouterSeatStep {
   outcome: 'completed' | 'failed' | 'skipped';
   reason: string | null;
   ms: number | null;
 }
 
-export interface RouterDecisionView {
+interface RouterDecisionView {
   why: string;
   summary: string;
   mode: SeatDecision['mode'];
@@ -107,7 +107,7 @@ export interface RouterDecisionView {
   exclusions: SeatExclusion[];
 }
 
-export type RouterFailureStatus = 'bad-request' | 'no-route' | 'failed' | 'cancelled';
+type RouterFailureStatus = 'bad-request' | 'no-route' | 'failed' | 'cancelled';
 
 export interface RouterPlan {
   schema: 'router.plan.v1';

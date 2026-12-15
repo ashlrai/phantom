@@ -8,7 +8,7 @@
 export const FLEET_APPS = ['Phantom', 'Codex', 'Claude', 'Grok Bot', 'ChatGPT', 'Cursor', 'Safari', 'Google Chrome'] as const;
 
 export type AppAwaitTarget = 'running' | 'stopped';
-export type AppAwaitOutcome = 'reached' | 'timeout' | 'cancelled' | 'unavailable';
+type AppAwaitOutcome = 'reached' | 'timeout' | 'cancelled' | 'unavailable';
 
 export interface AppAwaitResult {
   outcome: AppAwaitOutcome;
@@ -18,7 +18,7 @@ export interface AppAwaitResult {
   elapsedMs: number;
 }
 
-export interface AppAwaitOptions {
+interface AppAwaitOptions {
   target: AppAwaitTarget;
   timeoutMs: number;
   intervalMs: number;

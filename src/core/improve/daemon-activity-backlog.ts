@@ -97,7 +97,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 export const DAEMON_ACTIVITY_BACKLOG_MAX_ITEMS = 4;
 const DAEMON_ACTIVITY_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const DAEMON_ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DAEMON_ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on heartbeat timestamps, same convention the sibling folds tolerate. */
 const DAEMON_ACTIVITY_FUTURE_SKEW_MS = 60_000;
 /** Unclean exits the cell needs inside the window before its recurrence counts. */
@@ -110,7 +110,7 @@ export const DAEMON_ACTIVITY_MIN_DAYS = 2;
  * contract-violating larger file still folds its newest rows with
  * lower-bound counts.
  */
-export const DAEMON_ACTIVITY_PARTITION_TAIL_BYTES = 3 * 1024 * 1024;
+const DAEMON_ACTIVITY_PARTITION_TAIL_BYTES = 3 * 1024 * 1024;
 /** Partition names are UTC dates; only names inside the window can hold in-window rows. */
 const PARTITION_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
 /** The writer retains at most eight partitions; a few extra names are read defensively, never relied on. */
@@ -128,7 +128,7 @@ const ROW_KEYS = new Set([
   'daemonStartedAt', 'phase', 'activeChildren',
 ]);
 
-export interface DaemonActivityItemsOptions {
+interface DaemonActivityItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Daemon-activity directory override (default: <ashlrHome>/daemon-activity); tests only. */
@@ -144,7 +144,7 @@ export interface DaemonActivityItemsOptions {
 }
 
 /** One validated heartbeat row: the only fields the fold consumes. */
-export interface DaemonActivityRow {
+interface DaemonActivityRow {
   /** observedAt as epoch ms. */
   atMs: number;
   /** UTC calendar day (YYYY-MM-DD) of observedAt — the exit's booking day. */
@@ -239,7 +239,7 @@ interface InstanceSpan {
 }
 
 /** The single recurring cell: unclean daemon exits inside the window. */
-export interface DaemonActivityCell {
+interface DaemonActivityCell {
   /** Proven unclean exits (ended instances whose last phase was not 'stopping'). */
   exits: number;
   /** Distinct UTC days those exits' last heartbeats fall on. */

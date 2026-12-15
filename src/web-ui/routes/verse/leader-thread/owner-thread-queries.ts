@@ -7,7 +7,7 @@
 import { ApiError, apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export const OWNER_THREAD_READ_PATH = '/api/verse/comms/owner-thread';
+const OWNER_THREAD_READ_PATH = '/api/verse/comms/owner-thread';
 const OWNER_THREAD_LIMIT = 100;
 
 export interface OwnerThreadLine {
@@ -64,7 +64,7 @@ export function parseOwnerThread(value: unknown): OwnerThreadLine[] {
   return value.messages.flatMap(row => parseLine(row) ?? []);
 }
 
-export function parseReceipts(value: unknown): OwnerReceipts {
+function parseReceipts(value: unknown): OwnerReceipts {
   const out: OwnerReceipts = Object.create(null);
   if (!isRecord(value)) return out;
   for (const [id, byChannel] of Object.entries(value)) {

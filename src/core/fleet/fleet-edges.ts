@@ -9,7 +9,7 @@ import { BUS_PRIORITIES, type BusPriority } from './bus-envelope.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 
 export interface FleetEdgeEndpoint { address: string; provider: string | null }
-export interface FleetEdge { from: FleetEdgeEndpoint; to: FleetEdgeEndpoint; messages: number; messagesLastHour: number; lastAt: number }
+interface FleetEdge { from: FleetEdgeEndpoint; to: FleetEdgeEndpoint; messages: number; messagesLastHour: number; lastAt: number }
 export interface FleetEdges {
   schema: 'fleet.edges.v1';
   source: 'available' | 'missing' | 'unavailable';
@@ -29,7 +29,7 @@ export interface FleetEdges {
  * applies. `projectFleetEdges` stays pure: it never reads the registry, so a
  * caller that wants identity-label matching resolves the predicates first.
  */
-export interface FleetEdgeAddressFilter {
+interface FleetEdgeAddressFilter {
   /** Keep only receipts whose `from` label the predicate accepts. */
   from?: (value: string) => boolean;
   /** Keep only receipts whose `to` label the predicate accepts. */
@@ -69,7 +69,7 @@ export interface FleetEdgeAddressFilter {
  * heartbeat still drops out under `agentToAgent` either way: the room
  * filter narrows which receipts count, never what counts as mail.
  */
-export interface FleetEdgeRoomFilter {
+interface FleetEdgeRoomFilter {
   /** Room name whose `group:<channel>:*` traffic is kept; every topic. */
   channel?: string;
   /** Exact topic component a well-formed `group:<room>:<topic>` `to` must carry. */
@@ -85,7 +85,7 @@ export interface FleetEdgeRoomFilter {
  * row-level predicate can keep "the link envelope X rode" without collapsing
  * the projection to that one message, which `agents bus show` already serves.
  */
-export interface FleetEdgeSlice {
+interface FleetEdgeSlice {
   /** Keep only receipts received at or after this epoch-ms cutoff — the same
    * inclusive `receivedAt >= since` bound every bus read's `--since` applies. */
   since?: number;
@@ -255,7 +255,7 @@ const edgeBodyRecord = (value: unknown): Record<string, unknown> | null =>
  * reports: `messages` counts the agent-to-agent receipts every filter kept —
  * exactly the rows the edge `messages` fields sum to — so the read can state
  * how much traffic fed the links instead of implying it. */
-export interface FleetEdgesAggregate {
+interface FleetEdgesAggregate {
   edges: FleetEdge[];
   messages: number;
 }
@@ -393,7 +393,7 @@ export interface FleetEdgesQueryInput {
   repo?: string;
 }
 
-export type FleetEdgesQuery =
+type FleetEdgesQuery =
   | { ok: true; options: FleetEdgesOptions }
   | { ok: false; error: string };
 

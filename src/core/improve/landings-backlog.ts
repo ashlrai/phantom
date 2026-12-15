@@ -132,9 +132,9 @@ export const LANDINGS_WINDOW_HOURS = 168;
 /** Bounded tail for the journal; a row is ~400-800 bytes so this covers thousands of lands. */
 const LANDINGS_TAIL_BYTES = 256 * 1024;
 /** Distinct sessions one cell needs inside the window before its recurrence counts. */
-export const LANDINGS_MIN_UNITS = 3;
+const LANDINGS_MIN_UNITS = 3;
 /** Distinct UTC days the units must span — recurring means recorded across days. */
-export const LANDINGS_MIN_DAYS = 2;
+const LANDINGS_MIN_DAYS = 2;
 /** Future-skew allowance on row timestamps, same convention the sibling feeds tolerate. */
 const LANDINGS_FUTURE_SKEW_MS = 60_000;
 /** The fleet's own repository label: landings evidence is this install's machinery, never another target's. */
@@ -170,7 +170,7 @@ const PR_URL_MAX = 200;
  * rows split by the recorded arm detail because a missing head SHA,
  * a gh failure and an unknown hold are different root causes too.
  */
-export type LandingsCellKind =
+type LandingsCellKind =
   | 'publish-empty'
   | 'publish-refused'
   | 'publish-unparsed'
@@ -178,7 +178,7 @@ export type LandingsCellKind =
   | 'gh-merge-failed'
   | 'merge-unclassified';
 
-export interface LandingsItemsOptions {
+interface LandingsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (default: join(devinHome(), DEVIN_LAND_LEDGER_FILE)). */
@@ -245,7 +245,7 @@ function designedMergeHold(detail: string): boolean {
  * violation. Every field appendLedger emits is checked; unknown
  * extra fields are ignored so a newer writer stays readable.
  */
-export interface ParsedLandingsRow {
+interface ParsedLandingsRow {
   kind: LandingsCellKind | null;
   atMs: number;
   /** Recurrence unit: the Devin session the land ran for. */
@@ -354,7 +354,7 @@ export function foldLandingsRows(
 // ---------------------------------------------------------------------------
 
 /** Per-kind in-window fold before the recurring bars apply. */
-export interface LandingsKindFold {
+interface LandingsKindFold {
   kind: LandingsCellKind;
   /** Adverse rows recorded for the kind. */
   rows: number;
@@ -419,7 +419,7 @@ export function foldLandingsCells(rows: readonly ParsedLandingsRow[]): LandingsK
 }
 
 /** One emitted cell: the kind plus the recorded detail the prompt quotes. */
-export interface LandingsCell {
+interface LandingsCell {
   kind: LandingsCellKind;
   /** Adverse rows recorded for the kind inside the window. */
   rows: number;

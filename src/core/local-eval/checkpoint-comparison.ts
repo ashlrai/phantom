@@ -22,8 +22,8 @@ const fixtureSchema = z.object({
   assertions: z.object({ contains: z.array(text).min(1).max(64), excludes: z.array(text).max(64) }).strict(),
 }).strict();
 
-export type CheckpointReplayFixture = z.infer<typeof fixtureSchema>;
-export interface CheckpointStrategyResult {
+type CheckpointReplayFixture = z.infer<typeof fixtureSchema>;
+interface CheckpointStrategyResult {
   strategy: 'fixed-interval' | 'checkpoint-resume';
   input_tokens: number;
   requests: number;
@@ -31,7 +31,7 @@ export interface CheckpointStrategyResult {
   outcome: 'passed' | 'failed';
   assertions: { passed: number; total: number };
 }
-export interface CheckpointComparison {
+interface CheckpointComparison {
   schema_version: 1;
   task_id: string;
   mode: 'scripted-replay';

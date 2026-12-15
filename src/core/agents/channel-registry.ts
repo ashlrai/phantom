@@ -17,7 +17,7 @@ export function resetChannelRegistryForTests(): void {
   installed = false;
 }
 
-export function ensureDefaultAdapters(): void {
+function ensureDefaultAdapters(): void {
   if (installed) return;
   installed = true;
   registerChannelAdapter(createBusChannelAdapter());

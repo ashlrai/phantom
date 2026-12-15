@@ -6,12 +6,12 @@ import { execFileSync } from 'node:child_process';
 import { goalTerms, hits, stem, words, type BetsCheckItem } from '../fleet/bets-check.js';
 
 export const PLAN_DUP_SCHEMA = 'plan.dup.v1';
-export const DUP_DAYS = 30;
-export const MAX_DUP_MATCHES = 8;
+const DUP_DAYS = 30;
+const MAX_DUP_MATCHES = 8;
 
-export type DupKind = 'verb' | 'pr' | 'commit' | 'doc';
-export type DupVerdict = 'new' | 'partly-shipped' | 'shipped';
-export interface DupMatch { kind: DupKind; ref: string; title: string; score: number; why: string }
+type DupKind = 'verb' | 'pr' | 'commit' | 'doc';
+type DupVerdict = 'new' | 'partly-shipped' | 'shipped';
+interface DupMatch { kind: DupKind; ref: string; title: string; score: number; why: string }
 export interface DupReport {
   schema: typeof PLAN_DUP_SCHEMA;
   bet: string;
@@ -21,7 +21,7 @@ export interface DupReport {
   /** Sources that could not be read; the verdict ignores them. Empty when everything was checked. */
   unknown: string[];
 }
-export interface DupItem { kind: DupKind; ref: string; title: string; text?: string }
+interface DupItem { kind: DupKind; ref: string; title: string; text?: string }
 export interface DupSources { verbs: DupItem[]; changes: DupItem[]; docs: DupItem[]; unknown?: string[] }
 
 const SHOWN = 2; // a match needs this many bet words

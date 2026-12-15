@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 
-export interface FrictionFlag { description: string; surface: string }
+interface FrictionFlag { description: string; surface: string }
 
 /**
  * The directory the writer appends `feedback.jsonl` under when no root

@@ -43,7 +43,7 @@ import {
 // Types
 // ---------------------------------------------------------------------------
 
-export interface TestRunCommandResult {
+interface TestRunCommandResult {
   kind: VerifyCommand['kind'];
   command: string;
   exitCode: number;
@@ -54,7 +54,7 @@ export interface TestRunCommandResult {
   outputTail: string;
 }
 
-export interface TestRunResult {
+interface TestRunResult {
   passed: boolean;
   commands: TestRunCommandResult[];
   /** Set when verification could not run; apply/cleanup failures are non-neutral. */
@@ -70,7 +70,7 @@ export interface TestRunResult {
   sandboxRetention?: SandboxRetentionEvidence;
 }
 
-export interface RunTestsOptions {
+interface RunTestsOptions {
   signal?: AbortSignal;
 }
 

@@ -122,7 +122,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import type { OutsidePrReviewDecision } from '../fleet/outside-pr-outcomes.js';
 
 /** Agent cells one call may emit; the attribution table bounds the slug space. */
-export const OUTSIDE_PR_HELD_MAX_ITEMS = 8;
+const OUTSIDE_PR_HELD_MAX_ITEMS = 8;
 const OUTSIDE_PR_HELD_ITEM_HARD_MAX = 16;
 /**
  * Held-clean outside merges one agent cell needs inside the window
@@ -159,7 +159,7 @@ function fleetRepoName(repo: string): string {
 }
 
 /** One attributed agent's in-window outside-merge cell: recorded verdict tallies plus quoted evidence. */
-export interface OutsidePrHeldBacklogCell {
+interface OutsidePrHeldBacklogCell {
   /** The journaled agent-attribution slug (never null — unattributed rows form no cell). */
   agent: string;
   /** This agent's outside merges inside the window (all verdicts). */
@@ -527,7 +527,7 @@ function outsidePrHeldItem(
   };
 }
 
-export interface OutsidePrHeldBacklogOptions {
+interface OutsidePrHeldBacklogOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */

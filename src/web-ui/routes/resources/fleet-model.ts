@@ -3,8 +3,8 @@ import type { ResourceTaskRow } from './TaskInspector.js';
 import { compareResourceTaskRows, hasResourceTaskOccupancy } from './task-order.js';
 
 type ConsoleWorker = ResourceConsoleSnapshot['pool']['workers'][number];
-export type ResourceFleetQueueState = 'unavailable' | 'closing' | 'paused' | 'limited' | 'waiting' | 'ready';
-export interface ResourceFleetQueuePreview {
+type ResourceFleetQueueState = 'unavailable' | 'closing' | 'paused' | 'limited' | 'waiting' | 'ready';
+interface ResourceFleetQueuePreview {
   state: ResourceFleetQueueState;
   eligibleWorkerIds: string[];
   blockedWorkerIds: string[];
@@ -32,7 +32,7 @@ export interface ResourceFleetWorker extends ConsoleWorker {
   tasks: ResourceFleetTask[];
 }
 export interface ResourceFleetGroup extends ResourceConsoleGroup { workers: ResourceFleetWorker[] }
-export interface ResourceFleetModel {
+interface ResourceFleetModel {
   sampledAt: string;
   stale: boolean;
   evidenceAvailable: boolean;

@@ -81,7 +81,7 @@ import { commsRunsRoot } from '../comms-agent/store.js';
 import { readUnifiedBusStatus, type UnifiedBusStatus, type UnifiedBusStatusOptions } from './bus-status.js';
 import type { CommsRunSummary } from '../comms-agent/run.js';
 
-export interface UnifiedBusStatusChannelHealthDeps {
+interface UnifiedBusStatusChannelHealthDeps {
   /** The shared owner-channel health projection; default `readChannelHealth`.
    * Tests inject a fixed report — the composition's own contract is that
    * whatever the projection returns rides verbatim, so a fake needs only

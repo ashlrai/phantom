@@ -64,14 +64,14 @@ import type {
 // Vocabulary
 // ---------------------------------------------------------------------------
 
-export const PERMISSION_MODE_LABELS: Readonly<Record<VersePermissionMode, string>> = {
+const PERMISSION_MODE_LABELS: Readonly<Record<VersePermissionMode, string>> = {
   plan: 'Plan',
   'accept-edits': 'Accept edits',
   auto: 'Auto',
   bypass: 'Full access',
 };
 
-export const EFFORT_LABELS: Readonly<Record<VerseEffort, string>> = {
+const EFFORT_LABELS: Readonly<Record<VerseEffort, string>> = {
   minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
@@ -91,11 +91,11 @@ const CLAUDE_EFFORTS: ReadonlySet<VerseEffort> = new Set(['low', 'medium', 'high
 const CODEX_EFFORTS: ReadonlySet<VerseEffort> = new Set(['minimal', 'low', 'medium', 'high', 'xhigh']);
 const GROK_EFFORTS: ReadonlySet<VerseEffort> = new Set(['low', 'medium', 'high']);
 
-export function isVersePermissionMode(value: unknown): value is VersePermissionMode {
+function isVersePermissionMode(value: unknown): value is VersePermissionMode {
   return typeof value === 'string' && (VERSE_PERMISSION_MODES as readonly string[]).includes(value);
 }
 
-export function isVerseEffort(value: unknown): value is VerseEffort {
+function isVerseEffort(value: unknown): value is VerseEffort {
   return typeof value === 'string' && (VERSE_EFFORTS as readonly string[]).includes(value);
 }
 
@@ -127,7 +127,7 @@ export function effectiveControls(session: Pick<VerseSession, 'model' | 'control
 // Options per seat
 // ---------------------------------------------------------------------------
 
-export interface ControlOptionsContext {
+interface ControlOptionsContext {
   /** The claude build this seat execs (profile pin, else launch snapshot); null = unknown. */
   claudeCliVersion?: string | null;
 }
@@ -253,7 +253,7 @@ export function controlOptionsFor(seat: Pick<VerseSeat, 'models' | 'engine'>, ct
 const UPDATE_KEYS = new Set(['model', 'effort', 'permissionMode', 'confirmBypass']);
 const DEFAULTS_UPDATE_KEYS = new Set(['seatId', 'effort', 'permissionMode', 'confirmBypass', 'applyExisting']);
 
-export type ParsedControlsUpdate =
+type ParsedControlsUpdate =
   | { ok: true; update: VerseSessionControlsUpdate }
   | { ok: false; error: string };
 
@@ -299,7 +299,7 @@ export function parseControlsUpdate(body: Record<string, unknown>): ParsedContro
   return { ok: true, update };
 }
 
-export type ParsedDefaultsUpdate =
+type ParsedDefaultsUpdate =
   | { ok: true; update: VerseSessionControlDefaultsUpdate }
   | { ok: false; error: string };
 
@@ -475,7 +475,7 @@ export function grokEffortArgs(session: Pick<VerseSession, 'controls'>): string[
 // Defaults for new chats
 // ---------------------------------------------------------------------------
 
-export const CONTROL_DEFAULTS_FILE = 'control-defaults.json';
+const CONTROL_DEFAULTS_FILE = 'control-defaults.json';
 /** Storage allocation bound, not a limit on the number of connected seats. */
 export const CONTROL_DEFAULTS_MAX_BYTES = 1024 * 1024;
 const DEFAULT_SEAT_ID = /^[\w.:@-]{1,200}$/;

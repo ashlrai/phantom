@@ -31,7 +31,7 @@ import { runsQuery, goalsQuery, inboxListQuery, type GoalSummary, type InboxList
 import { cycleTheme } from '../../data/theme-store.js';
 import type { RunState } from '../../data/api-types.js';
 
-export interface CommandConfirm {
+interface CommandConfirm {
   title: string;
   body: string;
   confirmLabel: string;
@@ -41,7 +41,7 @@ export interface CommandConfirm {
   destructive?: boolean;
 }
 
-export type NavigateFn = (path: string, opts?: { state?: unknown }) => void;
+type NavigateFn = (path: string, opts?: { state?: unknown }) => void;
 
 export interface Command {
   id: string;
@@ -163,7 +163,7 @@ function matchesJump(haystack: string, q: string): boolean {
  * Generated FROM the query, unlike filterCommands: these commands don't
  * exist until there's something short enough to be worth jumping to.
  */
-export function buildJumpCommands(query: string): Command[] {
+function buildJumpCommands(query: string): Command[] {
   const q = query.trim().toLowerCase();
   if (q.length < JUMP_MIN_QUERY_LEN) return [];
 

@@ -37,7 +37,7 @@ export interface ReviewPickFound {
   prUrl: string | null;
 }
 
-export interface ReviewPickNone {
+interface ReviewPickNone {
   kind: 'none';
   reason: string;
   asOf: string;

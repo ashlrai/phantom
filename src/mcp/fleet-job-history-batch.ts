@@ -20,9 +20,9 @@ import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const MAX_FLEET_JOB_HISTORY_BATCH_IDS = JOB_BATCH_MAX;
 export const MAX_FLEET_JOB_HISTORY_BATCH_LIMIT = JOB_LIMIT_MAX;
-export const DEFAULT_FLEET_JOB_HISTORY_BATCH_LIMIT = 20;
+const DEFAULT_FLEET_JOB_HISTORY_BATCH_LIMIT = 20;
 /** Fixed scan ref: the planner asks about landed work, so only origin/master counts. */
-export const FLEET_JOB_HISTORY_BATCH_REF = JOB_HISTORY_REF;
+const FLEET_JOB_HISTORY_BATCH_REF = JOB_HISTORY_REF;
 
 export interface FleetJobHistoryBatchArgs {
   /** Distinct exact case-sensitive fleet job ids; matched against bridge(…) subjects only. */
@@ -31,11 +31,11 @@ export interface FleetJobHistoryBatchArgs {
   limit: number;
 }
 
-export interface FleetJobHistoryBatchDeps {
+interface FleetJobHistoryBatchDeps {
   read?: typeof jobHistoryBatch;
 }
 
-export interface FleetJobHistoryBatchV1 {
+interface FleetJobHistoryBatchV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

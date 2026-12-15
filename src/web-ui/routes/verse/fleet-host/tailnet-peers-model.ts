@@ -17,7 +17,7 @@ export interface TailnetPeersView {
   reasons: string[];
 }
 
-export const MAX_PEER_ROWS = 64;
+const MAX_PEER_ROWS = 64;
 export const MAX_TEXT = 120;
 
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);

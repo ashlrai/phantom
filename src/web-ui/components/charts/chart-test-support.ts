@@ -22,7 +22,7 @@ export function showTable(title?: string, root?: HTMLElement): void {
 }
 
 /** Estimated box of a rendered axis label (same estimate the layout uses). */
-export interface LabelBox {
+interface LabelBox {
   key: string;
   text: string;
   left: number;

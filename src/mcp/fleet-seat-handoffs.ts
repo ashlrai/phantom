@@ -17,9 +17,9 @@ import type {
   AgentBusSeatHandoffsDeps, AgentBusSeatHandoffsResult, AgentBusSeatHandoffsArgs,
 } from '../core/agents/bus-seat-handoffs-mcp.js';
 
-export type FleetSeatHandoffsDeps = AgentBusSeatHandoffsDeps;
+type FleetSeatHandoffsDeps = AgentBusSeatHandoffsDeps;
 export type FleetSeatHandoffsArgs = AgentBusSeatHandoffsArgs;
-export type FleetSeatHandoffsResult = AgentBusSeatHandoffsResult;
+type FleetSeatHandoffsResult = AgentBusSeatHandoffsResult;
 
 /** Validate MCP arguments into the shared plan read — the shared core parser. */
 export function parseFleetSeatHandoffsArgs(args: Record<string, unknown>): FleetSeatHandoffsArgs | null {

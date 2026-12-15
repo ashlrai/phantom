@@ -37,7 +37,7 @@ export function getSpeechRecognition(): RecognitionCtor | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export interface WebSpeechCallbacks {
+interface WebSpeechCallbacks {
   onPartial: (text: string) => void;
   onFinal: (text: string) => void;
   onError: (code: 'mic-denied' | 'engine-failed' | 'no-speech', message: string) => void;

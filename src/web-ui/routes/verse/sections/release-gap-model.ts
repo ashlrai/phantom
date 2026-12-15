@@ -1,4 +1,4 @@
-export interface ReleaseGapView {
+interface ReleaseGapView {
   state: 'latest' | 'behind' | 'ahead' | 'unknown';
   installed: string;
   latest: string | null;

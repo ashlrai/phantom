@@ -83,29 +83,29 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; seat and work cells are both naturally bounded. */
-export const BOT_HANDOFF_MAX_ITEMS = 8;
+const BOT_HANDOFF_MAX_ITEMS = 8;
 const BOT_HANDOFF_ITEM_HARD_MAX = 25;
 /**
  * Future-skew ceiling on journal `createdAt` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift.
  */
-export const BOT_HANDOFF_FUTURE_SKEW_MS = 60_000;
+const BOT_HANDOFF_FUTURE_SKEW_MS = 60_000;
 /** Analysis window: the sibling feeds' seven days. */
-export const BOT_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BOT_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Bounded tail for the journal, the seat store's own read bound
  * (SEAT_FILE_MAX_BYTES): the file is append-only with no rotation, so
  * this bound sees everything the seat store itself would serve.
  */
-export const BOT_HANDOFF_TAIL_BYTES = 4 * 1024 * 1024;
+const BOT_HANDOFF_TAIL_BYTES = 4 * 1024 * 1024;
 /** Contract-failing lines one corrupt-lines cell needs inside the tail. */
-export const BOT_HANDOFF_CORRUPT_MIN = 3;
+const BOT_HANDOFF_CORRUPT_MIN = 3;
 /** Handoff rows one seat needs across the window to count as churn. */
-export const BOT_HANDOFF_SEAT_MIN_ROWS = 3;
+const BOT_HANDOFF_SEAT_MIN_ROWS = 3;
 /** Distinct UTC days that seat churn must span. */
-export const BOT_HANDOFF_SEAT_MIN_DAYS = 2;
+const BOT_HANDOFF_SEAT_MIN_DAYS = 2;
 /** Recorded handoffs one work ref needs inside the window to count as re-homed. */
-export const BOT_HANDOFF_REF_MIN_ROWS = 3;
+const BOT_HANDOFF_REF_MIN_ROWS = 3;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: seat evidence is this install's bots. */
@@ -114,7 +114,7 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export interface BotHandoffItemsOptions {
+interface BotHandoffItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <home>/.phantom/bots/handoffs.jsonl). */
@@ -128,7 +128,7 @@ export interface BotHandoffItemsOptions {
 }
 
 /** One validated handoff row inside the analysis window. */
-export interface BotHandoffFoldRow {
+interface BotHandoffFoldRow {
   handoffId: string;
   seatId: string;
   workKind: 'node-job' | 'bus-claim';
@@ -138,7 +138,7 @@ export interface BotHandoffFoldRow {
 }
 
 /** The journal parse result: deduped in-window rows plus the contract-failure count. */
-export interface BotHandoffParse {
+interface BotHandoffParse {
   rows: BotHandoffFoldRow[];
   /** Non-blank lines that failed the writer's row contract. */
   corrupt: number;
@@ -226,7 +226,7 @@ export function parseBotHandoffJournal(text: string, nowMs: number): BotHandoffP
 }
 
 /** One seat's or one work ref's in-window handoff evidence. */
-export interface BotHandoffCell {
+interface BotHandoffCell {
   /** seatId for seat-churn cells, `${kind}:${ref}` for work-rehomed cells. */
   key: string;
   /** Display label: the seat id or the work kind+ref. */
@@ -241,7 +241,7 @@ export interface BotHandoffCell {
 }
 
 /** The fold's output. */
-export interface BotHandoffFold {
+interface BotHandoffFold {
   /** Per-seat churn cells by seatId. */
   seats: Map<string, BotHandoffCell>;
   /** Per-work-ref re-homing cells by `${kind}:${ref}`. */

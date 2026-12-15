@@ -8,7 +8,7 @@ const text = (v: unknown): boolean => typeof v === 'string';
 const textOrNull = (v: unknown): boolean => v === null || typeof v === 'string';
 
 /** Light shape check: enough for the card to render without trusting more than it reads. */
-export function isJobWindow(value: unknown): value is FleetJobWindowV1 {
+function isJobWindow(value: unknown): value is FleetJobWindowV1 {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const v = value as Record<string, unknown>;
   return v.schema === JOB_WINDOW_SCHEMA && text(v.job) && typeof v.state === 'string' && STATES.has(v.state)

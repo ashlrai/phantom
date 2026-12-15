@@ -83,28 +83,28 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the repo's cell set is small and closed. */
-export const LANDED_CLOSE_MAX_ITEMS = 8;
+const LANDED_CLOSE_MAX_ITEMS = 8;
 const LANDED_CLOSE_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const LANDED_CLOSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const LANDED_CLOSE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on journal `at` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a row stamped
  * further ahead than the evaluation time is corrupt or replayed
  * evidence and never reaches a cell.
  */
-export const LANDED_CLOSE_FUTURE_SKEW_MS = 60_000;
+const LANDED_CLOSE_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
-export const LANDED_CLOSE_MIN_ROWS = 3;
+const LANDED_CLOSE_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const LANDED_CLOSE_MIN_DAYS = 2;
+const LANDED_CLOSE_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal. Self-tick's landed-sweep attempts at most
  * its --limit (default 5) closes per applied pass on a ~15-minute cadence —
  * under ~62 KiB/day worst case — so 1 MiB retains well over the 7-day
  * window even at maximum volume.
  */
-export const LANDED_CLOSE_TAIL_BYTES = 1024 * 1024;
+const LANDED_CLOSE_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -127,7 +127,7 @@ const HEAD_RE = /^[0-9a-f]{40}$/i;
 
 type CellKind = 'failed' | 'head-moved' | 'view-failed' | 'other-skip';
 
-export interface LandedCloseItemsOptions {
+interface LandedCloseItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/queue/landed-closes.jsonl). */
@@ -244,7 +244,7 @@ function trackRow(track: AdverseTrack, row: LandedCloseRow, reasonMax = TRACK_RE
 }
 
 /** The fold's output: per-PR cells plus the global view-failed tally. */
-export interface LandedCloseFold {
+interface LandedCloseFold {
   /** pr → 'failed' attempt track. */
   failed: Map<number, AdverseTrack>;
   /** pr → recurring 'head-moved' skip track. */

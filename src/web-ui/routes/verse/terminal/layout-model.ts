@@ -49,7 +49,7 @@ export interface TerminalLayout {
 export const EMPTY_LAYOUT: TerminalLayout = { groups: [], active: null, modes: {} };
 
 let groupCounter = 0;
-export function newGroupId(): string {
+function newGroupId(): string {
   groupCounter += 1;
   return `g-${Date.now().toString(36)}-${groupCounter}`;
 }

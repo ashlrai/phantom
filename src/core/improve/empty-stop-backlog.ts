@@ -80,7 +80,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { parseSelfTickJournal } from './self-tick-backlog.js';
 
 /** Items one call may emit; the fold produces at most one cell per kind. */
-export const EMPTY_STOP_BACKLOG_MAX_ITEMS = 4;
+const EMPTY_STOP_BACKLOG_MAX_ITEMS = 4;
 const EMPTY_STOP_ITEM_HARD_MAX = 10;
 /**
  * Whole-file bound for the action record. Entries carry stop ids arrays;
@@ -98,20 +98,20 @@ const EMPTY_STOP_TICK_TAIL_BYTES = 512 * 1024;
  * about one gate plus one self-tick interval (≤ 3600s), so ~2h; the stall
  * bar sits at 3h to stay clear of schedule jitter.
  */
-export const EMPTY_APPLY_GATE_MS = 3_600_000;
+const EMPTY_APPLY_GATE_MS = 3_600_000;
 export const EMPTY_APPLY_STALL_MS = 3 * EMPTY_APPLY_GATE_MS;
 /** Evidence window for apply-mode self-tick records: one day, the sibling convention. */
-export const EMPTY_STOP_LOOKBACK_MS = 24 * 3_600_000;
+const EMPTY_STOP_LOOKBACK_MS = 24 * 3_600_000;
 /**
  * Recency bar for the corrupt/missing cells: apply-mode records inside
  * this window prove the stage is being asked to run now, not just once
  * long ago. Six hours covers the stall bar plus margin.
  */
-export const EMPTY_STOP_RECENT_MS = 6 * 3_600_000;
+const EMPTY_STOP_RECENT_MS = 6 * 3_600_000;
 /** Apply-mode records a corrupt or missing state needs before it counts as repeated failure. */
 export const EMPTY_STOP_MIN_APPLY_TICKS = 2;
 /** Missed-commit records a stalled last_run_ms needs before it counts as repeated failure. */
-export const EMPTY_STOP_MIN_MISSED_COMMITS = 2;
+const EMPTY_STOP_MIN_MISSED_COMMITS = 2;
 /** Future-skew allowance on record and entry timestamps, same convention the sibling folds tolerate. */
 const EMPTY_STOP_FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -125,7 +125,7 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 type CellKind = 'apply-stalled' | 'state-corrupt' | 'state-missing';
 
-export interface EmptyStopItemsOptions {
+interface EmptyStopItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */
@@ -141,7 +141,7 @@ export interface EmptyStopItemsOptions {
 }
 
 /** One action-record entry that passed the writer's contract (ids validated, not retained). */
-export interface EmptyStopEntry {
+interface EmptyStopEntry {
   family: string;
   lane: string;
   action: 'stop' | 'reroute';
@@ -151,7 +151,7 @@ export interface EmptyStopEntry {
 }
 
 /** The parsed action record: last commit stamp, contract-valid entries and the drop count. */
-export interface EmptyStopState {
+interface EmptyStopState {
   /** Last committed apply, epoch ms; null when the record never stamped one (manual applies do not). */
   lastRunMs: number | null;
   entries: EmptyStopEntry[];
@@ -160,7 +160,7 @@ export interface EmptyStopState {
 }
 
 /** One evidence cell: a kind plus the recorded detail its prompt quotes. */
-export interface EmptyStopCell {
+interface EmptyStopCell {
   kind: CellKind;
   /** Apply-mode self-tick records counted as evidence. */
   applyTicks: number;
@@ -232,7 +232,7 @@ export function parseEmptyStopState(text: string): EmptyStopState | null {
 }
 
 /** The minimal tick shape the fold needs from a validated self-tick record. */
-export interface EmptyStopTick {
+interface EmptyStopTick {
   atMs: number;
   mode: string;
 }

@@ -1,7 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import { parseNativeOtelTrace, type ReceivedOtelSpan } from './otlp.js';
 
-export interface OtlpReceiverOptions {
+interface OtlpReceiverOptions {
   host?: string;
   port?: number;
   onSpans: (spans: ReceivedOtelSpan[]) => void | Promise<void>;

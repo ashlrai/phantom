@@ -18,7 +18,7 @@ import { findKnownApp, ownerBrowserQuitReason, protectedQuitReason, readMacApps,
 
 export const APP_ACTIONS = ['open', 'quit', 'focus', 'status', 'restart'] as const;
 /** How long a quit may take before the app's state is reported as unknown. */
-export const QUIT_WAIT_MS = 10_000;
+const QUIT_WAIT_MS = 10_000;
 const QUIT_POLL_MS = 250;
 export type AppAction = (typeof APP_ACTIONS)[number];
 type Verb = AppAction | 'list';
@@ -160,7 +160,7 @@ export interface AppsListReport {
   apps: Array<AllowedApp & { actions: AppAction[]; mode: 'direct' | 'request'; running: boolean | null; frontmost: boolean | null }>;
   connected: boolean; logged: boolean;
 }
-export type AppsReport = AppsActionReport | AppsListReport;
+type AppsReport = AppsActionReport | AppsListReport;
 export interface AppsRequest { action: Verb; app?: string; request?: boolean; /** Check every rule and report the exact command; run and log nothing. */ dryRun?: boolean }
 const isSelf = (app: AllowedApp): boolean => app.name.toLowerCase() === 'phantom' || app.bundleId?.toLowerCase() === 'ai.ashlr.desktop';
 const modeOf = (app: AllowedApp): 'direct' | 'request' => isSelf(app) ? 'request' : app.mode ?? 'direct';

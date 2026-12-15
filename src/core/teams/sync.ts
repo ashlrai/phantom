@@ -27,7 +27,7 @@ export const TEAM_LOG_IMPORT_MAX_BYTES = 8 * 1024 * 1024;
 
 /** What exportTeamLog reports: the relayable events plus how many recognized
  *  events were withheld for failing the no-secrets check. */
-export interface TeamLogExport {
+interface TeamLogExport {
   events: TeamEvent[];
   withheld: number;
 }
@@ -63,7 +63,7 @@ export function teamLogText(events: readonly TeamEvent[]): string {
  *  them this build recognizes as v1 team events (any team — the caller
  *  partitions by `team`), and `invalid`, the lines that are not (bad JSON,
  *  non-object, wrong version, unknown type). */
-export interface TeamLogParse {
+interface TeamLogParse {
   lines: number;
   events: TeamEvent[];
   invalid: number;
@@ -74,7 +74,7 @@ export interface TeamLogParse {
  *  build would skip reading its own log is counted `invalid` here rather
  *  than silently dropped by the merge. Team membership is NOT checked: the
  *  import report counts foreign-team events separately. */
-export function parseTeamLogText(text: string): TeamLogParse {
+function parseTeamLogText(text: string): TeamLogParse {
   const events: TeamEvent[] = [];
   let lines = 0;
   let invalid = 0;
@@ -104,7 +104,7 @@ export function parseTeamLogText(text: string): TeamLogParse {
 /** What importTeamLogText reports. `skipped = lines - imported` always holds:
  *  every non-blank line either appended a new event or was skipped — as an
  *  invalid line, a foreign team's event, or an id this log already holds. */
-export interface TeamLogImport {
+interface TeamLogImport {
   /** Non-blank lines read from the file. */
   lines: number;
   /** Lines that parsed as v1 team events, any team. */

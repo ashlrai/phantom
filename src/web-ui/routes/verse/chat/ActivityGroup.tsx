@@ -53,7 +53,7 @@ export function revealAnchorInGroups(anchorId: string): boolean {
   return claimed;
 }
 
-export interface ActivityGroupProps {
+interface ActivityGroupProps {
   item: ToolGroupItem;
   facts: ReadonlyMap<string, ToolFacts>;
   /** Renders one member (a tool card or a reasoning block) — the transcript owns those components and their memoization. */

@@ -11,9 +11,9 @@ import { ageInSeconds } from '../../../lib/relative-time.js';
 import type { CommsStatus } from '../fleet-inbox/comms-status-model.js';
 
 /** An unanswered inbound older than this counts as waiting on the fleet. */
-export const DOT_WAITING_MINUTES = 5;
+const DOT_WAITING_MINUTES = 5;
 /** Any contact inside this window reads "live". Same window the sidebar Dot row uses. */
-export const DOT_LIVE_WINDOW_MINUTES = 60;
+const DOT_LIVE_WINDOW_MINUTES = 60;
 export const DOT_USAGE_NOTE = 'Usage: own allowance, not read by Phantom';
 export const DOT_NO_CONTACT = 'No contact on record';
 
@@ -30,7 +30,7 @@ export interface DotResourceInput {
   oldestPendingMinutes: number | null;
 }
 
-export interface DotResourceView {
+interface DotResourceView {
   state: DotResourceState;
   lastInboundAt: string | null;
   lastReplyAt: string | null;

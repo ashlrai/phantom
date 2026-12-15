@@ -68,13 +68,13 @@ const SECRET_CAPABILITY_CLASSES = [
 ] as const;
 const ROLLBACK_CLASSES = ['automatic', 'not-applicable', 'operator-assisted'] as const;
 
-export type StackEffectClassV1 = typeof STACK_EFFECT_CLASSES_V1[number];
-export type StackEffectVerbV1 = typeof STACK_EFFECT_VERBS_V1[number];
-export type StackEffectCurrencyV1 = typeof CURRENCIES[number];
-export type StackSecretCapabilityClassV1 = typeof SECRET_CAPABILITY_CLASSES[number];
-export type StackRollbackClassV1 = typeof ROLLBACK_CLASSES[number];
+type StackEffectClassV1 = typeof STACK_EFFECT_CLASSES_V1[number];
+type StackEffectVerbV1 = typeof STACK_EFFECT_VERBS_V1[number];
+type StackEffectCurrencyV1 = typeof CURRENCIES[number];
+type StackSecretCapabilityClassV1 = typeof SECRET_CAPABILITY_CLASSES[number];
+type StackRollbackClassV1 = typeof ROLLBACK_CLASSES[number];
 
-export type StackEstimatedCostV1 =
+type StackEstimatedCostV1 =
   | { known: true; amountMicroUnits: number; currency: StackEffectCurrencyV1 }
   | { known: false; amountMicroUnits: null; currency: null };
 
@@ -104,7 +104,7 @@ export interface StackPlannedEffectManifestV1 {
   manifestDigest: string;
 }
 
-export interface ExternalStackEffectPlanV1 {
+interface ExternalStackEffectPlanV1 {
   schemaVersion: 1;
   protocol: 'ashlr-external-stack-effect-plan-v1';
   recordType: 'external-stack-effect-plan';
@@ -151,7 +151,7 @@ export interface ExternalStackEffectPlanV1 {
   planDigest: string;
 }
 
-export type ExternalStackEffectPlanIssueV1 =
+type ExternalStackEffectPlanIssueV1 =
   | 'invalid-bytes'
   | 'oversized-manifest'
   | 'non-canonical-json'
@@ -164,7 +164,7 @@ export type ExternalStackEffectPlanIssueV1 =
   | 'invalid-cost'
   | 'invalid-rollback';
 
-export type ExternalStackEffectPlanResultV1 =
+type ExternalStackEffectPlanResultV1 =
   | { ok: true; plan: ExternalStackEffectPlanV1; issues: [] }
   | { ok: false; plan: null; issues: [ExternalStackEffectPlanIssueV1] };
 

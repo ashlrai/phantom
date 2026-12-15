@@ -12,7 +12,7 @@ import { readHandoffFiles } from './handoff-files.js';
 import { listLeaderFiles } from './library-files.js';
 import { loadSpecialistRoster, readSpecialistFile } from './roster.js';
 export const LIBRARY_KINDS = ['file', 'media', 'memory', 'message', 'context'] as const;
-export type LibraryKind = typeof LIBRARY_KINDS[number];
+type LibraryKind = typeof LIBRARY_KINDS[number];
 /** Wire version shared by `phm library --json`, `phm library show --json` and the desktop API. Fields only ever get added. */
 export const LIBRARY_SCHEMA_VERSION = 1;
 /**
@@ -42,7 +42,7 @@ export interface LibrarySources {
   agentMemory: typeof readAgentMemory;
 }
 /** One specialist's own memory file (queue/specialists/memory/<id>.md). */
-export interface AgentMemoryFile { id: string; callsign: string; text: string; size: number; modifiedAt: string }
+interface AgentMemoryFile { id: string; callsign: string; text: string; size: number; modifiedAt: string }
 /**
  * Agent memory: each specialist's outcome log. A missing roster or file is empty;
  * the roster reader fails closed on symlinked, oversized or malformed state.
@@ -156,7 +156,7 @@ export async function readLibrary(filter: LibraryFilter = {}, deps: LibraryDeps 
   return { v: LIBRARY_SCHEMA_VERSION, asOf: now.toISOString(), items, unavailable: [...new Set(unavailable)].sort(),
     ...(busSkippedRows === undefined ? {} : { skippedRows: busSkippedRows }) };
 }
-export interface LibraryItemResult { v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; item: LibraryItem | null; unavailable: string[]; skippedRows?: number }
+interface LibraryItemResult { v: typeof LIBRARY_SCHEMA_VERSION; asOf: string; item: LibraryItem | null; unavailable: string[]; skippedRows?: number }
 /** One item by its opaque id, read through the same projection (and redaction) as the list. */
 export async function readLibraryItem(id: string, deps: LibraryDeps = {}): Promise<LibraryItemResult> {
   const match = LIBRARY_ID.exec(id);

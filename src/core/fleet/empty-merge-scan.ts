@@ -20,7 +20,7 @@ export const EMPTY_MERGE_DEFAULT_REF = 'origin/master';
 export const EMPTY_MERGE_DEFAULT_LIMIT = 50;
 export const EMPTY_MERGE_MAX_LIMIT = 500;
 
-export interface MergeFile {
+interface MergeFile {
   path: string;
   /** Added lines; 0 for binary files (git reports `-`). */
   added: number;
@@ -35,9 +35,9 @@ export interface MergeCommit {
   files: MergeFile[];
 }
 
-export type MergeVerdict = 'empty' | 'evidence-only' | 'real';
+type MergeVerdict = 'empty' | 'evidence-only' | 'real';
 
-export interface MergeScanRow {
+interface MergeScanRow {
   sha: string;
   subject: string;
   /** The `RQ-[A-Z0-9-]+` id from `bridge(RQ-…)`, else null. */
@@ -46,7 +46,7 @@ export interface MergeScanRow {
   files: number;
 }
 
-export interface EmptyMergeScan {
+interface EmptyMergeScan {
   v: 1;
   asOf: string;
   ref: string;

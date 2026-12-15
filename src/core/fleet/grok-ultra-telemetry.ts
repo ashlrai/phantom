@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { buildGrokUltraRunway, validGrokUltraReading } from './grok-ultra-runway.js';
 import type { GrokUltraRunway } from './grok-ultra-types.js';
 
-export type GrokUltraEmission = 'sent' | 'disabled' | 'failed';
+type GrokUltraEmission = 'sent' | 'disabled' | 'failed';
 
 /** Public ingestion only. Never obtains a personal API key or an app credential.
  * GET/status never calls this; the manual record command emits after persistence.

@@ -58,7 +58,7 @@ export type SlackInboundDecision =
   | { status: 'ingest'; envelope: BusEnvelope }
   | { status: 'ignore'; reason: SlackIgnoreReason };
 
-export interface SlackSocketEnvelope {
+interface SlackSocketEnvelope {
   /** Socket Mode `envelope_id` -- the value the ack returns. Bounded metadata only. */
   envelopeId: string;
   /** Slack Events API `event_id` when present (ids only, never payload text). */
@@ -186,7 +186,7 @@ export interface SlackIngestContext {
   publish?: (envelope: BusEnvelope) => BusInboxPost;
 }
 
-export interface SlackIngestResult {
+interface SlackIngestResult {
   decision: 'ingested' | 'ignored';
   reason?: SlackIgnoreReason;
   /** Socket Mode envelope/event ids for the ack path -- metadata only. */

@@ -16,9 +16,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
-export type StyleViolationKind = 'hex-colour' | 'px-font-size';
+type StyleViolationKind = 'hex-colour' | 'px-font-size';
 
-export interface StyleViolation {
+interface StyleViolation {
   /** Relative to src/web-ui. */
   file: string;
   line: number;

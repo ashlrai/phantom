@@ -7,7 +7,7 @@ export interface LaneStreak {
   medianMinutes: number | null; verdict: 'burning' | 'ok' | 'quiet';
   lastEmptyJob: string | null; lastEmptyAt: string | null;
 }
-export interface LaneStreaksData {
+interface LaneStreaksData {
   v: 1; generatedAt: string; source: 'ok' | 'unavailable'; windowMinutes: number; lanes: LaneStreak[];
 }
 export type LaneStreaksRead = { kind: 'available'; data: LaneStreaksData } | { kind: 'notInBuild' };

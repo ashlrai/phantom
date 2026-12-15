@@ -26,7 +26,7 @@ import type { ForestRow } from '../../../components/charts/ForestPlot.js';
 import type { StepMarker, StepPoint } from '../../../components/charts/StepBand.js';
 import { calendarDayStart } from './calendar-day.js';
 
-export interface WeekBin {
+interface WeekBin {
   /**
    * Epoch ms of the window's last day at the viewer's LOCAL midnight
    * (`calendarDayStart`), so every local time label names that day.
@@ -75,7 +75,7 @@ export const OUTCOME_SEGMENTS: BarStackSegment[] = [
   { id: 'unjudged', label: 'Not judged', color: toneColor('neutral') },
 ];
 
-export interface ModelOutcomes {
+interface ModelOutcomes {
   /** Short, unique axis names (`modelLabels`). */
   categories: string[];
   /**
@@ -175,7 +175,7 @@ export function modelOutcomes(models: readonly ModelStats[], limit = 6): ModelOu
 // Harness steps + experiments
 // ---------------------------------------------------------------------------
 
-export interface HarnessSeries {
+interface HarnessSeries {
   steps: StepPoint[];
   markers: StepMarker[];
 }

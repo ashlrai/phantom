@@ -5,7 +5,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { ErrorState, Row, Section } from './ui-parts.js';
 import { SkeletonList } from './ui.js';
 
-export const PHONE_MESSAGE_LINES = 10;
+const PHONE_MESSAGE_LINES = 10;
 
 /** The last 10 agent-to-agent messages as plain lines: "claude to codex (ask): short summary". */
 export function MapMessagesCard() {

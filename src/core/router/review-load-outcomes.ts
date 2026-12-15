@@ -128,7 +128,7 @@ export const REVIEW_LOAD_OUTCOMES_MAX_CELLS = 8;
  * contract keeps findingsCount null and findingsSampled 0 there,
  * which is "never measured", not "measured and failed".
  */
-export type ReviewLoadBand = 'clean' | 'findings' | 'unknown' | 'not_fetched';
+type ReviewLoadBand = 'clean' | 'findings' | 'unknown' | 'not_fetched';
 
 /**
  * The (state, band) cell an outcome's standing review_load
@@ -137,7 +137,7 @@ export type ReviewLoadBand = 'clean' | 'findings' | 'unknown' | 'not_fetched';
  * findings cohort above — `not_fetched` on every `refused` cell by
  * construction.
  */
-export interface ReviewLoadCellKey {
+interface ReviewLoadCellKey {
   state: string;
   band: ReviewLoadBand;
 }

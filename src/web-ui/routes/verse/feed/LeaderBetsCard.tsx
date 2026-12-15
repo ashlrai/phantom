@@ -11,7 +11,7 @@ import type { LeaderBatch, LeaderBetsReport, LeaderBetStage } from '../../../../
 import { CardNote } from '../command/Surface.js';
 import styles from './feed.module.css';
 
-export const leaderBetsQuery: QueryDef<LeaderBetsReport> = { key: 'leader-bets', fetch: signal => apiGet<LeaderBetsReport>('/api/fleet/leader-bets', signal) };
+const leaderBetsQuery: QueryDef<LeaderBetsReport> = { key: 'leader-bets', fetch: signal => apiGet<LeaderBetsReport>('/api/fleet/leader-bets', signal) };
 const STAGE: Record<LeaderBetStage, string> = { queued: 'Queued', running: 'Running', pr_open: 'PR open', merged: 'Merged', empty: 'Empty', ended: 'Ended, no result' };
 const ORDER: readonly LeaderBetStage[] = ['merged', 'pr_open', 'running', 'queued', 'ended', 'empty'];
 
@@ -19,7 +19,7 @@ const isReport = (v: unknown): v is LeaderBetsReport => !!v && typeof v === 'obj
 const safeUrl = (u: unknown): string | null => typeof u === 'string' && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(u) ? u : null;
 
 /** The plain sentence for a batch's hit rate. */
-export function hitRateLine(batch: Pick<LeaderBatch, 'hit_rate' | 'judged' | 'counts'>): string {
+function hitRateLine(batch: Pick<LeaderBatch, 'hit_rate' | 'judged' | 'counts'>): string {
   return typeof batch.hit_rate !== 'number' ? 'Hit rate unknown: nothing judged yet'
     : `Hit rate ${Math.round(batch.hit_rate * 100)}%: ${batch.counts.merged} of ${batch.judged} judged merged`;
 }

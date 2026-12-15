@@ -114,7 +114,7 @@ export const ORDER_NOTICE_RECURRING = 3;
  */
 export const ORDER_NOTICE_MIN_DAYS = 2;
 /** Evidence window: one week of order notices gives recurring patterns room without letting stale skips linger. */
-export const ORDER_NOTICE_WINDOW_HOURS = 168;
+const ORDER_NOTICE_WINDOW_HOURS = 168;
 /** Bounded tail for the notice ledger; a row is ~120 bytes so this covers thousands of notices. */
 const ORDER_NOTICES_TAIL_BYTES = 512 * 1024;
 /** Ledger file name under <runsDir>/queue/ — the writer's own path's basename. */
@@ -134,7 +134,7 @@ const MAX_KEY_CHARS = 256;
 /** The fleet's own repository label: notice evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface OrderNoticeItemsOptions {
+interface OrderNoticeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/order-notices.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -158,7 +158,7 @@ export interface OrderNoticeSkip {
 }
 
 /** One channel cell: skipped notices the ledger recorded plus the detail the prompt quotes. */
-export interface OrderNoticeCell {
+interface OrderNoticeCell {
   /** Sanitized channel label. */
   channel: string;
   /** Skipped notices recorded inside the window. */

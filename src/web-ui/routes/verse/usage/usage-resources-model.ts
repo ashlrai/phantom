@@ -17,7 +17,7 @@ import { formatRelative } from '../autonomy/format.js';
 import { formatReset } from '../fleet-usage/usage-pane-model.js';
 import { usedPercentText } from '../percent-text.js';
 
-export type UsageResourcesWire = UsageResourcesSnapshot;
+type UsageResourcesWire = UsageResourcesSnapshot;
 
 export interface ResourceRowView {
   id: string;

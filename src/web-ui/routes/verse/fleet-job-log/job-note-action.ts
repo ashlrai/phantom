@@ -39,7 +39,7 @@ export async function postJobSay(id: string, text: string): Promise<JobSayReceip
   }
 }
 
-export function isJobNotes(value: unknown, job: string): value is JobNotesV1 {
+function isJobNotes(value: unknown, job: string): value is JobNotesV1 {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Partial<JobNotesV1>;
   return v.schema === JOB_NOTES_SCHEMA && v.job === job && typeof v.count === 'number' && Array.isArray(v.notes)

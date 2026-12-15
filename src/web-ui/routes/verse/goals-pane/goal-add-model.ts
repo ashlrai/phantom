@@ -11,7 +11,7 @@ export const GOAL_OBJECTIVE_MAX_CHARS = 4_000;
 // eslint-disable-next-line no-control-regex
 const CONTROL_CHAR_RE = /[\u0000-\u001F\u007F-\u009F]/;
 
-export type GoalAddParse = { ok: true; objective: string } | { ok: false; reason: string };
+type GoalAddParse = { ok: true; objective: string } | { ok: false; reason: string };
 
 /** Trim like the server does; refuse what it refuses so errors land before the POST. */
 export function goalAddParse(input: string): GoalAddParse {

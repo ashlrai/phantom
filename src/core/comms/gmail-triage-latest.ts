@@ -49,11 +49,11 @@ export interface GmailTriageLatest {
   scope?: GmailTriageScope;
 }
 
-export type GmailTriageLatestInput = Omit<GmailTriageLatest, 'schema' | 'at' | 'dir'> & { dir: string; now?: () => Date };
+type GmailTriageLatestInput = Omit<GmailTriageLatest, 'schema' | 'at' | 'dir'> & { dir: string; now?: () => Date };
 
 /** The bounded per-inbox projection: `latest` is the legacy last-write record and
  * `inboxes` holds one count-only record per directory label, newest first. */
-export interface GmailTriageInboxReports {
+interface GmailTriageInboxReports {
   schema: typeof GMAIL_TRIAGE_STORE_SCHEMA;
   latest: GmailTriageLatest | null;
   inboxes: GmailTriageLatest[];

@@ -9,7 +9,7 @@ import { bucketByHour, type JournalEntry } from './journal-model.js';
 import styles from './JournalTimeline.module.css';
 import { formatDateTime } from '../../components/format/locale-format.js';
 
-export interface JournalTimelineProps {
+interface JournalTimelineProps {
   entries: JournalEntry[];
   hours: number;
   onScrubTo: (bucketStartMs: number) => void;

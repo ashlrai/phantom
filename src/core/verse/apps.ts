@@ -86,22 +86,22 @@ import type {
 // ===========================================================================
 
 /** A snapshot this young is served as-is; older ones are served AND re-probed in the background. */
-export const APPS_SNAPSHOT_FRESH_MS = 60_000;
+const APPS_SNAPSHOT_FRESH_MS = 60_000;
 /** Refresh presses closer than this share one probe. */
-export const APPS_REFRESH_MIN_GAP_MS = 5_000;
+const APPS_REFRESH_MIN_GAP_MS = 5_000;
 /** How long one collect waits for a `--version` before rendering without it. */
-export const VERSION_WAIT_MS = 2_500;
+const VERSION_WAIT_MS = 2_500;
 /** The hard limit on a `--version` process; its answer is cached when it arrives. */
 export const VERSION_TIMEOUT_MS = 15_000;
 /** `ollama launch --help` is local and fast (15 ms measured); a stall here is a broken install. */
-export const OLLAMA_HELP_TIMEOUT_MS = 5_000;
+const OLLAMA_HELP_TIMEOUT_MS = 5_000;
 /** Launch-script files: one per click, deleted by the script itself on first run. */
-export const APPS_SCRIPT_DIR_NAME = 'apps';
+const APPS_SCRIPT_DIR_NAME = 'apps';
 /** Ollama model tags as Ollama accepts them; anything else is refused before it reaches a script. */
-export const OLLAMA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
+const OLLAMA_MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/;
 
 /** Group titles, operator language. Accounts and MCP are composed by the page (see apps-api.ts). */
-export const APP_GROUP_TITLES = {
+const APP_GROUP_TITLES = {
   accounts: 'Accounts',
   desktop: 'Desktop',
   'terminal-agents': 'Terminal agents',
@@ -122,9 +122,9 @@ export interface BinaryFacts {
   size: number;
 }
 
-export type DesktopToggleState = 'on' | 'off' | 'unknown';
+type DesktopToggleState = 'on' | 'off' | 'unknown';
 
-export interface DesktopDetection {
+interface DesktopDetection {
   state: DesktopToggleState;
   /** `config`: read from the other app's own settings; `verse-record`: what Verse last asked for; `none`: nothing to go on. */
   source: 'config' | 'verse-record' | 'none';
@@ -132,7 +132,7 @@ export interface DesktopDetection {
   lastSetAt: string | null;
 }
 
-export interface OllamaReading {
+interface OllamaReading {
   reachable: boolean;
   version: string | null;
   /** Installed tags (Ollama's own names). Empty when unreachable. */
@@ -140,13 +140,13 @@ export interface OllamaReading {
   resident: string[];
 }
 
-export interface LmStudioReading {
+interface LmStudioReading {
   reachable: boolean;
   modelCount: number | null;
 }
 
 /** End-to-end throughput of the last completed local turn (output tokens ÷ wall time). */
-export interface LocalThroughput {
+interface LocalThroughput {
   model: string;
   tokPerSec: number;
   at: string;
@@ -240,7 +240,7 @@ export function claudeDesktopOllamaState(configText: string | null): DesktopTogg
   }
 }
 
-export function claudeDesktopConfigPath(home: string): string {
+function claudeDesktopConfigPath(home: string): string {
   return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
 }
 
@@ -322,14 +322,14 @@ export function buildTerminalScript(input: {
 
 export type AppLaunchVia = 'native' | 'ollama';
 
-export interface AppLaunchPlan {
+interface AppLaunchPlan {
   /** What actually runs; argv[0] is absolute. Server-only. */
   argv: string[];
   /** What the operator sees; argv[0] is the bare command. */
   display: string[];
 }
 
-export type AppLaunchRefusal =
+type AppLaunchRefusal =
   | { code: 'unknown-app'; status: 404; error: string }
   | { code: 'not-launchable'; status: 409; error: string }
   | { code: 'not-installed'; status: 409; error: string }
@@ -572,7 +572,7 @@ function runtimeRow(snapshot: AppsSnapshot, entry: AppCatalogEntry): VerseAppRow
  * ACCOUNTS and MCP SERVERS are composed by the page from the reads that
  * already serve them (see apps-api.ts).
  */
-export function buildAppsResponse(snapshot: AppsSnapshot): VerseAppsResponse {
+function buildAppsResponse(snapshot: AppsSnapshot): VerseAppsResponse {
   const groups: VerseAppGroup[] = [
     {
       id: 'desktop',
@@ -600,7 +600,7 @@ export function buildAppsResponse(snapshot: AppsSnapshot): VerseAppsResponse {
 // Persisted record (what Verse last asked a desktop switch to be)
 // ===========================================================================
 
-export interface AppsStateFile {
+interface AppsStateFile {
   v: 1;
   desktop: Record<string, { enabled: boolean; at: string }>;
 }
@@ -643,7 +643,7 @@ export type CommandRunner = (
 ) => Promise<RunResult>;
 
 /** What `AppsDeps.checkRoot` answers for one requested root. */
-export type RootCheck = { ok: true; path: string } | { ok: false; error: string };
+type RootCheck = { ok: true; path: string } | { ok: false; error: string };
 
 /** Everything the service touches, injectable (tests never touch a real shell, network or Terminal). */
 export interface AppsDeps {
@@ -1012,7 +1012,7 @@ export function createAppsService(deps: AppsDeps): AppsService {
 // Real dependencies
 // ===========================================================================
 
-export function defaultStatExecutable(path: string): BinaryFacts | null {
+function defaultStatExecutable(path: string): BinaryFacts | null {
   try {
     const real = realpathSync(path);
     const st = statSync(real);
@@ -1055,7 +1055,7 @@ export const defaultCommandRunner: CommandRunner = (file, args, opts) =>
     child.stdin?.end();
   });
 
-export function appsStateDir(home: string = homedir()): string {
+function appsStateDir(home: string = homedir()): string {
   return join(home, '.ashlr', 'verse');
 }
 
@@ -1102,7 +1102,7 @@ function openWithTerminal(path: string): Promise<void> {
   });
 }
 
-export interface DefaultAppsDepsOptions {
+interface DefaultAppsDepsOptions {
   home?: string;
   ollamaBaseUrl?: string;
   llamaServerBaseUrl?: string;

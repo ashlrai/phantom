@@ -45,7 +45,7 @@ import { BrandMark } from '../../../components/primitives/BrandMark.js';
 
 const BudgetControl = lazy(async () => ({ default: (await import('../budget/BudgetControl.js')).BudgetControl }));
 
-export interface SeatChipProps {
+interface SeatChipProps {
   seats: readonly VerseSeat[];
   seat: SeatChoice;
   engine: VerseSeat['engine'];
@@ -74,7 +74,7 @@ export interface SeatChipProps {
  * one, else the older `health.windows` (same ids and honesty rules, fewer
  * fields). Never invented: a seat with neither has no windows.
  */
-export function seatWindows(seat: VerseSeat | undefined): VerseSeatWindow[] {
+function seatWindows(seat: VerseSeat | undefined): VerseSeatWindow[] {
   if (seat === undefined) return [];
   const fromCapacity = seat.capacity?.windows ?? [];
   if (fromCapacity.length > 0) return visibleWindows(seat.engine, fromCapacity);
@@ -89,7 +89,7 @@ export function seatWindows(seat: VerseSeat | undefined): VerseSeatWindow[] {
 }
 
 /** The window the ring draws: the provider's short window when reported, else the fullest one. */
-export function ringWindow(seat: VerseSeat | undefined, now: number = Date.now()): VerseSeatWindow | null {
+function ringWindow(seat: VerseSeat | undefined, now: number = Date.now()): VerseSeatWindow | null {
   if (seat && !nativeQuotaCurrent(seat, now)) return null;
   const windows = seatWindows(seat).filter((w) => w.usedPercent !== null || w.limitReached);
   const short = windows.find((w) => w.id === 'five_hour');

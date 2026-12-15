@@ -56,7 +56,7 @@ export const REWARD_POOL_PATTERN = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 export const REWARD_REPO_PATTERN = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
 /** Metered cost of one job, derived from the existing usage readers. */
-export interface RewardSignalCost {
+interface RewardSignalCost {
   /** Subscription pool the job was metered against, when it had one. */
   pool: string | null;
   /** Pool % used at the reading bracketing dispatch (null: no reading). */
@@ -101,11 +101,11 @@ export interface RewardSignalV1 {
   recordedAt: string;
 }
 
-export type RewardSignalWriteResult =
+type RewardSignalWriteResult =
   | { status: 'recorded'; row: RewardSignalV1 }
   | { status: 'duplicate'; row: RewardSignalV1 };
 
-export interface RewardSignalBatchWriteResult {
+interface RewardSignalBatchWriteResult {
   /** Rows appended by this call, in input order. */
   recorded: RewardSignalV1[];
   /** Inputs whose outcome was already recorded identically; the existing row is returned. */
@@ -116,7 +116,7 @@ export interface RewardSignalBatchWriteResult {
   invalid: string[];
 }
 
-export interface RewardSignalWriteOptions {
+interface RewardSignalWriteOptions {
   /** Ledger path; default `$ASHLR_HOME/metrics/reward-signals.jsonl`. */
   path?: string;
   /** usage-readings.log path to meter pool cost from, when the job had a pool. */

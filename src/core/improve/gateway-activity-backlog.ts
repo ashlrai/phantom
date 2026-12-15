@@ -84,13 +84,13 @@ import { scrubSecrets } from '../util/scrub.js';
 export const GATEWAY_ACTIVITY_BACKLOG_MAX_ITEMS = 12;
 const GATEWAY_ACTIVITY_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const GATEWAY_ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const GATEWAY_ACTIVITY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const GATEWAY_ACTIVITY_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its verdict counts as recurring. */
 export const GATEWAY_ACTIVITY_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const GATEWAY_ACTIVITY_MIN_DAYS = 2;
+const GATEWAY_ACTIVITY_MIN_DAYS = 2;
 /**
  * Bounded tail of the single activity journal. The writer self-trims at
  * 8 MiB (MAX_LOG_BYTES in gateway-sessions.ts, oldest rows dropped) and a
@@ -117,7 +117,7 @@ const REDACTED = '[redacted]';
 
 type CellKind = 'deny' | 'approval_required' | 'revoked';
 
-export interface GatewayActivityItemsOptions {
+interface GatewayActivityItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Activity journal override (default: activityLogPath(), the writer's own resolver); tests only. */

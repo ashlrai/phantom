@@ -7,7 +7,7 @@ import { formatRelative } from '../autonomy/format.js';
  * Declared here on purpose: the web bundle must not import src/core. Every
  * field is validated in deriveRecheckHistory, never trusted.
  */
-export interface RecheckHistoryResp {
+interface RecheckHistoryResp {
   history?: { rows?: unknown; skipped?: unknown; missing?: unknown; outcome?: 'ok' | 'unreadable'; failure?: string };
 }
 
@@ -23,7 +23,7 @@ export const recheckHistoryQuery: QueryDef<RecheckHistoryResp | null> = {
   },
 };
 
-export interface RecheckHistoryView {
+interface RecheckHistoryView {
   held: string;
   changes: { asOf: string; text: string }[];
   note: string | null;

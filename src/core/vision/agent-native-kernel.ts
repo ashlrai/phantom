@@ -21,7 +21,7 @@ import {
   type ResourceEnvelopeV1,
 } from './value-portfolio.js';
 
-export const AGENT_NATIVE_KERNEL_PROTOCOL = 'agent-native-kernel-shadow-v1' as const;
+const AGENT_NATIVE_KERNEL_PROTOCOL = 'agent-native-kernel-shadow-v1' as const;
 
 const DIGEST_RE = /^(?:sha256:)?[a-f0-9]{64}$/;
 const IDENTITY_DIGEST_RE = /^sha256:[a-f0-9]{64}$/;
@@ -63,7 +63,7 @@ export interface AgentNativeKernelEvidenceVerifierV1 {
   ): { authenticated: boolean };
 }
 
-export interface AgentNativeKernelCheckpointInputV1 {
+interface AgentNativeKernelCheckpointInputV1 {
   sequence: number;
   previousCycle: AgentNativeKernelShadowV1 | null;
   nextWakeAt: string;
@@ -163,7 +163,7 @@ export interface AgentNativeKernelShadowV1 {
   cycleDigest: Digest;
 }
 
-export type AgentNativeKernelBuildResultV1 =
+type AgentNativeKernelBuildResultV1 =
   | { ok: true; kernel: AgentNativeKernelShadowV1; issues: [] }
   | { ok: false; kernel: null; issues: string[] };
 

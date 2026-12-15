@@ -27,7 +27,7 @@ export interface LaneEvent {
   atMs: number;
 }
 
-export interface LaneLog {
+interface LaneLog {
   /** The last snapshot observed; null until the first read is recorded (baseline). */
   snapshot: LaneHoldState[] | null;
   /** Emitted transitions, oldest first, capped at LANE_LOG_MAX_EVENTS. */

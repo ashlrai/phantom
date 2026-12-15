@@ -82,7 +82,7 @@ function variantPolicy(arm: string): RouterPolicy {
 // Report shapes
 // ---------------------------------------------------------------------------
 
-export interface PromptArmEval {
+interface PromptArmEval {
   arm: string;
   cohort: number;
   resolved: number;
@@ -95,7 +95,7 @@ export interface PromptArmEval {
   wallTimeMsMean: MetricReport;
 }
 
-export type PromotionVerdict =
+type PromotionVerdict =
   | 'promoted'
   | 'no-lift'
   | 'not-significant'
@@ -103,14 +103,14 @@ export type PromotionVerdict =
   | 'thin-coverage'
   | 'cost-regression';
 
-export interface PromptChallengerResult {
+interface PromptChallengerResult {
   eval: PromptArmEval;
   verdict: PromotionVerdict;
   /** after - before merge rate, in points; null when either side is unknown. */
   liftPoints: number | null;
 }
 
-export interface PromptClassReport {
+interface PromptClassReport {
   classId: string;
   jobs: number;
   control: PromptArmEval;

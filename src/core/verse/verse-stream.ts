@@ -57,9 +57,9 @@ export const VERSE_EVENTS_PATH_RE = /^\/api\/verse\/sessions\/([^/]+)\/events$/;
 /** Session ids are file-name safe by construction (the engine mints them). */
 export const VERSE_SESSION_ID_RE = /^[\w.-]{1,200}$/;
 
-export const VERSE_SSE_KEEPALIVE_MS = 15_000;
+const VERSE_SSE_KEEPALIVE_MS = 15_000;
 /** Queued-but-unsent bytes past which a stalled stream is closed (client resumes by cursor). */
-export const VERSE_SSE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
+const VERSE_SSE_MAX_BUFFERED_BYTES = 4 * 1024 * 1024;
 
 function singleHeader(req: IncomingMessage, name: string): string {
   const raw = req.headers[name];
@@ -80,7 +80,7 @@ export function parseLastEventId(req: IncomingMessage): number {
 }
 
 /** `?after=<seq>` → the seq to resume AFTER; -1 when absent/invalid/repeated. */
-export function parseAfterQuery(req: IncomingMessage): number {
+function parseAfterQuery(req: IncomingMessage): number {
   const url = typeof req.url === 'string' ? req.url : '';
   const q = url.indexOf('?');
   if (q === -1) return -1;
@@ -101,7 +101,7 @@ export function formatVerseSseFrame(event: VerseEvent): string {
     : `id: ${event.seq}\nevent: ${event.type}\ndata: ${data}\n\n`;
 }
 
-export interface VerseEventsSseOptions {
+interface VerseEventsSseOptions {
   keepaliveMs?: number;
   /** Override VERSE_SSE_MAX_BUFFERED_BYTES (tests). */
   maxBufferedBytes?: number;

@@ -62,12 +62,12 @@ export const JOB_IN_FLIGHT = 'job_in_flight';
 const PUBLISH_MAX_BYTES = 256 * 1024;
 
 /** The filesystem seams a caller may substitute; all default to local probes. */
-export interface ReadyInflightIo {
+interface ReadyInflightIo {
   /** Bounded text read — null on missing, unreadable, non-file or oversized input. */
   readText?: (path: string, maxBytes: number) => Promise<string | null>;
 }
 
-export interface ReadyInflightOptions {
+interface ReadyInflightOptions {
   io?: ReadyInflightIo;
 }
 

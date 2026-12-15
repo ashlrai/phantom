@@ -55,7 +55,7 @@ export const ASHLR_VERIFY_CHECK_NAME = 'ashlr/verify';
 export const GITHUB_ACTIONS_APP_ID = '15368';
 
 /** Where to grant the missing permission (the exact per-App URL is printed by `ashlr authority setup`). */
-export const VERIFY_CHECK_PERMISSION_HINT =
+const VERIFY_CHECK_PERMISSION_HINT =
   "the ashlr-fleet GitHub App needs the permission 'Checks: Read and write' to post ashlr/verify — " +
   'grant it in the App settings (Permissions & events), accept the new permission on each installation, ' +
   'then run `ashlr authority setup` (it prints the exact links)';
@@ -93,7 +93,7 @@ export interface VerifiedBinding {
   commands: readonly VerifyCheckCommand[];
 }
 
-export interface VerifyCheckDecision {
+interface VerifyCheckDecision {
   conclusion: 'success' | 'failure';
   title: string;
   summary: string;
@@ -209,7 +209,7 @@ export function decideVerifyCheck(input: {
 // ---------------------------------------------------------------------------
 
 /** The lifecycle state of one observed check context. */
-export type CheckContextState = 'green' | 'red' | 'pending';
+type CheckContextState = 'green' | 'red' | 'pending';
 
 /** A check observed on a head: a check run (named, App-attributed) or a commit status. */
 export interface ObservedCheckContext {
@@ -221,12 +221,12 @@ export interface ObservedCheckContext {
 }
 
 /** A context a merge waits on: the check name plus the App it must come from (null = any source). */
-export interface BlockingCheckContext {
+interface BlockingCheckContext {
   context: string;
   appId: string | null;
 }
 
-export interface CheckContextPartition {
+interface CheckContextPartition {
   /** Every blocking context with its state — a required context nothing reported stays `pending`. */
   blocking: { name: string; state: CheckContextState }[];
   /** Every non-required check observed on the head — reported, never blocking. */

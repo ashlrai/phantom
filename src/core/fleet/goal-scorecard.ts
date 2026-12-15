@@ -28,7 +28,7 @@ const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
 /** The goals' targets: one small typed config. Override per call (tests, a future config file); never per goal. */
-export interface GoalTargets {
+interface GoalTargets {
   /** PRs merged in a rolling 24 hours. */
   mergesPerDay: number;
   /** Median minutes from PR opened (published) to merged, rolling 24 h. */
@@ -51,10 +51,10 @@ export const DEFAULT_GOAL_TARGETS: Readonly<GoalTargets> = Object.freeze({
   wastedLaunchRate: 0.2,
 });
 /** A pool reading older than this no longer says how the pool is doing. */
-export const POOL_READING_STALE_MS = 6 * HOUR;
+const POOL_READING_STALE_MS = 6 * HOUR;
 /** A launch younger than this may still merge, so it is not judged yet. */
-export const LAUNCH_SETTLE_MS = DAY;
-export const GOAL_SCORECARD_VERSION = 3;
+const LAUNCH_SETTLE_MS = DAY;
+const GOAL_SCORECARD_VERSION = 3;
 
 export type GoalStatus = 'on-track' | 'behind' | 'unknown';
 export interface GoalTrend {
@@ -126,8 +126,8 @@ export interface GoalScorecard {
   /** When the vision file was last written; null when unknown. */
   as_of?: string | null;
 }
-export interface GoalBet { id: string; pool: string | null; repo: string | null; goal: string }
-export const VISION_SOURCE = 'leader/VISION.md';
+interface GoalBet { id: string; pool: string | null; repo: string | null; goal: string }
+const VISION_SOURCE = 'leader/VISION.md';
 const MAX_BETS = 100;
 
 /** `- READY RQ-X (P1, pool=claude, tier=work, repo=phantom, ...): goal text` lines, in file order, first of an id wins. */
@@ -145,11 +145,11 @@ export function parseVisionBets(text: string): GoalBet[] {
   return bets;
 }
 /** The vision's first non-empty line, without markdown heading marks; null when there is none. */
-export const visionEndState = (text: string): string | null =>
+const visionEndState = (text: string): string | null =>
   text.split(/\r?\n/).map(l => l.trim()).find(Boolean)?.replace(/^#+\s*/, '').slice(0, 300) || null;
 
 /** What one pass over metrics/jobs.jsonl learned. Null fields mean the ledger was not read. */
-export interface JobsFacts {
+interface JobsFacts {
   series: FleetMetricsSeries;
   /** Newest valid row time, ms; null when no row fell in the last 24 hours. */
   latestAt: number | null;
@@ -299,7 +299,7 @@ export function goalsEndState(goals: readonly Pick<FleetGoal, 'status' | 'title'
 
 const STATUS_RANK: Record<GoalStatus, number> = { behind: 0, unknown: 1, 'on-track': 2 };
 /** Behind first, then unknown, then on track; stable within a status. */
-export const orderGoals = (goals: readonly FleetGoal[]): FleetGoal[] =>
+const orderGoals = (goals: readonly FleetGoal[]): FleetGoal[] =>
   goals.map((g, i) => [g, i] as const).sort(([a, i], [b, j]) => STATUS_RANK[a.status] - STATUS_RANK[b.status] || i - j).map(([g]) => g);
 
 /** The repo a release row names: `repo`, `repository`, or a github.com url. */

@@ -1,9 +1,9 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { basename, join, relative, resolve } from 'node:path';
 
-export interface RuleSource { path: string; text: string }
-export interface RuleDiagnostic { path: string; line: number; id: string; kind: 'duplicate' | 'missing' }
-export interface ConstitutionCheckResult {
+interface RuleSource { path: string; text: string }
+interface RuleDiagnostic { path: string; line: number; id: string; kind: 'duplicate' | 'missing' }
+interface ConstitutionCheckResult {
   ok: boolean;
   ruleCount: number;
   referenceCount: number;

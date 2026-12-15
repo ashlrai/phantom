@@ -41,16 +41,16 @@ export const LOCAL_BENCH_SCHEMA = 'ashlr.radar-local-bench.v1';
 const CLOUD_REFERENCE_SUBJECT = 'anthropic';
 
 /** Fixed suite order in the report and on the dashboard samples. */
-export const BENCH_SUITES = ['triage', 'routing', 'ci-failure'] as const;
-export type BenchSuiteId = (typeof BENCH_SUITES)[number];
+const BENCH_SUITES = ['triage', 'routing', 'ci-failure'] as const;
+type BenchSuiteId = (typeof BENCH_SUITES)[number];
 
 /** Metric name the dev-cycle dashboard reads, per docs/observability/README.md naming. */
 export const DEV_CYCLE_SAVINGS_METRIC = 'phantom_cycle_local_model_dollars_saved_per_100_jobs';
 
 /** Candidate tags the job names; overridable with --models. */
-export const DEFAULT_CANDIDATE_MODELS = ['lfm3:1.7b', 'd1:2b'] as const;
+const DEFAULT_CANDIDATE_MODELS = ['lfm3:1.7b', 'd1:2b'] as const;
 
-export const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
+const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
 export const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 600_000;
 /** Chat replies are a single label; a sane ceiling on the whole response body. */
@@ -65,7 +65,7 @@ const FALLBACK_TOKENS_OUT = 4;
 // Fixture parsing — fail closed, never infer
 // ---------------------------------------------------------------------------
 
-export interface BenchCase {
+interface BenchCase {
   readonly id: string;
   /** The fixture text handed to the model. */
   readonly input: string;
@@ -224,7 +224,7 @@ export function extractLabel(answer: string, labels: readonly string[]): string 
 // The one network call
 // ---------------------------------------------------------------------------
 
-export interface ChatAnswer {
+interface ChatAnswer {
   /** Raw reply text. */
   readonly text: string;
   /** Reported usage, when the endpoint reports it; nulls otherwise. */
@@ -234,7 +234,7 @@ export interface ChatAnswer {
 }
 
 /** Result of one model on one case. */
-export interface ScoredCase {
+interface ScoredCase {
   readonly id: string;
   readonly expected: string;
   readonly answered: string | null;
@@ -345,7 +345,7 @@ function caseCloudCost(scored: ScoredCase, benchCase: BenchCase): number {
   return estCostUsd(CLOUD_REFERENCE_SUBJECT, inTok, outTok);
 }
 
-export interface SuiteArmResult {
+interface SuiteArmResult {
   readonly model: string;
   readonly cases: number;
   readonly answered: number;
@@ -398,7 +398,7 @@ export function summarizeArm(
 // Report
 // ---------------------------------------------------------------------------
 
-export interface DevCycleSample {
+interface DevCycleSample {
   readonly suite: BenchSuiteId;
   readonly model: string;
   readonly value: number;
@@ -407,7 +407,7 @@ export interface DevCycleSample {
 }
 
 /** One bounded-label gauge sample per (suite, model) — the dev-cycle record. */
-export interface DevCycleDashboardRecord {
+interface DevCycleDashboardRecord {
   readonly metric: typeof DEV_CYCLE_SAVINGS_METRIC;
   readonly kind: 'gauge';
   readonly unit: 'usd';
@@ -415,7 +415,7 @@ export interface DevCycleDashboardRecord {
   readonly samples: readonly DevCycleSample[];
 }
 
-export interface SuiteReport {
+interface SuiteReport {
   readonly suite: BenchSuiteId;
   readonly labels: readonly string[];
   readonly cases: number;
@@ -518,9 +518,9 @@ export function writeReportFile(path: string, report: LocalBenchReport): void {
 // CLI surface (the script is a thin wrapper over runLocalBench)
 // ---------------------------------------------------------------------------
 
-export class LocalBenchUsageError extends Error {}
+class LocalBenchUsageError extends Error {}
 
-export interface LocalBenchArgs {
+interface LocalBenchArgs {
   baseUrl: string;
   models: string[];
   incumbent: string;
@@ -591,7 +591,7 @@ export function parseLocalBenchArgs(argv: readonly string[]): LocalBenchArgs {
   return args;
 }
 
-export interface LocalBenchDeps {
+interface LocalBenchDeps {
   readonly fetchImpl?: typeof fetch;
   readonly readFile?: (path: string) => string;
   readonly writeReport?: (path: string, report: LocalBenchReport) => void;

@@ -106,7 +106,7 @@ const UNWRAPPED_REASON_SET: ReadonlySet<string> = new Set(UNWRAPPED_REASONS);
  */
 const BY_DESIGN_REASONS: ReadonlySet<UnwrappedReason> = new Set(['self-authenticating-engine', 'phantom-disabled']);
 
-export interface CustodyItemsOptions {
+interface CustodyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**
@@ -137,7 +137,7 @@ export interface CustodySpawnRow {
 }
 
 /** One (engine, reason) cell: recurring unwrapped spawns plus the engine's total spawn context. */
-export interface CustodyCell {
+interface CustodyCell {
   /** Sanitized recorded engine name. */
   engine: string;
   /** The adverse unwrapped reason the cell groups on. */

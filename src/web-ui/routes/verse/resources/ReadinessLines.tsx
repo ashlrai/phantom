@@ -45,7 +45,7 @@ export function fleetWord(row: ResourceReadinessRow): string {
 }
 
 /** The reading caveat, or null when the reading is live. */
-export function readingText(row: ResourceReadinessRow): string | null {
+function readingText(row: ResourceReadinessRow): string | null {
   const { reading } = row;
   if (reading.state === 'live' || row.kind !== 'subscription') return null;
   const clock = reading.at ? formatClock(reading.at) : '';
@@ -98,7 +98,7 @@ function CommandFix({ fix }: { fix: ReadinessFix }) {
 }
 
 /** Unique fixes across both verdicts, chat's first. */
-export function readinessFixes(row: ResourceReadinessRow): ReadinessFix[] {
+function readinessFixes(row: ResourceReadinessRow): ReadinessFix[] {
   const out: ReadinessFix[] = [];
   for (const fix of [row.chat.fix, row.fleet.fix]) {
     if (!fix) continue;
@@ -108,7 +108,7 @@ export function readinessFixes(row: ResourceReadinessRow): ReadinessFix[] {
   return out;
 }
 
-export interface ReadinessLinesProps {
+interface ReadinessLinesProps {
   row: ResourceReadinessRow | null | undefined;
   /**
    * Renders reconnect / check-again fixes as buttons. Omit it on a card that

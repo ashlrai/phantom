@@ -44,7 +44,7 @@ const MAX_CANONICAL_BYTES = DEFAULT_CANONICAL_EPOCH_BOUNDS.maxBytes;
 const MAX_TEXT_BYTES = 512;
 const MAX_RENDER_LAG_MS = 5 * 60_000;
 
-export interface AgentOsEpochSnapshotPayloadV2 {
+interface AgentOsEpochSnapshotPayloadV2 {
   snapshot: AgentOsReadModelV1;
   snapshotDigest: string;
 }
@@ -144,7 +144,7 @@ export interface AgentOsEpochSnapshotClosureContextV2 {
   expectedAuthenticatorKeyGeneration: number;
 }
 
-export interface AgentOsEpochSnapshotClosureContextVerifierV2 {
+interface AgentOsEpochSnapshotClosureContextVerifierV2 {
   verify(context: Readonly<AgentOsEpochSnapshotClosureContextV2>): boolean;
 }
 

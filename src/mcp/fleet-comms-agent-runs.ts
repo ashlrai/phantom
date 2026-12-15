@@ -37,7 +37,7 @@ export function parseFleetCommsAgentRunsArgs(args: Record<string, unknown>): Com
 /** The parsed filter the tool hands its reader — the shared comms-agent runs filter. */
 export type FleetCommsAgentRunsArgs = CommsRunsFilter;
 
-export interface FleetCommsAgentRunsDeps {
+interface FleetCommsAgentRunsDeps {
   /** Comms runs root resolver; defaults to `commsRunsRoot()` — the same root `phm comms-agent` reads. */
   runsDir?: () => string;
   /** Runs read; defaults to the shared `commsRuns` projection. Tests inject a bound read or a spy. */
@@ -52,7 +52,7 @@ interface FleetCommsAgentRunsMeta {
 }
 
 /** The shared runs union with the MCP envelope metadata on every member. */
-export type FleetCommsAgentRunsResult = FleetCommsAgentRunsMeta & (
+type FleetCommsAgentRunsResult = FleetCommsAgentRunsMeta & (
   | CommsRunsResult
   | { status: 'unavailable'; reason: 'comms-agent-runs-unreadable' }
 );

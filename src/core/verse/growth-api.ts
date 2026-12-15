@@ -7,7 +7,7 @@ import { readGrowthReport } from '../growth/read.js';
 import { isGrowthRange } from '../growth/series.js';
 import { sendJson } from '../web/api.js';
 
-export const GROWTH_PATH = '/api/verse/growth';
+const GROWTH_PATH = '/api/verse/growth';
 
 export function isGrowthPath(path: string): boolean {
   return path === GROWTH_PATH;

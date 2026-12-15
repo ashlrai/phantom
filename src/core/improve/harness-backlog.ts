@@ -93,28 +93,28 @@ import type { LedgerEntry, LedgerReadOptions, LedgerReadResult } from '../author
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
 
 /** Items one call may emit; kind × target cells are bounded but unbounded in practice. */
-export const HARNESS_MAX_ITEMS = 8;
+const HARNESS_MAX_ITEMS = 8;
 const HARNESS_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const HARNESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const HARNESS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on ledger `at` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a row stamped further
  * ahead than the evaluation time is corrupt or replayed evidence and
  * never reaches a tally.
  */
-export const HARNESS_FUTURE_SKEW_MS = 60_000;
+const HARNESS_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
-export const HARNESS_MIN_ROWS = 3;
+const HARNESS_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const HARNESS_MIN_DAYS = 2;
+const HARNESS_MIN_DAYS = 2;
 /**
  * Newest matching ledger rows one read returns — a safety bound only;
  * experiment cadence is far below it inside a 7-day window.
  */
-export const HARNESS_LEDGER_LIMIT = 2000;
+const HARNESS_LEDGER_LIMIT = 2000;
 /** The ledger kinds this feed folds (harness:adopted/rejected are covered by the docstring). */
-export const HARNESS_LEDGER_KINDS = ['harness:experiment', 'harness:rolled-back'] as const;
+const HARNESS_LEDGER_KINDS = ['harness:experiment', 'harness:rolled-back'] as const;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: harness rows carry no repo column. */
@@ -132,14 +132,14 @@ const HARNESS_TARGETS = new Set(['prompt', 'effort', 'sampling', 'routing', 'ski
 const UNKNOWN_TARGET = 'unknown';
 
 /** The adverse cell kinds this feed emits, keyed by the ledger evidence behind them. */
-export type HarnessCellKind =
+type HarnessCellKind =
   | 'experiment-failed'
   | 'experiment-cancelled'
   | 'experiment-inconclusive'
   | 'candidate-rejected'
   | 'adoption-rolled-back';
 
-export interface HarnessBacklogItemsOptions {
+interface HarnessBacklogItemsOptions {
   /** Backlog target in owner/name form; harness rows describe the fleet repo only. */
   repo: string;
   /** Authority-ledger read override (tests); default readLedger over the harness kinds. */
@@ -153,7 +153,7 @@ export interface HarnessBacklogItemsOptions {
 }
 
 /** One validated adverse ledger row inside the window. */
-export interface HarnessLedgerRow {
+interface HarnessLedgerRow {
   atMs: number;
   utcDay: string;
   kind: HarnessCellKind;
@@ -211,7 +211,7 @@ export function classifyHarnessEntry(entry: LedgerEntry): HarnessLedgerRow | nul
 }
 
 /** One (kind, target) cell's adverse track inside the window. */
-export interface HarnessCellTrack {
+interface HarnessCellTrack {
   rows: number;
   days: Set<string>;
   firstMs: number;
@@ -237,14 +237,14 @@ function trackRow(track: HarnessCellTrack, row: HarnessLedgerRow): void {
 }
 
 /** One fold cell: the adverse kind, its hypothesis target and the row track. */
-export interface HarnessCell {
+interface HarnessCell {
   kind: HarnessCellKind;
   target: string;
   track: HarnessCellTrack;
 }
 
 /** The fold's output: dedupe key → cell (the key joins kind and target on a space; neither contains one). */
-export type HarnessFold = Map<string, HarnessCell>;
+type HarnessFold = Map<string, HarnessCell>;
 
 const cellKey = (kind: HarnessCellKind, target: string): string => `${kind} ${target}`;
 

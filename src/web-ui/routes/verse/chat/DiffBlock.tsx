@@ -34,7 +34,7 @@ const PREVIEW_LINES = 18;
  */
 const MAX_ROWS = 4000;
 
-export interface DiffBlockProps {
+interface DiffBlockProps {
   diff: ToolDiff;
   /** Falls back to the diff's own path when the payload named none. */
   path?: string | null;

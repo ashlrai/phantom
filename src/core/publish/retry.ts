@@ -9,8 +9,8 @@
  */
 import type { Gh } from '../autopilot/github.js';
 
-export const FETCH_ATTEMPTS = 3;
-export const FETCH_BACKOFF_MS = [500, 2_000] as const;
+const FETCH_ATTEMPTS = 3;
+const FETCH_BACKOFF_MS = [500, 2_000] as const;
 
 const TRANSIENT = [
   /\bHTTP (?:408|425|429|5\d\d)\b/i,

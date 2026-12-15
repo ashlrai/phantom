@@ -9,7 +9,7 @@ import {
 } from './guardian-schema.js';
 
 export interface GuardianCompactOptions { manifest: string; sourceState: string; outputState: string }
-export interface GuardianCompactResult { before: number; retained: number; removed: number }
+interface GuardianCompactResult { before: number; retained: number; removed: number }
 
 async function canonicalExisting(path: string, label: string): Promise<string> {
   if (!isAbsolute(path)) throw new Error(`${label} must be absolute`);

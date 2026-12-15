@@ -1,6 +1,6 @@
 /** Shared, derived resource facts. Percentages are percentage points, never fractions. */
-export const RESOURCE_SCHEMA = 'resource.v1' as const;
-export const RESOURCE_POOLS = ['grok-ultra', 'codex-personal', 'claude-max', 'terra', 'devin'] as const;
+const RESOURCE_SCHEMA = 'resource.v1' as const;
+const RESOURCE_POOLS = ['grok-ultra', 'codex-personal', 'claude-max', 'terra', 'devin'] as const;
 export type ResourcePool = typeof RESOURCE_POOLS[number];
 export type ResourceStatus = 'green' | 'amber' | 'red' | 'unknown';
 export const RESOURCE_MAX_AGE_MS = 35 * 60_000;
@@ -19,7 +19,7 @@ export interface PoolResourceView {
   source: string | null;
   fetchedAt: string | null;
 }
-export interface MachineResourceView {
+interface MachineResourceView {
   memFreePct: number | null;
   swapUsedPct: number | null;
   diskFreePct: number | null;
@@ -132,8 +132,8 @@ export function buildResourceView(value: unknown, nowMs = Date.now(), previousVa
 }
 
 /** Structural subset of #938's PacePlan. No solver or horizon policy is duplicated here. */
-export interface ResourcePacePlan { allowance: number; periods: readonly { startMs: number; endMs: number }[] }
-export interface ResourcePacingDecision { pool: ResourcePool; action: 'open' | 'throttle' | 'hold' | 'unknown'; slots: number | null }
+interface ResourcePacePlan { allowance: number; periods: readonly { startMs: number; endMs: number }[] }
+interface ResourcePacingDecision { pool: ResourcePool; action: 'open' | 'throttle' | 'hold' | 'unknown'; slots: number | null }
 
 /** Consume signal-slots' admitted ceilings and #938's current plans; never create admission. */
 export function paceResourceSlots(view: ResourceView, admittedSlots: Readonly<Partial<Record<ResourcePool, number>>>,

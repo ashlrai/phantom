@@ -8,7 +8,7 @@
  */
 import { assertRepo, defaultGh, type Gh } from '../autopilot/github.js';
 
-export type ReturnPrVerdict = 'merged-at-head' | 'merged-other-head' | 'open' | 'closed-unmerged' | 'unknown';
+type ReturnPrVerdict = 'merged-at-head' | 'merged-other-head' | 'open' | 'closed-unmerged' | 'unknown';
 
 /** Minimal receipt shape; the coordination-returns projection is a superset. */
 export interface ReturnEvidenceRow {
@@ -45,9 +45,9 @@ export interface ReturnPrCheckReport {
   truncated: boolean;
 }
 
-export const RETURN_PR_CHECK_DEFAULT_LIMIT = 20;
+const RETURN_PR_CHECK_DEFAULT_LIMIT = 20;
 export const RETURN_PR_CHECK_MAX_LIMIT = 50;
-export const RETURN_PR_CHECK_TIMEOUT_MS = 20_000;
+const RETURN_PR_CHECK_TIMEOUT_MS = 20_000;
 
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Json : {});

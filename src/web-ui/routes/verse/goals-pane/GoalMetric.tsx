@@ -43,7 +43,7 @@ type Sample = { at: number; value: number };
  * Value from about a day ago for `key`, from samples this browser kept (no
  * producer stores a 24h series). Null until a sample at least 23h old exists.
  */
-export function previousDayValue(key: string, value: number | null, now: number, store: Storage | undefined = globalThis.localStorage): number | null {
+function previousDayValue(key: string, value: number | null, now: number, store: Storage | undefined = globalThis.localStorage): number | null {
   if (!store) return null;
   let samples: Sample[] = [];
   try {

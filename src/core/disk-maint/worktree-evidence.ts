@@ -35,11 +35,11 @@ export function hardenedGitEnv(base: NodeJS.ProcessEnv = process.env): Record<st
   };
 }
 
-export type BridgeVerdict = { at: number; prHead?: string };
-export type BridgeCommit = BridgeVerdict & { prUrl?: string; mergeSha?: string };
+type BridgeVerdict = { at: number; prHead?: string };
+type BridgeCommit = BridgeVerdict & { prUrl?: string; mergeSha?: string };
 type PullVerdict = BridgeVerdict & { url: string; state: 'OPEN' | 'CLOSED' | 'MERGED'; mergeSha?: string };
 type PullSnapshot = { pulls: PullVerdict[]; bridges?: Record<string, BridgeVerdict> };
-export type LookupWorktreePulls = (urls: readonly string[], bridges: boolean) => Promise<PullSnapshot | null>;
+type LookupWorktreePulls = (urls: readonly string[], bridges: boolean) => Promise<PullSnapshot | null>;
 export interface WorktreeEvidenceDeps {
   lookupWorktreePulls?: LookupWorktreePulls;
   readWorktreeBridgeCommits?: (roots: MaintRoots) => Promise<Map<string, BridgeCommit>>;

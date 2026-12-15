@@ -111,7 +111,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the default policy names five roots and custom policies stay small. */
-export const STEWARD_MAX_ITEMS = 8;
+const STEWARD_MAX_ITEMS = 8;
 const STEWARD_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of the journal. Documents run a few KiB each, so 1 MiB
@@ -119,7 +119,7 @@ const STEWARD_ITEM_HARD_MAX = 25;
  * emits; a contract-violating larger file still folds its newest
  * documents flagged as a lower bound.
  */
-export const STEWARD_TAIL_BYTES = 1024 * 1024;
+const STEWARD_TAIL_BYTES = 1024 * 1024;
 /** Consecutive valid reports an over-quota root needs before it counts as recurring. */
 export const STEWARD_MIN_RUNS = 3;
 /** The writer's closed root-action vocabulary (StewardAction in src/core/steward/disk.ts). */
@@ -131,7 +131,7 @@ const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are unbounded text; flatten, scrub and cap before use. */
 const FIELD_MAX = 160;
 
-export interface StewardItemsOptions {
+interface StewardItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the journal resolves under (default: os.homedir()); the unit writes <home>/.ashlr/logs/steward.jsonl. */
@@ -171,7 +171,7 @@ export interface StewardRunReport {
 }
 
 /** Journal coverage the prompts state: what the bounded read and document parse actually saw. */
-export interface StewardCoverage {
+interface StewardCoverage {
   /** Documents that closed on contract but failed validation — off-contract rows, never guessed. */
   invalidDocs: number;
   /** Documents abandoned mid-write when a column-0 `{` opened the next one. */
@@ -187,7 +187,7 @@ export interface StewardCoverage {
 }
 
 /** One root's consecutive over-quota streak: the fold's measured cell. */
-export interface StewardRootCell {
+interface StewardRootCell {
   id: string;
   action: 'delete' | 'archive' | 'report';
   /** Consecutive newest valid reports measuring this root overQuota. */

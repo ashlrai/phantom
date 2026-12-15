@@ -37,7 +37,7 @@ import { formatElapsed } from '../verse-model.js';
 import { formatTokens } from '../verse-readouts.js';
 import styles from './ThinkingBlock.module.css';
 
-export interface ThinkingBlockProps {
+interface ThinkingBlockProps {
   text: string;
   /** Still streaming: the label counts up and the body follows new text. */
   streaming?: boolean;

@@ -4,8 +4,8 @@ import {
   resolveAutoMergeScopePolicy,
 } from '../foundry/automerge-scope-policy.js';
 
-export const AUTOMERGE_CANARY_PROMOTION_READINESS_SCHEMA_VERSION = 2 as const;
-export const AUTOMERGE_CANARY_PROMOTION_AUTHORITY = 'observation-only' as const;
+const AUTOMERGE_CANARY_PROMOTION_READINESS_SCHEMA_VERSION = 2 as const;
+const AUTOMERGE_CANARY_PROMOTION_AUTHORITY = 'observation-only' as const;
 
 const MAX_FUTURE_SKEW_MS = 60_000;
 const MAX_REMOTE_PROTECTION_AGE_MS = 10 * 60_000;
@@ -13,7 +13,7 @@ const MAX_SCOPE_IDENTITY_AGE_MS = 10 * 60_000;
 const MAX_POST_MERGE_COHORT_AGE_MS = 30 * 24 * 60 * 60_000;
 const DIGEST_RE = /^[a-f0-9]{64}$/;
 
-export type AutoMergeCanaryPromotionBlockerCode =
+type AutoMergeCanaryPromotionBlockerCode =
   | 'invalid-observation-time'
   | 'canary-source-unhealthy'
   | 'canary-state-ineligible'
@@ -37,7 +37,7 @@ export type AutoMergeCanaryPromotionBlockerCode =
   | 'unsafe-merge-policy'
   | 'enforcement-unsupported';
 
-export interface AutoMergeCanaryPromotionBlocker {
+interface AutoMergeCanaryPromotionBlocker {
   code: AutoMergeCanaryPromotionBlockerCode;
   severity: 'critical' | 'high';
   detail: string;

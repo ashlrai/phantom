@@ -1,7 +1,7 @@
 /** Narrows the untrusted peer-ledger envelope. Display only; grants no authority. */
-export type PeerLedgerStatus = 'ok' | 'empty' | 'unavailable';
-export interface PeerLedgerPair { fromAgent: string; target: string; inWindow: number; remaining: number; lastAt: string }
-export interface PeerLedgerOrigin { origin: string; maxHop: number; nearCap: boolean }
+type PeerLedgerStatus = 'ok' | 'empty' | 'unavailable';
+interface PeerLedgerPair { fromAgent: string; target: string; inWindow: number; remaining: number; lastAt: string }
+interface PeerLedgerOrigin { origin: string; maxHop: number; nearCap: boolean }
 export interface PeerLedgerView {
   status: PeerLedgerStatus;
   reason: string;

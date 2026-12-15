@@ -8,8 +8,7 @@ import type { FleetUsageFeedLane } from '../../../core/resources/fleet-usage.js'
 
 export const FLEET_USAGE_SCHEMA = 'fleet-usage.v1';
 /** Source readings older than this are flagged even if the feed forgot to. */
-export const FLEET_USAGE_STALE_AFTER_SEC = 15 * 60;
-export const FLEET_USAGE_LANES = ['claude', 'claude-api', 'codex-personal', 'codex-local', 'devin', 'gemini', 'zai', 'omlx-local'] as const;
+const FLEET_USAGE_STALE_AFTER_SEC = 15 * 60;
 
 export interface FleetUsageLane {
   lane: string;
@@ -56,8 +55,8 @@ export function parseFleetUsage(input: unknown): FleetUsageV1 {
   return { schema: FLEET_USAGE_SCHEMA, generatedAt: str(raw.generatedAt) ?? new Date(0).toISOString(), lanes };
 }
 
-export type WasteLevel = 'high' | 'medium' | 'low' | 'unknown';
-export interface WasteRisk {
+type WasteLevel = 'high' | 'medium' | 'low' | 'unknown';
+interface WasteRisk {
   level: WasteLevel;
   /** Projected unused percentage points at reset; null when it cannot be projected. */
   unusedPct: number | null;

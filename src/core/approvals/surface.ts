@@ -141,7 +141,7 @@ const byCreatedAtAsc = (a: { id: string; createdAt: string }, b: { id: string; c
 };
 
 export function holdsConfigPath(): string { return join(ashlrHome(), 'holds.json'); }
-export function stagedPinsRoot(): string { return join(homedir(), '.ashlr-runs', 'staged'); }
+function stagedPinsRoot(): string { return join(homedir(), '.ashlr-runs', 'staged'); }
 
 export function readTeamApprovals(team: string): Section<TeamApprovalItem> {
   try {

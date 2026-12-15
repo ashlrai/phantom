@@ -4,7 +4,7 @@ import { formatRelative } from '../autonomy/format.js';
 // purpose: the web bundle never imports server code, and every field is narrowed
 // because an older or partial server may send anything.
 export type ChannelHealthState = 'LIVE' | 'DEGRADED' | 'BLOCKED' | 'UNKNOWN';
-export type ChannelHealthChannelKey = 'slack' | 'imessage';
+type ChannelHealthChannelKey = 'slack' | 'imessage';
 
 export interface ChannelHealthRow {
   channel: ChannelHealthChannelKey;
@@ -23,8 +23,8 @@ export interface ChannelHealthRow {
   ingress?: ChannelIngress | null;
 }
 
-export type ChannelCoverage = 'idle' | 'unproven' | 'verified' | 'unknown';
-export interface ChannelIngress { posted: number; duplicate: number; failed: number; unverified: number }
+type ChannelCoverage = 'idle' | 'unproven' | 'verified' | 'unknown';
+interface ChannelIngress { posted: number; duplicate: number; failed: number; unverified: number }
 
 export type ChannelHealthView =
   | { available: false }

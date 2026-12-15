@@ -7,7 +7,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 import { validManagerProjection } from '../multimodel/manager-queries.js';
 
-export const OUTCOMES_KEY = 'verse-outcomes';
+const OUTCOMES_KEY = 'verse-outcomes';
 const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every(item => typeof item === 'string');
 function validOutcome(value: unknown): value is OutcomeView {
   if (!value || typeof value !== 'object') return false;

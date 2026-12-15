@@ -17,7 +17,7 @@
 import type { CSSProperties } from 'react';
 import { BRANDS, isCustomLogo, monogramOf, resolveBrand } from '../../../core/brand/registry.js';
 
-export interface BrandMarkProps {
+interface BrandMarkProps {
   /** Lane, pool, engine or provider name; unknown names get a monogram. */
   brand: string | null | undefined;
   logo?: string;

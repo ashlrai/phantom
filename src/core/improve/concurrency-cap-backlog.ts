@@ -84,9 +84,9 @@ export const CAP_BACKOFF_MIN_ADJUSTMENTS = 3;
 /** ...across at least this many distinct UTC days. */
 export const CAP_BACKOFF_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const CAP_BACKOFF_WINDOW_HOURS = 168;
+const CAP_BACKOFF_WINDOW_HOURS = 168;
 /** Newest-bytes bound retained from the append-only jobs ledger — the same tail the sibling jobs-ledger feeds read. */
-export const CAP_BACKOFF_LEDGER_LIMIT = 8 * 1024 * 1024;
+const CAP_BACKOFF_LEDGER_LIMIT = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: cap evidence is this install's machinery, never another target's. */
@@ -106,7 +106,7 @@ const SIGNAL_NAMES: ReadonlySet<string> = new Set([
 /** The three zone classifications zones() can return. */
 const ZONE_VALUES: ReadonlySet<string> = new Set(['ok', 'warn', 'danger']);
 
-export interface CapBackoffItemsOptions {
+interface CapBackoffItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -124,7 +124,7 @@ export interface CapBackoffItemsOptions {
 }
 
 /** One recurring backoff cell: a danger-zone signature's adjustments inside the window. */
-export interface CapBackoffCell {
+interface CapBackoffCell {
   /** Sorted danger-zone signal names the backoff rows recorded — the cell key. */
   zones: string[];
   /** Backoff adjustments recorded inside the window. */

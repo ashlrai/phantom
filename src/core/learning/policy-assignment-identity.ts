@@ -12,7 +12,7 @@ export const LEARNING_WORK_SOURCES: ReadonlySet<WorkItem['source']> = new Set<Wo
   'goal', 'hygiene', 'invent',
 ]);
 
-export interface PolicyAssignmentUnitIdentity {
+interface PolicyAssignmentUnitIdentity {
   repo: string;
   workItemId: string;
   workSource: string;

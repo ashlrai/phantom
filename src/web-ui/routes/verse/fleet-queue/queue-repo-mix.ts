@@ -1,5 +1,5 @@
 /** The fields needed to classify a queued job. */
-export interface QueueItemShape {
+interface QueueItemShape {
   lane: string;
   id?: string | null;
   repo?: string | null;
@@ -29,7 +29,7 @@ export function repoMixByLane(items: QueueItemShape[]): Array<{
     .sort((a, b) => b.total - a.total || a.lane.localeCompare(b.lane));
 }
 
-export const PERSONAL_PHANTOM_RESTOCK_MIN = 20;
+const PERSONAL_PHANTOM_RESTOCK_MIN = 20;
 
 export function restockNotice(byLane: ReadonlyArray<{ lane: string; phantom?: number }>): string | null {
   const personal = byLane.find((lane) => lane.lane === 'codex-personal');

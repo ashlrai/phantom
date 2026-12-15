@@ -112,20 +112,20 @@ const AGENT_ACTION_ITEM_HARD_MAX = 25;
  * reach the recurring bars; a fortnight still expires month-old
  * bursts.
  */
-export const AGENT_ACTIONS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
+const AGENT_ACTIONS_WINDOW_MS = 14 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const AGENT_ACTION_FUTURE_SKEW_MS = 60_000;
 /** In-window records a cell needs before its outcome counts as recurring. */
 export const AGENT_ACTION_MIN_UNITS = 3;
 /** Distinct UTC days the records must span — recurring means recorded across days. */
-export const AGENT_ACTION_MIN_DAYS = 2;
+const AGENT_ACTION_MIN_DAYS = 2;
 /**
  * Bounded tail per date partition. Observed partitions run to ~2.2 MiB
  * on busy days (semantic events and work transitions inflate rows), so
  * 4 MiB retains a full busy partition while keeping a discovery pass
  * cheap; a larger one folds its retained tail as a stated lower bound.
  */
-export const AGENT_ACTION_FILE_TAIL_BYTES = 4 * 1024 * 1024;
+const AGENT_ACTION_FILE_TAIL_BYTES = 4 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -175,7 +175,7 @@ type AgentActionOutcome =
   | 'started' | 'ok' | 'skipped' | 'blocked' | 'failed' | 'proposal-created'
   | 'no-proposal' | 'verified' | 'judged' | 'merged' | 'rejected' | 'unknown';
 
-export interface AgentActionsItemsOptions {
+interface AgentActionsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Agent-actions directory override (default: <ashlrHome()>/agent-actions — agentActionsDir()'s own resolution); tests only. */

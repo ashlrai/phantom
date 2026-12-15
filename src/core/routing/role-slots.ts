@@ -24,7 +24,7 @@ export const ROLE_SLOTS: readonly RoleSlot[] = ['leader', 'planner', 'reviewer']
 
 export type LaneCapability = 'tools' | 'reasoning' | 'long-context' | 'structured-output';
 
-export interface RoleRequirements {
+interface RoleRequirements {
   task: RoutingTask;
   difficulty: RoutingDifficulty;
   /** Context the role needs; the router keeps ROUTER_CONTEXT_FIT_FRACTION headroom on top. */
@@ -33,14 +33,14 @@ export interface RoleRequirements {
   needs: readonly LaneCapability[];
 }
 
-export const ROLE_REQUIREMENTS: Readonly<Record<RoleSlot, RoleRequirements>> = Object.freeze({
+const ROLE_REQUIREMENTS: Readonly<Record<RoleSlot, RoleRequirements>> = Object.freeze({
   leader: { task: 'leader', difficulty: 'high', minContextTokens: 32_000, needs: ['tools', 'reasoning'] },
   planner: { task: 'plan', difficulty: 'high', minContextTokens: 24_000, needs: ['reasoning'] },
   reviewer: { task: 'review', difficulty: 'medium', minContextTokens: 16_000, needs: ['reasoning'] },
 });
 
 /** Ordered, best-first. Matches a lane by seat id, engine, or model substring (case-insensitive). */
-export interface RoleHint {
+interface RoleHint {
   seatIds?: readonly string[];
   engines?: readonly BudgetEngine[];
   models?: readonly string[];
@@ -63,7 +63,7 @@ export interface RoleResolveInput {
   autonomous?: boolean;
 }
 
-export interface RoleLane {
+interface RoleLane {
   seatId: string;
   engine: BudgetEngine;
   label: string;

@@ -26,7 +26,7 @@ import styles from './panes.module.css';
 /** The idle-cache warning only has to notice an hour passing. */
 const IDLE_TICK_MS = 30_000;
 
-export interface ContextPaneProps {
+interface ContextPaneProps {
   session: VerseSession | null;
   seats: readonly VerseSeat[];
   events: readonly VerseEvent[];

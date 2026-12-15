@@ -19,22 +19,22 @@ import {
 export const RESET_WATCH_MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 export const RESET_WATCH_MAX_POLL_MS = 60 * 60 * 1000;
 /** Matches the 60 s tick of the desktop-armed loop. */
-export const RESET_WATCH_DEFAULT_POLL_MS = 60_000;
+const RESET_WATCH_DEFAULT_POLL_MS = 60_000;
 /** Longest sleep between stop-file probes, so a stop lands within this bound. */
 const STOP_SLICE_MS = 250;
 
-export type ResetWatchOutcome = 'deadline' | 'cancelled' | 'failed';
+type ResetWatchOutcome = 'deadline' | 'cancelled' | 'failed';
 /** Per completed pass: counts, released lane names, lane errors — never raw evidence. */
 export type ResetWatchRecord =
   | { v: 1; type: 'pass'; at: string; checked: number; released: number;
       lanes: string[]; errors: { lane: string; message: string }[] }
   | { v: 1; type: 'end'; outcome: ResetWatchOutcome;
       passes: number; released: number; errors: number; lastError: string | null; inFlight?: true };
-export interface ResetWatchResult {
+interface ResetWatchResult {
   outcome: ResetWatchOutcome | 'invalid';
   passes: number; released: number; errors: number; lastError: string | null; inFlight?: true;
 }
-export interface ResetWatchOptions {
+interface ResetWatchOptions {
   /** 1..RESET_WATCH_MAX_TIMEOUT_MS. */ timeoutMs: number;
   /** 1..RESET_WATCH_MAX_POLL_MS, default 60 s. */ pollMs?: number;
   runsDir?: string;

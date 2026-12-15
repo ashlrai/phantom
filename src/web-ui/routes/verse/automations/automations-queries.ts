@@ -23,8 +23,8 @@ import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const AUTOMATIONS_PATH = '/api/verse/automations';
-export const AUTOMATIONS_KEY = 'verse-automations';
+const AUTOMATIONS_PATH = '/api/verse/automations';
+const AUTOMATIONS_KEY = 'verse-automations';
 export const AUTOMATIONS_POLL_MS = 15_000;
 
 export const automationsQuery: QueryDef<AutomationsOverviewResponse> = {

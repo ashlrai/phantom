@@ -23,7 +23,7 @@ const ACP_TERMINAL_METHODS = ['terminal/create', 'terminal/output', 'terminal/wa
 const POLL_MS = 500;
 const MAX_WAIT_MS = 4 * 60 * 60 * 1000;
 
-export interface VerseToolAnswer {
+interface VerseToolAnswer {
   header: Json;
   body: string;
   isError: boolean;
@@ -90,7 +90,7 @@ interface TrackedTerminal {
   outputLimit: number | null;
 }
 
-export interface AcpTerminalRouter {
+interface AcpTerminalRouter {
   handles(method: string): boolean;
   handle(method: string, params: Json): Promise<{ result: unknown } | { error: { code: number; message: string } }>;
 }

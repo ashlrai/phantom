@@ -31,7 +31,7 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 /** Re-approve is offered once the grant has less than this left (the chip warns at 3 days; this card earlier). */
-export const GRANT_WARN_MS = 7 * DAY;
+const GRANT_WARN_MS = 7 * DAY;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -107,7 +107,7 @@ function hours(n: number): string {
 // The ladder
 // ---------------------------------------------------------------------------
 
-export type RungState = 'done' | 'current' | 'next' | 'later';
+type RungState = 'done' | 'current' | 'next' | 'later';
 
 export interface RungView {
   id: string;
@@ -128,7 +128,7 @@ export interface RungView {
   aria: string;
 }
 
-export interface ProgressBar {
+interface ProgressBar {
   key: 'evidence' | 'hours';
   label: string;
   value: number;
@@ -138,7 +138,7 @@ export interface ProgressBar {
   met: boolean;
 }
 
-export interface LadderView {
+interface LadderView {
   stageId: string;
   /** "Shadow". */
   stageName: string;
@@ -252,7 +252,7 @@ export function ladderView(status: AuthorityStatusV1 | null): LadderView | null 
 // Grant expiry
 // ---------------------------------------------------------------------------
 
-export interface GrantExpiry {
+interface GrantExpiry {
   /** "23 d left" / "4 d 6 h left" / "5 h left". */
   text: string;
   tone: ChipTone;
@@ -291,7 +291,7 @@ export function grantExpiry(status: AuthorityStatusV1 | null, now: number): Gran
 // What happened last
 // ---------------------------------------------------------------------------
 
-export interface LastEvent {
+interface LastEvent {
   text: string;
   tone: ChipTone;
   at: string | null;

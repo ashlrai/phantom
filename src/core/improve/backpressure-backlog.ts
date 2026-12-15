@@ -151,7 +151,7 @@ const MAX_DEMOTION_REASON_CHARS = 300;
 // ---------------------------------------------------------------------------
 
 /** One live-or-recorded route demotion, fields canonically parsed. */
-export interface BackpressureDemotion {
+interface BackpressureDemotion {
   engine: string;
   repo: string;
   kind: string;
@@ -161,7 +161,7 @@ export interface BackpressureDemotion {
 }
 
 /** The fields of a BackpressureStateV1 document this fold reads. */
-export interface BackpressureStateDoc {
+interface BackpressureStateDoc {
   demotions: BackpressureDemotion[];
   /** repo nameWithOwner → ISO instant the last repo cooldown fired. */
   lastCooldownAt: Record<string, string>;
@@ -176,7 +176,7 @@ export interface BackpressureStateDoc {
 }
 
 /** One state-file read verdict. */
-export type BackpressureStateRead =
+type BackpressureStateRead =
   | { state: 'missing' }
   | { state: 'unreadable'; reason: string }
   | { state: 'read'; doc: BackpressureStateDoc };
@@ -321,7 +321,7 @@ export function readBackpressureState(stateFile?: string): BackpressureStateRead
 // Fold (pure — the caller supplies the read and the clock)
 // ---------------------------------------------------------------------------
 
-export type BackpressureCell =
+type BackpressureCell =
   | { kind: 'unreadable'; reason: string }
   | { kind: 'demoted'; demotion: BackpressureDemotion; liveCount: number }
   | { kind: 'cooldown'; repo: string; at: string; ageMs: number }

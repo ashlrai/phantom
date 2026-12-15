@@ -134,7 +134,7 @@ const NO_FOLLOW = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOF
  * non-empty (an empty value is unset, never a cwd-relative path), else
  * ~/.ashlr-runs — the same resolution the sibling feeds apply.
  */
-export function outcomeSyncRunsDir(): string {
+function outcomeSyncRunsDir(): string {
   const env = process.env['ASHLR_RUNS_DIR'];
   return env !== undefined && env !== '' ? env : join(homedir(), '.ashlr-runs');
 }
@@ -180,7 +180,7 @@ function adversePrefix(intact: boolean, reasons: readonly string[], reason: stri
 }
 
 /** One journaled pass row — the contract outcome-sync-backlog.ts validates. */
-export interface OutcomeSyncPassJournalRow {
+interface OutcomeSyncPassJournalRow {
   v: 1;
   at: string;
   sync: OutcomeSyncKind;

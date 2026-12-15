@@ -42,17 +42,17 @@ import {
 } from './plan.js';
 import { protectedReason, protectedRoots, resolveMaintRoots, type MaintRoots } from './protect.js';
 
-export const DISK_INVENTORY_SCHEMA = 'disk-inventory.v1';
+const DISK_INVENTORY_SCHEMA = 'disk-inventory.v1';
 /** Human view: the largest items and owners shown; --json prints every one. */
-export const DISK_INVENTORY_MAX_ITEM_LINES = 30;
-export const DISK_INVENTORY_MAX_OWNER_LINES = 15;
-export const DISK_INVENTORY_MAX_EXCLUDED_LINES = 20;
+const DISK_INVENTORY_MAX_ITEM_LINES = 30;
+const DISK_INVENTORY_MAX_OWNER_LINES = 15;
+const DISK_INVENTORY_MAX_EXCLUDED_LINES = 20;
 const HOUR_MS = 3_600_000;
 
-export type InventoryOwnerKind = 'lane' | 'job' | 'project' | 'fleet';
+type InventoryOwnerKind = 'lane' | 'job' | 'project' | 'fleet';
 
 /** Who owns one artifact. `lane` is the owning job's lane; null when unproven. */
-export interface InventoryOwner { kind: InventoryOwnerKind; id: string | null; lane: string | null }
+interface InventoryOwner { kind: InventoryOwnerKind; id: string | null; lane: string | null }
 
 export interface InventoryItem {
   path: string;
@@ -66,11 +66,11 @@ export interface InventoryItem {
   reason: string;
 }
 
-export type ExcludedWorktreeReason =
+type ExcludedWorktreeReason =
   | 'still-open' | 'state-unknown' | 'no-finish-record' | 'pinned' | 'too-new' | 'age-unknown' | 'not-merged';
 
 /** A worktree the reclaim classes keep. `ledgerState` is the ledger's own outcome word, null when unproven. */
-export interface ExcludedWorktree {
+interface ExcludedWorktree {
   name: string;
   root: 'runs' | 'jobs';
   state: WorktreeState;
@@ -79,7 +79,7 @@ export interface ExcludedWorktree {
 }
 
 /** One owner's or lane's share of the reclaimable bytes. */
-export interface OwnerRollup {
+interface OwnerRollup {
   /** Stable display key: `lane:<id>`, `job:<id>`, `project:<id>` or `fleet`. */
   owner: string;
   kind: InventoryOwnerKind;
@@ -90,7 +90,7 @@ export interface OwnerRollup {
   oldestAgeDays: number | null;
 }
 
-export interface DiskInventoryV1 {
+interface DiskInventoryV1 {
   schema: typeof DISK_INVENTORY_SCHEMA;
   generatedAt: string;
   /** Always false: the inventory only reads; there is no apply path. */
@@ -132,7 +132,7 @@ const FLEET_OWNER: InventoryOwner = { kind: 'fleet', id: null, lane: null };
  * Pure: job id -> lane from the ledger's lane|pool|arm alias. The last row
  * that names a lane wins; jobs no readable row names stay unattributed.
  */
-export function laneByJob(text: string): Map<string, string> {
+function laneByJob(text: string): Map<string, string> {
   const lanes = new Map<string, string>();
   for (const line of text.split(/\r?\n/)) {
     let row: Record<string, unknown> | null = null;
@@ -169,7 +169,7 @@ const unrotated = (name: string): string => {
  * ledger's lane map. Anything that cannot be attributed is fleet-owned, and
  * a job's lane stays null when the ledger does not name one - never guessed.
  */
-export function artifactOwner(
+function artifactOwner(
   path: string,
   classId: MaintClassId,
   roots: MaintRoots,

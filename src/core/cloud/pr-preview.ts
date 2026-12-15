@@ -45,7 +45,7 @@ import type { CloudTaskReport } from './types.js';
 
 export const VERSE_CLOUD_PREVIEWS_PATH = '/api/verse/cloud/previews' as const;
 
-export type CloudPrCheckId = 'protected' | 'tamper' | 'scope' | 'claims' | 'conflicts' | 'behind' | 'ci';
+type CloudPrCheckId = 'protected' | 'tamper' | 'scope' | 'claims' | 'conflicts' | 'behind' | 'ci';
 
 export interface CloudPrCheck {
   id: CloudPrCheckId;
@@ -161,7 +161,7 @@ export function claimOfReport(report: CloudTaskReport | null): CompletionClaim {
   return 'reports-blocked';
 }
 
-export interface CloudPrDiffInput {
+interface CloudPrDiffInput {
   repo: string;
   /** The unified diff pinned to the head SHA; null = it could not be read. */
   diff: string | null;
@@ -240,7 +240,7 @@ export function cloudPrDiffChecks(input: CloudPrDiffInput): CloudPrCheck[] {
 // GitHub checks and the verdict
 // ---------------------------------------------------------------------------
 
-export function isBehind(github: CloudPrGithubState): boolean {
+function isBehind(github: CloudPrGithubState): boolean {
   return (github.behindBy !== null && github.behindBy > 0) || github.mergeStateStatus === 'BEHIND';
 }
 
@@ -266,7 +266,7 @@ export function cloudPrGithubChecks(github: CloudPrGithubState, baseBranch: stri
   return out;
 }
 
-export interface CloudPrPreviewInput {
+interface CloudPrPreviewInput {
   taskId: string;
   prNumber: number;
   baseBranch: string;

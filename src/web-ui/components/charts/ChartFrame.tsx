@@ -40,7 +40,7 @@ export type ChartView = 'chart' | 'table';
 /** The key that flips a focused chart card between plot and table (catalog `chart.table`). */
 export const CHART_TABLE_KEY = 't';
 
-export interface ChartFrameProps {
+interface ChartFrameProps {
   title: string;
   description?: string;
   caveat?: string;

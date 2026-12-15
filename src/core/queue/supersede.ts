@@ -34,7 +34,7 @@ export interface QueueJob {
   /** False for a claimed or running job: it can supersede older cycles but is never superseded itself. */
   queued: boolean;
 }
-export interface SupersededJob { id: string; repo: string; family: string; cycle: number; supersededBy: string }
+interface SupersededJob { id: string; repo: string; family: string; cycle: number; supersededBy: string }
 export interface SupersedeReport {
   schema: 'queue.supersede.v1';
   /** True once every change this run planned is written and verified. */

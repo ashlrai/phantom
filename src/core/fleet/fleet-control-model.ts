@@ -146,7 +146,7 @@ export function fleetControlVerdict(inputs: FleetControlInputs): Verdict {
 }
 
 /** PURE: which of Start / Pause / Resume / Stop apply, and what each will do. */
-export function fleetControlAvailability(inputs: FleetControlInputs, verdict: Verdict): FleetControlStateV1['controls'] {
+function fleetControlAvailability(inputs: FleetControlInputs, verdict: Verdict): FleetControlStateV1['controls'] {
   const steps: string[] = [];
   if (inputs.kill) steps.push('clears Stop');
   if (inputs.paused) steps.push('resumes dispatch');

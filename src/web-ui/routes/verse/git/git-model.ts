@@ -80,7 +80,7 @@ export function dedupeByRepo<T extends GitStatusView>(statuses: readonly T[]): T
 // The primary button
 // ---------------------------------------------------------------------------
 
-export interface PrimaryAction {
+interface PrimaryAction {
   action: Exclude<VerseGitSuggestedAction, 'none'>;
   label: string;
   /** What the click will do, in one sentence (tooltip + accessible description). */
@@ -168,7 +168,7 @@ export function menuItems(s: GitStatusView): MenuItem[] {
 
 export type PrTone = 'success' | 'danger' | 'warning' | 'running' | 'neutral' | 'merged';
 
-export interface PrChipModel {
+interface PrChipModel {
   /** "#463" */
   number: string;
   title: string;

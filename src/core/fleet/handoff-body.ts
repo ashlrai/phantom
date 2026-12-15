@@ -10,7 +10,7 @@
 import { findAgentChannel, resolveAgent, type AgentIdentity, type AgentRegistry } from '../agents/bus-identity.js';
 import { isFleetJobId } from './runs-job-detail.js';
 
-export interface WorkerHandoffBody { taskId: string; prompt: string }
+interface WorkerHandoffBody { taskId: string; prompt: string }
 
 const HANDOFF_BODY_KEYS = new Set(['kind', 'taskId', 'prompt']);
 

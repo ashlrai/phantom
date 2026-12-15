@@ -18,10 +18,10 @@ import { MicGlyph } from './mobile-icons-more.js';
 import styles from './parts.module.css';
 import core from './ui.module.css';
 
-export const KEYBOARD_DICTATION_HINT = 'Tap the microphone on your keyboard to dictate into this box.';
-export const BROWSER_SPEECH_DISCLOSURE = 'Browser dictation may send audio to your browser’s speech service. Tap again to start.';
+const KEYBOARD_DICTATION_HINT = 'Tap the microphone on your keyboard to dictate into this box.';
+const BROWSER_SPEECH_DISCLOSURE = 'Browser dictation may send audio to your browser’s speech service. Tap again to start.';
 
-export interface MicButtonProps {
+interface MicButtonProps {
   /** Words still being heard (replace, don't append). '' when none. */
   onInterim: (text: string) => void;
   /** A finished phrase: append it. */

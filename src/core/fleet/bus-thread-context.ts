@@ -55,7 +55,7 @@ export function projectBusThread(rows: readonly BusInboxReceipt[], id: string): 
  * absent on a raw read and on a body kind the annotation does not cover —
  * never guessed.
  */
-export interface BusThreadMessage extends BusInboxReceipt {
+interface BusThreadMessage extends BusInboxReceipt {
   held?: boolean | null;
   holder?: string | null;
   job?: BusEnvelopeLookupJob;
@@ -214,7 +214,7 @@ export function validBusThreadFilters(filters: BusThreadFilters | undefined): bo
     (filters.repo === undefined || busWorkFeedRepoKey(filters.repo) !== undefined);
 }
 
-export interface BusThreadOptions extends BusInboxOptions {
+interface BusThreadOptions extends BusInboxOptions {
   /**
    * Annotate each thread message with the live evidence `agents bus inbox`,
    * `agents bus channel read` and `agents bus show` report — `held`/`holder`

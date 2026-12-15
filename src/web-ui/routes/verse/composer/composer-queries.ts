@@ -142,7 +142,7 @@ export function sendFollowUpNow(sessionId: string, queueId: string): Promise<Ver
 // ---------------------------------------------------------------------------
 
 /** The chat's cwd root rides along (additive), so a match there is written relative. */
-export type VerseFilesResult = VerseFilesResponse & { primaryRoot?: string | null };
+type VerseFilesResult = VerseFilesResponse & { primaryRoot?: string | null };
 
 export function searchSessionFiles(sessionId: string, query: string, signal?: AbortSignal): Promise<VerseFilesResult> {
   const params = new URLSearchParams({ sessionId, q: query });

@@ -9,7 +9,7 @@
  */
 
 /** How the window ends. `open` is a share with nothing projected; `unread` is no share at all. */
-export type LaneEnding = 'dry' | 'meets' | 'unused' | 'spent' | 'open' | 'unread';
+type LaneEnding = 'dry' | 'meets' | 'unused' | 'spent' | 'open' | 'unread';
 
 export interface LaneBar {
   /** Share used so far, 0 to 100; null when there is no reading of it. */

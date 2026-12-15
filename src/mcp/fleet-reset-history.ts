@@ -18,7 +18,7 @@ import { readResetReleases } from '../core/fleet/usage-reset-release.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const MAX_FLEET_RESET_HISTORY = 200;
-export const DEFAULT_FLEET_RESET_HISTORY = 20;
+const DEFAULT_FLEET_RESET_HISTORY = 20;
 
 export interface FleetResetHistoryArgs {
   /** Newest-first record cap; the audit reader itself is bounded at 200. */
@@ -27,11 +27,11 @@ export interface FleetResetHistoryArgs {
   lane?: string;
 }
 
-export interface FleetResetHistoryDeps {
+interface FleetResetHistoryDeps {
   read?: typeof readResetReleases;
 }
 
-export interface FleetResetHistoryRecord {
+interface FleetResetHistoryRecord {
   lane: string | null;
   at: string | null;
   state: 'reset-detected' | 'reset-time-passed' | 'hold-expired';
@@ -40,7 +40,7 @@ export interface FleetResetHistoryRecord {
   heldUntil: string | null;
 }
 
-export interface FleetResetHistoryV1 {
+interface FleetResetHistoryV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

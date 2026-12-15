@@ -140,8 +140,8 @@ const MAX_TITLE_CHARS = 200;
 /** Recorded schema strings are untrusted; flatten, scrub and cap before quoting. */
 const MAX_CAUSE_CHARS = 80;
 
-export type ClaimNoticeStoreId = 'prev' | 'sent' | 'clocks';
-export type ClaimNoticeCellKind = 'store-untrusted' | 'capacity-bytes' | 'capacity-rows';
+type ClaimNoticeStoreId = 'prev' | 'sent' | 'clocks';
+type ClaimNoticeCellKind = 'store-untrusted' | 'capacity-bytes' | 'capacity-rows';
 
 const STORE_FILENAME: Record<ClaimNoticeStoreId, string> = {
   prev: CLAIM_NOTICE_PREV_FILENAME,
@@ -149,7 +149,7 @@ const STORE_FILENAME: Record<ClaimNoticeStoreId, string> = {
   clocks: CLAIM_NOTICE_CLOCKS_FILENAME,
 };
 
-export interface ClaimNoticeStateItemsOptions {
+interface ClaimNoticeStateItemsOptions {
   /** Backlog target in owner/name form; the stores describe the fleet install only. */
   repo: string;
   /** Runs dir holding the claim-notice files; $ASHLR_RUNS_DIR wins when set. */
@@ -166,14 +166,14 @@ export interface ClaimNoticeStateItemsOptions {
 // Scan — one bounded read per store, mirrored on the readers' own contracts
 // ---------------------------------------------------------------------------
 
-export type ClaimNoticeScanState =
+type ClaimNoticeScanState =
   | 'absent'      // verified-empty: no file, or lstat proves ENOENT
   | 'unreadable'  // present (or unprovable) but the bounded read failed
   | 'oversize'    // real size over the byte bound — the reader fails closed
   | 'untrusted'   // read fine but contract violations — the reader/consumer fails closed
   | 'trusted';    // the pass's next read reaches its data
 
-export interface ClaimNoticeScan {
+interface ClaimNoticeScan {
   store: ClaimNoticeStoreId;
   state: ClaimNoticeScanState;
   /** Sorted cause keys; empty unless state is 'untrusted'/'oversize'/'unreadable'. */
@@ -390,7 +390,7 @@ export function scanClaimNoticeStore(
 // Cells — measured state, no recurrence window
 // ---------------------------------------------------------------------------
 
-export interface ClaimNoticeStateCell {
+interface ClaimNoticeStateCell {
   store: ClaimNoticeStoreId;
   kind: ClaimNoticeCellKind;
   /** Sorted untrusted cause keys; empty for capacity cells. */

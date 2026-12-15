@@ -9,7 +9,7 @@
  */
 import type { FleetEngine, FleetLiveRun, FleetLiveSnapshotV1, FleetPhase } from './fleet-types.js';
 
-export const LANE_HEALTH_SCHEMA = 'lanes.health.v1';
+const LANE_HEALTH_SCHEMA = 'lanes.health.v1';
 /** The snapshot keeps live runs plus the last 12 h; the window never claims more. */
 const LANE_HEALTH_WINDOW_HOURS = 12;
 
@@ -30,7 +30,7 @@ export const PHASE_TIMEOUT_MS: Readonly<Record<FleetPhase, number | null>> = {
   reverting: 10 * MINUTE_MS,
 };
 
-export interface StuckRun {
+interface StuckRun {
   runId: string;
   repo: string;
   phase: FleetPhase;

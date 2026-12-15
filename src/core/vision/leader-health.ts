@@ -29,7 +29,7 @@ import {
   type LeaderCadence,
 } from './leader-cadence.js';
 
-export interface LeaderHealthInput {
+interface LeaderHealthInput {
   dailyCountsComplete?: boolean;
   dailyCountsUnknownThroughDay?: string;
   lastRun: { at: string; outcome: LeaderRunOutcome; reason: string | null; trigger: LeaderTrigger } | null;

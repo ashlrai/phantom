@@ -68,7 +68,7 @@ export const EMPTY_JOB_SUGGESTIONS: Record<EmptyJobDiagnosis, string> = {
 };
 
 /** A worker stopped because its model or plan hit a usage cap. `model` is null when the log does not name one. */
-export interface PoolCapHit { model: string | null; kind: 'model-limit' | 'plan-limit' | 'rate-limit' }
+interface PoolCapHit { model: string | null; kind: 'model-limit' | 'plan-limit' | 'rate-limit' }
 
 // Specific wording first. The model name is a single word, so "reached your Fable limit" names Fable.
 const POOL_CAP_RULES: ReadonlyArray<readonly [PoolCapHit['kind'], RegExp]> = [

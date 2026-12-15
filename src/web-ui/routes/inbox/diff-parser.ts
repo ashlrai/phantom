@@ -30,7 +30,7 @@ export interface DiffHunk {
   lines: DiffLine[];
 }
 
-export type FileChangeStatus = 'added' | 'deleted' | 'renamed' | 'modified';
+type FileChangeStatus = 'added' | 'deleted' | 'renamed' | 'modified';
 
 export interface DiffFile {
   /** Stable key for React lists / file-tree selection. */
@@ -48,7 +48,7 @@ export interface DiffFile {
   unparsedNotice: string | null;
 }
 
-export interface ParsedDiff {
+interface ParsedDiff {
   files: DiffFile[];
   /** True when the input didn't look like a unified diff at all (no
    * `--- `/`+++ ` pairs found) — the raw string is returned as one

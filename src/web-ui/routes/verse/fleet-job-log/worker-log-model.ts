@@ -84,7 +84,7 @@ export function pollMs(detail: FleetJobDetailV1 | null | undefined): number {
 }
 
 /** One labelled fact in the session header. A null value is a fact nobody recorded; `missing` is the word shown for it. */
-export interface SessionFact { label: string; value: string | null; missing: string; href?: string; at?: string }
+interface SessionFact { label: string; value: string | null; missing: string; href?: string; at?: string }
 const known = (value: string | null | undefined): string | null => (typeof value === 'string' && value.trim() !== '' && value !== 'unknown' ? value : null);
 /**
  * The session header's facts, in reading order: who is working (lane, tier, model), where (repo, branch), since when

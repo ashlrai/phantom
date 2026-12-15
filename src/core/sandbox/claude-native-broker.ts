@@ -83,7 +83,7 @@ export function claudeBrokerNativeEnvironment(): NodeJS.ProcessEnv {
     DISABLE_UPDATES: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
 }
 
-export interface ClaudeBrokerOptions {
+interface ClaudeBrokerOptions {
   scope: ClaudeBrokerScope;
   /** A read-only current source port; an older matching profile is not a login. */
   observation(): ClaudeBrokerObservation | null;

@@ -138,14 +138,14 @@ export const SHADOW_POLICY_EVIDENCE_MIN_DISAGREED = 2;
  * crossing policies of their promotion item. Deriving keeps every
  * registered policy emittable as the registry grows.
  */
-export const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = SHADOW_POLICY_NAMES.length;
+const SHADOW_POLICY_EVIDENCE_MAX_ITEMS = SHADOW_POLICY_NAMES.length;
 const SHADOW_POLICY_EVIDENCE_ITEM_HARD_MAX = SHADOW_POLICY_NAMES.length;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: shadow evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface ShadowPolicyEvidenceItemsOptions {
+interface ShadowPolicyEvidenceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/route.shadow.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -218,7 +218,7 @@ const newPolicyEvidence = (policy: ShadowPolicyName): PolicyEvidence => ({
   pairDays: new Set(), unresolvedJoinable: 0, noJobPairs: 0, firstMs: null, lastMs: null,
 });
 
-export interface ShadowPolicyEvidenceFold {
+interface ShadowPolicyEvidenceFold {
   /** Valid in-window shadow records across every registered policy. */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -314,7 +314,7 @@ export function foldShadowPolicyJournal(text: string, nowMs: number, windowMs: n
 // ---------------------------------------------------------------------------
 
 /** The outcome fields the join needs — a structural subset of RouterOutcome. */
-export interface ShadowPolicyOutcomeRef {
+interface ShadowPolicyOutcomeRef {
   merged: boolean | null;
   reverted: boolean | null;
   repo: string | null;

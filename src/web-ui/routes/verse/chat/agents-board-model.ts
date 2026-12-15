@@ -38,7 +38,7 @@ export interface AgentColumn {
   rows: SidebarRow[];
 }
 
-export interface AgentsBoardInput {
+interface AgentsBoardInput {
   sessions: readonly VerseSession[];
   projects: readonly VerseProject[];
   activity: VerseActivityResponse | null;
@@ -46,7 +46,7 @@ export interface AgentsBoardInput {
   localSeen: ReadonlyMap<string, number>;
 }
 
-export function columnOf(row: SidebarRow): AgentColumnId {
+function columnOf(row: SidebarRow): AgentColumnId {
   if (row.status.kind === 'running') return 'working';
   if (row.needsYou || row.status.kind === 'failed') return 'needs-you';
   if (row.status.kind === 'unread') return 'review';

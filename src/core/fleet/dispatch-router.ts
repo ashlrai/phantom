@@ -528,7 +528,7 @@ function activeDemotion(
 export const LAND_FIRST_OPEN_PR_LIMIT = 30;
 
 /** What one work item does to a repo's open-PR pile. */
-export type LandFirstClass = 'land' | 'fixup' | 'feature';
+type LandFirstClass = 'land' | 'fixup' | 'feature';
 
 /**
  * Tags that make an item a LAND job: it merges or lands an open pull
@@ -1128,7 +1128,7 @@ function configuredModel(cfg: AshlrConfig | undefined, engine: EngineId): string
 // Lane engines
 // ---------------------------------------------------------------------------
 
-export interface LaneEngineInput {
+interface LaneEngineInput {
   /** cfg.foundry.allowedBackends (the legacy router's default is ['builtin']). */
   allowedBackends: readonly string[];
   /** Is the engine registered and its binary / endpoint present? Injected (PATH probes are I/O). */
@@ -1292,7 +1292,7 @@ export function meetsBonThreshold(difficulty: RoutingDifficulty, threshold: Rout
   return DIFFICULTY_RANK[difficulty] >= DIFFICULTY_RANK[threshold];
 }
 
-export interface StandingBestOfNInput {
+interface StandingBestOfNInput {
   item: Pick<WorkItem, 'effort' | 'source' | 'tags'>;
   /**
    * The route this tick chose for the item (a held route never fans out).
@@ -1319,7 +1319,7 @@ export interface StandingBestOfNInput {
 }
 
 /** A standing best-of-N plan plus the extra lane turns it takes beyond the item's own slot. */
-export type StandingBestOfNPlan = AutonomousBestOfNPlan & { laneCharge: Record<FleetEngine, number> };
+type StandingBestOfNPlan = AutonomousBestOfNPlan & { laneCharge: Record<FleetEngine, number> };
 
 function zeroLanes(): Record<FleetEngine, number> {
   return Object.fromEntries(FLEET_ENGINES.map((lane) => [lane, 0])) as Record<FleetEngine, number>;

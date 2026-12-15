@@ -17,9 +17,9 @@ import type {
   CommsOwnerPairDeps, CommsOwnerPairResult,
 } from '../core/comms/owner-pair-mcp.js';
 
-export type FleetOwnerPairArgs = Record<string, never>;
+type FleetOwnerPairArgs = Record<string, never>;
 export type FleetOwnerPairDeps = CommsOwnerPairDeps;
-export type FleetOwnerPairResult = CommsOwnerPairResult;
+type FleetOwnerPairResult = CommsOwnerPairResult;
 
 /** Validate MCP arguments into the shared owner-pair read — the shared core parser. */
 export function parseFleetOwnerPairArgs(args: Record<string, unknown>): FleetOwnerPairArgs | null {

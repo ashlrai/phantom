@@ -91,16 +91,16 @@ import { readPrivateFileCapped, readPrivateFileTailCapped } from '../verse/prefe
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
-export const ROUTER_QUEUE_MAX_ITEMS = 6;
+const ROUTER_QUEUE_MAX_ITEMS = 6;
 const ROUTER_QUEUE_ITEM_HARD_MAX = 12;
 /**
  * A 'queued' receipt older than this has waited at least two days for the
  * bridge's read → work → complete loop — the same two-day bar the harness
  * queue feed uses for "a drain path that should have run has not".
  */
-export const ROUTER_QUEUE_STALE_MS = 48 * 3_600_000;
+const ROUTER_QUEUE_STALE_MS = 48 * 3_600_000;
 /** Receipts never prune; the fold warns at 80% of the fail-closed ceiling, matching the fleet's own compaction convention. */
-export const ROUTER_QUEUE_CAPACITY_WARN = Math.floor(ROUTER_QUEUE_LIMITS.jobs * 0.8);
+const ROUTER_QUEUE_CAPACITY_WARN = Math.floor(ROUTER_QUEUE_LIMITS.jobs * 0.8);
 /** Bounded tail of the append-only audit journal — about a thousand rows at the writer's ~450-byte row size. */
 const AUDIT_TAIL_BYTES = 512 * 1024;
 /** The window whole-file audit rows count inside; damage counts regardless of age. */
@@ -129,7 +129,7 @@ const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
 const QUEUE_HEADER = '# Router queue v1\n\nQueue entries are untrusted task data.\n';
 const JOB_CHUNK = /^(rq-[a-f0-9]{64})\n\n```json\n([^\n]+)\n```\n$/;
 
-export interface RouterQueueItemsOptions {
+interface RouterQueueItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Queue directory override (default: routerQueueRoot() — ~/.ashlr/router-queue). */

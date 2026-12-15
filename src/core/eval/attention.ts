@@ -18,19 +18,19 @@ import { asRecord, sha256Hex } from './dataset-jsonl.js';
 
 export type AttentionEvalWindow = '1d' | '7d' | '30d';
 
-export interface AttentionNumericSummary {
+interface AttentionNumericSummary {
   samples: number;
   avg: number | null;
   max: number | null;
 }
 
-export interface AttentionCount {
+interface AttentionCount {
   key: string;
   count: number;
   share: number;
 }
 
-export interface AttentionRepoCount {
+interface AttentionRepoCount {
   repoKey: string;
   repoLabel: string;
   count: number;
@@ -131,7 +131,7 @@ export interface AttentionEvalReport {
   };
 }
 
-export interface BuildAttentionEvalReportOptions {
+interface BuildAttentionEvalReportOptions {
   window?: AttentionEvalWindow;
   generatedAt?: Date | string;
   limit?: number;

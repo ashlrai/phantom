@@ -9,13 +9,13 @@ import { ProviderBadge } from '../../../components/primitives/ProviderBadge.js';
 import type { Lane } from './fleet-merges-model.js';
 import styles from './lane-throughput.module.css';
 
-export interface LaneThroughputRow extends Lane {
+interface LaneThroughputRow extends Lane {
   /** Bar width against the busiest lane. null when the lane's count is unknown. */
   fillPct: number | null;
   /** This lane's share of the merges the known lanes report. null when unknown or when nothing merged. */
   sharePct: number | null;
 }
-export interface LaneThroughputView { rows: LaneThroughputRow[]; total: number | null; known: number; unknown: number }
+interface LaneThroughputView { rows: LaneThroughputRow[]; total: number | null; known: number; unknown: number }
 
 /** Rows keep the order they arrive in (the model sorts most merged first, unknown last). */
 export function laneThroughput(lanes: readonly Lane[]): LaneThroughputView {

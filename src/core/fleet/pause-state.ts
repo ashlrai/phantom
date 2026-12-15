@@ -9,9 +9,9 @@ import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-export type PauseSwitchState = 'on' | 'off' | 'unknown';
+type PauseSwitchState = 'on' | 'off' | 'unknown';
 
-export interface PauseSwitch {
+interface PauseSwitch {
   state: PauseSwitchState;
   /** ISO time the pause started; null when the file has no readable timestamp. */
   since: string | null;

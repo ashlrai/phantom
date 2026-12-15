@@ -158,7 +158,7 @@ export interface RecordedCall {
   headers: Record<string, string>;
 }
 
-export type FetchHandler = (call: RecordedCall) => Response | Promise<Response>;
+type FetchHandler = (call: RecordedCall) => Response | Promise<Response>;
 
 export function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });

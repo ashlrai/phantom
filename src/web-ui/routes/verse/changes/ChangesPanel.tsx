@@ -87,9 +87,9 @@ import chrome from '../dock/pane-chrome.module.css';
 import review from '../git/DiffPane.module.css';
 import styles from './ChangesPanel.module.css';
 
-export type ChangesView = 'turn' | 'since' | 'all';
+type ChangesView = 'turn' | 'since' | 'all';
 
-export interface ChangesPanelProps {
+interface ChangesPanelProps {
   /** The chat whose turns are reviewed. */
   sessionId: string;
   /** False while the pane is a background tab: nothing is fetched until shown. */

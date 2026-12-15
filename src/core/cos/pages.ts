@@ -62,7 +62,7 @@ const SLUG_MAX = 80;
 /** Description length bound. */
 const DESCRIPTION_MAX = 200;
 
-export interface PublishedPage {
+interface PublishedPage {
   schemaVersion: 1;
   slug: string;
   title: string;
@@ -77,7 +77,7 @@ export interface PublishedPage {
   bytes: number;
 }
 
-export interface PageSummary {
+interface PageSummary {
   slug: string;
   title: string;
   description?: string;
@@ -98,7 +98,7 @@ export type PublishResult =
   | { ok: true; page: PublishedPage; file: string }
   | { ok: false; reason: PublishFailureReason; message: string };
 
-export interface PublishOptions {
+interface PublishOptions {
   /** Absolute or cwd-relative path to the .md/.json report source. */
   filePath: string;
   /** Optional slug override; normalized through slugify. */

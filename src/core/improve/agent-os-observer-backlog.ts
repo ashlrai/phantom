@@ -115,7 +115,7 @@ import {
 /** The fleet's own repository label: observer health is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Items one call may emit: store + capacity + unresolved + up to six adverse outcomes. */
-export const AGENT_OS_OBSERVER_MAX_ITEMS = 12;
+const AGENT_OS_OBSERVER_MAX_ITEMS = 12;
 /**
  * Evidence window for outcome and orphan cells — the store retains up
  * to AGENT_OS_OBSERVER_ATTEMPT_MAX_RECORDS receipts, so a week gives
@@ -128,14 +128,14 @@ export const AGENT_OS_OBSERVER_WINDOW_HOURS = 168;
  * as recurring — attempts are event-driven, so the bar is persistence
  * of the same failure kind, not volume.
  */
-export const AGENT_OS_OBSERVER_RECURRING_ATTEMPTS = 3;
+const AGENT_OS_OBSERVER_RECURRING_ATTEMPTS = 3;
 /**
  * Distinct UTC days those attempts must span: a bad source bundle or
  * a slow host can fail several attempts in one afternoon, so
  * recurrence across days is the claim — the sibling feeds' two-day
  * convention.
  */
-export const AGENT_OS_OBSERVER_MIN_DAYS = 2;
+const AGENT_OS_OBSERVER_MIN_DAYS = 2;
 /**
  * Freshness bound for the current-verdict cell: when the newest
  * in-window terminal receipt ended in an adverse outcome this recently,
@@ -144,7 +144,7 @@ export const AGENT_OS_OBSERVER_MIN_DAYS = 2;
  * between source-driven attempts, close enough to catch a dead
  * observer within a day).
  */
-export const AGENT_OS_OBSERVER_FRESH_MS = 24 * 60 * 60 * 1_000;
+const AGENT_OS_OBSERVER_FRESH_MS = 24 * 60 * 60 * 1_000;
 /**
  * Grace past deadlineAt before a terminal-less start counts as
  * unresolved — the child's own deadline plus the parent's kill
@@ -153,7 +153,7 @@ export const AGENT_OS_OBSERVER_FRESH_MS = 24 * 60 * 60 * 1_000;
  */
 export const AGENT_OS_OBSERVER_ORPHAN_GRACE_MS = 60_000;
 /** Unresolved past-deadline starts inside the window before the orphan cell emits. */
-export const AGENT_OS_OBSERVER_RECURRING_ORPHANS = 3;
+const AGENT_OS_OBSERVER_RECURRING_ORPHANS = 3;
 /** Same one-minute future-skew ceiling the sibling folds apply to recorded timestamps. */
 const FUTURE_SKEW_MS = 60_000;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -186,7 +186,7 @@ const OUTCOME_MEANING: Readonly<Record<AgentOsObserverTerminalOutcomeV1, string>
   'ambiguous-after-commit': 'the append outcome could not be confirmed after the commit point — the snapshot may or may not exist',
 };
 
-export interface AgentOsObserverItemsOptions {
+interface AgentOsObserverItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Receipt-store reader override (default: the writer's own readAgentOsObserverAttemptReceiptsV1). */
@@ -224,14 +224,14 @@ const inWindow = (atMs: number, cutoffMs: number, nowMs: number): boolean =>
 // Cells — recorded health shapes only
 // ---------------------------------------------------------------------------
 
-export type AgentOsObserverKind =
+type AgentOsObserverKind =
   | 'store-degraded'
   | 'capacity-exhausted'
   | 'unresolved-starts'
   | 'outcome';
 
 /** One emitted cell: a machinery-health shape recorded in the attempt store. */
-export interface AgentOsObserverCell {
+interface AgentOsObserverCell {
   kind: AgentOsObserverKind;
   /**
    * Stable cell key hashed into the item id: the sorted stop reasons

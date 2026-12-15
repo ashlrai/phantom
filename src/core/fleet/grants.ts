@@ -20,7 +20,7 @@ const replayFields = {
   kid, nonce, nbf: epoch, exp: epoch, issuedAt: epoch, alg: z.literal('ES256'), signature,
 };
 const channel = z.string().regex(/^group:[a-z0-9][a-z0-9_-]{0,31}(?![\s\S])/);
-export const grantScopeSchema = z.discriminatedUnion('verb', [
+const grantScopeSchema = z.discriminatedUnion('verb', [
   z.object({ verb: z.literal('bus.read'), channel }).strict(),
   z.object({ verb: z.literal('bus.post'), channel }).strict(),
   z.object({ verb: z.literal('roster.view') }).strict(),

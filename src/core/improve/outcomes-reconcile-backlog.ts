@@ -99,7 +99,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell set is three and bounded. */
-export const OUTCOMES_RECONCILE_MAX_ITEMS = 3;
+const OUTCOMES_RECONCILE_MAX_ITEMS = 3;
 const OUTCOMES_RECONCILE_ITEM_HARD_MAX = 25;
 /**
  * Bounded tail of metrics/outcomes.log. A completed pass records ~35
@@ -108,7 +108,7 @@ const OUTCOMES_RECONCILE_ITEM_HARD_MAX = 25;
  * ~10 KiB per day of passes, so 1 MiB covers months — and any cut is
  * stated as a lower bound.
  */
-export const OUTCOMES_RECONCILE_TAIL_BYTES = 1024 * 1024;
+const OUTCOMES_RECONCILE_TAIL_BYTES = 1024 * 1024;
 /**
  * Summary runs reporting errors > 0 before the cell counts as
  * recurring. The stamp gate spaces passes >= 600 s apart, so three
@@ -137,16 +137,15 @@ const sha = (value: string): string => createHash('sha256').update(value).digest
 // ---------------------------------------------------------------------------
 
 /** Kinds that can become backlog cells, in emission order (worst first). */
-export const OUTCOMES_ITEM_KINDS = ['crash', 'unavailable', 'errors'] as const;
-export type OutcomesItemKind = (typeof OUTCOMES_ITEM_KINDS)[number];
+type OutcomesItemKind = 'crash' | 'unavailable' | 'errors';
 
 /** One validated summary line: a completed pass's appended/error counts. */
-export interface OutcomesRun {
+interface OutcomesRun {
   appended: number;
   errors: number;
 }
 
-export interface OutcomesLogParse {
+interface OutcomesLogParse {
   /** Completed passes, in recorded order. */
   runs: OutcomesRun[];
   /** 'PR reconciliation failed; retry on the next run' lines recorded. */
@@ -240,7 +239,7 @@ export function parseOutcomesLog(text: string): OutcomesLogParse {
 // ---------------------------------------------------------------------------
 
 /** Per-cell tallies the emissions and prompts quote. */
-export interface OutcomesReconcileFold {
+interface OutcomesReconcileFold {
   /** Completed passes recorded. */
   runs: number;
   /** Passes whose summary reported errors === 0. */
@@ -385,7 +384,7 @@ function cellItem(kind: OutcomesItemKind, fold: OutcomesReconcileFold, repo: str
   };
 }
 
-export interface OutcomesReconcileItemsOptions {
+interface OutcomesReconcileItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/metrics/outcomes.log). */

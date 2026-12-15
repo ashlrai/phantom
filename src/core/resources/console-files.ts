@@ -7,7 +7,7 @@ import { matchesResourceConsoleProject, type ResourceConsoleProjectBinding } fro
 import type { ResourceConsoleFileListing, ResourceConsoleFilePreview } from './console-files-types.js';
 
 export const MAX_RESOURCE_FILE_PREVIEW_BYTES = 64 * 1024;
-export const MAX_RESOURCE_DIRECTORY_ENTRIES = 256;
+const MAX_RESOURCE_DIRECTORY_ENTRIES = 256;
 export class ResourceConsoleFileError extends Error {
   constructor(readonly code: 'INVALID_INPUT' | 'NOT_FOUND' | 'UNAVAILABLE' | 'LIMIT_EXCEEDED', message: string) {
     super(message); this.name = 'ResourceConsoleFileError';

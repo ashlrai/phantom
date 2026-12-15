@@ -23,10 +23,10 @@ const JOB_STATE_VERSION = 1;
 /** A log touched this recently means the worker is alive (dispatchd's recency window). */
 const JOB_LOG_FRESH_MS = 180_000;
 
-export type JobStateName = 'running' | 'done' | 'idle' | 'unknown';
-export type JobResult = { kind: 'pr'; url: string } | { kind: 'empty' } | null;
+type JobStateName = 'running' | 'done' | 'idle' | 'unknown';
+type JobResult = { kind: 'pr'; url: string } | { kind: 'empty' } | null;
 
-export interface JobStateEvidence {
+interface JobStateEvidence {
   /** `J.publish` text, or null when the file is missing. */
   publish: string | null;
   hasBase: boolean;
@@ -120,7 +120,7 @@ async function readHead(path: string, tail: boolean): Promise<string | null> {
   } catch { return null; }
 }
 
-export interface ReadJobStateOptions { runsDir?: string; now?: () => number }
+interface ReadJobStateOptions { runsDir?: string; now?: () => number }
 
 export async function readJobState(job: string, options: ReadJobStateOptions = {}): Promise<JobState & { job: string }> {
   if (!JOB_ID.test(job)) throw new Error('invalid fleet job id');

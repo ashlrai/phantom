@@ -71,7 +71,7 @@ export interface SeatCapacity {
 }
 
 /** A reset the provider gave as a real instant, so a countdown is honest. */
-export interface ResetInstant {
+interface ResetInstant {
   seatLabel: string;
   windowLabel: string;
   /**
@@ -88,13 +88,13 @@ export interface ResetInstant {
 }
 
 /** A reset whose ONLY signal is provider prose. Rendered verbatim, never parsed. */
-export interface ResetProse {
+interface ResetProse {
   seatLabel: string;
   windowLabel: string;
   text: string;
 }
 
-export interface LocalCapacity {
+interface LocalCapacity {
   reachable: boolean;
   residentCount: number;
   installedCount: number;

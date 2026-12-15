@@ -30,7 +30,7 @@
  * NODE-ONLY but cheap: no model plumbing is imported here.
  */
 
-export type OperatorIntentKind = 'status' | 'detail' | 'approve' | 'veto' | 'answer' | 'directive' | 'task' | 'chat';
+type OperatorIntentKind = 'status' | 'detail' | 'approve' | 'veto' | 'answer' | 'directive' | 'task' | 'chat';
 
 export type TaskLane = 'fleet' | 'cloud' | 'devin' | 'backlog';
 
@@ -54,7 +54,7 @@ export interface OperatorIntent {
   task?: TaskRequest;
 }
 
-export interface IntentContext {
+interface IntentContext {
   /** What the message replies to (telegram thread map kind), if anything. */
   replyToKind?: string | null;
   /** Actions carried by the replied-to message. */
@@ -146,16 +146,16 @@ export function classifyIntentByRules(text: string, ctx: IntentContext = {}): Op
  * chooseLane). Jev lands concurrently; until it does these types are what we
  * code against, and its module is feature-detected at runtime.
  */
-export interface JevDecision<T> {
+interface JevDecision<T> {
   readonly value: T;
   /** 'fallback' = Jev's own deterministic reading (unkeyed, off, slow, unsure). */
   readonly path: 'jev' | 'fallback';
   readonly confidence: number;
 }
 
-export type JevOperatorIntent = 'status-request' | 'directive' | 'answer' | 'approval' | 'veto' | 'task-request' | 'chit-chat';
+type JevOperatorIntent = 'status-request' | 'directive' | 'answer' | 'approval' | 'veto' | 'task-request' | 'chit-chat';
 
-export interface JevOperatorIntentContext {
+interface JevOperatorIntentContext {
   readonly pendingQuestion?: string | null;
   readonly pendingApproval?: boolean;
   readonly lastBotMessage?: string | null;
@@ -163,7 +163,7 @@ export interface JevOperatorIntentContext {
   readonly channel?: 'telegram' | 'verse' | 'cli';
 }
 
-export interface JevAttentionItem {
+interface JevAttentionItem {
   readonly id: string;
   readonly title: string;
   readonly detail?: string | null;
@@ -175,16 +175,16 @@ export interface JevAttentionItem {
   readonly blocking?: boolean;
 }
 
-export interface JevInterruptContext {
+interface JevInterruptContext {
   readonly quietHours?: boolean;
   readonly minutesSinceLastPush?: number | null;
   readonly operatorActive?: boolean;
   readonly pushesToday?: number;
 }
 
-export type JevWorkLane = 'fleet' | 'cloud' | 'devin' | 'interactive';
+type JevWorkLane = 'fleet' | 'cloud' | 'devin' | 'interactive';
 
-export interface JevLaneTask {
+interface JevLaneTask {
   readonly title: string;
   readonly body?: string | null;
   readonly repo?: string | null;
@@ -194,13 +194,13 @@ export interface JevLaneTask {
   readonly protectedPaths?: boolean;
 }
 
-export interface JevLaneContext {
+interface JevLaneContext {
   readonly available?: Partial<Record<JevWorkLane, boolean>>;
   readonly preferred?: JevWorkLane;
   readonly operatorPresent?: boolean;
 }
 
-export interface JevPort {
+interface JevPort {
   classifyOperatorIntent?(text: string, context?: JevOperatorIntentContext): Promise<JevDecision<string>>;
   worthInterrupting?(item: JevAttentionItem, context?: JevInterruptContext): Promise<JevDecision<boolean>>;
   chooseLane?(task: JevLaneTask, context?: JevLaneContext): Promise<JevDecision<string>>;
@@ -219,7 +219,7 @@ export function setJevForTest(port: JevPort | null | undefined): void {
 // `bun build --compile`, which only bundles literal dynamic imports — a
 // variable specifier would leave Jev out of the app and silently fall back.
 
-export async function loadJev(): Promise<JevPort | null> {
+async function loadJev(): Promise<JevPort | null> {
   if (jevOverride !== undefined) return jevOverride;
   if (!jevCache) {
     jevCache = (async () => {
@@ -249,7 +249,7 @@ const JEV_INTENT_MAP: Readonly<Record<JevOperatorIntent, OperatorIntentKind>> = 
 };
 
 /** Jev must answer within this; the rules answer otherwise (a phone chat cannot wait). */
-export const JEV_TIMEOUT_MS = 4_000;
+const JEV_TIMEOUT_MS = 4_000;
 
 async function withTimeout<T>(p: Promise<T> | T, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | null = null;

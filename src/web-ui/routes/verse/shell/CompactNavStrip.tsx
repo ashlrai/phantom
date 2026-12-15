@@ -25,7 +25,7 @@ const ITEMS: readonly { id: CompactNavId; label: string }[] = [
   { id: 'fleet', label: 'Fleet' },
 ];
 
-export interface CompactNavStripProps {
+interface CompactNavStripProps {
   /** The item whose view is showing; null when none of the views is. */
   active: CompactNavId | null;
   needsYouCount: number | null;

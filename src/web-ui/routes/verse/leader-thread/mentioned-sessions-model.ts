@@ -15,7 +15,7 @@ import { flatTree, sessionAge, spoke, type LiveSessionsV1 } from '../../../../co
  * `absent`: the list was read and does not hold the job. `unread`: the list
  * could not be read. `reading`: the first read has not answered yet.
  */
-export type MentionState = 'running' | 'quiet' | 'idle' | 'done' | 'failed' | 'unknown' | 'absent' | 'unread' | 'reading';
+type MentionState = 'running' | 'quiet' | 'idle' | 'done' | 'failed' | 'unknown' | 'absent' | 'unread' | 'reading';
 
 export interface MentionedSession {
   job: string;
@@ -27,7 +27,7 @@ export interface MentionedSession {
 }
 
 /** What the read of the session list came to: the list, `null` when it could not be read, `undefined` while the first read is out. */
-export type SessionListRead = LiveSessionsV1 | null | undefined;
+type SessionListRead = LiveSessionsV1 | null | undefined;
 
 const STATE_WORD: Record<'idle' | 'done' | 'failed' | 'unknown', string> = {
   idle: 'idle', done: 'finished', failed: 'failed', unknown: 'state unknown',

@@ -21,7 +21,7 @@ export function parseFleetClaimNoticesArgs(args: Record<string, unknown>): Recor
   return parseCommsClaimNoticesArgs(args);
 }
 
-export type FleetClaimNoticesDeps = CommsClaimNoticesDeps;
+type FleetClaimNoticesDeps = CommsClaimNoticesDeps;
 
 /**
  * One bounded claim-notice view read — the identical document

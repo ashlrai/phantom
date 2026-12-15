@@ -6,12 +6,12 @@
  * branch's base yet, so `LaneCaps` is a deliberately small local shape. A
  * capability that is absent or not a boolean is "unknown": never guessed.
  */
-export const LANE_CAP_KEYS = ['gh', 'browser', 'network', 'signedIn'] as const;
-export type LaneCapKey = (typeof LANE_CAP_KEYS)[number];
+const LANE_CAP_KEYS = ['gh', 'browser', 'network', 'signedIn'] as const;
+type LaneCapKey = (typeof LANE_CAP_KEYS)[number];
 export type LaneCaps = Partial<Record<LaneCapKey, boolean | null>>;
-export type LaneCapState = 'yes' | 'no' | 'unknown';
+type LaneCapState = 'yes' | 'no' | 'unknown';
 
-export interface LaneCapBadge {
+interface LaneCapBadge {
   key: LaneCapKey;
   state: LaneCapState;
   /** Plain words shown on the badge. */

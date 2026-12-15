@@ -73,7 +73,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the seven steps times three fail kinds bounds the cells. */
-export const SELFRUN_BACKLOG_MAX_ITEMS = 12;
+const SELFRUN_BACKLOG_MAX_ITEMS = 12;
 const SELFRUN_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const SELFRUN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -92,7 +92,7 @@ export const SELFRUN_MIN_DAYS = 2;
  */
 const SELFRUN_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal path under the runs dir: the selfrun step state directory's log. */
-export const SELFRUN_LOG_RELATIVE = 'selfrun/selfrun.log';
+const SELFRUN_LOG_RELATIVE = 'selfrun/selfrun.log';
 /** The fleet's own repository label: selfrun evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -109,14 +109,14 @@ const RC_CODES_MAX = 8;
  * order — the run() calls at the foot of contrib/mac/selfrun.sh. A
  * step name outside this set is not this contract's evidence.
  */
-export const SELFRUN_STEPS = ['restock', 'landonly', 'hold', 'metrics', 'closegen', 'close', 'gitlink'] as const;
-export type SelfrunStep = (typeof SELFRUN_STEPS)[number];
+const SELFRUN_STEPS = ['restock', 'landonly', 'hold', 'metrics', 'closegen', 'close', 'gitlink'] as const;
+type SelfrunStep = (typeof SELFRUN_STEPS)[number];
 const STEP_SET = new Set<string>(SELFRUN_STEPS);
 
 /** The fail-detail classes the writer's run() wrapper produces. */
-export type SelfrunFailKind = 'pin' | 'rc' | 'other';
+type SelfrunFailKind = 'pin' | 'rc' | 'other';
 
-export interface SelfrunItemsOptions {
+interface SelfrunItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding selfrun/selfrun.log; $ASHLR_RUNS_DIR wins when set, else ~/.ashlr-runs. */
@@ -134,7 +134,7 @@ export interface SelfrunItemsOptions {
 }
 
 /** One validated journal line inside or outside the evidence window. */
-export interface SelfrunLine {
+interface SelfrunLine {
   atMs: number;
   utcDay: string;
   step: SelfrunStep;
@@ -241,7 +241,7 @@ export function parseSelfrunJournal(text: string): { lines: SelfrunLine[]; inval
 // ---------------------------------------------------------------------------
 
 /** Per-(step, fail-kind) selfrun fail evidence accumulated inside the window. */
-export interface SelfrunCell {
+interface SelfrunCell {
   step: SelfrunStep;
   kind: SelfrunFailKind;
   /** Fail verdicts recorded for the cell inside the window. */
@@ -261,12 +261,12 @@ export interface SelfrunCell {
 }
 
 /** Per-step ok-verdict context for the prompts — a step with fails but fresh oks reads differently from a dead one. */
-export interface SelfrunStepStat {
+interface SelfrunStepStat {
   oks: number;
   lastOkMs: number | null;
 }
 
-export interface SelfrunFold {
+interface SelfrunFold {
   /** Recurring (step, kind) cells only, sorted fails-desc then step then kind. */
   cells: SelfrunCell[];
   /** Every in-window (step, kind) cell, recurring or not — exposed for tests and diagnostics. */

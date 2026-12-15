@@ -98,7 +98,7 @@ export interface TypeSafeChoiceQuestion {
 }
 
 /** Rate on a numeric scale. */
-export interface TypeSafeScoreQuestion {
+interface TypeSafeScoreQuestion {
   readonly type: 'score';
   readonly instructions: string;
   readonly min?: number;
@@ -116,7 +116,7 @@ export type TypeSafeQuestion =
   | TypeSafeScoreQuestion
   | TypeSafeNoulQuestion;
 
-export interface TypeSafeChoiceAnswer<K extends string = string> {
+interface TypeSafeChoiceAnswer<K extends string = string> {
   readonly type: 'choice';
   readonly choice: K;
   /** Provider-reported value in [0, 1]; advisory sharpness, not measured accuracy. */
@@ -124,13 +124,13 @@ export interface TypeSafeChoiceAnswer<K extends string = string> {
   readonly probabilities: Readonly<Record<string, number>>;
 }
 
-export interface TypeSafeScoreAnswer {
+interface TypeSafeScoreAnswer {
   readonly type: 'score';
   readonly score: number;
   readonly confidence: number;
 }
 
-export interface TypeSafeNoulAnswer {
+interface TypeSafeNoulAnswer {
   readonly type: 'noul';
   /** Probability the answer is "yes", in [0, 1]. */
   readonly noul: number;
@@ -138,7 +138,7 @@ export interface TypeSafeNoulAnswer {
 
 export type TypeSafeAnswer = TypeSafeChoiceAnswer | TypeSafeScoreAnswer | TypeSafeNoulAnswer;
 
-export interface TypeSafeUsage {
+interface TypeSafeUsage {
   readonly inputTokens: number;
   readonly outputTokens: number;
 }
@@ -181,7 +181,7 @@ export interface TypeSafeOk {
   readonly durationMs: number;
 }
 
-export interface TypeSafeUnavailable {
+interface TypeSafeUnavailable {
   readonly ok: false;
   readonly reason: TypeSafeUnavailableReason;
   /** Short, secret-free explanation, safe to log. */
@@ -192,7 +192,7 @@ export interface TypeSafeUnavailable {
   readonly durationMs: number;
 }
 
-export type TypeSafeResult = TypeSafeOk | TypeSafeUnavailable;
+type TypeSafeResult = TypeSafeOk | TypeSafeUnavailable;
 
 export interface TypeSafeRequest {
   /** The text being classified. Truncated head+tail to MAX_STATE_CHARS. */
@@ -202,7 +202,7 @@ export interface TypeSafeRequest {
   readonly model?: TypeSafeModel;
 }
 
-export interface TypeSafeCallOptions {
+interface TypeSafeCallOptions {
   /** In-process caller fence; never persisted or sent to Jev. */
   readonly selectedOutcomeAdmission?: () => boolean;
   readonly timeoutMs?: number;

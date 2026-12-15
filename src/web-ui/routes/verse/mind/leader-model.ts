@@ -57,7 +57,7 @@ export function expectedDeltaText(d: LeaderExpectedDelta | null): string | null 
   return `${d.delta >= 0 ? '+' : '−'}${n} ${METRIC_UNIT[d.metric] ?? d.metric} by ${when}`;
 }
 
-export type OutcomeMark = 'hit' | 'miss' | 'pending' | 'ungraded';
+type OutcomeMark = 'hit' | 'miss' | 'pending' | 'ungraded';
 
 export function outcomeMark(m: Pick<LeaderMemoSummary, 'outcome' | 'expectedDelta'>): OutcomeMark {
   if (!m.expectedDelta) return 'ungraded';

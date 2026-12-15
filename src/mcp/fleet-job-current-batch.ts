@@ -29,11 +29,11 @@ export interface FleetJobCurrentBatchArgs {
   jobIds: string[];
 }
 
-export interface FleetJobCurrentBatchDeps {
+interface FleetJobCurrentBatchDeps {
   read?: typeof jobCurrentBatch;
 }
 
-export interface FleetJobCurrentBatchV1 extends JobCurrentBatchReport {
+interface FleetJobCurrentBatchV1 extends JobCurrentBatchReport {
   snapshotKind: 'local-persisted';
   authority: 'none';
   generatedAt: string;

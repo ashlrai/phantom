@@ -118,7 +118,7 @@ import {
 /** Evidence window: the sibling fleet-evidence convention, in milliseconds because the shadow journal stamps ISO `at`. */
 export const ROUTE_SHADOW_STARVATION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bounded tail of the append-only journal — the same 8 MiB bound the shadow report reads. */
-export const ROUTE_SHADOW_STARVATION_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
+const ROUTE_SHADOW_STARVATION_TAIL_BYTES = SHADOW_POLICY_LEDGER_LIMIT;
 /** Future-skew allowance on shadow row timestamps, the sibling folds' convention. */
 const ROUTE_SHADOW_STARVATION_FUTURE_SKEW_MS = 300_000;
 /**
@@ -133,7 +133,7 @@ export const ROUTE_SHADOW_MIN_MATCHED_EVIDENCE = 3;
  * proof the fleet routes at pace while shadow evidence starves.
  */
 export const ROUTE_SHADOW_WITNESS_MIN_OBSERVED = 10;
-export const ROUTE_SHADOW_WITNESS_MIN_SPAN_S = 12 * 3_600;
+const ROUTE_SHADOW_WITNESS_MIN_SPAN_S = 12 * 3_600;
 /** The fleet's own repository label: journal evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -147,9 +147,9 @@ const MAX_TITLE_CHARS = 200;
  */
 export const ROUTE_SHADOW_POLICY_STARVATION_MIN_RECORDS = 10;
 export const ROUTE_SHADOW_POLICY_STARVATION_MIN_DAYS = 3;
-export const ROUTE_SHADOW_POLICY_STARVATION_MAX_ITEMS = 5;
+const ROUTE_SHADOW_POLICY_STARVATION_MAX_ITEMS = 5;
 
-export interface RouteShadowStarvationItemsOptions {
+interface RouteShadowStarvationItemsOptions {
   /** Backlog target in owner/name form; the item emits only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/route.shadow.jsonl and metrics/route.explain.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -200,7 +200,7 @@ interface ShadowSupplyPending {
  * structurally starved even while the shared request→sync channel
  * delivers its records on time.
  */
-export interface ShadowPolicySupplyTally {
+interface ShadowPolicySupplyTally {
   records: number;
   supported: number;
   insufficientSupport: number;
@@ -210,7 +210,7 @@ export interface ShadowPolicySupplyTally {
   lastMs: number | null;
 }
 
-export interface ShadowSupplyFold {
+interface ShadowSupplyFold {
   /** Valid in-window shadow records (rows that passed the producer contract). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -358,13 +358,13 @@ export function foldShadowSupplyJournal(text: string, nowMs: number, windowMs: n
 // ---------------------------------------------------------------------------
 
 /** The outcome fields the join needs — a structural subset of RouterOutcome. */
-export interface ShadowSupplyOutcomeRef {
+interface ShadowSupplyOutcomeRef {
   merged: boolean | null;
   reverted: boolean | null;
   repo: string | null;
 }
 
-export interface ShadowSupplyVerdict {
+interface ShadowSupplyVerdict {
   /** Supported records joined to a resolved outcome — the promotion gate's prospective matched evidence. */
   matched: number;
   /** Resolved outcomes classified good — merged:true, the report's own rule. */
@@ -413,7 +413,7 @@ export function shadowSupplyVerdict(
 // Witness — the typed-route journal proves the fleet is actively routing
 // ---------------------------------------------------------------------------
 
-export interface RouteShadowWitness {
+interface RouteShadowWitness {
   /** Rows whose typed decision service returned a validated decision — the only rows that prove routing happened. */
   observed: number;
   /** Epoch seconds the retained observed rows span; null when none recorded. */
@@ -451,7 +451,7 @@ export function routeShadowWitnessActive(
 // Per-policy support starvation — a policy that never reaches 'supported'
 // ---------------------------------------------------------------------------
 
-export interface ShadowPolicyStarvation {
+interface ShadowPolicyStarvation {
   policy: ShadowPolicyName;
   tally: ShadowPolicySupplyTally;
 }

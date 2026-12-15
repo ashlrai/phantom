@@ -27,7 +27,7 @@ import { mergeStallFacts } from './merge-stall-facts.js';
 import { deriveClaudeLaneNeedsYou } from './claude-lane-needs-you.js';
 
 /** The surface an item's "Open" button takes the operator to. */
-export type FleetNeedsYouTarget = 'fleet' | 'ops' | 'settings';
+type FleetNeedsYouTarget = 'fleet' | 'ops' | 'settings';
 
 export interface FleetNeedsYouItem {
   id: string;

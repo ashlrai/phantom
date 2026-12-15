@@ -25,12 +25,12 @@ export const ECOSYSTEM_CHANGELOG_JSON_PATH = 'docs/ecosystem-changelog.json';
 /** Fixed size of the rolling recent-activity summary window. */
 const ECOSYSTEM_CHANGELOG_RECENT_DAYS = 14;
 
-export interface EcosystemChangelogWindow {
+interface EcosystemChangelogWindow {
   /** ISO instant the `--since` filter resolved to; null when unfiltered. */
   since: string | null;
 }
 
-export interface EcosystemChangelogTotals {
+interface EcosystemChangelogTotals {
   repositories: number;
   changes: number;
   changelog: number;
@@ -39,7 +39,7 @@ export interface EcosystemChangelogTotals {
   crossRepo: number;
 }
 
-export interface EcosystemChangelogRecent {
+interface EcosystemChangelogRecent {
   days: number;
   /** asOf - days; the intended inclusive lower bound of the dated summary window. */
   since: string;
@@ -53,9 +53,9 @@ export interface EcosystemChangelogRecent {
 }
 
 /** Document entries are an index: `url` carries the full body, so `body` is omitted. */
-export type EcosystemChangelogEntry = Omit<EcosystemChange, 'body'>;
+type EcosystemChangelogEntry = Omit<EcosystemChange, 'body'>;
 
-export interface EcosystemChangelogDocument {
+interface EcosystemChangelogDocument {
   schema: 'ecosystem-changelog.v1';
   generatedAt: string;
   complete: boolean;
@@ -71,7 +71,7 @@ export interface EcosystemChangelogDocument {
   }>;
 }
 
-export interface RenderEcosystemChangelogOptions {
+interface RenderEcosystemChangelogOptions {
   /** ISO instant the document claims as generation time; required for determinism. */
   asOf: string;
   /** Inclusive ISO cutoff for dated changes; undated entries always pass. */

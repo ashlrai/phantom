@@ -8,7 +8,7 @@ import type { MemoryBenchmarkArmReport, MemoryBenchmarkReport } from './memory-b
 type Difficulty = keyof MemoryBenchmarkArmReport['retrievalByDifficulty'];
 type Dimension = keyof MemoryBenchmarkArmReport['byDimension'];
 /** Case counts and minimum passes. Equal case counts keep a set from being shrunk to meet its floor. */
-export const MEMORY_BENCHMARK_FLOORS: {
+const MEMORY_BENCHMARK_FLOORS: {
   readonly caseCount: number; readonly passed: number;
   readonly byDimension: Readonly<Record<Dimension, readonly [cases: number, passed: number]>>;
   readonly retrievalByDifficulty: Readonly<Record<Difficulty, readonly [cases: number, passed: number]>>;

@@ -18,7 +18,7 @@ const TIMEOUT_MS = 15_000;
 /** The exact command the launcher runs, for `--dry-run`. */
 export const openCommand = (bundleId: string): string => `${OPEN_BIN} -b ${bundleId}`;
 
-export type ExecFileFn = (
+type ExecFileFn = (
   file: string,
   args: readonly string[],
   options: { timeout: number },

@@ -128,7 +128,7 @@ export const OUTSIDE_PR_CLOSED_WINDOW_HOURS = 24 * 30;
  * evaluation time is corrupt or replayed evidence and never reaches a
  * cell.
  */
-export const OUTSIDE_PR_CLOSED_FUTURE_SKEW_MS = 60_000;
+const OUTSIDE_PR_CLOSED_FUTURE_SKEW_MS = 60_000;
 /** Journal tail cap — the same 8 MiB bound the sync's dedup read applies. */
 const OUTSIDE_PR_CLOSED_JOURNAL_MAX_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -143,7 +143,7 @@ const MAX_EXAMPLES = 3;
 const MAX_TALLIES = 3;
 
 /** One repo's in-window closure cell: recorded tallies plus quoted evidence. */
-export interface OutsidePrClosedBacklogCell {
+interface OutsidePrClosedBacklogCell {
   /** The outside PRs' own repository (owner/name as gh reported it). */
   repo: string;
   /** Outside PRs closed without merging inside the window (post-supersede). */
@@ -475,7 +475,7 @@ function outsidePrClosedItem(
   };
 }
 
-export interface OutsidePrClosedBacklogOptions {
+interface OutsidePrClosedBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

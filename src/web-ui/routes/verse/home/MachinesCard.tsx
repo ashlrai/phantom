@@ -32,7 +32,7 @@ export function narrowNodesPool(raw: unknown): NodesPool | null {
   return raw as unknown as NodesPool;
 }
 
-export const nodesPoolQuery: QueryDef<NodesPool | null> = {
+const nodesPoolQuery: QueryDef<NodesPool | null> = {
   key: 'verse-fleet-nodes-pool',
   async fetch(signal) {
     try { return narrowNodesPool(await apiGet<unknown>(NODES_POOL_PATH, signal)); }

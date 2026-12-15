@@ -20,7 +20,7 @@ export interface CodexUsageReading {
 
 interface CodexWindow { pctUsed: number; resetAt: string }
 
-export interface CodexUsageOptions {
+interface CodexUsageOptions {
   /** Explicit personal pool HOME, never the operator's HOME or a copied profile. */
   personalHome?: string;
   /** Append the personal reading to this usage-readings.log. Errors propagate. */

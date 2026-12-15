@@ -30,7 +30,7 @@
  * or restarts every live pulse without a remount.
  */
 
-export interface PulseSpec {
+interface PulseSpec {
   keyframes: Keyframe[];
   /** One cycle, ms. */
   duration: number;
@@ -43,7 +43,7 @@ export interface PulseSpec {
   pseudoElement?: string;
 }
 
-export type PulseRef = (node: Element | null) => (() => void) | undefined;
+type PulseRef = (node: Element | null) => (() => void) | undefined;
 
 interface Running {
   node: Element;

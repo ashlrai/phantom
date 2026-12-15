@@ -16,9 +16,9 @@ import type {
   CommsChannelsDeps, CommsChannelsResult,
 } from '../core/comms/channels-overview-mcp.js';
 
-export type FleetChannelsOverviewArgs = Record<string, never>;
-export type FleetChannelsOverviewDeps = CommsChannelsDeps;
-export type FleetChannelsOverviewResult = CommsChannelsResult;
+type FleetChannelsOverviewArgs = Record<string, never>;
+type FleetChannelsOverviewDeps = CommsChannelsDeps;
+type FleetChannelsOverviewResult = CommsChannelsResult;
 
 /** Validate MCP arguments into the shared channels overview read — the shared core parser. */
 export function parseFleetChannelsOverviewArgs(args: Record<string, unknown>): FleetChannelsOverviewArgs | null {

@@ -1,8 +1,8 @@
 /** Numeric-only host observations. Raw command lines and queue text never leave these parsers. */
 export type MemoryPressure = 'normal' | 'warning' | 'critical' | null;
-export interface ProcessReading { pid: number; ppid: number; cpuPercent: number; rssBytes: number }
+interface ProcessReading { pid: number; ppid: number; cpuPercent: number; rssBytes: number }
 export interface JobReading { pid: number; cpuPercent: number | null; rssBytes: number | null; processes: number }
-export interface QueueReading { pids: number[]; paused: boolean | null }
+interface QueueReading { pids: number[]; paused: boolean | null }
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value);
 const pid = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 

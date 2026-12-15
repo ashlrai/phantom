@@ -3,7 +3,7 @@ export interface ResetReading {
   windows: { resetsAt: string | null; usedPercent: number | null }[];
 }
 
-export interface ResetRow {
+interface ResetRow {
   label: string;
   resetAt: string;
   hoursLeft: number;

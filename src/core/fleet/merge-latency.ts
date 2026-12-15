@@ -15,13 +15,13 @@ import { outcomePercentile } from './outcome-metrics.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 
 const MERGES_LATENCY_SCHEMA = 'merges.latency.v1' as const;
-export const MERGES_LATENCY_BY = ['lane', 'repo'] as const;
-export type MergesLatencyBy = (typeof MERGES_LATENCY_BY)[number];
+const MERGES_LATENCY_BY = ['lane', 'repo'] as const;
+type MergesLatencyBy = (typeof MERGES_LATENCY_BY)[number];
 export const MERGES_LATENCY_MAX_HOURS = 24 * 30;
 
 /** One timing over the merged PRs in the window. `unknown` PRs are left out of the percentiles. */
 export interface TimingStats { known: number; unknown: number; coverage_pct: number | null; p50_s: number | null; p90_s: number | null }
-export interface MergeLatencyGroup { name: string; merged: number; open_to_merge: TimingStats; publish_to_observed: TimingStats }
+interface MergeLatencyGroup { name: string; merged: number; open_to_merge: TimingStats; publish_to_observed: TimingStats }
 export interface MergeLatencyReport {
   schema: typeof MERGES_LATENCY_SCHEMA;
   as_of: string; since: string; hours: number; by: MergesLatencyBy;

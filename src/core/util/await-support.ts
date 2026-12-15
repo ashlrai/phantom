@@ -16,7 +16,7 @@ export const isAwaitMs = (value: unknown, max: number): value is number =>
   typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= max;
 
 /** Sleep seam for bounded waits: resolves after ms or as soon as the signal aborts; must not reject. */
-export type AwaitSleep = (ms: number, signal?: AbortSignal) => Promise<void>;
+type AwaitSleep = (ms: number, signal?: AbortSignal) => Promise<void>;
 
 export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise(resolve => {
@@ -44,12 +44,12 @@ export function wireAwaitCancel(controller: AbortController, signal?: AbortSigna
   };
 }
 
-export type BoundedAwaitOutcome<T> =
+type BoundedAwaitOutcome<T> =
   | { kind: 'value'; value: T }
   | { kind: 'deadline' | 'cancelled' }
   | { kind: 'failed'; error?: unknown };
 
-export interface BoundedAwaitOptions {
+interface BoundedAwaitOptions {
   /** Its abort wins the race as 'cancelled'. */
   cancel: AbortSignal;
   /** Absolute deadline on the `now` clock; expiry wins as 'deadline'. */

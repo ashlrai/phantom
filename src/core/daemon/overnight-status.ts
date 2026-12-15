@@ -59,7 +59,7 @@ import type { LedgerEntry } from '../authority/types.js';
 // The wire shapes — shared verbatim with the client's overnight-contract.ts
 // ---------------------------------------------------------------------------
 
-export interface OvernightMergedItem {
+interface OvernightMergedItem {
   readonly id: string;
   readonly repo: string;
   readonly title: string;
@@ -67,7 +67,7 @@ export interface OvernightMergedItem {
   readonly commit: string | null;
 }
 
-export interface OvernightDiscardedItem {
+interface OvernightDiscardedItem {
   readonly id: string;
   readonly repo: string;
   readonly title: string;
@@ -116,11 +116,11 @@ export interface OvernightStatus {
 // Storage
 // ---------------------------------------------------------------------------
 
-export function overnightStatusDir(): string {
+function overnightStatusDir(): string {
   return join(homedir(), '.ashlr', 'run-window');
 }
 
-export function overnightStatusPath(): string {
+function overnightStatusPath(): string {
   return join(overnightStatusDir(), 'status.json');
 }
 
@@ -134,7 +134,7 @@ interface StoredStatus {
 }
 
 /** The safe empty answer. Disarmed, and honest that it knows nothing else. */
-export function emptyOvernightStatus(): OvernightStatus {
+function emptyOvernightStatus(): OvernightStatus {
   return { armed: false, repos: null, gate: null, run: null };
 }
 
@@ -184,7 +184,7 @@ function countOrNull(value: unknown): number | null {
 }
 
 /** Merge a partial update into the stored status. Never throws. */
-export function updateOvernightStatus(patch: Partial<OvernightStatus>): OvernightStatus {
+function updateOvernightStatus(patch: Partial<OvernightStatus>): OvernightStatus {
   const current = readOvernightStatus();
   const mirrors = patch.mirrors !== undefined ? patch.mirrors : current.mirrors;
   const next: OvernightStatus = {
@@ -333,7 +333,7 @@ const PROPOSAL_ID_PATTERNS: RegExp[] = [
  * subject is not one the merge path writes — a hand-made commit is reported
  * honestly as having no proposal id, never given a fabricated one.
  */
-export function proposalIdFromCommitSubject(subject: string): string | null {
+function proposalIdFromCommitSubject(subject: string): string | null {
   for (const pattern of PROPOSAL_ID_PATTERNS) {
     const match = pattern.exec(subject ?? '');
     if (match?.[1]) return match[1];

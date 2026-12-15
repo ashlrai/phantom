@@ -1008,7 +1008,7 @@ function parseArgs(args: string[]): RouterOutcomesArgs | null {
   return parsed;
 }
 
-export interface RouterOutcomesReport {
+interface RouterOutcomesReport {
   schema: 'router.outcomes.v1';
   state: RouterOutcomeRead['state'];
   path: string;

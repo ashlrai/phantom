@@ -57,10 +57,10 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, ROUTER_OUTCOME_LEDGER_RELATIVE } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell kinds are bounded by series count. */
-export const GROWTH_MAX_ITEMS = 8;
+const GROWTH_MAX_ITEMS = 8;
 const GROWTH_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days — the recurring-flake/sibling convention. */
-export const GROWTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const GROWTH_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on row timestamps, same convention the siblings apply. */
 const GROWTH_FUTURE_SKEW_MS = 60_000;
 /** In-window merges the jobs ledger must prove before a dark cost series counts as evidence. */
@@ -85,7 +85,7 @@ const STATUS_FILE = 'growth-exports-status.json';
 /** Timestamp keys the growth rows carry, in the order growth/read.ts stampOf tries them. */
 const GROWTH_TS_KEYS = ['t', 'ts', 'at', 'hour', 'time'] as const;
 
-export interface GrowthItemsOptions {
+interface GrowthItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/; $ASHLR_RUNS_DIR wins when set. */
@@ -110,14 +110,14 @@ function fleetRepoName(repo: string): string {
 const dayOfMs = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
 
 /** A usable in-window cost reading: the hour stamp plus a non-null finite usd. */
-export interface GrowthCostReading {
+interface GrowthCostReading {
   atMs: number;
   usd: number;
   utcDay: string;
 }
 
 /** A usable in-window pulls reading, whichever export shape the file carried. */
-export interface GrowthPullsReading {
+interface GrowthPullsReading {
   atMs: number;
   /** 'pull' for per-PR fact rows, 'count' for per-hour opened/merged aggregates. */
   shape: 'pull' | 'count';
@@ -127,12 +127,12 @@ export interface GrowthPullsReading {
 }
 
 /** A usable in-window release timestamp. */
-export interface GrowthReleaseReading {
+interface GrowthReleaseReading {
   atMs: number;
   utcDay: string;
 }
 
-export interface GrowthSeriesFold {
+interface GrowthSeriesFold {
   /** Series files that read at all (present, parseable lines); absent files stay out. */
   costRead: boolean;
   pullsRead: boolean;
@@ -316,14 +316,14 @@ function median(values: readonly number[]): number | null {
 // Cells
 // ---------------------------------------------------------------------------
 
-export type GrowthCell =
+type GrowthCell =
   | { kind: 'cost-dark'; merges: number; clockFresh: boolean }
   | { kind: 'pulls-dark'; opens: number; clockFresh: boolean }
   | { kind: 'releases-quiet'; totalRows: number; clockFresh: boolean }
   | { kind: 'cost-elevated'; recentMedian: number; baselineMedian: number; ratio: number; recentReadings: number; baselineReadings: number; recentDay: string; baselineDays: number };
 
 /** In-window merge/open counts the jobs ledger proves, for the darkness cross-check. */
-export interface GrowthActivity {
+interface GrowthActivity {
   merges: number;
   opens: number;
 }

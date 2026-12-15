@@ -121,7 +121,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 export const ATTEMPT_IDENTITY_OUTCOMES_MAX_CELLS = 32;
 
 /** The recorded attempt-identity field a cell tallies: task text, prompt bytes or rebase request. */
-export type AttemptIdentityKind = 'task' | 'prompt' | 'rebase';
+type AttemptIdentityKind = 'task' | 'prompt' | 'rebase';
 
 export interface AttemptIdentityOutcomeTally {
   /** Which recorded attempt identity the cell tallies — `task` for `task_hash`, `prompt` for `prompt_hash`, `rebase` for `rebase_hash`. */

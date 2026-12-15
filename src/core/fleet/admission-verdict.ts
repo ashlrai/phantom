@@ -5,7 +5,7 @@
  * nothing new launches this tick; a block the cap cannot explain (gate, pause,
  * or a stop verdict while under the cap) outranks the cap itself.
  */
-export interface FleetAdmissionVerdict {
+interface FleetAdmissionVerdict {
   /** Global running is at or over the dispatcher cap. */
   atCap: boolean;
   /** The dispatcher admits no new claims this tick for any reason. */

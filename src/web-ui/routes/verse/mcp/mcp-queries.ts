@@ -21,8 +21,8 @@ import { ApiError, apiGet, apiPost } from '../../../data/client.js';
 import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 
-export const MCP_SNAPSHOT_KEY = 'verse-mcp-snapshot';
-export const MCP_CLI_HEALTH_KEY = 'verse-mcp-cli-health';
+const MCP_SNAPSHOT_KEY = 'verse-mcp-snapshot';
+const MCP_CLI_HEALTH_KEY = 'verse-mcp-cli-health';
 
 /** A read that is allowed to be absent. `raw` is null when it was. */
 export interface OptionalRead {
@@ -70,7 +70,7 @@ export const mcpCliHealthQuery: QueryDef<OptionalRead> = {
 // Writes
 // ---------------------------------------------------------------------------
 
-export class McpLockedError extends Error {
+class McpLockedError extends Error {
   constructor() {
     super('Unlock actions with the mutation token before changing MCP configuration.');
     this.name = 'McpLockedError';

@@ -6,12 +6,12 @@ import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-sto
 import { scrubSecrets } from '../util/scrub-secrets.js';
 import { validRankedContextItem, type RankedContextItem, type RankedContextQuery, rankContext } from './ranked-context.js';
 
-export const contextSections = ['decisions', 'priorities', 'clients', 'people', 'fleet-state'] as const;
-export type ContextSection = typeof contextSections[number];
+const contextSections = ['decisions', 'priorities', 'clients', 'people', 'fleet-state'] as const;
+type ContextSection = typeof contextSections[number];
 export interface ContextEntry {
   id: string; section: ContextSection; text: string; source: string; createdAt: number; expiresAt?: number; ranked?: RankedContextItem;
 }
-export interface ContextWrite {
+interface ContextWrite {
   section: ContextSection; text: string; source: string; id?: string; expiresAt?: number;
 }
 const schema = 'company.context.v1';

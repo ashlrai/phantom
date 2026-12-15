@@ -9,8 +9,8 @@ import type { AppActionEntry, AppActionsReport } from '../../../../core/apps-act
 
 export const APP_ACTIONS_API = '/api/verse/apps/actions';
 
-export type ActionTone = 'ok' | 'warn' | 'bad' | 'unknown';
-export interface ActionLine { title: string; tone: ActionTone; when: string }
+type ActionTone = 'ok' | 'warn' | 'bad' | 'unknown';
+interface ActionLine { title: string; tone: ActionTone; when: string }
 
 const isEntry = (value: unknown): value is AppActionEntry => {
   const entry = value as Partial<AppActionEntry> | null;

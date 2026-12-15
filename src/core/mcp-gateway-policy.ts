@@ -20,8 +20,8 @@ const schema = z.object({
     tools: z.record(z.string().regex(/^.+__.+$/), verdict),
   }).strict()).default([]),
 }).strict();
-export type GatewayPolicy = z.infer<typeof schema>;
-export type GatewayIdentity = { agent?: string; groups: string[] };
+type GatewayPolicy = z.infer<typeof schema>;
+type GatewayIdentity = { agent?: string; groups: string[] };
 
 export function parseGatewayPolicy(source: string): GatewayPolicy {
   try {

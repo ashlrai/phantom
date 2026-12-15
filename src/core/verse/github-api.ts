@@ -73,7 +73,7 @@ export function isVerseGithubPath(path: string): boolean {
   return GITHUB_ROUTES.has(path);
 }
 
-export interface VerseGithubApiContext {
+interface VerseGithubApiContext {
   readSession?: { id: string; expiresAt: number };
 }
 

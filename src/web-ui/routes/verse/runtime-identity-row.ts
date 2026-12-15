@@ -1,13 +1,13 @@
 import type { RuntimeSnapshotResponse } from './fleet-host/runtime-snapshot-query.js';
 import { ageInSeconds } from '../../lib/relative-time.js';
 
-export interface RuntimeIdentityRow {
+interface RuntimeIdentityRow {
   tone: 'ok' | 'stale' | 'down';
   text: string;
 }
 
 /** A reading older than this is shown amber. */
-export const RUNTIME_STALE_MS = 5 * 60_000;
+const RUNTIME_STALE_MS = 5 * 60_000;
 
 const known = (v: unknown): string => (typeof v === 'string' && v.trim() !== '' && v !== 'UNKNOWN' ? v.trim() : 'unknown');
 

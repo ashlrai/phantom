@@ -86,7 +86,7 @@ export function readPeerLedger(options: { busRoot?: string; now?: () => number; 
   } catch { return { ...report, status: 'unavailable', reason: 'peer-ledger-unreadable' }; }
 }
 
-export interface PeerLedgerRowsRead {
+interface PeerLedgerRowsRead {
   /** 'missing' is a verified-absent ledger; 'unavailable' means the file
    * exists but fails the same custody, shape or conflict read
    * `readPeerInbox`/`sendPeerMessage` apply — the failure that makes every

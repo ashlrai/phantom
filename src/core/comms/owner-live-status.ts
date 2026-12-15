@@ -14,9 +14,9 @@ import { ownerLiveReplyReceiptCovers, type OwnerLiveReplyLedgerRead } from './ow
 
 export const PHONE_CHANNELS = ['telegram', 'email', 'imessage', 'slack'] as const satisfies readonly OwnerChannel[];
 export type PhoneChannel = typeof PHONE_CHANNELS[number];
-export type OwnerLiveState = 'on' | 'off' | 'not-set-up';
+type OwnerLiveState = 'on' | 'off' | 'not-set-up';
 
-export interface OwnerLiveChannelStatus {
+interface OwnerLiveChannelStatus {
   channel: PhoneChannel;
   state: OwnerLiveState;
   /** One plain sentence: why it is on or off. */
@@ -41,7 +41,7 @@ export interface OwnerLiveChannelStatus {
  * source itemizes. Null unless `state` is 'ok': on 'missing' the count is a
  * proven 0, on 'unavailable' it is unknown rather than invented.
  */
-export interface OwnerLiveReplyStatus {
+interface OwnerLiveReplyStatus {
   state: 'missing' | 'ok' | 'unavailable';
   pending: number | null;
 }

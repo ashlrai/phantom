@@ -117,10 +117,10 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per-key/per-lane/per-check/per-stage plus two file-level ones. */
-export const BOTTLENECK_BACKLOG_MAX_ITEMS = 8;
+const BOTTLENECK_BACKLOG_MAX_ITEMS = 8;
 const BOTTLENECK_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const BOTTLENECK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BOTTLENECK_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** ±1-minute future skew, the sibling folds' clock-drift tolerance on ledger timestamps. */
 const BOTTLENECK_FUTURE_SKEW_MS = 60_000;
 /**
@@ -129,35 +129,35 @@ const BOTTLENECK_FUTURE_SKEW_MS = 60_000;
  * fat end; a truncated tail is stated as a lower bound rather than
  * silently read as complete.
  */
-export const BOTTLENECK_TAIL_BYTES = 8 * 1024 * 1024;
+const BOTTLENECK_TAIL_BYTES = 8 * 1024 * 1024;
 /** Error-keyed analyzer rows a cell needs inside the window. */
 export const BOTTLENECK_MIN_ERROR_ROWS = 6;
 /** ...recorded across at least this many distinct UTC days. */
-export const BOTTLENECK_MIN_ERROR_DAYS = 2;
+const BOTTLENECK_MIN_ERROR_DAYS = 2;
 /** Stalled lane_supply rows a lane cell needs inside the window. */
 export const BOTTLENECK_MIN_STALL_ROWS = 8;
 /** ...recorded across at least this many distinct UTC days. */
-export const BOTTLENECK_MIN_STALL_DAYS = 2;
+const BOTTLENECK_MIN_STALL_DAYS = 2;
 /** Auto-merge PRs hard-blocked on one required check (failing + missing conclusions) for a check-block row to count. */
 export const BOTTLENECK_MIN_CHECK_BLOCKED = 20;
 /** Check-block rows a (repo, check) cell needs inside the window. */
 export const BOTTLENECK_MIN_CHECK_ROWS = 6;
 /** ...recorded across at least this many distinct UTC days. */
-export const BOTTLENECK_MIN_CHECK_DAYS = 2;
+const BOTTLENECK_MIN_CHECK_DAYS = 2;
 /** Pending merges a release-pending row needs before its age is evidence. */
 export const BOTTLENECK_MIN_PENDING = 200;
 /** Pending-age p95 floor in minutes (4 days) for a release-pending row to count. */
-export const BOTTLENECK_MIN_PENDING_AGE_MIN = 4 * 24 * 60;
+const BOTTLENECK_MIN_PENDING_AGE_MIN = 4 * 24 * 60;
 /** Release-pending rows a stage cell needs inside the window. */
 export const BOTTLENECK_MIN_PENDING_ROWS = 6;
 /** ...recorded across at least this many distinct UTC days. */
-export const BOTTLENECK_MIN_PENDING_DAYS = 2;
+const BOTTLENECK_MIN_PENDING_DAYS = 2;
 /** Stale eo-ping rows a cell needs inside the window (~one day of hourly rows). */
 export const BOTTLENECK_MIN_EO_STALE_ROWS = 24;
 /** ...recorded across at least this many distinct UTC days. */
-export const BOTTLENECK_MIN_EO_STALE_DAYS = 2;
+const BOTTLENECK_MIN_EO_STALE_DAYS = 2;
 /** Contract-failing lines the corrupt-lines cell needs inside the retained tail. */
-export const BOTTLENECK_MIN_CORRUPT = 3;
+const BOTTLENECK_MIN_CORRUPT = 3;
 /** The fleet's own repository label: the journal describes this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's schema literal (bottleneck_hourly.py main()). */
@@ -188,7 +188,7 @@ const MAX_PROMPT_KEYS = 4;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface BottleneckItemsOptions {
+interface BottleneckItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/; $ASHLR_RUNS_DIR wins when set. */
@@ -206,7 +206,7 @@ export interface BottleneckItemsOptions {
 }
 
 /** One stage's recorded summary inside a row, every field null-or-finite. */
-export interface BottleneckStageSample {
+interface BottleneckStageSample {
   n: number | null;
   p50: number | null;
   p95: number | null;
@@ -217,7 +217,7 @@ export interface BottleneckStageSample {
 }
 
 /** One lane_supply entry the writer marked stalled on this row. */
-export interface BottleneckLaneStall {
+interface BottleneckLaneStall {
   lane: string;
   queuedNow: number | null;
   runningMeanThisH: number | null;
@@ -230,7 +230,7 @@ export interface BottleneckLaneStall {
 }
 
 /** One checks[] entry: required-check conclusions across open auto-merge PR heads. */
-export interface BottleneckCheckBlock {
+interface BottleneckCheckBlock {
   repo: string;
   check: string;
   failing: number;
@@ -239,7 +239,7 @@ export interface BottleneckCheckBlock {
 }
 
 /** One validated journal row, reduced to what the fold counts and quotes. */
-export interface BottleneckRow {
+interface BottleneckRow {
   atMs: number;
   utcDay: string;
   /** Stage samples keyed by stage name; only stages carrying at least one numeric field land. */
@@ -426,7 +426,7 @@ export function parseBottleneckJournal(text: string): {
 // ---------------------------------------------------------------------------
 
 /** Per-error-key analyzer failure tallies inside the window. */
-export interface BottleneckErrorTally {
+interface BottleneckErrorTally {
   key: string;
   rows: number;
   days: Set<string>;
@@ -437,7 +437,7 @@ export interface BottleneckErrorTally {
 }
 
 /** Per-lane stall tallies inside the window. */
-export interface BottleneckStallTally {
+interface BottleneckStallTally {
   lane: string;
   rows: number;
   days: Set<string>;
@@ -448,7 +448,7 @@ export interface BottleneckStallTally {
 }
 
 /** Per-(repo, check) required-check block tallies inside the window. */
-export interface BottleneckCheckTally {
+interface BottleneckCheckTally {
   repo: string;
   check: string;
   /** Rows where failing + missing met the hard-blocked bar. */
@@ -463,7 +463,7 @@ export interface BottleneckCheckTally {
 }
 
 /** Per-stage pending-backlog tallies inside the window. */
-export interface BottleneckPendingTally {
+interface BottleneckPendingTally {
   stage: string;
   /** Rows carrying the stage at all. */
   rows: number;
@@ -476,7 +476,7 @@ export interface BottleneckPendingTally {
   lastMs: number;
 }
 
-export interface BottleneckFold {
+interface BottleneckFold {
   /** In-window valid rows. */
   rows: number;
   errors: Map<string, BottleneckErrorTally>;
@@ -621,7 +621,7 @@ export function foldBottleneckRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface BottleneckErrorCell {
+interface BottleneckErrorCell {
   kind: 'analyzer-errors';
   key: string;
   rows: number;
@@ -633,7 +633,7 @@ export interface BottleneckErrorCell {
   lowerBound: boolean;
 }
 
-export interface BottleneckStallCell {
+interface BottleneckStallCell {
   kind: 'lane-stall';
   lane: string;
   rows: number;
@@ -644,7 +644,7 @@ export interface BottleneckStallCell {
   lowerBound: boolean;
 }
 
-export interface BottleneckCheckCell {
+interface BottleneckCheckCell {
   kind: 'check-block';
   repo: string;
   check: string;
@@ -657,7 +657,7 @@ export interface BottleneckCheckCell {
   lowerBound: boolean;
 }
 
-export interface BottleneckPendingCell {
+interface BottleneckPendingCell {
   kind: 'release-pending';
   stage: string;
   rows: number;
@@ -669,7 +669,7 @@ export interface BottleneckPendingCell {
   lowerBound: boolean;
 }
 
-export interface BottleneckEoCell {
+interface BottleneckEoCell {
   kind: 'eo-ping-stale';
   staleRows: number;
   days: string[];
@@ -681,13 +681,13 @@ export interface BottleneckEoCell {
   lowerBound: boolean;
 }
 
-export interface BottleneckCorruptCell {
+interface BottleneckCorruptCell {
   kind: 'corrupt-lines';
   invalidRows: number;
   lowerBound: boolean;
 }
 
-export type BottleneckCell =
+type BottleneckCell =
   | BottleneckErrorCell
   | BottleneckStallCell
   | BottleneckCheckCell

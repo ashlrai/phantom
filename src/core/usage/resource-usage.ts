@@ -324,7 +324,7 @@ function emptyRow(id: UsageResourceId, label: string, state: UsageResourceRowSta
   return { id, label, state, used: null, limit: null, unit: null, resetsAt: null, source: null, asOf: null, reason };
 }
 
-export interface UsageResourcesOptions extends UsageResourceReaderDeps {
+interface UsageResourcesOptions extends UsageResourceReaderDeps {
   /** Per-reader deadline before a row reports 'unavailable'. Default 12 s. */
   deadlineMs?: number;
   /** Row-level overrides for tests; merged over the registry. */

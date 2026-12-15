@@ -10,9 +10,9 @@ import type { NodesSnapshot } from '../../../../core/nodes/view.js';
 import type { OpsReleasesV1 } from '../../../../core/verse/ops-types.js';
 import { claimsByOwner } from '../fleet-org/org-roster.js';
 
-export type PanelId = 'fleet' | 'merges' | 'releases' | 'nodes' | 'agents' | 'spend';
+type PanelId = 'fleet' | 'merges' | 'releases' | 'nodes' | 'agents' | 'spend';
 export type PanelState = 'live' | 'empty' | 'error';
-export interface PanelRow { label: string; value: string }
+interface PanelRow { label: string; value: string }
 export interface LivePanel { id: PanelId; title: string; state: PanelState; headline: string; rows: PanelRow[] }
 
 export interface LivePanelsInput {

@@ -26,7 +26,7 @@ import styles from './command.module.css';
 import { formatDateTime } from '../../../components/format/locale-format.js';
 import { commandShortcut } from '../shell/command-keys.js';
 
-export function vetoConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): ConfirmSpec {
+function vetoConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): ConfirmSpec {
   return {
     title: 'Veto this action?',
     body:
@@ -38,7 +38,7 @@ export function vetoConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): C
   };
 }
 
-export function approveConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): ConfirmSpec {
+function approveConfirm(action: Pick<LeaderAction, 'summary' | 'status'>): ConfirmSpec {
   return {
     title: 'Approve this action?',
     body:
@@ -49,7 +49,7 @@ export function approveConfirm(action: Pick<LeaderAction, 'summary' | 'status'>)
   };
 }
 
-export interface ActionRowProps {
+interface ActionRowProps {
   action: LeaderAction;
   actions: SurfaceActions;
   compact?: boolean;

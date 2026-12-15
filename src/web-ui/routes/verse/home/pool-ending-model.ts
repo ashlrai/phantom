@@ -15,7 +15,7 @@ import type { PoolRunway } from '../../../../core/usage/runway.js';
  * up right at its reset. `unprojected`: usage is read but the server projects
  * nothing. `unread`: no usage reading at all.
  */
-export type EndingKind = 'unused' | 'dry' | 'even' | 'unprojected' | 'unread';
+type EndingKind = 'unused' | 'dry' | 'even' | 'unprojected' | 'unread';
 
 export interface PoolEnding {
   kind: EndingKind;

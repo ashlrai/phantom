@@ -57,7 +57,7 @@ const defaultGh: CloudGh = async (args) => {
 };
 
 /** What the console should do next with one PR, reduced from the planner's lanes. */
-export type MergeBacklogAction = 'merge' | 'recut' | 'refresh' | 'wait' | 'none';
+type MergeBacklogAction = 'merge' | 'recut' | 'refresh' | 'wait' | 'none';
 
 export interface MergeBacklogReadItem {
   number: number;

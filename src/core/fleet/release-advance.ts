@@ -25,7 +25,7 @@ const DISPATCH_MAX_BYTES = 256 * 1024;
 const MAX_FIELD = 200;
 const ATTEST_WORKFLOW = 'attest-ci-build.yml';
 
-export type ReleaseAdvanceOutcome = 'planned' | 'submitted' | 'no-op' | 'blocked' | 'unavailable' | 'refused';
+type ReleaseAdvanceOutcome = 'planned' | 'submitted' | 'no-op' | 'blocked' | 'unavailable' | 'refused';
 
 export interface AttestInputs {
   ci_run_id: number;

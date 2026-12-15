@@ -70,7 +70,7 @@ export const SELF_TICK_STEP_ORDER: readonly SelfTickStepName[] = [
 export const SELF_TICK_LOCK = 'queue/self-tick.lock';
 
 /** One step's captured run: its exit code plus the verbatim stdout text. */
-export interface SelfTickStepRun {
+interface SelfTickStepRun {
   exitCode: number;
   output: string;
 }
@@ -102,7 +102,7 @@ export interface SelfTickReport {
   familyStops?: Omit<FamilyAutoStop, 'pattern'>[] | null;
 }
 
-export interface SelfTickOutcome {
+interface SelfTickOutcome {
   report: SelfTickReport;
   /** 0 when every step is ok/skipped or the run was busy; 1 when any step failed. */
   exitCode: number;

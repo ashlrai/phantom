@@ -4,7 +4,7 @@ export const RESOURCE_NATIVE_PROCESS_SIGNALS = Object.freeze(['SIGABRT', 'SIGALR
   'SIGQUIT', 'SIGSEGV', 'SIGSTKFLT', 'SIGSTOP', 'SIGSYS', 'SIGTERM', 'SIGTRAP', 'SIGTSTP',
   'SIGTTIN', 'SIGTTOU', 'SIGUNUSED', 'SIGURG', 'SIGUSR1', 'SIGUSR2', 'SIGVTALRM', 'SIGWINCH',
   'SIGXCPU', 'SIGXFSZ', 'SIGBREAK', 'SIGINFO', 'SIGLOST'] as const);
-export type ResourceNativeProcessSignal = typeof RESOURCE_NATIVE_PROCESS_SIGNALS[number];
+type ResourceNativeProcessSignal = typeof RESOURCE_NATIVE_PROCESS_SIGNALS[number];
 export interface ResourceNativeProcessDiagnostic {
   schemaVersion: 1;
   scope: 'native-process';

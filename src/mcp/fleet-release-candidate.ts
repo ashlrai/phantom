@@ -36,7 +36,7 @@ export interface FleetReleaseCandidateDeps {
   runner?: GitRunner;
 }
 
-export interface FleetReleaseCandidateReport {
+interface FleetReleaseCandidateReport {
   schemaVersion: 1;
   /** Live remote API evidence — deliberately not 'local-persisted'. */
   snapshotKind: 'remote-api';

@@ -1,6 +1,6 @@
 import type { LaneTargetRow } from './lane-targets-model.js';
 
-export interface LaneBacklogHint { line: string | null; raiseTo: number | null }
+interface LaneBacklogHint { line: string | null; raiseTo: number | null }
 
 /**
  * Running/waiting readout for a lane target row, plus a one-click raise

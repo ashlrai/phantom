@@ -85,7 +85,7 @@ import {
 } from '../router/outcomes.js';
 
 /** Items one call may emit; the actionable bucket set is closed at three. */
-export const EMPTY_TAG_MAX_ITEMS = 8;
+const EMPTY_TAG_MAX_ITEMS = 8;
 const EMPTY_TAG_ITEM_HARD_MAX = 25;
 /**
  * Recorded occurrences of one bucket inside the window before it counts as
@@ -94,7 +94,7 @@ const EMPTY_TAG_ITEM_HARD_MAX = 25;
  */
 export const EMPTY_TAG_RECURRING = 3;
 /** The window both the sync's candidate fold and this feed anchor on. */
-export const EMPTY_TAG_WINDOW_HOURS = EMPTY_TAG_SYNC_HOURS;
+const EMPTY_TAG_WINDOW_HOURS = EMPTY_TAG_SYNC_HOURS;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: tag evidence is this repo's machinery, never another target's. */
@@ -105,7 +105,7 @@ const MAX_EXAMPLES = 3;
 const ACTIONABLE = ['blocked', 'unknown', 'untagged'] as const;
 type ActionableBucket = (typeof ACTIONABLE)[number];
 
-export interface EmptyTagItemsOptions {
+interface EmptyTagItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/jobs.jsonl and metrics/empty-tags.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -123,7 +123,7 @@ export interface EmptyTagItemsOptions {
 }
 
 /** One window's tag tally: per-tag counts, the untagged share and bounded examples. */
-export interface EmptyTagWindowFold {
+interface EmptyTagWindowFold {
   /** Non-skipped empty finishes inside the window. */
   empties: number;
   /** Gate-skipped finishes (never launched) — tallied apart, never tagged work. */

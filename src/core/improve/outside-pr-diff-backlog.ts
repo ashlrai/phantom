@@ -160,7 +160,7 @@ const isOversized = (row: OutsidePrOutcomeJournalRow): boolean =>
   row.diff !== null && (diffLines(row) >= OUTSIDE_PR_DIFF_LINES || diffFiles(row) >= OUTSIDE_PR_DIFF_FILES);
 
 /** One repo's in-window outside-merge size cell: recorded diff tallies plus quoted evidence. */
-export interface OutsidePrDiffBacklogCell {
+interface OutsidePrDiffBacklogCell {
   /** The outside PRs' own repository (owner/name as gh reported it). */
   repo: string;
   /** Outside merges inside the window (all verdicts). */
@@ -407,7 +407,7 @@ function outsidePrDiffItem(
   };
 }
 
-export interface OutsidePrDiffBacklogOptions {
+interface OutsidePrDiffBacklogOptions {
   /** Runs dir holding metrics/outside-pr-outcomes.jsonl; $ASHLR_RUNS_DIR wins when set. */
   runsDir?: string;
   /** Journal path override; default <runsDir>/metrics/outside-pr-outcomes.jsonl. */

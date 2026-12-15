@@ -9,8 +9,8 @@ export const LIVE_QUEUE_REPOS: readonly string[] = [
 const LIVE_FIELDS = 'number,state,isDraft,createdAt,updatedAt,headRefOid,mergeable,mergeStateStatus,reviewDecision,autoMergeRequest,statusCheckRollup';
 const LIST_LIMIT = 200;
 
-export interface LiveQueueCounts { open: number; waitingOnChecks: number; conflicting: number; behind: number }
-export interface LiveQueueRead {
+interface LiveQueueCounts { open: number; waitingOnChecks: number; conflicting: number; behind: number }
+interface LiveQueueRead {
   snapshot: QueueLatencyInput;
   counts: LiveQueueCounts;
   /** Open conflicting PRs with their pinned heads, for the merge-recover planner. */

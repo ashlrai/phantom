@@ -15,9 +15,9 @@
  */
 import type { CoordinationView } from '../agents/claim-store.js';
 
-export type CoordinationSource = 'missing' | 'available' | 'unavailable';
+type CoordinationSource = 'missing' | 'available' | 'unavailable';
 
-export interface RecheckPickIdentity { id: string; owner: string; claimReceipt: string }
+interface RecheckPickIdentity { id: string; owner: string; claimReceipt: string }
 
 export interface RecheckCoordinationListing { source: CoordinationSource; claims: CoordinationView[] }
 
@@ -29,7 +29,7 @@ export interface RecheckCoordinationClaim {
   leaseUntil: string;
 }
 
-export interface RecheckCoordinationBinding {
+interface RecheckCoordinationBinding {
   state: 'VERIFIED' | 'UNKNOWN';
   claim: RecheckCoordinationClaim | null;
   /** Exact reason the binding did not verify; null when VERIFIED. */

@@ -1,7 +1,7 @@
 /** Pure snapshot comparison, following modelcaps' explicit evidence semantics. */
 import { radarSnapshotSchema, type RadarData, type RadarSnapshot } from './snapshot.js';
 
-export interface RadarDiff {
+interface RadarDiff {
   id: string;
   kind: RadarData['kind'];
   status: 'baseline' | 'unchanged' | 'changed';

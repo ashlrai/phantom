@@ -13,7 +13,7 @@ export const LEADER_LAST_LOOKED_KEY = 'phantom.leaderLastLooked.v1';
 /** A gap shorter than this is the same sitting: looking away for a moment is not being away. */
 export const AWAY_MIN_MS = 2 * 60_000;
 /** The fleet read lists merges for the last hour only, so a longer absence has a partial merge count. */
-export const MERGE_LOOKBACK_MS = 60 * 60_000;
+const MERGE_LOOKBACK_MS = 60 * 60_000;
 
 const MINUTE_MS = 60_000;
 const LANE_CHANGES_SHOWN = 2;
@@ -42,7 +42,7 @@ export function awayWindow(lastLooked: number | null, returnedAt: number): AwayW
   return lastLooked !== null && returnedAt - lastLooked >= AWAY_MIN_MS ? { since: lastLooked, until: returnedAt } : null;
 }
 
-export interface CatchUp {
+interface CatchUp {
   since: number;
   /** What the Leader said in the window, on any channel. */
   leaderMessages: number;
@@ -66,7 +66,7 @@ export interface CatchUp {
 
 const laneLine = (line: MergedLine) => line.source === 'system' && line.id.startsWith('lane-');
 
-export interface CatchUpInput {
+interface CatchUpInput {
   lines: readonly MergedLine[];
   busRows: readonly BusReply[];
   merged: readonly Merged[] | null;
@@ -109,7 +109,7 @@ function oneLine(text: string): string {
   return flat.length > LATEST_MAX ? `${flat.slice(0, LATEST_MAX - 1).trimEnd()}…` : flat;
 }
 
-export interface CatchUpPart { key: string; text: string; tone?: 'attention' | 'unknown' }
+interface CatchUpPart { key: string; text: string; tone?: 'attention' | 'unknown' }
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 

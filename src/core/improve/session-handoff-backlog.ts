@@ -96,13 +96,13 @@ import { scrubSecrets } from '../util/scrub.js';
 export const SESSION_HANDOFF_BACKLOG_MAX_ITEMS = 8;
 const SESSION_HANDOFF_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const SESSION_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const SESSION_HANDOFF_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
 const SESSION_HANDOFF_FUTURE_SKEW_MS = 60_000;
 /** Adverse revisions a (lane, signal) cell needs inside the window before it counts as recurring. */
-export const SESSION_HANDOFF_MIN_ROWS = 3;
+const SESSION_HANDOFF_MIN_ROWS = 3;
 /** Distinct UTC days those revisions must span — recurring means recorded across days. */
-export const SESSION_HANDOFF_MIN_DAYS = 2;
+const SESSION_HANDOFF_MIN_DAYS = 2;
 /**
  * planSessionResume's expiry, inlined there as `24 * 60 * 60 * 1000`:
  * a latest revision older than this can never resume, so an open
@@ -110,9 +110,9 @@ export const SESSION_HANDOFF_MIN_DAYS = 2;
  */
 export const SESSION_HANDOFF_RESUME_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** Distinct stranded jobs one lane needs before the state counts as recurring. */
-export const SESSION_HANDOFF_STRANDED_MIN_JOBS = 2;
+const SESSION_HANDOFF_STRANDED_MIN_JOBS = 2;
 /** Corrupt journals needed before silent checkpoint loss counts as recurring machinery evidence. */
-export const SESSION_HANDOFF_UNREADABLE_MIN = 2;
+const SESSION_HANDOFF_UNREADABLE_MIN = 2;
 /** The reader's own scan bound: listSessionHandoffs' HANDOFF_LIST_MAX_JOURNALS. */
 const SESSION_HANDOFF_MAX_JOURNALS = 256;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -124,7 +124,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Stranded job ids quoted per prompt; the count stays exact. */
 const STRANDED_JOB_SAMPLE = 8;
 
-export interface SessionHandoffItemsOptions {
+interface SessionHandoffItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding handffs/<job>.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -146,7 +146,7 @@ export interface SessionHandoffJournal {
 }
 
 /** One (lane, signal-kind) cell of in-window failover-pressure revisions. */
-export interface SessionHandoffPressureCell {
+interface SessionHandoffPressureCell {
   lane: string;
   /** The pressure signal kind — 'budget' cells are only the at-or-under-threshold revisions. */
   signal: 'rate-limit' | 'quota-exhausted' | 'budget';
@@ -168,7 +168,7 @@ export interface SessionHandoffPressureCell {
 }
 
 /** One lane's currently-stranded open checkpoints: latest revisions past the resume expiry. */
-export interface SessionHandoffStrandedCell {
+interface SessionHandoffStrandedCell {
   lane: string;
   /** Distinct jobs whose latest revision is open and older than the resume expiry. */
   jobs: number;

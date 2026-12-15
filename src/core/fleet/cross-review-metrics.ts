@@ -7,10 +7,10 @@ import {
 } from './reviewer-independence.js';
 import type { FleetEngine } from './fleet-types.js';
 
-export type ReviewerArm = 'claude-cli' | 'codex' | 'grok-cli';
+type ReviewerArm = 'claude-cli' | 'codex' | 'grok-cli';
 
 /** A bandit may choose only among the supplied, currently eligible arms. */
-export type ReviewerArmHook = (arms: readonly ReviewerArm[]) => ReviewerArm | null | undefined;
+type ReviewerArmHook = (arms: readonly ReviewerArm[]) => ReviewerArm | null | undefined;
 
 /**
  * Select a reviewer lane, without dispatching or granting merge authority.

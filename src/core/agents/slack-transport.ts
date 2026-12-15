@@ -111,7 +111,7 @@ export async function observeSlackAudience(call: SlackCall, channel: string): Pr
 
 interface SendReceipt { digest: string; clientId: string; channel: string; thread?: string; state: 'attempted' | 'sent'; expiresAt: number; ts?: string }
 interface SendStore { version: 1; messages: Record<string, SendReceipt> }
-export interface SlackDelivery { status: 'sent' | 'duplicate' | 'uncertain' | 'refused'; reason: string; ts?: string }
+interface SlackDelivery { status: 'sent' | 'duplicate' | 'uncertain' | 'refused'; reason: string; ts?: string }
 export interface SlackDeliveryPolicy { config: SlackBridgeConfig; teamIdentities: readonly TeamIdentity[]; confirmedByMason: boolean }
 function readSendStore(path: string): SendStore {
   if (!existsSync(path)) return { version: 1, messages: {} };

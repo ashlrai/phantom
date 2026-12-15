@@ -21,7 +21,7 @@ export interface GrokAccountProbeOptions {
 }
 export interface GrokAccountProbeWindow { id: string; usedPercent: number | null; resetsAt: string | null;
   resetProvenance?: import('../routing/scheduling-types.js').ResetProvenance }
-export interface GrokAccountProbeReport {
+interface GrokAccountProbeReport {
   schemaVersion: 1;
   scope: 'grok-native-metadata';
   status: 'observed' | 'failed' | 'cancelled' | 'timed-out' | 'uncertain';

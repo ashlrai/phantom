@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 
-export interface WbLocusReading {
+interface WbLocusReading {
   v: 1;
   state: 'ok' | 'unknown';
   reason: 'unavailable' | 'invalid' | null;

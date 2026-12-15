@@ -15,7 +15,7 @@ export function isThreadKey(value: string): boolean {
   return SLASH.test(value) || COLON.test(value);
 }
 
-export type BindOutcome =
+type BindOutcome =
   | { kind: 'bound' | 'unchanged' | 'rebound' }
   | { kind: 'failed'; outcome: string }
   | { kind: 'no-route' };

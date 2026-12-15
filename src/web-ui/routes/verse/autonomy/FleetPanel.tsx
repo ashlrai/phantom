@@ -51,7 +51,7 @@ const AGENT_TONE: Record<FleetAgent['state'], Tone> = {
   queued: 'neutral',
 };
 
-export interface FleetPanelProps {
+interface FleetPanelProps {
   read: OptionalFleetRead<FleetSnapshot> | null;
   /** Needed for the EFFECTIVE concurrency; occupancy is meaningless without it. */
   runtime: ServingRuntimeSnapshot | null;

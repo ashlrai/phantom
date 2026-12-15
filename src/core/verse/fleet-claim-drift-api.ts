@@ -14,14 +14,14 @@ import {
 export const VERSE_FLEET_CLAIM_DRIFT_PATH = '/api/verse/fleet/runtime-identity/claim-drift';
 export const CLAIM_DRIFT_FIELD_CAP = 200;
 
-export interface FleetClaimDriftResponse {
+interface FleetClaimDriftResponse {
   v: 1;
   authority: 'none';
   generatedAt: string;
   drift: ClaimStoreDrift;
 }
 
-export interface FleetClaimDriftApiDeps {
+interface FleetClaimDriftApiDeps {
   /** Reader seam for tests. Default: readClaimStoreDrift(). */
   read?: () => ClaimStoreDrift;
   /** Clock seam for tests; stamps generatedAt and a degraded verdict's asOf. */

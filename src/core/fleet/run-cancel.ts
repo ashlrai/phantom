@@ -49,7 +49,7 @@ export function isRunId(value: unknown): value is string {
   return typeof value === 'string' && RUN_ID_RE.test(value);
 }
 
-export interface RunCancelRequest {
+interface RunCancelRequest {
   v: 1;
   runId: string;
   reason: string;

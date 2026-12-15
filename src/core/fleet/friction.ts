@@ -25,8 +25,8 @@ const QUOTA_ERRORS = new Set(['credits_exhausted', 'usage_limit', 'model_capacit
 const AUTH_RX = /auth|401|token|login|credential|expired|unauthor/i;
 const JID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const STATUSES = new Set(['open', 'in-progress', 'fixed', 'wontfix'] as const);
-export type FrictionNoteStatus = 'open' | 'in-progress' | 'fixed' | 'wontfix';
-export type FrictionStatus = FrictionNoteStatus | 'quiet' | 'regressed';
+type FrictionNoteStatus = 'open' | 'in-progress' | 'fixed' | 'wontfix';
+type FrictionStatus = FrictionNoteStatus | 'quiet' | 'regressed';
 export type SourceState = 'read' | 'missing' | 'unreadable';
 
 export interface FrictionInput {

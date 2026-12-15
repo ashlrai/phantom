@@ -1,13 +1,13 @@
 import { JOB_ID_RE } from '../fleet-job-log/worker-log-model.js';
 
-export interface RefSegment {
+interface RefSegment {
   kind: 'text' | 'job' | 'pr';
   value: string;
   repo?: string;
   number?: number;
 }
 
-export interface RefOptions {
+interface RefOptions {
   prefixes?: readonly string[];
   defaultRepo?: string;
 }

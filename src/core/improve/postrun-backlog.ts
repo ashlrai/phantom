@@ -119,10 +119,10 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const POSTRUN_MAX_ITEMS = 8;
+const POSTRUN_MAX_ITEMS = 8;
 const POSTRUN_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const POSTRUN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const POSTRUN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on log timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a row stamped further ahead
@@ -130,11 +130,11 @@ export const POSTRUN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * reaches a cell — including the per-job 'exhausted' verdict, which a
  * few future-dated spawn-consuming rows could otherwise mint.
  */
-export const POSTRUN_FUTURE_SKEW_MS = 60_000;
+const POSTRUN_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one recurring global cell needs inside the window… */
-export const POSTRUN_MIN_ROWS = 3;
+const POSTRUN_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const POSTRUN_MIN_DAYS = 2;
+const POSTRUN_MIN_DAYS = 2;
 /**
  * Bounded tail for dispatchd.log. The daemon writes tick lines
  * continuously, so the tail is wider than a quiet journal's — 8 MiB
@@ -142,7 +142,7 @@ export const POSTRUN_MIN_DAYS = 2;
  * are rare enough that the window is normally covered whole, and
  * truncation is stated as a lower bound when it is not.
  */
-export const POSTRUN_TAIL_BYTES = 8 * 1024 * 1024;
+const POSTRUN_TAIL_BYTES = 8 * 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -161,12 +161,12 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export type PostrunKind =
+type PostrunKind =
   | 'skip-off' | 'skip-no-record' | 'skip-repo' | 'skip-lookup' | 'skip-other'
   | 'exists' | 'publish' | 'error' | 'published' | 'no-pr' | 'spawn-error';
 
 /** One validated outcome line inside the dispatchd.log tail. */
-export interface PostrunRow {
+interface PostrunRow {
   atMs: number;
   utcDay: string;
   job: string;
@@ -175,7 +175,7 @@ export interface PostrunRow {
   detail: string | null;
 }
 
-export interface PostrunItemsOptions {
+interface PostrunItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Log override (default: <runsDir>/dispatchd.log). */
@@ -331,7 +331,7 @@ const newTally = (): AttemptTally => ({
 });
 
 /** The fold's output: per-job cells, global cells keyed by failure kind. */
-export interface PostrunFold {
+interface PostrunFold {
   /** job → spawn-consumption tally for the exhausted cell. */
   attempts: Map<string, AttemptTally>;
   /** exception type → recurring 'error' rows (publish.sh invocation failures). */

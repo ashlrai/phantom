@@ -41,7 +41,7 @@ const STOP_BODY =
 
 const RUNTIME_LABEL: Readonly<Record<string, string>> = { ollama: 'Ollama catalog', lmstudio: 'LM Studio catalog' };
 
-export interface LocalResourcesProps {
+interface LocalResourcesProps {
   status: AccountStatus | null;
   /** A retained roster/health reading is not current local availability. */
   readinessRetained?: boolean;

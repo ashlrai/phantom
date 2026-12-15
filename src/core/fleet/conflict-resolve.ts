@@ -27,10 +27,10 @@
  */
 import { securityPinnedPath } from '../drive/refix-loop.js';
 
-export type ConflictKind = 'lockfile' | 'generated' | 'changelog' | 'real';
-export type ConflictStrategy = 'union' | 'regenerate';
+type ConflictKind = 'lockfile' | 'generated' | 'changelog' | 'real';
+type ConflictStrategy = 'union' | 'regenerate';
 
-export interface ConflictClass {
+interface ConflictClass {
   path: string;
   kind: ConflictKind;
   strategy: ConflictStrategy | null;
@@ -66,7 +66,7 @@ export function classifyConflictPath(rawPath: string): ConflictClass {
   return real;
 }
 
-export interface MechanicalPlan {
+interface MechanicalPlan {
   verdict: 'none' | 'mechanical' | 'real';
   mechanical: ConflictClass[];
   real: ConflictClass[];
@@ -86,7 +86,7 @@ const MID = /^={7}$/;
 const THEIRS = /^>{7}(?: .*)?$/;
 const BASE_MARK = /^\|{7}(?: .*)?$/;
 
-export type UnionResult = { ok: true; text: string; hunks: number } | { ok: false; reason: string };
+type UnionResult = { ok: true; text: string; hunks: number } | { ok: false; reason: string };
 
 /**
  * Resolve every conflict hunk of an append-only file by keeping both sides.

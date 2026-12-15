@@ -38,7 +38,7 @@ import {
   type WorkbenchCommand,
 } from './command-catalog.js';
 
-export type PaletteItemKind = 'pane' | 'lane' | 'worker' | 'needs-you' | 'chat' | 'command' | 'seat' | 'project' | 'argument' | 'backlog';
+type PaletteItemKind = 'pane' | 'lane' | 'worker' | 'needs-you' | 'chat' | 'command' | 'seat' | 'project' | 'argument' | 'backlog';
 
 export interface PaletteItem {
   /** Unique across the whole list (React key + active-descendant id). */
@@ -107,7 +107,7 @@ export interface PaletteInput {
   now?: number;
 }
 
-export const GROUP_LABEL: Readonly<Record<PaletteGroupId | 'recent' | 'lanes' | 'backlog', string>> = {
+const GROUP_LABEL: Readonly<Record<PaletteGroupId | 'recent' | 'lanes' | 'backlog', string>> = {
   ...(Object.fromEntries(PALETTE_GROUPS.map((g) => [g.id, g.label])) as Record<PaletteGroupId, string>),
   recent: 'Recent',
   lanes: 'Lanes',
@@ -468,7 +468,7 @@ export function argumentItems(kind: CommandArgumentKind, input: PaletteInput): P
   }
 }
 
-export interface PaletteGroup {
+interface PaletteGroup {
   id: PaletteGroupId | 'recent' | 'lanes' | 'backlog';
   label: string;
   items: PaletteItem[];

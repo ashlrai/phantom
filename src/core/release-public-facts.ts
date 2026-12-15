@@ -21,7 +21,7 @@ export interface ReleasePublicReader {
   npm(version: string, signal?: AbortSignal, packageName?: DesktopUpdateProfile['packageName']): Promise<unknown>;
 }
 /** Public presentation only; this record never authorizes installation or effects. */
-export interface PublicWorkbenchRelease {
+interface PublicWorkbenchRelease {
   v: 1; product: 'workbench'; repository: 'ashlrai/phantom'; packageName: '@ashlr/phantom';
   version: string; sourceSha: string; publishedAt: string; observedAt: string;
   releaseUrl: string; registryUrl: string; installCommand: string;
@@ -29,8 +29,8 @@ export interface PublicWorkbenchRelease {
 }
 /** Fixed vocabulary for why release metadata was withheld. No message, URL, header or environment text ever travels with it. */
 export const WITHHOLD_REASONS = ['ci_workflow_unpinned', 'no_full_ci_run', 'full_ci_not_green', 'job_inventory_mismatch', 'unknown'] as const;
-export type WithholdReason = typeof WITHHOLD_REASONS[number];
-export class ReleaseFactsError extends Error {
+type WithholdReason = typeof WITHHOLD_REASONS[number];
+class ReleaseFactsError extends Error {
   readonly reason: WithholdReason;
   constructor(reason: WithholdReason) { super(reason); this.name = 'ReleaseFactsError'; this.reason = reason; }
 }

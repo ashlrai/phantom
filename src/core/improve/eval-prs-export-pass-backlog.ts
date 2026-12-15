@@ -76,7 +76,7 @@ import {
 } from './eval-prs-export-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const EVAL_PRS_EXPORT_BACKLOG_MAX_ITEMS = 8;
+const EVAL_PRS_EXPORT_BACKLOG_MAX_ITEMS = 8;
 const EVAL_PRS_EXPORT_ITEM_HARD_MAX = 16;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const EVAL_PRS_EXPORT_MIN_PASSES = 3;
@@ -91,7 +91,7 @@ export const EVAL_PRS_EXPORT_WINDOW_HOURS = 168;
  * silence already means many missed intervals or a recovered
  * condition.
  */
-export const EVAL_PRS_EXPORT_SIGNAL_RECENT_HOURS = 24;
+const EVAL_PRS_EXPORT_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one row per interval pass keeps months inside this. */
 const EVAL_PRS_EXPORT_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -125,7 +125,7 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   },
 };
 
-export interface EvalPrsExportPassItemsOptions {
+interface EvalPrsExportPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-eval-prs-export.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -214,7 +214,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface EvalPrsExportPassFold {
+interface EvalPrsExportPassFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */

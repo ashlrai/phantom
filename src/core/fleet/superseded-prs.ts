@@ -10,7 +10,7 @@ export interface MergedFleetPr {
   title: string;
 }
 
-export interface SupersededPr {
+interface SupersededPr {
   pr: OpenFleetPr;
   supersededBy: MergedFleetPr;
   evidence: { jobId: string; reference: string };

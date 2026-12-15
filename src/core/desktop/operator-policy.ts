@@ -30,7 +30,7 @@ export const SCREEN_RECORDING_SETTINGS_URL =
 
 export const ACCESSIBILITY_PANE = 'System Settings > Privacy & Security > Accessibility';
 export const SCREEN_RECORDING_PANE = 'System Settings > Privacy & Security > Screen & System Audio Recording';
-export const SCREEN_RECORDING_LEGACY_PANE = 'Screen Recording';
+const SCREEN_RECORDING_LEGACY_PANE = 'Screen Recording';
 
 export const DESKTOP_OPERATOR_BUILD =
   'swiftc -O -target arm64-apple-macos13.0 -framework ApplicationServices -framework Cocoa -framework Vision -o ~/.ashlr/bin/desktop-operator tools/desktop-operator/main.swift';
@@ -38,10 +38,9 @@ export const DESKTOP_OPERATOR_BUILD =
 /** Matches computer.rs MAX_SCROLL. */
 export const MAX_SCROLL = 50;
 
-export const DESKTOP_READ_VERBS = ['list-apps', 'windows', 'read', 'screenshot', 'doctor'] as const;
 export const DESKTOP_WRITE_VERBS = ['focus', 'scroll', 'type', 'click'] as const;
-export type DesktopReadVerb = (typeof DESKTOP_READ_VERBS)[number];
-export type DesktopWriteVerb = (typeof DESKTOP_WRITE_VERBS)[number];
+type DesktopReadVerb = 'list-apps' | 'windows' | 'read' | 'screenshot' | 'doctor';
+type DesktopWriteVerb = (typeof DESKTOP_WRITE_VERBS)[number];
 export type OperatorVerb = DesktopReadVerb | DesktopWriteVerb;
 
 export function isWriteVerb(verb: OperatorVerb): verb is DesktopWriteVerb {

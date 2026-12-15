@@ -106,7 +106,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are per failure mode / goal category plus a handful of machinery states. */
-export const REFLECTION_BACKLOG_MAX_ITEMS = 8;
+const REFLECTION_BACKLOG_MAX_ITEMS = 8;
 const REFLECTION_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: the sibling feeds' seven-day convention, applied to
@@ -115,15 +115,15 @@ const REFLECTION_ITEM_HARD_MAX = 25;
  * week holds on the order of a hundred snapshots — the read cap below
  * covers it with headroom for manual `ashlr reflect` runs.
  */
-export const REFLECTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const REFLECTION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on generatedAt, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a snapshot stamped further
  * ahead than the evaluation time is corrupt evidence.
  */
-export const REFLECTION_FUTURE_SKEW_MS = 60_000;
+const REFLECTION_FUTURE_SKEW_MS = 60_000;
 /** Snapshot files one call may read, newest first by filename stem. */
-export const REFLECTION_MAX_REPORT_FILES = 160;
+const REFLECTION_MAX_REPORT_FILES = 160;
 /** Per-file byte ceiling; snapshots are bounded clusters, tens of KB at most. */
 const REFLECTION_MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** Distinct in-window snapshots a recurrence cell needs before it means anything. */
@@ -133,13 +133,13 @@ export const REFLECTION_MIN_DAYS = 3;
 /** Total recorded failures a recurring mode must sum to across its snapshots. */
 export const REFLECTION_FAILURE_TOTAL_MIN = 6;
 /** Swarms a goal-category cell needs in its latest snapshot before its successRate means anything. */
-export const REFLECTION_CATEGORY_MIN_SWARMS = 3;
+const REFLECTION_CATEGORY_MIN_SWARMS = 3;
 /** Latest-snapshot category successRate below which the category is struggling. */
 export const REFLECTION_CATEGORY_SUCCESS_FLOOR = 0.5;
 /** Terminal swarms the fleet success-rate cell needs before the rate means anything. */
-export const REFLECTION_SUCCESS_MIN_TERMINAL = 6;
+const REFLECTION_SUCCESS_MIN_TERMINAL = 6;
 /** Latest-snapshot terminal successRate below which the fleet itself is struggling. */
-export const REFLECTION_SUCCESS_FLOOR = 0.5;
+const REFLECTION_SUCCESS_FLOOR = 0.5;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Report-recorded strings are unbounded text; flatten, scrub and cap before use. */
@@ -147,7 +147,7 @@ const FIELD_MAX = 96;
 /** The fleet's own repository label: reflection evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface ReflectionReportItemsOptions {
+interface ReflectionReportItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Reports directory override (default: ~/.ashlr/learn/reports — reportsDir() in src/core/learn/store.ts). */

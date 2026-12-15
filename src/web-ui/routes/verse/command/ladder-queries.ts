@@ -14,9 +14,9 @@
 import { optionalQuery } from './surface-data.js';
 import { narrowDecisions } from './ladder-model.js';
 
-export const AUTHORITY_DECISIONS_PATH = '/api/verse/authority/ledger?view=decisions&limit=40';
+const AUTHORITY_DECISIONS_PATH = '/api/verse/authority/ledger?view=decisions&limit=40';
 
-export const DECISIONS_KEY = 'verse-authority-decisions';
+const DECISIONS_KEY = 'verse-authority-decisions';
 
 /** Decisions change once per fleet tick at most; half a minute keeps both surfaces current. */
 export const DECISIONS_POLL_MS = 30_000;

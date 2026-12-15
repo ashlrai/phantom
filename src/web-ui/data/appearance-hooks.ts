@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import { getAppearance, resetAppearance, setAppearance, subscribeAppearance, type Appearance } from './appearance-store.js';
 
-export interface AppearanceControl {
+interface AppearanceControl {
   appearance: Appearance;
   set: (patch: Partial<Appearance>) => void;
   reset: () => void;

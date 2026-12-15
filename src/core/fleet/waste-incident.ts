@@ -14,7 +14,7 @@ import type { WasteRiskProjection } from '../resources/waste-risk.js';
 export const WASTE_INCIDENT_BUS_KIND = 'waste-high';
 const HOUR_MS = 60 * 60 * 1000;
 
-export interface WasteIncidentBody {
+interface WasteIncidentBody {
   kind: string;
   lane: string;
   /** Share of the included allowance projected to go unused, in percent. */

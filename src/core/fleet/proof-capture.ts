@@ -6,7 +6,7 @@ import { runSafeGitSync, type SafeGitTarget } from '../sandbox/safe-git.js';
 import { localProofRef, PROOF_ARTIFACT_MAX_BYTES, proofHash, readProofFile, redactProofText,
   serializeProofEnvelope, type ProofEnvelope } from './proof-envelope.js';
 
-export interface CaptureProofInput {
+interface CaptureProofInput {
   repo: string;
   base: string;
   gitDir: string;

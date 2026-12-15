@@ -9,7 +9,7 @@
  */
 
 /** `gh pr list --json files` caps each PR's list at 100; a full list is unproven. */
-export const GH_FILE_LIST_CAP = 100;
+const GH_FILE_LIST_CAP = 100;
 
 export interface ArmSnapshotRow {
   number: number;
@@ -18,7 +18,7 @@ export interface ArmSnapshotRow {
   files: string[] | null;
 }
 
-export type ArmConflictPrediction =
+type ArmConflictPrediction =
   | { state: 'clear' }
   | { state: 'unknown' }
   | { state: 'predicted-conflict'; with: number[]; shared: string[] };

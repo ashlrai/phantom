@@ -109,7 +109,7 @@ export const WORKTREE_REAP_RECURRING = 3;
  * attempts gives recurring patterns room without letting stale evidence
  * linger (the sibling feeds' 7-day convention).
  */
-export const WORKTREE_REAP_WINDOW_HOURS = 168;
+const WORKTREE_REAP_WINDOW_HOURS = 168;
 /** Bounded tail for the reap journal; a row is ~150 bytes so this covers thousands of attempts. */
 const WORKTREE_REAP_TAIL_BYTES = 512 * 1024;
 /** Journal file name under <runsDir>/queue/, the writer's own constant value (worktrees.ts logRemoval). */
@@ -128,7 +128,7 @@ const MAX_EXAMPLES = 3;
 /** The fleet's own repository label: reap evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface WorktreeReapItemsOptions {
+interface WorktreeReapItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/worktree-reap.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -149,7 +149,7 @@ export interface WorktreeReapItemsOptions {
  * first is the audit→remove recheck working, the second is the reap
  * doing its job.
  */
-export type WorktreeReapKind = 'remove-failed' | 'unsafe-path' | 'unpushed-commits' | 'uncommitted-changes';
+type WorktreeReapKind = 'remove-failed' | 'unsafe-path' | 'unpushed-commits' | 'uncommitted-changes';
 
 /** One validated reap attempt: the worktree it touched, its outcome class and when (epoch ms). */
 export interface WorktreeReapAction {
@@ -162,14 +162,14 @@ export interface WorktreeReapAction {
   atMs: number;
 }
 
-export interface WorktreeReapTally {
+interface WorktreeReapTally {
   /** Sanitized recorded text (a repo or reason label). */
   text: string;
   count: number;
 }
 
 /** One (kind, lane) cell: distinct worktrees the reap could not clear plus the recorded detail the prompt quotes. */
-export interface WorktreeReapCell {
+interface WorktreeReapCell {
   kind: WorktreeReapKind;
   /** Sanitized lane label, or 'unknown' when the jobs ledger recorded none for these jobs. */
   lane: string;

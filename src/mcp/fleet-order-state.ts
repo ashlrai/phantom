@@ -27,11 +27,11 @@ import { listLiveWorkers, type LiveWorkersSnapshot } from '../core/fleet/runs-li
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 /** Newest orders kept, matching the CLI and verse API. */
-export const FLEET_ORDER_STATE_LIMIT = 20;
+const FLEET_ORDER_STATE_LIMIT = 20;
 /** `sinceHours` upper bound, matching the CLI's --since and the API's ?since. */
-export const FLEET_ORDER_STATE_MAX_SINCE_HOURS = 720;
+const FLEET_ORDER_STATE_MAX_SINCE_HOURS = 720;
 /** Per-reader bound: a hung trace or live read degrades instead of stalling the call. */
-export const FLEET_ORDER_STATE_TIMEOUT_MS = 8_000;
+const FLEET_ORDER_STATE_TIMEOUT_MS = 8_000;
 
 export interface FleetOrderStateDeps {
   /** Optional hour window for returned orders: an integer 1..720. Any other

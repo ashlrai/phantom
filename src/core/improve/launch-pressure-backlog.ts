@@ -154,7 +154,7 @@ function fleetRepoName(repo: string): string {
 // Fold — the pressured and unpressured cohorts over the retained outcome window
 // ---------------------------------------------------------------------------
 
-export type LaunchPressureCohortName = 'pressured' | 'unpressured';
+type LaunchPressureCohortName = 'pressured' | 'unpressured';
 
 export interface LaunchPressureTally {
   cohort: LaunchPressureCohortName;
@@ -318,7 +318,7 @@ export function foldLaunchPressureOutcomes(outcomes: readonly RouterOutcome[]): 
 // Signal bars — the recorded-evidence thresholds the cohort contrast must cross
 // ---------------------------------------------------------------------------
 
-export interface LaunchPressureSignals {
+interface LaunchPressureSignals {
   /** The pressured cohort's held-merge rate trails the unpressured cohort's by the recorded gap, both denominators deep enough to compare. */
   merge_gap: boolean;
   /** Recorded finish verdicts show the pressured cohort's no-diff share leading the unpressured cohort's by the recorded gap at the recorded floors. */

@@ -33,12 +33,12 @@ import { markResolved } from './needs-you-actions.js';
 import { actionOf, readableItemTitle } from './needs-you-model.js';
 import { refreshActivity } from './useActivity.js';
 
-export const CLOUD_PREVIEWS_KEY = 'verse-cloud-previews';
+const CLOUD_PREVIEWS_KEY = 'verse-cloud-previews';
 const PREVIEWS_PATH = `${VERSE_CLOUD_PATH}/previews`;
 /** core/devin/devin-api.ts VERSE_DEVIN_PREVIEWS_PATH (that module is server-only). */
 const DEVIN_PREVIEWS_PATH = `${VERSE_DEVIN_PATH}/previews`;
 
-export type DeliveryLane = 'cloud' | 'devin';
+type DeliveryLane = 'cloud' | 'devin';
 
 /** Needs-you item id prefix of each lane's PR rows (cloud-api.ts / devin-api.ts). */
 export const PR_ITEM_PREFIX: Readonly<Record<DeliveryLane, string>> = {
@@ -177,7 +177,7 @@ export function cleanLandable(items: readonly NeedsYouItem[], previews: Readonly
 // Batches
 // ---------------------------------------------------------------------------
 
-export interface BatchContext {
+interface BatchContext {
   toast: (message: string, tone?: 'neutral' | 'success' | 'danger') => void;
   /** Called with the ids that succeeded (the drawer clears them from its selection). */
   onSettled?: (succeeded: readonly string[]) => void;

@@ -42,7 +42,7 @@ export function parseFleetCommsAgentDraftsArgs(args: Record<string, unknown>): C
 /** The parsed filter the tool hands its reader — the shared comms-agent drafts filter. */
 export type FleetCommsAgentDraftsArgs = CommsDraftsFilter;
 
-export interface FleetCommsAgentDraftsDeps {
+interface FleetCommsAgentDraftsDeps {
   /** Comms runs root resolver; defaults to `commsRunsRoot()` — the same root `phm comms-agent` reads. */
   runsDir?: () => string;
   /** Drafts read; defaults to the shared `commsDrafts` projection. Tests inject a bound read or a spy. */
@@ -57,7 +57,7 @@ interface FleetCommsAgentDraftsMeta {
 }
 
 /** The shared drafts union with the MCP envelope metadata on every member. */
-export type FleetCommsAgentDraftsResult = FleetCommsAgentDraftsMeta & (
+type FleetCommsAgentDraftsResult = FleetCommsAgentDraftsMeta & (
   | CommsDraftsResult
   | { status: 'unavailable'; reason: 'comms-agent-drafts-unreadable' }
 );

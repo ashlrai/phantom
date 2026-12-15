@@ -27,7 +27,7 @@ import own from './HistoryPalette.module.css';
 
 export type TerminalPaletteMode = 'history' | 'assist';
 
-export interface HistoryPaletteProps {
+interface HistoryPaletteProps {
   mode: TerminalPaletteMode;
   assistMode: VerseTerminalAssistMode;
   api: PanelTerminalApi;

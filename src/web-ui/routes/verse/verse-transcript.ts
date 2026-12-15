@@ -55,7 +55,7 @@ export function getVerseTranscript(sessionId: string | null): Transcript {
 // ---------------------------------------------------------------------------
 
 /** What a sent message's playbook chip shows ("Playbook: Fix a bug · !fix-bug v3"). */
-export interface MessagePlaybookChip {
+interface MessagePlaybookChip {
   id: string;
   version: number;
   name: string;
@@ -63,7 +63,7 @@ export interface MessagePlaybookChip {
 }
 
 /** The event's `playbook`, if it is well formed (a log written by another build may not be). Pure. */
-export function messagePlaybookChip(value: unknown): MessagePlaybookChip | null {
+function messagePlaybookChip(value: unknown): MessagePlaybookChip | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const v = value as Record<string, unknown>;
   const str = (x: unknown, max: number): x is string => typeof x === 'string' && x.length > 0 && x.length <= max;

@@ -10,7 +10,7 @@ export interface UnreadCounts { leader: number; feed: number }
 export type SeenTimes = Record<keyof UnreadCounts, number>;
 
 /** Beyond this the chip reads "99+". */
-export const UNREAD_DISPLAY_CAP = 99;
+const UNREAD_DISPLAY_CAP = 99;
 
 export function unreadCounts({ leaderLines, feedItems, seen }: {
   leaderLines: readonly Pick<MergedLine, 'at' | 'who' | 'source'>[];

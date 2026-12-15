@@ -107,7 +107,7 @@ import {
 } from './parked-dep-backlog.js';
 
 /** Items one call may emit; the cell set is three aggregates. */
-export const MERGERATE_PARK_MAX_ITEMS = 8;
+const MERGERATE_PARK_MAX_ITEMS = 8;
 const MERGERATE_PARK_ITEM_HARD_MAX = 25;
 /**
  * Release-side wait bar: the writer's saturation fallback is one hourly
@@ -127,11 +127,11 @@ export const MERGERATE_STALL_MIN_DAYS = 2;
  */
 export const MERGERATE_STILL_WAIT_BAR_SECONDS = 24 * 3_600;
 /** The state file's bounded whole-file read — sibling state feeds' 1 MiB. */
-export const MERGERATE_STATE_MAX_BYTES = 1024 * 1024;
+const MERGERATE_STATE_MAX_BYTES = 1024 * 1024;
 /** The state file's path inside the fleet runs dir (restock.py Q + "/mergerate-observed.json"). */
 export const MERGERATE_STATE_RELATIVE = join('queue', 'mergerate-observed.json');
 /** The journal's path at the runs root (restock.py ev() appends it). */
-export const MERGERATE_EVENTS_RELATIVE = 'dispatch-events.log';
+const MERGERATE_EVENTS_RELATIVE = 'dispatch-events.log';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Distinct job ids quoted inside one prompt before the remainder is summarized. */
@@ -152,7 +152,7 @@ const STATE_JOB_KEY = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 // ---------------------------------------------------------------------------
 
 /** The writer's persisted recovery state, shape-validated for the fold. */
-export interface MergerateObservedState {
+interface MergerateObservedState {
   /** job → first-observed-parked epoch ms (the writer's `first` map). */
   first: Map<string, number>;
   /** job → reservation epoch ms (the writer's `reservations` map). */
@@ -165,7 +165,7 @@ export interface MergerateObservedState {
   droppedEntries: number;
 }
 
-export type MergerateStateParse =
+type MergerateStateParse =
   | { state: 'healthy'; observed: MergerateObservedState }
   | { state: 'corrupt'; detail: string };
 
@@ -257,13 +257,13 @@ export function parseMergerateObserved(text: string, nowMs: number): MergerateSt
 // ---------------------------------------------------------------------------
 
 /** One job's worst recorded release wait inside the window. */
-export interface MergerateWait {
+interface MergerateWait {
   job: string;
   waitSeconds: number;
   ms: number;
 }
 
-export interface MergerateJournalFold {
+interface MergerateJournalFold {
   /** In-window unpark-mergerate rows with a usable wait — context total. */
   totalUnparks: number;
   /** Rows whose recorded wait reached the bar — the adverse set. */
@@ -330,7 +330,7 @@ export function foldMergerateUnparks(
 }
 
 /** One currently-tracked parked job's recorded wait, sorted material for prompts. */
-export interface ParkedWait {
+interface ParkedWait {
   job: string;
   waitMs: number;
   firstMs: number;
@@ -396,7 +396,7 @@ function waitText(seconds: number): string {
 }
 
 /** One wait record quoted inside a prompt — job id plus seconds waited. */
-export interface WaitQuote {
+interface WaitQuote {
   job: string;
   waitSeconds: number;
 }
@@ -484,7 +484,7 @@ function corruptPrompt(detail: string, repo: string): string {
   ].join('\n');
 }
 
-export interface MergerateParkItemsOptions {
+interface MergerateParkItemsOptions {
   /** Backlog target in owner/name form; the journals describe the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/dispatch-events.log). */

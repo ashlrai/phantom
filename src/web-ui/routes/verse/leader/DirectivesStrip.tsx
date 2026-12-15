@@ -29,7 +29,7 @@ export const DIRECTIVE_MAX = OPERATOR_DIRECTIVE_MAX;
 /** The counter turns to a warning at this share of the limit. */
 const DIRECTIVE_NEAR = 0.9;
 
-export interface DirectivesStripProps {
+interface DirectivesStripProps {
   read: OptionalRead<DirectiveChip[]> | undefined;
   actions: SurfaceActions;
   /** The inline add box is open (the panel opens it for ⌘K "Add Leader directive…"). */

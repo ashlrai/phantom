@@ -112,9 +112,9 @@ export const QUEUE_REROUTE_OUTCOMES_MAX_CELLS = 128;
  * allowance today, so the cap only bounds a pathological ledger or
  * future vocabulary growth, never the honest reasons.
  */
-export const QUEUE_REROUTE_REASON_MAX = 16;
+const QUEUE_REROUTE_REASON_MAX = 16;
 
-export interface QueueRerouteReasonTally {
+interface QueueRerouteReasonTally {
   /** The recorded `queue_reroute_reasons` code verbatim in the bounded lowercase shape. */
   reason: string;
   /** Outcomes in the cell whose standing receipt recorded this reason code. */

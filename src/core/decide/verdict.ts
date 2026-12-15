@@ -22,9 +22,9 @@ import { decide, readChoiceAnswer, readNoulAnswer } from './decide.js';
 import { JUDGE_VERDICTS, RED_TEAM_SEVERITIES, TASTE_VERDICTS } from './registry.js';
 import type { Decision, DecisionCallOptions } from './types.js';
 
-export type JudgeVerdictLabel = (typeof JUDGE_VERDICTS)[number];
-export type TasteVerdictLabel = (typeof TASTE_VERDICTS)[number];
-export type RedTeamSeverityLabel = (typeof RED_TEAM_SEVERITIES)[number];
+type JudgeVerdictLabel = (typeof JUDGE_VERDICTS)[number];
+type TasteVerdictLabel = (typeof TASTE_VERDICTS)[number];
+type RedTeamSeverityLabel = (typeof RED_TEAM_SEVERITIES)[number];
 
 /** Judge replies can be long transcripts; the verdict lives at the end. */
 const MAX_REPLY_CHARS = 6_000;

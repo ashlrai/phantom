@@ -34,7 +34,7 @@ const EVIDENCE_OUTCOMES = new Set<string>([...ROW_OUTCOMES, 'expired']);
  * earliest wall-clock bound for the evidenced post, fixed by the report that
  * first proved it and carried verbatim — never re-derived from a later mtime.
  */
-export type BusScatterRetryEvidencePost =
+type BusScatterRetryEvidencePost =
   | { status: 'posted'; cursor: number; at?: number }
   | { status: 'none' }
   | { status: 'unknown'; at?: number };
@@ -70,7 +70,7 @@ export interface BusScatterRetryReport extends Omit<BusScatterReport, 'schema' |
 interface PriorEvidence { envelope: BusEnvelope; outcome: string; post: PriorPost }
 interface PendingRow { envelope: BusEnvelope; post: PriorPost }
 
-export interface BusScatterRetrySelection {
+interface BusScatterRetrySelection {
   retained: BusEnvelope[];
   pending: PendingRow[];
   /** Rows already proven expired; carried so emitted evidence stays cumulative. */
@@ -79,7 +79,7 @@ export interface BusScatterRetrySelection {
   prior: ReadonlyMap<string, PriorEvidence>;
 }
 
-export type BusScatterRetryParse = { ok: true; selection: BusScatterRetrySelection } | { ok: false };
+type BusScatterRetryParse = { ok: true; selection: BusScatterRetrySelection } | { ok: false };
 
 function plain(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object' || isProxy(value) || Array.isArray(value)) return false;
@@ -129,7 +129,7 @@ function evidencePost(value: unknown, required: boolean): PriorPost | null {
  * refuses the selection rather than guessing. The report never decides
  * anything else.
  */
-export function validateBusScatterRetryReport(report: unknown, requests: BusEnvelope[],
+function validateBusScatterRetryReport(report: unknown, requests: BusEnvelope[],
   reportMtimeMs?: number): BusScatterRetryParse {
   if (!plain(report) || requests.length < 1) return { ok: false };
   const schema = field(report, 'schema');

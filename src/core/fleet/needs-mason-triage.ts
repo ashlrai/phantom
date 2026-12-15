@@ -1,6 +1,6 @@
 import type { NeedsMasonItem } from './needs-mason-resolve.js';
 
-export type NeedsTriageClass = 'hard-limit' | 'auto';
+type NeedsTriageClass = 'hard-limit' | 'auto';
 export type HardLimit = 'secrets' | 'money' | 'outside-send' | 'destroy-data' | 'authority' | 'unrecognized';
 
 // Ordered deliberately: the first matching hard limit wins. Word boundaries

@@ -27,9 +27,9 @@ export const VERSE_FLEET_POOL_REACH_PATH = '/api/verse/fleet/runtime-identity/po
 /** The Computers panel: the same rows as `phm nodes --json`. */
 export const VERSE_FLEET_NODES_PATH = '/api/verse/fleet/runtime-identity/nodes';
 /** The fleet map badge: the same plan as `phm nodes plan --json`. */
-export const VERSE_FLEET_NODES_PLAN_PATH = '/api/verse/fleet/runtime-identity/nodes-plan';
+const VERSE_FLEET_NODES_PLAN_PATH = '/api/verse/fleet/runtime-identity/nodes-plan';
 
-export interface FleetHostReachApiDeps {
+interface FleetHostReachApiDeps {
   tailnetDeps?: TailnetPeersDeps;
   poolDeps?: PoolReachDeps;
   nodesDeps?: NodesViewDeps;

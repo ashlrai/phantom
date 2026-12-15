@@ -27,9 +27,9 @@ import {
   type AgentOsLocalContainerLimitsV1,
 } from './agent-os-local-container-policy.js';
 
-export const AGENT_OS_OBSERVATION_ISOLATION_PROTOCOL_V2 =
+const AGENT_OS_OBSERVATION_ISOLATION_PROTOCOL_V2 =
   'ashlr-agent-os-observation-isolation-v2' as const;
-export const AGENT_OS_OBSERVATION_ISOLATION_SIGNATURE_ALGORITHM_V2 = 'ed25519' as const;
+const AGENT_OS_OBSERVATION_ISOLATION_SIGNATURE_ALGORITHM_V2 = 'ed25519' as const;
 const AGENT_OS_OBSERVATION_ISOLATION_MAX_ATTESTATION_LIFETIME_MS_V2 = 5 * 60_000;
 const AGENT_OS_OBSERVATION_ISOLATION_MAX_FUTURE_SKEW_MS_V2 = 5_000;
 const AGENT_OS_OBSERVATION_ISOLATION_MAX_DEADLINE_KILL_LAG_MS_V2 = 5_000;
@@ -151,7 +151,7 @@ export interface AgentOsObservationIsolationVerifierV2 {
   }>): boolean;
 }
 
-export type AgentOsObservationIsolationReasonV2 =
+type AgentOsObservationIsolationReasonV2 =
   | 'attestation-verified'
   | 'invalid-attestation'
   | 'invalid-expected-bindings'
@@ -168,7 +168,7 @@ export type AgentOsObservationIsolationReasonV2 =
   | 'prepare-link-mismatch'
   | 'phase-time-invalid';
 
-export interface AgentOsObservationIsolationInspectionV2 {
+interface AgentOsObservationIsolationInspectionV2 {
   schemaVersion: 2;
   mode: 'agent-os-observation-isolation-inspection-v2';
   state: 'verified' | 'withheld';

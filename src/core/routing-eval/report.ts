@@ -11,8 +11,8 @@ import type { InferenceTier } from '../routing/tiers.js';
 import { complexityPathIsTier1, routeComplexity, stubModelClient } from './bind.js';
 import { FRONTIER_EVAL_PRICE_TABLE, frontierEstimateMicros } from './prices.js';
 
-export const ROUTING_EVAL_CORPUS_SCHEMA = 'phantom-routing-eval-corpus/v1';
-export const ROUTING_EVAL_REPORT_SCHEMA = 'phantom-routing-eval/v1';
+const ROUTING_EVAL_CORPUS_SCHEMA = 'phantom-routing-eval-corpus/v1';
+const ROUTING_EVAL_REPORT_SCHEMA = 'phantom-routing-eval/v1';
 
 const MAX_OUTPUT_TOKENS = 100_000;
 
@@ -22,24 +22,24 @@ export interface RoutingEvalTask extends ComplexityRouteInput {
   assumedOutputTokens: number;
 }
 
-export interface RoutingEvalCorpus {
+interface RoutingEvalCorpus {
   schema: typeof ROUTING_EVAL_CORPUS_SCHEMA;
   tasks: RoutingEvalTask[];
 }
 
-export interface RoutingEvalMismatch {
+interface RoutingEvalMismatch {
   id: string;
   expectedTier: InferenceTier;
   actualTier: InferenceTier;
   reasons: ComplexityEscalationReason[];
 }
 
-export interface RoutingEvalInvariantViolation {
+interface RoutingEvalInvariantViolation {
   id: string;
   detail: string;
 }
 
-export interface RoutingEvalReport {
+interface RoutingEvalReport {
   schema: typeof ROUTING_EVAL_REPORT_SCHEMA;
   fixtureCount: number;
   routedLocal: number;

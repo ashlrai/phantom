@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import { TextDecoder } from 'node:util';
 
-export type AutoMergeCanaryPatchClass = 'docs-only' | 'rejected';
+type AutoMergeCanaryPatchClass = 'docs-only' | 'rejected';
 
-export type AutoMergeCanaryReason =
+type AutoMergeCanaryReason =
   | 'eligible docs-only staged patch'
   | 'eligible docs-only committed patch'
   | 'invalid inspector input'
@@ -29,7 +29,7 @@ export type AutoMergeCanaryReason =
   | 'file change has no content lines'
   | 'staged patch exceeds classifier limits';
 
-export interface AutoMergeCanaryClassification {
+interface AutoMergeCanaryClassification {
   eligible: boolean;
   reason: AutoMergeCanaryReason;
   fileCount: number;
@@ -41,7 +41,7 @@ export interface AutoMergeCanaryClassification {
   baseCommitOid: string | null;
 }
 
-export type AutoMergeCanaryCommittedOutcome =
+type AutoMergeCanaryCommittedOutcome =
   | 'eligible'
   | 'policy-rejected'
   | 'inspection-failed';
@@ -76,7 +76,7 @@ export type AutoMergeCanaryGitRunner = (
   invocation: AutoMergeCanaryGitInvocation,
 ) => AutoMergeCanaryGitRunResult;
 
-export interface AutoMergeCanaryCommittedInspectorOptions {
+interface AutoMergeCanaryCommittedInspectorOptions {
   /** Test seam; production callers use the fixed bounded runner. */
   runGit?: AutoMergeCanaryGitRunner;
   /** May only tighten the production deadline. */

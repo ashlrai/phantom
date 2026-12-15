@@ -117,7 +117,7 @@ const MIGRATION_REASON_PREFIX = 'migration:';
 /** noteSendFailure's recorded reason: `send failed ${failures} times`. */
 const SEND_FAILURE_REASON = /^send failed \d+ times$/;
 
-export interface CommsRequestsItemsOptions {
+interface CommsRequestsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Store override (default: join(homeDir, '.ashlr', 'comms', 'requests.jsonl')). */
@@ -251,7 +251,7 @@ export function parseCommsRequestText(text: string): { rows: CommsRequestRow[]; 
 }
 
 /** The adverse classes an expired row can evidence. */
-export type CommsRequestCellClass = 'unanswered' | 'never-sent' | 'send-failures' | 'unclassified';
+type CommsRequestCellClass = 'unanswered' | 'never-sent' | 'send-failures' | 'unclassified';
 
 /**
  * Pure: classify one 'expired' row, or null when the row is designed
@@ -268,7 +268,7 @@ export function classifyExpiredRequest(row: CommsRequestRow): { cls: CommsReques
 }
 
 /** One evidence cell's tally: every adverse expiry on one (kind, class[, reason]). */
-export interface CommsRequestCell {
+interface CommsRequestCell {
   kind: string;
   cls: CommsRequestCellClass;
   /** Normalized expiredReason for 'unclassified' cells ('' otherwise). */

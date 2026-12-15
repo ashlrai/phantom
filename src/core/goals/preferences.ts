@@ -1,10 +1,10 @@
 /** Operator preferences, not signed authority. null explicitly removes a preference limit. */
-export const GOAL_PREFERENCE_KEYS = [
+const GOAL_PREFERENCE_KEYS = [
   'maxOpenGoals', 'maxNewGoalsPerDay', 'maxGoalProposalsPerMemo', 'maxGoalsPerConductorCycle',
 ] as const;
 export type GoalPreferenceKey = typeof GOAL_PREFERENCE_KEYS[number];
 export type GoalPreferenceConfig = Partial<Record<GoalPreferenceKey, number | null>>;
-export const GOAL_PREFERENCE_DEFAULTS = Object.freeze({
+const GOAL_PREFERENCE_DEFAULTS = Object.freeze({
   maxOpenGoals: 4, maxNewGoalsPerDay: 3, maxGoalProposalsPerMemo: 3, maxGoalsPerConductorCycle: 3,
 });
 /** Transport limits remain finite even when an operator removes a business preference. */
@@ -15,7 +15,7 @@ export interface ResolvedGoalPreferences extends Record<GoalPreferenceKey, numbe
   errors: string[];
   protocol: typeof GOAL_MEMO_PROTOCOL;
 }
-export type GoalPreferenceParse =
+type GoalPreferenceParse =
   | { ok: true; preferences: GoalPreferenceConfig }
   | { ok: false; errors: string[] };
 

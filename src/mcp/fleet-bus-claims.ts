@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-claims-mcp.js';
 
 export type FleetBusClaimsArgs = AgentBusClaimsArgs;
-export type FleetBusClaimsDeps = AgentBusClaimsDeps;
-export type FleetBusClaimsResult = AgentBusClaimsResult;
+type FleetBusClaimsDeps = AgentBusClaimsDeps;
+type FleetBusClaimsResult = AgentBusClaimsResult;
 
 /** Validate MCP arguments into the shared claims listing — the shared core parser. */
 export function parseFleetBusClaimsArgs(args: Record<string, unknown>): FleetBusClaimsArgs | null {

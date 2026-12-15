@@ -137,7 +137,7 @@ function durationText(seconds: number): string {
   return hours >= 48 ? `${(seconds / 86_400).toFixed(1)} days` : `${hours.toFixed(1)} hours`;
 }
 
-export type CiMetricsCell =
+type CiMetricsCell =
   | { kind: 'recovery-absent'; repo: string; entry: CiMetricEntry }
   | { kind: 'ttg-slow'; repo: string; entry: CiMetricEntry }
   | { kind: 'metrics-stale'; generatedAt: string; ageMs: number };

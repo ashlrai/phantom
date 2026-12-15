@@ -1,9 +1,9 @@
 import type { AgentBusReceipt } from '../fleet-bus/agent-bus-queries.js';
 import { channelKey, KNOWN_CHANNELS, type ChannelKey } from './fleet-channels-model.js';
 
-export type MirrorTone = 'ok' | 'warn' | 'none';
-export type BusState = 'available' | 'unavailable' | 'loading';
-export interface ChannelMirror { inbox: number; mirrored: number; tone: MirrorTone; text: string }
+type MirrorTone = 'ok' | 'warn' | 'none';
+type BusState = 'available' | 'unavailable' | 'loading';
+interface ChannelMirror { inbox: number; mirrored: number; tone: MirrorTone; text: string }
 
 // Wire names are defined by INBOUND_CHANNELS in channel-envelope.ts.
 const busChannels: Record<string, ChannelKey | undefined> = {

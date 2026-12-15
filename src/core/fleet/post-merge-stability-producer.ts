@@ -38,7 +38,7 @@ export interface StableWindowProductionResult {
   witnessesRecorded: number;
 }
 
-export type StabilityCohortWriter = (input: PostMergeStabilityCohortInput) => PostMergeStabilityWriteResult;
+type StabilityCohortWriter = (input: PostMergeStabilityCohortInput) => PostMergeStabilityWriteResult;
 
 function canonicalTimestamp(value: number): string | null {
   if (!Number.isSafeInteger(value) || value < 0) return null;

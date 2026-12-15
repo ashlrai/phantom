@@ -27,10 +27,10 @@ import {
 import { VerseMutationLockedError } from '../verse-queries.js';
 
 /** The long-poll's server-side wait (the route caps it at 20 s). */
-export const COMPUTER_POLL_WAIT_MS = 20_000;
+const COMPUTER_POLL_WAIT_MS = 20_000;
 
 /** The relay's refusal when a result arrives after the command timed out. */
-export const COMMAND_GONE_CODE = 'VERSE_COMPUTER_COMMAND_GONE';
+const COMMAND_GONE_CODE = 'VERSE_COMPUTER_COMMAND_GONE';
 
 export interface ComputerApi {
   /** The long-poll. Resolves `{ commands: [] }` after the server's wait. */
@@ -53,7 +53,7 @@ async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promi
   return result;
 }
 
-export function isCommandGone(err: unknown): boolean {
+function isCommandGone(err: unknown): boolean {
   return err instanceof ApiError && err.status === 404 && err.code === COMMAND_GONE_CODE;
 }
 

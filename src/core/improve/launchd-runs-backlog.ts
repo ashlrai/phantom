@@ -90,20 +90,20 @@ import { scrubSecrets } from '../util/scrub.js';
 export const LAUNCHD_RUNS_BACKLOG_MAX_ITEMS = 8;
 const LAUNCHD_RUNS_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
-export const LAUNCHD_RUNS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const LAUNCHD_RUNS_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on sample timestamps, same convention the sibling folds tolerate. */
 const LAUNCHD_RUNS_FUTURE_SKEW_MS = 60_000;
 /** Adverse records a label needs inside the window before it counts as recurring. */
-export const LAUNCHD_RUNS_MIN_ROWS = 3;
+const LAUNCHD_RUNS_MIN_ROWS = 3;
 /** Distinct UTC days those records must span — recurring means recorded across days. */
-export const LAUNCHD_RUNS_MIN_DAYS = 2;
+const LAUNCHD_RUNS_MIN_DAYS = 2;
 /**
  * Bounded tail for the sample journal. Rows run ~120 bytes, so 512 KiB
  * covers several thousand samples — far past a week of Eng Ops ticks;
  * a contract-violating larger file still folds its newest rows flagged
  * as a lower bound.
  */
-export const LAUNCHD_RUNS_TAIL_BYTES = 512 * 1024;
+const LAUNCHD_RUNS_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Ledger-recorded label text is unbounded; flatten, scrub and cap before use. */
@@ -113,7 +113,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** The writer's launchd-label contract (LABEL_RE in src/core/autofix/launchd.ts). */
 const LABEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,200}$/;
 
-export interface LaunchdRunsItemsOptions {
+interface LaunchdRunsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding ledger/launchd-runs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -129,7 +129,7 @@ export interface LaunchdRunsItemsOptions {
 }
 
 /** One validated launchd-runs.jsonl row: a single launchd run sample for one label. */
-export interface LaunchdRunSample {
+interface LaunchdRunSample {
   atMs: number;
   utcDay: string;
   label: string;
@@ -139,7 +139,7 @@ export interface LaunchdRunSample {
 }
 
 /** One label's in-window sample fold: the recurring-instability cell the prompt quotes. */
-export interface LaunchdRunCell {
+interface LaunchdRunCell {
   label: string;
   /** Valid in-window samples recorded for the label. */
   samples: number;

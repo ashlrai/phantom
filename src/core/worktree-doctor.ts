@@ -9,9 +9,9 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 export const WORKTREE_DOCTOR_SCHEMA = 'phm.doctor.worktree/1';
 
-export type ToolState = 'ok' | 'missing' | 'broken';
+type ToolState = 'ok' | 'missing' | 'broken';
 
-export interface WorktreeCheck {
+interface WorktreeCheck {
   state: ToolState;
   /** One plain sentence. */
   detail: string;
@@ -20,17 +20,17 @@ export interface WorktreeCheck {
 }
 
 /** One line of bridge-source-repair.jsonl, trimmed to what a person needs. */
-export interface RepairLogEntry {
+interface RepairLogEntry {
   at: string | null;
   /** probe = tools already worked; repaired / failed / skipped = the self-heal ran. */
   event: string;
   reason: string | null;
 }
 
-export type LockMatch = 'match' | 'mismatch' | 'unknown';
+type LockMatch = 'match' | 'mismatch' | 'unknown';
 
 /** The checkout whose node_modules the fleet copies into every worktree. Everything is read-only and unknown when unreadable. */
-export interface SourceReport {
+interface SourceReport {
   path: string | null;
   branch: string | null;
   /** Commits on origin/master that the source checkout does not have. */
@@ -41,7 +41,7 @@ export interface SourceReport {
   repairLog: RepairLogEntry[];
 }
 
-export interface WorktreeRepair {
+interface WorktreeRepair {
   ran: boolean;
   ok: boolean;
   /** One plain sentence about what happened. */
@@ -128,7 +128,7 @@ export function readRepairLog(source: string, probe: WorktreeProbe, limit = 5): 
   return entries.slice(-limit);
 }
 
-export function inspectSource(root: string, probe: WorktreeProbe): SourceReport {
+function inspectSource(root: string, probe: WorktreeProbe): SourceReport {
   const path = findSource(root, probe);
   if (!path) return { path: null, branch: null, behind: null, lock: 'unknown', repairLog: [] };
   const branch = probe.git(['rev-parse', '--abbrev-ref', 'HEAD'], path) || null;

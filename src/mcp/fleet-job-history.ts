@@ -17,9 +17,9 @@ import { jobPathHistory, JOB_LIMIT_MAX, JOB_SCAN_BOUND, validJobId } from '../co
 import { sanitizePublicJson } from '../core/util/public-json.js';
 
 export const MAX_FLEET_JOB_HISTORY = JOB_LIMIT_MAX;
-export const DEFAULT_FLEET_JOB_HISTORY = 20;
+const DEFAULT_FLEET_JOB_HISTORY = 20;
 /** Fixed scan ref: the planner asks about landed work, so only origin/master counts. */
-export const FLEET_JOB_HISTORY_REF = 'origin/master';
+const FLEET_JOB_HISTORY_REF = 'origin/master';
 
 export interface FleetJobHistoryArgs {
   /** Exact case-sensitive fleet job id; matched against bridge(…) subjects only. */
@@ -28,11 +28,11 @@ export interface FleetJobHistoryArgs {
   limit: number;
 }
 
-export interface FleetJobHistoryDeps {
+interface FleetJobHistoryDeps {
   read?: typeof jobPathHistory;
 }
 
-export interface FleetJobHistoryV1 {
+interface FleetJobHistoryV1 {
   schemaVersion: 1;
   snapshotKind: 'local-persisted';
   authority: 'none';

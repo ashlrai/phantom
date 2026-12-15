@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { scrubSecrets } from '../../util/scrub.js';
 
 export const AGENT_APP_CAPABILITIES = ['launchTask', 'listSessions', 'readSession', 'sendMessage', 'readUsage'] as const;
-export type AgentAppCapability = (typeof AGENT_APP_CAPABILITIES)[number];
+type AgentAppCapability = (typeof AGENT_APP_CAPABILITIES)[number];
 export type AgentAppProvider = 'codex' | 'claude' | 'devin' | 'grok' | 'cursor';
 
 export type AgentAppResult<T> = { ok: true; value: T } | { ok: false; code: string; error: string };
@@ -18,9 +18,9 @@ export interface AgentAppSession {
   model: string | null; updatedAt: string | null; output: string | null; untrusted: true;
 }
 
-export interface AgentAppUsage { adapter: string; text: string | null; untrusted: true }
+interface AgentAppUsage { adapter: string; text: string | null; untrusted: true }
 
-export interface AgentAppDescriptor {
+interface AgentAppDescriptor {
   id: string; provider: AgentAppProvider; surface: 'cli' | 'desktop';
   /** null when availability needs a live probe (desktop grants). */
   available: boolean | null; reason: string | null;
@@ -60,7 +60,7 @@ export function invalidInput(input: { prompt?: string; model?: string; cwd?: str
 export const stopEngaged = (probe: () => boolean): boolean => { try { return probe() !== false; } catch { return true; } };
 
 // Local ledger of CLI sessions this surface started, so status/output reads need no provider list API.
-export interface AgentAppLedgerRow { adapter: string; sessionId: string; status: AgentAppSession['status']; model: string | null; updatedAt: string; output: string | null }
+interface AgentAppLedgerRow { adapter: string; sessionId: string; status: AgentAppSession['status']; model: string | null; updatedAt: string; output: string | null }
 
 export function defaultAgentAppLedgerPath(): string {
   const configured = process.env['ASHLR_HOME'];

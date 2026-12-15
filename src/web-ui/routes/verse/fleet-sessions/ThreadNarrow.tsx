@@ -46,7 +46,7 @@ export function narrowKey(event: KeyboardEvent<HTMLElement>, root: HTMLElement |
   return true;
 }
 
-export interface ThreadNarrowBarProps {
+interface ThreadNarrowBarProps {
   /** Every entry of the conversation, shown or not. */
   entries: readonly NarrowEntry[];
   /** How many of them the narrowing leaves. */

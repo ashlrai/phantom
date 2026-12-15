@@ -18,7 +18,7 @@ import type { VerseEngine } from '../../../data/api-types.js';
 import { ContextRingGlyph, describeContext } from '../ContextMeter.js';
 import styles from './composer.module.css';
 
-export interface ContextRingProps {
+interface ContextRingProps {
   contextTokens: number | null;
   contextWindow: number | null;
   autoCompactAt: number | null;

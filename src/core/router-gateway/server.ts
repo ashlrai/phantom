@@ -42,12 +42,12 @@ export function ensureRouterGatewayToken(path = routerGatewayTokenPath()): strin
   return value;
 }
 
-export interface RouterGatewayHandlers {
+interface RouterGatewayHandlers {
   complete(req: RoutedCompletionRequest): Promise<RoutedCompletionResult>;
   models(): Promise<RouterModelEntry[]>;
 }
 
-export interface RouterGatewayServerOptions {
+interface RouterGatewayServerOptions {
   port: number;
   token: string;
   maxConcurrent: number;

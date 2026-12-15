@@ -30,7 +30,7 @@ import type { RoutingTask } from './types.js';
 export type DelegationLaneClass = 'frontier' | 'cheap';
 
 /** Stages whose output is judgment; they may never run on cheap lanes. */
-export const JUDGMENT_STAGES: readonly DelegationStage[] = ['plan', 'verify'];
+const JUDGMENT_STAGES: readonly DelegationStage[] = ['plan', 'verify'];
 
 /** The lane class each stage defaults to under this policy. */
 export const STAGE_LANE_CLASS: Readonly<Record<DelegationStage, DelegationLaneClass>> = Object.freeze({
@@ -52,7 +52,7 @@ export const DELEGATION_DOCTRINE =
   'Delegate only the stage that is the actual bottleneck — judgment stages never move ' +
   'to cheap lanes, and no stage escalates to frontier unless it is the constraint.';
 
-export function isDelegationStage(value: unknown): value is DelegationStage {
+function isDelegationStage(value: unknown): value is DelegationStage {
   return typeof value === 'string' && (DELEGATION_STAGES as readonly string[]).includes(value);
 }
 
@@ -82,7 +82,7 @@ export function delegationStageForSwarmPhase(phase: SwarmPhaseName): DelegationS
   return phase === 'verify' || phase === 'review' ? 'verify' : 'implement';
 }
 
-export interface StageDelegation {
+interface StageDelegation {
   stage: DelegationStage;
   /** Policy lane class for the stage; never reassignable by the caller. */
   laneClass: DelegationLaneClass;

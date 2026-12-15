@@ -98,7 +98,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Insight kinds that become work. 'verification-gap' already becomes fleet tasks; 'win' is not a problem. */
 const EMITTED_KINDS: ReadonlySet<ReasoningInsightKind> = new Set(['struggle', 'loop', 'uncertainty', 'backtrack']);
 
-export interface ReasoningInsightItemsOptions {
+interface ReasoningInsightItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /**

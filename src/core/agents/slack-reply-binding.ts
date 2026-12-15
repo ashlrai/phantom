@@ -22,7 +22,7 @@ export interface SentReceipt {
   ts?: string;
 }
 
-export type SlackReplyVerdict = 'answered' | 'unanswered' | 'uncertain' | 'unverified';
+type SlackReplyVerdict = 'answered' | 'unanswered' | 'uncertain' | 'unverified';
 
 export interface SlackReplyBinding {
   /** One entry per distinct keyed request whose exact reply key has a consistent `sent` receipt. */

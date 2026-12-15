@@ -13,7 +13,7 @@ export const JOB_COVERAGE_SCHEMA = 'jobs.coverage.v1';
 /** Log tail read per job; the result object is the last line. */
 const LOG_TAIL_BYTES = 1_048_576;
 
-export interface JobUsage {
+interface JobUsage {
   /** Null when the agent CLI printed only a total (Codex). */
   input_tokens: number | null; output_tokens: number | null; cache_read_input_tokens: number | null; cache_creation_input_tokens: number | null;
   /** Sum of the counts above, or the printed total. */
@@ -91,7 +91,7 @@ export function parseCodexUsage(text: string): JobUsage | null {
 /** Usage printed at the end of a finished job's log by either agent CLI; null when it printed none. */
 export const parseJobUsage = (text: string): JobUsage | null => parseClaudeUsage(text) ?? parseCodexUsage(text);
 
-export interface JobsTokens {
+interface JobsTokens {
   schema: typeof JOB_TOKENS_SCHEMA; version: 1; lane: string; window_hours: number; known: boolean;
   /** Finished jobs in the window. */
   jobs: number;
@@ -148,7 +148,7 @@ export async function buildJobsTokens(lines: Iterable<string>, root: string, lan
   return report;
 }
 
-export interface CostRow {
+interface CostRow {
   /** Lane or model, per `by`. */
   key: string;
   jobs: number; measured: number;
@@ -190,7 +190,7 @@ function rollup(runs: YieldRun[], measured: Map<YieldRun, Measured>): Omit<CostR
   };
 }
 
-export interface JobsCost {
+interface JobsCost {
   schema: typeof JOB_COST_SCHEMA; version: 1; window_hours: number; by: 'lane' | 'model'; known: boolean;
   total: CostRow;
   rows: CostRow[];
@@ -229,7 +229,7 @@ export function jobsTokensLines(report: JobsTokens): string[] {
   ];
 }
 
-export interface CoverageRow {
+interface CoverageRow {
   /** Lane name, or `all` for the total row. */
   lane: string;
   jobs: number; measured: number;
@@ -240,7 +240,7 @@ export interface CoverageRow {
   merged: number; merged_measured: number;
 }
 
-export interface JobsCoverage {
+interface JobsCoverage {
   schema: typeof JOB_COVERAGE_SCHEMA; version: 1; window_hours: number; known: boolean;
   total: CoverageRow;
   lanes: CoverageRow[];

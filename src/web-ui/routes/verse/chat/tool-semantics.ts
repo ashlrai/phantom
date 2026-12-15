@@ -52,7 +52,7 @@ export interface CommandFacts {
   exitCode: number | null;
 }
 
-export interface WrittenContent {
+interface WrittenContent {
   path: string;
   text: string;
 }
@@ -83,7 +83,7 @@ export interface ToolFacts {
   task: TaskFacts | null;
 }
 
-export interface WebFacts {
+interface WebFacts {
   /** `search` = the argument is a query; `fetch` = an address. */
   mode: 'search' | 'fetch';
   query: string | null;
@@ -91,7 +91,7 @@ export interface WebFacts {
   domain: string | null;
 }
 
-export interface TaskFacts {
+interface TaskFacts {
   /** The short description the agent gave the subagent. */
   description: string | null;
   /** The subagent's type/name, when the call names one. */
@@ -271,12 +271,12 @@ function diffForCreate(path: string, content: string): string {
 export const MAX_FACT_TEXT_CHARS = 200_000;
 
 /** Truncate with the same sentence `CommandOutput` uses, so the UI reads as one. */
-export function capFactText(text: string): string {
+function capFactText(text: string): string {
   if (text.length <= MAX_FACT_TEXT_CHARS) return text;
   return `${text.slice(0, MAX_FACT_TEXT_CHARS)}\n… (${text.length - MAX_FACT_TEXT_CHARS} more characters not shown)`;
 }
 
-export interface ToolCallInput {
+interface ToolCallInput {
   name: string;
   input: unknown;
   result: { output: string; isError: boolean } | null;

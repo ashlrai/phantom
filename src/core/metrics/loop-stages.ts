@@ -20,7 +20,7 @@ const WORDS: Record<StageName, string> = {
   pr_to_merged: 'PR to merged', merged_to_released: 'merged to released',
 };
 
-export interface StageStats {
+interface StageStats {
   stage: StageName;
   /** Jobs with both timestamps in order. */
   known: number;

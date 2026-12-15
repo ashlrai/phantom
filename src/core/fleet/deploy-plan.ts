@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { lstat, readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 
-export interface DeployPlanFile {
+interface DeployPlanFile {
   repoPath: string;
   livePath: string;
   repoSha256: string;

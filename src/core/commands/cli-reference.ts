@@ -4,7 +4,7 @@ import type { CommandRow } from './catalog.js';
 
 export const CLI_REFERENCE_PATH = 'docs/CLI-REFERENCE.md';
 
-export interface CliReferenceReport {
+interface CliReferenceReport {
   schema: 'phantom.cli-reference.v1';
   ok: boolean;
   check: boolean;
@@ -20,8 +20,8 @@ export interface CliReferenceReport {
 /** Placeholder the generator writes when a fleet verb's source has no one-line help. */
 export const NO_HELP_TEXT = (verb: string): string => `Summary not registered; run phm ${verb} --help for details.`;
 /** The command groups whose every verb must appear on the page, with a JSON form. */
-export const VERB_GROUPS = ['fleet', 'leader', 'host'] as const;
-export interface RegisteredVerb { group: string; verb: string; cmd: string; help: boolean }
+const VERB_GROUPS = ['fleet', 'leader', 'host'] as const;
+interface RegisteredVerb { group: string; verb: string; cmd: string; help: boolean }
 
 /** Each verb named by a registered usage: `leader say|thread [--json]` names say and thread. */
 export function registeredVerbs(rows: readonly CommandRow[]): RegisteredVerb[] {

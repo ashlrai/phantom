@@ -102,20 +102,20 @@ import {
 } from './telemetry-quality-backlog.js';
 
 /** Items one call may emit; use cells are bounded by the limit and hard cap. */
-export const DECISION_BACKLOG_MAX_ITEMS = 8;
+const DECISION_BACKLOG_MAX_ITEMS = 8;
 const DECISION_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling telemetry feeds anchor on. */
-export const DECISION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const DECISION_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on journal timestamps, same convention the sibling folds tolerate. */
 const DECISION_FUTURE_SKEW_MS = 60_000;
 /** In-window decisions a use needs before its unknown share means anything. */
-export const DECISION_MIN_CALLS = 10;
+const DECISION_MIN_CALLS = 10;
 /** "unknown" rows a use needs in-window before recurrence is claimed. */
-export const DECISION_MIN_UNKNOWNS = 4;
+const DECISION_MIN_UNKNOWNS = 4;
 /** Unknowns must be at least this share of the cell's calls — half or more could not be decided. */
-export const DECISION_MIN_UNKNOWN_SHARE = 0.5;
+const DECISION_MIN_UNKNOWN_SHARE = 0.5;
 /** Distinct UTC days the calls must span — recurring means recorded across days. */
-export const DECISION_MIN_DAYS = 2;
+const DECISION_MIN_DAYS = 2;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded strings are untrusted text; flatten, scrub and cap before use. */
@@ -127,7 +127,7 @@ export const DECISION_UNLABELED_USE = '(unlabeled use)';
 /** Distinct model attributions tracked per use before the rest is summarized. */
 const MODEL_SAMPLES_MAX = 6;
 
-export interface DecisionItemsOptions {
+interface DecisionItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Most items one call emits (default DECISION_BACKLOG_MAX_ITEMS, hard-capped). */
@@ -204,7 +204,7 @@ export interface DecisionCell {
   modelOverflow: number;
 }
 
-export interface DecisionFold {
+interface DecisionFold {
   /** Contract-valid in-window events folded. */
   events: number;
   /** decision rows skipped: outside the window or future-dated beyond skew. */

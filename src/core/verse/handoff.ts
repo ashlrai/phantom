@@ -34,7 +34,7 @@
  */
 
 /** A place in the tree the worker should look, named rather than pasted. */
-export interface HandoffFileRef {
+interface HandoffFileRef {
   /** Repo-relative path. Never file contents. */
   readonly path: string;
   /** Optional 1-indexed inclusive line range to look at first. */
@@ -44,7 +44,7 @@ export interface HandoffFileRef {
 }
 
 /** A rule the worker must not violate, and the reason it exists. */
-export interface HandoffConstraint {
+interface HandoffConstraint {
   readonly rule: string;
   /** REQUIRED. A rule without its reason gets reasoned away. */
   readonly reason: string;

@@ -5,7 +5,7 @@ import { validMilestoneTag, type MilestoneEvidence, type MilestoneReader } from 
 const execFileAsync = promisify(execFile);
 const plist = '/Applications/Phantom.app/Contents/Info.plist';
 const maxBuffer = 128 * 1024;
-export type InstalledMetadataRunner = () => Promise<string>;
+type InstalledMetadataRunner = () => Promise<string>;
 
 const runPlutil: InstalledMetadataRunner = async () => {
   const { stdout } = await execFileAsync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plist],

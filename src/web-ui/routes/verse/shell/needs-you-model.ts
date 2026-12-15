@@ -48,7 +48,7 @@ export const SPLIT_LABEL: Readonly<Record<NeedsYouSplit, string>> = {
  * Approvals but comes from the FLEET producer, so Approvals is only vouched
  * for when the fleet source answered too.
  */
-export const SPLIT_SOURCES: Readonly<Record<NeedsYouSplit, readonly NeedsYouSource[]>> = {
+const SPLIT_SOURCES: Readonly<Record<NeedsYouSplit, readonly NeedsYouSource[]>> = {
   all: ['approvals', 'authority', 'fleet', 'leader', 'chats', 'accounts'],
   approvals: ['approvals', 'fleet', 'leader'],
   fleet: ['authority', 'fleet', 'leader'],
@@ -76,7 +76,7 @@ export function splitCounts(items: readonly NeedsYouItem[]): Record<NeedsYouSpli
   return counts;
 }
 
-export interface SplitCoverage {
+interface SplitCoverage {
   /** Every producer feeding this split answered. */
   vouched: boolean;
   /** Operator-language names of the ones that did not, with why. */
@@ -118,7 +118,7 @@ const GENERIC_CONFIRM: Readonly<Record<'approve' | 'reject' | 'veto', { title: s
   veto: { title: 'Veto this action?', confirmLabel: 'Veto' },
 };
 
-export interface ConfirmCopy {
+interface ConfirmCopy {
   title: string;
   body: string;
   confirmLabel: string;
@@ -145,7 +145,7 @@ export function confirmCopy(item: NeedsYouItem, action: NeedsYouAction): Confirm
  */
 const APPROVAL_KIND_PREFIX = /^(PR|[a-z][a-z-]*):\s+([\s\S]+)$/;
 
-export interface ReadableItemTitle {
+interface ReadableItemTitle {
   /** "Patch · Claude run": the proposal kind and the engine the title led with; null when neither. */
   kindLabel: string | null;
   /** The title to print. Never ends mid-word — a cut one ends in "…". */
@@ -246,7 +246,7 @@ export function until(iso: string, now: number = Date.now()): string {
 // ---------------------------------------------------------------------------
 
 /** A seat or model as the operator knows it; `raw` is the id as sent, for a tooltip, when the text differs. */
-export interface DisplayName {
+interface DisplayName {
   text: string;
   raw: string | undefined;
 }

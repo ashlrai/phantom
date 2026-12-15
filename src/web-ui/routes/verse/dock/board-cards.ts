@@ -11,9 +11,9 @@
  * DOM reads only; nothing here fetches or decides anything about the fleet.
  */
 
-export const BOARD_CARD = '[data-board-card]';
+const BOARD_CARD = '[data-board-card]';
 
-export type CardMove = 'next' | 'prev' | 'first' | 'last';
+type CardMove = 'next' | 'prev' | 'first' | 'last';
 
 /** The move a plain key press asks for; null for any other key. Shift is read from the modifier, not the letter's case, so Caps Lock does not turn G into "last". */
 export function cardMove(event: { key: string; shiftKey: boolean }): CardMove | null {

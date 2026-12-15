@@ -72,7 +72,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; churn cells are per job and the fleet queue is bounded. */
-export const REMAP_BACKLOG_MAX_ITEMS = 8;
+const REMAP_BACKLOG_MAX_ITEMS = 8;
 const REMAP_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const REMAP_WINDOW_HOURS = 168;
@@ -94,7 +94,7 @@ export const REMAP_JOB_MIN_DAYS = 2;
 /** Remaps per recorded in-window launch at which churn dominates launching — unlaunched jobs qualify outright. */
 export const REMAP_PER_LAUNCH_MIN = 8;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd appends to (never queue/dispatch-events.log, a different stream). */
-export const REMAP_EVENTS_RELATIVE = 'dispatch-events.log';
+const REMAP_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Fleet job and lane identifier shapes, mirrored from lane-empty-streak.ts. */
@@ -112,7 +112,7 @@ const EVENT = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) ([A-Z][A-Z0-9_-]{0,63})(
 const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d$/;
 const REMAP_BODY = /^([A-Za-z0-9][A-Za-z0-9._-]{0,79}) from=([A-Za-z0-9][A-Za-z0-9._-]{0,63}) to=([A-Za-z0-9][A-Za-z0-9._-]{0,63}) reason=([A-Za-z0-9_-]{1,64})( \(refused\))?$/;
 
-export interface RemapItemsOptions {
+interface RemapItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -154,7 +154,7 @@ function eventMs(date: string, clock: string): number {
 // ---------------------------------------------------------------------------
 
 /** Per-job launch-remap evidence accumulated inside the window. */
-export interface RemapCell {
+interface RemapCell {
   job: string;
   /** REMAP lines recorded for the job inside the window. */
   remaps: number;
@@ -170,7 +170,7 @@ export interface RemapCell {
   lastMs: number | null;
 }
 
-export interface RemapFold {
+interface RemapFold {
   jobs: Map<string, RemapCell>;
   /** Timestamped lines that failed the event or body shape. */
   malformedLines: number;

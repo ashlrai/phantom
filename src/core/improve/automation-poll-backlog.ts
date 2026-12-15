@@ -98,7 +98,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; failing automations are bounded by AUTOMATION_LIMITS.maxAutomations (50). */
-export const AUTOMATION_POLL_BACKLOG_MAX_ITEMS = 8;
+const AUTOMATION_POLL_BACKLOG_MAX_ITEMS = 8;
 const AUTOMATION_POLL_ITEM_HARD_MAX = 25;
 /** Consecutive failed trigger checks before a cursor's streak counts as recurring. */
 export const AUTOMATION_POLL_MIN_STREAK = 3;
@@ -114,7 +114,7 @@ const GLOBAL_HOLD_ERRORS = new Set([AUTOMATION_POLL_NO_REPOS_ERROR, AUTOMATION_R
 const MAX_PROMPT_REPOS = 8;
 
 /** One enabled automation whose cursor records a failing streak inside the target's repo scope. */
-export interface AutomationPollCell {
+interface AutomationPollCell {
   automationId: string;
   /** The definition's display name, scrubbed and capped. */
   name: string;
@@ -139,7 +139,7 @@ export interface AutomationPollCell {
   lastPolledAt: string | null;
 }
 
-export interface AutomationPollItemsOptions {
+interface AutomationPollItemsOptions {
   /** Backlog target in owner/name form; cells emit only for automations covering it. */
   repo: string;
   /** Evaluation clock (default: now); anchors the quoted streak age. */

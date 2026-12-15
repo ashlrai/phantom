@@ -12,7 +12,7 @@ import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { useMobile } from './mobile-context.js';
 import styles from './BriefTiles.module.css';
 
-export const BRIEF_PATH = '/api/verse/fleet/runs/brief';
+const BRIEF_PATH = '/api/verse/fleet/runs/brief';
 /** Null for anything that is not a fleet.brief.v1 (an older Mac build). */
 export const briefQuery: QueryDef<FleetBrief | null> = {
   key: 'mobile-brief',

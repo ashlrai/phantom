@@ -71,7 +71,7 @@ export function rolloutPositionFor(grant: StandingGrantV1, index: LedgerAuthorit
   return { stageIndex: moved.stageIndex, stageId: moved.stageId, enteredAt: moved.enteredAt, entrySeq: moved.entrySeq };
 }
 
-export type RolloutDecision = 'advance' | 'regress' | 'hold';
+type RolloutDecision = 'advance' | 'regress' | 'hold';
 
 export interface RolloutEvaluation {
   progress: RolloutProgress;

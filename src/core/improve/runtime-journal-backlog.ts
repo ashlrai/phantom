@@ -85,7 +85,7 @@ import { FLEET_ENGINES } from '../fleet/fleet-types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell kinds are small closed vocabularies. */
-export const RUNTIME_JOURNAL_BACKLOG_MAX_ITEMS = 12;
+const RUNTIME_JOURNAL_BACKLOG_MAX_ITEMS = 12;
 const RUNTIME_JOURNAL_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const RUNTIME_JOURNAL_WINDOW_HOURS = 168;
@@ -131,7 +131,7 @@ const MAX_PROMPT_DAYS = 4;
 /** Exclusion pairs one row may contribute per seat (16 exclusions × bounded kinds). */
 const MAX_ROW_EXCLUSION_PAIRS = 64;
 
-export interface RuntimeJournalItemsOptions {
+interface RuntimeJournalItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal override (default: runsJournalPath(), the writer's own ~/.ashlr/fleet/runtime/runs.jsonl). */
@@ -328,7 +328,7 @@ export interface SeatExclusionFold {
 }
 
 /** A (hold.kind, repo) cell: recurring route holds of one kind on one repo's items. */
-export interface HoldFold {
+interface HoldFold {
   holdKind: 'park' | 'split';
   /** Repo label as recorded (lowercased for the cell key). */
   repo: string;
@@ -346,7 +346,7 @@ export interface HoldFold {
 }
 
 /** A skipReason-code cell: recurring non-dispatched rows declining on the same code. */
-export interface SkipFold {
+interface SkipFold {
   code: string;
   items: Set<string>;
   /** Contributing dispatch rows. */
@@ -360,7 +360,7 @@ export interface SkipFold {
 }
 
 /** One lane-auto verdict's recurring evidence: 'held' picks or 'fallback' serves per (lane, tier, via). */
-export interface LaneAutoVerdictFold {
+interface LaneAutoVerdictFold {
   /** 'held' or 'fallback' (the receipt's 'threshold-fallback'). */
   verdict: 'held' | 'fallback';
   items: Set<string>;
@@ -382,7 +382,7 @@ export interface LaneAutoVerdictFold {
 }
 
 /** Every lane-auto verdict recorded for one (lane, tier, via) config key. */
-export interface LaneAutoFold {
+interface LaneAutoFold {
   lane: string;
   tier: string;
   via: string;
@@ -392,7 +392,7 @@ export interface LaneAutoFold {
   fallback: LaneAutoVerdictFold | null;
 }
 
-export interface RuntimeJournalFold {
+interface RuntimeJournalFold {
   /** In-window dispatch rows — the share denominator the prompts quote. */
   rows: number;
   exclusions: Map<string, SeatExclusionFold>;
@@ -576,7 +576,7 @@ export interface SeatExclusionCell extends CellBase {
   sources: UsageTally[];
 }
 
-export interface HoldCell extends CellBase {
+interface HoldCell extends CellBase {
   kind: 'park-hold' | 'split-hold';
   holdKind: 'park' | 'split';
   repo: string;
@@ -587,7 +587,7 @@ export interface HoldCell extends CellBase {
   noReopen: number | null;
 }
 
-export interface SkipCell extends CellBase {
+interface SkipCell extends CellBase {
   kind: 'skip-code';
   code: string;
   sources: UsageTally[];
@@ -611,14 +611,14 @@ interface LaneAutoCellBase extends CellBase {
   sources: UsageTally[];
 }
 
-export interface LaneAutoHeldCell extends LaneAutoCellBase {
+interface LaneAutoHeldCell extends LaneAutoCellBase {
   kind: 'lane-auto-held';
   /** The receipt verdict this cell folds. */
   verdict: 'held';
   pickedModels: null;
 }
 
-export interface LaneAutoFallbackCell extends LaneAutoCellBase {
+interface LaneAutoFallbackCell extends LaneAutoCellBase {
   kind: 'lane-auto-fallback';
   /** The receipt verdict this cell folds. */
   verdict: 'threshold-fallback';
@@ -626,9 +626,9 @@ export interface LaneAutoFallbackCell extends LaneAutoCellBase {
   pickedModels: UsageTally[];
 }
 
-export type LaneAutoCell = LaneAutoHeldCell | LaneAutoFallbackCell;
+type LaneAutoCell = LaneAutoHeldCell | LaneAutoFallbackCell;
 
-export type RuntimeJournalCell = SeatExclusionCell | HoldCell | SkipCell | LaneAutoCell;
+type RuntimeJournalCell = SeatExclusionCell | HoldCell | SkipCell | LaneAutoCell;
 
 function tallyOf(map: Map<string, number>, max: number): UsageTally[] {
   return [...map.entries()]

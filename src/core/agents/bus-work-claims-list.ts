@@ -196,7 +196,7 @@ export type BusWorkClaimMessage =
   | { status: 'unavailable'; id: string };
 
 /** A journal row plus its computed lifecycle state and resolved message. */
-export interface BusWorkClaimRow extends BusWorkClaimView {
+interface BusWorkClaimRow extends BusWorkClaimView {
   state: BusWorkClaimState;
   /** The live envelope this row's claim leased — resolved over the read's
    * one bus scan, so every listed row carries the annotation. */
@@ -514,7 +514,7 @@ export interface BusWorkClaimsListOptions {
 export const BUS_WORK_CLAIMS_LIMIT_MAX = CLAIM_MAX_ROWS;
 
 /** How an `owner`/`excludeOwner` filter resolved, so a label match is never mistaken for identity proof. */
-export interface BusWorkClaimsOwnerMatch {
+interface BusWorkClaimsOwnerMatch {
   /** The routing ref exactly as passed. */
   ref: string;
   /** Stable id the ref resolved to; null means rows matched the exact owner label only. */

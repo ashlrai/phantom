@@ -2,7 +2,7 @@ import { classifyLaneJob, type LaneJobClass } from '../../../../core/fleet/lane-
 import type { FleetRunsV1 } from '../../../../core/verse/fleet-runs-types.js';
 import type { Tone } from './ui-parts.js';
 
-export interface RunningMixLine { lane: string; running: number; text: string; tone: Tone }
+interface RunningMixLine { lane: string; running: number; text: string; tone: Tone }
 
 /** Count workers, not claimed jobs: a claim is not necessarily running. */
 export function runningMixLines(runs: FleetRunsV1 | null): RunningMixLine[] {

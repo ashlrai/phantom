@@ -1,7 +1,7 @@
 /** Historical host provenance only; never dispatch permission or acceptance. */
 import { canonical, digest } from '../universe/artifacts.js';
 
-export interface ResourceGenerationIdentity {
+interface ResourceGenerationIdentity {
   universeId: string;
   runId: string;
   variantId: string;

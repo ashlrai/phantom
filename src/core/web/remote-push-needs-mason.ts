@@ -5,8 +5,8 @@
 import { isRemoteRecord } from './remote-access.js';
 import { sanitizePushDetail } from './remote-push-fleet.js';
 
-export interface PushNeedsMasonItem { id: string; text: string }
-export interface NeedsMasonPushIntent { kind: 'needs-you'; count: number; detail: string }
+interface PushNeedsMasonItem { id: string; text: string }
+interface NeedsMasonPushIntent { kind: 'needs-you'; count: number; detail: string }
 
 const MAX_ITEMS = 500;
 const ID_PATTERN = /^nm-[0-9a-f]{12}$/;

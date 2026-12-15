@@ -87,18 +87,18 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import type { HarnessStateV1 } from '../learn/harness-registry.js';
 
 /** Settled, joinable experiments one calibration read needs before a miss means anything. */
-export const HARNESS_PREDICTION_MIN_SAMPLES = 5;
+const HARNESS_PREDICTION_MIN_SAMPLES = 5;
 /** Mean |observed − predicted| in pp that counts as a miss… */
-export const HARNESS_PREDICTION_MIN_ABS_ERROR_PP = 5;
+const HARNESS_PREDICTION_MIN_ABS_ERROR_PP = 5;
 /** …or a systematic signed bias in pp that per-experiment noise cannot fake at the sample floor. */
-export const HARNESS_PREDICTION_MIN_BIAS_PP = 3;
+const HARNESS_PREDICTION_MIN_BIAS_PP = 3;
 /**
  * The hypothesis metric ids whose predictedDelta shares lift.mean's
  * units — percentage points of pass rate. Both recorded producers use
  * one of these; a hypothesis declaring any other metric has a prediction
  * in units this fold cannot compare and stays unjoinable.
  */
-export const HARNESS_PREDICTION_PASS_RATE_METRICS: readonly string[] = [
+const HARNESS_PREDICTION_PASS_RATE_METRICS: readonly string[] = [
   'local-eval.pass-rate',
   'local-eval.heldout.pass-rate',
 ];
@@ -121,7 +121,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const finiteNumber = (value: unknown): number | null =>
   typeof value === 'number' && Number.isFinite(value) ? value : null;
 
-export interface HarnessPredictionItemsOptions {
+interface HarnessPredictionItemsOptions {
   /** Backlog target in owner/name form; the state file describes the fleet repo only. */
   repo: string;
   /** Harness-state reader override (tests); default the registry's loadHarnessState via lazy import. */
@@ -129,7 +129,7 @@ export interface HarnessPredictionItemsOptions {
 }
 
 /** One settled experiment whose prediction and measurement both validated. */
-export interface HarnessPredictionSample {
+interface HarnessPredictionSample {
   experimentId: string;
   finishedAtMs: number;
   /** hypothesis.source.kind — 'leader' | 'insight' | 'manual' | 'unrecorded'. */
@@ -147,14 +147,14 @@ export interface HarnessPredictionSample {
 }
 
 /** Per-proposer-kind sub-tally (kinds under two samples are counted, never quoted). */
-export interface HarnessPredictionSourceTally {
+interface HarnessPredictionSourceTally {
   samples: number;
   sumError: number;
   sumAbsError: number;
 }
 
 /** The fold's aggregate over the retained settled-experiment record. */
-export interface HarnessPredictionTally {
+interface HarnessPredictionTally {
   samples: number;
   /** Done experiments whose lift never materialized — nothing to score against. */
   unmeasured: number;
@@ -173,7 +173,7 @@ export interface HarnessPredictionTally {
   bySource: Map<string, HarnessPredictionSourceTally>;
 }
 
-export interface HarnessPredictionFold {
+interface HarnessPredictionFold {
   samples: HarnessPredictionSample[];
   tally: HarnessPredictionTally;
 }

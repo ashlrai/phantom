@@ -29,10 +29,10 @@ const CLI_REFERENCE = 'docs/CLI-REFERENCE.md';
 const MAX_GOAL = 12_000;
 const MAX_MERGED = 5_000;
 
-export type DupcheckVerdict = 'likely_done' | 'partial' | 'new' | 'unknown';
-export type DupcheckNounKind = 'command' | 'flag' | 'file' | 'panel';
+type DupcheckVerdict = 'likely_done' | 'partial' | 'new' | 'unknown';
+type DupcheckNounKind = 'command' | 'flag' | 'file' | 'panel';
 export interface DupcheckEvidence { type: 'command' | 'docs' | 'file' | 'panel' | 'merged'; ref: string; detail: string }
-export interface DupcheckNoun { kind: DupcheckNounKind; text: string; found: boolean; evidence: DupcheckEvidence[] }
+interface DupcheckNoun { kind: DupcheckNounKind; text: string; found: boolean; evidence: DupcheckEvidence[] }
 export interface DupcheckReport {
   schema: typeof DUPCHECK_SCHEMA;
   verdict: DupcheckVerdict;
@@ -46,8 +46,8 @@ export interface DupcheckReport {
   gaps: string[];
 }
 
-export interface DupcheckCommand { name: string; text: string; ref: string; type: 'command' | 'docs' }
-export interface DupcheckMerged { jobId: string | null; pr: number | null; title: string; mergedAt: string }
+interface DupcheckCommand { name: string; text: string; ref: string; type: 'command' | 'docs' }
+interface DupcheckMerged { jobId: string | null; pr: number | null; title: string; mergedAt: string }
 export interface DupcheckSources {
   commands: DupcheckCommand[];
   panes: string[];
@@ -239,7 +239,7 @@ export async function readMergedJobs(runsDir: string, now: number, days = DUPCHE
   return ok ? [...rows.values()] : null;
 }
 
-export interface DupcheckLoadDeps {
+interface DupcheckLoadDeps {
   root?: string;
   runsDir?: string;
   now?: number;

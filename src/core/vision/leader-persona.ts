@@ -85,7 +85,7 @@ export function guardPersonaText(text: string): string {
 // Telegram shape
 // ---------------------------------------------------------------------------
 
-export interface FitResult {
+interface FitResult {
   text: string;
   /** True when lines were dropped (the full text is worth keeping for "more"). */
   truncated: boolean;

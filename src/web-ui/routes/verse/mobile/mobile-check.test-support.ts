@@ -15,7 +15,7 @@ import { declsForAt, lightScope, resolveValue } from '../../../design/token-prob
 import { VIEWPORT_QUERIES } from '../shell/viewport.js';
 import { evaluateMediaQuery } from '../shell/viewport.test-support.js';
 
-export interface CssRule { selector: string; decls: Array<[string, string]> }
+interface CssRule { selector: string; decls: Array<[string, string]> }
 /** Rules by the class hash of the file they came from; '' holds rules that apply to every element. */
 export type Sheets = Map<string, CssRule[]>;
 
@@ -38,7 +38,7 @@ export function parseCss(css: string, hash = '', width = MOBILE_WIDTH_PX): CssRu
 }
 
 let webUi: Sheets | null = null;
-export function webUiSheets(root = process.cwd()): Sheets {
+function webUiSheets(root = process.cwd()): Sheets {
   if (webUi) return webUi;
   const web = resolve(root, 'src/web-ui');
   webUi = new Map([['', parseCss(readFileSync(join(web, 'design/global.css'), 'utf8'))]]);

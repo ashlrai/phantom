@@ -10,9 +10,9 @@
 import { targetsOf } from '../fleet/interject-target-model.js';
 import { clockTime } from '../leader/thread-model.js';
 
-export type SteerTargetStage = 'merged' | 'open-pr' | 'empty' | 'failed' | 'running' | 'unknown';
+type SteerTargetStage = 'merged' | 'open-pr' | 'empty' | 'failed' | 'running' | 'unknown';
 
-export interface SteerTargetOutcome {
+interface SteerTargetOutcome {
   /** The job id the entry named. */
   id: string;
   stage: SteerTargetStage;

@@ -17,9 +17,9 @@ import type {
 } from '../core/agents/bus-bot-seats-mcp.js';
 
 export type FleetBotSeatsArgs = AgentBusBotSeatsArgs;
-export type FleetBotSeatsDeps = AgentBusBotSeatsDeps;
+type FleetBotSeatsDeps = AgentBusBotSeatsDeps;
 export type FleetBotSeatEntry = AgentBusBotSeatEntry;
-export type FleetBotSeatsResult = AgentBusBotSeatsResult;
+type FleetBotSeatsResult = AgentBusBotSeatsResult;
 
 /** Validate MCP arguments into the shared roster read — the shared core parser. */
 export function parseFleetBotSeatsArgs(args: Record<string, unknown>): FleetBotSeatsArgs | null {

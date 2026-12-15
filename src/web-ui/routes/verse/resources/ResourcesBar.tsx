@@ -73,7 +73,7 @@ function personalLevel(left: number | null): Level {
   return left === null ? 'unknown' : left === 0 ? 'out' : left < 20 ? 'low' : 'ok';
 }
 
-export interface BarRow {
+interface BarRow {
   key: string;
   engine: 'claude' | 'codex' | 'grok' | 'local' | 'devin';
   name: string;

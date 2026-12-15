@@ -43,7 +43,7 @@ export interface InventoryNextStep {
   command: string | null;
 }
 
-export interface InventoryKindSummary {
+interface InventoryKindSummary {
   kind: InventoryKind;
   label: string;
   total: number;
@@ -51,7 +51,7 @@ export interface InventoryKindSummary {
 }
 
 /** One lane against every tool and connector that is not off. `has` and `lacks` hold item ids. */
-export interface InventoryLaneParity {
+interface InventoryLaneParity {
   lane: string;
   has: string[];
   lacks: string[];

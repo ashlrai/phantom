@@ -124,7 +124,7 @@ export function devinCliFleetModelSource(section: AshlrConfig['devin'] | undefin
 }
 
 /** Reporting-only pricing evidence: never 'free' (a model id alone is not proof of a free route). */
-export type DevinCliFleetPricing = 'not-free' | 'unknown';
+type DevinCliFleetPricing = 'not-free' | 'unknown';
 
 /**
  * The overview's honest pricing reading of the resolved fleet model: 'not-free'
@@ -178,7 +178,7 @@ export interface DevinCliLaneInput {
   nativeFreeModelVerified?: boolean;
 }
 
-export interface DevinCliLaneVerdict {
+interface DevinCliLaneVerdict {
   ok: boolean;
   /** Why the lane is closed (one sentence, with the fix when there is one); the open sentence otherwise. */
   reason: string;

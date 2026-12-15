@@ -121,7 +121,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by reason x lane-pair x closed-vocabulary diversity. */
-export const ROUTE_JOURNAL_MAX_ITEMS = 10;
+const ROUTE_JOURNAL_MAX_ITEMS = 10;
 const ROUTE_JOURNAL_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const ROUTE_JOURNAL_WINDOW_HOURS = 168;
@@ -132,13 +132,13 @@ export const ROUTE_JOURNAL_WINDOW_HOURS = 168;
  * that covers several days of ticks; prompts state any truncation as a
  * lower bound.
  */
-export const ROUTE_JOURNAL_TAIL_BYTES = 8 * 1024 * 1024;
+const ROUTE_JOURNAL_TAIL_BYTES = 8 * 1024 * 1024;
 /** Distinct job ids a typed cell needs inside the window… */
 export const ROUTE_JOURNAL_MIN_JOBS = 3;
 /** …spread across at least this many distinct UTC days. */
 export const ROUTE_JOURNAL_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const ROUTE_JOURNAL_EVENTS_RELATIVE = 'dispatch-events.log';
+const ROUTE_JOURNAL_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: routing evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** The writer's job-id shape (dispatchd.py JID), bounded for the fold. */
@@ -163,7 +163,7 @@ const MAX_FIELD_CHARS = 60;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface RouteJournalItemsOptions {
+interface RouteJournalItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -181,16 +181,16 @@ export interface RouteJournalItemsOptions {
 }
 
 /** The route journal's event families this feed folds. */
-export type RouteJournalFamily = 'hold' | 'move' | 'rebalance' | 'invalid' | 'boost';
+type RouteJournalFamily = 'hold' | 'move' | 'rebalance' | 'invalid' | 'boost';
 
-export interface RouteJournalTally {
+interface RouteJournalTally {
   /** Sanitized recorded text (a lane pair or boost transition). */
   text: string;
   count: number;
 }
 
 /** One recurring cell: a detail group of distinct jobs, or a rows-only fleet-level bucket. */
-export interface RouteJournalCell {
+interface RouteJournalCell {
   /** '<family>:<detail>' — detail is the reason, lane pair, boost class, 'tick-held' or 'unrecognized'. */
   cellKey: string;
   family: RouteJournalFamily;
@@ -213,7 +213,7 @@ export interface RouteJournalCell {
   lastSeen: string | null;
 }
 
-export interface RouteJournalFold {
+interface RouteJournalFold {
   cells: RouteJournalCell[];
   /** Timestamped rows for the five verbs whose job or lane token failed its shape, plus timestamped rows that fail the event shape. */
   malformedLines: number;

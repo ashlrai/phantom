@@ -28,7 +28,7 @@ export function focusableWithin(node: HTMLElement): HTMLElement[] {
   return Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((el) => el.offsetParent !== null);
 }
 
-export interface FocusTrapOptions {
+interface FocusTrapOptions {
   open: boolean;
   containerRef: RefObject<HTMLElement | null>;
   onClose: () => void;

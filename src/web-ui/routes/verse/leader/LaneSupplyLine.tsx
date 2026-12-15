@@ -10,8 +10,8 @@ import type { QueryDef } from '../../../data/queries.js';
 import { asLaneSupplyReport, LANE_SUPPLY_PATH, type LaneSupplyReport } from '../../../../core/fleet/lane-supply.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 
-export const LANE_SUPPLY_POLL_MS = 60_000;
-export const laneSupplyQuery: QueryDef<LaneSupplyReport | null> = {
+const LANE_SUPPLY_POLL_MS = 60_000;
+const laneSupplyQuery: QueryDef<LaneSupplyReport | null> = {
   key: 'fleet-lane-supply',
   fetch: async signal => asLaneSupplyReport(await apiGet<unknown>(LANE_SUPPLY_PATH, signal)),
 };

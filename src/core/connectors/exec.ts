@@ -19,8 +19,8 @@ import { constants } from 'node:os';
 import { isAbsolute, sep } from 'node:path';
 import { ConnectorError, name as nameSchema, readProfile, validateProfile, type Connector } from './profile.js';
 
-export interface ExecSelectors { tool: string; lane: string; }
-export interface ExecOptions {
+interface ExecSelectors { tool: string; lane: string; }
+interface ExecOptions {
   home?: string;
   env?: NodeJS.ProcessEnv;
   /** Phantom Secrets executable; resolved through PATH by default. */
@@ -30,7 +30,7 @@ export interface ExecOptions {
   /** Working directory; phantom takes project custody (.phantom.toml) from it. */
   project?: string;
 }
-export interface ExecPlan { connector: Connector; argv: string[]; }
+interface ExecPlan { connector: Connector; argv: string[]; }
 
 /** Session token prefix issued by `phantom exec` (phantom-core token.rs). */
 const SESSION_TOKEN = /^phm_[0-9a-f]{64}$/;

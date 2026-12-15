@@ -39,11 +39,11 @@ const LEGACY_GLOBAL_HARD_CAP = 18;
 const STATUS_TIMEOUT_MS = 30_000;
 
 /** RQ-PACE-TO-RESET: one lane's weekly-quota pacing verdict (mirrors dispatchd's usage_verdict). */
-export interface UsagePacingVerdict {
+interface UsagePacingVerdict {
   admit: boolean; reason: string;
   used_fraction: number | null; elapsed_fraction: number | null; limit: number | null;
 }
-export interface LaneAdmission { routine: UsagePacingVerdict; critical: UsagePacingVerdict }
+interface LaneAdmission { routine: UsagePacingVerdict; critical: UsagePacingVerdict }
 
 /**
  * Weekly quota pacing: routine claims defer when weekly_used_pct is ahead of
@@ -66,7 +66,7 @@ export function usageVerdict(row: Record<string, unknown>, now: number, critical
     used_fraction: used / 100, elapsed_fraction: elapsed, limit };
 }
 
-export interface InstallLockHolder { pid: number; job?: string; command?: string; since?: number }
+interface InstallLockHolder { pid: number; job?: string; command?: string; since?: number }
 export interface AdmissionInput {
   settleInputs?: Pick<SettleInputs, 'memoryFreePercent' | 'swapGrowthGb' | 'launchesLast10Minutes'>;
   settleConfig?: SettleConfig;

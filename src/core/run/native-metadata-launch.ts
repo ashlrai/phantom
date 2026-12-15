@@ -71,7 +71,7 @@ export interface NativeMetadataLaunchBinding {
 export interface NativeMetadataLaunchDescriptor {
   nodeExecutable: string; scriptPath: string; ticketPath: string; ticketDigest: string;
 }
-export interface DesktopMetadataLaunchDescriptor { kind: 'signed-desktop'; hostExecutable: string; ticketPath: string; ticketDigest: string }
+interface DesktopMetadataLaunchDescriptor { kind: 'signed-desktop'; hostExecutable: string; ticketPath: string; ticketDigest: string }
 export type MetadataLaunchDescriptor = NativeMetadataLaunchDescriptor | DesktopMetadataLaunchDescriptor;
 interface DesktopTicket extends NativeMetadataLaunchBinding {
   schemaVersion: 2; scope: 'desktop-native-metadata-launch'; id: string; root: { dev: string; ino: string }; host: DesktopImage;
@@ -81,7 +81,7 @@ interface Ticket extends NativeMetadataLaunchBinding {
   schemaVersion: 1; scope: 'native-metadata-launch'; id: string;
   root: { dev: string; ino: string }; launcher: { sha256: string; dev: string; ino: string };
 }
-export interface NativeMetadataChildIdentity {
+interface NativeMetadataChildIdentity {
   schemaVersion: 1; scope: 'native-metadata-child'; ticketDigest: string;
   pid: number; pgid: number; startRef: string; startRefSource: 'ps-lstart';
 }

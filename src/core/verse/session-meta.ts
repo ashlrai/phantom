@@ -68,7 +68,7 @@ import type { VerseSessionMeta, VerseSessionMetaUpdate } from './workbench-types
 
 export const VERSE_SESSION_META_FILE = 'session-meta.json';
 /** More chats than anyone keeps; past it, entries for deleted chats are pruned first. */
-export const VERSE_SESSION_META_MAX = 5_000;
+const VERSE_SESSION_META_MAX = 5_000;
 const MAX_FILE_BYTES = 2 * 1024 * 1024;
 /** Largest unreadable file we still copy aside; past it the original is left in place (writes stay refused). */
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
@@ -91,7 +91,7 @@ interface StoredFile {
 }
 
 /** The fields of a session this module reads (so tests need no full record). */
-export interface SessionMetaSubject {
+interface SessionMetaSubject {
   id: string;
   turnCount: number;
   updatedAt: string;
@@ -126,7 +126,7 @@ export interface SessionMetaStore {
   fileState(): SessionMetaFileState;
 }
 
-export type SessionMetaFileState =
+type SessionMetaFileState =
   | { state: 'ok' | 'missing'; file: string }
   | { state: 'unreadable'; file: string; reason: string; archivedTo: string | null };
 
@@ -301,7 +301,7 @@ export function parseSessionMetaFile(raw: unknown, fallbackBaseline: string): St
   return out;
 }
 
-export interface SessionMetaStoreOptions {
+interface SessionMetaStoreOptions {
   /** Verse store root; default ~/.ashlr/verse, resolved at creation (tests relocate HOME first). */
   root?: string;
   now?: () => number;

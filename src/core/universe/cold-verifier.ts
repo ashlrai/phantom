@@ -3,7 +3,7 @@ import { performance } from 'node:perf_hooks';
 
 export const COLD_VERIFIER_LIMITS = Object.freeze({ diffBytes: 256 * 1024, logBytes: 64 * 1024, maxDurationMs: 30_000 });
 export interface ColdVerificationInput { schemaVersion: 1; specDigest: string; candidateDiff: string; testLog: string }
-export interface ColdVerificationRequest extends ColdVerificationInput { inputDigest: string }
+interface ColdVerificationRequest extends ColdVerificationInput { inputDigest: string }
 export type ColdVerifierTransport = (request: Readonly<ColdVerificationRequest>, context: Readonly<{
   executionId: string; invocationId: string; signal: AbortSignal;
 }>) => Promise<unknown> | unknown;
@@ -16,7 +16,7 @@ export interface ColdVerificationOptions {
   transport: ColdVerifierTransport;
   signal?: AbortSignal;
 }
-export type ColdVerificationReason = 'verified' | 'verifier-unavailable' | 'invalid-input' | 'invalid-options' |
+type ColdVerificationReason = 'verified' | 'verifier-unavailable' | 'invalid-input' | 'invalid-options' |
   'identity-unavailable' | 'invalid-response' | 'binding-mismatch' | 'transport-failed' | 'cancelled' | 'timed-out';
 export interface ColdVerificationResult {
   schemaVersion: 1; inputDigest: string | null; invocationId: string; builderExecutionId: string | null; verifierExecutionId: string | null;

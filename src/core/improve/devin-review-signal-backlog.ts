@@ -125,7 +125,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the cell space is the refused kinds, findings-unknown, producer cells and oversize. */
-export const DEVIN_REVIEW_SIGNAL_BACKLOG_MAX_ITEMS = 8;
+const DEVIN_REVIEW_SIGNAL_BACKLOG_MAX_ITEMS = 8;
 const DEVIN_REVIEW_SIGNAL_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the sibling fleet-evidence convention. */
 export const DEVIN_REVIEW_SIGNAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -153,7 +153,7 @@ const FINDINGS_SAMPLE_MAX = 20;
 const PRODUCER_FIELD_MAX = 120;
 
 /** The cell kinds the fold emits; healthy 'triggered' rows with zero findings never form cells. */
-export type DevinReviewSignalCellKind =
+type DevinReviewSignalCellKind =
   | 'refused-quota-exhausted'
   | 'refused-request-failed'
   | 'refused-missing-auth'
@@ -190,7 +190,7 @@ export interface DevinReviewSignalRow {
   seatId: string | null;
 }
 
-export interface DevinReviewSignalItemsOptions {
+interface DevinReviewSignalItemsOptions {
   /** Backlog target in owner/name form; cells emit only for rows whose repo names it. */
   repo: string;
   /** Journal override (default: join(devinHome(), 'review-signals.jsonl') — the writer's own path). */
@@ -322,7 +322,7 @@ export function parseDevinReviewSignalJournal(text: string): { rows: DevinReview
 // ---------------------------------------------------------------------------
 
 /** Per-cell in-window fold before the recurring bars apply. */
-export interface DevinReviewSignalCellFold {
+interface DevinReviewSignalCellFold {
   kind: DevinReviewSignalCellKind;
   /** In-window evidence rows carrying the cell's signal. */
   rows: number;
@@ -339,7 +339,7 @@ export interface DevinReviewSignalCellFold {
 }
 
 /** Per-producer in-window fold over 'triggered' rows, evidence rows marked separately. */
-export interface DevinReviewSignalProducerFold {
+interface DevinReviewSignalProducerFold {
   engine: string | null;
   model: string | null;
   family: string | null;
@@ -364,7 +364,7 @@ export interface DevinReviewSignalProducerFold {
   lastMs: number | null;
 }
 
-export interface DevinReviewSignalFold {
+interface DevinReviewSignalFold {
   /** In-window on-contract rows for the target repository — the share denominator. */
   rows: number;
   /** Refused-kind and findings-unknown cells keyed by cell kind. */
@@ -507,20 +507,20 @@ export function foldDevinReviewSignalRows(
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export interface DevinReviewSignalTally {
+interface DevinReviewSignalTally {
   /** Sanitized recorded text. */
   text: string;
   count: number;
 }
 
-export interface DevinReviewSignalProducer {
+interface DevinReviewSignalProducer {
   engine: string | null;
   model: string | null;
   family: string | null;
   seatId: string | null;
 }
 
-export interface DevinReviewSignalCell {
+interface DevinReviewSignalCell {
   kind: DevinReviewSignalCellKind;
   /** In-window evidence rows carrying the cell's signal. */
   rows: number;

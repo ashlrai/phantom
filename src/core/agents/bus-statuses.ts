@@ -303,7 +303,7 @@ export interface BusWorkStatusesOptions {
 export const BUS_WORK_STATUSES_LIMIT_MAX = COORDINATION_STATUS_MAX_ROWS;
 
 /** How an `owner`/`excludeOwner`/`holder` filter resolved, so a label match is never mistaken for identity proof. */
-export interface BusWorkStatusesOwnerMatch {
+interface BusWorkStatusesOwnerMatch {
   /** The routing ref exactly as passed. */
   ref: string;
   /** Stable id the ref resolved to; null means rows matched the exact owner label only. */
@@ -331,7 +331,7 @@ export interface BusWorkStatusRow extends WorkStatusView {
 }
 
 /** The retained-envelope citation join's coverage report — present only when `result`/`diverged` was given. */
-export interface BusWorkStatusesResults {
+interface BusWorkStatusesResults {
   /** `missing` is a verified-empty retained store, `available` rows were scanned; `unavailable` never reaches an ok result since the filtered question cannot be proven. */
   source: 'missing' | 'available';
   /** Damaged retained rows the citation scan skipped — a skipped row could have held a newer report, so every result/divergence verdict is a proven floor the count qualifies. */
@@ -339,7 +339,7 @@ export interface BusWorkStatusesResults {
 }
 
 /** The retained work-feed join's coverage report — present only when an announcement-scoped filter (`to`/`with`/`priority`/`tier`/`channel`/`topic`/`id`) ran it. */
-export interface BusWorkStatusesFeed {
+interface BusWorkStatusesFeed {
   /** Damaged retained rows the feed scan skipped — a skipped `work.post`/`work.status`/`work.result` could have held the matching announcement or citation, so every announcement verdict is a proven floor the count qualifies, the same convention `results.skipped` keeps. */
   skipped: number;
 }

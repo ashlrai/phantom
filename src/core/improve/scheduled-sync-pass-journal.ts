@@ -140,7 +140,7 @@ const NO_FOLLOW = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOF
  * non-empty (an empty value is unset, never a cwd-relative path), else
  * ~/.ashlr-runs — the same resolution the sibling feeds apply.
  */
-export function scheduledSyncRunsDir(): string {
+function scheduledSyncRunsDir(): string {
   const env = process.env['ASHLR_RUNS_DIR'];
   return env !== undefined && env !== '' ? env : join(homedir(), '.ashlr-runs');
 }
@@ -218,7 +218,7 @@ function adversePrefix(intact: boolean, reason: string | undefined): string {
 }
 
 /** One journaled pass row — the contract scheduled-sync-backlog.ts validates. */
-export interface ScheduledSyncPassJournalRow {
+interface ScheduledSyncPassJournalRow {
   v: 1;
   at: string;
   sync: ScheduledSyncKind;

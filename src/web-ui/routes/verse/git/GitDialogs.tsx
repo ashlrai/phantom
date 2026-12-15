@@ -65,7 +65,7 @@ function Branch({ name }: { name: string | null }) {
 // Commit
 // ---------------------------------------------------------------------------
 
-export interface CommitDialogProps extends BaseProps {
+interface CommitDialogProps extends BaseProps {
   onSubmit: (message: string) => void;
 }
 
@@ -126,7 +126,7 @@ export function CommitDialog({ open, status, onClose, onSubmit, error, busy }: C
 // Create PR
 // ---------------------------------------------------------------------------
 
-export interface CreatePrDialogProps extends BaseProps {
+interface CreatePrDialogProps extends BaseProps {
   /** Opened from "Create draft PR…". */
   draft: boolean;
   onSubmit: (req: { title: string; body: string; base: string; draft: boolean }) => void;
@@ -226,7 +226,7 @@ export function CreatePrDialog({ open, status, onClose, onSubmit, error, busy, d
 // Merge
 // ---------------------------------------------------------------------------
 
-export interface MergeDialogProps extends Omit<BaseProps, 'status'> {
+interface MergeDialogProps extends Omit<BaseProps, 'status'> {
   /** The PR as it was when the dialog opened — what the operator is confirming (git-model.ts `pinMerge`). */
   pin: PinnedMerge;
   /** The latest polled status for the same root; only used to notice drift, never to change what is shown or sent. */

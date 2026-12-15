@@ -18,18 +18,18 @@ export const ADAPTER_CONTRACT_SOURCE = {
   path: 'src/core/providers/coding-cli/adapters.ts',
 } as const;
 
-export interface AdapterCapabilities {
+interface AdapterCapabilities {
   editInWorkspace: boolean;
   headless: boolean;
 }
 
 /** Structural stand-in for the unmerged catalog's backend entry. Billing is a reported string only. */
-export interface AdapterBackendInput {
+interface AdapterBackendInput {
   bin?: string | null;
   billing?: string;
 }
 
-export type AdapterBackendInputs = Readonly<Record<string, AdapterBackendInput | undefined>>;
+type AdapterBackendInputs = Readonly<Record<string, AdapterBackendInput | undefined>>;
 
 export interface CodingCliAdapter {
   id: string;

@@ -10,7 +10,7 @@ import { asReleaseRecord, isValidReleaseDate, releaseCount } from './cadence.js'
 import { escapeReleaseMarkdown, internal } from './notes.js';
 
 export const PR_NOTES_SCHEMA = 'phantom.release-notes-prs.v1';
-export type NoteSectionName = 'Added' | 'Changed' | 'Fixed' | 'Security';
+type NoteSectionName = 'Added' | 'Changed' | 'Fixed' | 'Security';
 const NOTE_SECTIONS: readonly NoteSectionName[] = ['Added', 'Changed', 'Fixed', 'Security'];
 export const NOTHING_TO_RELEASE = 'Nothing to release.';
 /** Shown when a PR has no readable title or body. Never guessed; also listed under `unknown`. */
@@ -19,13 +19,13 @@ export const UNKNOWN_CHANGE = 'Change details unknown';
 /** One merged PR as read from GitHub. `files` is absent when the source could not list them. */
 export interface MergedPr { number: number; title: string; body: string; mergedAt?: string; files?: string[] }
 /** Result of a read. `complete` is false when the source hit a page limit. */
-export interface MergedPrs { prs: MergedPr[]; complete: boolean }
+interface MergedPrs { prs: MergedPr[]; complete: boolean }
 export interface PrSource {
   /** Merged PRs after tag or YYYY-MM-DD date `since` in `repo` (`owner/name`, or the current repository when undefined). */
   mergedSince(repo: string | undefined, since: string): Promise<MergedPrs>;
 }
-export interface PrNoteLine { text: string; prs: number[] }
-export interface PrReleaseNotes {
+interface PrNoteLine { text: string; prs: number[] }
+interface PrReleaseNotes {
   schema: typeof PR_NOTES_SCHEMA;
   repo: string | null;
   since: string;

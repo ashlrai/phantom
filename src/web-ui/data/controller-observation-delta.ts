@@ -1,14 +1,14 @@
 import type { UniversePortfolioControllerView } from '../../core/web/universe-console-types.js';
 
 type View = UniversePortfolioControllerView;
-export interface ControllerObservationChange {
+interface ControllerObservationChange {
   key: string;
   label: string;
   before: string;
   after: string;
   campaignId?: string;
 }
-export interface ControllerObservationDelta {
+interface ControllerObservationDelta {
   kind: 'baseline' | 'incomparable' | 'compared';
   notice: string | null;
   clockWarning: boolean;

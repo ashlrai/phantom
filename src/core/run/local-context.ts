@@ -119,12 +119,12 @@ function buildRepoTreeSection(repo: string): string {
 // Public interface
 // ---------------------------------------------------------------------------
 
-export interface LocalContextBundle {
+interface LocalContextBundle {
   genome: string;
   repoTree: string;
 }
 
-export interface LocalContextSummaryOptions {
+interface LocalContextSummaryOptions {
   toolCount?: number;
 }
 

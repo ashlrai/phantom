@@ -17,9 +17,9 @@ import type {
   CommsChannelsStatusDeps, CommsChannelsStatusResult,
 } from '../core/comms/channels-status-mcp.js';
 
-export type FleetChannelsStatusArgs = Record<string, never>;
+type FleetChannelsStatusArgs = Record<string, never>;
 export type FleetChannelsStatusDeps = CommsChannelsStatusDeps;
-export type FleetChannelsStatusResult = CommsChannelsStatusResult;
+type FleetChannelsStatusResult = CommsChannelsStatusResult;
 
 /** Validate MCP arguments into the shared channels-status read — the shared core parser. */
 export function parseFleetChannelsStatusArgs(args: Record<string, unknown>): FleetChannelsStatusArgs | null {

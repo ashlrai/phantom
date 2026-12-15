@@ -20,7 +20,7 @@ import { join } from 'node:path';
 
 export const ASKS_LEDGER_FILE = 'asks-ledger.jsonl';
 
-export type AskLedgerType = 'answer' | 'usage-reading' | 'approval' | 'credit-decision' | 'fleet-action';
+type AskLedgerType = 'answer' | 'usage-reading' | 'approval' | 'credit-decision' | 'fleet-action';
 export interface AskLedgerRecord {
   schema: 'asks.ledger.v1';
   type: AskLedgerType;
@@ -46,7 +46,7 @@ export interface AskLedgerRecord {
   decision?: 'yes' | 'no' | 'later';
 }
 
-export interface AskLedgerInput {
+interface AskLedgerInput {
   askId: string; kind: string; subject: string | null; reply: string; channel: string; at: string;
 }
 
@@ -104,7 +104,7 @@ export function readFleetActions(options: { runsDir?: string; limit?: number } =
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, options.limit ?? 10);
 }
 
-export interface MasonUsageReading {
+interface MasonUsageReading {
   pool: string;
   pctUsed: number;
   source: 'mason';
@@ -129,7 +129,7 @@ export function readMasonUsage(pool: string, options: { runsDir?: string; now?: 
   };
 }
 
-export interface CreditDecision { pool: string; decision: 'yes' | 'no' | 'later'; askId: string; channel: string; at: string }
+interface CreditDecision { pool: string; decision: 'yes' | 'no' | 'later'; askId: string; channel: string; at: string }
 
 /** Mason's newest answer to a credit ask for a pool (`yes` = use it), or null when none was given. Reads only. */
 export function readCreditDecision(pool: string, options: { runsDir?: string } = {}): CreditDecision | null {

@@ -81,7 +81,7 @@ export interface RecordedDecisionProjectionInput {
 }
 
 /** An eligible alternative as the source records it (no policy, no coefficient). */
-export interface RecordedDecisionEligibleRef {
+interface RecordedDecisionEligibleRef {
   poolId: string;
   consumer: string | null;
 }
@@ -105,7 +105,7 @@ export interface RecordedDecisionRow {
   eligible: RecordedDecisionEligibleRef[];
 }
 
-export interface RecordedDecisionProjection {
+interface RecordedDecisionProjection {
   /** One row per input job, in input order. */
   decisions: RecordedDecisionRow[];
   assignedJobIds: string[];

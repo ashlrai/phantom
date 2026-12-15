@@ -28,7 +28,7 @@ import type { VerseAutonomyBadge } from '../../../../core/verse/workbench-types.
 
 export type FleetHeadline = 'running' | 'paused' | 'stopped' | 'blocked' | 'unknown';
 
-export const HEADLINE_LABEL: Readonly<Record<FleetHeadline, string>> = {
+const HEADLINE_LABEL: Readonly<Record<FleetHeadline, string>> = {
   running: 'Running',
   paused: 'Paused',
   stopped: 'Stopped',
@@ -38,7 +38,7 @@ export const HEADLINE_LABEL: Readonly<Record<FleetHeadline, string>> = {
 
 export type DaemonVerb = 'start' | 'stop' | 'pause' | 'resume';
 
-export interface ConfirmText {
+interface ConfirmText {
   title: string;
   body: string;
   confirmLabel: string;
@@ -55,7 +55,7 @@ export type FleetPrimaryAction =
     }
   | { kind: 'open-fleet'; label: string };
 
-export interface FleetStateView {
+interface FleetStateView {
   headline: FleetHeadline;
   label: string;
   /** One sentence: why it is in this state, or what it is doing. */
@@ -67,13 +67,13 @@ export interface FleetStateView {
   killEngaged: boolean;
 }
 
-export interface FleetStateInput {
+interface FleetStateInput {
   control: VerseControlSnapshot | null;
   live: FleetLiveSnapshotV1 | null;
   badge: VerseAutonomyBadge | null;
 }
 
-export const DAEMON_CONFIRM: Readonly<Record<Exclude<DaemonVerb, 'pause'>, ConfirmText>> = {
+const DAEMON_CONFIRM: Readonly<Record<Exclude<DaemonVerb, 'pause'>, ConfirmText>> = {
   start: {
     title: 'Start the fleet?',
     body: 'Starts the autonomous daemon on your Mac. It picks up work in your enrolled repos and spends from your seats under the current budget mode.',
@@ -91,7 +91,7 @@ export const DAEMON_CONFIRM: Readonly<Record<Exclude<DaemonVerb, 'pause'>, Confi
   },
 };
 
-export const PAUSE_ACTION: FleetPrimaryAction = { kind: 'daemon', verb: 'pause', label: 'Pause', confirm: null, destructive: false };
+const PAUSE_ACTION: FleetPrimaryAction = { kind: 'daemon', verb: 'pause', label: 'Pause', confirm: null, destructive: false };
 const RESUME_ACTION: FleetPrimaryAction = { kind: 'daemon', verb: 'resume', label: 'Resume', confirm: DAEMON_CONFIRM.resume, destructive: false };
 const START_ACTION: FleetPrimaryAction = { kind: 'daemon', verb: 'start', label: 'Start', confirm: DAEMON_CONFIRM.start, destructive: false };
 export const STOP_ACTION: FleetPrimaryAction = { kind: 'daemon', verb: 'stop', label: 'Stop', confirm: DAEMON_CONFIRM.stop, destructive: true };

@@ -1,7 +1,7 @@
 /** Narrowed view for GET /api/verse/fleet/control/claim-notices. Never throws. */
-export type ClaimNoticeSource = 'ok' | 'missing' | 'unreadable';
+type ClaimNoticeSource = 'ok' | 'missing' | 'unreadable';
 export type ClaimNoticeDeliveryWord = 'slack-sent' | 'no-slack-receipt' | 'unknown';
-export interface ClaimNoticesDelivery {
+interface ClaimNoticesDelivery {
   sendStore: 'ok' | 'missing' | 'degraded' | 'unknown';
   slackSent: number;
   noReceipt: number;
@@ -27,7 +27,7 @@ export interface ClaimNoticesView {
 const PENDING_REASONS = ['state-missing', 'ledger-unavailable', 'board-unavailable',
   'bindings-unavailable', 'prev-unavailable', 'observation-failed'];
 
-export const CLAIM_NOTICE_ROWS = 20;
+const CLAIM_NOTICE_ROWS = 20;
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const count = (v: unknown): number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : 0;
 const str = (v: unknown): string => typeof v === 'string' ? v.slice(0, 300) : '';

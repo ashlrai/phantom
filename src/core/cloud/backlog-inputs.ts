@@ -12,7 +12,7 @@
 import { createHash } from 'node:crypto';
 import type { CloudBacklogItem } from './types.js';
 
-export const BACKLOG_INPUTS_PATTERN = /^[0-9a-f]{16}$/;
+const BACKLOG_INPUTS_PATTERN = /^[0-9a-f]{16}$/;
 
 type InputsOf = Pick<CloudBacklogItem, 'prompt'> & Partial<Pick<CloudBacklogItem, 'repo' | 'doneWhen'>>;
 

@@ -142,7 +142,7 @@ function parse(value: unknown): CompanionRecord | null {
   } catch { return null; }
 }
 const codec = createRevisionRecordCodec(parse);
-export interface CompanionStoreRead { sourceState: 'healthy' | 'missing' | 'degraded'; state: CompanionLedger | null; records: CompanionRecord[] }
+interface CompanionStoreRead { sourceState: 'healthy' | 'missing' | 'degraded'; state: CompanionLedger | null; records: CompanionRecord[] }
 export class CompanionCoordinationStore {
   readonly directory: string;
   constructor(directory: string) { this.directory = resolve(directory); }

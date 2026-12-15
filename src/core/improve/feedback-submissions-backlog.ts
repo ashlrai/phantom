@@ -91,14 +91,14 @@ import {
 } from '../router/outcomes.js';
 
 /** Items one call may emit; the adverse-class set is small and closed. */
-export const FEEDBACK_SUBMISSIONS_BACKLOG_MAX_ITEMS = 4;
+const FEEDBACK_SUBMISSIONS_BACKLOG_MAX_ITEMS = 4;
 const FEEDBACK_SUBMISSIONS_BACKLOG_ITEM_HARD_MAX = 10;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const FEEDBACK_SUBMISSIONS_WINDOW_HOURS = 168;
 /** An outcome class emits only at this many distinct submissions inside the window... */
-export const FEEDBACK_SUBMISSION_MIN_SUBMISSIONS = 3;
+const FEEDBACK_SUBMISSION_MIN_SUBMISSIONS = 3;
 /** ...spread across at least this many distinct UTC days. */
-export const FEEDBACK_SUBMISSION_MIN_DAYS = 2;
+const FEEDBACK_SUBMISSION_MIN_DAYS = 2;
 /**
  * A 'queued' submission only reads 'stalled' once its last recorded
  * activity is this old — drop jobs queue behind DROP_JOB_QUEUE_LIMIT
@@ -128,7 +128,7 @@ const MAX_PROMPT_TALLIES = 4;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface FeedbackSubmissionsItemsOptions {
+interface FeedbackSubmissionsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding feedback/feedback-queued.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -174,9 +174,9 @@ const isoOrNull = (ms: number | null): string | null => ms === null ? null : new
 // ---------------------------------------------------------------------------
 
 /** The digest states that become work; the rest are window context. */
-export type FeedbackSubmissionClass = 'action-required' | 'stalled';
+type FeedbackSubmissionClass = 'action-required' | 'stalled';
 
-export interface FeedbackSubmissionTally {
+interface FeedbackSubmissionTally {
   /** Sanitized recorded text (a source or kind label, or 'unrecorded'). */
   text: string;
   count: number;
@@ -205,7 +205,7 @@ export interface FeedbackSubmissionCell {
 }
 
 /** Window-wide state counts quoted inside every prompt — the honest denominator. */
-export interface FeedbackSubmissionsWindow {
+interface FeedbackSubmissionsWindow {
   /** Dated submissions inside the window. */
   total: number;
   /** Submissions with no usable timestamp — excluded from every count. */

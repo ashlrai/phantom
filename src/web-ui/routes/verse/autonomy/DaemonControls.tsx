@@ -35,7 +35,7 @@ import styles from './autonomy.module.css';
 
 type Confirming = 'engage' | 'release' | 'stop' | null;
 
-export interface DaemonControlsProps {
+interface DaemonControlsProps {
   snapshot: VerseControlSnapshot;
   guard: GuardedAction;
   /** False when the server was started without dispatch: every POST 404s. */

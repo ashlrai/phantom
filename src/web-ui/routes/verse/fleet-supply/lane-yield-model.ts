@@ -1,6 +1,6 @@
 import { asRecord } from './supply-model.js';
 
-export interface LaneYield {
+interface LaneYield {
   lane: string;
   tokensLastHour: number | null;
   merged24h: number | null;
@@ -8,7 +8,7 @@ export interface LaneYield {
   tokensPerMerge: number | null;
 }
 
-export interface RankedLaneYield extends LaneYield {
+interface RankedLaneYield extends LaneYield {
   hint: 'lower the target' | 'raise the target' | 'watch';
 }
 

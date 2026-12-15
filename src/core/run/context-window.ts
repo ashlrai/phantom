@@ -5,7 +5,7 @@ import { conservativeRequestTokenReservation, MAX_GOVERNED_OUTPUT_TOKENS } from 
 const NOTICE = '[Context history compacted: earlier conversation/tool results were omitted. Original task and system instructions are unchanged. Previous tool effects still happened; do not repeat mutations blindly. Re-read relevant files with read_file offset/limit or grep before relying on omitted content.]';
 const OMITTED_TOOL = '[Tool result shortened for the model context window. This is not the complete result. Re-fetch only the needed file lines with read_file offset/limit or grep; verify current state before editing.]';
 
-export interface TaskContextProjection {
+interface TaskContextProjection {
   messages: ChatMessage[];
   omittedGroups: number;
   shortenedToolResults: number;

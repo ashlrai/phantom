@@ -12,7 +12,7 @@ import { localTimestamp, readSource } from './runs-parked-queue.js';
 
 export const MAIN_HEALTH_STALE_MS = 30 * 60_000;
 /** Empty fix attempts for one failure before further automatic retries are held. */
-export const MAIN_HEALTH_EMPTY_LIMIT = 2;
+const MAIN_HEALTH_EMPTY_LIMIT = 2;
 const MAX_STATUS_BYTES = 256 * 1024;
 const MAX_ROWS = 64;
 const MAX_CELL = 200;

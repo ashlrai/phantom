@@ -26,7 +26,7 @@
 import { reviewPrompt } from '../../../../core/verse/multimodel/compare.js';
 import type { DiffLine } from '../../inbox/diff-parser.js';
 
-export type CommentSide = 'new' | 'old';
+type CommentSide = 'new' | 'old';
 
 export interface CommentAnchor {
   path: string;
@@ -206,7 +206,7 @@ function threadBlock(thread: readonly ReviewComment[], mode: ExcerptMode): strin
   return parts.join('\n');
 }
 
-export interface BuiltMessage {
+interface BuiltMessage {
   text: string;
   /** Ids of the comments the text carries. */
   included: string[];
@@ -268,7 +268,7 @@ export interface ReviewFilePatch {
   text: string;
 }
 
-export interface ReReviewInput {
+interface ReReviewInput {
   /** Who made the changes ("Claude Code"). */
   authorLabel: string;
   /** "turn 3" / "turn 3 and everything after it". */

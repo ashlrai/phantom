@@ -16,7 +16,7 @@ export interface DeliveryState {
   message: string; source: string; cursor: number; duplicate: boolean;
 }
 /** `unsafe` covers malformed, oversized, symlinked or unreadable state: never overwritten. */
-export type DeliveryRead = { kind: 'none' } | { kind: 'state'; state: DeliveryState } | { kind: 'unsafe' };
+type DeliveryRead = { kind: 'none' } | { kind: 'state'; state: DeliveryState } | { kind: 'unsafe' };
 
 const pathOf = (runsDir: string, itemId: string): string => join(runsDir, DIR, `${itemId}.json`);
 
@@ -79,7 +79,7 @@ export function serializeDelivery<T>(key: string, work: () => Promise<T>): Promi
 
 const ITEM_FILE = /^nm-[0-9a-f]{12}\.json$/;
 
-export interface NeedsMasonDeliveryPending { itemId: string; source: string }
+interface NeedsMasonDeliveryPending { itemId: string; source: string }
 /**
  * Every receipt under `<runsDir>/needs-mason-delivery/`, classified by the same
  * per-file validation `readDelivery` applies. `pending` answers are recorded
@@ -89,7 +89,7 @@ export interface NeedsMasonDeliveryPending { itemId: string; source: string }
  * never parsed past the schema check). A missing directory is a verified-empty
  * list; an unreadable or non-directory one is `unavailable`, never empty.
  */
-export type NeedsMasonDeliveryListing =
+type NeedsMasonDeliveryListing =
   | { status: 'ok'; pending: NeedsMasonDeliveryPending[]; unsafe: string[]; delivered: number }
   | { status: 'unavailable' };
 

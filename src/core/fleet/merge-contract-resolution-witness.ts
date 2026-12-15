@@ -26,7 +26,7 @@ function canonicalTimestampMillis(value: unknown): number | null {
   return Number.isFinite(parsed) && new Date(parsed).toISOString() === value ? parsed : null;
 }
 
-export interface MergeContractResolutionWitnessInput {
+interface MergeContractResolutionWitnessInput {
   prior: ScannerObservation;
   current: ScannerObservation;
   observerRunId: string;

@@ -88,7 +88,7 @@ import {
 } from '../router/tune-weight-sources.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary (two primary cells, sixteen side sources, pass-level keys). */
-export const TUNE_WEIGHTS_SYNC_BACKLOG_MAX_ITEMS = 12;
+const TUNE_WEIGHTS_SYNC_BACKLOG_MAX_ITEMS = 12;
 const TUNE_WEIGHTS_SYNC_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const TUNE_WEIGHTS_SYNC_MIN_PASSES = 3;
@@ -103,7 +103,7 @@ export const TUNE_WEIGHTS_SYNC_WINDOW_HOURS = 168;
  * so a day of silence already means many missed cadences or a
  * recovered condition.
  */
-export const TUNE_WEIGHTS_SYNC_SIGNAL_RECENT_HOURS = 24;
+const TUNE_WEIGHTS_SYNC_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one row per cadence pass keeps months inside this. */
 const TUNE_WEIGHTS_SYNC_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -269,7 +269,7 @@ const SOURCE_STATE_TEXT: Record<string, string> = {
   degraded: 'reports \'degraded\' — the projection failed its contract checks, so its fields read as unknown',
 };
 
-export interface TuneWeightsSyncPassItemsOptions {
+interface TuneWeightsSyncPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-tune-weights-sync.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -358,7 +358,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface TuneWeightsSyncPassFold {
+interface TuneWeightsSyncPassFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */

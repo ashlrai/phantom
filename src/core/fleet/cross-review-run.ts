@@ -230,7 +230,7 @@ async function decideWithChecks(input: Parameters<typeof decideCrossReview>[0], 
   return decideCrossReview({ ...input, checks, killSwitch: killSwitchOn(), paused: input.paused || existsSync(pauseFile) });
 }
 
-export interface CrossReviewDeps extends ReviewerRunOptions {
+interface CrossReviewDeps extends ReviewerRunOptions {
   now?: () => Date;
   /** Test seam; defaults to runReviewerProcess. */
   runReviewer?: typeof runReviewerProcess;

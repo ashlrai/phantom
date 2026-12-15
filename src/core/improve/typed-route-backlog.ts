@@ -146,7 +146,7 @@ const SPEED_TIERS: ReadonlySet<string> = new Set(speedTierSchema.options);
 const REASON_CODES: ReadonlySet<string> = new Set(routeReasonSchema.options);
 const DEGRADED: ReadonlySet<string> = new Set(TYPED_ROUTE_DEGRADED_CODES);
 
-export interface TypedRouteItemsOptions {
+interface TypedRouteItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/route.explain.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -216,7 +216,7 @@ function decisionReasons(raw: unknown): string[] | null {
 }
 
 /** Degradation evidence for one reason code inside the window. */
-export interface TypedRouteCodeCell {
+interface TypedRouteCodeCell {
   code: string;
   /** Observed decisions carrying the code. */
   rows: number;
@@ -226,7 +226,7 @@ export interface TypedRouteCodeCell {
   lastMs: number | null;
 }
 
-export interface TypedRouteFold {
+interface TypedRouteFold {
   /** Valid in-window route.explain.v1 records (observed + unavailable). */
   records: number;
   /** Retained-tail lines that failed JSON parse or the producer contract. */
@@ -314,9 +314,9 @@ export function foldTypedRouteJournal(text: string, nowMs: number, windowMs: num
 // Cells — recurring evidence only
 // ---------------------------------------------------------------------------
 
-export type TypedRouteCellKind = 'unavailable' | 'degraded';
+type TypedRouteCellKind = 'unavailable' | 'degraded';
 
-export interface TypedRouteCell {
+interface TypedRouteCell {
   kind: TypedRouteCellKind;
   /** Degradation code for kind 'degraded'; null for 'unavailable'. */
   code: string | null;

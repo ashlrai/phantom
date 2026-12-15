@@ -26,7 +26,7 @@ import { formatMetric } from '../../../components/charts/format-metric.js';
 import { modelDisplayName, modelDisplayText } from '../../../../core/verse/model-display-name.js';
 import type { LocalModel, LocalModelsSnapshot, LocalRuntimeStatus } from './usage-contract.js';
 
-export type ToolSupport = 'supported' | 'unsupported' | 'unknown';
+type ToolSupport = 'supported' | 'unsupported' | 'unknown';
 
 export interface LocalModelRow {
   /** The runtime's own tag (`qwen3.8:27b-q8_0`): the row key and the tooltip. */

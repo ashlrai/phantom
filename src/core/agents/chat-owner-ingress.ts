@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { OwnerChatCapacityError, ownerChatRoot, ownerReceiptDir, readOwnerChatReceipts, writeOwnerChatReceipts, ownerEnvelopeDigest } from './chat-owner-receipts.js';
 import type { BusEnvelope } from '../fleet/bus-envelope.js';
 
-export type OwnerChatIngressResult = { status: 'ignored' | 'refused' | 'retryable' | 'accepted' | 'duplicate'; cursor?: number };
+type OwnerChatIngressResult = { status: 'ignored' | 'refused' | 'retryable' | 'accepted' | 'duplicate'; cursor?: number };
 export function receiptOwnerChat(msg: IntakeMsg, cfg: AshlrConfig, options: LeaderRuntimeOptions = {}): OwnerChatIngressResult {
   let value: unknown;
   try { value = JSON.parse(msg.text); } catch { return { status: 'ignored' }; }

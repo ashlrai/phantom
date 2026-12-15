@@ -38,7 +38,7 @@
  */
 import { JOURNAL_STAMP_PREFIX, localTimestamp, readSource } from './runs-parked-queue.js';
 
-export interface RouteMove { at: string; id: string; from: string; to: string; tier: string; refused: boolean }
+interface RouteMove { at: string; id: string; from: string; to: string; tier: string; refused: boolean }
 export const FLEET_ROUTE_MOVES_SCHEMA = 'fleet.route-moves.v1';
 export interface RouteMovesReport {
   schema: typeof FLEET_ROUTE_MOVES_SCHEMA; hours: number; windowStart: string; windowEnd: string;
@@ -103,7 +103,7 @@ function parseRouteEvent(line: string): ParsedRouteEvent | null {
     tier: 'unknown', refused: false, reason: null };
 }
 
-export interface RouteMoveTally {
+interface RouteMoveTally {
   /** Fold one dispatch-events.log line; unparseable and out-of-window lines are skipped. */
   add(line: string): void;
   report(): RouteMovesReport;

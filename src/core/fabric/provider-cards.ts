@@ -1,9 +1,9 @@
 import type { PoolResourceView, ResourcePool, ResourceStatus, ResourceView } from './resource-view.js';
 
 /** Provider capacity pools: which accounts belong to which vendor. Usage numbers only, never credentials. */
-export const PROVIDER_CARD_SCHEMA = 'provider-cards.v1' as const;
+const PROVIDER_CARD_SCHEMA = 'provider-cards.v1' as const;
 export const PROVIDERS = ['openai', 'anthropic', 'cognition', 'xai'] as const;
-export type ProviderId = typeof PROVIDERS[number];
+type ProviderId = typeof PROVIDERS[number];
 
 export const PROVIDER_POOLS: Readonly<Record<ProviderId, readonly ResourcePool[]>> = {
   openai: ['codex-personal', 'terra'],
@@ -26,7 +26,7 @@ export interface ProviderCard {
   nextResetAt: string | null;
   pools: PoolResourceView[];
 }
-export interface ProviderCardsView {
+interface ProviderCardsView {
   schema: typeof PROVIDER_CARD_SCHEMA;
   generatedAt: string;
   providers: ProviderCard[];

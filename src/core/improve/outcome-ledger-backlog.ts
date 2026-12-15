@@ -86,7 +86,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { outcomesLedgerPath, readLedger, type LedgerRead, type LedgerRecord } from './outcomes.js';
 
 /** Items one call may emit: one integrity item plus capped cells per axis. */
-export const OUTCOME_LEDGER_MAX_ITEMS = 7;
+const OUTCOME_LEDGER_MAX_ITEMS = 7;
 const OUTCOME_LEDGER_ITEM_HARD_MAX = 25;
 /**
  * Evidence window: seven days, the same convention the sibling
@@ -96,7 +96,7 @@ const OUTCOME_LEDGER_ITEM_HARD_MAX = 25;
  */
 export const OUTCOME_LEDGER_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, same convention the sibling folds tolerate. */
-export const OUTCOME_LEDGER_FUTURE_SKEW_MS = 60_000;
+const OUTCOME_LEDGER_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows a reason cell needs inside the window before it counts as recurring. */
 export const OUTCOME_LEDGER_MIN_ROWS = 3;
 /** Those rows must span at least this many separate UTC days — one bad day is an incident, not a pattern. */
@@ -115,7 +115,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface OutcomeLedgerItemsOptions {
+interface OutcomeLedgerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger path override (default: outcomesLedgerPath() — $ASHLR_HOME/improve/outcomes.jsonl). */
@@ -129,7 +129,7 @@ export interface OutcomeLedgerItemsOptions {
 }
 
 /** One recurring reason cell: adverse rows grouped by stable reason kind. */
-export interface OutcomeLedgerReasonCell {
+interface OutcomeLedgerReasonCell {
   /** Stable grouping key — a writer-vocabulary kind or 'other:<bounded reason>'. */
   key: string;
   /** In-window adverse rows/events touching this kind. */
@@ -146,7 +146,7 @@ export interface OutcomeLedgerReasonCell {
 }
 
 /** The fold's measured evidence; every count is over in-window rows only unless named otherwise. */
-export interface OutcomeLedgerEvidence {
+interface OutcomeLedgerEvidence {
   /** readLedger's verified-prefix count and integrity verdict. */
   verifiedRecords: number;
   ledgerIntact: boolean;

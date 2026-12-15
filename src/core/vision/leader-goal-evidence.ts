@@ -13,7 +13,7 @@ import { summarizeOpenGoals, type GoalReadLike } from '../goals/open-goals.js';
 import { resolveGoalPreferences, type ResolvedGoalPreferences } from '../goals/preferences.js';
 import { cleanModelText } from './leader-memo.js';
 
-export interface LeaderGoalItem {
+interface LeaderGoalItem {
   id: string;
   objective: string;
   status: string;

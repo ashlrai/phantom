@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppUpdateStatus } from '../src/core/app-update-status.js';
 import { readWorldModel } from '../src/core/world/read.js';
-import { readUpdatePhase, updatePhaseFromStatus } from '../src/core/world/update-phase.js';
+import { readUpdatePhase, updatePhaseFromStatus } from '../src/core/world/read.js';
 
 const status: AppUpdateStatus = {
   current: '3.30.8', available: null, deferredReason: null,

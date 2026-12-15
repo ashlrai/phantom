@@ -95,14 +95,14 @@ import { readLedgerTail, ROUTER_OUTCOME_LEDGER_LIMIT, ROUTER_OUTCOME_LEDGER_RELA
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the adverse-class set is small and closed. */
-export const SELECTOR_PICKS_BACKLOG_MAX_ITEMS = 8;
+const SELECTOR_PICKS_BACKLOG_MAX_ITEMS = 8;
 const SELECTOR_PICKS_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const SELECTOR_PICKS_WINDOW_HOURS = 168;
 /** An outcome class emits only at this many distinct funded picks inside the window... */
-export const SELECTOR_PICK_MIN_PICKS = 3;
+const SELECTOR_PICK_MIN_PICKS = 3;
 /** ...spread across at least this many distinct UTC days. */
-export const SELECTOR_PICK_MIN_DAYS = 2;
+const SELECTOR_PICK_MIN_DAYS = 2;
 /**
  * A funded pick with no jobs-ledger rows only reads 'never-launched'
  * once it is this old — READY→planner→queue→claim→launch is minutes on
@@ -110,7 +110,7 @@ export const SELECTOR_PICK_MIN_DAYS = 2;
  * after one hour, so a day-old pick with zero ledger rows is solid
  * evidence the funding pipeline dropped it.
  */
-export const SELECTOR_PICK_LAUNCH_GRACE_MS = 24 * 3_600_000;
+const SELECTOR_PICK_LAUNCH_GRACE_MS = 24 * 3_600_000;
 /**
  * Bounded tail of the append-only picks journal — the writer appends
  * every funded pick forever (up to --top per hourly run, ~250 bytes a
@@ -139,7 +139,7 @@ const MAX_PROMPT_TALLIES = 4;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface SelectorPicksItemsOptions {
+interface SelectorPicksItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding selector/picks.jsonl and metrics/jobs.jsonl; $ASHLR_RUNS_DIR wins when set. */
@@ -204,7 +204,7 @@ export interface SelectorPickRecord {
   friction: boolean;
 }
 
-export interface SelectorPicksFold {
+interface SelectorPicksFold {
   /** pick id → first recorded in-window row (the writer funds each id once). */
   picks: Map<string, SelectorPickRecord>;
   /** Non-blank lines that were not JSON objects. */
@@ -364,20 +364,20 @@ export function foldSelectorJobOutcomes(
 // ---------------------------------------------------------------------------
 
 /** The five adverse outcome classes that become work; the rest are context. */
-export type SelectorPickClass = 'never-launched' | 'empty' | 'declined' | 'aborted' | 'unmerged';
+type SelectorPickClass = 'never-launched' | 'empty' | 'declined' | 'aborted' | 'unmerged';
 /** Every class a pick can land in — the three non-adverse ones are prompt context only. */
-export type SelectorPickOutcome = SelectorPickClass | 'merged' | 'open' | 'unknown';
+type SelectorPickOutcome = SelectorPickClass | 'merged' | 'open' | 'unknown';
 
 const ADVERSE_CLASSES: ReadonlySet<SelectorPickOutcome> = new Set(['never-launched', 'empty', 'declined', 'aborted', 'unmerged']);
 
-export interface SelectorPickTally {
+interface SelectorPickTally {
   /** Sanitized recorded text (a jobType, basis or repo label). */
   text: string;
   count: number;
 }
 
 /** One emitted recurring outcome class: the pick fold plus the joined job tallies. */
-export interface SelectorPickCell {
+interface SelectorPickCell {
   cls: SelectorPickClass;
   /** Distinct funded picks in the class inside the window. */
   picks: number;
@@ -403,7 +403,7 @@ export interface SelectorPickCell {
 }
 
 /** Window-wide class counts quoted inside every prompt — the honest denominator. */
-export interface SelectorPickWindowCounts {
+interface SelectorPickWindowCounts {
   total: number;
   merged: number;
   open: number;

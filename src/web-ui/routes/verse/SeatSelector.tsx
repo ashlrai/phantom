@@ -73,7 +73,7 @@ export interface SeatChoice {
   model: string;
 }
 
-export interface SeatSelectorProps {
+interface SeatSelectorProps {
   seats: readonly VerseSeat[];
   value: SeatChoice | null;
   onChange: (choice: SeatChoice) => void;

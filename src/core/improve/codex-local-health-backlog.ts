@@ -99,7 +99,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells are bounded by kind diversity (two). */
-export const CODEX_LOCAL_MAX_ITEMS = 10;
+const CODEX_LOCAL_MAX_ITEMS = 10;
 const CODEX_LOCAL_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const CODEX_LOCAL_WINDOW_HOURS = 168;
@@ -116,7 +116,7 @@ export const CODEX_LOCAL_MIN_ROWS = 3;
 /** …all inside this many distinct UTC days. */
 export const CODEX_LOCAL_MIN_DAYS = 2;
 /** Journal path under the runs dir: the runs-ROOT file dispatchd.py's ev() appends to (never queue/dispatch-events.log, a different stream). */
-export const CODEX_LOCAL_EVENTS_RELATIVE = 'dispatch-events.log';
+const CODEX_LOCAL_EVENTS_RELATIVE = 'dispatch-events.log';
 /** The fleet's own repository label: health evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -133,7 +133,7 @@ const MAX_ENDPOINT_CHARS = 120;
 const fieldText = (value: string, max: number): string =>
   scrubSecrets(value).replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim().slice(0, max);
 
-export interface CodexLocalHealthItemsOptions {
+interface CodexLocalHealthItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -151,10 +151,10 @@ export interface CodexLocalHealthItemsOptions {
 }
 
 /** The cell-forming verdict kind; 'unrecognized' is the drift bucket. */
-export type CodexLocalHealthKind = 'unhealthy';
-export type CodexLocalHealthDetail = CodexLocalHealthKind | 'unrecognized';
+type CodexLocalHealthKind = 'unhealthy';
+type CodexLocalHealthDetail = CodexLocalHealthKind | 'unrecognized';
 
-export interface CodexLocalHealthCell {
+interface CodexLocalHealthCell {
   /** The kind itself — 'unhealthy' — or 'fleet:unrecognized' for bodies outside the pinned grammar. */
   cellKey: string;
   kind: CodexLocalHealthDetail;
@@ -173,7 +173,7 @@ export interface CodexLocalHealthCell {
   samples: string[];
 }
 
-export interface CodexLocalHealthFold {
+interface CodexLocalHealthFold {
   cells: CodexLocalHealthCell[];
   /**
    * Structurally broken timestamped rows, family rows with an empty

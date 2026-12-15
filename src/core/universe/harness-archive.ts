@@ -13,14 +13,14 @@ import { containsControlChars, isCanonicalAbsolutePath as absolute } from './inp
 const MAX_BYTES = 256 * 1024;
 const MAX_FILES = 256;
 const MAX_RECORDS = 257;
-export type HarnessCandidateOutcome = 'effective' | 'refuted' | 'inconclusive' | 'superseded';
-export interface HarnessArchivedFile { path: string; size: number; digest: string; executable: boolean; contentBase64: string }
-export interface HarnessArchivedSnapshot { digest: string; files: HarnessArchivedFile[] }
+type HarnessCandidateOutcome = 'effective' | 'refuted' | 'inconclusive' | 'superseded';
+interface HarnessArchivedFile { path: string; size: number; digest: string; executable: boolean; contentBase64: string }
+interface HarnessArchivedSnapshot { digest: string; files: HarnessArchivedFile[] }
 export interface HarnessArchiveRegistration {
   id: 'registration'; kind: 'registration'; schemaVersion: 1; archiveId: string;
   mutableFiles: string[]; baseline: HarnessArchivedSnapshot; evaluator: HarnessArchivedSnapshot; registrationDigest: string;
 }
-export interface HarnessVerifierLinkage { evaluatorDigest: string; artifactDigest: string; verifierId: string; receiptDigest: string }
+interface HarnessVerifierLinkage { evaluatorDigest: string; artifactDigest: string; verifierId: string; receiptDigest: string }
 export interface HarnessArchivedCandidate {
   id: string; kind: 'candidate'; schemaVersion: 1; archiveId: string; candidateId: string;
   registrationDigest: string; content: HarnessArchivedSnapshot; changedFiles: string[];

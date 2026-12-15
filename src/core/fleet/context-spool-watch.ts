@@ -24,7 +24,7 @@ const WATCH_MAX_INTERVAL_MS = 60_000;
 /** Same per-batch bound the drain accepts. */
 const WATCH_MAX_LIMIT = DRAIN_MAX_LIMIT;
 
-export interface ContextSpoolWatchOptions {
+interface ContextSpoolWatchOptions {
   spoolDir: string;
   /** Bounded lifetime, mandatory: 1..3600000 milliseconds on a monotonic clock. */
   durationMs: number;
@@ -47,10 +47,10 @@ export interface ContextSpoolWatchDeps {
 /** 'duration-expired' is normal bounded completion, reported distinctly from
  * any records still unresolved; 'cancelled' means the signal interrupted the
  * watch; 'invalid'/'unsafe' mirror the drain's own storage refusals. */
-export type ContextSpoolWatchReason =
+type ContextSpoolWatchReason =
   'preview-complete' | 'duration-expired' | 'cancelled' | 'unsafe' | 'invalid';
 
-export interface ContextSpoolWatchSummary {
+interface ContextSpoolWatchSummary {
   status: 'ok' | 'invalid' | 'unsafe' | 'cancelled';
   mode: 'preview' | 'apply';
   /** Bounded passes over the spool; a stalled or interrupted pass still counts. */

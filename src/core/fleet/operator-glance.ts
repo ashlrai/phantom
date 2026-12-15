@@ -25,13 +25,13 @@ export interface OperatorGlance {
   slowPrs?: { count: number; repos: { repo: string; count: number }[] };
 }
 
-export interface OperatorLane {
+interface OperatorLane {
   running: number | null;
   target: number | null;
   merged24h?: number | null;
 }
 
-export interface OperatorGlanceInput {
+interface OperatorGlanceInput {
   now: Date;
   lanes?: readonly OperatorLane[];
   switches?: readonly string[];
@@ -90,7 +90,7 @@ function clip(text: string): string {
 }
 
 /** `main: green` / `main: down` from a supervisor status note. */
-export function parseMainHealth(text: string | null | undefined): OperatorGlance['main'] {
+function parseMainHealth(text: string | null | undefined): OperatorGlance['main'] {
   if (!text) return 'unknown';
   const line = text.split(/\r?\n/).map((item) => item.trim()).find((item) => /^main\b/i.test(item));
   if (!line) return 'unknown';
@@ -228,7 +228,7 @@ function isGuardianRow(value: unknown): value is GuardianGlanceRow {
  * Outbound copy. A release and a human-only incident are worth a message.
  * Ordinary merges, completions, and lane holds are not.
  */
-export type SignificantKind = 'needs-you' | 'completed' | 'fleet-merged' | 'fleet-lane-held';
+type SignificantKind = 'needs-you' | 'completed' | 'fleet-merged' | 'fleet-lane-held';
 
 export function significantNotice(kind: SignificantKind, detail: string): string | null {
   switch (kind) {

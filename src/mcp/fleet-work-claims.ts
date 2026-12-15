@@ -17,8 +17,8 @@ import type {
 } from '../core/agents/bus-work-claims-mcp.js';
 
 export type FleetWorkClaimsArgs = AgentBusWorkClaimsArgs;
-export type FleetWorkClaimsDeps = AgentBusWorkClaimsDeps;
-export type FleetWorkClaimsResult = AgentBusWorkClaimsResult;
+type FleetWorkClaimsDeps = AgentBusWorkClaimsDeps;
+type FleetWorkClaimsResult = AgentBusWorkClaimsResult;
 
 /** Validate MCP arguments into the shared work-claim journal listing — the shared core parser. */
 export function parseFleetWorkClaimsArgs(args: Record<string, unknown>): FleetWorkClaimsArgs | null {

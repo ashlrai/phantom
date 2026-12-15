@@ -95,16 +95,16 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the class-key space is bounded by the writer's MAX_CLASSES. */
-export const INCIDENT_GATE_MAX_ITEMS = 8;
+const INCIDENT_GATE_MAX_ITEMS = 8;
 const INCIDENT_GATE_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const INCIDENT_GATE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const INCIDENT_GATE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Distinct UTC days a bucket needs before it counts as recurring — the
  * same absolute-evidence bar the sibling feeds apply (two days of recorded
  * fires, never a same-day burst).
  */
-export const INCIDENT_GATE_RECURRING_DAYS = 2;
+const INCIDENT_GATE_RECURRING_DAYS = 2;
 /** Future-skew allowance on row timestamps, same convention the sibling folds apply. */
 const INCIDENT_GATE_FUTURE_SKEW_MS = 60_000;
 /** Bounded no-follow tail of the decision ledger; rows are ~300 bytes, so 8 MiB covers tens of thousands. */
@@ -133,7 +133,7 @@ type IncidentClassKind = 'lane-error' | 'test-failure' | 'merge-conflict';
 type GateKind = 'lane-hold' | 'repo-cooldown';
 type GateResult = 'applied' | 'refused' | 'error';
 
-export interface IncidentGateItemsOptions {
+interface IncidentGateItemsOptions {
   /** Backlog target in owner/name form; repo-class rows must name the same repository. */
   repo: string;
   /** Ledger override (default: <homeDir>/.ashlr/fleet/incident-gates.jsonl). */
@@ -276,7 +276,7 @@ interface KeyFold {
  * fires are the ones that required fresh signals to recur, while stuck
  * rows re-fire on stale signals by construction.
  */
-export function foldIncidentGateRows(
+function foldIncidentGateRows(
   rows: readonly GateRow[],
   repo: string,
 ): Map<string, KeyFold> {

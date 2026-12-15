@@ -56,15 +56,15 @@ export type DailyBriefChannel = (typeof DAILY_BRIEF_CHANNELS)[number];
 export const DAILY_BRIEF_SLOTS = ['morning', 'overnight'] as const;
 export type DailyBriefSlot = (typeof DAILY_BRIEF_SLOTS)[number];
 export const DAILY_BRIEF_MAX_CHARS = 1200;
-export const DAILY_BRIEF_NEEDS_MAX = 5;
+const DAILY_BRIEF_NEEDS_MAX = 5;
 /** Default slot times, America/New_York 'HH:MM'. */
-export const DAILY_BRIEF_SLOT_TIMES: Readonly<Record<DailyBriefSlot, string>> = { morning: '07:30', overnight: '22:30' };
+const DAILY_BRIEF_SLOT_TIMES: Readonly<Record<DailyBriefSlot, string>> = { morning: '07:30', overnight: '22:30' };
 const SLOT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const DAILY_BRIEF_STAMP = join('queue', 'daily-brief-last.json');
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Per-channel last-sent local dates (America/New_York 'YYYY-MM-DD'). */
-export interface DailyBriefLastSent {
+interface DailyBriefLastSent {
   email?: string;
   telegram?: string;
   emailOvernight?: string;
@@ -74,16 +74,16 @@ type StampKey = keyof DailyBriefLastSent;
 const STAMP_KEYS: readonly StampKey[] = ['email', 'telegram', 'emailOvernight', 'telegramOvernight'];
 
 /** Morning keeps the legacy per-channel keys so existing stamps stay valid. */
-export function dailyBriefStampKey(channel: DailyBriefChannel, slot: DailyBriefSlot): StampKey {
+function dailyBriefStampKey(channel: DailyBriefChannel, slot: DailyBriefSlot): StampKey {
   return slot === 'morning' ? channel : channel === 'email' ? 'emailOvernight' : 'telegramOvernight';
 }
 
-export type DailyBriefSkipReason = 'already-sent-today' | 'not-configured' | 'status-unavailable' | 'slot-not-due';
-export type DailyBriefPlanEntry =
+type DailyBriefSkipReason = 'already-sent-today' | 'not-configured' | 'status-unavailable' | 'slot-not-due';
+type DailyBriefPlanEntry =
   | { channel: DailyBriefChannel; send: true; text: string }
   | { channel: DailyBriefChannel; send: false; reason: DailyBriefSkipReason };
 
-export interface DailyBriefPlan {
+interface DailyBriefPlan {
   slot: DailyBriefSlot;
   /** Local day the plan applies to (America/New_York 'YYYY-MM-DD'). */
   day: string;
@@ -91,10 +91,10 @@ export interface DailyBriefPlan {
 }
 
 /** One sender per channel; a send succeeds by returning, fails by throwing. */
-export type DailyBriefSender = (text: string) => Promise<void>;
+type DailyBriefSender = (text: string) => Promise<void>;
 export type DailyBriefSenders = Partial<Record<DailyBriefChannel, DailyBriefSender>>;
 
-export interface DailyBriefApplied {
+interface DailyBriefApplied {
   channel: DailyBriefChannel;
   outcome: 'sent' | 'skipped' | 'failed';
   reason?: string;
@@ -181,7 +181,7 @@ export function readDailyBriefStamp(runsDir: string): DailyBriefLastSent {
 }
 
 /** Needs-you as a total plus the lines to list: the owner ledger, then automation reviews, then drafts. */
-export interface DailyBriefNeeds {
+interface DailyBriefNeeds {
   total: number | null;
   lines: string[];
 }
@@ -191,7 +191,7 @@ export interface DailyBriefNeeds {
  * is no default reader: callers that have one pass it via planDeps.drafts and
  * the section is skipped cleanly otherwise.
  */
-export type DailyBriefDraftsSource = () => string[] | Promise<string[]>;
+type DailyBriefDraftsSource = () => string[] | Promise<string[]>;
 
 async function defaultNeeds(runsDir: string, drafts?: DailyBriefDraftsSource): Promise<DailyBriefNeeds> {
   let total: number | null = null;
@@ -316,7 +316,7 @@ export async function planDailyBrief(opts: { runsDir: string } & DailyBriefPlanD
  * file is the send this verb dedupes. Throws when the drop config cannot name
  * exactly one recipient so the stamp is not written and the run retries.
  */
-export function createDailyBriefEmailSender(runsDir: string, day: string, slot: DailyBriefSlot = 'morning'): DailyBriefSender {
+function createDailyBriefEmailSender(runsDir: string, day: string, slot: DailyBriefSlot = 'morning'): DailyBriefSender {
   return async (text) => {
     const { state, config } = await readEmailDropConfig(runsDir);
     if (state !== 'ok' || !config || config.from.length !== 1) {
@@ -338,7 +338,7 @@ export function createDailyBriefEmailSender(runsDir: string, day: string, slot: 
 }
 
 /** The Telegram "send": sendTelegramMessage never throws, so !ok becomes one. */
-export function createDailyBriefTelegramSender(cfg: AshlrConfig): DailyBriefSender {
+function createDailyBriefTelegramSender(cfg: AshlrConfig): DailyBriefSender {
   return async (text) => {
     const result = await sendTelegramMessage(text, undefined, cfg);
     if (!result.ok) throw new Error('telegram send failed');

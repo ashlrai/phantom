@@ -45,7 +45,7 @@ export interface JournalEntry {
   drillIn?: JournalDrillIn;
 }
 
-export interface JournalBuildInputs {
+interface JournalBuildInputs {
   logs?: ControlLogsObservation;
   fleetActivity?: FleetActivitySnapshot;
   runs?: RunState[];
@@ -158,7 +158,7 @@ export function buildJournalEntries(input: JournalBuildInputs): JournalEntry[] {
   return out;
 }
 
-export interface JournalFilterState {
+interface JournalFilterState {
   sources: Set<JournalSource>;
   query: string;
   windowMs: number | null; // null = all available

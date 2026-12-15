@@ -13,7 +13,7 @@
 import { readJournalSince, type FleetJournalRecord } from '../fleet/fleet-runtime-journal.js';
 import type { HarnessOutcomeRowV1, HarnessOutcomesV1 } from './harness-types.js';
 
-export const HARNESS_OUTCOMES_WINDOW_DAYS = 30;
+const HARNESS_OUTCOMES_WINDOW_DAYS = 30;
 const DAY_MS = 86_400_000;
 
 function median(values: number[]): number | null {

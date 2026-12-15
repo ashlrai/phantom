@@ -67,7 +67,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the cell space is one kind. */
-export const DRAFTS_BACKLOG_MAX_ITEMS = 2;
+const DRAFTS_BACKLOG_MAX_ITEMS = 2;
 const DRAFTS_ITEM_HARD_MAX = 25;
 /**
  * Retained-tail bound for drafts.jsonl. The store is low-volume (one
@@ -85,7 +85,7 @@ const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface DraftsItemsOptions {
+interface DraftsItemsOptions {
   /** Backlog target in owner/name form; the ledger describes the fleet install only. */
   repo: string;
   /** Ledger override (default: join(runsDir, 'drafts', 'drafts.jsonl')). */

@@ -137,7 +137,7 @@ const KIND_FAMILIES: ReadonlyArray<{ name: string; kinds: readonly string[]; gui
 
 const GUIDANCE_BY_NAME = new Map(KIND_FAMILIES.map((f) => [f.name, f.guidance] as const));
 
-export interface TelemetryCaptureItemsOptions {
+interface TelemetryCaptureItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Journal path override (default: join(ashlrHome(), 'metrics', 'events.jsonl'), metricsFile()'s resolution). */

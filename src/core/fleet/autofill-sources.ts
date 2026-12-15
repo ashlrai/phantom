@@ -14,8 +14,7 @@ import { jobFamily } from './slot-yield.js';
 import { ideaJobId, type BottleneckIdea } from './bottleneck-ideas.js';
 import { titleHash } from './supply.js';
 
-export const AUTOFILL_SOURCES = ['idea', 'follow-up', 'bet'] as const;
-export type AutofillSource = typeof AUTOFILL_SOURCES[number];
+export type AutofillSource = 'idea' | 'follow-up' | 'bet';
 
 export const STEP_ZERO = 'Step 0: search master, deliver only the delta; end with no change if it already exists.';
 export const SHIP_PARTIAL = 'Ship partial, show unknown as unknown, list the gap in the PR body.';

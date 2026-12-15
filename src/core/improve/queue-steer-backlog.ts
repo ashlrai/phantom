@@ -102,19 +102,19 @@ import { scrubSecrets } from '../util/scrub.js';
 export const QUEUE_STEER_BACKLOG_MAX_ITEMS = 10;
 const QUEUE_STEER_ITEM_HARD_MAX = 25;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const QUEUE_STEER_WINDOW_HOURS = 168;
+const QUEUE_STEER_WINDOW_HOURS = 168;
 /**
  * Bounded tail of the append-only journal — the same 8 MiB the sibling
  * fleet folds read journals at. At steer-event cadence that covers far
  * more than the window; prompts state any truncation as a lower bound.
  */
-export const QUEUE_STEER_TAIL_BYTES = 8 * 1024 * 1024;
+const QUEUE_STEER_TAIL_BYTES = 8 * 1024 * 1024;
 /** Recorded steer rows a cell needs inside the window… */
 export const QUEUE_STEER_MIN_ROWS = 3;
 /** …all inside this many distinct UTC days. */
 export const QUEUE_STEER_MIN_DAYS = 2;
 /** Journal path under the runs dir: queue/dispatch-events.log — the only file the steer writers append to (never the runs-ROOT file, a different stream). */
-export const QUEUE_STEER_EVENTS_RELATIVE = 'queue/dispatch-events.log';
+const QUEUE_STEER_EVENTS_RELATIVE = 'queue/dispatch-events.log';
 /** The fleet's own repository label: steer evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -154,7 +154,7 @@ function fleetRepoName(repo: string): string {
 }
 
 /** One parsed in-window steer row. */
-export interface QueueSteerRow {
+interface QueueSteerRow {
   /** ISO instant of the row's localTimestamp stamp. */
   at: string;
   kind: 'top' | 'drop' | 'lane' | 'supersede';
@@ -171,10 +171,10 @@ export interface QueueSteerRow {
   family?: string;
 }
 
-export type QueueSteerCellKind = 'drop' | 'lane' | 'top' | 'supersede' | 'drift';
+type QueueSteerCellKind = 'drop' | 'lane' | 'top' | 'supersede' | 'drift';
 
 /** Per-cell recurrence tally over the in-window steer rows. */
-export interface QueueSteerCell {
+interface QueueSteerCell {
   kind: QueueSteerCellKind;
   /** Stable cell identity hashed into the item id — never counts or timestamps. */
   cellKey: string;
@@ -195,7 +195,7 @@ export interface QueueSteerCell {
 }
 
 /** The fold's measured evidence; every count is over in-window rows only. */
-export interface QueueSteerEvidence {
+interface QueueSteerEvidence {
   /** 'known' when the journal read; the caller returns no items otherwise. */
   state: 'known';
   windowHours: number;
@@ -222,7 +222,7 @@ interface CellAccum {
 }
 
 /** One in-window same-kind row that failed the pinned grammar: stamp plus the scrubbed rest for drift evidence. */
-export interface QueueSteerDriftRow {
+interface QueueSteerDriftRow {
   at: string;
   /** The row's rest after the kind token, scrubbed and capped. */
   body: string;
@@ -372,7 +372,7 @@ export function foldQueueSteerEvidence(
   };
 }
 
-export interface QueueSteerItemsOptions {
+interface QueueSteerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/dispatch-events.log; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */

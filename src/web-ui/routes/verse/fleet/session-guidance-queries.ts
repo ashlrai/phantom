@@ -16,7 +16,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { VerseControlLockedError } from '../autonomy/control-queries.js';
 import { narrowGuidanceList } from './session-guidance-model.js';
 
-export const VERSE_GUIDANCE_LIST_PATH = '/api/verse/fleet/control/guidance';
+const VERSE_GUIDANCE_LIST_PATH = '/api/verse/fleet/control/guidance';
 
 export const guidanceListQuery: QueryDef<ReturnType<typeof narrowGuidanceList>> = {
   key: 'verse-fleet-session-guidance',
@@ -25,7 +25,7 @@ export const guidanceListQuery: QueryDef<ReturnType<typeof narrowGuidanceList>> 
   },
 };
 
-export interface PostSessionGuidanceResult {
+interface PostSessionGuidanceResult {
   ok: true;
   id: string;
   job: string;
@@ -35,7 +35,7 @@ export interface PostSessionGuidanceResult {
   truncated: boolean;
 }
 
-export function guidancePath(job: string): string {
+function guidancePath(job: string): string {
   return `${VERSE_GUIDANCE_LIST_PATH}/${encodeURIComponent(job)}`;
 }
 

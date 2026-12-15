@@ -65,7 +65,7 @@ export interface CapacityWindowRow {
   period?: WindowPeriod | null;
 }
 
-export interface CapacityConnection {
+interface CapacityConnection {
   connection: SeatConnection;
   word: string;
   tone: HealthTone;
@@ -76,7 +76,7 @@ export interface CapacityConnection {
   fixCommand: string[] | null;
 }
 
-export interface CapacityReserve {
+interface CapacityReserve {
   /** Share of the binding window kept for Mason; null when autonomy is off for this seat. */
   percent: number | null;
   /** "Reserved for you 40%", "Autonomy off — all yours", "No reserve". */
@@ -598,7 +598,7 @@ export interface AccountStatus {
   coversConnection: boolean;
 }
 
-export interface AccountStatusOptions {
+interface AccountStatusOptions {
   /** False until the health sweep has answered once: an unanswered seat is "Checking…", not "Not checked". */
   healthRead: boolean;
   /** A check of this seat is running right now. */

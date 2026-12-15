@@ -39,7 +39,7 @@ export interface CanaryLadderAuditRecord {
   reason: Exclude<CanaryLadderRefusal, 'audit-unwritable'> | null;
 }
 
-export type CanaryLadderResult =
+type CanaryLadderResult =
   | { ok: true; state: CanaryLadderState; auditWritten: boolean }
   | { ok: false; state: CanaryLadderState; reason: CanaryLadderRefusal };
 
@@ -104,7 +104,7 @@ export function transitionCanaryLadder(
 }
 
 /** Value-free audit record for a cancellation attempt. No repo, PR number, SHA or names. */
-export interface CanaryCancelAuditRecord {
+interface CanaryCancelAuditRecord {
   schema: 1;
   kind: 'automerge-canary-cancel';
   at: string;
@@ -114,7 +114,7 @@ export interface CanaryCancelAuditRecord {
   rolled_back: boolean;
 }
 
-export interface CanaryCancelReconcileResult {
+interface CanaryCancelReconcileResult {
   /** True only for cancelled-confirmed. A raced merge is never cancelled. */
   cancelled: boolean;
   state: CanaryLadderState;

@@ -88,14 +88,14 @@ import { readPrivateFileCapped } from '../verse/preferences.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the fold yields at most one item per starvation cell. */
-export const HARNESS_QUEUE_MAX_ITEMS = 6;
+const HARNESS_QUEUE_MAX_ITEMS = 6;
 const HARNESS_QUEUE_ITEM_HARD_MAX = 12;
 /**
  * A 'queued' experiment older than this has missed at least one overnight
  * window and one fully-idle fleet day — the two drain paths runNextExperiment
  * has — so the queue is not merely busy, it is stalled.
  */
-export const EXPERIMENT_QUEUED_STALE_MS = 48 * 3_600_000;
+const EXPERIMENT_QUEUED_STALE_MS = 48 * 3_600_000;
 /**
  * A 'running' experiment whose heartbeat is older than this has been dead (or
  * unable to persist liveness) for a full drain cycle: RUNNER_STALE_MS = 30 min
@@ -103,11 +103,11 @@ export const EXPERIMENT_QUEUED_STALE_MS = 48 * 3_600_000;
  * inside runNextExperiment has had every idle/overnight tick and still not
  * reached it.
  */
-export const EXPERIMENT_RUNNING_STALE_MS = 24 * 3_600_000;
+const EXPERIMENT_RUNNING_STALE_MS = 24 * 3_600_000;
 /** An open hypothesis older than this has waited a week for an experiment.start. */
-export const HYPOTHESIS_STALE_MS = 7 * 86_400_000;
+const HYPOTHESIS_STALE_MS = 7 * 86_400_000;
 /** A single open hypothesis older than this is a fossil, not a held choice. */
-export const HYPOTHESIS_FOSSIL_MS = 21 * 86_400_000;
+const HYPOTHESIS_FOSSIL_MS = 21 * 86_400_000;
 /** The registry's own state-file cap (MAX_STATE_BYTES in harness-registry.ts), restated. */
 const HARNESS_STATE_MAX_BYTES = 2 * 1024 * 1024;
 /** Experiment/hypothesis identifiers named inside one prompt before the remainder is counted. */
@@ -117,7 +117,7 @@ const ROW_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 /** The fleet's own repository label: harness evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface HarnessQueueItemsOptions {
+interface HarnessQueueItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** State file override (default: harnessStatePath() — ~/.ashlr/learn/harness/state.json). */

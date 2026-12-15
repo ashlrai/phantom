@@ -27,7 +27,7 @@ export type RuntimeJsonValue =
 export const RUNTIME_SHA256_RE = /^[a-f0-9]{64}$/;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 
-export interface RuntimeStatIdentity {
+interface RuntimeStatIdentity {
   readonly dev: bigint;
   readonly ino: bigint;
 }
@@ -50,7 +50,7 @@ export interface RuntimeEd25519TrustRoot {
   readonly validUntil: string;
 }
 
-export interface VerifyEd25519RuntimePermitOptions {
+interface VerifyEd25519RuntimePermitOptions {
   label: string;
   permitDomain: string;
   issuedAt: string;

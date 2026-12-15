@@ -12,7 +12,7 @@ import {
   type PoolDayShare,
 } from './pool-routing.js';
 
-export type DriveJobState = 'READY' | 'HELD' | 'STARTING' | 'RUNNING' | 'FINISHED' | 'FAILED' | 'PUBLISHING' | 'PUBLISHED' | 'PUBLISH_UNKNOWN';
+type DriveJobState = 'READY' | 'HELD' | 'STARTING' | 'RUNNING' | 'FINISHED' | 'FAILED' | 'PUBLISHING' | 'PUBLISHED' | 'PUBLISH_UNKNOWN';
 export interface DriveJob {
   id: string;
   pool: string;
@@ -23,7 +23,7 @@ export interface DriveJob {
   completedAtMs?: number;
   emptyFinish?: boolean;
 }
-export interface DrivePool {
+interface DrivePool {
   id: string;
   floor: number;
   ceiling: number;
@@ -78,7 +78,7 @@ export type DrivePressureLevel = 'normal' | 'warning' | 'critical';
  * The launch.sh process filter guarantees only Phantom workers arrive here —
  * a GUI app (Cursor, ChatGPT, Codex, a bot) can never parse as a row.
  */
-export interface DrivePressureWorker {
+interface DrivePressureWorker {
   /** Job id — the launch.sh `<job>` token. */
   job: string;
   /** ps etime in seconds; null = unreadable, sorts after every known age. */

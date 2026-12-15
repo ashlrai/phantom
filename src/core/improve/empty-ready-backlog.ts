@@ -100,7 +100,7 @@ export const EMPTY_READY_MIN_EVENTS = 12;
  */
 export const EMPTY_READY_MIN_DAYS = 4;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const EMPTY_READY_WINDOW_HOURS = 168;
+const EMPTY_READY_WINDOW_HOURS = 168;
 /**
  * Bounded tail of the append-only journal. At ~330 bytes a row the
  * observed ~3.6k-row history is ~1.2 MiB; this covers several times
@@ -108,7 +108,7 @@ export const EMPTY_READY_WINDOW_HOURS = 168;
  */
 const EMPTY_READY_TAIL_BYTES = 4 * 1024 * 1024;
 /** Journal path under the runs dir: export/caps-sweep.jsonl, the writer's own location. */
-export const EMPTY_READY_LEDGER_RELATIVE = join('export', 'caps-sweep.jsonl');
+const EMPTY_READY_LEDGER_RELATIVE = join('export', 'caps-sweep.jsonl');
 /** The fleet's own repository label: dispatch evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 /** Lane identifiers the dispatcher writes (dispatchd lane names). */
@@ -118,7 +118,7 @@ const EMPTY_READY_NAME = /^EMPTY_READY ([A-Za-z0-9][A-Za-z0-9._-]{0,63})$/;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 
-export interface EmptyReadyItemsOptions {
+interface EmptyReadyItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding export/caps-sweep.jsonl; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -144,7 +144,7 @@ export interface EmptyReadyEvent {
 }
 
 /** One lane cell: transitions the ledger recorded plus the detail the prompt quotes. */
-export interface EmptyReadyCell {
+interface EmptyReadyCell {
   /** Lane name as the dispatcher records it. */
   lane: string;
   /** EMPTY_READY transitions recorded inside the window. */

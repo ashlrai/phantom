@@ -28,8 +28,8 @@ import { invalidate } from '../../../data/cache.js';
 import type { QueryDef } from '../../../data/queries.js';
 import { VerseMutationLockedError } from '../verse-queries.js';
 
-export const WIKI_PATH = '/api/verse/wiki';
-export const WIKI_REPOS_KEY = 'verse-wiki-repos';
+const WIKI_PATH = '/api/verse/wiki';
+const WIKI_REPOS_KEY = 'verse-wiki-repos';
 
 const repoKeyOf = (key: string) => `verse-wiki-repo:${key}`;
 const pageKeyOf = (key: string, id: string) => `verse-wiki-page:${key}:${id}`;
@@ -55,7 +55,7 @@ export function wikiGraphQuery(key: string): QueryDef<WikiGraphView> {
 }
 
 export type SystemMapResult = Awaited<ReturnType<typeof querySystemMap>>;
-export type WikiEcosystemResult = Awaited<ReturnType<typeof queryWikiEcosystem>>;
+type WikiEcosystemResult = Awaited<ReturnType<typeof queryWikiEcosystem>>;
 export const wikiEcosystemQuery: QueryDef<WikiEcosystemResult> = {
   key: 'verse-wiki-ecosystem',
   fetch: (signal) => apiGet<WikiEcosystemResult>(`${WIKI_PATH}/ecosystem`, signal),

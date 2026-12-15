@@ -10,7 +10,7 @@ import type { QueryDef } from '../../../data/queries.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import styles from './home.module.css';
 
-export const WORKTREES_PATH = '/api/verse/fleet/runs/worktrees';
+const WORKTREES_PATH = '/api/verse/fleet/runs/worktrees';
 const query: QueryDef<WorktreesReport> = { key: 'worktrees', fetch: signal => apiGet(WORKTREES_PATH, signal) };
 const STATES: Array<[WorktreeState, string]> = [
   ['merged', 'merged PR'], ['empty', 'empty result'], ['open', 'open PR'], ['live', 'live job'], ['kept', 'kept on purpose'], ['unknown', 'unknown'],

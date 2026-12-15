@@ -1,11 +1,11 @@
 import type { MergeQueueStatus } from '../fleet/merge-queue-status.js';
 
-export interface QueueWaitInput {
+interface QueueWaitInput {
   known: boolean; ignored_events: number;
   queue_timelines: Array<{ repo: string; pr: number; queue_observed: boolean;
     enqueued_at: string | null; current_dwell_s: number | null; status: MergeQueueStatus }> | null;
 }
-export interface QueueWaitReport {
+interface QueueWaitReport {
   schema: 'queue.wait.v1'; source: 'recorded_events'; observedAt: string;
   readOnly: true; requiredChecksPreserved: true; state: 'queued' | 'empty' | 'unknown';
   oldestQueued: { repo: string; pr: number; enqueuedAt: string; waitingSeconds: number;

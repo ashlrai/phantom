@@ -21,11 +21,11 @@ export interface ShippedRow {
   jobId: string | null;
   openSeconds: number | null;
 }
-export interface RepoPart { repo: string; label: string; merged: number; share: number }
+interface RepoPart { repo: string; label: string; merged: number; share: number }
 /** The feed's window, taken from its own `since` and `generatedAt`. */
 export interface ShippedWindow { startMs: number; endMs: number }
 /** Shares of the window, 0 to 1. `from` is null when the time open is unknown; `clipped` when it opened before the window. */
-export interface RowSpan { from: number | null; to: number; clipped: boolean }
+interface RowSpan { from: number | null; to: number; clipped: boolean }
 
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value : null);
 const stamp = (value: unknown): number | null => {

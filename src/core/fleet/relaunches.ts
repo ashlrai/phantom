@@ -8,11 +8,11 @@
  */
 import { ledgerRows, ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerLane } from './empty-cause.js';
 
-export const RELAUNCHES_SCHEMA = 'fleet.relaunches.v1';
+const RELAUNCHES_SCHEMA = 'fleet.relaunches.v1';
 /** A job launched this many times in 24 h with no merged PR is listed. */
 export const RELAUNCH_MIN_LAUNCHES = 3;
 /** How many jobs the short list (default CLI text) shows. */
-export const RELAUNCH_TOP = 3;
+const RELAUNCH_TOP = 3;
 const DAY = 24 * 3_600_000;
 const PR_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i;
 
@@ -35,7 +35,7 @@ export interface RelaunchJob extends JobRelaunches {
   suggest: string;
 }
 
-export interface RelaunchesReport {
+interface RelaunchesReport {
   schema: typeof RELAUNCHES_SCHEMA;
   as_of: string;
   hours: 24;
@@ -55,7 +55,7 @@ const round1 = (value: number): number => Math.round(value * 10) / 10;
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Pure: "launched 4 times on zai, 98 minutes, no PR merged; suggest: inspect the prior attempts and PR blockers". */
-export function relaunchWords(job: JobRelaunches): { summary: string; suggest: string } {
+function relaunchWords(job: JobRelaunches): { summary: string; suggest: string } {
   const lanes = job.lanes.length ? job.lanes.join(' and ') : 'an unknown lane';
   const pr = job.prs === 0 ? 'no PR came out' : `${plural(job.prs, 'PR')} came out, none merged`;
   const suggest = 'inspect the prior attempts and PR blockers';

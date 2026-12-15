@@ -47,7 +47,7 @@ export function uiSettingsPath(): string {
   return join(uiSettingsDir(), 'ui.json');
 }
 
-export interface UiSettingsRead {
+interface UiSettingsRead {
   path: string;
   exists: boolean;
   /**

@@ -67,27 +67,27 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; the signal set is a handful of fixed umbrellas. */
-export const RACING_OUTCOME_BACKLOG_MAX_ITEMS = 4;
+const RACING_OUTCOME_BACKLOG_MAX_ITEMS = 4;
 const RACING_OUTCOME_ITEM_HARD_MAX = 25;
 /**
  * Event-recency window for the outcome-pattern signals (7 days, the sibling
  * feeds' recurrence window).
  */
-export const RACING_OUTCOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RACING_OUTCOME_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on record `ts` stamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift: a record stamped further ahead than
  * the evaluation time is corrupt or replayed evidence and never reaches a
  * tally.
  */
-export const RACING_OUTCOME_FUTURE_SKEW_MS = 60_000;
+const RACING_OUTCOME_FUTURE_SKEW_MS = 60_000;
 /**
  * In-window races a pattern signal needs before a win rate means anything —
  * a rate over a handful of races cannot separate signal from luck.
  */
 export const RACING_OUTCOME_MIN_RACES = 5;
 /** Win share (wins / races) at or above which a side counts as dominant. */
-export const RACING_OUTCOME_DOMINANT_RATE = 2 / 3;
+const RACING_OUTCOME_DOMINANT_RATE = 2 / 3;
 /** Newest-first daily journal files one read may span (~2 months of races). */
 const RACING_MAX_FILES = 62;
 /** Per-file byte ceiling; race diffs are large, so an oversized file is skipped rather than parsed. */
@@ -101,7 +101,7 @@ const PROMPT_TASKS_MAX = 5;
 /** The fleet's own repository label: racing evidence is this install's machinery, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface RacingOutcomeItemsOptions {
+interface RacingOutcomeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Racing journal directory override (default: ~/.ashlr/racing, racingDir() in model-racing.ts). */

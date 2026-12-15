@@ -13,7 +13,7 @@ import { VerseControlLockedError } from '../autonomy/control-queries.js';
 import { optionalQuery } from '../command/surface-data.js';
 import { narrowJevResponse } from './jev-model.js';
 
-export const JEV_KEY = 'verse-jev';
+const JEV_KEY = 'verse-jev';
 export const JEV_POLL_MS = 60_000;
 
 export const jevQuery = optionalQuery(JEV_KEY, VERSE_JEV_PATH, 'Jev', narrowJevResponse);

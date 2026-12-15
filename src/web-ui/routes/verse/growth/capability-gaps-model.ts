@@ -15,9 +15,9 @@ import type { DropJobDraft } from '../fleet-queue/drop-job-model.js';
 
 export const TOP_GAP_LIMIT = 5;
 
-export interface DomainCounts { domain: CapabilityDomain; parity: number; partial: number; gap: number }
+interface DomainCounts { domain: CapabilityDomain; parity: number; partial: number; gap: number }
 export interface GapRow { id: string; domain: CapabilityDomain; leverage: number; summary: string; draft: DropJobDraft }
-export interface CapabilityGapsView {
+interface CapabilityGapsView {
   total: number;
   parity: number;
   partial: number;

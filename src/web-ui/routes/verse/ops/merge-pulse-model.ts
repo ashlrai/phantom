@@ -22,7 +22,7 @@ export function readPulseInput(value: unknown): PulseInput | null {
 }
 
 export const STALL_MS = 30 * 60_000;
-export type PulseState = 'incident' | 'paused' | 'calm' | 'unknown';
+type PulseState = 'incident' | 'paused' | 'calm' | 'unknown';
 export interface Pulse { state: PulseState; headline: string; detail: string | null; lastStartAgoMs: number | null; merged: number | null }
 
 export function formatDuration(ms: number): string {

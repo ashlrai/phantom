@@ -244,21 +244,21 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; event cells are bounded by kind × outcome, stalled cells by live experiments. */
-export const EXPERIMENT_BACKLOG_MAX_ITEMS = 8;
+const EXPERIMENT_BACKLOG_MAX_ITEMS = 8;
 const EXPERIMENT_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const EXPERIMENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const EXPERIMENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on journal `at` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a row stamped
  * further ahead than the evaluation time is corrupt or replayed
  * evidence and never reaches a cell.
  */
-export const EXPERIMENT_FUTURE_SKEW_MS = 60_000;
+const EXPERIMENT_FUTURE_SKEW_MS = 60_000;
 /** Adverse transition rows one recurring cell needs inside the window… */
-export const EXPERIMENT_MIN_ROWS = 3;
+const EXPERIMENT_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const EXPERIMENT_MIN_DAYS = 2;
+const EXPERIMENT_MIN_DAYS = 2;
 /**
  * A non-terminal experiment whose latest journal row is older than
  * this has gone a full evidence week without a transition — the eval
@@ -302,9 +302,9 @@ const LIVE_EXITS: ReadonlySet<ExperimentState> = new Set(['contained', 'closed',
 const STALLED_STATES: ReadonlySet<ExperimentState> = new Set(['proposed', 'evaluating', 'shadow', 'canary']);
 
 /** The adverse transition cells this feed emits, disjoint by construction. */
-export type ExperimentOutcomeKind = 'live-withdrawn' | 'contained' | 'failed';
+type ExperimentOutcomeKind = 'live-withdrawn' | 'contained' | 'failed';
 
-export interface ExperimentBacklogItemsOptions {
+interface ExperimentBacklogItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: experimentJournalPath() — $ASHLR_HOME/improve/experiments.jsonl). */
@@ -356,7 +356,7 @@ export function classifyExperimentTransition(
 }
 
 /** One validated adverse transition inside the window. */
-export interface ExperimentEventRow {
+interface ExperimentEventRow {
   atMs: number;
   utcDay: string;
   outcome: ExperimentOutcomeKind;
@@ -366,7 +366,7 @@ export interface ExperimentEventRow {
 }
 
 /** One (outcome, kind) cell's adverse track inside the window. */
-export interface ExperimentEventTrack {
+interface ExperimentEventTrack {
   rows: number;
   days: Set<string>;
   ids: Set<string>;
@@ -391,14 +391,14 @@ function trackRow(track: ExperimentEventTrack, row: ExperimentEventRow): void {
 }
 
 /** One fold cell: the adverse outcome, the policy-surface kind and the row track. */
-export interface ExperimentEventCell {
+interface ExperimentEventCell {
   outcome: ExperimentOutcomeKind;
   kind: ExperimentKind;
   track: ExperimentEventTrack;
 }
 
 /** The fold's output: dedupe key → cell. */
-export type ExperimentEventFold = Map<string, ExperimentEventCell>;
+type ExperimentEventFold = Map<string, ExperimentEventCell>;
 
 const cellKey = (outcome: ExperimentOutcomeKind, kind: ExperimentKind): string => `${outcome} ${kind}`;
 
@@ -448,7 +448,7 @@ export function foldExperimentRows(
 }
 
 /** One stalled non-terminal experiment: latest state plus its last activity. */
-export interface ExperimentStalled {
+interface ExperimentStalled {
   id: string;
   state: ExperimentState;
   kind: ExperimentKind;
@@ -490,7 +490,7 @@ export function foldStalledExperiments(
 }
 
 /** One experiment whose latest journaled record still holds live candidate exposure. */
-export interface ExperimentLiveExposure {
+interface ExperimentLiveExposure {
   id: string;
   /** 'canary' or 'expanded' — the only states that may hold candidatePermille > 0. */
   state: 'canary' | 'expanded';
@@ -554,7 +554,7 @@ export function foldLiveExposureExperiments(
  * toward completedPerArm: the cohort silently under-measures and the
  * expand floor can drift out of reach without any adverse journal row.
  */
-export interface ExperimentArmAnomaly {
+interface ExperimentArmAnomaly {
   /** Labeled rows carrying no usable arm= attribute (absent, empty or non-string). */
   missing: number;
   /** Labeled rows whose arm= attribute is a string outside {candidate, control}. */
@@ -577,7 +577,7 @@ export interface ExperimentArmAnomaly {
  * experiment id past the bound reads as unstamped rather than
  * credited for work its own measurement channel would drop.
  */
-export interface ExperimentStampLabelEvidence {
+interface ExperimentStampLabelEvidence {
   /** experiment id → distinct job ids observed carrying its `ab=` label. */
   jobsByExperiment: Map<string, Set<string>>;
   /** Rows carrying a live `ab=` label whose job id did not resolve. */
@@ -657,7 +657,7 @@ export function foldExperimentStampLabels(
 }
 
 /** The bounded jobs-tail read behind the live-exposure cell. */
-export interface LiveExposureStampRead {
+interface LiveExposureStampRead {
   state: LedgerTailState;
   /** The tail hit its byte bound — stamped-job counts are a lower bound. */
   truncated: boolean;
@@ -716,10 +716,10 @@ function experimentRunsDirForJobsPath(jobsPath: string | undefined): string {
  * 'unknown' means the store itself could not be enumerated, so resolution
  * is unverifiable — never guessed.
  */
-export type LiveExposureDocState = 'stored' | 'missing' | 'unknown';
+type LiveExposureDocState = 'stored' | 'missing' | 'unknown';
 
 /** The policy-document evidence behind the live-exposure cell's flowing case. */
-export interface LiveExposurePolicyDocs {
+interface LiveExposurePolicyDocs {
   /** The store read state the resolution was folded from. */
   store: PolicyDocumentStoreRead['state'];
   /** Corrupt store lines skipped during the read (0 unless state is 'read'). */
@@ -1301,7 +1301,7 @@ function noJobSurfaceAssessment(
  * src/core/router/experiment-arms.ts keeps out of completedPerArm and
  * the arm-labels cell already flags as unattributable.
  */
-export interface ExperimentArmProgress {
+interface ExperimentArmProgress {
   /** Outcomes in the retained window stamped ab=<id>, any arm value. */
   labeled: number;
   /** arm=candidate outcomes and how many carry a terminal verdict. */

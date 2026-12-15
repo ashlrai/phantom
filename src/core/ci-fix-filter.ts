@@ -60,7 +60,7 @@ export const ONLY_TESTS_REGEX = /^[a-zA-Z0-9 _\-./:=+*&?()[\]{}|@#$%!,;<>]*$/;
 // ─── Types ───────────────────────────────────────────────────────────
 
 /** Raw dispatch inputs as received from env vars. */
-export interface DispatchInputs {
+interface DispatchInputs {
   /** Comma-separated job names (e.g. "ci,mac-general") or empty/undefined for all jobs. */
   onlyJobs?: string;
   /** Vitest `-t` filter pattern from the fixup line, or empty/undefined for no filter. */
@@ -70,7 +70,7 @@ export interface DispatchInputs {
 }
 
 /** Validated filter config — safe to pass to downstream scripts. */
-export interface FilterConfig {
+interface FilterConfig {
   /** Jobs to run. Empty array means run all test jobs (infra always runs). */
   jobs: readonly string[];
   /** Test filter for vitest `-t`, or undefined to run all tests. */

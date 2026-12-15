@@ -5,7 +5,7 @@
  */
 export const GOAL_METRIC_STALE_MS = 30 * 60_000;
 
-export type GoalMetricState = 'live' | 'stale' | 'unknown';
+type GoalMetricState = 'live' | 'stale' | 'unknown';
 export type GoalMetricId = 'merges-per-hour' | 'open-dirty-prs';
 
 /** One measurement from an existing producer; `previous24h` is the value about a day earlier, when known. */

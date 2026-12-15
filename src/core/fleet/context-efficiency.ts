@@ -1,10 +1,10 @@
 import type { GenomeHealth } from '../types.js';
 import type { AgentWorkspaceStatus } from './agent-action-ledger.js';
 
-export type FleetContextEfficiencyPosture = 'healthy' | 'watch' | 'strained' | 'unknown';
-export type FleetContextEfficiencyRiskSeverity = 'low' | 'medium' | 'high';
+type FleetContextEfficiencyPosture = 'healthy' | 'watch' | 'strained' | 'unknown';
+type FleetContextEfficiencyRiskSeverity = 'low' | 'medium' | 'high';
 
-export interface FleetContextEfficiencyRisk {
+interface FleetContextEfficiencyRisk {
   id:
     | 'workspace-quiet'
     | 'memory-unavailable'

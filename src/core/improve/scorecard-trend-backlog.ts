@@ -219,7 +219,7 @@ const SCORECARD_TREND_ITEM_HARD_MAX = 12;
  * windows — far deeper than the 7-day comparison lag needs while
  * staying inside the reader's own bounds.
  */
-export const SCORECARD_HISTORY_LIMIT = 160;
+const SCORECARD_HISTORY_LIMIT = 160;
 /** The newest snapshot must be this fresh for its window to speak. */
 const SCORECARD_FRESH_MS = 48 * 60 * 60 * 1000;
 /** A snapshot dated further than this ahead of the fold clock is unusable. */
@@ -338,7 +338,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const WINDOWS: readonly ScorecardWindow[] = ['7d', '30d'];
 
-export interface ScorecardTrendItemsOptions {
+interface ScorecardTrendItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Injected history read result (tests); skips the journal read when set. */

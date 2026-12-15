@@ -102,7 +102,7 @@ export type HopEvent = HopEventBase & (
 
 export type HopSourceState = 'available' | 'missing' | 'unavailable';
 
-export interface HopEventSource {
+interface HopEventSource {
   state: HopSourceState;
   /** Untrusted decoded rows; malformed JSON is represented by null. */
   events: unknown[];

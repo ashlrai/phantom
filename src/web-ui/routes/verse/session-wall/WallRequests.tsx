@@ -16,7 +16,7 @@ import { STATE_WORD, WALL_STATES, type WallEntry } from './session-wall-model.js
 import { requestName, requestTime, requestWords, UNTIED, wallRequests } from './wall-requests-model.js';
 import styles from './wall-requests.module.css';
 
-export interface WallRequestsProps {
+interface WallRequestsProps {
   /** The sessions on screen, after the find box and before any state button. */
   entries: readonly WallEntry[];
   /** The chosen message's key, UNTIED, or null for every session. */

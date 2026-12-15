@@ -136,7 +136,7 @@ import { readLedgerTail } from '../router/outcomes.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; cells sort deterministically before the cap applies. */
-export const STAGED_DRAIN_MAX_ITEMS = 8;
+const STAGED_DRAIN_MAX_ITEMS = 8;
 const STAGED_DRAIN_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
 export const STAGED_DRAIN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -144,7 +144,7 @@ export const STAGED_DRAIN_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
  * Future-skew ceiling on log timestamps, the sibling feeds' one-minute
  * tolerance for same-host clock drift.
  */
-export const STAGED_DRAIN_FUTURE_SKEW_MS = 60_000;
+const STAGED_DRAIN_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
 export const STAGED_DRAIN_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
@@ -154,7 +154,7 @@ export const STAGED_DRAIN_MIN_DAYS = 2;
  * line per StartInterval (~5 min → ~12 KiB/day), so 1 MiB covers
  * months of journal; event bursts are tiny lines too.
  */
-export const STAGED_DRAIN_TAIL_BYTES = 1024 * 1024;
+const STAGED_DRAIN_TAIL_BYTES = 1024 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Journal-recorded text is unbounded; flatten, scrub and cap before use. */
@@ -169,13 +169,13 @@ const FLEET_REPO_NAME = 'phantom';
 const fleetRepoName = (repo: string): string =>
   (repo.split('/').pop() ?? repo).trim().toLowerCase();
 
-export type StagedDrainKind =
+type StagedDrainKind =
   | 'row-malformed' | 'row-invalid' | 'row-failed'
   | 'poll-failed' | 'read-failed' | 'lock-held'
   | 'queue-saturated' | 'write-failed';
 
 /** One validated adverse line inside the staged-drain.out.log tail. */
-export interface StagedDrainRow {
+interface StagedDrainRow {
   atMs: number;
   utcDay: string;
   kind: StagedDrainKind;
@@ -343,7 +343,7 @@ export function parseStagedDrainLog(text: string): StagedDrainRow[] {
 // ---------------------------------------------------------------------------
 
 /** One recurring adverse cell inside the window. */
-export interface StagedDrainCell {
+interface StagedDrainCell {
   kind: StagedDrainKind;
   /** Cell-splitting facet (drain route or lock state); null for unfaceted kinds. */
   facet: string | null;
@@ -360,7 +360,7 @@ export interface StagedDrainCell {
 }
 
 /** The fold's output: cells keyed 'kind' or 'kind:facet'. */
-export interface StagedDrainFold {
+interface StagedDrainFold {
   cells: Map<string, StagedDrainCell>;
 }
 
@@ -473,7 +473,7 @@ function cellItem(cell: StagedDrainCell, repo: string, truncated: boolean): Clou
   };
 }
 
-export interface StagedDrainItemsOptions {
+interface StagedDrainItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Log override (default: <runsDir>/logs/staged-drain.out.log). */

@@ -84,7 +84,7 @@ import {
 } from './cloud-refresh-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const CLOUD_REFRESH_BACKLOG_MAX_ITEMS = 10;
+const CLOUD_REFRESH_BACKLOG_MAX_ITEMS = 10;
 const CLOUD_REFRESH_ITEM_HARD_MAX = 24;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const CLOUD_REFRESH_MIN_PASSES = 3;
@@ -108,7 +108,7 @@ export const CLOUD_REFRESH_STALE_HOURS = 2;
  * of queueing work for the whole 7-day window; a stalled refresh's
  * cells never reach this check at all.
  */
-export const CLOUD_REFRESH_SIGNAL_RECENT_HOURS = 24;
+const CLOUD_REFRESH_SIGNAL_RECENT_HOURS = 24;
 /**
  * Bounded tail read; the ten-minute cadence writes ~144 rows a day, so
  * the 7-day window needs roughly half a megabyte — a mebibyte keeps
@@ -133,7 +133,7 @@ const TALLY_KEYS = ['tasks', 'lookupsUnavailable', 'unverified', 'replaced', 'wr
 
 const PASS_STATES: ReadonlySet<string> = new Set(['ok', 'degraded', 'error']);
 
-export interface CloudRefreshItemsOptions {
+interface CloudRefreshItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-cloud-refresh.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -253,7 +253,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface CloudRefreshFold {
+interface CloudRefreshFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Whether the refresh's newest row outlived the staleness bound. */

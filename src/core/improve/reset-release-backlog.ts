@@ -100,28 +100,28 @@ import { USAGE_RUNWAY_STALE_MS } from '../fleet/usage-history.js';
 import { readLedgerTail } from '../router/outcomes.js';
 
 /** Items one call may emit; the lane set is small and closed. */
-export const RESET_RELEASE_MAX_ITEMS = 8;
+const RESET_RELEASE_MAX_ITEMS = 8;
 const RESET_RELEASE_ITEM_HARD_MAX = 25;
 /** The window every fold anchors on: the fleet's recurring-evidence week. */
-export const RESET_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const RESET_RELEASE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /**
  * Future-skew ceiling on journal `at` stamps, the sibling feeds'
  * one-minute tolerance for same-host clock drift: a row stamped further
  * ahead than the evaluation time is corrupt or replayed evidence and
  * never reaches a cell.
  */
-export const RESET_RELEASE_FUTURE_SKEW_MS = 60_000;
+const RESET_RELEASE_FUTURE_SKEW_MS = 60_000;
 /** Adverse rows one cell needs inside the window… */
-export const RESET_RELEASE_MIN_ROWS = 3;
+const RESET_RELEASE_MIN_ROWS = 3;
 /** …spread across at least this many distinct UTC days. */
-export const RESET_RELEASE_MIN_DAYS = 2;
+const RESET_RELEASE_MIN_DAYS = 2;
 /**
  * Bounded tail for the journal. One row lands per released lane per pass
  * on a ~60 s armed loop or ~15-minute self-tick — a few hundred bytes
  * each, tens of rows a day at most — so 512 KiB retains far more than the
  * 7-day window even under a mass expiry.
  */
-export const RESET_RELEASE_TAIL_BYTES = 512 * 1024;
+const RESET_RELEASE_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The journal's path inside the fleet runs dir (usage-reset-release.ts appends it). */
@@ -140,7 +140,7 @@ const STATES = new Set(['reset-detected', 'reset-time-passed', 'hold-expired'] a
 type ReleaseState = 'reset-detected' | 'reset-time-passed' | 'hold-expired';
 type CellKind = 'hold-expired' | 'reset-time-passed';
 
-export interface ResetReleaseItemsOptions {
+interface ResetReleaseItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: <runsDir>/queue/reset-releases.jsonl). */
@@ -243,7 +243,7 @@ function trackRow(track: AdverseTrack, row: ResetReleaseRow): void {
 }
 
 /** One lane's in-window release evidence. */
-export interface LaneReleaseFold {
+interface LaneReleaseFold {
   lane: string;
   /** Every validated release row for the lane inside the window. */
   total: number;
@@ -265,7 +265,7 @@ export interface LaneReleaseFold {
 }
 
 /** The fold's output: lane → its release evidence inside the window. */
-export type ResetReleaseFold = Map<string, LaneReleaseFold>;
+type ResetReleaseFold = Map<string, LaneReleaseFold>;
 
 const newLaneFold = (lane: string): LaneReleaseFold => ({
   lane,

@@ -2,7 +2,7 @@ import * as path from 'node:path';
 import type { AttentionEvalReport } from './attention.js';
 import { asRecord, atomicWriteEvalJson, loadEvalJsonReports, resolveEvalRoot } from './dataset-jsonl.js';
 
-export interface AttentionReportStoreOptions {
+interface AttentionReportStoreOptions {
   rootDir?: string;
 }
 

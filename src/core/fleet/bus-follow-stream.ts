@@ -295,7 +295,7 @@ export interface BusFollowResult {
   skipped?: number;
 }
 
-export interface BusFollowDependencies {
+interface BusFollowDependencies {
   /** Resolves when the record is accepted by the output stream; throws or rejects on failure. */
   emit: (record: BusFollowRecord) => void | Promise<void>;
   list?: typeof scanBusInboxPage;

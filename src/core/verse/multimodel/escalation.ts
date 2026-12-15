@@ -29,7 +29,7 @@ import type { PromptClassification } from './types.js';
 /** A draft scoring below this is escalated. */
 export const ESCALATE_BELOW = 0.55;
 
-export interface TriageVerdict {
+interface TriageVerdict {
   route: 'local' | 'frontier';
   reason: string;
 }

@@ -9,21 +9,21 @@ interface VerifiedFailedTrialRepair {
   baselineArtifactDigest: string;
   delta: number;
 }
-export type VerifiedInitialCampaignRepair = VerifiedFailedTrialRepair | {
+type VerifiedInitialCampaignRepair = VerifiedFailedTrialRepair | {
   kind: 'seed-evaluation';
   seedIntentDigest: string;
   seedResultDigest: string;
   baselineArtifactDigest: string;
   delta: number;
 };
-export interface VerifiedCampaignPassedSeedImprovement {
+interface VerifiedCampaignPassedSeedImprovement {
   kind: 'passed-seed-evaluation';
   seedIntentDigest: string;
   seedResultDigest: string;
   baselineArtifactDigest: string;
   delta: number;
 }
-export type VerifiedInitialCampaignSeedImprovement = VerifiedCampaignPassedSeedImprovement;
+type VerifiedInitialCampaignSeedImprovement = VerifiedCampaignPassedSeedImprovement;
 const HASH = /^[a-f0-9]{64}$/;
 const REJECTED_BY_EVALUATOR = 'Fixed evaluator rejected the candidate';
 const finite = (value: number | null): value is number => typeof value === 'number' && Number.isFinite(value);

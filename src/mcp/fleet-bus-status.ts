@@ -16,8 +16,8 @@ import type {
   AgentBusStatusDeps, AgentBusStatusResult,
 } from '../core/agents/bus-status-mcp.js';
 
-export type FleetBusStatusDeps = AgentBusStatusDeps;
-export type FleetBusStatusResult = AgentBusStatusResult;
+type FleetBusStatusDeps = AgentBusStatusDeps;
+type FleetBusStatusResult = AgentBusStatusResult;
 
 /** Validate MCP arguments into the shared probe read — the shared core parser. */
 export function parseFleetBusStatusArgs(args: Record<string, unknown>): Record<string, never> | null {

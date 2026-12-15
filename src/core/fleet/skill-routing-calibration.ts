@@ -50,7 +50,7 @@ export interface SkillRoutingCalibrationSnapshotV1 {
   cases: readonly SkillRoutingCaseV1[];
 }
 
-export interface EvaluateSkillRoutingCalibrationInputV1 {
+interface EvaluateSkillRoutingCalibrationInputV1 {
   asOf: string;
   firstSnapshot: SkillRoutingCalibrationSnapshotV1;
   secondSnapshot: SkillRoutingCalibrationSnapshotV1;

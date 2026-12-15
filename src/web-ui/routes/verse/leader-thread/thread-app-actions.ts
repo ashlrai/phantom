@@ -22,11 +22,11 @@ export interface AppRun {
   entries: AppActionEntry[];
 }
 
-export type AppRunItem = { type: 'app'; run: AppRun };
-export type WovenItem = ConversationItem | AppRunItem;
+type AppRunItem = { type: 'app'; run: AppRun };
+type WovenItem = ConversationItem | AppRunItem;
 
 /** A run longer than this shows its newest APP_RUN_FOLD - 1 actions until opened. */
-export const APP_RUN_FOLD = 4;
+const APP_RUN_FOLD = 4;
 export const APP_ACTIONS_SHOWN_KEY = 'phantom.leaderAppActions.v1';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem'> | null | undefined;

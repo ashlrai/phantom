@@ -9,8 +9,8 @@ import { runContextWorker, type ContextWorkerIO } from './context-worker-run.js'
 import type { NodeContextPackInput } from './node-context-pack.js';
 import { renderHandoff, validateHandoff, type WorkerHandoff } from '../verse/handoff.js';
 
-export const HANDOFF_RUN_FILE_MAX_BYTES = 64 * 1024;
-export const HANDOFF_RUN_DEFAULT_BYTE_BUDGET = 16384;
+const HANDOFF_RUN_FILE_MAX_BYTES = 64 * 1024;
+const HANDOFF_RUN_DEFAULT_BYTE_BUDGET = 16384;
 export const HANDOFF_RUN_MAX_BYTE_BUDGET = 65536;
 export const HANDOFF_RUN_MAX_UPSTREAM = 32;
 export const HANDOFF_RUN_MAX_TIMEOUT_MS = 3600000;
@@ -41,7 +41,7 @@ function isHandoff(value: unknown): value is WorkerHandoff {
     value.findings.every((finding: unknown) => typeof finding === 'string'));
 }
 
-export interface HandoffWorkerRunOptions {
+interface HandoffWorkerRunOptions {
   /** Absolute path to the handoff JSON. */
   file: string;
   /** Retained-note sources cited into the pack; validated with isFleetJobId. */

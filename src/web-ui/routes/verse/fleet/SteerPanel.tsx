@@ -52,7 +52,7 @@ export function workingRuns(live: FleetLiveSnapshotV1 | null): FleetLiveRun[] {
     && !run.id.startsWith('held:'));
 }
 
-export interface SteerPanelProps {
+interface SteerPanelProps {
   live: FleetLiveSnapshotV1 | null;
   actions: SurfaceActions;
   now: number;

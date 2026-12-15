@@ -15,7 +15,7 @@ const PHONE_SESSION_HANDLE = /^phm_phone_session_[a-f0-9]{32}$/;
 const FILE = 'phone-session-handles.json';
 const MAX_BYTES = 65_536;
 
-export interface PhoneSessionRecord {
+interface PhoneSessionRecord {
   handle: string;
   deviceId: string;
   subject: string;

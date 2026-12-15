@@ -3,9 +3,8 @@ import { compareSpendPriority, resetLaneOrder, validResetCalendarPool, type Rese
 import type { ModelModeTier } from '../run/model-mode-data.js';
 import { STAGE_LANE_CLASS, stageDelegationViolation, type DelegationLaneClass } from './stage-delegation.js';
 
-export const PAIRING_REASONS = ['reset-pressure', 'credits-only', 'no-capacity-evidence',
-  'no-frontier-lane', 'no-cheap-lane', 'implement-escalated', 'paired', 'free-capacity', 'cheapest'] as const;
-export type PairingReason = typeof PAIRING_REASONS[number];
+export type PairingReason = 'reset-pressure' | 'credits-only' | 'no-capacity-evidence'
+  | 'no-frontier-lane' | 'no-cheap-lane' | 'implement-escalated' | 'paired' | 'free-capacity' | 'cheapest';
 export interface PairingLane {
   model?: string;
   mode_tier?: ModelModeTier | null;

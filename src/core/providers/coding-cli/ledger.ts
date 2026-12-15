@@ -11,7 +11,7 @@
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 
 /** Local copy of the source's four-value billing type (pool-spend policy is not recovered). */
-export type PoolBilling = 'credit' | 'subscription' | 'metered' | 'local';
+type PoolBilling = 'credit' | 'subscription' | 'metered' | 'local';
 
 export interface SpendDecision {
   ts: string;

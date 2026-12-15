@@ -72,7 +72,7 @@ import type { CloudBacklogItem } from '../cloud/types.js';
 import { readLedgerTail, type LedgerTailRead } from '../router/outcomes.js';
 
 /** Items one call may emit; there are only three event kinds. */
-export const BRIDGE_HEAL_MAX_ITEMS = 3;
+const BRIDGE_HEAL_MAX_ITEMS = 3;
 /**
  * Events inside the window an event kind needs before it counts as
  * recurring — the same absolute-evidence bar the gate and autofix folds
@@ -80,9 +80,9 @@ export const BRIDGE_HEAL_MAX_ITEMS = 3;
  */
 export const BRIDGE_HEAL_RECURRING_EVENTS = 3;
 /** Rolling evidence window, matching the autofix fold's 7-day convention. */
-export const BRIDGE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const BRIDGE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Bounded tail of the repair journal; a `probe` row is small and heal events are infrequent. */
-export const BRIDGE_HEAL_TAIL_BYTES = 256 * 1024;
+const BRIDGE_HEAL_TAIL_BYTES = 256 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** The fleet's own repository label: the bridge heals this repo's worktree source checkout. */
@@ -93,7 +93,7 @@ const BRIDGE_HEAL_JOURNAL = 'bridge-source-repair.jsonl';
 const SIGNAL_KINDS = ['failed', 'skipped', 'repaired'] as const;
 type SignalKind = (typeof SIGNAL_KINDS)[number];
 
-export interface BridgeHealItemsOptions {
+interface BridgeHealItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Checkout the source is resolved from (default: process.cwd()). */

@@ -93,7 +93,7 @@ import {
 } from './scorecard-snapshot-pass-journal.js';
 
 /** Items one call may emit; the signal space is bounded by the writer's vocabulary. */
-export const SCORECARD_SNAPSHOT_BACKLOG_MAX_ITEMS = 8;
+const SCORECARD_SNAPSHOT_BACKLOG_MAX_ITEMS = 8;
 const SCORECARD_SNAPSHOT_ITEM_HARD_MAX = 16;
 /** A signal cell emits only at this many adverse rows inside the window... */
 export const SCORECARD_SNAPSHOT_MIN_PASSES = 3;
@@ -108,7 +108,7 @@ export const SCORECARD_SNAPSHOT_WINDOW_HOURS = 168;
  * and self-throttles its appends to one per 24h, so a day of silence
  * already means many missed cadences or a recovered condition.
  */
-export const SCORECARD_SNAPSHOT_SIGNAL_RECENT_HOURS = 24;
+const SCORECARD_SNAPSHOT_SIGNAL_RECENT_HOURS = 24;
 /** Bounded tail read; one row per cadence pass keeps months inside this. */
 const SCORECARD_SNAPSHOT_TAIL_BYTES = 512 * 1024;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -138,7 +138,7 @@ const PASS_SIGNAL_LABELS: Record<string, { label: string; title: string }> = {
   },
 };
 
-export interface ScorecardSnapshotPassItemsOptions {
+interface ScorecardSnapshotPassItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/improve-scorecard-snapshot.jsonl; $ASHLR_RUNS_DIR wins when set and non-empty, else <home>/.ashlr-runs. */
@@ -227,7 +227,7 @@ interface SignalAccum {
   lastMs: number | null;
 }
 
-export interface ScorecardSnapshotPassFold {
+interface ScorecardSnapshotPassFold {
   /** Per-signal accumulators for in-window rows. */
   cells: Map<string, SignalAccum>;
   /** Newest retained row by timestamp — the journal's last word on whether the pass is alive and how it ended. */

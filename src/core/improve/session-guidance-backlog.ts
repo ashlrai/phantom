@@ -112,7 +112,7 @@ const MAX_PROMPT_DAYS = 4;
 /** The fleet's own repository label: guidance evidence is this install's comms, never another target's. */
 const FLEET_REPO_NAME = 'phantom';
 
-export interface SessionGuidanceItemsOptions {
+interface SessionGuidanceItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/guidance; default $ASHLR_RUNS_DIR, then ~/.ashlr-runs (the readers' own resolution). */
@@ -127,7 +127,7 @@ export interface SessionGuidanceItemsOptions {
   now?: Date;
 }
 
-export interface GuidanceTally {
+interface GuidanceTally {
   /** Sanitized recorded text (a lane, a source or a resolved-state count). */
   text: string;
   count: number;
@@ -152,7 +152,7 @@ export interface QueuedGuidanceMessage {
 }
 
 /** One strategy cell: the queued messages sharing a delivery mechanism. */
-export interface SessionGuidanceCell {
+interface SessionGuidanceCell {
   /** Sanitized recorded strategy kind. */
   strategy: string;
   /** 'queued' entries in the cell. */

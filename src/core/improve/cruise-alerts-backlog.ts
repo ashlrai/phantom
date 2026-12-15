@@ -78,7 +78,7 @@ export const CRUISE_ALERTS_MIN_ALERTS = 3;
 /** ...across at least this many distinct UTC days. */
 export const CRUISE_ALERTS_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
-export const CRUISE_ALERTS_WINDOW_HOURS = 168;
+const CRUISE_ALERTS_WINDOW_HOURS = 168;
 /** Newest-bytes bound on the alert journal; a record is ~400-600 bytes so this covers the whole window at the observed alert rate. */
 const CRUISE_ALERTS_TAIL_BYTES = 8 * 1024 * 1024;
 /** Journal path under the runs root: metrics/cruise-alerts.jsonl, the writer's own location. */
@@ -118,7 +118,7 @@ export interface CruiseAlertSample {
 }
 
 /** One (name, system, action) cell: the recurring alert identity. */
-export interface CruiseAlertCell {
+interface CruiseAlertCell {
   name: string;
   /** true = outside the cruise user's uid; false = same uid; null = the rows never recorded it. */
   system: boolean | null;
@@ -341,7 +341,7 @@ function cruiseAlertsItem(cell: CruiseAlertCell, repo: string): CloudBacklogItem
   };
 }
 
-export interface CruiseAlertsItemsOptions {
+interface CruiseAlertsItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding metrics/cruise-alerts.jsonl; $ASHLR_RUNS_DIR wins when set, else <home>/.ashlr-runs. */

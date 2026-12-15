@@ -10,10 +10,10 @@
 import { createHash } from 'node:crypto';
 import { basename, isAbsolute, resolve } from 'node:path';
 
-export const ECOSYSTEM_MISSION_GRAPH_SCHEMA_VERSION = 1 as const;
+const ECOSYSTEM_MISSION_GRAPH_SCHEMA_VERSION = 1 as const;
 export const MAX_MISSION_GRAPH_NODES = 24;
-export const MAX_MISSION_GRAPH_DEPENDENCIES = 8;
-export const MAX_MISSION_GRAPH_ACCEPTANCE_CRITERIA = 8;
+const MAX_MISSION_GRAPH_DEPENDENCIES = 8;
+const MAX_MISSION_GRAPH_ACCEPTANCE_CRITERIA = 8;
 export const MAX_MISSION_GRAPH_CANONICAL_BYTES = 128 * 1024;
 
 const MAX_KEY_LENGTH = 80;
@@ -92,7 +92,7 @@ export interface EcosystemMissionGraphV1 {
   nodes: EcosystemMissionGraphNodeV1[];
 }
 
-export type MissionGraphValidationCode =
+type MissionGraphValidationCode =
   | 'invalid-schema'
   | 'invalid-key'
   | 'invalid-title'
@@ -121,7 +121,7 @@ export type MissionGraphValidationCode =
   | 'unknown-observation-node'
   | 'invalid-observation';
 
-export interface MissionGraphValidationIssue {
+interface MissionGraphValidationIssue {
   code: MissionGraphValidationCode;
   path: string;
   message: string;
@@ -150,7 +150,7 @@ export type MissionNodeProjectionStatus =
   | 'complete'
   | 'failed';
 
-export interface MissionNodeProjection {
+interface MissionNodeProjection {
   key: string;
   kind: MissionGraphNodeKind;
   repo: string | null;
@@ -166,7 +166,7 @@ export interface MissionGraphProjection {
   nodes: MissionNodeProjection[];
 }
 
-export type MissionGraphProjectionResult =
+type MissionGraphProjectionResult =
   | { ok: true; projection: MissionGraphProjection; issues: [] }
   | { ok: false; issues: MissionGraphValidationIssue[] };
 

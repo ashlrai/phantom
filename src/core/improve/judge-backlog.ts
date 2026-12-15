@@ -90,7 +90,7 @@ import {
 import { scrubSecrets } from '../util/scrub.js';
 
 /** Items one call may emit; judge engines are few but unbounded in principle. */
-export const JUDGE_BACKLOG_MAX_ITEMS = 8;
+const JUDGE_BACKLOG_MAX_ITEMS = 8;
 const JUDGE_BACKLOG_ITEM_HARD_MAX = 25;
 /** Evidence window: seven days, the same convention the sibling feeds anchor on. */
 export const JUDGE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -109,7 +109,7 @@ const MAX_FIELD_CHARS = 96;
 /** Distinct UTC days quoted inside one prompt before the rest is summarized. */
 const MAX_PROMPT_DAYS = 4;
 
-export interface JudgeItemsOptions {
+interface JudgeItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Evidence window in ms (default JUDGE_WINDOW_MS). */
@@ -157,7 +157,7 @@ function traceEventMs(trace: JudgeTrace): number | null {
 // ---------------------------------------------------------------------------
 
 /** Per-engine in-window fold before the recurring bars apply. */
-export interface JudgeEngineFold {
+interface JudgeEngineFold {
   engine: string;
   /** Materialized in-window traces for the engine (verdicts recorded, outcome or not). */
   traces: number;
@@ -244,7 +244,7 @@ export function foldJudgeTraces(
 // ---------------------------------------------------------------------------
 
 /** One emitted adverse cell: the engine plus the recorded detail the prompt quotes. */
-export interface JudgeAdverseCell {
+interface JudgeAdverseCell {
   engine: string;
   /** In-window materialized traces for the engine. */
   traces: number;

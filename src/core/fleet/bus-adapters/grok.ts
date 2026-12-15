@@ -34,7 +34,7 @@ export interface GrokBusRequest {
 }
 
 /** What the Locus peers plane sees for this transport's turn on a thread. */
-export interface GrokBusPeerContext {
+interface GrokBusPeerContext {
   readonly adapter: 'grok';
   /** Stable bus peer label — this transport's adapter id. */
   readonly peer: string;

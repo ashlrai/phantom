@@ -17,7 +17,7 @@
  * Either way the text is APPENDED on its own paragraph and never sent.
  */
 
-export type ComposerInserter = (text: string) => void;
+type ComposerInserter = (text: string) => void;
 
 const inserters = new Map<string, ComposerInserter>();
 

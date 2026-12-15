@@ -6,9 +6,9 @@
 
 import { readFileSync } from 'node:fs';
 
-export const FLEET_READINGS_ENV = 'PHANTOM_FLEET_FILE';
+const FLEET_READINGS_ENV = 'PHANTOM_FLEET_FILE';
 
-export interface ManualReading {
+interface ManualReading {
   poolId: string;
   /** Used fraction in [0, 1]. */
   value: number;
@@ -16,7 +16,7 @@ export interface ManualReading {
   source: 'manual';
 }
 
-export interface DerivedReading {
+interface DerivedReading {
   poolId: string;
   used: number;
   projection: 'derived';
@@ -28,7 +28,7 @@ export interface DerivedReading {
   uncertainty: number;
 }
 
-export function fleetReadingsPath(env: NodeJS.ProcessEnv): string | null {
+function fleetReadingsPath(env: NodeJS.ProcessEnv): string | null {
   const value = env[FLEET_READINGS_ENV];
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -45,7 +45,7 @@ function asReading(value: unknown): ManualReading | null {
   return { poolId: row['poolId'], value: row['value'], timestamp: row['timestamp'], source: 'manual' };
 }
 
-export function parseFleetReadings(text: string): ManualReading[] {
+function parseFleetReadings(text: string): ManualReading[] {
   let raw: unknown;
   try {
     raw = JSON.parse(text) as unknown;
@@ -61,7 +61,7 @@ export function parseFleetReadings(text: string): ManualReading[] {
   });
 }
 
-export function deriveReading(reading: ManualReading, nowMs: number, staleAfterMs: number): DerivedReading {
+function deriveReading(reading: ManualReading, nowMs: number, staleAfterMs: number): DerivedReading {
   const readingAtMs = Date.parse(reading.timestamp);
   const ageMs = Math.max(0, nowMs - readingAtMs);
   const window = Math.max(1, staleAfterMs);

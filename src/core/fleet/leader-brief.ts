@@ -26,7 +26,7 @@ type BriefLatency = Awaited<ReturnType<typeof compactMergeLatency>>;
  * bundle (`src/web-ui/**`); the ordering and percent rules below mirror
  * `goals-pane-model.ts` and `percent-text.ts` so CLI and pane agree.
  */
-export interface BriefGoal { objective: string; status: string; fractionDone: number | null }
+interface BriefGoal { objective: string; status: string; fractionDone: number | null }
 
 export interface BriefInputs {
   mergeLatency?: BriefLatency;
@@ -35,7 +35,7 @@ export interface BriefInputs {
   installed: string | null; latest: string | null; needsMason: number | null;
   goals: BriefGoal[] | null; lanes: string[] | null;
 }
-export interface LeaderBrief {
+interface LeaderBrief {
   mergeLatency?: BriefLatency;
   medianOpenToMergeSeconds?: number | null; mergeLatencySource?: string | null;
   mergedPrs: MergedPrFeed | null;

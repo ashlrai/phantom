@@ -20,7 +20,7 @@ const HASH = /^[a-f0-9]{64}$/;
 /** Host OS at load. Commissioning follows that OS, not a simulated platform. */
 const HOST_PLATFORM: NodeJS.Platform = process.platform;
 
-export type ResourcePoolCommissioningCheckCode = 'invalid-input' | 'ownership-present' | 'uncertain-work' |
+type ResourcePoolCommissioningCheckCode = 'invalid-input' | 'ownership-present' | 'uncertain-work' |
   'state-unavailable' | 'config-conflict' | 'enrollment-invalid' | 'profile-invalid' | 'state-changed';
 /** Fixed diagnostics deliberately exclude paths, identities and private contents. */
 export class ResourcePoolCommissioningCheckError extends Error {

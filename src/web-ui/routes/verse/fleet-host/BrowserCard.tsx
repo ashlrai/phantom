@@ -9,7 +9,7 @@ import styles from './fleet-host.module.css';
 
 const PATH = '/api/verse/apps/browser';
 
-export const browserQuery = { key: 'agent-browser', fetch: async (signal?: AbortSignal) => {
+const browserQuery = { key: 'agent-browser', fetch: async (signal?: AbortSignal) => {
   const data = await apiGet<BrowserReport>(PATH, signal);
   if (!data || data.schema !== 'phm.browser/1' || data.action !== 'tabs' || !Array.isArray(data.tabs) || typeof data.detail !== 'string') throw new Error('Invalid browser response');
   return data;

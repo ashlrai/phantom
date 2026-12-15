@@ -8,7 +8,7 @@ import type { ModelRegistryRow } from '../../../../core/fleet/model-verify.js';
 import type { FleetLaneModelsV1 } from '../../../../core/verse/fleet-lane-models-contract.js';
 
 export type ModelFilter = 'all' | 'attention' | 'routable';
-export type ModelTone = 'ok' | 'warn' | 'bad' | 'unknown';
+type ModelTone = 'ok' | 'warn' | 'bad' | 'unknown';
 
 interface Verdict {
   /** The state in words, e.g. "Confirmed", "Deprecated in docs", "Not in docs · not routable". */
@@ -35,13 +35,13 @@ export interface BoardModel extends Verdict {
   /** Null when the registry row is absent or retired: there is nothing to verify. */
   action: 'verify' | 'recheck' | null;
 }
-export interface BoardGroup { provider: string | null; models: BoardModel[] }
+interface BoardGroup { provider: string | null; models: BoardModel[] }
 
 const CHECK_LABELS: Record<ModelCheckState, string> = { confirmed: 'Confirmed', stale: 'Stale', unconfirmed: 'Unconfirmed' };
 /** What provider docs say, when it changes what to do. */
 const DOCS_LABELS: Partial<Record<ModelCheckRow['docs'], string>> = { retired: 'Retired in docs', unconfirmed: 'Not in docs', deprecated: 'Deprecated in docs' };
 
-export function registryStatusText(row: ModelRegistryRow): string {
+function registryStatusText(row: ModelRegistryRow): string {
   return row.stale ? 'Stale (verified over 30 days ago)' : row.status === 'verified' ? 'Verified' : row.status === 'retired' ? 'Retired' : 'Unverified';
 }
 

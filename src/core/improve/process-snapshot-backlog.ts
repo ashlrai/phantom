@@ -107,15 +107,15 @@ const SNAPSHOT_MAX_BYTES = 256 * 1024;
 /** status.json carries the whole tick status; the fleet's own readers bound it at 2 MiB. */
 const STATUS_MAX_BYTES = 2 * 1024 * 1024;
 /** Journal path under the runs dir: queue/process-snapshot.json, the writer's own location. */
-export const PROCESS_SNAPSHOT_RELATIVE = join('queue', 'process-snapshot.json');
+const PROCESS_SNAPSHOT_RELATIVE = join('queue', 'process-snapshot.json');
 /** Corroboration path: queue/status.json's last_tick stamps the last completed tick. */
-export const STATUS_RELATIVE = join('queue', 'status.json');
+const STATUS_RELATIVE = join('queue', 'status.json');
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
 /** Recorded reason text is untrusted stderr; flatten, scrub and cap before quoting. */
 const MAX_REASON_CHARS = 200;
 
-export interface ProcessSnapshotItemsOptions {
+interface ProcessSnapshotItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Runs dir holding queue/process-snapshot.json; $ASHLR_RUNS_DIR wins when absolute, else ~/.ashlr-runs. */
@@ -131,7 +131,7 @@ export interface ProcessSnapshotItemsOptions {
 }
 
 /** The validated snapshot verdict: when the liveness phase ran and whether it could see the process table. */
-export interface ProcessSnapshotVerdict {
+interface ProcessSnapshotVerdict {
   /** observed_at as epoch ms. */
   observedAtMs: number;
   /** The writer's known flag. */

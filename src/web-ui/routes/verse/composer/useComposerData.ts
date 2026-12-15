@@ -44,7 +44,7 @@ export type GateRun = <T>(reason: string, action: () => Promise<T>) => Promise<T
 // Controls
 // ---------------------------------------------------------------------------
 
-export interface SessionControlsState {
+interface SessionControlsState {
   view: VerseSessionControlsResponse | null;
   /** A read is in flight; keep a successful view visible while refreshing. */
   loading: boolean;
@@ -163,7 +163,7 @@ export function useSessionControls(sessionId: string | null, running: boolean, r
  * Anything malformed reads as "no queue" (the 3.9 behaviour), a partial body
  * keeps only well-formed items, and `held` is true only when it says so.
  */
-export function normalizeQueue<T extends VerseQueueResponse>(raw: unknown): T | null {
+function normalizeQueue<T extends VerseQueueResponse>(raw: unknown): T | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const body = raw as Partial<Record<keyof VerseQueueResponse | 'sentTurnId', unknown>>;
   if (!Array.isArray(body.items)) return null;
@@ -181,7 +181,7 @@ export function normalizeQueue<T extends VerseQueueResponse>(raw: unknown): T | 
   } as T;
 }
 
-export interface FollowUpQueueState {
+interface FollowUpQueueState {
   queue: VerseQueueResponse | null;
   error: string | null;
   /** Queue (or, when nothing runs, send) a follow-up. Null when not done. */
@@ -265,7 +265,7 @@ export interface AttachmentDraft {
   attachment: VerseAttachment | null;
 }
 
-export interface AttachmentDraftsState {
+interface AttachmentDraftsState {
   drafts: AttachmentDraft[];
   /** Upload files; `onReady` fires once per file with its `@path` token. */
   add: (files: readonly File[], onReady: (ref: string) => void) => void;

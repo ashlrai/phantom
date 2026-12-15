@@ -204,7 +204,7 @@ export interface MergedPr { number: number; mergedAt: number }
 export interface ReleaseRef { tag: string; createdAt: number }
 export interface InstalledBundle { version: string; installedAt: number }
 
-export interface MergedToInstalled {
+interface MergedToInstalled {
   installedVersion: string;
   installedTag: string;
   /** Merges first shipped by the installed release (after the previous release, at or before the installed one). */
@@ -254,7 +254,7 @@ export function feedbackLoop(jobs: Map<string, JobTimeline>, installed: Measured
   return distribution(values) ?? missing(`no ${repo} PR in the installed release has an enqueue row in jobs.jsonl`);
 }
 
-export interface SlotLane { lane: string; target: number | null; held: boolean; hardCap: number | null }
+interface SlotLane { lane: string; target: number | null; held: boolean; hardCap: number | null }
 /** slots.json lane rows; accepts the direct map and the `lanes`-wrapped form. Global keys are skipped. */
 export function slotLanes(raw: unknown): SlotLane[] {
   if (!isPlainRecord(raw)) return [];
@@ -386,7 +386,7 @@ export function betObservation(bet: Pick<Bet, 'id' | 'metric'>, jobs: Map<string
 }
 
 /** Where the loop waits, compacted for the hints file (structural so loop.ts stays import-free of loop-stages.ts). */
-export interface LoopWaitHint {
+interface LoopWaitHint {
   headline: string;
   slowest: { stage: string; p50_minutes: number } | null;
   since: string;
@@ -443,7 +443,7 @@ export function selectionHints(report: LoopReport, share: { reserved: number; us
   };
 }
 
-export interface MorningFields {
+interface MorningFields {
   bets: { launched: number; kept: number; killed: number } | Missing;
   feedback_loop_minutes: number | Missing;
   cost_per_merged_pr: number | Missing;

@@ -102,7 +102,7 @@ function BalanceLink({ href }: { href: string }) {
   );
 }
 
-export interface CloudCreditsProps {
+interface CloudCreditsProps {
   /** The `cloud` row of GET /api/verse/budget/readiness, when this server has it. */
   readiness?: ResourceReadinessRow | null;
   onReadinessAction?: (fix: ReadinessFix, row: ResourceReadinessRow) => void;

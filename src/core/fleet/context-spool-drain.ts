@@ -23,12 +23,12 @@ import {
 /** Same cap the spool itself accepts; a drain batch is at most this large. */
 export const DRAIN_MAX_LIMIT = SPOOL_MAX_RECORDS;
 /** Bound on directory entries inspected, including non-record surprises. */
-export const DRAIN_SCAN_CAP = 2048;
+const DRAIN_SCAN_CAP = 2048;
 const RECORD_PATTERN = /^reply-[0-9a-f]{32}\.json$/;
 /** Lowest possible record name; a resume cursor that claims no coverage. */
 const FIRST_RECORD_NAME = `reply-${'0'.repeat(32)}.json`;
 
-export interface ContextSpoolDrainReport {
+interface ContextSpoolDrainReport {
   status: 'ok' | 'invalid' | 'unsafe';
   mode: 'preview' | 'apply';
   /** Directory entries inspected before the scan cap stopped enumeration. */
@@ -58,7 +58,7 @@ export interface ContextSpoolDrainReport {
   exitCode: number;
 }
 
-export interface ContextSpoolDrainOptions {
+interface ContextSpoolDrainOptions {
   spoolDir: string;
   apply?: boolean;
   limit?: number;

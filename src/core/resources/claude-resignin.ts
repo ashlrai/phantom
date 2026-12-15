@@ -11,14 +11,14 @@
  */
 import { probeClaudeAccountStatus, type ClaudeAccountStatusOptions, type ClaudeAccountStatusResult } from './claude-account-status.js';
 
-export type ClaudeAuthState = 'valid' | 'expired' | 'missing' | 'unknown';
-export interface ClaudeAuthCheck {
+type ClaudeAuthState = 'valid' | 'expired' | 'missing' | 'unknown';
+interface ClaudeAuthCheck {
   state: ClaudeAuthState;
   /** Operator-facing sentence; never contains identity or token material. */
   message: string;
 }
 
-export const CLAUDE_SIGNIN_COMMAND = 'phm authority claude-signin';
+const CLAUDE_SIGNIN_COMMAND = 'phm authority claude-signin';
 
 /**
  * `credentialSeen` is attribute-only evidence that a Claude credential entry
@@ -26,7 +26,7 @@ export const CLAUDE_SIGNIN_COMMAND = 'phm authority claude-signin';
  * CLI that still has one lapsed, one that never had one is simply not signed in.
  * `null` means the caller has no such evidence.
  */
-export function classifyClaudeAuth(status: ClaudeAccountStatusResult, credentialSeen: boolean | null): ClaudeAuthCheck {
+function classifyClaudeAuth(status: ClaudeAccountStatusResult, credentialSeen: boolean | null): ClaudeAuthCheck {
   if (status.status !== 'observed' || status.loggedIn === null) {
     return { state: 'unknown', message: `Claude auth could not be checked (${status.reason}).` };
   }
@@ -53,7 +53,7 @@ export async function checkClaudeAuth(
   return classifyClaudeAuth(status, credentialSeen);
 }
 
-export interface ClaudeResigninDeps {
+interface ClaudeResigninDeps {
   /** Masked entry; the caller owns the terminal or app prompt. */
   readSecret(prompt: string): Promise<string>;
   /** custody.storeClaudeToken: validates the shape and pipes the value over stdin. */

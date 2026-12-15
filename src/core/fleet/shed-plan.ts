@@ -1,7 +1,7 @@
 import { LOCAL_LANES } from './unfed-market.js';
 
 /** Advisory memory shedding; no dispatcher settings or jobs are changed. */
-export interface ShedLane {
+interface ShedLane {
   lane: string;
   kind: 'local' | 'cloud' | 'unknown';
   running: number | null;
@@ -11,7 +11,7 @@ export interface ShedLane {
   recommendation: 'shed' | 'keep' | 'unknown';
 }
 
-export interface ShedPlan {
+interface ShedPlan {
   schema: 'fleet.shed-plan.v1';
   readOnly: true;
   pressure: 'high' | 'normal' | 'unknown';

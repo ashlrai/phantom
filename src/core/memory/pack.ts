@@ -51,7 +51,7 @@ const matches = (word: string, set: Set<string>): boolean => set.has(word) || co
  * (a quote equal to the text adds no evidence). The complete source records, with locator and observation time, stay
  * on items[].sourceRefs, so nothing is lost; the text just does not repeat them for every fact.
  */
-export function memoryCitationReferences(event: Pick<MemoryFactEvent, 'text' | 'sourceRefs'>): Array<{ id: string; digest: string; quote?: string }> {
+function memoryCitationReferences(event: Pick<MemoryFactEvent, 'text' | 'sourceRefs'>): Array<{ id: string; digest: string; quote?: string }> {
   return event.sourceRefs.map(ref => ref.quote === event.text ? { id: ref.id, digest: ref.digest } : { id: ref.id, digest: ref.digest, quote: ref.quote });
 }
 function excerpt(event: MemoryFactEvent): string {
@@ -125,7 +125,7 @@ function numbers(text: string): Set<string> { return new Set(text.match(/\d+(?:\
  * Active retrieval sets `preferFresh` to break relevance ties by observation time; default selection remains stable.
  */
 export interface MemoryPackOptions { changedSourceIds: string[]; semantic?: MemorySemanticOption; preferFresh?: boolean }
-export interface MemorySemanticOption { scores: Record<string, number>; minScore: number; singleTermFloor?: number }
+interface MemorySemanticOption { scores: Record<string, number>; minScore: number; singleTermFloor?: number }
 const unitScore = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= -1 && value <= 1;
 function validSemantic(value: unknown): boolean {
   if (!value || typeof value !== 'object' || Object.getPrototypeOf(value) !== Object.prototype) return false;

@@ -6,7 +6,7 @@
 import { validMemoryPackQuery, validMemorySnapshot } from '../memory/validate.js';
 import type { MemoryPackOptions } from '../memory/pack.js';
 
-export const MEMORY_EMBEDDING_MODEL_HINTS = ['bge', 'nomic-embed', 'mxbai-embed', 'all-minilm', 'embed'] as const;
+const MEMORY_EMBEDDING_MODEL_HINTS = ['bge', 'nomic-embed', 'mxbai-embed', 'all-minilm', 'embed'] as const;
 export type MemoryEmbeddingFetch = (url: string, init: { method?: string; headers: Record<string, string>; body?: string; signal: AbortSignal }) =>
   Promise<{ ok: boolean; json(): Promise<unknown> }>;
 export interface MemoryEmbedder { model: string; embed(texts: readonly string[]): Promise<number[][] | null> }

@@ -5,7 +5,7 @@ import { fleetBusEventId } from './bus-mirror-dispatch.js';
 import { CHANNEL_BUS_TTL_MS } from './channel-bus-publish.js';
 import type { ResetReleaseRecord } from './usage-reset-release.js';
 
-export const RESET_RELEASE_BUS_KIND = 'lane-released';
+const RESET_RELEASE_BUS_KIND = 'lane-released';
 
 export function buildResetReleaseEnvelope(record: ResetReleaseRecord): BusEnvelope {
   return {

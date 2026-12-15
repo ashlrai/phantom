@@ -55,7 +55,7 @@ export function isLinkedGitWorktree(cwd: string): boolean {
   }
 }
 
-export interface PhantomCustodyInput {
+interface PhantomCustodyInput {
   enabled: boolean;
   installed: boolean;
   initialized: boolean;

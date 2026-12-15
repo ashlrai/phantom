@@ -6,16 +6,16 @@ import * as os from 'node:os';
 import { windowsPowerShellPath } from '../daemon/windows-task-scripts.js';
 import { parseMacSwap, parseMemoryPressure } from './telemetry-parsers.js';
 
-export interface OsObservation<T> {
+interface OsObservation<T> {
   value: T | null;
   source: string;
   reason: 'unavailable' | 'unsupported' | 'invalid' | 'timeout' | null;
 }
-export type OsMemoryPressure =
+type OsMemoryPressure =
   | { kind: 'kernel-level'; level: 'normal' | 'warning' | 'critical' }
   | { kind: 'psi'; someAvg10Percent: number; fullAvg10Percent: number }
   | { kind: 'commit'; usedPercent: number };
-export type OsThermal = { kind: 'cpu-speed-limit'; percent: number } | { kind: 'max-zone-celsius'; celsius: number };
+type OsThermal = { kind: 'cpu-speed-limit'; percent: number } | { kind: 'max-zone-celsius'; celsius: number };
 export interface OsSensorSnapshot {
   schema: 'os.sensors.v1';
   platform: string;

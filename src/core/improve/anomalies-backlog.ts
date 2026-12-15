@@ -118,7 +118,7 @@ export const ANOMALY_MIN_DAYS = 2;
 /** …and, for the shared per-kind cell, across at least this many distinct jobs. */
 export const ANOMALY_MIN_JOBS = 3;
 /** Evidence window: the fleet's recurring-evidence week the sibling journal folds share. */
-export const ANOMALY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+const ANOMALY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 /** Future-skew allowance on record timestamps, the sibling folds' clock-drift tolerance. */
 const ANOMALY_FUTURE_SKEW_MS = 60_000;
 /**
@@ -126,7 +126,7 @@ const ANOMALY_FUTURE_SKEW_MS = 60_000;
  * row per job+kind per hour while a condition holds, so even a busy
  * fleet stays far under this; 512 KiB retains thousands of alerts.
  */
-export const ANOMALY_TAIL_BYTES = 512 * 1024;
+const ANOMALY_TAIL_BYTES = 512 * 1024;
 /** Ledger file name under <runsDir>/metrics/, the writer's own constant value. */
 const ANOMALY_JOURNAL_RELATIVE = join('metrics', 'anomalies.jsonl');
 /** The repository name the writer's host install serves; the gate matches on it. */
@@ -149,10 +149,10 @@ const MAX_EXAMPLES = 3;
 const IDLE_MINUTES = /log idle (\d+)m/;
 
 /** The guard's closed alert vocabulary — the writer's own kind strings, verbatim. */
-export type AnomalyKind = 'no_progress' | 'reap_rate' | 'launch_rate';
+type AnomalyKind = 'no_progress' | 'reap_rate' | 'launch_rate';
 const ANOMALY_KINDS: ReadonlySet<string> = new Set<AnomalyKind>(['no_progress', 'reap_rate', 'launch_rate']);
 
-export interface AnomaliesItemsOptions {
+interface AnomaliesItemsOptions {
   /** Backlog target in owner/name form; the journal describes the fleet repo only. */
   repo: string;
   /** Journal override (default: the runs-dir locations below). */
@@ -179,14 +179,14 @@ export interface AnomalyRow {
   idleMinutes: number | null;
 }
 
-export interface AnomalyTally {
+interface AnomalyTally {
   /** Sanitized recorded text (a lane or repo label). */
   text: string;
   count: number;
 }
 
 /** A (kind, job) cell: one job's recurring alerts of one kind inside the window. */
-export interface AnomalyJobCell {
+interface AnomalyJobCell {
   kind: AnomalyKind;
   job: string;
   /** Sanitized lane label, or 'unknown' when the jobs ledger recorded none for this job. */
@@ -209,7 +209,7 @@ export interface AnomalyJobCell {
 }
 
 /** A per-kind fleet cell: one alert kind firing across enough distinct jobs to be systemic. */
-export interface AnomalyKindCell {
+interface AnomalyKindCell {
   kind: AnomalyKind;
   /** Alert rows recorded for this kind inside the window. */
   rows: number;
@@ -333,7 +333,7 @@ function trackRow(track: JobTrack, row: AnomalyRow): void {
 }
 
 /** The fold's output: per-(kind, job) tracks plus each kind's fleet-wide tally. */
-export interface AnomalyFold {
+interface AnomalyFold {
   /** 'kind|job' → track. */
   jobs: Map<string, JobTrack>;
   /** kind → fleet-wide track. */

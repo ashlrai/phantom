@@ -136,7 +136,7 @@ export const VISION_PLAYBOOK_TAIL_BYTES = 4 * 1024 * 1024;
  */
 export const VISION_PLAYBOOK_DEAD_FLOOR = 100;
 /** Items one call may emit; the cell set is bounded at four. */
-export const VISION_PLAYBOOK_MAX_ITEMS = 4;
+const VISION_PLAYBOOK_MAX_ITEMS = 4;
 const VISION_PLAYBOOK_ITEM_HARD_MAX = 25;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
 const MAX_TITLE_CHARS = 200;
@@ -215,9 +215,9 @@ function fleetRepoName(repo: string): string {
   return (repo.split('/').pop() ?? repo).trim().toLowerCase();
 }
 
-export type VisionPlaybookCellKey = 'judge-starved' | 'unread-store' | 'dead-majority' | 'oversized';
+type VisionPlaybookCellKey = 'judge-starved' | 'unread-store' | 'dead-majority' | 'oversized';
 
-export interface VisionPlaybookCell {
+interface VisionPlaybookCell {
   key: VisionPlaybookCellKey;
   /** Valid rows seen in the bounded read (a proven floor when the read truncated). */
   validRows: number;
@@ -234,7 +234,7 @@ export interface VisionPlaybookCell {
   lowerBound: boolean;
 }
 
-export interface VisionPlaybookFoldInput {
+interface VisionPlaybookFoldInput {
   /** Valid rows parsed from the bounded read. */
   rows: readonly VisionPlaybookRow[];
   /** Non-empty lines the writer contract rejected. */
@@ -404,7 +404,7 @@ function cellItem(cell: VisionPlaybookCell, repo: string): CloudBacklogItem {
   };
 }
 
-export interface VisionPlaybookItemsOptions {
+interface VisionPlaybookItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Home the default playbook path resolves under (default: os.homedir()). */

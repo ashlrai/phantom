@@ -1040,7 +1040,7 @@ export function busWorkMineRepoKey(options: Pick<BusWorkMineOptions, 'repo'>): s
 }
 
 /** How completely the coordination holds behind the feed are known. */
-export type BusWorkMineHoldCoverage = BusWorkFeedHoldCoverage;
+type BusWorkMineHoldCoverage = BusWorkFeedHoldCoverage;
 
 /** One live coordination hold on a feed job's declared claim key, as the claims join shows it. */
 export interface BusWorkMineJobHold {
@@ -1138,7 +1138,7 @@ export interface BusWorkMineJob extends BusWorkFeedJob {
   diverged?: true;
 }
 
-export interface BusWorkMineAgent {
+interface BusWorkMineAgent {
   /** The routing ref exactly as passed. */
   ref: string;
   /** Resolved handle; null when the ref is not a registered identity. */
@@ -1215,7 +1215,7 @@ export type BusWorkMineClaim = BusClaimsListClaim & {
   message?: BusWorkMineClaimMessage;
 };
 
-export type BusWorkMineClaims =
+type BusWorkMineClaims =
   | { status: 'ok'; source: 'missing' | 'available'; claims: BusWorkMineClaim[];
       owner: BusClaimsOwnerMatch;
       /** Damaged retained rows the shared bus scan skipped while resolving
@@ -1273,7 +1273,7 @@ export type BusWorkMineClaimDriftItem = ClaimDriftRow & {
  * job-scoped VERIFIED the stores never proved — the same "unknown stays
  * unfiltered" rule `channels` follows.
  */
-export type BusWorkMineClaimDrift =
+type BusWorkMineClaimDrift =
   | { status: 'ok'; asOf: string;
       /** Per-store read state; 'unavailable' on either side degrades the verdict to UNKNOWN. */
       bus: ClaimDriftSource; coordination: ClaimDriftSource;
@@ -1286,7 +1286,7 @@ export type BusWorkMineClaimDrift =
       truncated: boolean }
   | { status: 'unavailable' };
 
-export type BusWorkMineJobs =
+type BusWorkMineJobs =
   | { status: 'ok'; holds: BusWorkMineHoldCoverage; open: number; receipts: number;
       truncated: boolean; jobs: BusWorkMineJob[];
       /** Damaged retained rows the feed's tolerant scan skipped while projecting —
@@ -1317,7 +1317,7 @@ export interface BusWorkMineAnnouncedJob extends BusWorkFeedJob {
 }
 
 /** The feed jobs the agent announced that have not reached a terminal state. */
-export type BusWorkMineAnnounced =
+type BusWorkMineAnnounced =
   | { status: 'ok'; matched: number; items: BusWorkMineAnnouncedJob[];
       /** True only when live announced jobs remain beyond the shown page. */
       truncated: boolean;
@@ -1413,14 +1413,14 @@ export interface BusWorkMineStatus {
  * same "unknown stays unfiltered" rule `claimDrift` and `channels`
  * follow).
  */
-export type BusWorkMineStatuses =
+type BusWorkMineStatuses =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       items: BusWorkMineStatus[]; truncated: boolean;
       /** Present only when `result`/`diverged` was given: the retained-envelope citation join's coverage — `source` is the bus scan's own store state and `skipped` the damaged retained rows it dropped, so a partial scan's outcome verdicts are a proven floor the count qualifies, the same qualifier `agents bus work statuses` reports. */
       results?: { source: 'missing' | 'available'; skipped: number } }
   | { status: 'unavailable' };
 
-export type BusWorkMineWakes =
+type BusWorkMineWakes =
   | { status: 'ok'; agent: string;
       /** Same scope `readAgentWakes` reports: 'identity' for a registered ref, 'label' for the literal-`to` fallback. */
       scope: 'identity' | 'label';
@@ -1470,7 +1470,7 @@ export interface BusWorkMineInboxMessage {
   act?: BusWorkMineActVerb;
 }
 
-export type BusWorkMineInbox =
+type BusWorkMineInbox =
   | { status: 'ok'; agent: string; messages: BusWorkMineInboxMessage[];
       /** Resume cursor for `agents bus inbox --after`; covers every scanned row. */
       nextCursor: number;
@@ -1507,7 +1507,7 @@ export interface BusWorkMineMailboxMessage {
   act?: BusWorkMineActVerb;
 }
 
-export type BusWorkMineMailbox =
+type BusWorkMineMailbox =
   | { status: 'ok'; agent: string; messages: BusWorkMineMailboxMessage[];
       /** Every pending legacy-mail row across the agent's labels before the display cap. */
       matched: number;
@@ -1568,7 +1568,7 @@ export interface BusWorkMineBoardTask {
  * rollups; deliveries and tasks carry the board's 50-item caps with `matched`
  * the true totals and `truncated` definitive.
  */
-export type BusWorkMineBoard =
+type BusWorkMineBoard =
   | { status: 'ok'; peers: string[];
       /** 'unreadable' means the shared queue could not be inspected; every task `hold` is then 'unknown', never 'open'. */
       claims: 'readable' | 'unreadable';
@@ -1609,7 +1609,7 @@ export interface BusWorkMineNextItem {
   act?: BusWorkMineActVerb;
 }
 
-export type BusWorkMineNext =
+type BusWorkMineNext =
   | { status: 'ok';
       /** complete: both claim stores were read, so `held` is provable per item; unknown: a store could not be read. */
       holds: 'complete' | 'unknown';
@@ -1656,7 +1656,7 @@ export interface BusWorkMineHandoff {
   act?: BusWorkMineActVerb;
 }
 
-export type BusWorkMineHandoffs =
+type BusWorkMineHandoffs =
   | { status: 'ok';
       /** complete: both claim stores were read, so `held` is provable per item; unknown: a store could not be read. */
       holds: 'complete' | 'unknown';
@@ -1708,7 +1708,7 @@ export interface BusWorkMineDeadLetter {
   summary: string;
 }
 
-export type BusWorkMineDeadLetters =
+type BusWorkMineDeadLetters =
   | { status: 'ok';
       /** Every live dead-letter report naming the agent on the original
        * mail — addressed to it or sent by it — before the display cap. */
@@ -1748,7 +1748,7 @@ export interface BusWorkMineContextReply {
   act?: BusWorkMineActVerb;
 }
 
-export type BusWorkMineContextReplies =
+type BusWorkMineContextReplies =
   | { status: 'ok'; source: 'missing' | 'available';
       /** Every pending spooled reply addressed to the agent, before the display cap. */
       matched: number;
@@ -1782,7 +1782,7 @@ export interface BusWorkMineThread {
   subject: string;
 }
 
-export type BusWorkMineThreads =
+type BusWorkMineThreads =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       items: BusWorkMineThread[]; truncated: boolean; skipped: number }
   | { status: 'unavailable'; reason: string };
@@ -1812,7 +1812,7 @@ export interface BusWorkMineAwaitingItem {
   subject: string;
 }
 
-export type BusWorkMineAwaiting =
+type BusWorkMineAwaiting =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       items: BusWorkMineAwaitingItem[]; truncated: boolean; skipped: number }
   | { status: 'unavailable'; reason: string };
@@ -1840,7 +1840,7 @@ export interface BusWorkMineBlockedItem {
   subject: string;
 }
 
-export type BusWorkMineBlocked =
+type BusWorkMineBlocked =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       items: BusWorkMineBlockedItem[]; truncated: boolean; skipped: number }
   | { status: 'unavailable'; reason: string };
@@ -1994,7 +1994,7 @@ export interface BusWorkMineChannel {
  * that resolves to no identity has no handle and so provably belongs to no
  * channel — `channels` is then empty, not unknown.
  */
-export type BusWorkMineChannels =
+type BusWorkMineChannels =
   | { status: 'ok'; source: 'missing' | 'available'; channels: BusWorkMineChannel[] }
   | { status: 'unavailable'; reason: string };
 
@@ -2009,7 +2009,7 @@ export type BusWorkMineChannels =
  * so unknown is never open). Fleet-wide context like `channels`, not
  * pending work: every filter leaves the section whole.
  */
-export type BusWorkMineSendGate = LocalWriteGateProbe;
+type BusWorkMineSendGate = LocalWriteGateProbe;
 
 /** One org.membership bus event the org-plane ledger recorded but `phm fleet org-sync --apply` has not yet confirmed posted — the same stable envelope id the apply pass would post and dedupe on. */
 export interface BusWorkMineOrgOutboxEvent {
@@ -2060,7 +2060,7 @@ export interface BusWorkMineOrgOutboxEvent {
  * envelope, so it carries no band, room, sender label, body kind,
  * result or thread the digest could prove.
  */
-export type BusWorkMineOrgOutbox =
+type BusWorkMineOrgOutbox =
   | { status: 'ok'; source: 'missing' | 'available';
       matched: number; events: BusWorkMineOrgOutboxEvent[]; truncated: boolean }
   | { status: 'unavailable'; reason: string };
@@ -2091,7 +2091,7 @@ export type BusWorkMineOrgOutbox =
  * ids, envelope ids or bodies. Fleet-wide bus-health context like
  * `sendGate`, not pending work: every filter leaves the section whole.
  */
-export type BusWorkMineBusMirror = BusMirrorLagProbe;
+type BusWorkMineBusMirror = BusMirrorLagProbe;
 
 /** One open session-handoff checkpoint — a job whose latest checkpoint still awaits resume or failover. */
 export interface BusWorkMineSession {
@@ -2147,13 +2147,13 @@ export interface BusWorkMineSession {
  * filters cannot — so open work may hide behind the count, never inside a
  * fabricated row.
  */
-export type BusWorkMineSessions =
+type BusWorkMineSessions =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       sessions: BusWorkMineSession[]; truncated: boolean; unreadable: number }
   | { status: 'unavailable'; reason: string };
 
 /** One unsettled `subagent.v1` record — a held child plan `phm subagent spawn --apply` persisted, awaiting the scoped-dispatch path. */
-export interface BusWorkMineSubagent {
+interface BusWorkMineSubagent {
   /** Record id (`sa-<16 hex>`) — the `phm subagent result <id>` argument. */
   id: string;
   /** Parent session/job label the spawn named — a routing label, never a proven bus identity or job citation. */
@@ -2211,7 +2211,7 @@ export interface BusWorkMineSubagent {
  * thread label the digest could prove, the same "unknown stays
  * unfiltered" rule `sessions`/`channels`/`seats` follow.
  */
-export type BusWorkMineSubagents =
+type BusWorkMineSubagents =
   | { status: 'ok'; source: 'missing' | 'available'; matched: number;
       subagents: BusWorkMineSubagent[]; truncated: boolean; unreadable: number }
   | { status: 'unavailable'; reason: string };
@@ -2361,7 +2361,7 @@ export interface BusWorkMineCoordinationClass<T> {
  * never match under a positive sender filter — every other filter leaves
  * the section whole.
  */
-export type BusWorkMineCoordination =
+type BusWorkMineCoordination =
   | { status: 'ok'; source: 'missing' | 'available';
       messages: BusWorkMineCoordinationClass<BusWorkMineCoordinationMessage>;
       proposals: BusWorkMineCoordinationClass<BusWorkMineCoordinationProposal>;
@@ -2369,7 +2369,7 @@ export type BusWorkMineCoordination =
   | { status: 'unavailable'; reason: string };
 
 /** How one work-board request involves the agent — every role that matched, in canonical order. */
-export type BusWorkMineWorkBoardRole = 'addressed' | 'sent' | 'owner';
+type BusWorkMineWorkBoardRole = 'addressed' | 'sent' | 'owner';
 
 /**
  * One coordination work-board request still needing a decision that
@@ -2455,7 +2455,7 @@ export interface BusWorkMineWorkBoardItem {
  * `thread` leave the section whole — the board projection carries no
  * per-item band, body kind, wire result outcome or thread label.
  */
-export type BusWorkMineWorkBoard =
+type BusWorkMineWorkBoard =
   | { status: 'ok'; matched: number; items: BusWorkMineWorkBoardItem[]; truncated: boolean;
       /** The claims table state behind owner evidence, echoed from the board read. */
       claims?: 'missing' | 'available' | 'unavailable';

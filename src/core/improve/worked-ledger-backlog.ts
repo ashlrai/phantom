@@ -74,9 +74,9 @@ import {
 export const WORKED_LEDGER_BACKLOG_MAX_ITEMS = 6;
 const WORKED_LEDGER_BACKLOG_ITEM_HARD_MAX = 12;
 /** A cell emits only at this many distinct item ids inside the window... */
-export const WORKED_LEDGER_MIN_ITEMS = 3;
+const WORKED_LEDGER_MIN_ITEMS = 3;
 /** ...across at least this many distinct UTC days. */
-export const WORKED_LEDGER_MIN_DAYS = 2;
+const WORKED_LEDGER_MIN_DAYS = 2;
 /** Evidence window: the sibling fleet-evidence convention. */
 export const WORKED_LEDGER_WINDOW_HOURS = 168;
 /** Backlog title cap mirrored from validBacklogItem; composed titles are truncated to it. */
@@ -92,7 +92,7 @@ const SWEPT_MARKER_PREFIX = '__swept_proposal__:';
 /** Example item ids quoted per cell inside one prompt. */
 const MAX_EXAMPLE_ITEMS = 3;
 /** The outcomes that represent the fleet producing no held work — 'diff' is the healthy contrast. */
-export type AdverseWorkedOutcome = Exclude<WorkedOutcome, 'diff'>;
+type AdverseWorkedOutcome = Exclude<WorkedOutcome, 'diff'>;
 const ADVERSE_OUTCOMES: ReadonlySet<WorkedOutcome> = new Set<AdverseWorkedOutcome>([
   'empty',
   'dispatch-blocked',
@@ -101,7 +101,7 @@ const ADVERSE_OUTCOMES: ReadonlySet<WorkedOutcome> = new Set<AdverseWorkedOutcom
   'judged-decline',
 ]);
 
-export interface WorkedLedgerItemsOptions {
+interface WorkedLedgerItemsOptions {
   /** Backlog target in owner/name form; items emit only for the fleet's own repository. */
   repo: string;
   /** Ledger read override (default: loadWorkedLedgerDetailed over ~/.ashlr/fleet/worked.json). */
@@ -181,7 +181,7 @@ interface OutcomeAccum {
   lastMs: number | null;
 }
 
-export interface WorkedLedgerFold {
+interface WorkedLedgerFold {
   /** Per-outcome accumulators for contract-valid in-window events ('diff' included for context). */
   outcomes: Map<WorkedOutcome, OutcomeAccum>;
   /** Distinct proposal ids the in-window sweep markers named, per marker outcome (judge-feedback dedup evidence). */
@@ -243,7 +243,7 @@ export function foldWorkedLedger(events: readonly WorkedEvent[], nowMs: number, 
 // ---------------------------------------------------------------------------
 
 /** One recurring adverse-outcome cell: an outcome class across distinct items and days. */
-export interface WorkedLedgerCell {
+interface WorkedLedgerCell {
   outcome: AdverseWorkedOutcome;
   /** Contract-valid in-window rows carrying this outcome. */
   rows: number;

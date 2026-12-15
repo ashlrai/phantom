@@ -162,7 +162,7 @@ function parseClaudeApiBalance(payload: unknown, nowMs: number): UsageSensorRead
   return stamp('claude-api', 'claude-api-balance', payload['spent'], payload['spent'] + payload['balance'], 'acu', null, nowMs);
 }
 
-export interface UsageSensorRefreshInput {
+interface UsageSensorRefreshInput {
   nowMs: number;
   devin?: { daily: unknown; limit: unknown } | null;
   devinSweFlash?: unknown;
