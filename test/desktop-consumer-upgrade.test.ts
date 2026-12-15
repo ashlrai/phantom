@@ -272,6 +272,26 @@ describe('managed consumer upgrade',()=> {
     await expect(inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true})).resolves.toMatchObject({state:'held',reason:'update-grant-unavailable'});
   });
 
+  it('explains an app-only update hold with an unsupported drain interlock and no grant', async()=>{
+    const f=coveredFixture();
+    await expect(inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true})).resolves.toMatchObject({state:'ready'});
+    const staging=join(f.home,'.ashlr/updates/consumer-staging');
+    const destination=join(dirname(f.old),f.manifest.source.revision);
+    fs.cpSync(join(staging,fs.readdirSync(staging)[0]!,'package'),destination,{recursive:true});
+    fs.unlinkSync(f.current);fs.symlinkSync(destination,f.current);
+    f.owned.hostCensus=()=>({state:'unsupported',activeJobs:0,unknown:1});
+    Object.assign(f.admission,{grantState:'none',active:false,grantId:'',envelopeDigest:'',surfaceDigest:''});
+    const held=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true,apply:true});
+    expect(held).toMatchObject({state:'held',reason:'update-grant-unavailable',applied:false,authorityResumed:false,
+      installed:{version:'3.30.76'},candidate:{version:'3.30.76'},app:{state:'update-available'},
+      daemon:{restart:{reason:'drain-interlock-unsupported'}}});
+    expect(held).not.toHaveProperty('ownerAction');
+    expect(held.steps.join(' ')).toMatch(/cannot drain unattended.*Stop alone does not resolve/);
+    await expect(applyConsumerDesktopUpgrade(held)).resolves.toMatchObject({state:'held',applied:false});
+    expect(f.quit).not.toHaveBeenCalled();expect(f.deps.residentStop).not.toHaveBeenCalled();
+    expect(fs.realpathSync(f.current)).toBe(destination);
+  });
+
   it('plans and applies the Pro paired upgrade without native handoff or owner confirmation', async()=>{
     const f=coveredFixture();
     const plan=await inspectConsumerDesktopUpgrade(f.deps,{...options,requireApp:true});
