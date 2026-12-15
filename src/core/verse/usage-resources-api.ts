@@ -1,7 +1,7 @@
 /**
  * usage-resources-api.ts — GET /api/verse/usage-resources (RQ-NIGHT-USAGE-1).
  *
- * The one aggregate behind the Verse "Every resource" panel: twelve fixed
+ * The one aggregate behind the Verse "Every resource" panel: eleven fixed
  * resources, each carrying its own reader's used / limit / resets-at /
  * source / as-of, or an explicit 'no-reader' state — never a fabricated
  * number. Read-only, behind the same read-session boundary as every other

@@ -1,8 +1,12 @@
 /**
- * usage-resources.test.ts — RQ-NIGHT-USAGE-1: the twelve-resource registry
+ * usage-resources.test.ts — RQ-NIGHT-USAGE-1: the eleven-resource registry
  * and the GET /api/verse/usage-resources boundary. Every row is real or an
  * explicit empty state; reader failures and secrets never reach the wire.
  */
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { antigravityAccountBinding, ANTIGRAVITY_ACCOUNT_ENV } from '../src/core/usage/resource-live/antigravity-account.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { describe, expect, it, vi } from 'vitest';
 import { readUsageResources, usageResourceReaders } from '../src/core/usage/resource-usage.js';
@@ -62,6 +66,43 @@ describe('readUsageResources', () => {
     for (const row of noReader) emptyRowChecks(row);
     // Readers that ran but measured nothing are a different, honest state.
     for (const row of snapshot.resources.filter((r) => EMPTY_STATES.has(r.state))) emptyRowChecks(row);
+  });
+
+  it('reads only fresh, account-bound 5-hour Google AI Ultra evidence', async () => {
+    const runsDir = await mkdtemp(join(tmpdir(), 'phm-usage-resources-'));
+    const stateDir = join(runsDir, 'state');
+    const account = 'owner@example.test';
+    const env = { [ANTIGRAVITY_ACCOUNT_ENV]: account };
+    const observed = '2026-11-02T11:55:00.000Z';
+    const reset = '2026-11-02T16:00:00.000Z';
+    const receipt = {
+      used: 36, limit: 100, observed_at: observed, window_start: '2026-11-02T11:00:00.000Z',
+      reset_at: reset, account_binding: antigravityAccountBinding(account),
+    };
+    const readRow = async (options: Parameters<typeof readUsageResources>[0] = {}) =>
+      (await readUsageResources({ ...quietDeps, runsDir, env, ...options })).resources.find(row => row.id === 'agy')!;
+    try {
+      expect(await readRow()).toMatchObject({ state: 'no-reading', used: null, resetsAt: null });
+      await mkdir(stateDir, { mode: 0o700 });
+      const record = async (antigravity: typeof receipt) => writeFile(join(stateDir, 'resource-evidence.json'),
+        JSON.stringify({ schema: 'resource-evidence.v1', readings: { antigravity } }), { mode: 0o600 });
+      await record(receipt);
+      const current = await readRow();
+      expect(current).toMatchObject({ label: 'Google AI Ultra · Antigravity 5-hour',
+        state: 'ok', used: 36, limit: 100, unit: 'percent', resetsAt: reset, asOf: observed,
+        source: 'google-ai-ultra-5h-operator-evidence' });
+      expect(JSON.stringify(current)).not.toContain(account);
+      expect(JSON.stringify(current)).not.toContain(receipt.account_binding!);
+      expect(await readRow({ env: {} })).toMatchObject({ state: 'no-reader', used: null, resetsAt: null });
+      expect(await readRow({ env: { [ANTIGRAVITY_ACCOUNT_ENV]: 'other@example.test' } }))
+        .toMatchObject({ state: 'no-reading', used: null, resetsAt: null });
+      expect(await readRow({ now: () => Date.parse('2026-11-02T12:05:00.000Z') }))
+        .toMatchObject({ state: 'no-reading', used: null, resetsAt: null });
+      await record({ ...receipt, reset_at: '2026-11-09T11:00:00.000Z' });
+      expect(await readRow()).toMatchObject({ state: 'no-reading', used: null, resetsAt: null });
+    } finally {
+      await rm(runsDir, { recursive: true, force: true });
+    }
   });
 
   it('uses the personal Codex windows without reporting an old CMP reading', async () => {
