@@ -113,7 +113,7 @@ describe('ProviderResourceRows', () => {
   });
 
   it('turns a live row stale when its source stops refreshing', () => {
-    render(<ProviderResourceRows expanded enabled now={Date.parse('2026-12-15T21:45:00Z')} view={view} />);
+    render(<ProviderResourceRows expanded enabled now={Date.parse('2026-12-15T22:45:00Z')} view={view} />);
     expect(screen.getByRole('button', { name: /^Claude Max/ })).toHaveAttribute('data-freshness', 'stale');
   });
 
