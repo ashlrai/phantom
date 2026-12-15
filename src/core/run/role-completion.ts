@@ -25,6 +25,7 @@ import { refreshDevinCliExecutionBinding, devinCliBindingCurrent, type DevinCliE
 import { enginePermitted } from '../policy/local-only.js';
 import { observeRoleAccount, roleAccountEpoch, nativeLaunchEpoch } from './role-account.js';
 import { assertHostNativeAccountContext } from '../integrations/locus-job-env.js';
+import { grantLiveAt } from '../authority/types.js';
 
 export type NativeRoleEngine = 'claude' | 'codex' | 'grok' | 'devin';
 export type AgentRole = 'leader' | 'manager' | 'worker';
@@ -53,7 +54,7 @@ function policyEpoch(req: RoleCompletionRequest): string | null {
     const seat=p?.spend.seats[req.seatId];
     if (!p || !p.engines.includes(grantEngine[req.engine]) || !seat?.enabled ||
         !seat.roles.includes(req.role === 'leader' ? 'leader' : 'producer') ||
-        Date.parse(p.expiresAt) <= Date.now() || !req.admitted()) return null;
+        !grantLiveAt(p.expiresAt, Date.now()) || !req.admitted()) return null;
     return canonical({grantId:p.grantId,grantSeq:p.grantSeq,rollout:p.rollout,spend:p.spend,engines:p.engines});
   } catch { return null; }
 }

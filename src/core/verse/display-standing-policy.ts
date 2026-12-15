@@ -21,7 +21,7 @@
  */
 import { displaySurfaceTarget, evaluateStandingAuthority, type StandingPolicyReadiness } from '../authority/effective-config.js';
 import { readClamp } from '../authority/clamp.js';
-import type { EffectivePolicy } from '../authority/types.js';
+import { grantExpiryMs, type EffectivePolicy } from '../authority/types.js';
 import { killSwitchOn } from '../sandbox/policy.js';
 
 const CACHE_MS = 10_000;
@@ -58,11 +58,12 @@ export function displayStandingPolicyReadiness(nowMs: number = Date.now()): Stan
       const policy = ev.grantState === 'active' && ev.policy && ev.grant ? ev.policy : null;
       cached = { at: nowMs, kill, switch: sw, policy, grantState: ev.grantState,
         reason: policy ? null : ev.inactiveReason ?? ev.grantReason,
-        expiresAtMs: ev.grant ? Date.parse(ev.grant.expiresAt) : null };
+        expiresAtMs: ev.grant ? grantExpiryMs(ev.grant.expiresAt) : null };
     }
     const entry = cached!;
     if (!entry.policy) return { policy: null, grantState: entry.grantState, reason: entry.reason };
-    if (entry.expiresAtMs === null || !Number.isFinite(entry.expiresAtMs)) return { policy: null, grantState: entry.grantState, reason: null };
+    // +Infinity = until revoked; NaN (unreadable) never authorizes.
+    if (entry.expiresAtMs === null || Number.isNaN(entry.expiresAtMs)) return { policy: null, grantState: entry.grantState, reason: null };
     if (nowMs >= entry.expiresAtMs) return { policy: null, grantState: 'expired', reason: 'The standing grant has expired.' };
     return { policy: entry.policy, grantState: entry.grantState, reason: null };
   } catch {

@@ -22,7 +22,7 @@ public struct DesktopUpdateApproval {
     }
     let grant = try StandingGrantValidator.validate(payload, context: context)
     let expiresAt = Date(timeIntervalSince1970: Double(expiry) / 1000)
-    guard expiresAt > context.now, expiresAt <= grant.expiresAtDate, surface == grant.authoritySurfaceDigest else {
+    guard expiresAt > context.now, expiresAt <= (grant.expiresAtDate ?? .distantFuture), surface == grant.authoritySurfaceDigest else {
       throw GrantRefusal(path: "approval", reason: "expired approval or candidate surface mismatch")
     }
     self.transaction = transaction
