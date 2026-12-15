@@ -66,6 +66,10 @@ Synced from the Ashlr Fleet Constitution v3.0 (Nov 1, 2026). This overrides any 
 - Never commit secrets. Use Phantom Secrets placeholders.
 - Never force-push to the default branch.
 
+## Keychain reads (agents)
+
+Never run `security find-generic-password` (or `find-internet-password`, `dump-keychain -d`) yourself, and never loop over Keychain items: each read of an item whose access list does not name the caller raises a password dialog on Mason's screen, and a killed requester leaves the dialog frozen there. Code reads Keychain secrets only through `readKeychainSecret` (`src/core/secrets/keychain-read.ts`: metadata probe, persistent backoff, process-group kill, orphan-dialog cleanup); project secrets go through the Phantom Secrets CLI (`phantom exec`; inspect or clean with `phantom vault doctor` / `phantom vault gc`, dry run by default). `test/no-direct-keychain-reads.test.ts` fails the build on a direct read.
+
 ## Agent-native merge standard
 
 Ordinary pull requests have no human merge gate. Every pull request enables auto-merge and lands through the merge queue. The queue stays under five minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and affected-only tests, including Windows. The full suite runs nightly and is required on release pull requests. A red push to master opens an auto-revert pull request on `revert/<sha>` that uses the same queue and the same required checks. Signing, notarization, the updater, the release workflow, and the ban on history rewrite are unchanged.
