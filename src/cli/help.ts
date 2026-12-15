@@ -783,10 +783,10 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'SlackBridgeStatus {v:1, at, config, slackSection, bridge, credentials, mappings, teamIdentities, comms, journal, outbound, replies, work, ready, transport, next?}',
   },
   {
-    usage: 'phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]',
-    description: 'Dry-run the Slack bridge mapping: topic/channel table, one topic\'s route, and (with a saved conversations.info/members snapshot) the audience gates and send-policy verdict. Never sends. Exit 0 report, 1 input error, 2 bad usage.',
+    usage: 'phm channels slack map [--topic <topic>] [--snapshot <file>] [--json] [--frame <cli>]',
+    description: 'Dry-run the Slack bridge mapping: topic/channel table, one topic\'s route, and (with a saved conversations.info/members snapshot) the audience gates and send-policy verdict. --frame <cli> prints the same read as one bounded block marked untrusted under BEGIN/END UNTRUSTED SLACK BRIDGE MAP markers, with --json carrying it as framed. Never sends. Exit 0 report, 1 input error, 2 bad usage.',
     safety: 'read',
-    jsonShape: 'SlackMapReport {v:1, dryRun:true, mappings[], route?, audience?, sendPolicy?, comms, note}',
+    jsonShape: 'SlackMapReport {v:1, dryRun:true, mappings[], route?, audience?, sendPolicy?, comms, note, framed?}',
   },
   {
     usage: 'phm channels slack probe [--json]',

@@ -47,7 +47,7 @@ const USAGE = `usage: phm channels [--json]
        phm channels add <mobile|cli|desktop|page> [--json]
        phm channels reply-state <request-id> [--frame <cli>] [--json]
        phm channels slack status [--json] [--frame <cli>]
-       phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]
+       phm channels slack map [--topic <topic>] [--snapshot <file>] [--json] [--frame <cli>]
        phm channels slack probe [--json]
        phm channels slack run --seconds <1-300> [--json]
        phm channels map|probe|run ...  (aliases for the Slack verbs)`;

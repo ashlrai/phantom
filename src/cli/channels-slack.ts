@@ -21,7 +21,7 @@ import { injectedSlackCredentialResolver } from '../core/agents/slack-credential
  * Exit codes: 0 report printed, 1 input error, 2 bad usage.
  */
 import { buildSlackBridgeStatus, buildSlackMapReport, readSlackAudienceSnapshotFile, slackBridgeStatusLines, slackMapReportLines } from '../core/agents/slack-status.js';
-import { frameSlackStatus, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
+import { frameSlackMap, frameSlackStatus, getBusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import type { SlackAudienceSnapshot } from '../core/agents/slack-audience.js';
 import { rejectUnknownOptions } from './args.js';
 import { createSlackApi, deliverSlackEnvelope, openSlackSocket, verifySlackIdentity, type SlackSocketSession } from '../core/agents/slack-transport.js';
@@ -42,7 +42,7 @@ const dotEvidenceReply = async (now: Date): Promise<string> =>
   formatDotEvidenceReply(buildDotEvidencePacket({ ...defaultDotEvidenceDeps(await resolveDotBridgeOwner()), now: () => now }));
 
 const SLACK_USAGE = `usage: phm channels slack status [--json] [--frame <cli>]
-       phm channels slack map [--topic <topic>] [--snapshot <file>] [--json]
+       phm channels slack map [--topic <topic>] [--snapshot <file>] [--json] [--frame <cli>]
        phm channels slack probe [--json]
        phm channels slack run --seconds <1-300> [--json]`;
 
@@ -92,8 +92,9 @@ async function cmdSlackStatus(args: string[]): Promise<number> {
 }
 
 async function cmdSlackMap(args: string[]): Promise<number> {
-  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--topic', '--snapshot'] });
+  const bad = rejectUnknownOptions(args, { flags: ['--json'], values: ['--topic', '--snapshot', '--frame'] });
   if (bad) return refuseRead(args, bad.message);
+  let frame: string | undefined;
   let topic: string | undefined;
   let snapshotPath: string | undefined;
   let json = false;
@@ -103,11 +104,14 @@ async function cmdSlackMap(args: string[]): Promise<number> {
     if (arg === '--json') json = true;
     else if (arg === '--topic') topic = args[++i];
     else if (arg === '--snapshot') snapshotPath = args[++i];
+    else if (arg === '--frame') frame = args[++i];
     else if (!arg.startsWith('-')) positional.push(arg);
     else return refuseRead(args, `unexpected argument: ${arg}`);
   }
   if (positional.length > 0) return refuseRead(args, `unexpected argument: ${positional[0]}`);
   if (topic !== undefined && topic.trim() === '') return refuseRead(args, '--topic needs a bus topic label');
+  const adapter = frame === undefined ? undefined : getBusCliAdapter(frame);
+  if (frame !== undefined && adapter === undefined) return refuseRead(args, `unknown --frame cli: ${frame}`);
 
   let snapshot: SlackAudienceSnapshot | undefined;
   if (snapshotPath !== undefined) {
@@ -125,6 +129,11 @@ async function cmdSlackMap(args: string[]): Promise<number> {
     ...(topic !== undefined ? { topic } : {}),
     ...(snapshot !== undefined ? { snapshot } : {}),
   });
+  if (adapter !== undefined) {
+    const framed = frameSlackMap(adapter.cli, slackMapReportLines(report));
+    console.log(json ? JSON.stringify({ ...report, framed }) : framed);
+    return 0;
+  }
   if (json) {
     console.log(JSON.stringify(report, null, 2));
     return 0;
