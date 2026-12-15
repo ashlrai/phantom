@@ -55,6 +55,7 @@ import { closeResources, openResources, setResourcesCompact, useResourcesUi } fr
 import { WorldLaneRows } from './WorldLaneRows.js';
 import { ProviderResourceRows } from './ProviderResourceRows.js';
 import { NodeProfileRows } from './NodeProfileRows.js';
+import { ModelPoolRows } from './ModelPoolRows.js';
 import { moveResource, orderedResources, useResourceOrder } from './resource-order.js';
 import { proactiveProfilesQuery } from '../proactive/proactive-queries.js';
 import { setVerseSection } from '../verse-ui-store.js';
@@ -757,6 +758,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
       <ProviderResourceRows expanded={expanded} compact={resources.compact} enabled={resources.bar} now={fixedNow} onLive={onProvidersLive} />
       {providersLive ? null : <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />}
       <NodeProfileRows enabled={resources.bar} expanded={expanded} />
+      <ModelPoolRows enabled={resources.bar} expanded={expanded} />
       {providerView && expanded ? <Suspense fallback={null}>
         <LazyProviderResourceGroups resources={descriptors} nowMs={now} maxAgeMs={data.budget?.readingMaxAgeMs} kind="bar" ready={providerView === 2} onReady={setProviderView}
           classes={{ group: styles.providerGroup, account: styles.accountGroup, note: styles.coverageNote }}
