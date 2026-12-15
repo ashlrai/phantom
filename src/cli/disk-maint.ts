@@ -28,13 +28,15 @@ import { bytesToGb } from '../core/disk-maint/removal-plan.js';
 import { diskMaintSchedule } from '../core/disk-maint/schedule.js';
 import { isWorktreeJobId } from '../core/disk-maint/worktrees.js';
 import { buildDiskInventory, formatDiskInventory } from '../core/disk-maint/inventory.js';
+import { formatFloor, runFloor, type FloorOverrides } from '../core/disk-maint/floor.js';
 import { installScheduleUnits } from './steward.js';
 
 const USAGE =
   'usage: phm disk-maint [--apply] [--json] [--inventory] [--only <class>]... [--allow <class>]... ' +
   '[--compress-days N] [--prune-days N] [--worktree <job-id>] [--worktree-failed-hours N]\n' +
   '       phm disk-maint --inventory [--json] [--only <class>]... [--allow <class>]...\n' +
-  '       phm disk-maint schedule [--install] [--apply] [--hour 0-23 | --worktrees]\n' +
+  '       phm disk-maint floor [--apply] [--json] [--node NAME] [--floor-gb N]\n' +
+  '       phm disk-maint schedule [--install] [--apply] [--hour 0-23 | --worktrees | --floor]\n' +
   `classes: ${ALL_CLASSES.join(', ')}  (gated: ${[...GATED_CLASSES].join(', ')})`;
 
 type Output = { log: (message: string) => void; error: (message: string) => void };
@@ -47,6 +49,9 @@ export interface DiskMaintCliDeps extends ApplyDeps {
   /** Plan-side injections (tests): jobs ledger, pins, free-space, measure. */
   plan?: Omit<MaintDeps, 'roots' | 'only' | 'allow' | 'policy' | 'now' | 'deadlineMs' | 'worktree'>;
   deadlineMs?: number;
+  /** Node/floor overrides for `floor` (tests); flags win. */
+  floor?: FloorOverrides;
+  volumesDir?: string;
 }
 
 const gb = (bytes: number): string => `${bytesToGb(bytes)} GB`;
@@ -57,7 +62,7 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
   const flags = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (!['--hour', '--install', '--apply', '--worktrees'].includes(arg) || flags.has(arg)) {
+    if (!['--hour', '--install', '--apply', '--worktrees', '--floor'].includes(arg) || flags.has(arg)) {
       out.error(`error: unknown or repeated argument: ${arg}\n${USAGE}`);
       return 2;
     }
@@ -72,13 +77,14 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
     }
   }
   const worktrees = flags.has('--worktrees');
-  if (worktrees && hour !== undefined) {
-    out.error('error: --worktrees runs every 30 minutes and cannot be combined with --hour');
+  const floor = flags.has('--floor');
+  if ((worktrees || floor) && (hour !== undefined || (worktrees && floor))) {
+    out.error('error: --worktrees and --floor run every 30 minutes; combine neither with --hour or each other');
     return 2;
   }
   try {
     const phmPath = deps.phmPath ?? fileURLToPath(new URL('../../bin/ashlr', import.meta.url));
-    const units = diskMaintSchedule({ phmPath, apply: flags.has('--apply'), hour, worktrees, platform: deps.platform });
+    const units = diskMaintSchedule({ phmPath, apply: flags.has('--apply'), hour, worktrees, floor, platform: deps.platform });
     if (!flags.has('--install')) {
       for (const unit of units) out.log(`# ${unit.path}\n${unit.contents}`);
       out.log('Re-run with --install to enable (report-only unless --apply).');
@@ -87,14 +93,39 @@ function schedule(argv: string[], deps: DiskMaintCliDeps): number {
     if (process.getuid?.() === 0) throw new Error('Install disk-maint as a regular user, not root.');
     const built = deps.built ?? (() => existsSync(fileURLToPath(new URL('../../dist/cli/index.js', import.meta.url))));
     if (!built()) throw new Error('Compiled CLI missing; run npm run build before installing the schedule.');
-    const code = installScheduleUnits(units, { logName: worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl' });
+    const code = installScheduleUnits(units, { logName: floor ? 'disk-maint-floor.jsonl' : worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl' });
     if (code !== 0) return code;
-    out.log(`disk-maint scheduled ${worktrees ? 'every 30 minutes, worktrees only' : 'daily'} (${flags.has('--apply') ? 'apply' : 'report-only'}).`);
+    out.log(`disk-maint scheduled ${floor ? 'every 30 minutes, disk floor' : worktrees ? 'every 30 minutes, worktrees only' : 'daily'} (${flags.has('--apply') ? 'apply' : 'report-only'}).`);
     return 0;
   } catch (error) {
     out.error(`error: ${(error as Error).message}`);
     return 1;
   }
+}
+
+/** `phm disk-maint floor`: one node disk-floor cycle (plan + audit always, reclaim with --apply). */
+async function floor(argv: string[], deps: DiskMaintCliDeps): Promise<number> {
+  const out = deps.output ?? { log: console.log, error: console.error };
+  let apply = false;
+  let json = false;
+  let node: string | undefined;
+  let floorGb: number | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--apply') apply = true;
+    else if (arg === '--json') json = true;
+    else if (arg === '--node') node = argv[++i];
+    else if (arg === '--floor-gb') {
+      const value = argv[++i];
+      if (value === undefined || !/^\d{1,4}$/.test(value) || Number(value) < 1) { out.error(`error: --floor-gb needs a whole number of GB\n${USAGE}`); return 2; }
+      floorGb = Number(value);
+    } else { out.error(`error: ${arg.startsWith('-') ? 'unknown option' : 'unexpected argument'}: ${arg}\n${USAGE}`); return 2; }
+  }
+  if (argv.includes('--node') && (node === undefined || !/^[a-z][\w-]{0,31}$/i.test(node))) { out.error(`error: --node needs a short node name\n${USAGE}`); return 2; }
+  const run = await runFloor({ ...deps.plan, ...deps, apply, floor: { ...deps.floor, ...(node ? { node } : {}), ...(floorGb ? { floorGb } : {}) } });
+  if (json) out.log(JSON.stringify(sanitizePublicJson({ ...run.plan, apply, planFile: run.planFile, freedBytes: run.freedBytes, freeGbAfter: run.freeGbAfter, failures: run.failures, skipped: run.skipped ?? null }), null, 2));
+  else for (const line of formatFloor(run)) out.log(line);
+  return run.failures > 0 ? 1 : 0;
 }
 
 /** Human view: one line per class, refused evidence, then the freed total. */
@@ -151,6 +182,7 @@ export async function cmdDiskMaint(args: string[], deps: DiskMaintCliDeps = {}):
   }
   const [sub, ...rest] = args;
   if (sub === 'schedule') return schedule(rest, deps);
+  if (sub === 'floor') return floor(rest, deps);
   const argv = args;
   let apply = false;
   let json = false;

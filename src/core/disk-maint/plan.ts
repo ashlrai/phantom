@@ -33,6 +33,7 @@ import { ledgerPhase } from '../fleet/empty-cause.js';
 import { ledgerJobId, ledgerLifecycleEvent, ledgerOutcomeState } from '../fleet/jobs-ledger-dialect.js';
 import { isKeptWorktree, readKeptWorktrees, measureWorktreeBytes, type KeptWorktrees } from '../worktree-retention.js';
 import { protectedReason, protectedRoots, resolveMaintRoots, type MaintRoots } from './protect.js';
+import { modelProblem, scanBuildOutputs, scanModels, scanPkgCaches, toolCacheProblem, type IsTracked } from './reclaim.js';
 import { bytesToGb } from './removal-plan.js';
 import {
   isPlainRecord, isWorktreeJobId, parseJobLedger, worktreeActivity, worktreeHasUnpushed, worktreeHold,
@@ -47,15 +48,17 @@ const HOUR_MS = 3_600_000;
 export type MaintClassId =
   | 'run-logs' | 'agent-sessions' | 'ashlr-logs' | 'recovery-dirs'
   | 'staging' | 'caches' | 'worktrees-runs' | 'worktrees-jobs'
-  | 'bridge-targets' | 'job-artifacts' | 'venvs' | 'hub-claude';
+  | 'bridge-targets' | 'job-artifacts' | 'venvs' | 'hub-claude'
+  | 'build-outputs' | 'pkg-caches' | 'models';
 
-export const GATED_CLASSES = new Set<MaintClassId>(['venvs', 'hub-claude']);
+export const GATED_CLASSES = new Set<MaintClassId>(['venvs', 'hub-claude', 'models']);
 export const ALL_CLASSES: readonly MaintClassId[] = [
   'run-logs', 'agent-sessions', 'ashlr-logs', 'recovery-dirs', 'staging', 'caches',
   'worktrees-runs', 'worktrees-jobs', 'bridge-targets', 'job-artifacts', 'venvs', 'hub-claude',
+  'build-outputs', 'pkg-caches', 'models',
 ];
 
-export type MaintAction = 'delete-file' | 'compress-file' | 'rotate-compress' | 'delete-dir' | 'worktree-remove';
+export type MaintAction = 'delete-file' | 'compress-file' | 'rotate-compress' | 'delete-dir' | 'worktree-remove' | 'tool-clean' | 'model-remove';
 
 export interface MaintCandidate {
   path: string;
@@ -66,6 +69,8 @@ export interface MaintCandidate {
   /** Freshness signal the age came from (mtime for files, finish ts for worktrees). */
   mtimeMs: number | null;
   reason: string;
+  /** `tool-clean` only: the CACHE_TOOLS id whose own cleaner runs. */
+  tool?: string;
 }
 
 interface WorktreeCounts {
@@ -108,6 +113,8 @@ export interface MaintPolicy {
   venvDays: number;
   hubClaudeDays: number;
   bridgeTargetDays: number;
+  buildOutputMinAgeHours: number;
+  modelDays: number;
   rotateBytes: number;
 }
 
@@ -126,6 +133,8 @@ export const DEFAULT_POLICY: MaintPolicy = {
   venvDays: 14,
   hubClaudeDays: 30,
   bridgeTargetDays: 30,
+  buildOutputMinAgeHours: 1,
+  modelDays: 30,
   rotateBytes: 50 * 1e6,
 };
 
@@ -192,6 +201,7 @@ export interface MaintDeps extends WorktreeDeps {
   freeBytes?: (path: string) => number | null | Promise<number | null>;
   measure?: (dir: string) => { bytes: number; complete: boolean };
   deadlineMs?: number;
+  isTracked?: IsTracked;
 }
 
 export const DISK_MAX_JOBS_BYTES = 8 * 1024 * 1024;
@@ -642,7 +652,7 @@ function scanHubClaude(ctx: ScanCtx): MaintCandidate[] {
 }
 
 type WorktreeClass = 'worktrees-runs' | 'worktrees-jobs';
-const SCANNERS: Record<Exclude<MaintClassId, WorktreeClass>, (ctx: ScanCtx) => MaintCandidate[]> = {
+const SCANNERS: Record<Exclude<MaintClassId, WorktreeClass | 'build-outputs'>, (ctx: ScanCtx) => MaintCandidate[]> = {
   'run-logs': scanRunLogs,
   'agent-sessions': scanAgentSessions,
   'ashlr-logs': scanAshlrLogs,
@@ -653,11 +663,14 @@ const SCANNERS: Record<Exclude<MaintClassId, WorktreeClass>, (ctx: ScanCtx) => M
   'job-artifacts': scanJobArtifacts,
   'venvs': scanVenvs,
   'hub-claude': scanHubClaude,
+  'pkg-caches': scanPkgCaches,
+  'models': scanModels,
 };
 
 const CLASS_NOTES: Partial<Record<MaintClassId, string>> = {
   'venvs': 'gated: enable with --allow venvs (rebuildable .venv trees only)',
   'hub-claude': 'gated: enable with --allow hub-claude (ashlr-hub .claude session cache)',
+  'models': 'gated: enable with --allow models (Ollama/LM Studio models idle 30d; only for nodes that do not host models)',
 };
 
 const defaultFreeBytes = (path: string): number | null => {
@@ -741,7 +754,8 @@ export async function planDiskMaint(deps: MaintDeps = {}): Promise<DiskMaintPlan
   const listings = new Map(Object.entries(wtRoots).flatMap(([id, root]) =>
     !deps.only || deps.only.has(id as MaintClassId) ? [[id, listWorktrees(ctx, root, deps.worktree)] as const] : []));
   const names = new Set([...listings.values()].flatMap(listing => listing.names));
-  const worktrees = listings.size ? Promise.all([worktreeActivity(roots, deps), worktreeOutcomes(jobs, names, roots, deps)]) : undefined;
+  const wantsBuild = deps.worktree === undefined && (!deps.only || deps.only.has('build-outputs'));
+  const worktrees = listings.size || wantsBuild ? Promise.all([worktreeActivity(roots, deps), worktreeOutcomes(jobs, names, roots, deps)]) : undefined;
   for (const id of ALL_CLASSES) {
     if (deps.only && !deps.only.has(id)) continue;
     if (deps.worktree !== undefined && id !== 'worktrees-runs' && id !== 'worktrees-jobs') continue;
@@ -754,6 +768,12 @@ export async function planDiskMaint(deps: MaintDeps = {}): Promise<DiskMaintPlan
       const [activity, outcomes] = (await worktrees)!;
       const scan = await scanWorktrees(ctx, wtRoots[id], listings.get(id)!, outcomes, activity, deps);
       classes.push({ id, gated, enabled, ...scan, bytes: scan.candidates.reduce((s, c) => s + c.bytes, 0) });
+      continue;
+    }
+    if (id === 'build-outputs') {
+      const [activity] = (await worktrees)!;
+      const scan = await scanBuildOutputs(ctx, activity, deps.isTracked);
+      classes.push({ id, gated, enabled, complete: scan.complete, candidates: scan.candidates, bytes: scan.candidates.reduce((s, c) => s + c.bytes, 0) });
       continue;
     }
     if (!enabled && gated) {
@@ -792,6 +812,10 @@ export async function planDiskMaint(deps: MaintDeps = {}): Promise<DiskMaintPlan
 
 /** Every candidate path re-validated through protect - used by apply too. */
 export function candidateStillSafe(candidate: MaintCandidate, roots: MaintRoots, protectedRootsList: readonly string[]): string | null {
+  // Cache and model candidates live under roots the protect-list refuses by
+  // design; each has its own exact-path guard and nothing else.
+  if (candidate.action === 'tool-clean') return toolCacheProblem(candidate, roots);
+  if (candidate.action === 'model-remove') return modelProblem(candidate, roots);
   const reason = protectedReason(candidate.path, roots, protectedRootsList);
   if (reason) return reason;
   const st = lstat(candidate.path);

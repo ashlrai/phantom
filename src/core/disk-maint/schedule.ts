@@ -11,16 +11,17 @@ import { dailyUserSchedule, type ScheduleUnit } from '../steward/schedule.js';
 
 const DISK_MAINT_LABEL = 'ai.ashlr.phm.disk-maint';
 
-export function diskMaintSchedule(opts: { phmPath: string; nodePath?: string; apply: boolean; hour?: number; worktrees?: boolean; platform?: NodeJS.Platform; home?: string }): ScheduleUnit[] {
+export function diskMaintSchedule(opts: { phmPath: string; nodePath?: string; apply: boolean; hour?: number; worktrees?: boolean; floor?: boolean; platform?: NodeJS.Platform; home?: string }): ScheduleUnit[] {
   const home = opts.home ?? homedir();
   return dailyUserSchedule({
-    label: opts.worktrees ? `${DISK_MAINT_LABEL}-worktrees` : DISK_MAINT_LABEL,
-    fileStem: opts.worktrees ? 'phm-disk-maint-worktrees' : 'phm-disk-maint',
-    command: ['disk-maint', ...(opts.apply ? ['--apply'] : []), '--json',
-      ...(opts.worktrees ? ['--only', 'worktrees-runs,worktrees-jobs'] : [])],
-    description: 'Phantom disk maintenance (rebuildable reclaim)',
+    label: opts.floor ? `${DISK_MAINT_LABEL}-floor` : opts.worktrees ? `${DISK_MAINT_LABEL}-worktrees` : DISK_MAINT_LABEL,
+    fileStem: opts.floor ? 'phm-disk-maint-floor' : opts.worktrees ? 'phm-disk-maint-worktrees' : 'phm-disk-maint',
+    command: opts.floor ? ['disk-maint', 'floor', ...(opts.apply ? ['--apply'] : []), '--json']
+      : ['disk-maint', ...(opts.apply ? ['--apply'] : []), '--json',
+        ...(opts.worktrees ? ['--only', 'worktrees-runs,worktrees-jobs'] : [])],
+    description: opts.floor ? 'Phantom node disk floor (keeps free disk above the floor)' : 'Phantom disk maintenance (rebuildable reclaim)',
     minute: 43,
-    everyHalfHour: opts.worktrees,
-    log: join(home, '.ashlr', 'logs', opts.worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl'),
+    everyHalfHour: opts.worktrees || opts.floor,
+    log: join(home, '.ashlr', 'logs', opts.floor ? 'disk-maint-floor.jsonl' : opts.worktrees ? 'disk-maint-worktrees.jsonl' : 'disk-maint.jsonl'),
   }, opts);
 }

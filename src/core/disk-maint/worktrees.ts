@@ -69,7 +69,7 @@ export function parseJobLedger(text: string): Map<string, JobLedgerRecord> {
 
 type JobState = { reason: string; at: number; prHead?: string; failed?: boolean; hold?: boolean; prUrl?: string };
 type ProcessText = { argv: string; cwd: string };
-type Activity = { live: Set<string>; queued: Set<string>; kept: Set<string> };
+export type WorktreeActivity = { live: Set<string>; queued: Set<string>; kept: Set<string> };
 export interface WorktreeDeps extends WorktreeEvidenceDeps {
   readWorktreeProcesses?: () => Promise<ProcessText | null>;
   worktreeHasUnpushed?: (path: string, prHead?: string) => Promise<boolean | null>;
@@ -187,7 +187,7 @@ async function readProcesses(): Promise<ProcessText | null> {
   } catch { return null; }
 }
 
-export async function worktreeActivity(roots: MaintRoots, deps: WorktreeDeps): Promise<Activity | null> {
+export async function worktreeActivity(roots: MaintRoots, deps: WorktreeDeps): Promise<WorktreeActivity | null> {
   const queue = join(roots.runsDir, 'queue');
   const [ready, keep, ps] = await Promise.all([
     readSource(join(queue, 'ready.tsv'), 8 * 1024 * 1024, false),
@@ -216,7 +216,7 @@ export async function worktreeActivity(roots: MaintRoots, deps: WorktreeDeps): P
   return { live, queued, kept: parseKeepList(keep.text) };
 }
 
-export function worktreeHold(roots: MaintRoots, name: string, activity: Activity | null): string | null {
+export function worktreeHold(roots: MaintRoots, name: string, activity: WorktreeActivity | null): string | null {
   if (!JOB_ID.test(name) || name.startsWith('guardian-')) return 'excluded';
   if (activity === null) return 'activity-unknown';
   if (activity.live.has(name)) return 'live-process';

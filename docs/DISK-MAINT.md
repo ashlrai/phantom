@@ -16,6 +16,9 @@ phm disk-maint --apply --allow venvs --allow hub-claude
 phm disk-maint schedule          # print the daily launchd/systemd units
 phm disk-maint schedule --install --hour 4   # install the daily job (report-only)
 phm disk-maint schedule --worktrees         # print a separate 30-minute worktree timer
+phm disk-maint floor                         # this node: plan to keep free disk above its floor
+phm disk-maint floor --apply                 # reclaim tier by tier until back above the floor
+phm disk-maint schedule --floor --apply      # print the 30-minute floor timer (add --install)
 ```
 
 ## Reclaim classes
@@ -66,6 +69,19 @@ and the apply report's `freedBytes` attribute every byte to one of:
   damaged ledger evidence keeps it too. Current publish results are retained.
 - `bridge-targets`: `~/.ashlr-runs/repos/<key>/target` build output quiet
   for 30 days.
+- `build-outputs`: `dist`, `build`, `.next`, `target`, `coverage` and
+  `node_modules` (up to three levels deep) inside worktrees that no process,
+  queue row, keep pin or lease holds, quiet for an hour. A path git tracks is
+  never listed; apply re-checks the worktree is still idle.
+- `pkg-caches`: npm, bun, pnpm, pip, uv, cargo registry and Homebrew caches of
+  50 MB or more. Each is cleaned by the tool's own command (`npm cache clean`,
+  `uv cache clean`, `brew cleanup --prune=all`, ...) or, for cargo, by removing
+  its one fixed directory; no path is read from disk.
+- `models` (gated, `--allow models`): Ollama manifests (removed with
+  `ollama rm`, which keeps shared layers) and LM Studio model folders
+  untouched for 30 days. The protect-list refuses model roots by design, so
+  this class has its own exact-path guard and is only ever allowed by
+  `floor` on a node that does not host models.
 - `venvs` (gated): side-project `.venv` trees with `pyvenv.cfg` quiet for 14
   days. Off unless `--allow venvs`.
 - `hub-claude` (gated): `ashlr-hub/.claude` session caches older than 30
@@ -186,3 +202,44 @@ is context, not an attribution. A missing or insufficient history reports
 `unknown`; a flat or rising free-space trend reports `not-falling`. A single
 sample at or below 150 GB reports `reached`. An unreadable job ledger gives a
 null job count. Old samples describe their own interval, not current disk space.
+
+## Node disk floor (`phm disk-maint floor`)
+
+Each Mac of the pool runs its own floor cycle, so one full disk cannot starve
+the others. A cycle probes free disk and, only while it is under the node's
+floor, reclaims in this order until free space is back above the floor plus a
+small headroom (10 percent, at least 5 GB):
+
+1. `worktrees`: merged or closed job worktrees, through the existing reaper
+   (nothing here reimplements it). A worktree with commits not on a remote is
+   never removed; the plan reports how many were held so they can be pushed.
+2. `build-outputs`: build output in idle worktrees and quiet bridge targets.
+3. `package-caches`: `pkg-caches` and `caches`.
+4. `logs`: run logs, artifacts and sessions past the compress age (7 days,
+   compressed first). This tier is plain hygiene and also runs above the floor.
+5. `models`: idle models, only on a node that is not meant to host them.
+
+Default floors: `main` 150 GB, `air` 30 GB, `muse` 40 GB, any other node 20 GB
+with models kept. The node comes from `--node`, then `~/.ashlr/disk-floor.json`,
+then the hostname. The file is optional:
+
+```json
+{ "node": "air", "floorGb": 30, "hostsModels": false, "archiveLabel": "Mason Backup" }
+```
+
+When free space cannot be read, only the log tier runs. Every cycle, dry run
+or not, writes `~/.ashlr/disk-floor/plan-<time>.json` (the newest 20 are kept)
+and appends to `~/.ashlr/disk-floor/audit.jsonl` (one line per cycle, tier and
+action). Overlapping cycles skip each other through a lock file.
+
+**Archive tier.** When a volume named like `archiveLabel` (or, unset, any
+`*backup*` volume) is mounted, run logs, archived job results and model
+folders move to `<volume>/PhantomArchive/<node>/<date>/<class>/` instead of
+being deleted. Each copy is verified (hash for files, file count and bytes for
+folders), indexed in `PhantomArchive/<node>/index.jsonl` and only then removed
+from the node; a volume without room keeps the original. Re-pullable Ollama
+models are removed, not archived.
+
+The protect-list now also covers `~/Pictures`, `~/Music`, `~/Movies`,
+`~/Downloads` and everything on `~/Desktop` except `github/`. Schedule it with
+`phm disk-maint schedule --floor --apply --install` (every 30 minutes).

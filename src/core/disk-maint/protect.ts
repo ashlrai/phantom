@@ -113,11 +113,17 @@ export function protectedRoots(roots: MaintRoots): string[] {
     join(roots.home, '.ollama'),
     join(roots.home, 'Library'),
     join(roots.home, 'Documents'),
+    join(roots.home, 'Pictures'),
+    join(roots.home, 'Music'),
+    join(roots.home, 'Movies'),
+    join(roots.home, 'Downloads'),
     join(roots.sideProjectsDir, 'hle-solver', 'models'),
     // Runs-dir state a sweep must never eat: the append-only ledger and queue
     // heartbeats live under queue/, which scanners only read non-recursively.
   ];
   for (const dir of matchingDirs(roots.home, /^\.codex/i)) raw.push(dir);
+  // Desktop is personal: everything on it is protected except `github`, the one subtree the opt-in venv scan reaches.
+  for (const dir of matchingDirs(join(roots.home, 'Desktop'), /^(?!github$)/)) raw.push(dir);
   for (const proj of matchingDirs(roots.sideProjectsDir, /.+/)) {
     raw.push(join(proj, 'models'), join(proj, 'Models'));
   }
