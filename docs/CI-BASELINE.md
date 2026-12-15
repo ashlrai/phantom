@@ -71,8 +71,11 @@ append is best-effort: a journal write failure never changes the command's
 result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
-Master evidence queries GitHub Actions by both branch and current commit SHA,
-so a newer run on another branch at the same commit cannot replace a master run.
+Master evidence queries GitHub Actions by both branch and current commit SHA
+and re-verifies each returned run's reported branch before the per-workflow
+dedup, so a newer run on another branch at the same commit cannot replace
+a master run. When no run on the master branch remains, master evidence is
+unknown.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,

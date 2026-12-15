@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files?: { path: string }[]; changedFiles?: number };
-type Run = { id: number; head_sha: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
+type Run = { id: number; head_sha: string; head_branch?: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number; runAttempt?: number };
@@ -4318,6 +4318,11 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     if (runs === null) { degradedReads.runsLists += 1; return null; }
     const seen = new Set<number>();
     return runs
+      // A run is master evidence only when its own `head_branch` says so --
+      // the `branch=master` selector is re-verified per row rather than
+      // trusted, and a same-SHA run on another branch drops before the
+      // workflow dedup so the real master run keeps the latest slot.
+      .filter(r => r.head_branch === 'master')
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }

@@ -139,7 +139,7 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
       const jobConclusion = isMaster ? options.masterJobConclusion : options.prJobConclusion;
       const defaultConclusion = jobConclusion ?? (isMaster && options.pass ? 'success' : 'failure');
       const conclusion = (isMaster ? options.masterRunConclusion : undefined) ?? options.runConclusion ?? defaultConclusion;
-      const run: Record<string, unknown> = { id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, ...(conclusion !== undefined ? { conclusion } : {}), ...(options.runAttempt !== undefined ? { run_attempt: options.runAttempt } : {}) };
+      const run: Record<string, unknown> = { id: isMaster ? 1 : secondPr ? 102 : 2, workflow_id: 1, status: 'completed', head_sha: isMaster ? master : options.stale ? master : prHead, head_branch: isMaster ? 'master' : secondPr ? 'second-feature' : 'feature', ...(conclusion !== undefined ? { conclusion } : {}), ...(options.runAttempt !== undefined ? { run_attempt: options.runAttempt } : {}) };
       const event = isMaster ? options.masterEvent : options.prEvent;
       if (event !== undefined) run['event'] = event;
       value = { total_count: 1, workflow_runs: [run] };
@@ -150,6 +150,30 @@ function github(options: { count?: number; sameHead?: boolean; touched?: string;
 }
 
 describe('CI baseline evidence', () => {
+  it.each([true, false])('uses only master branch runs at the master SHA (master run present: %s)', async includeMaster => {
+    // A run listed at the master SHA that reports another branch is not
+    // master evidence: it drops before the workflow dedup, so its jobs
+    // are never read and the real master run keeps the latest slot.
+    const { gh, calls } = github({ count: 1, pass: true });
+    const report = await analyzeCiBaseline('owner/repo', async args => {
+      const endpoint = args[1] ?? '';
+      const response = await gh(args);
+      if (!endpoint.includes('/actions/runs?head_sha=')) return response;
+      const { workflow_runs: [masterRun] } = JSON.parse(response.stdout);
+      const workflow_runs = [
+        { ...masterRun, id: 99, head_branch: 'feature' },
+        ...(includeMaster ? [masterRun] : []),
+      ];
+      return { ...response, stdout: JSON.stringify({ workflow_runs, total_count: workflow_runs.length }) };
+    });
+    expect(calls).toContainEqual(['api', `repos/owner/repo/actions/runs?head_sha=${master}&branch=master&per_page=100&page=1`]);
+    expect(calls.some(args => args[1]?.includes('/runs/99/'))).toBe(false);
+    expect(report.master.known).toBe(includeMaster);
+    expect(report.groups[0]).toMatchObject({
+      master: includeMaster ? 'pass' : 'unknown',
+      classification: includeMaster ? 'probable-flake' : 'unknown',
+    });
+  });
   it.each([
     ['master', `/actions/runs?head_sha=${master}`],
     ['PR', '/actions/runs?branch=feature'],
@@ -508,7 +532,7 @@ describe('CI baseline evidence', () => {
       if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
-      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/release-please.yml' });
+      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, head_branch: 'master', path: '.github/workflows/release-please.yml' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master).toEqual({ head: master, known: true });
@@ -531,7 +555,7 @@ describe('CI baseline evidence', () => {
       if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
-      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/pr-topology.yml', event: 'workflow_dispatch' });
+      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', conclusion: 'failure', head_sha: master, head_branch: 'master', path: '.github/workflows/pr-topology.yml', event: 'workflow_dispatch' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master).toEqual({ head: master, known: true });
@@ -550,7 +574,7 @@ describe('CI baseline evidence', () => {
       if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
-      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', head_sha: master, path: '.github/workflows/mystery-nightly.yml' });
+      base.workflow_runs.push({ id: 50, workflow_id: 77, status: 'completed', head_sha: master, head_branch: 'master', path: '.github/workflows/mystery-nightly.yml' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master.known).toBe(false);
@@ -1485,7 +1509,7 @@ describe('CI baseline evidence', () => {
       if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
-      base.workflow_runs.push({ id: 60, workflow_id: 88, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/preflight-fixer.yml', event: 'schedule' });
+      base.workflow_runs.push({ id: 60, workflow_id: 88, status: 'completed', conclusion: 'failure', head_sha: master, head_branch: 'master', path: '.github/workflows/preflight-fixer.yml', event: 'schedule' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master).toEqual({ head: master, known: true });
@@ -1508,7 +1532,7 @@ describe('CI baseline evidence', () => {
       if (params.get('head_sha') !== master || params.get('branch') !== 'master') return gh(args);
       const base = JSON.parse((await gh(args)).stdout) as { total_count: number; workflow_runs: Record<string, unknown>[] };
       base.total_count += 1;
-      base.workflow_runs.push({ id: 70, workflow_id: 99, status: 'completed', conclusion: 'failure', head_sha: master, path: '.github/workflows/finalize-github-release.yml', event: 'workflow_dispatch' });
+      base.workflow_runs.push({ id: 70, workflow_id: 99, status: 'completed', conclusion: 'failure', head_sha: master, head_branch: 'master', path: '.github/workflows/finalize-github-release.yml', event: 'workflow_dispatch' });
       return { ok: true, stdout: JSON.stringify(base), stderr: '' };
     });
     expect(report.master).toEqual({ head: master, known: true });
@@ -2306,8 +2330,8 @@ describe('CI baseline evidence', () => {
         const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
         if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: secondHeadSha, headRefName: 'second-feature', files: [{ path: touched }] }]);
         if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
-        if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
-        if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, conclusion: 'failure' }] });
+        if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, head_branch: 'master', conclusion: 'failure' }] });
+        if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, head_branch: secondPr ? 'second-feature' : 'feature', conclusion: 'failure' }] });
         if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : secondPr ? 30 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : prHeadSha }] });
         if (endpoint.includes('/jobs/10/logs')) return text(auditLog(masterSha));
         if (endpoint.includes('/jobs/20/logs')) return text(auditLog(headSha));
@@ -2905,8 +2929,8 @@ describe('CI baseline evidence', () => {
       const text = (stdout: string) => ({ ok: true, stdout, stderr: '' });
       if (args[0] === 'pr') return json([{ number: 1, headRefOid: headSha, headRefName: 'feature', files: [{ path: touched }] }, { number: 2, headRefOid: secondHeadSha, headRefName: 'second-feature', files: [{ path: touched }] }]);
       if (endpoint.includes('/branches/')) return json({ commit: { sha: masterSha } });
-      if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, conclusion: 'failure' }] });
-      if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, conclusion: 'failure' }] });
+      if (endpoint.includes('/actions/runs?head_sha=')) return json({ total_count: 1, workflow_runs: [{ id: 1, workflow_id: 1, status: 'completed', head_sha: masterSha, head_branch: 'master', conclusion: 'failure' }] });
+      if (endpoint.includes('/actions/runs?branch=')) return json({ total_count: 1, workflow_runs: [{ id: secondPr ? 3 : 2, workflow_id: 1, status: 'completed', head_sha: prHeadSha, head_branch: secondPr ? 'second-feature' : 'feature', conclusion: 'failure' }] });
       if (endpoint.includes('/jobs?')) return json({ total_count: 1, jobs: [{ id: endpoint.includes('/runs/1/') ? 10 : secondPr ? 30 : 20, conclusion: 'failure', head_sha: endpoint.includes('/runs/1/') ? masterSha : prHeadSha }] });
       if (endpoint.includes('/jobs/10/logs')) return text(logFor(masterSha));
       if (endpoint.includes('/jobs/20/logs')) return text(logFor(headSha));
@@ -5230,11 +5254,11 @@ describe('CI baseline evidence', () => {
       if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
       pages += 1;
       const pad = (from: number, n: number) => Array.from({ length: n }, (_, i) => ({
-        id: from + i, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master,
+        id: from + i, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master, head_branch: 'master',
         path: '.github/workflows/ci.yml',
       }));
       const workflow_runs = pages === 1
-        ? [{ id: 1, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master, path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
+        ? [{ id: 1, workflow_id: 1, status: 'completed', conclusion: 'success', head_sha: master, head_branch: 'master', path: '.github/workflows/ci.yml' }, ...pad(2, 99)]
         : pad(101, 50);
       return { ok: true, stdout: JSON.stringify({ total_count: 150, workflow_runs }), stderr: '' };
     });
@@ -5250,7 +5274,7 @@ describe('CI baseline evidence', () => {
       if (!endpoint.includes('/actions/runs?') || !endpoint.includes(`head_sha=${master}`)) return gh(args);
       pages += 1;
       const workflow_runs = Array.from({ length: 100 }, (_, i) => ({
-        id: pages * 1000 + i, workflow_id: 1, status: 'completed', head_sha: master,
+        id: pages * 1000 + i, workflow_id: 1, status: 'completed', head_sha: master, head_branch: 'master',
         path: '.github/workflows/ci.yml',
       }));
       return { ok: true, stdout: JSON.stringify({ total_count: 501, workflow_runs }), stderr: '' };
