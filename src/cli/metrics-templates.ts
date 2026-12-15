@@ -6,6 +6,8 @@ const NO_SNAPSHOT: RouterFeed = { schemaVersion: 1, available: false, jobs: [] }
 
 interface TemplateIo {
   out: (line: string) => void;
+  /** Human-mode refusals go here so stdout carries only the report; --json keeps its error object on stdout. */
+  err: (line: string) => void;
   stdin?: AsyncIterable<string | Uint8Array>;
 }
 
@@ -29,7 +31,8 @@ export async function cmdMetricsTemplates(args: string[], io: TemplateIo): Promi
 
   const json = args.includes('--json');
   function invalid(error: string): number {
-    io.out(json ? JSON.stringify({ error }) : error);
+    if (json) io.out(JSON.stringify({ error }));
+    else io.err(error);
     return 2;
   }
   if (new Set(args).size !== args.length || args.some(arg => arg !== '--json' && arg !== '--stdin')) {
@@ -51,7 +54,7 @@ export async function cmdMetricsTemplates(args: string[], io: TemplateIo): Promi
     io.out('Template metrics unavailable. Pipe a router snapshot into phm metrics templates --stdin.');
   } else {
     const rows = report.templates.map(row =>
-      `${row.template}  ${row.merged}/${row.completed} merged, ${row.empty} empty, ${row.incomplete} incomplete, ${row.pending} pending (${row.recommendation})`);
+      `${row.template}  ${row.merged}/${row.completed} merged, ${row.empty} empty, ${row.incomplete} incomplete, ${row.failed} failed, ${row.pending} pending (${row.recommendation})`);
     const rankings = [
       ['Merged impact per million tokens', report.rankings.mergedImpactPerToken],
       ['Merge rate', report.rankings.mergeRate],
