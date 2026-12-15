@@ -52,5 +52,5 @@ an unrecorded id answers RECEIVED, no owner yet — never an invented
 assignment.`;
 
 export async function cmdFleetReplyState(args: string[]): Promise<number> {
-  return runReplyStateCli(args, usage);
+  return runReplyStateCli(args, usage, 'Run: phm fleet reply-state --help');
 }
