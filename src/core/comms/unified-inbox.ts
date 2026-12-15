@@ -1208,6 +1208,23 @@
  *               transports, not a store that can be absent. Act: `phm fleet channel-health`, `phm channels
  *               slack status`, `phm imessage doctor`, `phm comms health
  *               --json`, `phm comms cycle`, `phm channels`.
+ *   channels  the `phm channels` overview's own failing/unknown verdicts
+ *               (`readChannelsOverview`, the same `phantom.channels.v1`
+ *               projection `GET /api/channels` serves) minus every channel
+ *               the channel-health source already itemized — one pending
+ *               thing is one item. A configured channel that cannot carry
+ *               owner traffic (a Telegram credential that is missing, an
+ *               email-drop config that is invalid or paused, a row whose
+ *               whole health read failed) reports `failing`/`unknown` on
+ *               `phm channels`; channel-health owns live transport
+ *               verdicts, not that setup/readiness fold. Each uncovered
+ *               failing row lists as high `channel-blocked`, each
+ *               uncovered unknown row as warn `channel-unknown`;
+ *               `connected` and `not-set-up` rows never list. `since`/
+ *               `expiresAt` stay null. A throwing overview read reports
+ *               'unavailable', never an empty channel list passed off as
+ *               fact. Act: the row's channel diagnostic plus `phm channels`,
+ *               `phm channels status --json`.
  *   queue-parked  PARKED-DEP rows in the dispatch ready queue
  *               (`<runsDir>/queue/ready.tsv`) — dependency-gated jobs the
  *               same `readFleetQueue` projection `phm fleet queue-parked`,
@@ -2181,6 +2198,8 @@ import { readFleetMainHealth, type FleetMainHealthV1 } from '../fleet/main-healt
 import { readNodesRegistry, type NodesRegistry } from '../fleet/nodes-view.js';
 import { jobBlockers, liveNodes, planRoutes, routable } from '../drive/nodes/router.js';
 import { readChannelHealth } from '../fleet/channel-health.js';
+import { readChannelsOverview } from '../fleet/channels-overview.js';
+import type { ChannelsOverview } from '../fleet/channels-schema.js';
 import { readTelegramHealth, telegramEnabled } from '../integrations/telegram.js';
 import type { readAppsRecoveryInvocations } from '../fleet/apps-recovery-invocations.js';
 import type { appsRecoveryVerdict } from '../fleet/apps-recovery-verdict.js';
@@ -2265,7 +2284,7 @@ export const UNIFIED_INBOX_SOURCES = [
   'owner-delivery', 'owner-reply', 'owner-mirror', 'owner-pair', 'owner-chat', 'channel-mirror', 'inbox-acks', 'drafts', 'comms-mail', 'comms-agent', 'bus', 'mailbox', 'context-replies', 'board', 'work-board', 'conversations', 'wakes', 'seats',
   'peer-dispatch', 'peer-inbox', 'session-handoff', 'agent-sessions', 'org-outbox', 'subagents', 'gmail', 'linkedin', 'requests', 'email-inbox', 'email-outbox', 'team-approvals', 'proposals', 'slack',
   'slack-sends', 'slack-replies', 'slack-outbound', 'leader-delivery', 'leader-network', 'leader-replies', 'coordination', 'claim-drift', 'claim-notices',
-  'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'queue-parked', 'queue-defects',
+  'send-gate', 'devin-consumption', 'devin-tasks', 'router-queue', 'jobs-stuck', 'channel-health', 'channels', 'queue-parked', 'queue-defects',
   'stuck-fixes', 'stranded-work', 'stranded-branches', 'dispatch-stuck', 'apps-recovery', 'forum', 'trail',
   'job-control', 'orders', 'fleet-live', 'fleet-held', 'main-health', 'autofix-incidents', 'cos-delivery', 'node-pool', 'pins', 'holds', 'work-claims',
   'orchestration', 'bus-mirror', 'leader-office', 'store-capacity'
@@ -3269,6 +3288,9 @@ export interface UnifiedInboxOptions {
   /** Telegram poll-health seam; default `readTelegramHealth` — the same
    * read `phm comms health --json` serves. */
   readTelegramPoll?: typeof readTelegramHealth;
+  /** Channels-overview seam; default `readChannelsOverview` — the same
+   * `phantom.channels.v1` projection `phm channels` serves. */
+  readChannelsOverview?: () => Promise<ChannelsOverview>;
   /** Cos-delivery seam; default scans `<runsDir>/cos/*.delivery.json`
    * through `readCosDeliverySource` — the same claim files
    * `deliverCosResult`/`reconcileCosDelivery` write and settle, so this
@@ -9792,10 +9814,11 @@ const channelHealthPresentation = (channel: string): { label: string; acts: read
  * 'unavailable' and 'missing' never apply: this is a live probe of running
  * transports, not a store that can be absent.
  */
-async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[]; covered: ReadonlySet<string> }> {
   const nowMs = (options.now ?? Date.now)();
   const runsDir = options.runsDir ?? process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
   const items: Omit<UnifiedInboxItem, 'priority'>[] = [];
+  const covered = new Set<string>();
   let bridgesFailed = false;
   try {
     const report = await (options.readChannelHealth ?? readChannelHealth)({ now: () => new Date(nowMs), runsDir });
@@ -9805,6 +9828,7 @@ async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ repor
       // pending work. Every other verdict lists, including UNKNOWN with
       // configured:false (the config itself could not be read).
       if (health.state === 'LIVE' || (health.state === 'BLOCKED' && !health.configured)) continue;
+      covered.add(health.channel);
       const { label, acts } = channelHealthPresentation(health.channel);
       const kind: UnifiedInboxKind = health.state === 'BLOCKED' ? 'channel-blocked'
         : health.state === 'DEGRADED' ? 'channel-degraded' : 'channel-unknown';
@@ -9863,6 +9887,7 @@ async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ repor
       }
       if (typeof poll.lastSuccess !== 'string') issues.push('no successful poll recorded');
       if (issues.length > 0) {
+        covered.add('telegram');
         const { acts } = channelHealthPresentation('telegram');
         items.push({
           id: 'channel-health:telegram',
@@ -9880,6 +9905,7 @@ async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ repor
     }
   }
   if (telegramUnknown !== null) {
+    covered.add('telegram');
     const { acts } = channelHealthPresentation('telegram');
     items.push({
       id: 'channel-health:telegram',
@@ -9899,7 +9925,44 @@ async function channelHealthItems(options: UnifiedInboxOptions): Promise<{ repor
   // a throwing read is itself the degraded/unknown evidence — so a partial
   // failure reports 'degraded' and the surviving verdicts still count.
   const state: UnifiedInboxSourceState = bridgesFailed || telegramUnknown !== null ? 'degraded' : 'healthy';
-  return { report: { state, pending: pendingCount(state, items.length) }, items };
+  return { report: { state, pending: pendingCount(state, items.length) }, items, covered };
+}
+
+/**
+ * The `phm channels` overview's failing/unknown verdicts the channel-health
+ * source does not already itemize (`covered` is the channel ids it listed this
+ * read, so one pending thing is one item). `failing` lists as high
+ * `channel-blocked`, `unknown` as warn `channel-unknown`; `connected` and
+ * `not-set-up` never list. The overview's `reason`/`next` are already
+ * redacted; `oneLine` re-scrubs. `since`/`expiresAt` stay null. A throwing
+ * read is 'unavailable' — the verdict set is unknown, never an empty list.
+ */
+async function channelOverviewItems(
+  read: NonNullable<UnifiedInboxOptions['readChannelsOverview']>,
+  covered: ReadonlySet<string>,
+): Promise<{ report: UnifiedInboxSourceReport; items: Omit<UnifiedInboxItem, 'priority'>[] }> {
+  let overview: ChannelsOverview;
+  try { overview = await read(); } catch { return { report: { state: 'unavailable', pending: null }, items: [] }; }
+  const items = overview.channels
+    .filter((row) => (row.state === 'failing' || row.state === 'unknown') && !covered.has(row.channel))
+    .map((row): Omit<UnifiedInboxItem, 'priority'> => {
+      const failing = row.state === 'failing';
+      const known = row.channel === 'slack' || row.channel === 'imessage' || row.channel === 'telegram';
+      const diagnostic = known ? channelHealthPresentation(row.channel).acts[1]! : null;
+      return {
+        id: `channels:${row.channel}`,
+        source: 'channels',
+        kind: failing ? 'channel-blocked' : 'channel-unknown',
+        severity: failing ? 'high' : 'warn',
+        blocking: false,
+        title: oneLine(`${row.label} channel ${failing ? 'failing' : 'state unknown'}`, TITLE_MAX),
+        detail: oneLine([row.reason, row.next].filter((part): part is string => typeof part === 'string' && part !== '').join(' — '), DETAIL_MAX) || null,
+        since: null,
+        expiresAt: null,
+        act: [...(diagnostic === null ? [] : [diagnostic]), 'phm channels status --json', 'phm channels'],
+      };
+    });
+  return { report: { state: 'healthy', pending: items.length }, items };
 }
 
 /**
@@ -12034,6 +12097,8 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
   const routerQueue = await routerQueueItems(options.readRouterQueue ?? readRouterQueueSource, options);
   const jobsStuck = await jobsStuckItems(options.readJobsStuck ?? readJobsStuckSource, options);
   const channelHealth = await channelHealthItems(options);
+  const channels = await channelOverviewItems(
+    options.readChannelsOverview ?? (() => readChannelsOverview()), channelHealth.covered);
   const queueParked = await queueParkedItems(options.readQueueParked ?? readQueueParkedSource, options);
   const queueDefects = await queueDefectItems(options.readQueueDefects ?? readQueueDefectsSource, options);
   const stuckFixes = await stuckFixItems(options.readStuckFixes ?? readStuckFixesSource, options);
@@ -12114,6 +12179,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'router-queue': routerQueue.report,
     'jobs-stuck': jobsStuck.report,
     'channel-health': channelHealth.report,
+    channels: channels.report,
     'queue-parked': queueParked.report,
     'queue-defects': queueDefects.report,
     'stuck-fixes': stuckFixes.report,
@@ -12139,7 +12205,7 @@ export async function readUnifiedInbox(options: UnifiedInboxOptions = {}): Promi
     'leader-office': leaderOffice.report,
     'store-capacity': storeCapacity.report,
   };
-  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
+  const pending: Omit<UnifiedInboxItem, 'priority'>[] = [...needs.items, ...needsDelivery.items, ...teammates.items, ...teammateTasks.items, ...teammateResponder.items, ...patchTransfers.items, ...teammateFindings.items, ...ownerThread.items, ...ownerDelivery.items, ...ownerReply.items, ...ownerMirror.items, ...ownerPair.items, ...ownerChat.items, ...channelMirror.items, ...inboxAcks.items, ...drafts.items, ...commsMail.items, ...commsApprovals.items, ...bus.items, ...mailbox.items, ...contextReplies.items, ...board.items, ...workBoard.items, ...conversations.items, ...wakes.items, ...seats.items, ...peerDispatch.items, ...peerInbox.items, ...sessionHandoffs.items, ...agentSessions.items, ...orgOutbox.items, ...subagents.items, ...gmail.items, ...linkedin.items, ...requests.items, ...emailInbox.items, ...emailOutbox.items, ...teamApprovals.items, ...proposals.items, ...slack.items, ...slackSends.items, ...slackReplies.items, ...slackOutbound.items, ...leaderDelivery.items, ...leaderNetwork.items, ...leaderReplies.items, ...coordination.items, ...claimDrift.items, ...claimNotices.items, ...sendGate.items, ...devinConsumption.items, ...devinTasks.items, ...routerQueue.items, ...jobsStuck.items, ...channelHealth.items, ...channels.items, ...queueParked.items, ...queueDefects.items, ...stuckFixes.items, ...strandedWork.items, ...strandedBranches.items, ...dispatchStuck.items, ...appsRecovery.items, ...forum.items, ...trail.items, ...jobControl.items, ...orders.items, ...fleetLive.items, ...fleetHeld.items, ...mainHealth.items, ...autofixIncidents.items, ...cosDeliveries.items, ...nodePool.items, ...pins.items, ...holds.items, ...workClaims.items, ...busMirror.items, ...orchestration.items, ...leaderOffice.items, ...storeCapacity.items];
   const nowMs = now();
   const ranked: RankedAttentionItem<UnifiedInboxItem>[] = pending.map((partial) => {
     const item: UnifiedInboxItem = { ...partial, priority: needsYouPriorityHeuristic(partial, nowMs) };
