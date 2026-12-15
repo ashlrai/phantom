@@ -183,6 +183,10 @@ async function cmdSkillsList(args: string[]): Promise<number> {
  */
 function cmdSkillsTransition(verb: 'deprecate' | 'revoke', args: string[]): number {
   const status: SkillLifecycleStatus = verb === 'deprecate' ? 'deprecated' : 'revoked';
+  if (args.includes('--help') || args.includes('-h')) {
+    help();
+    return 0;
+  }
   const json = args.includes('--json');
   const jsonCount = args.filter((arg) => arg === '--json').length;
   const unknownFlags = args.filter((arg) => arg.startsWith('-') && arg !== '--json');
