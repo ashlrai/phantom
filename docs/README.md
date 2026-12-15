@@ -210,6 +210,10 @@ The generated [CLI reference](https://github.com/ashlrai/phantom/blob/master/doc
 records every registered usage, summary, flag and JSON example. Run `phm docs cli`
 to regenerate it or `phm docs cli --check` to check for drift without writing.
 
+See the [CLI help reference](https://github.com/ashlrai/phantom/blob/master/docs/cli.md)
+for terminal output and the [configuration reference](https://github.com/ashlrai/phantom/blob/master/docs/CONFIG-REFERENCE.md)
+for the keys in your local config.
+
 ## For coding agents
 
 Command scores and the remaining agent gaps are in
