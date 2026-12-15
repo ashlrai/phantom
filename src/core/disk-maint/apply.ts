@@ -38,7 +38,9 @@ import {
 import { readSource, type Source } from '../fleet/runs-parked-queue.js';
 import { isInsideRoot, protectedReason, protectedRoots, realPathOrNull, resolveMaintRoots, type MaintRoots } from './protect.js';
 import { bytesToGb } from './removal-plan.js';
-import { isKeptWorktree, readKeptWorktrees } from '../worktree-retention.js';
+import { ARCHIVE_CLASSES, type ArchiveSink } from './archive.js';
+import { buildOutputJob, CACHE_TOOLS, ollamaModelName } from './reclaim.js';
+import { isKeptWorktree, measureWorktreeBytes, readKeptWorktrees } from '../worktree-retention.js';
 import { FILTER_LISTING_ARGS, filterDriverOverrides, repoScopedFilterDrivers, withDaemonGitHardening } from '../sandbox/safe-git.js';
 import { sanitizedGitProcessEnv } from './worktree-evidence.js';
 import { worktreeActivity, worktreeHasUnpushed, worktreeHold, worktreeOutcomes, worktreePayloadHold, type WorktreeDeps } from './worktrees.js';
@@ -77,10 +79,16 @@ export interface ApplyDeps extends WorktreeDeps {
   worktreeFailedAgeHours?: number;
   readJobs?: (path: string) => Promise<{ state: Source; text: string }>;
   freeBytes?: (path: string) => number | null | Promise<number | null>;
+  /** Backup-drive archive: files and models of ARCHIVE_CLASSES move here instead of being deleted. */
+  archive?: ArchiveSink;
+  /** Directory size probe for `tool-clean` (tests inject it). */
+  measure?: (dir: string) => { bytes: number };
 }
 
 const defaultRunner = async (file: string, args: string[]): Promise<string> => {
   const options = { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 };
+  // Package-manager and model cleaners: fixed argv from CACHE_TOOLS / ollama rm, user env.
+  if (file !== 'git') return (await execFileAsync(file, args, { ...options, timeout: 300_000 })).stdout;
   const env = sanitizedGitProcessEnv();
   const hardening = withDaemonGitHardening(env);
   if (args.includes('remove')) {
@@ -128,13 +136,36 @@ async function gzipVerified(src: string, dest: string): Promise<number> {
   return lstatSync(dest).size;
 }
 
-async function applyOne(candidate: MaintCandidate, roots: MaintRoots, protectedRootsList: readonly string[], runner: (f: string, a: string[]) => Promise<string>): Promise<ApplyItemResult> {
+async function applyOne(candidate: MaintCandidate, roots: MaintRoots, protectedRootsList: readonly string[], deps: ApplyDeps, cls: MaintClassId): Promise<ApplyItemResult> {
   const base = { path: candidate.path, action: candidate.action };
+  const runner = deps.runner ?? defaultRunner;
   const problem = candidateStillSafe(candidate, roots, protectedRootsList);
   if (problem === 'gone') return { ...base, status: 'refused', freedBytes: 0, detail: 'already gone' };
   if (problem) return { ...base, status: 'refused', freedBytes: 0, detail: problem };
+  const archive = deps.archive && ARCHIVE_CLASSES.has(cls) ? deps.archive : null;
   try {
+    // Archive tier: the original leaves only after the verified copy is indexed.
+    if (archive && (candidate.action === 'delete-file' || candidate.action === 'compress-file' || candidate.action === 'rotate-compress' || candidate.action === 'model-remove')
+      && !(candidate.action === 'model-remove' && ollamaModelName(candidate.path, roots))) {
+      const { dest } = await archive.put(candidate.path, { cls, bytes: candidate.bytes });
+      if (candidate.action === 'model-remove') rmSync(candidate.path, { recursive: true });
+      else unlinkSync(candidate.path);
+      return { ...base, status: 'done', freedBytes: candidate.bytes, detail: `archived to ${dest}` };
+    }
     switch (candidate.action) {
+      case 'tool-clean': {
+        const tool = CACHE_TOOLS.find(t => t.id === candidate.tool)!;
+        if (tool.argv) await runner(tool.argv[0]!, tool.argv.slice(1));
+        else rmSync(candidate.path, { recursive: true });
+        const left = lstatSync(candidate.path, { throwIfNoEntry: false }) ? (deps.measure ?? ((dir: string) => measureWorktreeBytes(dir)))(candidate.path).bytes : 0;
+        return { ...base, status: 'done', freedBytes: Math.max(0, candidate.bytes - left), detail: `${tool.id} cache` };
+      }
+      case 'model-remove': {
+        const model = ollamaModelName(candidate.path, roots);
+        if (model) await runner('ollama', ['rm', model]);
+        else rmSync(candidate.path, { recursive: true });
+        return { ...base, status: 'done', freedBytes: candidate.bytes, detail: model ?? 'LM Studio model' };
+      }
       case 'delete-file':
         unlinkSync(candidate.path);
         return { ...base, status: 'done', freedBytes: candidate.bytes };
@@ -189,7 +220,6 @@ async function applyOne(candidate: MaintCandidate, roots: MaintRoots, protectedR
 export async function applyDiskMaint(plan: DiskMaintPlan, deps: ApplyDeps = {}): Promise<DiskMaintApplyResult> {
   const roots = deps.roots ?? plan.roots ?? resolveMaintRoots();
   const rootsList = protectedRoots(roots);
-  const runner = deps.runner ?? defaultRunner;
   const readJobs = deps.readJobs ?? ((path: string) => readSource(path, DISK_MAX_JOBS_BYTES, true));
   let activity: Awaited<ReturnType<typeof worktreeActivity>> = null;
   let outcomes: Awaited<ReturnType<typeof worktreeOutcomes>> = null;
@@ -197,6 +227,15 @@ export async function applyDiskMaint(plan: DiskMaintPlan, deps: ApplyDeps = {}):
     candidate => candidate.action === 'worktree-remove' ? [basename(candidate.path)] : [],
   )));
   let refreshAt = 0;
+  const refresh = async () => {
+    if (Date.now() < refreshAt) return;
+    [activity, outcomes] = await Promise.all([
+      worktreeActivity(roots, deps),
+      readJobs(join(roots.runsDir, 'metrics', 'jobs.jsonl')).then(jobs =>
+        worktreeOutcomes(jobs, jobsToRecheck, roots, { ...deps, worktreePullCacheOnly: true })),
+    ]);
+    refreshAt = Date.now() + 5_000;
+  };
   const classes: ApplyClassResult[] = [];
   for (const cls of plan.classes) {
     const results: ApplyItemResult[] = [];
@@ -206,14 +245,7 @@ export async function applyDiskMaint(plan: DiskMaintPlan, deps: ApplyDeps = {}):
       let eligible = true;
       if (candidate.action === 'worktree-remove') {
         try {
-          if (Date.now() >= refreshAt) {
-            [activity, outcomes] = await Promise.all([
-              worktreeActivity(roots, deps),
-              readJobs(join(roots.runsDir, 'metrics', 'jobs.jsonl')).then(jobs =>
-                worktreeOutcomes(jobs, jobsToRecheck, roots, { ...deps, worktreePullCacheOnly: true })),
-            ]);
-            refreshAt = Date.now() + 5_000;
-          }
+          await refresh();
           const name = basename(candidate.path);
           const fresh = outcomes?.get(name);
           eligible = fresh !== undefined && !fresh.hold && fresh.at === candidate.mtimeMs &&
@@ -224,6 +256,12 @@ export async function applyDiskMaint(plan: DiskMaintPlan, deps: ApplyDeps = {}):
             await (deps.worktreeHasUnpushed ?? worktreeHasUnpushed)(candidate.path, fresh.prHead) === false;
           eligible &&= worktreeHold(roots, name, activity) === null;
         } catch { eligible = false; }
+      } else if (cls.id === 'build-outputs') {
+        try {
+          await refresh();
+          const job = buildOutputJob(candidate.path, roots);
+          eligible = job !== null && worktreeHold(roots, job, activity) === null;
+        } catch { eligible = false; }
       } else if (cls.id === 'job-artifacts') {
         const job = artifactJobName(basename(candidate.path));
         try {
@@ -232,7 +270,7 @@ export async function applyDiskMaint(plan: DiskMaintPlan, deps: ApplyDeps = {}):
             jobs.state === 'healthy' && completedArtifactJobs(jobs.text).has(job) && artifactJobInactive(roots, job);
         } catch { eligible = false; }
       }
-      const result: ApplyItemResult = eligible ? await applyOne(candidate, roots, rootsList, runner) :
+      const result: ApplyItemResult = eligible ? await applyOne(candidate, roots, rootsList, deps, cls.id) :
         { path: candidate.path, action: candidate.action, status: 'refused', freedBytes: 0, detail: 'job activity or completion unverified' };
       results.push(result);
       item.freedBytes += result.freedBytes;
