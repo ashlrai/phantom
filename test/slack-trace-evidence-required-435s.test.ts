@@ -104,7 +104,7 @@ it('explains absent evidence in human output without claiming work', async () =>
 });
 
 it.each([['--help'], ['-h'], ['--thread'], ['--thread', 'invalid'], ['--unknown']])(
-  'preserves help and usage handling: %j', async (...args) => {
+  'preserves help and usage handling: %j (row %#)', async (...args) => {
     const deps = fixture();
     const before = snapshot(deps.root);
     vi.spyOn(console, 'log').mockImplementation(() => {});

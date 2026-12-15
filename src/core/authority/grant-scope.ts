@@ -340,8 +340,9 @@ function setDiff(before: readonly string[], after: readonly string[]): { added: 
   return { added: after.filter((v) => !b.has(v.toLowerCase())), removed: before.filter((v) => !a.has(v.toLowerCase())) };
 }
 
-function days(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): number {
-  return Math.round((Date.parse(g.expiresAt) - Date.parse(g.issuedAt)) / DAY_MS);
+function expiryLabel(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): string {
+  if (g.expiresAt === null) return 'until revoked';
+  return `${g.expiresAt.slice(0, 10)} (${Math.round((Date.parse(g.expiresAt) - Date.parse(g.issuedAt)) / DAY_MS)} days)`;
 }
 
 function seatPolicyDiff(current: StandingGrantV1 | null, next: StandingGrantV1): GrantDiffLine[] {
@@ -377,7 +378,7 @@ export function grantScopeDiff(current: StandingGrantV1 | null, next: StandingGr
     out.push({ field: 'metered', label: 'Metered APIs', before: 'no grant', after: `$${next.spend.meteredUsdPerDay}/day`, direction: next.spend.meteredUsdPerDay > 0 ? 'wider' : 'changed' });
     out.push({ field: 'merge-caps', label: 'Merge volume', before: 'no grant', after: `${volumeLimitLabel(next.merge.maxFiles)} files / ${volumeLimitLabel(next.merge.maxLines)} lines`, direction: 'wider' });
     out.push({ field: 'volume-policy', label: 'Local volume limits', before: 'no grant', after: next.merge.volumePolicy === 'operator-signed' ? 'Use signed repo/size limits for all models and enforcement modes' : 'Legacy 4 files / 150 lines; local enforcement 4 merges/day', direction: 'wider' });
-    out.push({ field: 'expiry', label: 'Valid for', before: 'no grant', after: `${days(next)} days`, direction: 'changed' });
+    out.push({ field: 'expiry', label: 'Valid for', before: 'no grant', after: next.expiresAt === null ? 'until revoked' : expiryLabel(next), direction: 'changed' });
     return out;
   }
   const repos = setDiff(current.repos.map((r) => r.nameWithOwner), next.repos.map((r) => r.nameWithOwner));
@@ -432,7 +433,7 @@ export function grantScopeDiff(current: StandingGrantV1 | null, next: StandingGr
     out.push({ field: 'ladder', label: 'Ladder', before: beforeLadder.join(' → '), after: afterLadder.join(' → '), direction: 'changed' });
   }
   if (current.expiresAt !== next.expiresAt) {
-    out.push({ field: 'expiry', label: 'Expires', before: current.expiresAt.slice(0, 10), after: `${next.expiresAt.slice(0, 10)} (${days(next)} days)`, direction: 'changed' });
+    out.push({ field: 'expiry', label: 'Expires', before: current.expiresAt === null ? 'until revoked' : current.expiresAt.slice(0, 10), after: expiryLabel(next), direction: 'changed' });
   }
   return out;
 }

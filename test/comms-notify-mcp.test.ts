@@ -154,7 +154,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-notify-mcp]', () => {
   it('serves the defaults rules view with envelope metadata and the six rule rows', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'comms-notify-deps-'));
     try {

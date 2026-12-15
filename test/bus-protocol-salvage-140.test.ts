@@ -17,7 +17,7 @@ const task = (id: string, to: string, body: Record<string, unknown> = {}) =>
 const post = (input: unknown) => appendBusInbox(input, { root });
 const claim = (to: string, owner = 'fake-worker') =>
   claimNextBusWork({ to, owner, leaseMs: 60_000, root });
-it('rejects malformed protocol metadata through real envelope validation and ingest', () => {
+it('rejects malformed protocol metadata through real envelope validation and ingest [bus-protocol-salvage-140]', () => {
   const bad: Array<[string, unknown]> = [
     ['non-object', { protocol: 'task' }],
     ['array', { protocol: [] }],
@@ -39,7 +39,7 @@ it('rejects malformed protocol metadata through real envelope validation and ing
   }
   expect(listBusInboxAfter(0, 100, { root })).toMatchObject({ status: 'ok', messages: [] });
 });
-it('preserves legacy envelopes and accepts a valid protocol task with an inert bounded payload ref', () => {
+it('preserves legacy envelopes and accepts a valid protocol task with an inert bounded payload ref [bus-protocol-salvage-140]', () => {
   expect(post(envelope('fake-legacy', 'agent-a', { kind: 'work', text: 'x' })).status).toBe('posted');
   expect(post(envelope('fake-null', 'agent-a', null)).status).toBe('posted');
   expect(post(envelope('fake-chat', 'agent-a', 'fake chat')).status).toBe('posted');
@@ -57,7 +57,7 @@ it('preserves legacy envelopes and accepts a valid protocol task with an inert b
   });
   expect(stored?.envelope.body).toMatchObject({ text: 'fake work' });
 });
-it('gives a protocol task to exactly one claimant while result, status and question stay unclaimable', () => {
+it('gives a protocol task to exactly one claimant while result, status and question stay unclaimable [bus-protocol-salvage-140]', () => {
   expect(post(task('fake-task', 'fleet.deploy')).status).toBe('posted');
   expect(post(envelope('fake-result', 'fleet.deploy',
     { protocol: { version: 1, kind: 'result', topic: 'fleet.deploy', payload_ref: 'artifact:fake/out' } })).status).toBe('posted');
@@ -81,7 +81,7 @@ it('gives a protocol task to exactly one claimant while result, status and quest
   expect(mutateBusWorkClaim({ action: 'complete', id: 'fake-task', token: first.token, root }))
     .toMatchObject({ status: 'completed' });
 });
-it('keeps the legacy kind=work convention claimable next to protocol tasks', () => {
+it('keeps the legacy kind=work convention claimable next to protocol tasks [bus-protocol-salvage-140]', () => {
   expect(post(envelope('fake-legacy-work', 'agent-a', { kind: 'work' })).status).toBe('posted');
   expect(post(envelope('fake-note', 'agent-a', { kind: 'note' })).status).toBe('posted');
   const claimed = claim('agent-a');
@@ -92,7 +92,7 @@ it('keeps the legacy kind=work convention claimable next to protocol tasks', () 
   // fake-legacy-work stays claimed; fake-note is not claimable work.
   expect(claim('agent-a')).toEqual({ status: 'empty', candidates: 1, held: 1 });
 });
-it('requires the protocol topic to equal the destination so topics cannot retarget', () => {
+it('requires the protocol topic to equal the destination so topics cannot retarget [bus-protocol-salvage-140]', () => {
   expect(post(envelope('fake-mismatch', 'agent-a',
     { protocol: { version: 1, kind: 'task', topic: 'fleet.deploy' } })).status).toBe('invalid');
   expect(post(envelope('fake-plain', 'agent-b', { kind: 'work' })).status).toBe('posted');
@@ -101,7 +101,7 @@ it('requires the protocol topic to equal the destination so topics cannot retarg
   const taken = claim('agent-b');
   expect(taken.status).toBe('acquired');
 });
-it('keeps topic helpers segment-safe: prefixes never cross namespace boundaries', () => {
+it('keeps topic helpers segment-safe: prefixes never cross namespace boundaries [bus-protocol-salvage-140]', () => {
   expect(isTopicName('fleet.deploy')).toBe(true);
   expect(isTopicName('fleet')).toBe(false);
   expect(isTopicPattern('fleet.*')).toBe(true);

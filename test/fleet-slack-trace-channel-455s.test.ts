@@ -150,7 +150,7 @@ describe('fleet slack-trace channel scope (455s)', () => {
     ['--channel', ANSWERED, '--channel', ANSWERED], ['--channel', ANSWERED, '--channel', UNANSWERED],
     ['--thread', THREAD, '--thread', THREAD], ['--thread', THREAD, '--thread', OTHER_THREAD],
     ['--thread', 'invalid', '--channel', ANSWERED], ['--channel', ANSWERED, '--runs-dir', '/synthetic'],
-  ])('rejects invalid or duplicate selectors before collecting: %j', async (...args) => {
+  ])('rejects invalid or duplicate selectors before collecting: %j (row %#)', async (...args) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const now = vi.fn(() => { throw new Error('collector must not run'); });
     // Accessing either dependency is itself a collector access, including disk reads.

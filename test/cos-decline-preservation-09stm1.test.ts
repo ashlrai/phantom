@@ -18,7 +18,7 @@ beforeEach(async () => {
 afterEach(async () => { vi.restoreAllMocks(); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 const draft = () => draftCosResult(id, 'Private draft text', dir);
 
-describe('retained decline', () => {
+describe('retained decline [cos-decline-preservation-09stm1]', () => {
   it('requires the exact digest, clears attention and blocks delivery', async () => {
     const { digest } = await draft();
     for (const bad of ['b'.repeat(64), 'bad']) await expect(declineCosDraft(id, bad, dir)).rejects.toThrow();

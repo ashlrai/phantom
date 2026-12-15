@@ -10,7 +10,7 @@ const pr = (number: number, body: string, mergeable: string, checks: string | nu
   commits: { nodes: [{ commit: { statusCheckRollup: checks === null ? null : { state: checks } } }] },
 });
 
-describe('recovered merge cockpit evidence', () => {
+describe('recovered merge cockpit evidence [merge-cockpit-recovery-132]', () => {
   it('summarizes all fetched pages with original identity, holds and unknowns', async () => {
     const calls: string[][] = [];
     const gh: Gh = async args => {

@@ -682,7 +682,7 @@ describe('CI baseline evidence', () => {
   it.each([
     ['test/example.test.ts', 'unknown', 'unknown'],
     ['test/other.test.ts', 'pass', 'rerun-failed'],
-  ])('checks module pass evidence against a master case failure in %s', async (failedFile, masterVerdict, action) => {
+  ])('checks module pass evidence against a master case failure in %s (row %#)', async (failedFile, masterVerdict, action) => {
     const { gh } = github({ count: 1, pass: true, filePass: true, extraMasterJob: 'failure' });
     const report = await analyzeCiBaseline('owner/repo', async args => {
       const result = await gh(args);
@@ -4797,7 +4797,7 @@ describe('CI baseline evidence', () => {
       expect(group.brief).toContain('master run no open pull request reproduced');
     }
   });
-  it('emits master-observed failures no open PR reproduced', async () => {
+  it('emits master-observed failures no open PR reproduced (2)', async () => {
     // The scheduled companion smoke never runs on PR heads, so its FAIL
     // rows are master evidence only: they group with no PR victims and
     // queue a master fix directly rather than hiding behind PR red.
@@ -5117,7 +5117,7 @@ describe('CI baseline evidence', () => {
     const flake = await analyzeCiBaseline('owner/repo', github({ count: 1, pass: true, touched: 'docs/README.md', contents }).gh);
     expect(flake.groups[0]?.action).toBe('rerun-failed');
   });
-  it.each(['tsconfig.json', 'jsconfig.json'])('attributes a newly added suite-local %s to the PR', async config => {
+  it.each(['tsconfig.json', 'jsconfig.json'])('attributes a newly added suite-local %s to the PR (row %#)', async config => {
     const contents = {
       'src/web-ui/design/tokens.test.tsx': "import { it } from 'vitest';",
       'tsconfig.json': '{}',
@@ -5220,7 +5220,7 @@ describe('CI baseline evidence', () => {
   it.each([
     ['test/example.test.ts', 'unknown', 'unknown'],
     ['test/other.test.ts', 'pass', 'rerun-failed'],
-  ])('checks module pass evidence against a master case failure in %s', async (failedFile, masterVerdict, action) => {
+  ])('checks module pass evidence against a master case failure in %s (row %#) (2)', async (failedFile, masterVerdict, action) => {
     const { gh } = github({ count: 1, pass: true, filePass: true, extraMasterJob: 'failure' });
     const report = await analyzeCiBaseline('owner/repo', async args => {
       const result = await gh(args);
@@ -5232,7 +5232,7 @@ describe('CI baseline evidence', () => {
     const named = report.groups.find(g => g.testId === 'test/example.test.ts > owner status > reports delivery');
     expect(named).toMatchObject({ master: masterVerdict, action });
   });
-  it.each(['tsconfig.json', 'jsconfig.json'])('attributes a newly added suite-local %s to the PR', async config => {
+  it.each(['tsconfig.json', 'jsconfig.json'])('attributes a newly added suite-local %s to the PR (row %#) (2)', async config => {
     const contents = {
       'src/web-ui/design/tokens.test.tsx': "import { it } from 'vitest';",
       'tsconfig.json': '{}',

@@ -130,7 +130,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-replies-mcp]', () => {
   it('keeps the five-second bound the fleet server has always applied', () => {
     expect(COMMS_SLACK_REPLIES_TIMEOUT_MS).toBe(5_000);
     expect(FLEET_SLACK_REPLIES_TIMEOUT_MS).toBe(COMMS_SLACK_REPLIES_TIMEOUT_MS);
@@ -273,7 +273,7 @@ describe('handleCommsSlackRepliesTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-replies-mcp]', () => {
   it('serves the identical document through the fleet-facing reader shapes', async () => {
     writeMixedHome();
     const document = { asOf: '2026-01-01T00:00:00.000Z', state: 'ok', answered: 3, unanswered: 1 };

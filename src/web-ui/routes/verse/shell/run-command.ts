@@ -293,7 +293,7 @@ export function registerShellCommandHandlers(): () => void {
     // own handler wins when it is mounted; otherwise open the Terminal pane
     // with its launch dialog requested (it lists; nothing is typed until Launch).
     registerCommandHandler('terminal.launch', () => {
-      void import('../dock/dock-store.js').then((m) => {
+      void import('../dock/dock-store-lazy.js').then((m) => {
         m.openDockPane('terminal');
         m.requestTerminal({ launch: true });
       });

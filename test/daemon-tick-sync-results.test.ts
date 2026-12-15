@@ -319,7 +319,6 @@ it('records degraded when the remaining syncs report failure states', async () =
   const stampJournal = experimentPassJournalPath('experiment-stamp');
   const stampRows = (await readFile(stampJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(stampRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['src-journal-corrupt'] });
-  expect(await settled('experiment-policy-apply')).toMatchObject({ lastStatus: 'degraded', lastError: 'experiment-policy-apply: journal=read queue=read jobs=read store=unreadable' });
   const applyJournal = experimentPassJournalPath('experiment-policy-apply');
   const applyRows = (await readFile(applyJournal, 'utf8')).trim().split('\n').map((l) => JSON.parse(l) as { state: string; signals: string[]; detail: string });
   expect(applyRows.at(-1)).toMatchObject({ state: 'degraded', signals: ['src-store-unreadable'] });

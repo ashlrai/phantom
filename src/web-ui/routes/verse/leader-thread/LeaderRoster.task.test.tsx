@@ -94,7 +94,8 @@ describe('the task on a Working now line', () => {
     expect(taskOf('helper-a')).toBeNull();
     expect(line('RQ-QUIET')).toHaveTextContent('Last message unknown');
     expect(within(strip).getByRole('button', { name: 'Aim your next message at RQ-QUIET, quiet 14m' })).toBeInTheDocument();
-    expect(within(strip).getAllByRole('listitem')).toHaveLength(4);
+    // The ended-sessions list below carries its own items (a failed job in this fixture); count only the running lines.
+    expect(within(within(strip).getByRole('list', { name: 'Running agent sessions' })).getAllByRole('listitem')).toHaveLength(4);
   });
 
   it('shows the strip as before when the Conversations read is missing, fails or is another schema', async () => {

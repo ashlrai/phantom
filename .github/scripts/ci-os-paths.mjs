@@ -40,6 +40,9 @@ const OS_SENSITIVE_FILES = Object.freeze([
   'test/comms-bus-contains-filter.test.ts',
   'test/improve-claim-notice-state-backlog.test.ts',
   'test/verse-composer-engine-310.test.ts',
+  'src/core/fleet/coordination.ts',
+  'src/core/util/private-storage.ts',
+  'test/fleet-coordination-windows-ledger.test.ts',
 ]);
 
 export function pathIsOsSensitive(file) {

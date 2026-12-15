@@ -109,7 +109,7 @@ describe('fleet slack-trace exact message (463s)', () => {
     [...select(CHANNEL, FIRST), '--channel', CHANNEL],
     ['--thread', 'bad', '--channel', CHANNEL, '--message', FIRST],
     ['--thread', THREAD, '--channel', 'bad', '--message', FIRST],
-  ])('rejects malformed selectors before reading evidence: %j', async (...args) => {
+  ])('rejects malformed selectors before reading evidence: %j (row %#)', async (...args) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const deps = {
       get runsDir(): string { throw new Error('unexpected journal access'); },

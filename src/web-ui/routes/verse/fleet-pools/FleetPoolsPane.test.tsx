@@ -39,6 +39,57 @@ const props = { visible: true } as PaneProps;
 beforeEach(() => { evictAll(); vi.spyOn(Date, 'now').mockReturnValue(NOW); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('renders published ACUs, dollar credit and local capacity with their capture source', async () => {
+  const published = { observedAt: at(0), staleAfter: at(1), resetAt: at(24), expiresAt: null, source: 'fixture-usage-endpoint' };
+  serve(view(lane('devin', { publishedUsage: { ...published, used: 30, limit: 200, unit: 'acu' } }),
+    lane('claude-api', { publishedUsage: { ...published, used: 12, limit: 50, unit: 'usd' } }),
+    lane('codex-local', { publishedUsage: { ...published, resetAt: null, used: null, limit: 3, unit: 'models' } })));
+  render(<FleetPoolsPane {...props} />);
+  const devin = await screen.findByRole('listitem', { name: 'devin pool' });
+  expect(fact(devin, 'Used')).toBe('30 of 200 acu');
+  expect(fact(screen.getByRole('listitem', { name: 'claude-api pool' }), 'Used')).toBe('12 of 50 usd');
+  const local = screen.getByRole('listitem', { name: 'codex-local pool' });
+  expect(fact(local, 'Models available')).toBe('3');
+  expect(fact(local, 'Read')).toBe('just now');
+  expect(within(local).getByText('fixture-usage-endpoint')).toBeInTheDocument();
+  expect(screen.getByText('Usage is measured for 3 of 3 resources; pace is unknown.')).toBeInTheDocument();
+});
+
+it('shows the GLM Lite five-hour pace and its separate weekly window', async () => {
+  serve(view(lane('zai', { window: '5h', usedPct: 25, resetAt: at(2), burnPctPerHour: 1,
+    observation: { source: 'zai-lane-resources', asOf: at(-0.1) },
+    quotaScopes: [{ id: 'weekly', usedPct: 80, resetAt: at(36) }] })));
+  render(<FleetPoolsPane {...props} />);
+  const row = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(row).getByText('5 h plan')).toBeInTheDocument();
+  expect(within(row).getByRole('meter')).toHaveAttribute('aria-valuenow', '25');
+  expect([fact(row, 'Resets'), fact(row, 'Needs')]).toEqual(['in 2 h', '37.5%/h']);
+  const windows = within(row).getByRole('list', { name: 'zai additional windows' });
+  expect(within(windows).getByRole('img', { name: 'Weekly: 80% used' })).toBeInTheDocument();
+});
+
+it('renders the GLM Lite reset time from a fresh reading, and unknown when the reading is stale', async () => {
+  serve(view(lane('zai', { window: '5h', usedPct: 25, resetAt: at(2), burnPctPerHour: 1,
+    observation: { source: 'zai-lane-resources', asOf: at(-0.1) } })));
+  render(<FleetPoolsPane {...props} />);
+  const fresh = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(fresh).getByText('5 h plan')).toBeInTheDocument();
+  expect([fact(fresh, 'Resets'), fact(fresh, 'Read')]).toEqual(['in 2 h', '6 min ago']);
+  expect(within(fresh).getByText('zai-lane-resources')).toBeInTheDocument();
+  expect(screen.getByText(/^Next reset: zai in 2 h\./)).toBeInTheDocument();
+
+  cleanup(); evictAll();
+  // A stale publication keeps no usage, reset or capture time to show.
+  serve(view(lane('zai', { window: '5h', usedPct: null, resetAt: null, observation: undefined })));
+  render(<FleetPoolsPane {...props} />);
+  const stale = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(stale).getByText('5 h plan')).toBeInTheDocument();
+  expect(within(stale).getByText('Z.ai GLM Coding Lite: unknown: no reading')).toBeInTheDocument();
+  expect(['Used', 'Left', 'Resets', 'Burn', 'Unused at reset', 'Read'].map(label => fact(stale, label)))
+    .toEqual(['unknown', 'unknown', 'unknown', 'unknown', 'unknown', 'unknown']);
+  expect(screen.getByText(/^Next reset unknown\./)).toBeInTheDocument();
+});
+
 it('draws one card per resource, most at risk first, with its bar, projection and labelled readings', async () => {
   serve(view(...MIXED));
   render(<FleetPoolsPane {...props} />);
@@ -51,8 +102,12 @@ it('draws one card per resource, most at risk first, with its bar, projection an
   expect(drawn(rows[0]!)).toEqual([['used', '20%'], ['more', '12%'], ['unused', '68%'], ['elapsed', '85.7%']]);
   expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('data-ending', 'unused');
   expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('aria-valuenow', '20');
-  expect(['Used', 'Left', 'Resets', 'Burn', 'Unused at reset', 'Empty', 'Jobs', 'Read'].map(label => fact(rows[0]!, label)))
-    .toEqual(['20%', '80%', 'in 1 d', '0.5%/h', '68%', 'not before reset', '3 of 4 running', '6 min ago']);
+  expect(['Used', 'Left', 'Resets', 'Burn', 'Needs', 'Unused at reset', 'Empty', 'Jobs', 'Read'].map(label => fact(rows[0]!, label)))
+    .toEqual(['20%', '80%', 'in 1 d', '0.5%/h', '3.33%/h', '68%', 'not before reset', '3 of 4 running', '6 min ago']);
+  // Over 10% would go unused: named above every card, with the burn it has and the burn it needs.
+  const alerts = screen.getByRole('alert', { name: 'Waste alerts' });
+  expect(within(alerts).getByText('Over 10% would go unused at reset:')).toBeInTheDocument();
+  expect(within(alerts).getAllByRole('listitem').map(item => item.textContent)).toEqual(['codex-personal: 68% will go unused at reset in 1 d. Burn 0.5%/h, needs 3.33%/h.']);
   expect(within(rows[0]!).getByText('reported')).toBeInTheDocument();
   expect(within(rows[0]!).getByText('claude-native-usage')).toBeInTheDocument();
   expect(within(rows[1]!).getByText('Claude: on pace')).toBeInTheDocument();
@@ -132,14 +187,26 @@ it('says so when every reading is unknown, and never draws a zero bar or a zero 
   expect(screen.getByText(/^Next reset unknown\./)).toBeInTheDocument();
   expect(screen.queryByText(/^0(\.0)?%/)).toBeNull();
   expect(screen.queryByText(/on pace$/)).toBeNull();
+  // Unknown waste is not an alert, and not a reassurance either.
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
+});
+
+it('raises no waste alert when every measured pool is on pace', async () => {
+  serve(view(MIXED[0]!));
+  render(<FleetPoolsPane {...props} />);
+  await pools();
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
 });
 
 it('reads rows from an older server without the newer fields as unknown jobs and no per-model windows', async () => {
   const built = view(MIXED[0]!);
-  serve({ ...built, pools: built.pools.map(({ running: _running, target: _target, source: _source, scopes: _scopes, ...row }) => row) });
+  serve({ ...built, pools: built.pools.map(({ running: _running, target: _target, source: _source, scopes: _scopes,
+    burnTargetPctPerHour: _target2, wasteAlert: _alert, ...row }) => row) });
   render(<FleetPoolsPane {...props} />);
   const [claude] = await pools();
   expect(fact(claude!, 'Jobs')).toBe('unknown');
+  expect(fact(claude!, 'Needs')).toBe('unknown');
+  expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
   expect(fact(claude!, 'Used')).toBe('60%');
   expect(within(claude!).queryByRole('list')).toBeNull();
 });

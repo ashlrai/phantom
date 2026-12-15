@@ -2111,6 +2111,34 @@ vocabulary is closed at twenty cells, the cap only bounds a
 pathological ledger or future band growth); the block covers the
 whole retained window, not just the `--limit` page, and stays
 empty when no retained outcome carried a recorded cost figure.
+The report's `job_costs` block is the same rollup for the
+job-cost-model ledger's modeled per-job spend estimate:
+`foldJobCostOutcomes` (`src/core/router/job-cost-outcomes.ts`)
+tallies every retained-window outcome per recorded lane over the
+modeled-spend cohort — the outcomes carrying both a lane and a
+recorded `modeled_cost_usd` — into jobs, `modeled_usd_mean`,
+resolved, held and reverted merges, the held-merge rate,
+`modeled_per_merge_usd` (the cohort's summed modeled spend over
+its held merges, the modeled analog of cost_per_merged_usd), CI
+first-pass rate, mean billed `cost_usd`, mean `wall_s` and the
+recorded empty-finish rate. `modeled_cost_usd` is the
+subscription lanes' only per-job dollar figure — lanes billed on
+a flat subscription record no `cost_usd` because no per-token
+invoice exists, so the modeled estimate from
+metrics/job-cost-model.jsonl is the only recorded evidence of
+what their work costs; the `costs` block's `cost_usd` bands never
+see them and the weight fold reads the figure only as a
+per-(work_class, lane) `modeled_cost_usd_mean` advisory. This is
+the per-lane modeled-cost verdict no other surface shows: which
+executor lanes' modeled spend actually buys held merges and at
+what modeled cost per merge. An outcome joins a cell only with
+both a recorded lane and a recorded modeled figure — outcomes
+whose modeled estimate never joined contribute to no cell, so
+cells describe each lane's modeled-evidence subset, not its whole
+retained window. Cells sort by summed modeled spend descending
+then lane and cap at `JOB_COST_OUTCOMES_MAX_CELLS` (64); the
+block covers the whole retained window and stays empty when no
+retained outcome carried a recorded modeled cost beside a lane.
 The report's `token_mix` block is the same rollup for the
 finish row's recorded token breakdown: `foldTokenMixOutcomes`
 (`src/core/router/token-mix-outcomes.ts`) tallies every
@@ -2516,6 +2544,56 @@ no-diff finishes and recurring reverted merges per recorded
 yielding nothing or keeps landing work that does not hold
 queues a session instead of waiting for someone to run the
 report.
+recorded a lane override.
+The report's `queue_reroutes` block is the same rollup for the
+Leader's recorded queue re-routes: `foldQueueRerouteOutcomes`
+(`src/core/router/queue-reroute-outcomes.ts`) tallies every
+retained-window outcome per recorded
+(`queue_reroute_from` → `queue_reroute_to`) pair — an outcome
+joins a cell when any `queue_reroute_*` field recorded a value,
+the receipt being atomic so a real join always carries the
+target half — reporting jobs, resolved, held and reverted
+merges, the held-merge rate, CI first-pass rate, mean `cost_usd`
+and mean `wall_s` figures, the recorded empty-finish verdict, a
+nested `reasons` tally of the cell's recorded reason codes
+(`resource_plan_under_target` behind every move plus
+`expiring_included_quota`/`expiring_reset_bank` naming the
+allowance deadline driving it) and three re-hint fidelity
+counts: `landed` when the standing claim lane equals the
+receipt's target, `diverged` on a different recorded lane, and
+`ran_from` when the job ran on the lane it was moved off — the
+subset of diverged that names the ignored hint specifically.
+The receipt is the Leader's `routeExpiringCapacity` pass
+(src/core/fleet/resource-queue-route.ts): on each live tick it
+rewrites under-target lanes' free ready.tsv slots toward the
+lane whose included quota or reset bank expires soonest and
+journals one `work-market.v1` `queue_reroute` row per moved
+row, which the outcome fold keeps newest-per-job under the
+same market-ledger health as the route_decision verdicts.
+This is queue-side intent recorded before dispatch — the
+market's own `route_decision` still evaluates the rewritten
+hint, so a later market pick, hysteresis release or lane
+change can legitimately diverge from the target — which is
+why the fidelity counts measure agreement, never a causal
+claim. `phm fleet unfed`'s `reroutes` field tallies the same
+receipts fleet-wide by reason and lane pair but joins no
+outcomes, and the improve queue-reroute backlog turns
+recurring receipts into queue items the same way — this block
+is the realized-yield verdict those surfaces cannot show:
+of the jobs re-hinted toward expiring quota, which recorded
+moves precede held merges and first-pass CI at what cost and
+wall, and whether jobs actually ran where the re-hint pointed.
+A job re-hinted twice tallies once under its newest receipt,
+so `merge_rate` is the rerouted cohort's realized yield —
+correlation, never a causal claim — and the untallied
+remainder is the never-rerouted cohort, never guessed onto a
+pair. Cells sort by jobs descending then the recorded pair
+with null halves first and cap at
+`QUEUE_REROUTE_OUTCOMES_MAX_CELLS` (128); the block covers the
+whole retained window, not just the `--limit` page, renders
+one `queue_reroute_from=` text line per cell before the
+outcome rows, and stays empty when no retained outcome
+recorded a queue re-route.
 The report's `failure_classes` block is the same rollup for the
 recorded failure classification: `foldFailureClassOutcomes`
 (`src/core/router/failure-class-outcomes.ts`) tallies every

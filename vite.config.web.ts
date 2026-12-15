@@ -143,7 +143,9 @@ const staticChunkImports = new Map<string, readonly string[]>();
 const firstPaintChunks = new Set<string>();
 /** Chunk files first paint starts downloading on purpose, though they are lazy (see EAGER_LAZY_MODULES). */
 const eagerChunks = new Set<string>();
+/** FIRST-PAINT CHUNKING 2b: group chunks that hold the Chat section's and the phone app's first paint. */
 /** Facades of the chunks, besides the entry and the Verse shell group, that a cold load's first paint is measured from. */
+const FIRST_PAINT_GROUP_CHUNKS = new Set(['ChatFirstPaint', 'VerseMobileFirstPaint']);
 const ROOT_MODULES = /\/(VerseMobileApp|HomeScreen|ChatSection)\.tsx$/;
 /**
  * Lazy modules that ARE the cold load's first paint, imported from a
@@ -232,7 +234,10 @@ function verseFirstPaintChunks(): Plugin {
           if (chunk.type !== 'chunk') continue;
           staticChunkImports.set(chunk.fileName, chunk.imports);
           const facade = chunk.facadeModuleId?.replace(/\\/g, '/') ?? '';
-          if (chunk.isEntry || chunk.name === 'VerseConsoleApp' || ROOT_MODULES.test(facade)) roots.push(chunk.fileName);
+          // The Chat and phone first-paint chunks can lose their re-export facade
+          // chunks (the dynamic import then lands on the group chunk, whose
+          // facadeModuleId is null), so the group chunk names are roots too.
+          if (chunk.isEntry || chunk.name === 'VerseConsoleApp' || FIRST_PAINT_GROUP_CHUNKS.has(chunk.name) || ROOT_MODULES.test(facade)) roots.push(chunk.fileName);
           if (EAGER_LAZY_MODULES.test(facade)) eagerChunks.add(chunk.fileName);
         }
         for (const root of roots) {

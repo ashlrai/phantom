@@ -11,6 +11,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { desktopUpdateInterlockPresent } from '../desktop/update-interlock.js';
 import { readTail, runsRoot } from '../metrics/loop-collect.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
 import { readRunsDiskGate } from './disk-gate.js';
@@ -84,6 +85,12 @@ interface UnfedReadOptions {
   /** Evaluation clock; defaults to Date.now. */
   now?: () => number;
   readCapacity?: typeof readFleetResourcePlan;
+  /**
+   * Home whose `~/.ashlr/DESKTOP_UPDATE_STOP` the report probes. Default is
+   * the process home dispatchd reads. Callers that pass a private directory
+   * keep that probe off the shared home.
+   */
+  interlockHome?: string;
 }
 
 /**
@@ -309,6 +316,11 @@ export async function readUnfedReport(options: UnfedReadOptions = {}): Promise<U
     current = currentUnfed(status, ready, {
       slots, models, budget, adaptive, hold, routerQueue,
       batchSessions, claudeRecoveries, resourceLive, promptTexts, admission, retryBlocks, emptySkips, deadJobs, worktrees, activeAttempts, duplicateRequests, repoPauses, recoveryWaits, terminalNoops, precheckSkips, launchHolds, parks, recuts, targetWaits, inflight, nowMs,
+      // Probed at report time, like the disk gate. Consulted only to name
+      // an admission_stopped verdict that arrived with no recorded reason,
+      // so a held-then-released interlock cannot relabel a stop the tick
+      // already explained.
+      desktopInterlock: desktopUpdateInterlockPresent(options.interlockHome),
     },
       runEntries === null ? null : diskGuardedJobIds(runEntries), diskGate);
   } catch (error) {

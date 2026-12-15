@@ -17,7 +17,7 @@ it('release PR exposes failed, skipped and pending checks and parsed version', a
     blocked: true, summary: '3.30.0 blocked by Dependency audit (root + Raycast)' });
   expect(pr?.checks.map((c) => c.state)).toEqual(['fail', 'skipped', 'pending']);
   expect(run).toHaveBeenCalledWith('gh', ['pr', 'list', '-R', 'ashlrai/phantom', '--state', 'open', '--search',
-    'release in:title', '--json', 'number,title,url,createdAt,updatedAt,mergeable,headRefName,statusCheckRollup', '-L', '10']);
+    'release in:title', '--json', 'number,title,url,createdAt,updatedAt,mergeable,headRefName,headRefOid,statusCheckRollup', '-L', '10']);
 });
 it('release PR reports green and strips foreign URLs', async () => {
   const pr = await probeReleasePr('a/b', async () => JSON.stringify([{ ...fixture([
@@ -44,4 +44,13 @@ it('release PR maps legacy states, terminal failures and pending summaries', asy
   expect(pr?.pending).toBe(1);
   const waiting = await probeReleasePr('a/b', async () => JSON.stringify([fixture([{ state: 'PENDING' }, { status: 'QUEUED' }])]));
   expect(waiting?.summary).toBe('3.30.0 waiting on 2 checks');
+});
+
+it('reports only a valid exact head with the observed check rollup', async () => {
+  const row = fixture([{ context: 'CI', state: 'SUCCESS' }]);
+  const read = (headRefOid: unknown) => probeReleasePr('a/b', async () => JSON.stringify([{ ...row, headRefOid }]));
+  expect(await read('A'.repeat(40))).toMatchObject({ headSha: 'a'.repeat(40), checks: [{ state: 'pass' }] });
+  for (const value of [undefined, null, 'a'.repeat(7), 'g'.repeat(40)]) {
+    expect(await read(value)).not.toHaveProperty('headSha');
+  }
 });

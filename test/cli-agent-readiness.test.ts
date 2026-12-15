@@ -79,7 +79,7 @@ function configPath(home: string): string {
   return join(home, '.ashlr', 'config.json');
 }
 
-describe('plugins enable does not prompt when stdin is not a terminal', () => {
+describe('plugins enable does not prompt when stdin is not a terminal [cli-agent-readiness]', () => {
   it('returns in under a second when stdout is a terminal and stdin is not', async () => {
     await withHome(async (home) => {
       const logs = capture();
@@ -119,7 +119,7 @@ describe('plugins enable does not prompt when stdin is not a terminal', () => {
   });
 });
 
-describe('plugins --json shapes', () => {
+describe('plugins --json shapes [cli-agent-readiness]', () => {
   it('list --json is an array of discovery records', async () => {
     await withHome(async () => {
       expect(await cmdPlugins(['init', 'demo', '--capability', 'scanner'])).toBe(0);
@@ -151,7 +151,7 @@ describe('plugins --json shapes', () => {
   });
 });
 
-describe('plugins --dry-run writes nothing', () => {
+describe('plugins --dry-run writes nothing [cli-agent-readiness]', () => {
   it('init --dry-run does not create the plugin directory', async () => {
     await withHome(async (home) => {
       const logs = capture();
@@ -192,7 +192,7 @@ describe('plugins --dry-run writes nothing', () => {
   });
 });
 
-describe('plugins enable and disable are idempotent', () => {
+describe('plugins enable and disable are idempotent [cli-agent-readiness]', () => {
   it('a second enable with the same pin does not rewrite config', async () => {
     await withHome(async (home) => {
       expect(await cmdPlugins(['init', 'demo', '--capability', 'command'])).toBe(0);
@@ -219,7 +219,7 @@ describe('plugins enable and disable are idempotent', () => {
   });
 });
 
-describe('go and open headless picker failures', () => {
+describe('go and open headless picker failures [cli-agent-readiness]', () => {
   it('names the command when there is no query', () => {
     expect(selectionFailure('go', { headless: true, query: '', itemCount: 3 })).toEqual({
       message: [

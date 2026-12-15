@@ -80,6 +80,8 @@ exit 0
 `);
       execFileSync('chmod', ['755', join(runner, 'gitleaks-bin', 'gitleaks')]);
       mkdirSync(work);
+      mkdirSync(join(work, '.github', 'scripts'), { recursive: true });
+      execFileSync('cp', [resolve(repoRoot, '.github/scripts/ci-dispatch-base.mjs'), join(work, '.github', 'scripts', 'ci-dispatch-base.mjs')]);
       const git = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8' }).trim();
       git('init', '-q', '-b', 'master'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
       writeFileSync(join(work, 'README.md'), 'clean\n'); git('add', '.'); git('commit', '-qm', 'root');
@@ -126,6 +128,8 @@ exit 0
       mkdirSync(join(runner, 'gitleaks-bin'), { recursive: true });
       symlinkSync(gitleaks!, join(runner, 'gitleaks-bin', 'gitleaks'));
       mkdirSync(work);
+      mkdirSync(join(work, '.github', 'scripts'), { recursive: true });
+      execFileSync('cp', [resolve(repoRoot, '.github/scripts/ci-dispatch-base.mjs'), join(work, '.github', 'scripts', 'ci-dispatch-base.mjs')]);
       const git = (...args: string[]) => execFileSync('git', args, { cwd: work, encoding: 'utf8' }).trim();
       git('init', '-q', '-b', 'master'); git('config', 'user.email', 't@example.invalid'); git('config', 'user.name', 't');
       writeFileSync(join(work, 'README.md'), 'clean\n'); git('add', '.'); git('commit', '-qm', 'root');

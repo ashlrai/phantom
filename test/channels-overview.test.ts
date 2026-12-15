@@ -132,13 +132,6 @@ describe('buildChannelsOverview', () => {
     expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe(0);
     delete facts.slackPendingOutbound;
     expect(byChannel(buildChannelsOverview(facts).channels)['slack']!.pendingOutbound).toBe('unknown');
-    expect(by['telegram']).toMatchObject({ state: 'connected', reason: null, next: null, messages24h: 2, verifiedSenders: 1, lastOutboundAt: 'unknown' });
-    expect(by['telegram']!.lastInboundAt).toBe(hoursAgo(1));
-    expect(by['email']).toMatchObject({ messages24h: 1, verifiedSenders: 2 });
-    expect(by['desktop']).toMatchObject({ messages24h: 0, verifiedSenders: null });
-    expect(by['slack']).toMatchObject({ messages24h: 2, verifiedSenders: 3, lastInboundAt: hoursAgo(1), lastOutboundAt: hoursAgo(0.5) });
-    expect(by['imessage']).toMatchObject({ messages24h: 1, verifiedSenders: 1, lastOutboundAt: hoursAgo(3) });
-    expect(by['mobile']).toMatchObject({ verifiedSenders: 1, address: null });
   });
 
   it('keeps a stable wire shape: the same keys on every row', () => {

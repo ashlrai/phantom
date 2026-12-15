@@ -20,7 +20,7 @@ it.each([
   ['invalid JSON', Buffer.from('{broken'), /not valid JSON/],
   ['invalid structure', Buffer.from('{"schema":"ashlr.intent-ledger/v1","items":[null]}'), /must be ashlr.intent-ledger/],
   ['oversized', Buffer.alloc(2 * 1024 * 1024 + 1, 32), /under 2 MiB/],
-])('refuses %s without changing bytes until explicit fixture repair', async (_label, corrupt, error) => {
+])('refuses %s without changing bytes until explicit fixture repair [intent-failure-preservation-231s]', async (_label, corrupt, error) => {
   const { root, path } = await seed();
   const saved = await readFile(path);
   await writeFile(path, corrupt);
@@ -43,7 +43,7 @@ it.each([
   expect(await getIntent(input.id, root)).toMatchObject({ id: input.id, title: input.title, owner: 'fixture-owner' });
 });
 
-it('refuses a partially applied invalid update and permits a later valid update', async () => {
+it('refuses a partially applied invalid update and permits a later valid update [intent-failure-preservation-231s]', async () => {
   const { root, path } = await seed();
   const saved = await readFile(path);
   await expect(updateIntent(input.id, { title: 'Changed in memory', owner: '', now }, root)).rejects.toThrow(/Owner/);

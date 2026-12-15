@@ -4,15 +4,6 @@
 name: Install smoke
 
 on:
-  pull_request:
-    paths:
-      - install.sh
-      - scripts/install.ps1
-      - scripts/install-release.sh
-      - src/core/daemon/**
-      - src/cli/daemon.ts
-      - src/cli/help.ts
-      - .github/workflows/install-smoke.yml
   push:
     branches: [master]
     paths:

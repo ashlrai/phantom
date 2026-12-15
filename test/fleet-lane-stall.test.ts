@@ -62,7 +62,7 @@ it.each([['--min-minutes'], ...['-1', 'NaN', 'Infinity', '', ' ', '1x', '0x10', 
   expect(r.runLines).not.toHaveBeenCalled();
 });
 
-it('answers a --json usage failure with the typed envelope, not bare stderr', async () => {
+it('answers a --json usage failure with the typed envelope, not bare stderr [fleet-lane-stall]', async () => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   const err = vi.spyOn(console, 'error').mockImplementation(() => {});
   const r = reader();
@@ -103,7 +103,7 @@ it.each(['null', '{}', '{"lanes":[]}', 'invalid'])('reports invalid status as an
   expect(log).toHaveBeenCalledWith(expect.stringContaining('/runs/queue/status.json is not a valid dispatchd status document'));
 });
 
-it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status', async () => {
+it('exits 2 and flags the snapshot when status.json is stale, untimestamped or not a dispatchd status [fleet-lane-stall]', async () => {
   const lanes = { idle: { running: 0 } };
   const cases: Array<[string, string, string | null]> = [
     ['stale tick', statusDoc(lanes, { last_tick: new Date(now - 120_001).toISOString() }), new Date(now - 120_001).toISOString()],
@@ -125,7 +125,7 @@ it('exits 2 and flags the snapshot when status.json is stale, untimestamped or n
   }
 });
 
-it('prints the stale-snapshot note in text mode and still exits 2', async () => {
+it('prints the stale-snapshot note in text mode and still exits 2 [fleet-lane-stall]', async () => {
   const staleTick = new Date(now - 300_000).toISOString();
   const r: LaneStallReader = { ...reader(), queueStatus: async () => statusDoc({ idle: { running: 0 } }, { last_tick: staleTick }) };
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
@@ -134,7 +134,7 @@ it('prints the stale-snapshot note in text mode and still exits 2', async () => 
   expect(log).toHaveBeenCalledWith(`Status snapshot is stale: last dispatcher tick ${staleTick}; the lane list above is the last published state, not live.`);
 });
 
-it('holds the freshness boundary at two minutes', async () => {
+it('holds the freshness boundary at two minutes [fleet-lane-stall]', async () => {
   vi.spyOn(console, 'log').mockImplementation(() => {});
   const withTick = (tick: string): LaneStallReader => ({ ...reader(), queueStatus: async () => statusDoc({ idle: { running: 0 } }, { last_tick: tick }) });
   // Fresh at exactly two minutes: the stall verdict stands.

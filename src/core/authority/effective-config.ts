@@ -59,7 +59,9 @@ import {
   currentHostBinding,
   runningPackageRoot,
   verifyAuthoritySurface,
+  verifyReleaseAttestation,
   type ConfinementProbe,
+  type ReleaseAttestation,
   type SurfaceTarget,
   type SurfaceVerification,
 } from './surface.js';
@@ -433,6 +435,11 @@ export interface StandingEvaluation {
   pauseCode: GrantPauseCode | null;
   grant: StandingGrantV1 | null;
   envelopeDigest: string | null;
+  /**
+   * Set when an active `signed-release` grant authorizes a publisher-signed
+   * release other than the one it was signed for (null otherwise).
+   */
+  carried: ReleaseAttestation | null;
   switch: AutonomySwitch;
   switchReadable: boolean;
   effectiveSwitch: AutonomySwitch;
@@ -499,6 +506,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
     pauseCode: null,
     grant: null,
     envelopeDigest: null,
+    carried: null,
     effectiveSwitch: 'off',
     maxSwitchWithoutGrant: 'off',
     position: null,
@@ -515,11 +523,17 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
   }
   if (installed.state === 'invalid') return dark({ grantState: 'invalid', grantReason: installed.reason });
 
+  const installedGrant = installed.envelope.payload;
   const verdict = verifyStandingGrant(installed.envelope, {
     nowMs,
     hostBinding: currentHostBinding(),
     surfaceDigest: surface.ok ? surface.digest : null,
     surfaceReason: surface.ok ? null : surface.reason,
+    // Read only when it could matter: a signed-release grant on other code.
+    releaseAttestation: surface.ok && installedGrant.surfacePolicy === 'signed-release' && installedGrant.authoritySurfaceDigest !== surface.digest
+      ? verifyReleaseAttestation(surface.packageRoot, surface.digest)
+      : null,
+    carriedVersions: snapshot.index.carried.get(installedGrant.grantId)?.versions ?? [],
     // Every grant ever accepted raises the floor too: putting an OLDER signed
     // grant back (sequence rollback) is refused even if it never expired.
     minGrantSeq: Math.max(snapshot.index.minGrantSeq, snapshot.index.maxAcceptedGrantSeq),
@@ -595,6 +609,7 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
     pauseCode: null,
     grant,
     envelopeDigest: verdict.envelopeDigest,
+    carried: verdict.carried,
     effectiveSwitch,
     maxSwitchWithoutGrant: cap,
     position,
@@ -607,15 +622,26 @@ export function evaluateStandingAuthority(opts: EvaluateOptions): StandingEvalua
 
 /**
  * Ledger the state transitions an evaluation revealed, once each: a grant
- * that expired, or paused because the authority code changed. The daemon
+ * that expired, paused because the authority code changed, or carried to a
+ * new publisher-signed release (whose version becomes its floor). The daemon
  * calls this every tick; display paths never write.
  */
 export function recordStandingTransitions(evaluation: StandingEvaluation, actor: FleetActor = 'daemon'): void {
   const grant = evaluation.grant;
   if (!grant || evaluation.ledger.chain === 'broken') return;
   const snapshot = ledgerSnapshot('cached');
-  if (evaluation.grantState === 'expired' && !snapshot.index.expiredGrantIds.has(grant.grantId)) {
+  if (evaluation.grantState === 'expired' && grant.expiresAt !== null && !snapshot.index.expiredGrantIds.has(grant.grantId)) {
     appendLedger({ kind: 'grant:expired', actor, grantId: grant.grantId, repo: null, data: { grantId: grant.grantId, expiresAt: grant.expiresAt } });
+  }
+  const carried = evaluation.grantState === 'active' ? evaluation.carried : null;
+  if (carried && !snapshot.index.carried.get(grant.grantId)?.digests.has(carried.surfaceDigest)) {
+    appendLedger({
+      kind: 'grant:surface-carried',
+      actor,
+      grantId: grant.grantId,
+      repo: null,
+      data: { grantId: grant.grantId, surfaceDigest: carried.surfaceDigest, version: carried.version, revision: carried.revision },
+    });
   }
   if (evaluation.pauseCode === 'authority-code-changed' && !snapshot.index.pausedCodes.get(grant.grantId)?.has('authority-code-changed')) {
     appendLedger({
@@ -696,7 +722,7 @@ export function currentStandingPolicyReadiness(): StandingPolicyReadiness {
       policyCache.set(key, entry);
     }
     const ev = entry!.evaluation;
-    if (ev.grant && nowMs >= Date.parse(ev.grant.expiresAt)) {
+    if (ev.grant && ev.grant.expiresAt !== null && nowMs >= Date.parse(ev.grant.expiresAt)) {
       return { policy: null, grantState: 'expired', reason: 'The standing grant has expired.' };
     }
     const policy = ev.policy && ev.grant && !kill ? ev.policy : null;

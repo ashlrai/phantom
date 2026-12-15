@@ -57,7 +57,7 @@ afterEach(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-describe('MCP coordination observations over a real isolated ledger', () => {
+describe('MCP coordination observations over a real isolated ledger [mcp-coordination-observation-600s]', () => {
   it('lists both closed read-only tools', async () => {
     const { tools } = await client.listTools();
     for (const name of names) {

@@ -20,7 +20,7 @@ afterEach(() => {
 const claim = (path: string) =>
   claimFleetWork({ repo: 'example/repo', task: 'fake task', agent: 'fake-agent' }, { path });
 
-describe('readFleetBoard unsafe ledger states', () => {
+describe('readFleetBoard unsafe ledger states', process.platform === 'win32' ? { timeout: 60_000 } : {}, () => {
   it('reports known-empty for a verified-absent ledger file', () => {
     const result = readFleetBoard({ path: join(dir, 'missing.jsonl') });
     expect(result.state).toBe('known');
@@ -39,7 +39,9 @@ describe('readFleetBoard unsafe ledger states', () => {
     expect(result.claims[0]).not.toHaveProperty('leaseHash');
   });
 
-  it('reports unknown when the ledger permissions are too loose', () => {
+  // chmod does not change a Windows DACL. The Everyone-ACE refusal is
+  // fleet-coordination-windows-ledger.test.ts, which runs on the Windows leg.
+  it.runIf(process.platform !== 'win32')('reports unknown when the ledger permissions are too loose', () => {
     const path = join(dir, 'chmod-test.jsonl');
     expect(claim(path).ok).toBe(true);
     chmodSync(path, 0o644);
