@@ -165,9 +165,10 @@ combined into a larger model. No measured benefit establishes distributed or
 sharded inference, so join does not enable it. iPad Pro and phone remain mobile
 control surfaces only; do not install workers or advertise them as compute nodes.
 
-Reserve the larger of 4 GiB or 30% of RAM. The advertised `codex-file` budget
-is 1 GiB per slot, capped at 64 — four slots on an 8 GiB Mac, eleven on a 16
-GiB Mac. A claimed job's pack re-checks admission with its own budget, and a
+Admission scales with RAM and counts every process on the host
+([NODES.md](NODES.md)): one slot on an 8 GiB Mac, three on a 16 GiB Mac, and
+the RAM ceiling (the larger of 4 GiB or 30% reserved, 1 GiB per `codex-file`
+slot, capped at 64) on large hosts. A claimed job's pack re-checks admission with its own budget, and a
 pack without a measured estimate keeps the conservative 4 GiB floor. These are
 conservative admission ceilings, not measured throughput or promises that a
 particular workload fits.

@@ -2,9 +2,8 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ashlrHome } from '../../cloud/store.js';
-import type { HostHeadroom } from '../../run/host-headroom.js';
 import { readPrivateFileCapped } from '../../verse/preferences.js';
-import { assessNodeCapacity, nodeRamSlots, type NodeCapacity } from './capacity.js';
+import type { AdmissionPolicy } from './admission.js';
 import { validId } from './state.js';
 
 /**
@@ -26,10 +25,16 @@ export interface NodeProfile {
   maxCliAgents: number;
   /** When false the node never advertises local model lanes (oMLX or other). */
   localModels: boolean;
-  /** Admission needs at least this much unallocated RAM (percent of physical) ... */
+  /** Admission needs at least this much allocatable RAM (percent of physical) ... */
   memoryFloorPercent: number;
   /** ... and no more than this much swap in use (GiB). */
   maxSwapGb: number;
+  /** Optional: refuse below this much free disk (GiB); default 20. */
+  minFreeDiskGb?: number;
+  /** Optional: refuse above this one-minute load per core; default by RAM (admission.ts). */
+  maxLoadPerCore?: number;
+  /** Optional: refuse above this many swap-out pages per minute; default memguard's 100. */
+  maxSwapoutsPerMin?: number;
 }
 
 const nodeSchema = z.object({
@@ -43,6 +48,9 @@ const nodeSchema = z.object({
   localModels: z.boolean(),
   memoryFloorPercent: z.number().min(0).max(100),
   maxSwapGb: z.number().nonnegative(),
+  minFreeDiskGb: z.number().nonnegative().optional(),
+  maxLoadPerCore: z.number().positive().optional(),
+  maxSwapoutsPerMin: z.number().nonnegative().optional(),
 }).strict();
 const fleetProfile = z.object({ schema: z.literal('fleet.profile.v1'), nodes: z.array(nodeSchema).max(64) });
 
@@ -70,14 +78,21 @@ export function profileCaps(profile: NodeProfile, caps: readonly string[]): stri
 }
 
 /**
- * RAM-aware lane sizing. Starts from the shared pack-aware budget (host reserve, pressure, disk
- * guards all still apply), then clamps to the profile's agent ceiling and its memory floor.
- * Unmeasured memory holds, like every other node.
+ * A profile's limits as an admission override (admission.ts): the agent
+ * ceiling, memory floor and swap ceiling always, disk, load and swap-out
+ * limits when set. Gates the profile leaves out keep the RAM-scaled default.
  */
-export function assessProfileCapacity(profile: NodeProfile, ramBytes: number, memory: HostHeadroom | null, freeDiskBytes: number | null): NodeCapacity {
-  const base = assessNodeCapacity(ramBytes, memory, freeDiskBytes);
-  if (base.held) return { ...base, slots: 0 };
-  const belowFloor = !memory || memory.freePercent < profile.memoryFloorPercent || memory.swapGb > profile.maxSwapGb;
-  if (belowFloor) return { ramBytes, slots: 0, held: 'memory-pressure' };
-  return { ramBytes, slots: Math.min(profile.maxCliAgents, nodeRamSlots(ramBytes)), held: null };
+export function profileAdmission(profile: NodeProfile | undefined): Partial<AdmissionPolicy> {
+  if (!profile) return {};
+  return {
+    maxSlots: profile.maxCliAgents, minFreeMemoryPercent: profile.memoryFloorPercent, maxSwapGb: profile.maxSwapGb,
+    ...(profile.minFreeDiskGb === undefined ? {} : { minFreeDiskGb: profile.minFreeDiskGb }),
+    ...(profile.maxLoadPerCore === undefined ? {} : { maxLoadPerCore: profile.maxLoadPerCore }),
+    ...(profile.maxSwapoutsPerMin === undefined ? {} : { maxSwapoutsPerMin: profile.maxSwapoutsPerMin }),
+  };
+}
+
+/** Per-node admission overrides by node id, read once from the fleet profile. */
+export function profileAdmissionLookup(profiles: readonly NodeProfile[] = readConfiguredNodeProfiles()): (nodeId: string) => Partial<AdmissionPolicy> {
+  return nodeId => profileAdmission(nodeProfile(nodeId, profiles));
 }

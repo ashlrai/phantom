@@ -4,6 +4,7 @@ import { NODE_OFFLINE_MS, actionableClaim, fencedJobsForNode, jobBlockers, nodeC
 import { validCap, validId, validJobId, validSecretName, type NodeAuth, type NodesState, type NodesStore } from './state.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import { isVersionCap } from './phm-version.js';
+import { profileAdmissionLookup } from './profiles.js';
 import { isNodeCapacity, isHostStats, NODE_HEARTBEAT_MS, type NodeCapacitySample, type HostStats } from './state.js';
 export { planRoutes } from './router.js';
 export type { RouteAssignment } from './router.js';
@@ -426,7 +427,7 @@ export class DriveNodes implements QueueV1 {
   /** Deterministic routing preview over live nodes; pass `owner` — one scope
    * or the same comma-separated scope list join/status/list take — to scope it. */
   plan(owner?: string | readonly string[]): RouteAssignment[] {
-    return this.transaction((state, now) => planRoutes(state, now, owner));
+    return this.transaction((state, now) => planRoutes(state, now, owner, profileAdmissionLookup()));
   }
 
   /** Pull-based dispatch. The node takes the next job the router assigned to it, inside one
@@ -438,7 +439,7 @@ export class DriveNodes implements QueueV1 {
     return this.transaction((state, now) => {
       const node = state.nodes.find(n => sameSession(n, worker) && n.expiresAt > now);
       if (!node) return null;
-      const mine = planRoutes(state, now).find(a => a.nodeId === node.nodeId);
+      const mine = planRoutes(state, now, undefined, profileAdmissionLookup()).find(a => a.nodeId === node.nodeId);
       const job = mine && state.jobs.find(j => j.id === mine.jobId);
       if (!job || !routable(job, now)) return null;
       const leader = this.leaderFor(state, now, worker);
@@ -503,7 +504,7 @@ export class DriveNodes implements QueueV1 {
     hostLatency: Record<string, { samples: number; medianMs: number | null; windowMs: number }>; asOf: number } {
     const scope = new Set(names(owners, validId, 'owner scope'));
     return this.transaction((state, now) => {
-      const routes = planRoutes(state, now);
+      const routes = planRoutes(state, now, undefined, profileAdmissionLookup());
       const scopedRecords = state.nodes.filter(n => n.owners?.some(o => scope.has(o)));
       // hostLatency names only hosts this view already shows as nodes —
       // another owner's host id and execution stats stay out of the scoped

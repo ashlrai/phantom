@@ -138,7 +138,9 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
         : '--node is not a valid node id.');
       if (verb === 'pool' && config.role !== 'primary' && config.role !== 'backup') throw new PoolUsageError('phm node pool --role must be primary or backup');
       if (verb === 'join') {
-        const capacity = readNodeCapacity();
+        // Enrollment slots come from the same whole-host admission the worker
+        // applies (admission.ts), not a RAM-only probe: a 16 GB Mac offers 3.
+        const capacity = readNodeCapacity(false, { node: config.node });
         const lanes = probeNodeLanes();
         // The same file-presence probe the standalone join pays: community
         // agent CLIs (aider, gemini, ...) are --caps candidates an explicit
@@ -382,7 +384,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
     }
     const result = callPool(config, verb, args);
     emit({ schemaVersion: 1, command: verb, active: result.active, epoch: result.epoch, demoted: result.demoted, ...result.result,
-      ...(verb === 'status' ? { capacity: readNodeCapacity() } : {}) });
+      ...(verb === 'status' ? { capacity: readNodeCapacity(false, { node: config.node }) } : {}) });
     return result.demoted ? 1 : 0;
   } catch (error) {
     // Usage refusals name the actual problem; anything else (SSH, witness,

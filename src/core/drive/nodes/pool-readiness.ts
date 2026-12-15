@@ -49,7 +49,7 @@ export function poolJoinReadinessNote(lanes: readonly string[], capacity: NodeCa
       'Sign in to a provider CLI or configure a local model lane, then re-run: phm node join --json');
   }
   if (capacity.held !== null) {
-    notes.push(`This machine's capacity is held (${HELD_WORDS[capacity.held] ?? capacity.held}), so it takes no work until the hold clears. Re-check with: phm node measure`);
+    notes.push(`This machine's capacity is held (${capacity.reason ?? HELD_WORDS[capacity.held] ?? capacity.held}), so it takes no work until the hold clears. Re-check with: phm node measure`);
   }
   return notes.length === 0 ? undefined : notes.join(' ');
 }

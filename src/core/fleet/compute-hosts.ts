@@ -7,7 +7,7 @@
  * never grouped and never counted as zero: they stay out of `hosts` and are reported as unplaced.
  * Pool logic (slots, held, routing) is untouched; this only sums what nodes already advertise.
  */
-import { nodeRamSlots } from '../drive/nodes/capacity.js';
+import { nodeSlotBudget } from '../drive/nodes/capacity.js';
 import type { ComputeNode } from './compute-view.js';
 
 export const BOOT_TOLERANCE_MS = 10_000;
@@ -62,7 +62,7 @@ export function summarizeHosts(nodes: ComputeNode[]): { hosts: ComputeHost[]; to
   const hosts = groups.map((g): ComputeHost => {
     const live = g.filter(n => n.state === 'ready');
     const liveSlots = live.some(n => n.slots === null) ? null : live.reduce((sum, n) => sum + n.slots!, 0);
-    const ramSlots = nodeRamSlots(g[0]!.stats!.ramTotal);
+    const ramSlots = nodeSlotBudget(g[0]!.stats!.ramTotal);
     const ids = g.map(n => n.id).sort();
     return { id: ids[0]!, nodeIds: ids, inferred: g.length > 1, ramTotal: g[0]!.stats!.ramTotal, cores: g[0]!.stats!.cores.length,
       observedAt: Math.max(...g.map(n => n.stats!.sampledAtMs)), caps: [...new Set(g.flatMap(n => n.caps ?? []))].sort(),

@@ -181,14 +181,33 @@ that detects no codex/claude sign-in or local model lane names the CLIs in its
 did advertise lanes carries the same explicit re-join in its `note` only when
 installed CLIs remain unadvertised, so the command is never printed twice.
 
-Reserve at least 4 GiB or 30% of RAM, whichever is larger. The advertised
-`codex-file` budget is 1 GiB per slot (11 slots at 16 GiB; 4 at 8 GiB), capped
-at 64; unknown pack RAM estimates remain 4 GiB. A claimed job's pack sets the
-admission floor the same way: an unmeasured pack needs one 4 GiB slot to fit,
-while advertised slots stay in the shared codex-file lease currency. Kernel
-memory pressure must be normal, free-memory/swap readings must be measured,
-and disk must have at least 20 GB free. Unknown telemetry holds admission;
-runtime pressure stops the worker.
+Admission is one per-node function (`src/core/drive/nodes/admission.ts`)
+that the worker, `phm node join`, the router and `phm nodes` share. It admits
+a new job only when every whole-host gate holds, measured across all
+processes on the computer, not only Phantom's: free memory share, normal
+kernel pressure, used swap, swap-out rate, free disk and one-minute load per
+core. Limits scale with RAM:
+
+| RAM | Slots | Free memory | Swap ceiling | Load per core |
+| --- | --- | --- | --- | --- |
+| up to 12 GiB (8 GB Mac) | 1 | 20% | 4 GiB | 1.5 |
+| up to 24 GiB (16 GB Mac) | 3 | 20% | 6 GiB | 1.5 |
+| up to 48 GiB | 8 | 15% | 12 GiB | 2 |
+| larger | RAM ceiling (64 at 128 GiB) | 15% | 48 GiB | 2 |
+
+Every tier needs 20 GiB of free disk and under 100 swap-outs per minute.
+Override any limit per node in `~/.ashlr/fleet-profile.json`
+(`maxCliAgents`, `memoryFloorPercent`, `maxSwapGb`, and optional
+`minFreeDiskGb`, `maxLoadPerCore`, `maxSwapoutsPerMin`); an override never
+lifts slots past the RAM ceiling: the larger of 4 GiB or 30% of RAM is
+reserved and each `codex-file` slot budgets 1 GiB, capped at 64. A refusal
+reads in plain words, for example `muse: swap 8.5 GB used (ceiling 4 GB),
+refusing`, in the join reply, the worker result and the `phm nodes` row. The
+router skips a node whose beat telemetry is over a gate and offers its work
+to the next least-loaded node. Unknown pack RAM estimates remain 4 GiB: an
+unmeasured pack needs one 4 GiB slot to fit, while advertised slots stay in
+the shared codex-file lease currency. Unknown memory, swap or disk telemetry
+holds admission; runtime pressure stops the worker.
 On macOS the kernel reading is vm_stat/sysctl; on Linux it is /proc/meminfo
 (MemAvailable and used swap) plus /proc/pressure/memory PSI `some avg10`, where
 under 10 is normal and 10 or more holds admission as memory pressure. On Windows

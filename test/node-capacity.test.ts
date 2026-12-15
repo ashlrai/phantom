@@ -4,7 +4,7 @@ import { platform, tmpdir, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { allocatableMemoryHeadroom, allocatableMemoryPercent, assessNodeCapacity, availableMemoryBytes, nodeRamSlots, packRamBytes, readNodeCapacity, sampleHostStats, shareNodeCapacity } from '../src/core/drive/nodes/capacity.js';
+import { allocatableMemoryHeadroom, allocatableMemoryPercent, assessNodeCapacity, availableMemoryBytes, nodeRamSlots, nodeSlotBudget, packRamBytes, readNodeCapacity, sampleHostStats, shareNodeCapacity } from '../src/core/drive/nodes/capacity.js';
 import { isHostStats } from '../src/core/drive/nodes/state.js';
 import { HostSlots } from '../src/core/drive/nodes/host-slots.js';
 import { readMacHostHeadroom, type HostHeadroom } from '../src/core/run/host-headroom.js';
@@ -27,26 +27,32 @@ describe('conservative node RAM and disk admission', () => {
     expect(nodeRamSlots(8 * GIB, 'shell-check')).toBe(10);
     expect(nodeRamSlots(3 * GIB, 'shell-check')).toBe(0);
   });
-  it('advertises more than one codex-file slot on an 8 GiB host under no pressure (live-pool regression)', () => {
+  it('scales slots by RAM through the admission policy, not the RAM-only probe', () => {
     const idle: HostHeadroom = { freePercent: 60, swapGb: 0, pressureLevel: 1 };
-    expect(assessNodeCapacity(8 * GIB, idle, 100e9)).toEqual({ ramBytes: 8 * GIB, slots: 4, held: null });
-    // slots:1 on this class of host means the legacy flat 4 GiB divisor (old phm) or real pressure, never this code
+    // RQ-PHX-NODE-ADMISSION-1215: the RAM-only probe offered the 16 GB Air 11 slots.
+    expect(assessNodeCapacity(8 * GIB, idle, 100e9)).toEqual({ ramBytes: 8 * GIB, slots: 1, held: null, reason: 'this computer: admitting, 1 of 1 slots free (memory 60% free, swap 0 GB, disk 93 GB free)' });
+    expect(assessNodeCapacity(16 * GIB, idle, 100e9, false, { node: 'air' }))
+      .toEqual({ ramBytes: 16 * GIB, slots: 3, held: null, reason: 'air: admitting, 3 of 3 slots free (memory 60% free, swap 0 GB, disk 93 GB free)' });
+    expect(assessNodeCapacity(128 * GIB, idle, 100e9).slots).toBe(nodeRamSlots(128 * GIB));
     expect(nodeRamSlots(8 * GIB, 'no-such-pack')).toBe(1);
     expect(assessNodeCapacity(8 * GIB, { ...idle, pressureLevel: 2 }, 100e9)).toMatchObject({ slots: 0, held: 'memory-pressure' });
   });
-  it('admits normal pressure despite low raw free memory and historical swap', () => {
-    expect(assessNodeCapacity(16 * GIB, normal, 20e9)).toEqual({ ramBytes: 16 * GIB, slots: 11, held: null });
-    expect(assessNodeCapacity(3 * GIB, normal, 20e9).held).toBe('memory-pressure');
+  it('admits normal pressure with swap under the RAM-scaled ceiling', () => {
+    expect(assessNodeCapacity(16 * GIB, normal, 100e9)).toMatchObject({ ramBytes: 16 * GIB, slots: 3, held: null });
+    // The same 5.8 GB of swap is over an 8 GB host's 4 GB ceiling.
+    expect(assessNodeCapacity(8 * GIB, normal, 100e9, false, { node: 'muse' }))
+      .toEqual({ ramBytes: 8 * GIB, slots: 0, held: 'memory-pressure', reason: 'muse: swap 5.8 GB used (ceiling 4 GB), refusing' });
+    expect(assessNodeCapacity(3 * GIB, normal, 100e9).held).toBe('memory-pressure');
   });
   it.each([2, 4] as const)('holds pressure level %s regardless of free memory', (pressureLevel) => {
     for (const freePercent of [26, 100]) {
       expect(assessNodeCapacity(16 * GIB, { freePercent, swapGb: 0, pressureLevel }, 100e9).held).toBe('memory-pressure');
     }
   });
-  it('retains the 20GB disk floor and fails closed for unknown disk', () => {
-    for (const disk of [null, NaN, Infinity, -1]) expect(assessNodeCapacity(8 * GIB, normal, disk).held).toBe('disk-unmeasured');
-    expect(assessNodeCapacity(8 * GIB, normal, 20e9 - 1).held).toBe('disk-pressure');
-    expect(assessNodeCapacity(8 * GIB, normal, 20e9).slots).toBe(4);
+  it('retains the 20 GB disk floor and fails closed for unknown disk', () => {
+    for (const disk of [null, NaN, Infinity, -1]) expect(assessNodeCapacity(16 * GIB, normal, disk).held).toBe('disk-unmeasured');
+    expect(assessNodeCapacity(16 * GIB, normal, 20 * GIB - 1).held).toBe('disk-pressure');
+    expect(assessNodeCapacity(16 * GIB, normal, 20 * GIB).slots).toBe(3);
   });
   it('fails closed for missing, malformed, or failed memory telemetry', () => {
     expect(assessNodeCapacity(8 * GIB, null, 100e9).held).toBe('memory-unmeasured');
@@ -63,10 +69,12 @@ describe('conservative node RAM and disk admission', () => {
 describe('pack resource admission', () => {
   const assess = (pack: string, readCpu: () => { parallelism: number; load: number[] } | null) =>
     assessNodeCapacity(16 * GIB, normal, 100e9, false, { pack, readCpu });
-  it.each(['codex-file', 'shell-check'])('%s ignores unrelated desktop load and missing CPU telemetry', pack => {
-    const read = vi.fn(() => { throw new Error('must not sample load'); });
-    expect(assess(pack, read).held).toBeNull();
-    expect(read).not.toHaveBeenCalled();
+  it.each(['codex-file', 'shell-check'])('%s admits without CPU telemetry but counts whole-host load', pack => {
+    expect(assess(pack, () => { throw new Error('unavailable'); }).held).toBeNull();
+    expect(assess(pack, () => null).held).toBeNull();
+    // Load from any process counts, not only Phantom's: 16 GiB allows 1.5 per core.
+    expect(assess(pack, () => ({ parallelism: 8, load: [12, 0, 0] })).held).toBeNull();
+    expect(assess(pack, () => ({ parallelism: 8, load: [12.1, 0, 0] }))).toMatchObject({ slots: 0, held: 'cpu-pressure' });
   });
   it('holds local inference under CPU load and admits measured headroom', () => {
     expect(assess('omlx-chat', () => ({ parallelism: 8, load: [7, 9, 10] })).held).toBeNull();
@@ -87,15 +95,16 @@ describe('pack resource admission', () => {
     // fits, but no 4 GiB unknown-pack slot does — the job must hold
     // memory-pressure rather than admit on the permissive 1 GiB divisor.
     const cpu = () => ({ parallelism: 8, load: [0, 0, 0] });
-    expect(assessNodeCapacity(6 * GIB, normal, 100e9, false, { pack: 'codex-file', readCpu: cpu }).held).toBeNull();
+    const quiet: HostHeadroom = { ...normal, swapGb: 0 };
+    expect(assessNodeCapacity(6 * GIB, quiet, 100e9, false, { pack: 'codex-file', readCpu: cpu }).held).toBeNull();
     for (const pack of ['unmeasured-pack', 'omlx-chat']) {
-      expect(assessNodeCapacity(6 * GIB, normal, 100e9, false, { pack, readCpu: cpu }))
+      expect(assessNodeCapacity(6 * GIB, quiet, 100e9, false, { pack, readCpu: cpu }))
         .toMatchObject({ slots: 0, held: 'memory-pressure' });
     }
     // Where the conservative floor does fit, slots stay in the advertised
     // codex-file lease currency — a pack assessment never inflates them.
     expect(assessNodeCapacity(16 * GIB, normal, 100e9, false, { pack: 'unmeasured-pack' }))
-      .toMatchObject({ slots: 11, held: null });
+      .toMatchObject({ slots: 3, held: null });
   });
 });
 
@@ -103,16 +112,18 @@ describe('physical host slot leases', () => {
   let root: string;
   beforeEach(() => { root = realpathSync(mkdtempSync(join(tmpdir(), 'node-host-slots-'))); });
   afterEach(() => { rmSync(root, { recursive: true, force: true }); });
-  const base = () => assessNodeCapacity(8 * GIB, normal, 100e9);
+  // A 16 GiB host: the lease budget is its admission slot cap, 3.
+  const base = () => assessNodeCapacity(16 * GIB, normal, 100e9);
   it('shares one budget across N independent worker registries and reuses released slots', () => {
-    const siblings = Array.from({ length: 5 }, () => new HostSlots(root));
-    const leases = siblings.map(registry => registry.acquire(4));
-    expect(leases.filter(Boolean)).toHaveLength(4);
-    expect(shareNodeCapacity(base(), { registry: siblings[4]! })).toMatchObject({ slots: 0, held: 'host-slots-exhausted' });
-    expect(leases.slice(0, 4).map(l => l!.slot)).toEqual([0, 1, 2, 3]);
+    const siblings = Array.from({ length: 4 }, () => new HostSlots(root));
+    const leases = siblings.map(registry => registry.acquire(3));
+    expect(leases.filter(Boolean)).toHaveLength(3);
+    expect(shareNodeCapacity(base(), { registry: siblings[3]!, node: 'air' }))
+      .toMatchObject({ slots: 0, held: 'host-slots-exhausted', reason: 'air: all 3 slots busy, refusing' });
+    expect(leases.slice(0, 3).map(l => l!.slot)).toEqual([0, 1, 2]);
     expect(shareNodeCapacity(base(), { registry: siblings[0]!, lease: leases[0]! }).held).toBeNull();
     leases[0]!.release();
-    expect(siblings[4]!.acquire(4)?.slot).toBe(0);
+    expect(siblings[3]!.acquire(3)?.slot).toBe(0);
   });
   it('never overcommits when separate worker processes race for the same slots', async () => {
     const module = new URL('../src/core/drive/nodes/host-slots.ts', import.meta.url).href;
@@ -154,7 +165,7 @@ describe('physical host slot leases', () => {
     }
     const held = assessNodeCapacity(8 * GIB, null, null);
     expect(shareNodeCapacity(held, { registry })).toEqual(held);
-    const leases = Array.from({ length: 4 }, () => registry.acquire(4)!);
+    const leases = Array.from({ length: 3 }, () => registry.acquire(3)!);
     expect(leases.every(lease => lease.valid())).toBe(true);
     leases.forEach(lease => lease.release());
     expect(shareNodeCapacity(base(), { registry })).toEqual(base());
@@ -166,7 +177,7 @@ describe('physical host slot leases', () => {
     expect(statSync(join(root, '0')).mode & 0o777).toBe(0o600);
   });
   it('refuses unsafe or ambiguous state, including lost leases', () => {
-    const registry = new HostSlots(root), lease = registry.acquire(4)!;
+    const registry = new HostSlots(root), lease = registry.acquire(3)!;
     writeFileSync(join(root, '0'), 'corrupt');
     expect(shareNodeCapacity(base(), { registry, lease }).held).toBe('host-slots-unmeasured');
     expect(() => lease.release()).toThrow();
@@ -311,9 +322,9 @@ describe('readNodeCapacity injected telemetry', () => {
   it('advertises measured slots for a Linux-shaped headroom reading', () => {
     const registry = new HostSlots(root);
     const capacity = readNodeCapacity(false, { registry, readDisk: () => 100e9,
-      readMemory: () => ({ freePercent: 50, swapGb: 1, pressureLevel: 1 }) });
+      readMemory: () => ({ freePercent: 50, swapGb: 1, pressureLevel: 1 }), readCpu: () => null, readSwapouts: () => null });
     expect(capacity.held).toBeNull();
-    expect(capacity.slots).toBe(nodeRamSlots(totalmem()));
+    expect(capacity.slots).toBe(nodeSlotBudget(totalmem()));
   });
 
   it('holds memory-unmeasured when the platform reader has no telemetry', () => {
