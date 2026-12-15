@@ -152,7 +152,7 @@ export function parseDispatchStatus(
 
 /** True when `path` contains a `.codex*` path segment (forbidden for usage readers/profiles). */
 export function isCodexHomePath(path: string): boolean {
-  return /(?:^|\/)\.codex[^/]*(?:\/|$)/.test(path);
+  return /(?:^|[/\\])\.codex[^/\\]*(?:[/\\]|$)/i.test(path);
 }
 
 export type DeadlineOutcome<T> =

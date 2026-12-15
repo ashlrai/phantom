@@ -2258,6 +2258,7 @@
     "src/core/plugins/types.ts",
     "src/core/plugins/wrappers.ts",
     "src/core/policy/local-only.ts",
+    "src/core/pools/session-readers.ts",
     "src/core/portfolio/backlog.ts",
     "src/core/portfolio/edv-verify.ts",
     "src/core/portfolio/queued-autonomy.ts",
