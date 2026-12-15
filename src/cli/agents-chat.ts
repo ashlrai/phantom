@@ -3,10 +3,10 @@ import { formatAgentChatText, readAgentChat, type ChatQuery, type ChatResult } f
 import { frameAgentChat, getBusCliAdapter, type BusCliAdapter } from '../core/agents/bus-cli-adapters.js';
 import { BUS_PRIORITIES, type BusPriority } from '../core/fleet/bus-envelope.js';
 import { parseSince } from '../core/fleet/agent-messages.js';
-const HELP = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
+export const AGENTS_CHAT_USAGE = 'phm agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--with <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]';
 export function runAgentsChat(args: string[], out = console.log, err = console.error,
   read: (query: ChatQuery) => ChatResult = readAgentChat): number {
-  if (args.some(arg => arg === '--help' || arg === '-h')) { out(HELP); return 0; }
+  if (args.some(arg => arg === '--help' || arg === '-h')) { out(AGENTS_CHAT_USAGE); return 0; }
   const [verb, ...rest] = args;
   const query: ChatQuery = { channel: '' };
   if (verb === 'read') query.thread = rest.shift();
@@ -44,8 +44,8 @@ export function runAgentsChat(args: string[], out = console.log, err = console.e
   // --json can sit after the flag that fails, so the usage refusal reads it
   // off raw argv — the same rule the sibling fleet and bus read reports follow.
   const refuse = (): number => {
-    if (args.includes('--json')) out(JSON.stringify({ schema: 'agent-chat.v1', readOnly: true, error: HELP }));
-    err(HELP); return 2;
+    if (args.includes('--json')) out(JSON.stringify({ schema: 'agent-chat.v1', readOnly: true, error: AGENTS_CHAT_USAGE }));
+    err(AGENTS_CHAT_USAGE); return 2;
   };
   if (invalid || !query.channel || (verb === 'read' && !query.thread)) { return refuse(); }
   let adapter: BusCliAdapter | undefined;
