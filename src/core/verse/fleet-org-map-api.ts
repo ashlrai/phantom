@@ -14,6 +14,7 @@ import { readPortableFleetLanes, type PortableFleetLane } from '../fleet/portabl
 import { loadVerifiedRegistry, type VerifiedModelRegistryEntry } from '../fleet/model-verify.js';
 import { fleetPeerReports, localFleetSource, readFleetReplica, refreshFleetReplicaOnRead } from '../fleet/fleet-replica.js';
 import { providerFor } from '../fleet/provider.js';
+import { sharedRead } from './shared-read.js';
 
 /** Every source the org reads. Tests pass fixtures; each reader may fail alone and its facts then read unknown. */
 export interface FleetOrgReaders {
@@ -107,4 +108,13 @@ export function createFleetOrgMapApi(read = readFleetOrgMap): ApiModule {
     return true;
   };
 }
-export const handleFleetOrgMapApi = createFleetOrgMapApi();
+/** Per-window shared read (see sharedRead): the org map took 33 s+ live; pulses must join it, not pile up. */
+function sharedOrgMap(): (minutes: number) => Promise<FleetOrgMap & { tree: FleetOrgTree }> {
+  const byWindow = new Map<number, () => Promise<FleetOrgMap & { tree: FleetOrgTree }>>();
+  return (minutes: number) => {
+    let read = byWindow.get(minutes);
+    if (!read) { read = sharedRead(() => readFleetOrgMap(minutes)); byWindow.set(minutes, read); }
+    return read();
+  };
+}
+export const handleFleetOrgMapApi = createFleetOrgMapApi(sharedOrgMap());
