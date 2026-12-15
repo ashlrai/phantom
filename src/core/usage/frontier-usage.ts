@@ -34,7 +34,7 @@ import type { ActivityRollup, AshlrConfig, EngineId } from '../types.js';
 // ---------------------------------------------------------------------------
 
 /** The subscription-window state for a single engine. */
-export interface FrontierEngineWindowState {
+interface FrontierEngineWindowState {
   /** 'active' = within normal budget; 'near' = ≥80%; 'exhausted' = ≥configured max% */
   state: 'active' | 'near' | 'exhausted' | 'unknown';
   /** 0–100 usage percentage (from subscription tracker or derived from calls). */
@@ -339,7 +339,7 @@ export async function getFrontierUsage(cfg: AshlrConfig, opts: FrontierUsageAsyn
   return { generatedAt, engines };
 }
 
-export interface FrontierUsageAsyncOptions {
+interface FrontierUsageAsyncOptions {
   /**
    * Computes the 1d rollup when the shared cache (observability/rollup.ts
    * getCachedRollup) needs a refresh. A server passes its read-projection

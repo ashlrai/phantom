@@ -14,14 +14,13 @@ import { parseCodexUsage } from '../fabric/readers/codex-usage.js';
 import { parseClaudeUsage } from '../fabric/status-readings.js';
 
 export const POOLS_BALANCE_SCHEMA = 'pools-balance.v1' as const;
-export const POOLS_BALANCE_FILE = 'pools-balance.json' as const;
 /** Created before the first pools-balance.json write. Core's interim writer exits within 5 minutes of seeing it. */
 export const READER_OWNS_FILE = 'pools-balance.reader-owns' as const;
 /** Router MAX_AGE_S. A reading older than this is stale. */
 export const POOLS_BALANCE_MAX_AGE_S = 900;
-export const POOLS_BALANCE_MAX_AGE_MS = POOLS_BALANCE_MAX_AGE_S * 1000;
+const POOLS_BALANCE_MAX_AGE_MS = POOLS_BALANCE_MAX_AGE_S * 1000;
 
-export type PoolConfidence = 'verified' | 'stale' | 'user_stated' | 'not_measurable';
+type PoolConfidence = 'verified' | 'stale' | 'user_stated' | 'not_measurable';
 
 /**
  * Router lane names. Promo pool names differ from the lane they gate.
@@ -41,7 +40,7 @@ export const ROUTER_LANES = {
   grok: 'grok',
 } as const;
 
-export type BalancePool = keyof typeof ROUTER_LANES;
+type BalancePool = keyof typeof ROUTER_LANES;
 
 export const BALANCE_POOLS = [
   'anthropic-org-promo',
@@ -70,7 +69,7 @@ export const POOL_PAGES = {
 export const OPENAI_SPEND_LIMIT_SOURCE = 'GET https://api.openai.com/v1/organization/spend_limit';
 export const OPENAI_COSTS_SOURCE = 'GET https://api.openai.com/v1/organization/costs';
 export const ANTHROPIC_COST_SOURCE = 'GET https://api.anthropic.com/v1/organizations/analytics/cost_report';
-export const CLAUDE_SOURCE = 'claude-rate-limit-event';
+const CLAUDE_SOURCE = 'claude-rate-limit-event';
 export const CODEX_SOURCE = 'codex-app-server account/rateLimits/read';
 export const DEVIN_SOURCE = 'GET https://api.devin.ai/v3/organizations/consumption/daily';
 export const ZAI_SOURCE = 'queue/resources.json';
@@ -148,7 +147,7 @@ export function isoInstant(ms: number): string | null {
   return date.toISOString();
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 

@@ -25,11 +25,11 @@ function paceLaneNames(budget: Record<string, unknown>): string[] {
   return [...core, ...extra].slice(0, MAX_POOLS);
 }
 
-export interface PaceSnapshot { v: 1; asOf: string | null; pools: PaceRow[];
+interface PaceSnapshot { v: 1; asOf: string | null; pools: PaceRow[];
   /** Per-pool runway verdict and suggested share of new work (`phm fleet pools --json`), from the same readings. */
   shares: PoolShareSnapshot }
 
-export interface PaceTargetInput {
+interface PaceTargetInput {
   usedPercent: number; hoursLeft: number; burnPerHour: number; running: number;
   hardCap: number; load1: number; ncpu: number; loadMax: number;
 }
