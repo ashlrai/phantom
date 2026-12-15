@@ -116,6 +116,7 @@ describe('usage shared guards, rounding, duration, and status helpers', () => {
     expect(isCodexHomePath('/Users/alice/.codex')).toBe(true);
     expect(isCodexHomePath('/Users/alice/.codex-2/auth.json')).toBe(true);
     expect(isCodexHomePath('.codex/sessions')).toBe(true);
+    expect(isCodexHomePath('C:\\Users\\alice\\.CODEX-2\\auth.json')).toBe(true);
     expect(isCodexHomePath('/Users/alice/.ashlr-runs/codex-personal')).toBe(false);
 
     expect(absolutePathOrUndefined('/tmp/runs')).toBe('/tmp/runs');

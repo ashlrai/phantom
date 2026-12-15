@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { hostname } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { validCap, validId } from '../core/drive/nodes/state.js';
 import { readNodeCapacity } from '../core/drive/nodes/capacity.js';
@@ -10,6 +10,7 @@ import { callNodeSsh, sshApprovalStep, validSshHost } from '../core/drive/nodes/
 import { probeNodeLanes, runNodeWorker } from '../core/drive/nodes/worker.js';
 import { installedAgentClis } from '../core/drive/nodes/provider-binary.js';
 import { poolJoinCapsHint, poolJoinCapsNote, poolJoinReadinessNote } from '../core/drive/nodes/pool-readiness.js';
+import { rememberPoolNode } from '../core/pools/nodes.js';
 
 export function hasNodePool(): boolean { return existsSync(join(ashlrHome(), 'node-pool', 'config.json')); }
 
@@ -74,7 +75,8 @@ function poolNodeLive(config: PoolConfig): boolean {
       (entry as { live?: unknown }).live === true);
   } catch { return false; }
 }
-async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown }> {
+async function readRequest(): Promise<NodeRpcRequest | { kind: 'replica'; report?: unknown } |
+  import('../core/pools/session-service.js').PoolSessionsRpc> {
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of process.stdin) {
@@ -226,6 +228,7 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           // comes from instead of leaving the command unrunnable.
           ...(!existing ? ['The worker needs a reviewed host-owned runner — build the wrapper per docs/NODES.md (Reference runner), then pass its absolute path to --runner.'] : []),
         ];
+        if (!rememberPoolNode(homedir(), config.node)) notes.push('Refresh the pool inventory with phm pools discover.');
         emit({ schemaVersion: 1, command: verb, registered: true, role: config.role, lanes, capacity,
           ready: !capacity.held && lanes.length > 0,
           // Same field name and meaning as the standalone join's reply:
@@ -277,6 +280,11 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       if (request?.kind === 'replica') {
         const { serveFleetReplica } = await import('../core/fleet/fleet-replica.js');
         emit(await serveFleetReplica(request));
+        return 0;
+      }
+      if (request?.kind === 'pool-sessions') {
+        const { servePoolSessions } = await import('../core/pools/session-service.js');
+        emit(await servePoolSessions(request, { home: homedir() }));
         return 0;
       }
       const config = readPoolConfig();
@@ -381,6 +389,10 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
       }
     }
     const result = callPool(config, verb, args);
+    const joinedNode = result.result['nodeId'];
+    if (verb === 'join' && !result.demoted && result.result['session'] && typeof joinedNode === 'string') {
+      rememberPoolNode(homedir(), joinedNode);
+    }
     emit({ schemaVersion: 1, command: verb, active: result.active, epoch: result.epoch, demoted: result.demoted, ...result.result,
       ...(verb === 'status' ? { capacity: readNodeCapacity() } : {}) });
     return result.demoted ? 1 : 0;
