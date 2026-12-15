@@ -264,22 +264,36 @@ os.execv(command[0], command)
     def test_group_cancel_terminates_foreground_and_descendant(self):
         ready = self.home / "ready"
         code = """
-import pathlib, signal, subprocess, sys
+import os, pathlib, signal, subprocess, sys
 child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-def stop(*args):
-    child.wait(timeout=2)
-    sys.exit(0)
-signal.signal(signal.SIGTERM, stop)
-pathlib.Path(sys.argv[1]).write_text(str(child.pid))
+# Trap SIGTERM so only the group-wide signal can stop the descendant. Exit directly:
+# a nested child.wait() here cannot take Popen's non-reentrant waitpid lock while the
+# main thread is blocked in child.wait(), so it would stall for its whole timeout.
+signal.signal(signal.SIGTERM, lambda *args: sys.exit(0))
+# Publish atomically: the cancel predicate fires as soon as the file exists.
+tmp = pathlib.Path(sys.argv[1] + ".tmp")
+tmp.write_text(str(child.pid))
+os.replace(tmp, sys.argv[1])
 child.wait()
 """
+        # Generous deadline: interpreter startup is slow on loaded runners and the
+        # ready file, not the clock, is what triggers the cancel.
         _, reason, confirmed = bridge.supervise([sys.executable, "-c", code, str(ready)], self.ws,
                                                {}, "prompt", subprocess.DEVNULL,
-                                               time.monotonic() + 5, ready.exists)
+                                               time.monotonic() + 60, ready.exists)
         self.assertTrue(confirmed)
         self.assertEqual(reason, "cancelled")
+        pid = int(ready.read_text())
+        # The orphaned descendant is reaped by init, which can lag on a busy host.
+        gone = time.monotonic() + 10
+        while time.monotonic() < gone:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
         with self.assertRaises(ProcessLookupError):
-            os.kill(int(ready.read_text()), 0)
+            os.kill(pid, 0)
 
     def test_uncertain_exit_is_held(self):
         with patch.object(bridge, "exists_group", return_value=True), patch.object(bridge, "stop_group", return_value=False):

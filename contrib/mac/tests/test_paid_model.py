@@ -11,7 +11,7 @@ LAUNCHER = pathlib.Path(__file__).resolve().parents[1] / 'host-integration/launc
 class PaidModelTest(unittest.TestCase):
     def resolve(self, models, pool, tier):
         source = LAUNCHER.read_text()
-        start = source.index('case $POOL in codex-local)')
+        start = source.index('case $POOL in\n  codex-local) FAM=codex-local;')
         end = source.index('# RQ-SEC-RUNLOG-SCRUB:', start)
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
