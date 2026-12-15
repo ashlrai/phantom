@@ -27,39 +27,41 @@ function PoolBar({ row }: { row: PoolRow }) {
 /** The stored readings of every pool's window, as the board last read them; `pools` is empty until the read answers. */
 export interface PoolWindows { read: WindowRead; now: number; pools: readonly PoolUsageSeries[] }
 
-export function PoolItem({ row, view, windows }: { row: PoolRow; view: Pick<PoolsViewV1, 'generatedAt'>; windows?: PoolWindows }) {
+export function PoolItem({ row, view, windows, stale = false }: { row: PoolRow; view: Pick<PoolsViewV1, 'generatedAt'>; windows?: PoolWindows; stale?: boolean }) {
   const pace = reservePace(row);
   const facts = poolFacts(row, view, localTime);
   // Focusable from code only: the Runway line above the cards puts the keyboard here when a pool's name is chosen.
-  return <li className={styles.row} data-board-card data-pool={row.id} tabIndex={-1} data-risk={row.wasteRisk} data-group={poolGroup(row)} aria-label={`${row.id} pool`}>
+  return <li className={styles.row} data-board-card data-pool={row.id} tabIndex={-1} data-risk={stale ? 'unknown' : row.wasteRisk} data-group={stale ? 'unknown' : poolGroup(row)} aria-label={`${row.id} pool`}>
     <div className={styles.head}>
       <span className={styles.name}>
         <ProviderBadge of={row.id} iconOnly size={14} />
         <strong>{row.id}</strong>
         <span className={styles.tag}>{row.windowHours ? `${row.windowHours} h plan` : KIND_WORD[row.kind]}</span>
-        {row.held === true ? <span className={styles.tag} data-held>held</span> : null}
+        {!stale && row.held === true ? <span className={styles.tag} data-held>held</span> : null}
       </span>
       {/* The words carry the state; the mark before them only repeats it. */}
-      <span className={styles.summary}>{row.summary}</span>
+      <span className={styles.summary}>{stale ? 'Current reading unavailable.' : row.summary}</span>
     </div>
-    {/* Only a plan window is a share of something: a credit balance or an unmetered lane gets no bar. */}
-    {row.kind === 'subscription' ? <p className={styles.pace} data-over={pace.verdict === 'over' || undefined}>{pace.line}</p> : null}
-    {row.kind === 'subscription' ? <PoolBar row={row} /> : null}
-    {row.kind === 'subscription' && windows ? <PoolWindow row={row} read={windows.read} now={windows.now} series={windows.pools.find(series => series.pool === row.id)} /> : null}
-    {facts.length > 0 ? <dl className={styles.facts}>{facts.map(fact => <div key={fact.label} className={styles.fact}>
-      <dt>{fact.label}</dt>
-      <dd data-unknown={fact.value === null || undefined}>{fact.value ?? 'unknown'}</dd>
-      {fact.note ? <dd className={styles.note}>{fact.note}</dd> : null}
-    </div>)}</dl> : null}
-    {row.scopes.length > 0 ? <ul className={styles.scopes} aria-label={`${row.id} ${row.windowHours ? 'additional windows' : 'windows by model'}`}>{row.scopes.map(scope => {
-      const name = scopeName(scope.id);
-      return <li key={scope.id}>
-        <span>{name}</span>
-        <div className={styles.track} data-unknown={scope.usedPct === null || undefined} role="img" aria-label={`${name}: ${scope.usedPct === null ? 'usage unknown' : `${scope.usedPct}% used`}`}>
-          {scope.usedPct === null ? null : <span className={styles.scopeFill} style={{ width: `${scope.usedPct}%` }} />}
-        </div>
-        <span className={styles.scopeLine}>{scopeLine(scope)}</span>
-      </li>;
-    })}</ul> : null}
+    {!stale ? <>
+      {/* Only a plan window is a share of something: a credit balance or an unmetered lane gets no bar. */}
+      {row.kind === 'subscription' ? <p className={styles.pace} data-over={pace.verdict === 'over' || undefined}>{pace.line}</p> : null}
+      {row.kind === 'subscription' ? <PoolBar row={row} /> : null}
+      {row.kind === 'subscription' && windows ? <PoolWindow row={row} read={windows.read} now={windows.now} series={windows.pools.find(series => series.pool === row.id)} /> : null}
+      {facts.length > 0 ? <dl className={styles.facts}>{facts.map(fact => <div key={fact.label} className={styles.fact}>
+        <dt>{fact.label}</dt>
+        <dd data-unknown={fact.value === null || undefined}>{fact.value ?? 'unknown'}</dd>
+        {fact.note ? <dd className={styles.note}>{fact.note}</dd> : null}
+      </div>)}</dl> : null}
+      {row.scopes.length > 0 ? <ul className={styles.scopes} aria-label={`${row.id} ${row.windowHours ? 'additional windows' : 'windows by model'}`}>{row.scopes.map(scope => {
+        const name = scopeName(scope.id);
+        return <li key={scope.id}>
+          <span>{name}</span>
+          <div className={styles.track} data-unknown={scope.usedPct === null || undefined} role="img" aria-label={`${name}: ${scope.usedPct === null ? 'usage unknown' : `${scope.usedPct}% used`}`}>
+            {scope.usedPct === null ? null : <span className={styles.scopeFill} style={{ width: `${scope.usedPct}%` }} />}
+          </div>
+          <span className={styles.scopeLine}>{scopeLine(scope)}</span>
+        </li>;
+      })}</ul> : null}
+    </> : null}
   </li>;
 }
