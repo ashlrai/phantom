@@ -2213,7 +2213,7 @@ function resumeHostedReleaseTrain(): void {
 async function setKillSwitch(on: boolean): Promise<number> {
   try {
     const { setKill } = await import('../core/sandbox/policy.js');
-    const result = setKill(on);
+    const result = setKill(on, { actor: 'mason', via: on ? 'fleet kill' : 'fleet resume' });
     // Keep older void-returning test doubles working while requiring the real
     // structured result to confirm both persistence and quiescence.
     if (result !== undefined && (!result.ok || !result.quiesced)) {

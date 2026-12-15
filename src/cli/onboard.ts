@@ -238,7 +238,7 @@ export async function rollback(repo: string, opts: { kill: boolean; json?: boole
   const wasEnrolled = unenrollResults.some(({ result }) => result.ok && result.changed !== false);
 
   // 3. Opt-in: pause ALL autonomy in the same step (H6-audited kill:on).
-  const killResult = opts.kill ? setKill(true) : null;
+  const killResult = opts.kill ? setKill(true, { actor: 'mason', via: 'onboard --kill' }) : null;
 
   // Nothing was enrolled here, nothing was left to sweep and no stop was
   // asked for: the rollback did nothing, so refuse rather than report success

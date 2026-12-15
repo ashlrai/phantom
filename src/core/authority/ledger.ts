@@ -64,7 +64,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
-import { FLEET_ACTORS, type FleetActor } from '../fleet/fleet-types.js';
+import { FLEET_ACTORS } from '../fleet/fleet-types.js';
 import { fsyncDirectory } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { canonicalJson } from './canonical-json.js';
@@ -76,6 +76,7 @@ import {
   STANDING_GRANT_PATTERNS,
   type AutonomySwitch,
   type GrantPauseCode,
+  type LedgerActor,
   type LedgerAppendInput,
   type LedgerAppendResult,
   type LedgerEntry,
@@ -121,7 +122,7 @@ const FULL_REVERIFY_INTERVAL_MS = 60 * 60 * 1000;
 const RECENT_HASHES = 512;
 const ENTRY_KEYS = ['v', 'seq', 'at', 'actor', 'grantId', 'repo', 'prevHash', 'hash', 'kind', 'data'] as const;
 const KIND_SET: ReadonlySet<string> = new Set(LEDGER_EVENT_KINDS);
-const ACTOR_SET: ReadonlySet<string> = new Set(FLEET_ACTORS);
+const ACTOR_SET: ReadonlySet<string> = new Set<string>([...FLEET_ACTORS, 'unknown']);
 const GRANT_ID_RE = STANDING_GRANT_PATTERNS.grantId;
 const ISO_RE = STANDING_GRANT_PATTERNS.isoInstant;
 const SHA_RE = STANDING_GRANT_PATTERNS.sha256Hex;
@@ -897,7 +898,7 @@ function writeEntry(
   open: OpenLedger,
   kind: LedgerEventKind,
   data: Record<string, unknown>,
-  actor: FleetActor,
+  actor: LedgerActor,
   grantId: string | null,
   repo: string | null,
 ): LedgerEntry {

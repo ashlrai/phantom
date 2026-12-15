@@ -635,8 +635,13 @@ export interface LedgerPayloads {
    */
   'grant:surface-carried': { grantId: string; surfaceDigest: string; version: string; revision: string };
   'switch:changed': { from: AutonomySwitch; to: AutonomySwitch; requested: AutonomySwitch; reason: string };
-  'kill:on': { reason: string };
-  'kill:off': { reason: string };
+  /**
+   * `via`/`pid`/`ppid`/`parentCommand` are written by `setKill` (the sentinel
+   * path outside the clamp): who toggled KILL and from which process. The
+   * parent is a command basename only, never arguments or environment.
+   */
+  'kill:on': KillLedgerData;
+  'kill:off': KillLedgerData;
   'rollout:advanced': {
     grantId: string;
     fromStageId: string;
@@ -727,12 +732,23 @@ export const LEDGER_EVENT_KINDS = keyList<LedgerPayloads>({
   note: true,
 });
 
+/** A ledger actor: a fleet actor, or `unknown` when a KILL toggle could not be attributed. */
+export type LedgerActor = FleetActor | 'unknown';
+
+export interface KillLedgerData {
+  reason: string;
+  via?: string;
+  pid?: number;
+  ppid?: number;
+  parentCommand?: string;
+}
+
 export interface LedgerEntryBase {
   v: 1;
   /** 0-based, contiguous. */
   seq: number;
   at: string;
-  actor: FleetActor;
+  actor: LedgerActor;
   /** The standing grant in force when written; null = none. */
   grantId: string | null;
   /** nameWithOwner when the event concerns one repo; null otherwise. */
@@ -750,7 +766,7 @@ export type LedgerEntry = { [K in LedgerEventKind]: LedgerEntryOf<K> }[LedgerEve
 export interface LedgerAppendInput<K extends LedgerEventKind> {
   kind: K;
   data: LedgerPayloads[K];
-  actor: FleetActor;
+  actor: LedgerActor;
   grantId: string | null;
   repo: string | null;
 }

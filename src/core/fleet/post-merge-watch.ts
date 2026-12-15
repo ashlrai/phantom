@@ -1574,7 +1574,7 @@ function defaultPostMergeWatchDeps(): PostMergeWatchDeps {
 /** Stop = `~/.ashlr/KILL` (the same sentinel `ashlr stop` and the Command Stop button write). */
 export function armGlobalSoftKill(reason: string): { ok: boolean; changed: boolean; reason: string } {
   const wasOn = killSwitchOn();
-  const r = setKill(true, { waitMs: 1_000 });
+  const r = setKill(true, { waitMs: 1_000, actor: 'post-merge-watch', via: 'post-merge-watch', reason });
   // The sentinel is installed BEFORE setKill waits for quiescence, so
   // "armed" is the readback, not r.ok (which also requires the fence).
   const on = killSwitchOn();
