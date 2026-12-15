@@ -55,10 +55,12 @@ describe('UsageResourcesPanel', () => {
     await screen.findByRole('list');
     for (const id of ['zai', 'agy', 'gemini-workspace', 'local', 'stacksync']) {
       const cell = document.querySelector(`[data-resource="${id}"]`)!;
+      const { label } = USAGE_RESOURCES.find((resource) => resource.id === id)!;
+      expect(within(cell as HTMLElement).getByText(label)).toBeInTheDocument();
       expect(within(cell as HTMLElement).getByText('No reader yet')).toBeInTheDocument();
       expect(within(cell as HTMLElement).queryByRole('meter')).toBeNull();
-      // No measured-looking figure may appear: no amounts, no percentages.
-      expect(cell.textContent).not.toMatch(/\d/);
+      // The product label can name a quota window even without a reading.
+      expect(cell.textContent!.replace(label, '')).not.toMatch(/\d/);
     }
   });
 
