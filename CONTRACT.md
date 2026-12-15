@@ -6625,7 +6625,19 @@ citation the projection exposes (the unified inbox's `claim-drift`
 source applies the same rule, where `--job` never matches) and its
 `state` verdict describes the agent's whole claim surface, so a job
 filter cannot narrow the items without reporting a job-scoped VERIFIED
-the stores never proved. `jobs` reports the open feed jobs
+the stores never proved. `workClaims` is the agent's expired-unsettled
+rows of the durable work-claim journal - the same
+`listBusWorkClaims({state:'expired', owner})` read `agents bus work claims
+--state expired --owner <agent>` serves, at the digest's frozen instant -
+as `{status:'ok', source, claims, matched, truncated, owner,
+messageSkipped?}` or `{status:'unavailable'}`; `claims` lists only live
+leases, so a lease that lapsed without `complete`/`release` shows only
+here. Rows are `BusWorkClaimRow`, newest first, capped at 20 with
+`matched` the filtered total. The journal read's own filters apply (`job`,
+`key`, `bodyKind`, `from`/`excludeFrom`, `channel`, `topic`, `priority`,
+`since`/`before` on the claimed envelope's `receivedAt`, `contains`, `id`,
+`with`); `result`, `thread`, `inReplyTo` and `diverged` leave it whole.
+`jobs` reports the open feed jobs
 (`BUS_FEED_OPEN_STATUSES`, at least one claim key, newest 50 of `open`) as
 `BusWorkMineJob` (`BusWorkFeedJob` — so it carries the feed's `postId`/`statusId`
 envelope citations and any `work.result` report — plus `addressed`, `announced`, `freeKeys`,
