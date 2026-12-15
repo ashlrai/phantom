@@ -44,13 +44,41 @@ import {
 
 const MAX_BYTES = 1024 * 1024;
 const CADENCE_FACTOR = 3;
-const MIN_AGE_S = 300;
-const MAX_AGE_S = 1800;
+const MIN_AGE_S = 1800;
+const MAX_AGE_S = 7200;
 /** pool_usage.py runs every 180 s (its generated_by says so; the doc has no cadence_s field). */
 const POOL_USAGE_CADENCE_S = 180;
 /** resource_pool.py's launchd interval. */
 const RESOURCE_POOL_CADENCE_S = 300;
 const POOLS_BALANCE_CADENCE_S = 600;
+/** Org credits are re-read from the admin APIs about every 15 minutes: live for three reads. */
+const ORG_CREDIT_FRESH_S = 45 * 60;
+/**
+ * How old a reading may be before it is stale, per pool, from each reader's real refresh
+ * cadence (pool_usage.py's own fresh_s where it sets one). Age is measured from the reading's
+ * own observed_at; the 3-minute document stamp says nothing about when a number was read.
+ */
+const DEFAULT_POOL_FRESH_S = 30 * 60;
+const POOL_FRESH_S: Readonly<Record<string, number>> = {
+  'claude-max': 2 * 3600,         // broker rate-limit headers, refreshed when the broker runs; a weekly limit moves slowly
+  codex: 2 * 3600,                // codex app-server rate limits, read per session
+  'claude-duet': 90 * 60,         // duet_usage_reader.py fresh_s 5400 (claude.ai usage OCR)
+  'google-ultra': 30 * 60,        // agy usage, each pool-usage tick
+  'antigravity-claude-gpt': 30 * 60,
+  'anthropic-org': ORG_CREDIT_FRESH_S,
+  'openai-org': ORG_CREDIT_FRESH_S,
+  devin: 2 * 3600,                // devin_local_reader.py fresh_s 7200
+  'glm-lite': 3600,
+  'grok-bot': 6 * 3600,
+  local: 30 * 60,
+};
+export function poolFreshS(poolId: string): number {
+  return POOL_FRESH_S[poolId] ?? DEFAULT_POOL_FRESH_S;
+}
+function poolStaleAfter(pool: { id: string; observedAt: string | null; writerStale: boolean }): string | null {
+  if (pool.writerStale || !pool.observedAt) return null;
+  return new Date(Date.parse(pool.observedAt) + poolFreshS(pool.id) * 1000).toISOString();
+}
 /**
  * Claude Duet's weekly promotional credit. The live spend, the 24-hour cap and the
  * reset come from pool_usage.py (duet_usage_reader.py reads claude.ai Settings >
@@ -79,10 +107,19 @@ function iso(value: unknown): string | null {
 }
 const clampPct = (value: number): number => Math.min(100, Math.max(0, value));
 
-/** Max reading age for a source cadence: 3 × cadence, clamped to 5–30 minutes. */
+/**
+ * Max reading age for a source cadence: 3 × cadence, clamped to 30 min–2 h. The floor is
+ * 30 minutes, not the 3-minute writer's 9: launchd writers run late on a loaded Mac, and a
+ * reading that is 8 minutes old must never read as stale.
+ */
 export function maxReadingAgeS(cadenceS: number | null): number {
   const cadence = cadenceS !== null && cadenceS > 0 ? cadenceS : POOL_USAGE_CADENCE_S;
   return Math.min(MAX_AGE_S, Math.max(MIN_AGE_S, CADENCE_FACTOR * cadence));
+}
+
+function balanceStaleAfter(readAt: string | null, cadenceS: number | null): string | null {
+  if (!readAt) return null;
+  return new Date(Date.parse(readAt) + Math.max(ORG_CREDIT_FRESH_S, maxReadingAgeS(cadenceS)) * 1000).toISOString();
 }
 
 function staleAfterOf(at: string | null, cadenceS: number | null): string | null {
@@ -269,7 +306,7 @@ function windowRow(ctx: Ctx, poolId: string, id: string, brand: string, title: s
     observedAt: reading.observedAt, staleAfter: reading.staleAfter, source: reading.source }));
   if (pool && pool.remainingPct !== null) {
     candidates.push({ leftPercent: clampPct(pool.remainingPct), resetsAt: pool.resetAt, observedAt: pool.observedAt,
-      staleAfter: pool.writerStale ? null : staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S), source: pool.source });
+      staleAfter: poolStaleAfter(pool), source: pool.source });
   }
   const best = freshestCandidate(candidates, ctx.now);
   const meter: ResourceMeter | null = best ? { unit: 'percent', leftPercent: best.leftPercent, remaining: null, limit: null } : null;
@@ -303,8 +340,8 @@ function creditRow(ctx: Ctx, balanceId: string, poolId: string, id: string, bran
   const hasReading = remaining !== null && limit !== null && limit > 0;
   const observedAt = balance ? balance.readAt : pool?.observedAt ?? null;
   const staleAfter = !hasReading ? null : balance
-    ? staleAfterOf(balance.readAt, ctx.balanceCadence)
-    : pool && !pool.writerStale ? staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S) : null;
+    ? balanceStaleAfter(balance.readAt, ctx.balanceCadence)
+    : pool ? poolStaleAfter(pool) : null;
   const expiresAt = balance?.expiresAt ?? null;
   const resetsAt = balance?.resetAt ?? pool?.resetAt ?? null;
   return {
