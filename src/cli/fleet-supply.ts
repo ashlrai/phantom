@@ -1,6 +1,7 @@
 /** Read-only: counts what each batch did in the last 24 h, per hour; with --lane and --n it suggests READY queue lines, with --contributor it lists open starter work for an outside contributor. Never changes dispatch or merge authority. */
 import { readTaskCheckJobs, skipKindOf, taskBatch, type TaskCheckReader } from './fleet-task-check.js';
 import { ledgerEventName, ledgerPhase, ledgerPrUrl, ledgerRows } from '../core/fleet/empty-cause.js';
+import { ledgerRowOutcome } from '../core/fleet/jobs-ledger-dialect.js';
 import { FLEET_SUPPLY_DESCRIPTION } from '../core/fleet/supply-help.js';
 
 const usage = 'Usage: ashlr fleet supply [--json] | fleet supply --lane <lane> --n <N> [--json] | fleet supply --contributor [--n <N>] [--skip <n>] [--json]';
@@ -58,25 +59,24 @@ const empty = (): SupplyCounts => ({ launch: 0, skipped_empty: 0, precheck_skip:
 
 /** Which counts one metrics row adds to. Reads the jobs ledger's full dialect
  * (event|type|kind, phase|state|outcome|status|result|conclusion, the jobId
- * alias and every timestamp/PR-link spelling) through the shared empty-cause
- * readers, so reconciler and PUBLISHED rows count like the dispatcher's own. */
+ * alias and every timestamp/PR-link spelling) through empty-cause and
+ * jobs-ledger-dialect (`ledgerRowOutcome`), so reconciler terminal verdicts
+ * take precedence over copied publish state and plain publish claims without
+ * a reconciler source never establish a merge. */
 function classify(row: Record<string, unknown>): Count[] {
   const event = ledgerEventName(row);
   const phase = ledgerPhase(row);
+  const outcome = ledgerRowOutcome(row);
   const hit: Count[] = [];
   if (event === 'launch' || phase === 'LAUNCH') hit.push('launch');
   const skip = skipKindOf(row);
   if (skip !== null) hit.push(skip);
   // A publish claim — the publish event or a PUBLISHED phase — carrying a PR
-  // link is a PR opened. A resolved phase on a publish-spelled row is the
+  // link is a PR opened. A resolved outcome on a publish-spelled row is the
   // reconciler's verdict on an already-open PR, never a fresh open.
-  const resolved = phase === 'MERGED' || phase === 'CLOSED';
+  const resolved = outcome === 'MERGED' || outcome === 'CLOSED';
   if (!resolved && (event === 'publish' || phase === 'PUBLISHED') && ledgerPrUrl(row) !== null) hit.push('pr_opened');
-  // Merge evidence is the terminal phase on any event spelling — the
-  // metrics-outcomes reconciler keeps the publish row's event (or none)
-  // while swapping in MERGED — or a bare `merged` event name, the same read
-  // queue/job-outcomes' outcomeState makes.
-  if (phase === 'MERGED' || (phase === null && event === 'merged')) hit.push('merged');
+  if (outcome === 'MERGED') hit.push('merged');
   return hit;
 }
 
