@@ -9,8 +9,17 @@
 # Secret-scan configuration: owner-reviewed, kept above the generated block so regeneration preserves it.
 /.gitleaks.toml @masonwyatt23
 /.gitleaksignore @masonwyatt23
+/test/improve-counterfactual-pass-backlog.test.ts @masonwyatt23
+/test/improve-counterfactual-pass-journal.test.ts @masonwyatt23
+/test/improve-experiment-policy-apply-pass-journal.test.ts @masonwyatt23
+/test/improve-experiment-routing-apply.test.ts @masonwyatt23
+/test/improve-experiment-stamp-pass-backlog.test.ts @masonwyatt23
+/test/improve-experiment-stamp-pass-journal.test.ts @masonwyatt23
+/test/improve-pr-rating-pass-backlog.test.ts @masonwyatt23
+/test/improve-pr-rating-pass-journal.test.ts @masonwyatt23
 /test/intent-merge-receipt-recovery-151.test.ts @masonwyatt23
 /test/merge-plan-preservation-167.test.ts @masonwyatt23
+/test/router-tune-sync.test.ts @masonwyatt23
 # Generated from src/core/authority/protected-paths.ts — the fleet's owner lane (SPEC-310B §2 G1).
 # The ashlr-fleet App is never a code owner, so every path below needs the owner's review on GitHub too.
 # ci-config: CI configuration decides which checks guard the default branch; only Mason changes it
