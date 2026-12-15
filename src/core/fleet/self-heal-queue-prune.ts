@@ -102,7 +102,7 @@ export interface MarkMergedQueueLinesOptions {
 
 const QUEUE_LINE_RE = /^(-\s+)([A-Z][A-Z0-9-]*)(?=\s+\S)/;
 const PR_URL_SHAPE = /^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9_.-]{1,100}\/pull\/[1-9][0-9]{0,9}$/i;
-const PR_FIELD_RE = /(?:^|[^A-Za-z0-9_])PR=(https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9_.-]{1,100}\/pull\/[1-9][0-9]{0,9})/gi;
+const PR_FIELD_RE = /(?:^|\s)PR=(\S*)/gi;
 const TERMINAL_LINE_STATUSES = new Set(['DONE', 'CANCELLED']);
 const TERMINAL_PR_STATES = new Set(['merged', 'closed']);
 
@@ -146,8 +146,8 @@ function ghPrStatesFromCache(parsed: unknown): Map<string, string> | null {
 }
 
 /**
- * Rewrite `- <STATUS>` queue lines to `- DONE` when every `PR=` field on the
- * line resolves to a PR whose cached state is merged or closed. Only the
+ * Rewrite `- <STATUS>` queue lines to `- DONE` when every whitespace-delimited
+ * `PR=` field resolves to a PR whose cached state is merged or closed. Only the
  * status token changes — comments, blank lines, ordering, ids, metadata and
  * unknown fields survive byte-identically, and lines already in a terminal
  * status (DONE/CANCELLED) are never rewritten. A missing queue is not an
@@ -178,12 +178,10 @@ export function markMergedQueueLinesDone(
       if (!match) return line;
       scanned += 1;
       if (TERMINAL_LINE_STATUSES.has(match[2]!)) return line;
-      const prs = new Set<string>();
-      for (const field of line.matchAll(PR_FIELD_RE)) prs.add(field[1]!.toLowerCase());
-      if (prs.size === 0) return line;
-      for (const url of prs) {
-        if (!TERMINAL_PR_STATES.has(states.get(url) ?? '')) return line;
-      }
+      const prs = Array.from(line.matchAll(PR_FIELD_RE), (field) => canonicalPrUrl(field[1]));
+      if (prs.length === 0 || prs.some((url) =>
+        url === null || !TERMINAL_PR_STATES.has(states.get(url) ?? ''),
+      )) return line;
       marked += 1;
       return `${match[1]!}DONE${line.slice(match[1]!.length + match[2]!.length)}`;
     });
