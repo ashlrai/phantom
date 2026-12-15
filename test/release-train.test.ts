@@ -10,7 +10,7 @@ import * as remoteTags from '../src/core/release/remote-git-backlog.js';
 import {
   admitCiRun, allowReleasePrDispatch, assertReleaseWrite, buildTrain, cadenceMinutesFromEnv, cappedCadenceMinutes, DEFAULT_CADENCE_MINUTES, docsCarriersSynced, ENQUEUE_PULL_REQUEST,
   judgeRequiredChecks, releaseHeadBranch, releaseWriteUsesAppToken, TRAIN_JOB_CHECK_NAME,
-  enqueueReleasePullRequest, hostedTrainGate, isMissingTagRef, isReleasePleaseCommit,
+  enqueueReleasePullRequest, hostedTrainGate, isMissingTagRef, isTransientGithubFailure, isReleasePleaseCommit,
   successorTagConflict, refusePublishIfSuccessorConflict, publishRunFromAttestation, finalizeRetryDecision,
   finalizeRunIdentity, listFinalizeRuns, finalizeRunsQuery,
   RELEASE_GATE_RECEIPT, releaseGateReceipt,
@@ -1448,6 +1448,20 @@ describe('release train', () => {
     expect(() => assertReleaseWrite({ method: 'POST', path: 'graphql', body: { query: UPDATE_PULL_REQUEST_BRANCH, variables: { pullRequestId: 'PR_kwDO_test', expectedHeadOid: 'bad' } } })).toThrow('refusing release branch sync');
     expect(() => assertReleaseWrite({ method: 'POST', path: 'graphql', body: { query: 'mutation{mergePullRequest{clientMutationId}}', variables: { pullRequestId: 'PR_kwDO_test' } } })).toThrow('refusing release write');
     expect(() => assertReleaseWrite({ method: 'POST', path: 'graphql', body: { query: ENQUEUE_PULL_REQUEST, variables: { pullRequestId: 'PR_kwDO_test', expectedHeadOid: pr } } })).toThrow('refusing release enqueue');
+  });
+  it('retries only empty-body gateway failures on reads and workflow dispatches', () => {
+    // Train run 49531472123 failed on the publish dispatch with gh's "unexpected end of JSON input".
+    const dispatch = 'repos/ashlrai/phantom/actions/workflows/publish-canonical-npm.yml/dispatches';
+    const empty = 'unexpected end of JSON input';
+    expect(isTransientGithubFailure('POST', dispatch, empty)).toBe(true);
+    expect(isTransientGithubFailure('POST', dispatch, 'gh: Server Error (HTTP 500)')).toBe(false);
+    expect(isTransientGithubFailure('POST', dispatch, 'gh: Forbidden (HTTP 403)')).toBe(false);
+    expect(isTransientGithubFailure('POST', 'graphql', empty)).toBe(false);
+    expect(isTransientGithubFailure('PATCH', 'repos/ashlrai/phantom/releases/1', empty)).toBe(false);
+    expect(isTransientGithubFailure('GET', 'repos/ashlrai/phantom/commits/master', empty)).toBe(true);
+    expect(isTransientGithubFailure('GET', 'repos/ashlrai/phantom/commits/master', 'gh: Bad Gateway (HTTP 502)')).toBe(true);
+    expect(isTransientGithubFailure('GET', 'repos/ashlrai/phantom/commits/master', 'gh: Not Found (HTTP 404)')).toBe(false);
+    expect(isTransientGithubFailure('GET', 'repos/ashlrai/phantom/commits/master', undefined)).toBe(false);
   });
   it('maps only a 404 on the exact version tag ref to not-tagged', () => {
     // Train runs 43861440856 and 43861554608 failed with "github GET repos/ashlrai/phantom/git/ref/tags/v3.30.35 failed"
