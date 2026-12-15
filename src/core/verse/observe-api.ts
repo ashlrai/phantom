@@ -1,5 +1,6 @@
 /**
- * GET /api/verse/observe, GET /api/verse/observe/session?id= and read-only GET /api/verse/intent.
+ * GET /api/verse/observe, GET /api/verse/observe/session?id=, read-only GET /api/verse/intent and
+ * GET /api/verse/resources/providers (the provider-grouped Resources sidebar).
  * The desktop panes read the same snapshot as `phm observe --json`.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -12,6 +13,8 @@ import { readWorldModel } from '../world/read.js';
 import { readLaneAllowance } from '../usage/lane-allowance.js';
 import { defaultResourceLiveRunsDir } from '../usage/resource-live/feed.js';
 import { readFleetResourcePlan } from '../usage/resource-live/fleet-plan.js';
+import { readProviderResources } from '../resources/provider-resources.js';
+import { PROVIDER_RESOURCES_PATH } from '../resources/provider-resources-types.js';
 
 export const OBSERVE_PATH = '/api/verse/observe';
 export const OBSERVE_SESSION_PATH = '/api/verse/observe/session';
@@ -28,7 +31,8 @@ function readResourceCapacity() {
 }
 
 export function isObservePath(path: string): boolean {
-  return path === OBSERVE_PATH || path === OBSERVE_SESSION_PATH || path === WORLD_PATH || path === INTENT_PATH;
+  return path === OBSERVE_PATH || path === OBSERVE_SESSION_PATH || path === WORLD_PATH || path === INTENT_PATH
+    || path === PROVIDER_RESOURCES_PATH;
 }
 
 function queryId(req: IncomingMessage): string | null {
@@ -69,6 +73,11 @@ export async function handleObserveApi(req: IncomingMessage, res: ServerResponse
       allowances: capacity.allowances.map(({ id, label, lane, unit, deadline_at, projected_waste_at_deadline }) =>
         ({ id, label, lane, unit, deadline_at, projected_waste_at_deadline })),
     } });
+    return true;
+  }
+  if (path === PROVIDER_RESOURCES_PATH) {
+    // Three small read-only state files per request; never throws.
+    sendJson(res, 200, await readProviderResources(defaultResourceLiveRunsDir()));
     return true;
   }
   if (path === INTENT_PATH) {
