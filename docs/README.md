@@ -75,7 +75,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Review the proposed risk-based CI path and savings model | [Frictionless merge path](https://github.com/ashlrai/phantom/blob/master/docs/ci/FRICTIONLESS-PATH.md) |
 | Replay CI test feedback and order failures first | [CI test feedback](https://github.com/ashlrai/phantom/blob/master/docs/CI-TEST-FEEDBACK.md) |
 | Inspect changed-file and test dependency relationships | [PR impact map](https://github.com/ashlrai/phantom/blob/master/docs/CI-IMPACT-MAP.md) |
-| Review agent-native CI, risk selection and post-merge metrics | [CI rightsizing proposal](https://github.com/ashlrai/phantom/blob/master/docs/strategy/CI-RIGHTSIZING.md) |
 | Measure fleet outcomes and review weekly policy suggestions | [Fleet outcome metrics](https://github.com/ashlrai/phantom/blob/master/docs/contracts/CONTRACT-FLEET-OUTCOME-METRICS.md) |
 | Explain empty jobs | [Empty jobs](https://github.com/ashlrai/phantom/blob/master/docs/EMPTY-JOBS.md) |
 | Check fleet health, starting with doctor | [Fleet health](https://github.com/ashlrai/phantom/blob/master/docs/fleet-health.md) |
@@ -96,20 +95,16 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Read one owner thread across desktop, Telegram, email, iMessage and Slack | [Owner thread](https://github.com/ashlrai/phantom/blob/master/docs/OWNER-THREAD.md) (`phm comms thread --json`) |
 | Operate Codex, Claude, Devin, Grok and Cursor apps from Phantom | [Agent app adapters](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-APPS.md) (`phm agents apps --json`) |
 | Resume a multi-turn agent session | [Agent sessions](https://github.com/ashlrai/phantom/blob/master/docs/SESSIONS.md) (`phm sessions`) |
-| Model session batching, sub-agent fan-out, warm retention and swarm work generation | [Session economics — advisory design](https://github.com/ashlrai/phantom/blob/master/docs/strategy/SESSION-ECON.md) |
 | Quarantine a flaky test only with a tracked, expiring ledger row | [Quarantine ledger](https://github.com/ashlrai/phantom/blob/master/docs/QUARANTINE-LEDGER.md) |
 | See real candidates, rejection and parent-linked improvement without model credentials | [Executable demo](DEMO.md) |
 | Understand the objective and how progress is measured | [Phantom North Star](NORTH-STAR.md) |
 | Read the historical four-pillar assistant vision | [Original Phantom vision](https://github.com/ashlrai/phantom/blob/master/docs/VISION.md) |
 | See the six irreducible core parts and what is a plugin | [Core spec](https://github.com/ashlrai/phantom/blob/master/docs/CORE-SPEC.md) |
 | Route future work toward the optimized organization architecture | [Phantom end-state architecture](https://github.com/ashlrai/phantom/blob/master/docs/strategy/ENDSTATE.md) |
-| Map org repository ownership, leverage and proposed cross-repo work | [Org repository map](https://github.com/ashlrai/phantom/blob/master/docs/strategy/ORG-REPO-MAP.md) |
-| Plan the chat-first assistant delivery sequence | [Chat-first child jobs](https://github.com/ashlrai/phantom/blob/master/docs/plans/CHAT-FIRST-NORTH-STAR.md) |
 | Separate tested firm machinery from remaining activation and integration work | [Autonomy gap map](AUTONOMY-GAP.md) |
 | Exercise signed graph execution and a deliberately lying candidate | [Firm graph fixture](FIRM-DEMO.md) |
 | Compare an enrolled planner/worker split against a frontier estimate | [Resource-pool swarm pilot](https://github.com/ashlrai/phantom/blob/master/docs/SWARM-PILOT.md) |
 | Connect autonomy research to engineering acceptance | [Autonomy engineering brief](UNIVERSE-AUTONOMY-RESEARCH.md) |
-| Compare recent factory, merge, and feedback research and pick measurable fleet jobs | [November 2026 frontier scan](https://github.com/ashlrai/phantom/blob/master/docs/research/2026-11-frontier-scan.md) |
 | Configure offline daily research queue restocking | [Research topics and restock contract](https://github.com/ashlrai/phantom/blob/master/docs/research/TOPICS.md) |
 | Generate daily frontier direction and track ideation outcomes | [Standing ideation loop](https://github.com/ashlrai/phantom/blob/master/docs/IDEATION.md) |
 | Turn research digests into scored, gated job proposals | [Research loop](https://github.com/ashlrai/phantom/blob/master/docs/RESEARCH-LOOP.md) |
@@ -118,7 +113,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Evaluate swarm coordination and recursive self-improvement experiments | [Agent swarms and RSI research](https://github.com/ashlrai/phantom/blob/master/docs/research/agent-swarms-rsi.md) |
 | Compare Phantom with current agent platforms using measurable acceptance gates | [Competitive acceptance](https://github.com/ashlrai/phantom/blob/master/docs/VERSE-COMPETITIVE-ACCEPTANCE.md) |
 | Connect a resource and make a first useful turn | [Quickstart](QUICKSTART.md) |
-| Audit fleet manifest, tag, release, registry and website versions with public reads | [Version audit](https://github.com/ashlrai/phantom/blob/master/docs/VERSION-AUDIT.md) |
 | Install Phantom locally, connect agents over MCP, upgrade and uninstall | [Self-hosting](SELF-HOSTING.md) |
 | Install companion tools separately and distinguish CLI inventory from MCP setup | [Companion setup and inspection](COMPANIONS.md) |
 | Choose chat or fleet work, understand routing and inspect results | [Automatic work](AUTOMATIC-OUTCOMES.md) |
@@ -132,7 +126,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Use the one-ask scope preflight in code | [One-ask intake boundary — source guide](https://github.com/ashlrai/phantom/blob/master/docs/ONE-ASK-INTAKE.md) |
 | Understand the current components and their boundaries | [Architecture](ARCHITECTURE.md#current-runtime-map) |
 | Follow source responsibilities, flows and extension points | [Architecture knowledge map](https://github.com/ashlrai/phantom/blob/master/docs/ARCHITECTURE-KNOWLEDGE.md) |
-| Review documentation inventory and audit coverage | [Documentation audit](https://github.com/ashlrai/phantom/blob/master/docs/DOCUMENTATION-AUDIT.md) |
 | Read the enrolled knowledge graph through a loopback-only HTTP API | [Graph HTTP API](https://github.com/ashlrai/phantom/blob/master/docs/GRAPH-HTTP.md) |
 | Look up a command, flag or topic the CLI itself prints | [CLI reference (generated, source guide)](https://github.com/ashlrai/phantom/blob/master/docs/cli.md) |
 | Configure experiments, campaigns, portfolios and artifact delivery | [Universe operator guide](ASHLR-UNIVERSE.md) |
@@ -144,7 +137,6 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Plan a persistent Linux node with local capacity limits and cloud cost estimates | [Node VM design](https://github.com/ashlrai/phantom/blob/master/docs/NODES-SANDBOX-VM.md) |
 | Configure native/local workers, quotas, the foreground queue and fleet map | [Resource Pools](RESOURCE-POOLS.md) |
 | Read pool balances into state/pools-balance.json for the router | [Pool balances](https://github.com/ashlrai/phantom/blob/master/docs/POOLS-BALANCE.md) |
-| Review EOS partner-credit inventory, costs and proposed fleet wiring | [StackSync EOS capacity plan](https://github.com/ashlrai/phantom/blob/master/docs/strategy/STACKSYNC.md) |
 | Sample local machine resources | [Machine telemetry](MACHINE-TELEMETRY.md) |
 | Review a pool's PR with another model on another pool, and decide auto-merge at the exact head SHA | [Cross-model review](https://github.com/ashlrai/phantom/blob/master/docs/CROSS-REVIEW.md) |
 | Install, join, verify, run a job, and leave a node | [Add a computer in 60 seconds](https://github.com/ashlrai/phantom/blob/master/docs/add-a-computer.md) |
@@ -193,11 +185,9 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Refresh standalone advertised model metadata through Phantom Secrets | [Model capability cache](https://github.com/ashlrai/phantom/blob/master/docs/MODELCAPS.md) |
 | Read real repository adoption signals | [Repository signals](SIGNALS.md) |
 | Record operations usage only on bridge events and inspect burn estimates and Grok cut signals | [Usage signals source guide](https://github.com/ashlrai/phantom/blob/master/docs/USAGE-SIGNALS.md) |
-| Record Grok Ultra points and inspect burn and projected runway | [Grok Ultra runway](https://github.com/ashlrai/phantom/blob/master/docs/GROK-ULTRA-RUNWAY.md) |
 | Read tokens per merged PR and merged PRs per dollar from local hop events | [Hop efficiency insights — source guide](https://github.com/ashlrai/phantom/blob/master/docs/observability/README.md) |
 | Distinguish reported run tokens from estimates, reservations and unknown totals | [Run token totals — source guide](https://github.com/ashlrai/phantom/blob/master/docs/RUN-TOKEN-PROVENANCE.md) |
 | Roll up coding pool tokens and cost by task class and merged PR | [Router cost feed — source guide](https://github.com/ashlrai/phantom/blob/master/docs/router/README.md) |
-| Compare fleet supervision, shared provider quotas, evidence handoffs and outcome learning | [Fleet architecture research — source study](https://github.com/ashlrai/phantom/blob/master/docs/strategy/RESEARCH-FLEET.md) |
 | Evaluate speculative reads, bounded parallelism and evidence-backed memory | [Research and offline experiment protocol](https://github.com/ashlrai/phantom/blob/master/docs/research/speculative-parallel-memory.md) |
 | Decide whether to give one agent the whole context window or four a quarter each | [Plan deep, execute wide](https://github.com/ashlrai/phantom/blob/master/docs/LOCAL-CONTEXT-STRATEGY.md) |
 | Finalize and publish original qualified release artifacts locally | [Releasing locally](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING-LOCALLY.md) |
@@ -291,10 +281,6 @@ roots, budgets and acceptance evidence explicit.
 The [recursive self-improvement and open fleet strategy](https://github.com/ashlrai/phantom/blob/master/docs/strategy/RECURSIVE-SELF-IMPROVEMENT-AND-OPEN-FLEET-2026-11.md)
 proposes verified improvement experiments and a public-work-only contributor fleet.
 
-The [30-day fleet strategy](https://github.com/ashlrai/phantom/blob/master/docs/strategy/FLEET-30D.md)
-ranks the delivery gaps, maps accountable roles to existing runtimes, and sets
-acceptance targets for November 14 through December 13, 2026.
-
 The [ecosystem design](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-NATIVE-ECOSYSTEM.md)
 describes federation across independent products. [Mission OS](MISSION-OS.md)
 documents mission contracts, and [runtime activation authority](RUNTIME_ACTIVATION_AUTHORITY.md)
@@ -325,13 +311,10 @@ canonical release guide for required hosted qualification and publication.
 - [Agent toolchain: Phantom's own dev tools for agents working on Phantom](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-TOOLCHAIN.md)
 - [Agent class parity: tools, context and fleet visibility per lane, worker, teammate and desktop session](https://github.com/ashlrai/phantom/blob/master/docs/PARITY.md)
 - [Agent-native Phantom quickstart](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-NATIVE-QUICKSTART.md)
-- [Ambitious Fleet OS V1](https://github.com/ashlrai/phantom/blob/master/docs/ambitious-fleet-os-v1.md)
 - [Ashlr Ecosystem Improvement Backlog](https://github.com/ashlrai/phantom/blob/master/docs/IMPROVEMENT-BACKLOG.md)
 - [Ashlr Ecosystem Map](https://github.com/ashlrai/phantom/blob/master/docs/ECOSYSTEM-MAP.md)
 - [Ashlr Foundry (v4) — the Autonomous Engineering Fleet (end-state spec)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-V4-FOUNDRY.md)
 - [Ashlr Open Fleet (v5) — the Polyglot, Self-Improving, Conducted Fleet (end-state spec)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-V5-OPEN-FLEET.md)
-- [Ashlr v3 — Local Engineering Weapon (end-state spec)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-V3-LOCAL-WEAPON.md)
-- [Ashlr v3 — Team Command Center (end-state spec)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-V3-TEAM.md)
 - [Ashlr — Reliability: failure modes & recovery](https://github.com/ashlrai/phantom/blob/master/docs/RELIABILITY.md)
 - [Autonomy authority](AUTHORITY.md)
 - [Autonomy setup](AUTONOMY-SETUP.md)
@@ -353,7 +336,6 @@ canonical release guide for required hosted qualification and publication.
 - [Harness digest contribution format](https://github.com/ashlrai/phantom/blob/master/docs/HARNESS-DIGEST-FORMAT.md)
 - [Historical release and operator reference](https://github.com/ashlrai/phantom/blob/master/docs/RELEASING-HISTORICAL.md)
 - [Hosting channel input](https://github.com/ashlrai/phantom/blob/master/docs/CHANNEL-HOST.md)
-- [Living End-State portfolio shadow](https://github.com/ashlrai/phantom/blob/master/docs/LIVING-END-STATE.md)
 - [Local inference with Phantom](https://github.com/ashlrai/phantom/blob/master/docs/LOCAL-INFERENCE.md)
 - [Local proactive-agent coordination](PROACTIVE-COORDINATION.md)
 - [Locality is not the same claim as spend](https://github.com/ashlrai/phantom/blob/master/docs/LOCALITY-VS-SPEND.md)
@@ -361,7 +343,6 @@ canonical release guide for required hosted qualification and publication.
 - [MILESTONE-CONTRACT — the Goal Loop runner](https://github.com/ashlrai/phantom/blob/master/docs/MILESTONE-CONTRACT.md)
 - [Offline native pool commissioning](RESOURCE-POOL-COMMISSIONING-CHECK.md)
 - [oMLX on the small Macs](https://github.com/ashlrai/phantom/blob/master/docs/OMLX-SMALL-MACS.md)
-- [Open-PR triage — 2026-09-22](https://github.com/ashlrai/phantom/blob/master/docs/PR-TRIAGE-2026-09.md)
 - [Overnight Autonomous Buildout — Quality Review Findings](https://github.com/ashlrai/phantom/blob/master/docs/REVIEW-FINDINGS.md)
 - [Personal meter provenance](https://github.com/ashlrai/phantom/blob/master/docs/PERSONAL-METER-PROVENANCE.md)
 - [Phantom Secrets for enrolled repositories](https://github.com/ashlrai/phantom/blob/master/docs/SECRETS-FOR-ENROLLED-REPOS.md)
@@ -371,7 +352,6 @@ canonical release guide for required hosted qualification and publication.
 - [Phantom console V2 — design language](https://github.com/ashlrai/phantom/blob/master/docs/VERSE-DESIGN-V2.md)
 - [Phantom console — real account telemetry (verified on this machine, 2026-09-19)](https://github.com/ashlrai/phantom/blob/master/docs/VERSE-TELEMETRY-V2.md)
 - [Phantom desktop: watch and steer the fleet](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOP-COMMAND-CENTER.md)
-- [Phantom efficiency roadmap](https://github.com/ashlrai/phantom/blob/master/docs/EFFICIENCY-ROADMAP.md)
 - [Phantom integrated browser](VERSE-BROWSER.md)
 - [Phantom phone gateway (operator runbook)](REMOTE-PHONE.md)
 - [Phantom plugins — authoring guide + trust model](https://github.com/ashlrai/phantom/blob/master/docs/PLUGINS.md)
@@ -383,11 +363,6 @@ canonical release guide for required hosted qualification and publication.
 - [Resident runtime under the operator's standing grant](RESIDENT-RUNTIME.md)
 - [Resource pacing core](https://github.com/ashlrai/phantom/blob/master/docs/resource-pacing.md)
 - [Roadmap — next milestones (RETIRED)](https://github.com/ashlrai/phantom/blob/master/docs/ROADMAP-NEXT.md)
-- [SPEC-DATA-ACQUISITION — Total Data Visibility for the God-View Resource Control Plane](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-DATA-ACQUISITION.md)
-- [SPEC-V6 — The Verification-First Fleet](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-V6-VERIFICATION.md)
-- [SPEC: Claude Code Usage Endpoint](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-USAGE-ENDPOINT.md)
-- [SPEC: Elite Engine Utilization](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-ELITE-ENGINE-UTILIZATION.md)
-- [SPEC: Elon Director — Autonomous Strategic Reasoning Layer (M257+)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-ELON-DIRECTOR.md)
 - [SPEC: Resource Control Plane (M250–M254)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-RESOURCE-CONTROL-PLANE.md)
 - [Seams — local-first, cloud-ready (M30)](https://github.com/ashlrai/phantom/blob/master/docs/SEAMS.md)
 - [Self-hosting Phantom](SELF-HOSTING.md)
@@ -402,7 +377,6 @@ canonical release guide for required hosted qualification and publication.
 - [ashlr pulse connect — Hub→Pulse OTLP Bridge (M62)](https://github.com/ashlrai/phantom/blob/master/docs/PULSE-BRIDGE.md)
 - [ashlr — Team Guide (2-person fleet)](https://github.com/ashlrai/phantom/blob/master/docs/TEAM.md)
 - [ashlr-hub roadmap](https://github.com/ashlrai/phantom/blob/master/docs/ROADMAP.md)
-- [ashlr-plugin Leverage Maximization Plan](https://github.com/ashlrai/phantom/blob/master/docs/PLUGIN-LEVERAGE-PLAN.md)
 - [cfg.foundry — Polyglot Backend Configuration](https://github.com/ashlrai/phantom/blob/master/docs/FOUNDRY-CONFIG.md)
 
 - [Standing lane freshness](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-LANE-FRESHNESS.md): observe slots while mirror prep waits.
@@ -423,11 +397,8 @@ canonical release guide for required hosted qualification and publication.
 
 - [Local model tuning data and evaluation](https://github.com/ashlrai/phantom/blob/master/docs/TUNE.md) — offline dataset preparation and paired evaluation.
 
-- [Rebase-wave status](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-REBASE-STATUS.md) — read-only conflict and queue coverage snapshot.
 - [Merge queue latency](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MERGE-LATENCY.md) — record observed queue transitions, inspect blocker and eligibility timing, and re-arm dropped auto-merges after transient queue failures.
 - [Merge-batch planner](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MERGE-BATCH.md) — read-only file-overlap batching of open PRs with a least-rebase-churn order.
-- [Merge-plan scoreboard](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-MERGE-PLAN.md) — read-only merges/hour, failure causes, rebase candidates and superseded-duplicate close proposals from one PR snapshot, with before/after diffs.
-- [Rebase-plan](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-REBASE-PLAN.md) — read-only conflict-to-queue wiring: clusters conflicting bridge PRs by file overlap and emits ready.tsv-ready rebase-job specs.
 
 - [Empty job reasons](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-EMPTIES.md): group recorded empty outcomes and review filler suggestions.
 
@@ -461,7 +432,6 @@ Lanes, capacity and fleet operation:
 - [Main guardian](https://github.com/ashlrai/phantom/blob/master/docs/main-guardian.md): keeping each repository's default branch green after merge.
 - [Merge identity](https://github.com/ashlrai/phantom/blob/master/docs/MERGE-IDENTITY.md): which merges came from automation and which from a person.
 - [Agent output evaluation](https://github.com/ashlrai/phantom/blob/master/docs/OUTPUT-EVAL.md): a private job, lane, model and outcome snapshot for routing analysis.
-- [Daily CI trigger plan](https://github.com/ashlrai/phantom/blob/master/docs/CI-DAILY-PLAN.md): a read-only workflow trigger report; its patch needs owner review.
 - [Cloud agent claim and return routes](https://github.com/ashlrai/phantom/blob/master/docs/CLOUD-AGENT-ROUTES.md): an off-host agent reads the work board and records a result.
 - [Branch gardener](https://github.com/ashlrai/phantom/blob/master/docs/BRANCH-GARDENER.md): a dry-run-by-default branch audit across the fleet repositories.
 - [Repository ranking](https://github.com/ashlrai/phantom/blob/master/docs/REPO-RANK.md), [Amplify](https://github.com/ashlrai/phantom/blob/master/docs/AMPLIFY.md) and the [bets lane](https://github.com/ashlrai/phantom/blob/master/docs/BETS-LANE.md): ranking repositories, the offline advisory loop over the standing objective, and the capacity share for bets.

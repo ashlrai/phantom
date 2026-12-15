@@ -2,8 +2,7 @@
 
 Status: **Phase 1 shipped** (local-first bus, claims, handoffs with approval
 gates, scoped shared context, MCP tools, `phm team` CLI). Phases 2–4 below are
-design, not shipped. This supersedes the unbuilt sync surface sketched in
-[SPEC-V3-TEAM](../SPEC-V3-TEAM.md) and extends the read-only
+design, not shipped. This supersedes the unbuilt sync surface sketched in the retired v3 team spec and extends the read-only
 [TEAM guide](../TEAM.md) / [Pulse bridge](../PULSE-BRIDGE.md).
 
 ## 1. Goal

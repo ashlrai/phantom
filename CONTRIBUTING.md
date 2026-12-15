@@ -552,13 +552,7 @@ src/
 ├── shared/        # Schemas shared by backend and console (e.g. team directory)
 └── doctor/, planning/ # Tool version probes; task triviality classifier
 test/              # Vitest suites organized by milestone
-docs/
-├── README.md      # Canonical documentation map
-├── contracts/     # CONTRACT-M<N>.md — binding interface specs per milestone
-├── SPEC-V4-FOUNDRY.md
-├── SPEC-V5-OPEN-FLEET.md
-├── SPEC-V6-VERIFICATION.md
-└── ARCHITECTURE.md
+docs/              # README.md is the canonical map; contracts/ holds CONTRACT-M<N>.md
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full module map and the autonomous loop.
