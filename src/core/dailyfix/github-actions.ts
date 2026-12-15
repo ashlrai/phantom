@@ -67,13 +67,6 @@ export interface PollResult {
   runs: WorkflowRun[];
 }
 
-/** A complete daily fix candidate: run data + failed jobs. */
-export interface DailyFixCandidate {
-  run: WorkflowRun;
-  failedJobs: FailedJob[];
-  artifact: WorkflowArtifact | null;
-}
-
 // ---------------------------------------------------------------------------
 // GitHub Actions API client
 // ---------------------------------------------------------------------------

@@ -12,9 +12,9 @@ phm fleet merge-latency --events merge-events.jsonl --record '{"repo":"ashlrai/p
 phm fleet merge-latency --events merge-events.jsonl --json
 ```
 
-Use actual observed timestamps. Identical timed lines (a replayed file or two writers) count once; the report's `duplicate_events` says how many were collapsed, and a repeated boundary at a different time stays ambiguous. Eligible means the observer saw the PR satisfy its merge requirements; this command does not determine eligibility. Blocker reasons are `required_checks`, `review`, `conflict`, `queue`, or `other`. The report retains blocker timestamps and measures eligibility-to-merge even when readiness precedes enqueue or enqueue is missing. Each measured boundary must be unique and ordered; reblocking, conflicts, closure or observed head changes after readiness make that episode unknown. Missing or ambiguous evidence stays unknown. Recording an observation never changes the queue or bypasses required checks. The JSON report is the agent interface; omit `--json` for plain words.
+Use actual observed timestamps. Eligible means the observer saw the PR satisfy its merge requirements; this command does not determine eligibility. Blocker reasons are `required_checks`, `review`, `conflict`, `queue`, or `other`. The report retains blocker timestamps and measures eligibility-to-merge even when readiness precedes enqueue or enqueue is missing. Each measured boundary must be unique and ordered; reblocking, conflicts, closure or observed head changes after readiness make that episode unknown. Missing or ambiguous evidence stays unknown. Recording an observation never changes the queue or bypasses required checks. The JSON report is the agent interface; omit `--json` for plain words.
 
-The ledger is populated automatically: each real `node scripts/merge-queue-loop.mjs cycle` pass appends the merge-queue state transitions it sampled for fleet PRs (see [QUEUE.md](QUEUE.md#merge-queue-throughput-loop)) — `eligible`, `queued` and `checks_passed` at most once per PR, `conflict` once per head, `blocked` on dominant-reason change (reason `queue` when the same head left the queue unmerged with no conflict, review or required-check blocker), `check_observed` on check-rollup change, and `auto_merge_enabled`/`auto_merge_disabled` on observed auto-merge toggles. Every row's `at` is the cycle's observation instant, a sample rather than an exact GitHub transition time; `--record` remains for manual or backfill rows, and `--no-events`/`--events` control the cycle's sink. A dry run records nothing.
+The ledger is populated automatically: each real `node scripts/merge-queue-loop.mjs cycle` pass appends the merge-queue state transitions it sampled for fleet PRs (see [QUEUE.md](QUEUE.md#merge-queue-throughput-loop)) — `eligible`, `queued` and `checks_passed` at most once per PR, `conflict` once per head, `blocked` on dominant-reason change, `check_observed` on check-rollup change, and `auto_merge_enabled`/`auto_merge_disabled` on observed auto-merge toggles. Every row's `at` is the cycle's observation instant, a sample rather than an exact GitHub transition time; `--record` remains for manual or backfill rows, and `--no-events`/`--events` control the cycle's sink. A dry run records nothing.
 
 Each `queue_timelines` row splits readiness-to-merge into `ready_to_queue_s`
 and `ready_in_queue_s` when enqueue is unique and no later than merge.
@@ -87,10 +87,7 @@ rearms a retry or bypasses required checks, reviews or merge-queue rules.
 An open PR whose recorded auto-merge request was dropped shows under
 `queue_retries`. The drop is `retryable` when the last timed transition is
 `auto_merge_disabled` after a timed `auto_merge_enabled` and the newest
-recorded blocker in that episode is `queue`. A `conflict` row or a failed
-`check_observed` with `required: true` also counts as a blocker, so a
-required-check failure seen after the queue drop is never retried as a queue
-flake. Every other cause stays with its
+recorded blocker in that episode is `queue`; every other cause stays with its
 owner (a `conflict` blocker belongs to the recut path) and a drop with no
 queue blocker is `unattributed` for a person to judge. Each PR gets at most
 three distinct `retry_requested` events ever — identical replayed lines count

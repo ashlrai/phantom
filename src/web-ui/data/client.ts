@@ -197,9 +197,3 @@ async function readRefusal(res: Response): Promise<{ detail: string; code: strin
     return { detail: '', code: null, body: null };
   }
 }
-
-/** Build the SSE URL, carrying the client proof as the query-string proof
- * EventSource can't attach as a header (see server.ts readSessionClientProof). */
-export function eventsUrl(): string {
-  return `/api/events?client=${encodeURIComponent(getReadClientProof())}`;
-}

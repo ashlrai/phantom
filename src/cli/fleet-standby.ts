@@ -35,8 +35,6 @@ export function standbyRunsDir(runsDir?: string): string {
   return runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs');
 }
 
-export const standbyUsage = usage;
-
 /** Strict flag parse shared with standby-config; null on duplicate/unknown flag or missing value. */
 export function parseStandbyFlags(
   args: readonly string[], booleanFlags: readonly string[] = ['--json'],

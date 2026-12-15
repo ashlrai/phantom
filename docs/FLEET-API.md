@@ -418,8 +418,8 @@ that agents can use (code-first, agent-native).
 
 ### Fleet status snapshot
 
-`phm fleet status-api --json` exposes the typed `FleetStatusApi` contract from
-`src/core/fleet/status-api.ts`. Its `snapshot` shares the Leader collector:
+`phm fleet status-api --json` exposes the JSON contract returned by
+`fleetStatusApi` in `src/core/fleet/status-api.ts`. Its `snapshot` shares the Leader collector:
 per-lane running and queued counts, fleet totals, 24-hour merge counts and
 guardian health. Queue observations expire after 60 seconds; guardian tables
 expire after 30 minutes. Unknown counts are `null`, measured zero stays `0`, and

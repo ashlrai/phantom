@@ -83,7 +83,6 @@ export const GROK_SOURCE = 'queue/ultra.reading.json';
 export const OPENAI_PROMO_EXPIRES_AT = '2026-12-31T23:59:59-05:00';
 export const ANTHROPIC_PROMO_EXPIRES_AT = '2026-12-23T19:00:00-05:00';
 export const PROMO_GRANT_USD = 200;
-export const ANTHROPIC_STATED_MONTHLY_LIMIT_USD = 500;
 /** Spend must stay below the grant by this share before an attestation can confirm. */
 export const PROMO_SPEND_MARGIN = 0.05;
 export const ATTEST_FILE = 'pools-attest.json';
@@ -100,11 +99,6 @@ export interface PoolAttestation {
   valid_until: string;
   promo_usd: number;
 }
-
-export const PAYMENT_METHOD_SURFACES = {
-  'openai-org-promo': 'https://platform.openai.com/settings/organization/billing/overview',
-  'anthropic-org-promo': 'https://console.anthropic.com/settings/billing',
-} as const;
 
 export interface PoolBalanceRow {
   pool: string;
