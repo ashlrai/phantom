@@ -10,6 +10,7 @@ import { parse } from 'yaml';
 import { cadenceMinutes, expectedReleaseVersion, nextMajor, nextPatch, planReleaseCadence, previousPatch, planReleaseCadenceWhenAvailable, createPublicMetadataReader, peeledCommit, GREEN_EVIDENCE_MAX_AHEAD, CADENCE_MAX_ATTEMPTS } from '../scripts/release-cadence.mjs';
 import { peelReleaseTag } from '../scripts/peel-release-tag.mjs';
 import { reconcileTaggedReleasePrs } from '../scripts/release-pr-labels.mjs';
+import { healReleaseNotesBranches, placeholderNotes } from '../scripts/release-pr-notes-heal.mjs';
 import { checkReleasePrBudget } from '../scripts/release-pr-budget.mjs';
 import { normalizeReleaseNotes } from '../../scripts/sync-release-notes.mjs';
 
@@ -1278,4 +1279,50 @@ test('compare with >250 commits paginates ordered evidence for Release-As and fa
     expectedReleaseVersion('3.30.137', ['chore: duplicate\n\nRelease-As: 4.0.0\nRelease-As: 4.0.0']),
     '4.0.0',
   );
+});
+
+test('missing release-notes.md on an overflow branch is seeded with a parseable file', async () => {
+  const head = 'release-please--branches--master--components--phantom';
+  const notes = `${head}--release-notes`;
+  const body = `This release is too large to preview in the pull request body. View the full release notes here: https://github.com/ashlrai/phantom/blob/${notes}/release-notes.md`;
+  const pulls = [
+    { title: 'chore(master): release 4.0.0', body, head: { ref: head, repo }, base: { ref: 'master' } },
+    { title: 'chore(master): release 3.0.1', body: 'small body', head: { ref: 'release-please--other', repo } },
+    { title: 'chore(master): release 3.0.2', body, head: { ref: 'feature', repo } },
+  ];
+  const run = async ({ file, ref }) => {
+    const writes = [];
+    const read = async path => {
+      if (path === 'repos/ashlrai/phantom') return repo;
+      if (path.includes('/pulls?')) return pulls;
+      if (path.includes('/contents/release-notes.md')) return file;
+      if (path.includes('/git/ref/heads/')) return ref;
+      if (path.endsWith('/branches/master')) return { commit: { sha: revision } };
+      throw new Error(`unexpected read ${path}`);
+    };
+    const result = await healReleaseNotesBranches({ repository: 'ashlrai/phantom', read, write: async (...call) => { writes.push(call); } });
+    return { result, writes };
+  };
+  const existing = await run({ file: null, ref: { ref: 'x' } });
+  assert.deepEqual(existing.result.healed, [notes]);
+  assert.equal(existing.writes.length, 1);
+  assert.equal(existing.writes[0][0], 'PUT');
+  assert.equal(existing.writes[0][2].branch, notes);
+  const written = Buffer.from(existing.writes[0][2].content, 'base64').toString('utf8');
+  assert.equal(written, placeholderNotes('ashlrai/phantom', '4.0.0'));
+  assert.match(written, /^## \[4\.0\.0\]/m);
+  const missing = await run({ file: null, ref: null });
+  assert.deepEqual(missing.writes.map(w => w[0]), ['POST', 'PUT']);
+  assert.deepEqual(missing.writes[0][2], { ref: `refs/heads/${notes}`, sha: revision });
+  const present = await run({ file: { type: 'file' }, ref: { ref: 'x' } });
+  assert.deepEqual(present, { result: { healed: [] }, writes: [] });
+});
+
+test('release PR notes heal runs after the budget guard and before release-please', () => {
+  const workflow = parse(readFileSync(new URL('../workflows/release-please.yml', import.meta.url), 'utf8'));
+  const steps = workflow.jobs['release-please'].steps;
+  const heal = steps.find(s => s.run === 'node .github/scripts/release-pr-notes-heal.mjs');
+  assert.equal(heal.if, "steps.cadence.outputs.due == 'true' && steps.budget.outputs.ready == 'true'");
+  assert.deepEqual(heal.env, { GH_TOKEN: '${{ github.token }}' });
+  assert.ok(steps.indexOf(steps.find(s => s.id === 'budget')) < steps.indexOf(heal) && steps.indexOf(heal) < steps.indexOf(steps.find(s => s.id === 'rp')));
 });

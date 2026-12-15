@@ -59,6 +59,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/release-pr-labels.mjs
+      # A run cut short after release-please created the `--release-notes`
+      # branch leaves it without release-notes.md, and every later run fails
+      # parsing the overflowing PR body. Seed the file so it can refresh.
+      - name: Seed missing release-notes.md on overflow branches
+        if: steps.cadence.outputs.due == 'true' && steps.budget.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release-pr-notes-heal.mjs
       - id: rp
         if: steps.cadence.outputs.due == 'true' && steps.budget.outputs.ready == 'true'
         uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
