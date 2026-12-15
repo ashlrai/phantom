@@ -160,7 +160,17 @@ describe('npm channel command fidelity', () => {
     expect(await cmdUpdate(['--channel', 'npm', '--yes', '--json'])).toBe(0);
     expect(mocks.spawn).not.toHaveBeenCalled();
     expect(mocks.fetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(output)).toMatchObject({ versionLatest: null, upToDate: null, updated: false });
+    expect(JSON.parse(output)).toMatchObject({ versionLatest: null, upToDate: null, updated: false,
+      message: expect.stringContaining('npm ping --registry https://registry.npmjs.org') });
+  });
+
+  it('reports unusable release metadata without blaming the connection', async () => {
+    mocks.fetch.mockResolvedValueOnce(new Response('{}'));
+    expect(await cmdUpdate(['--channel', 'npm', '--check'])).toBe(0);
+    expect(output).toContain('npm did not return a usable release version');
+    expect(output).toContain('npm view @ashlr/hub@latest version --registry https://registry.npmjs.org');
+    expect(output).not.toContain('registry unreachable');
+    expect(mocks.spawn).not.toHaveBeenCalled();
   });
 
   it.each(['not JSON', 'null', '[]', '{}', '{"name":"@other/phantom"}'])('refuses invalid own metadata before any effect %#', async raw => {

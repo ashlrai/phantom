@@ -417,7 +417,9 @@ async function runNpmChannel(parsed: ParsedUpdateArgs, repoRoot: string, identit
   // Flat status message (avoid a nested ternary for the three states).
   let message: string;
   if (latest === null) {
-    message = probe.reachable ? 'registry metadata unavailable' : 'registry unreachable - could not check for updates';
+    message = probe.reachable
+      ? `Phantom could not check for updates because npm did not return a usable release version. Run \`npm view ${packageName}@latest version --registry https://registry.npmjs.org\` to check the published version.`
+      : 'Phantom could not check for updates because the npm registry did not return a successful response. Check your connection with `npm ping --registry https://registry.npmjs.org`, then retry `phm update --channel npm --check`.';
   } else if (upToDate) {
     message = 'up to date';
   } else {
@@ -443,7 +445,8 @@ async function runNpmChannel(parsed: ParsedUpdateArgs, repoRoot: string, identit
     out('', false);
     out(bold('  phm update') + gray('  — npm channel'), false);
     out(`  installed: ${cyan(localVersion ?? 'unknown')}`, false);
-    out(`  latest:    ${latest === null ? yellow('unknown (registry unreachable)') : cyan(latest)}`, false);
+    out(`  latest:    ${latest === null ? yellow('unknown') : cyan(latest)}`, false);
+    if (latest === null) out(`  ${message}`, false);
     out('', false);
   }
 
