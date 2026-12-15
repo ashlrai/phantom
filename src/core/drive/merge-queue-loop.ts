@@ -73,14 +73,8 @@ export type MergeQueueChecks = 'SUCCESS' | 'PENDING' | 'EXPECTED' | 'FAILURE' | 
 export type MergeQueueEventType =
   | 'eligible' | 'queued' | 'checks_passed' | 'conflict' | 'blocked'
   | 'check_observed' | 'auto_merge_enabled' | 'auto_merge_disabled';
-/** Blocker reasons persisted as the latency record's `blockedReason`. */
+/** Blocker reasons the merge-events ledger understands (its 'queue' reason is never emitted here). */
 export type MergeQueueEventReason = 'required_checks' | 'review' | 'conflict' | 'other';
-/**
- * Reasons a `blocked` row can carry. 'queue' marks an observed queue drop: the
- * same head left the merge queue unmerged with no conflict, review or
- * required-check blocker. It is tracked by the separate `queueDrop` flag.
- */
-export type MergeQueueRowReason = MergeQueueEventReason | 'queue';
 export type MergeQueueCheckConclusion = 'success' | 'failure' | 'pending';
 /** Once-per-PR event types: consumers require a unique boundary per PR. */
 export type MergeQueueOnceEvent = 'eligible' | 'queued' | 'checks_passed';
@@ -92,7 +86,7 @@ export interface MergeQueueEvent {
   /** ISO observation time (the cycle's sample clock, not a GitHub transition stamp). */
   at: string;
   head_sha?: string;
-  reason?: MergeQueueRowReason;
+  reason?: MergeQueueEventReason;
   conclusion?: MergeQueueCheckConclusion;
 }
 
@@ -153,8 +147,6 @@ export interface MergeQueueLatency {
   blockedReason?: MergeQueueEventReason | null;
   /** The conflict merge-event was already emitted this head epoch. */
   conflictRecorded?: boolean;
-  /** A `blocked` row with reason 'queue' is current for this head epoch. */
-  queueDrop?: boolean;
 }
 
 export interface MergeQueueState {
@@ -312,9 +304,6 @@ export interface MergeQueueEventPlanInput {
   /** Tracking values carried on the head-epoch latency record; undefined on first sight. */
   priorChecks?: MergeQueueChecks;
   priorBlockedReason?: MergeQueueEventReason | null;
-  /** Action sampled last cycle on this same head epoch; undefined on a new head. */
-  priorAction?: MergeQueueAction;
-  priorQueueDrop?: boolean;
   conflictRecorded?: boolean;
   /** Per-PR signals kept across head epochs; undefined until first read. */
   signalAutoMerge?: boolean;
@@ -326,7 +315,6 @@ export interface MergeQueueEventPlan {
   /** Tracking values the caller stores back on the latency record and signals. */
   checks: MergeQueueChecks;
   blockedReason: MergeQueueEventReason | null;
-  queueDrop: boolean;
   conflictRecorded: boolean;
   autoMerge: boolean;
   once: MergeQueueOnceEvent[];
@@ -342,12 +330,6 @@ export interface MergeQueueEventPlan {
  *  - blocked fires whenever the dominant reason changes inside the epoch;
  *    conflict > review > required_checks, and 'stale'-only waits record
  *    nothing (BEHIND in a queue repo is normal, not a merge blocker).
- *    A head that was queued last cycle and is now out of the queue, unmerged,
- *    with no conflict, review or required-check blocker was dropped by the
- *    queue itself (typically a merge-group run): that records reason 'queue'
- *    and stays 'queue' until the PR is queued again or a stronger blocker
- *    appears. A new head never inherits it: a push-caused drop is not a
- *    transient queue failure. `phm fleet merge-retry` re-arms only these.
  *  - check_observed fires on every rollup change with a real conclusion;
  *    NONE reports no checks and carries none.
  *  - auto_merge_enabled/disabled fire on observed autoMergeRequest toggles,
@@ -362,7 +344,6 @@ export interface MergeQueueEventPlan {
 export function planMergeQueueEvents(input: MergeQueueEventPlanInput): MergeQueueEventPlan {
   const plan: MergeQueueEventPlan = {
     events: [], checks: input.checks, blockedReason: input.priorBlockedReason ?? null,
-    queueDrop: input.priorQueueDrop === true,
     conflictRecorded: input.conflictRecorded === true, autoMerge: input.autoMerge,
     once: [...(input.once ?? [])],
   };
@@ -386,15 +367,10 @@ export function planMergeQueueEvents(input: MergeQueueEventPlanInput): MergeQueu
   else if (input.blockers.includes('review')) blockedReason = 'review';
   else if (input.blockers.includes('checks') && input.checks !== 'NONE') blockedReason = 'required_checks';
   else if (input.action === 'blocked') blockedReason = 'other';
-  const queueDrop = (blockedReason === null || blockedReason === 'other') && input.action !== 'queued'
-    && (input.priorAction === 'queued' || input.priorQueueDrop === true);
-  const rowReason: MergeQueueRowReason | null = queueDrop ? 'queue' : blockedReason;
-  const priorRowReason = input.priorQueueDrop === true ? 'queue' : input.priorBlockedReason;
-  if (rowReason !== null && rowReason !== priorRowReason) {
-    plan.events.push({ ...base, type: 'blocked', reason: rowReason });
+  if (blockedReason !== null && blockedReason !== input.priorBlockedReason) {
+    plan.events.push({ ...base, type: 'blocked', reason: blockedReason });
   }
   plan.blockedReason = blockedReason;
-  plan.queueDrop = queueDrop;
   if (input.priorChecks !== input.checks) {
     const conclusion = CHECKS_CONCLUSION[input.checks];
     if (conclusion !== null) plan.events.push({ ...base, type: 'check_observed', conclusion });
@@ -431,15 +407,13 @@ export function normalizeMergeQueueState(value: unknown): MergeQueueState {
         && Object.entries(raw.blockerMs).every(([b, ms]) => BLOCKERS.includes(b as MergeQueueBlocker) && isNonNegativeSafeInt(ms))))
       && (raw.checks === undefined || CHECKS_SEEN.has(raw.checks))
       && (raw.blockedReason === undefined || raw.blockedReason === null || EVENT_REASONS.has(raw.blockedReason))
-      && (raw.conflictRecorded === undefined || typeof raw.conflictRecorded === 'boolean')
-      && (raw.queueDrop === undefined || typeof raw.queueDrop === 'boolean')) {
+      && (raw.conflictRecorded === undefined || typeof raw.conflictRecorded === 'boolean')) {
       (state.latency ??= {})[key] = { headSha: raw.headSha, state: raw.state,
         since: raw.since, observedAt: raw.observedAt, stateMs: { ...raw.stateMs },
         blockers: [...(raw.blockers ?? [])], blockerMs: { ...raw.blockerMs },
         ...(raw.checks !== undefined ? { checks: raw.checks } : {}),
         ...(raw.blockedReason !== undefined ? { blockedReason: raw.blockedReason } : {}),
-        ...(raw.conflictRecorded !== undefined ? { conflictRecorded: raw.conflictRecorded } : {}),
-        ...(raw.queueDrop !== undefined ? { queueDrop: raw.queueDrop } : {}) };
+        ...(raw.conflictRecorded !== undefined ? { conflictRecorded: raw.conflictRecorded } : {}) };
     }
   }
   for (const [key, entry] of Object.entries(asDriveRecord(row['signals']))) {
@@ -535,10 +509,7 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
         let { pr, action } = candidate;
         const tag = prShortTag(repo, pr.number);
         const key = `${repo}#${pr.number}`, previous = state.latency?.[key];
-        const sameEpoch = previous?.headSha === pr.headSha && observedAt >= previous.observedAt;
-        // A new head starts fresh: a push-caused queue exit is never a queue drop.
-        const priorAction = sameEpoch ? previous.state : undefined;
-        const latency: MergeQueueLatency = sameEpoch
+        const latency: MergeQueueLatency = previous?.headSha === pr.headSha && observedAt >= previous.observedAt
           ? { ...previous, stateMs: { ...previous.stateMs }, blockerMs: { ...previous.blockerMs } }
           : { headSha: pr.headSha, state: action, since: observedAt, observedAt, stateMs: {} };
         const elapsed = observedAt - latency.observedAt;
@@ -569,8 +540,6 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
             observedAt,
             priorChecks: latency.checks,
             priorBlockedReason: latency.blockedReason,
-            priorAction,
-            priorQueueDrop: latency.queueDrop,
             conflictRecorded: latency.conflictRecorded,
             signalAutoMerge: signals.autoMerge,
             once: signals.once,
@@ -579,8 +548,6 @@ export function runMergeQueueCycle(io: MergeQueueIo, options: MergeQueueOptions 
           latency.checks = plan.checks;
           latency.blockedReason = plan.blockedReason;
           latency.conflictRecorded = plan.conflictRecorded;
-          // Stored only while true, so records without a drop keep their shape.
-          if (plan.queueDrop) latency.queueDrop = true; else delete latency.queueDrop;
           signals.autoMerge = plan.autoMerge;
           signals.once = plan.once;
         }
