@@ -117,6 +117,7 @@ Grok Bot routine integration: [Grok Bot resource lane](https://github.com/ashlra
 | Turn feedback into bounded fix jobs and read the morning review queue | [Feedback pipeline contract](https://github.com/ashlrai/phantom/blob/master/docs/contracts/CONTRACT-RQ-GROK-FEEDBACKLOOP-1.md) |
 | Evaluate swarm coordination and recursive self-improvement experiments | [Agent swarms and RSI research](https://github.com/ashlrai/phantom/blob/master/docs/research/agent-swarms-rsi.md) |
 | Compare Phantom with current agent platforms using measurable acceptance gates | [Competitive acceptance](https://github.com/ashlrai/phantom/blob/master/docs/VERSE-COMPETITIVE-ACCEPTANCE.md) |
+| Refresh model capability metadata without exposing credentials | [Model capabilities](MODEL-CAPABILITIES.md) |
 | Connect a resource and make a first useful turn | [Quickstart](QUICKSTART.md) |
 | Audit fleet manifest, tag, release, registry and website versions with public reads | [Version audit](https://github.com/ashlrai/phantom/blob/master/docs/VERSION-AUDIT.md) |
 | Install Phantom locally, connect agents over MCP, upgrade and uninstall | [Self-hosting](SELF-HOSTING.md) |

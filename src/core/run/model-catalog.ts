@@ -14,6 +14,7 @@
  */
 
 import type { EngineId } from '../types.js';
+import { readModelCapabilities, type CachedModelCapabilities } from '../verse/model-windows.js';
 import { MODEL_MODE_TIERS, type ModelModeTier } from './model-mode-data.js';
 
 export function modelModeTier(model: string): ModelModeTier | null {
@@ -134,6 +135,7 @@ export const GROK_CLI_FAST_MODEL = 'grok-4.7-build-fast';
 // ---------------------------------------------------------------------------
 
 export interface ModelEntry {
+  providerCapabilities?: CachedModelCapabilities;
   /** Company-neutral capability/cost class; fusion is a pairing, never a model. */
   modeTier: ModelModeTier;
   /** Unique catalog id: `<engine>:<model-tag>`. */
@@ -641,11 +643,27 @@ export const KNOWN_MODELS: readonly ModelEntry[] = MODEL_ENTRIES.map(entry => {
   return { ...entry, modeTier };
 });
 
+/** Cached public facts overlay exact known identities; defaults still control admission and ranking. */
+export function routingModelEntries(): ModelEntry[] {
+  const metadata = readModelCapabilities();
+  return KNOWN_MODELS.map((entry): ModelEntry => {
+    if (!['claude', 'claude-cli', 'claude-api', 'anthropic'].includes(entry.engine)) return entry;
+    const id = entry.apiModelId ?? entry.id.slice(entry.id.indexOf(':') + 1);
+    const cached = metadata?.models.find(row => row.id === id);
+    if (!cached) return entry;
+    const capabilities = entry.capabilities.filter(cap =>
+      !(cap === 'reasoning' && cached.thinking.supported === false)
+      && !(cap === 'long-context' && cached.maxInputTokens !== null && cached.maxInputTokens < 100_000));
+    if (cached.thinking.supported === true && !capabilities.includes('reasoning')) capabilities.push('reasoning');
+    return { ...entry, capabilities, providerCapabilities: cached };
+  });
+}
+
 /**
  * Current automatic entries for a specific engine. KNOWN_MODELS also preserves historical lookups.
  */
 export function catalogFor(engine: EngineId | string): ModelEntry[] {
-  return KNOWN_MODELS.filter((m) => !m.historical && !m.explicitOnly && m.engine === (engine as EngineId));
+  return routingModelEntries().filter((m) => !m.historical && !m.explicitOnly && m.engine === (engine as EngineId));
 }
 
 /**
@@ -683,7 +701,7 @@ export function pickModel(opts: {
   excludeIds?: ReadonlySet<string>;
 }): ModelEntry | null {
   const excluded = opts.excludeIds ?? CLAUDE5_CATALOG_IDS;
-  let pool = KNOWN_MODELS.filter((m) => {
+  let pool = routingModelEntries().filter((m) => {
     if (m.historical || m.explicitOnly || excluded.has(m.id)) return false;
     if (m.engine === 'codex' && m.apiModelId !== DEFAULT_CODEX_MODEL_ID && m.apiModelId !== CODEX_ASTRA_MODEL_ID) return false;
     if (opts.engine && m.engine !== (opts.engine as EngineId)) return false;
