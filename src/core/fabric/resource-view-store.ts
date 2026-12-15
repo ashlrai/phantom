@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { canonicalPath, privateDirectory } from '../universe/artifacts.js';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { readStableRegularFile } from '../util/stable-file-read.js';
 import { readDevinUsage, withDevinUsage, type DevinUsageResult } from './readers/devin-usage.js';
 import { buildResourceView, MACHINE_MAX_AGE_MS, resourceObject, type ResourceView } from './resource-view.js';
 
@@ -90,7 +91,15 @@ async function readFleetView(directory: string, nowMs: number,
   try {
     const resolvedDir = resolve(directory);
     const dirStat = await lstat(resolvedDir);
-    if (!dirStat.isSymbolicLink() && dirStat.isDirectory()) {
+    if (process.platform === 'win32' && !dirStat.isSymbolicLink() && dirStat.isDirectory()) {
+      // Windows stat reports every writable file as 0o666, so the POSIX mode
+      // gate below refuses every snapshot. The shared reader binds the bytes to
+      // the opened file, stable anchor/parent snapshots and the owner/ACL
+      // adapter instead; any refusal stays unknown input, never zero.
+      const read = readStableRegularFile(join(resolvedDir, 'fleet.json'),
+        { anchorPath: resolvedDir, maxFileBytes: MAX_BYTES, remainingBytes: MAX_BYTES });
+      if (read.ok) fleet = parseFleet(read.text);
+    } else if (!dirStat.isSymbolicLink() && dirStat.isDirectory()) {
       const handle = await open(join(resolvedDir, 'fleet.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
