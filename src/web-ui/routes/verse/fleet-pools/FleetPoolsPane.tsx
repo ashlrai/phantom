@@ -41,7 +41,9 @@ export function FleetPoolsPane({ visible }: PaneProps) {
   const refetchHistory = useRefetch(poolWindowsQuery);
   usePollWhileVisible(refetchHistory, 60_000, { enabled: visible });
   const view = read.data;
-  const runway = useMemo(() => view ? poolRunway(view, localTime) : null, [view]);
+  // The cache keeps both data and the last error during a pending retry.
+  const stale = read.error !== undefined;
+  const runway = useMemo(() => view && !stale ? poolRunway(view, localTime) : null, [view, stale]);
   // A pool chosen on the Runway line: its card is brought into view and takes the keyboard, once it is on screen.
   const root = useRef<HTMLElement>(null);
   const [chosen, setChosen] = useState<{ pool: string } | null>(null);
@@ -52,27 +54,30 @@ export function FleetPoolsPane({ visible }: PaneProps) {
     card?.scrollIntoView?.({ block: 'nearest' });
   }, [chosen]);
   if (!view) return <p className={styles.message} role="status">{read.status === 'error' ? 'Pools are unavailable.' : 'Reading pools…'}</p>;
+  if (stale) return <section ref={root} className={styles.root} aria-label="Pools">
+    <p className={styles.meta} data-stale role="alert">Could not refresh pool readings. Showing only resources reported at {localTime(view.generatedAt)}.</p>
+    {view.pools.length > 0 ? <ul className={styles.list} aria-label="Pools list">
+      {view.pools.map(row => <PoolItem key={row.id} row={row} view={view} stale />)}
+    </ul> : null}
+  </section>;
   const counts = poolCounts(view.pools);
   const shown = filter === 'all' ? view.pools : view.pools.filter(row => poolGroup(row) === filter);
   // A card the state switch has hidden is shown again before it takes the keyboard.
   const showCard = (pool: string) => { if (!shown.some(row => row.id === pool)) setFilter('all'); setChosen({ pool }); };
   const next = nextReset(view);
   const alerts = poolWasteAlerts(view.pools);
-  const stale = read.status === 'error';
   const readAt = Date.parse(history.data?.generated_at ?? '');
-  const windows: PoolWindows = { read: history.data ? 'ready' : history.status === 'error' ? 'failed' : 'loading',
+  const windows: PoolWindows = { read: history.error ? 'failed' : history.data ? 'ready' : 'loading',
     now: Number.isFinite(readAt) ? readAt : Date.now(), pools: history.data?.pools ?? [] };
   return <section ref={root} className={styles.root} aria-label="Pools">
     <p className={styles.headline}>{poolsHeadline(view.pools)}</p>
-    {/* A failed refresh keeps the last reading on screen; it must not read as current. */}
-    {stale ? <p className={styles.meta} data-stale role="alert">Could not refresh. Showing the reading from {localTime(view.generatedAt)}.</p> : null}
     {/* Use it or lose it: a pool projected to leave over the alert share unused is named above every card. */}
     {alerts.length > 0 ? <div className={styles.alerts} role="alert" aria-label="Waste alerts" data-waste-alerts>
       <p>Over {POOLS_WASTE_ALERT_PCT}% would go unused at reset:</p>
       <ul>{alerts.map(line => <li key={line}>{line}</li>)}</ul>
     </div> : null}
     {view.pools.length > 0 ? <>
-      <p className={styles.meta}>{next ? `Next reset: ${next.id} in ${span(next.hours)}.` : 'Next reset unknown.'}{stale ? '' : ` Read ${localTime(view.generatedAt)}.`}</p>
+      <p className={styles.meta}>{next ? `Next reset: ${next.id} in ${span(next.hours)}.` : 'Next reset unknown.'}{` Read ${localTime(view.generatedAt)}.`}</p>
       {runway ? <PoolRunway runway={runway} onShow={showCard} /> : null}
       <Segmented size="sm" aria-label="Show pools" value={filter} onChange={setFilter}
         options={FILTERS.map(({ value, word }) => ({ value, label: `${word} ${counts[value]}` }))} />
@@ -88,7 +93,7 @@ export function FleetPoolsPane({ visible }: PaneProps) {
         <span><WindowBarSwatch part="elapsed" />time elapsed in the window</span>
         <span>A bar short of the time mark is behind; an amber bar runs dry early. Same data: <code>phm pools</code>.</span>
       </p>
-      <p className={styles.message}>Chart: every stored reading from the window&apos;s start to its reset. Dashed: the even line from 0% to 100%. Dotted: where this burn leads. Point at a chart, or focus it and press Left or Right, to read one reading at a time. Same data: <code>phm fleet usage-history</code>.</p>
+      {windows.read === 'ready' ? <p className={styles.message}>Chart: every stored reading from the window&apos;s start to its reset. Dashed: the even line from 0% to 100%. Dotted: where this burn leads. Point at a chart, or focus it and press Left or Right, to read one reading at a time. Same data: <code>phm fleet usage-history</code>.</p> : null}
     </> : null}
     {view.gaps.map(gap => <p key={gap} className={styles.message}>Not covered: {gap}</p>)}
   </section>;
