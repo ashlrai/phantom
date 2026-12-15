@@ -606,9 +606,27 @@ jobs:
         with:
           node-version: '22.22.3'
           cache: npm
-      - name: Install dependencies
+      # Same lockfile-keyed node_modules cache the Windows lanes use. Only
+      # master pushes save it (a PR-scoped save is invisible to other refs and
+      # would just spend cache quota); PRs and merge groups restore the master
+      # copy and skip npm ci on a hit. A miss falls back to npm ci unchanged.
+      - name: Restore node_modules
+        id: modules
         if: steps.backend_reuse.outputs.reuse != 'true' || steps.web_reuse.outputs.reuse != 'true' || (steps.select.outputs.mode != 'docs' && steps.tests_reuse.outputs.reuse != 'true')
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: (steps.backend_reuse.outputs.reuse != 'true' || steps.web_reuse.outputs.reuse != 'true' || (steps.select.outputs.mode != 'docs' && steps.tests_reuse.outputs.reuse != 'true')) && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit == 'false' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Hash protected-branch compiler inputs
         id: compiler_inputs
         if: steps.backend_reuse.outputs.reuse != 'true' || steps.web_reuse.outputs.reuse != 'true'
