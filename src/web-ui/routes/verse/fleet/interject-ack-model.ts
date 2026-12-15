@@ -43,20 +43,16 @@ export function ackText(state: ReturnType<typeof ackState>, _waitingSinceMs?: nu
     ? 'Waiting for the next leader pass (every 15 min)' : 'Leader status unknown';
 }
 
-export const DESKTOP_SOURCE_LABELS: readonly string[] = ['Phantom desktop', 'Chat', 'Desktop task'];
+export const DESKTOP_SOURCE_LABELS: readonly string[] = ['Phantom desktop', 'Chat'];
 
 export function sourceChip(source: string): string {
   const trimmed = source.trim();
   const normalized = trimmed.toLowerCase();
   if (normalized.includes('telegram')) return 'Telegram';
   if (normalized.includes('mail')) return 'Email';
-  if (normalized.includes('slack')) return 'Slack';
-  if (normalized.includes('imessage')) return 'iMessage';
   switch (normalized) {
-    case 'i-message': case 'messages': return 'iMessage';
     case 'phantom desktop': case 'desktop': return 'Phantom desktop';
-    case 'phantom desktop chat': case 'phantom desktop composer': case 'chat': return 'Chat';
-    case 'phantom desktop task': return 'Desktop task';
+    case 'phantom desktop chat': case 'chat': return 'Chat';
     case 'mobile': case 'phantom mobile': case 'mobile remote': return 'Mobile remote';
     case 'fleet-say': return 'fleet-say';
     case 'mcp': return 'MCP';
