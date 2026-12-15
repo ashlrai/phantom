@@ -22,6 +22,7 @@ if sys.argv[1:] == ["--desktop-update-census"]:
     from process_snapshot import capture
     print(json.dumps(desktop_update_interlock.census(H, Q, capture)))
     raise SystemExit(0)
+import mcp_reaper
 # A kernel-held claim serializes the complete tick, including liveness sampling and
 # queue reconciliation. It is released automatically if the dispatcher crashes.
 try: _tick_claim = desktop_update_interlock.tick_claim(Q)
@@ -853,6 +854,15 @@ def _ph_drip_hold(j):   # True = hold this finished job in place (not dropped)
     n = _ph_open_prs(); return n is None or n >= PH_DRIP_MAX
 
 free, swap = MEM_F.result()
+
+if not desktop_update_interlock.held(H):
+    tick_phase("orphan_mcp_reap", 30)
+    orphan_mcp = mcp_reaper.reap(
+        enabled=lambda: not desktop_update_interlock.held(H),
+        on_signal=lambda sig, count: ev("ORPHAN_MCP_REAP %s count=%d" % (sig.name, count)),
+    )
+    if not orphan_mcp["known"]:
+        log("orphan MCP inventory unavailable")
 
 tick_phase("liveness", 25)
 # ---- liveness: map processes to jobs by cmdline and cwd
