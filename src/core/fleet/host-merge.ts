@@ -50,7 +50,7 @@ import { githubToken } from '../authority/custody-client.js';
 import { hubRepositoryEffectRefusal, isHubRepositoryApiPath } from '../authority/github-repository-admission.js';
 import { isHubRepositoryLabel, requireHubRepositoryMetadata, requireHubRepositoryReference } from '../authority/repository-binding.js';
 import { isPlanUnavailable } from '../authority/server-enforcement.js';
-import type { EffectivePolicy, LedgerAppendInput, LedgerAppendResult, LedgerEventKind, LedgerHead } from '../authority/types.js';
+import { grantLiveAt, type EffectivePolicy, type LedgerAppendInput, type LedgerAppendResult, type LedgerEventKind, type LedgerHead } from '../authority/types.js';
 import { canonicalizeDaemonActivationValue } from '../daemon/activation-permit.js';
 import { verifyProposal } from '../inbox/merge.js';
 import { loadConfigReadOnly } from '../config.js';
@@ -2036,7 +2036,7 @@ export function githubEffectDispatchGuard(repo: string, deps: HostMergeDeps, exp
   return () => {
     const current = deps.policy();
     if (!epoch || !enrolled(current) || deps.killActive() || deps.killEpoch() !== stopEpoch || policyEpochDigest(current, repo) !== epoch
-      || !current || !Number.isFinite(Date.parse(current.expiresAt)) || Date.parse(current.expiresAt) <= deps.nowMs()) {
+      || !current || !grantLiveAt(current.expiresAt, deps.nowMs())) {
       throw new Error('GitHub effect authority changed before contact.');
     }
   };

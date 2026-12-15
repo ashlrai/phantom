@@ -1053,6 +1053,21 @@ does the updater accept the replacement grant. Rollback keeps the previous
 grant and does not authorize a different resident. The resumed resident
 passes normal grant checks. The owner ask, hold, and final outcome use
 deduplicated Agent Bus IDs derived from the approval stage.
+Durable grants: `StandingGrantV1.expiresAt` is `string | null`. `null` means
+the grant holds until `phm authority revoke`, a newer grant or KILL; a dated
+grant keeps the 30-day cap. `configuredGrantLifetimeMs` returns `null` when
+`authority.grantLifetimeMs` is absent. Drafts are durable only when the custody
+helper reports `grantFeatures` `durable` and `signed-release` (helper 1.4.0);
+older helpers keep dated drafts. The optional signed field
+`surfacePolicy: 'signed-release'` lets a grant carry to a different authority
+surface only when `verifyReleaseAttestation` proves that surface came from a
+minisign-verified paired update manifest for the installed managed release
+(`release-records/<revision>.json`, written by the updater after the
+installed-byte check) and its version is not below any version the grant
+already ran. An unsigned, locally built or modified surface still voids it.
+`verifyStandingGrant` returns `carried` (the attestation, or `null`),
+`decideDeploy` accepts `carries`, and each first carry appends one
+`grant:surface-carried` ledger event.
 `phm desktop-update prepare --stage <id> --json` verifies the private staged
 app and the original CLI archive before Stop, including the app inventory and
 the candidate authority surface. It caches only the verified original package
