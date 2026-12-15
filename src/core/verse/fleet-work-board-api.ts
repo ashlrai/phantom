@@ -76,6 +76,7 @@ import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busReadContains } from '../agents/bus-unified.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
 import { workResultBody, type WorkResultBody } from '../comms/work-result-body.js';
 import { postBusReply, replyResult, type ReplyResult } from '../fleet/bus-reply-post.js';
@@ -97,7 +98,7 @@ export interface FleetWorkBoardApiDeps {
   read?: (opts: { root: string; now: number; limit?: number; channelRef?: string; state?: WorkItemState;
     since?: number; before?: number; channel?: string; topic?: string; id?: string;
     to?: string; with?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
-    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; contains?: string }) => WorkBoardResult;
+    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string; contains?: string }) => WorkBoardResult;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */
   now?: () => Date;
   /** Poster seam for tests. Default: postBusReply() at the default fleet root, as the CLI. */
@@ -300,6 +301,14 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
       sendJson(res, 400, { error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' });
       return true;
     }
+    // `repo` takes the owner/name slug grammar every bus read's repo filter
+    // validates through `busWorkFeedRepoKey`, normalized to lowercase.
+    const repoRaw = params.get('repo');
+    const repo = repoRaw === null ? undefined : busWorkFeedRepoKey(repoRaw);
+    if (repoRaw !== null && repo === undefined) {
+      sendJson(res, 400, { error: 'repo takes an owner/name repo slug.' });
+      return true;
+    }
     const containsRaw = params.get('contains');
     const contains = containsRaw === null ? undefined : busReadContains(containsRaw);
     if (contains === null) {
@@ -328,6 +337,7 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
         ...(bodyKind === null ? {} : { bodyKind }),
         ...(result === null ? {} : { result: result as WorkResultOutcome }),
         ...(key === null ? {} : { key }),
+        ...(repo === undefined ? {} : { repo }),
         ...(contains === undefined ? {} : { contains }),
       });
     } catch {

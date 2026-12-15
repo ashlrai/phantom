@@ -107,6 +107,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     // schema carries no printable-label pattern — the parser enforces it.
     expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['key']).not.toHaveProperty('pattern');
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
@@ -128,6 +129,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     [{ job: 'has space' }], [{ job: null }], [{ bodyKind: 'has space' }], [{ bodyKind: null }],
     [{ result: 'bogus' }], [{ result: 'FAILED' }], [{ result: 5 }], [{ result: null }],
     [{ key: 'bogus' }], [{ key: 'has space' }], [{ key: 5 }], [{ key: null }],
+    [{ repo: 'bogus' }], [{ repo: 'a/b/c' }], [{ repo: 5 }], [{ repo: null }], [{ repo: '' }],
     [{ contains: 5 }], [{ contains: '' }], [{ contains: '   ' }], [{ contains: null }],
     [{ contains: 'x'.repeat(513) }],
     [{ extra: 1 }], [{ limit: 1, root: '/tmp/fake-root' }],
@@ -160,12 +162,12 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     // The shared bus-read filters reach the reader under their own names;
     // contains arrives normalized by the shared busReadContains rule.
     await callBoard(client, { to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other',
-      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo',
+      priority: 'P1', job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'Fake-Org/Fake-Repo',
       contains: '  Fake   Needle  ' });
     expect(workBoard).toHaveBeenLastCalledWith({ limit: 20, thread: undefined, state: undefined,
       since: undefined, before: undefined, channel: undefined, topic: undefined, id: undefined,
       to: 'fake-lane', with: 'fake-peer', from: 'fake-sender', excludeFrom: 'fake-other', priority: 'P1',
-      job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', contains: 'fake needle' });
+      job: 'fake-job-7', bodyKind: 'note', result: 'failed', key: 'repo:fake-org/fake-repo', repo: 'fake-org/fake-repo', contains: 'fake needle' });
   });
 
   it('filters real board items by classified state with a true matched total', async () => {

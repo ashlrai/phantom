@@ -703,9 +703,10 @@ describe('native MCP tool inventory', () => {
     expect(commsWorkStateBytes).toBeLessThanOrEqual(3478);
     const commsWorkBoard = addedTools.find(tool => tool.name === 'ashlr_comms_work_board')!;
     const commsWorkBoardBytes = Buffer.byteLength(JSON.stringify(commsWorkBoard)) + 1;
-    // ashlr_comms_work_board measured 10,580 bytes with its comma after its
-    // claim-key overlap filter joined the argument set; no headroom.
-    expect(commsWorkBoardBytes).toBeLessThanOrEqual(10580);
+    // ashlr_comms_work_board measured 10,898 bytes with its comma after its
+    // repo scope filter joined the argument set on top of the claim-key
+    // overlap filter; no headroom.
+    expect(commsWorkBoardBytes).toBeLessThanOrEqual(10898);
     const commsWorkTrace = addedTools.find(tool => tool.name === 'ashlr_comms_work_trace')!;
     const commsWorkTraceBytes = Buffer.byteLength(JSON.stringify(commsWorkTrace)) + 1;
     // ashlr_comms_work_trace measured 2,793 bytes with its comma; no headroom.
