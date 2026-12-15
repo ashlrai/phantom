@@ -11,6 +11,8 @@
   },
   "files": [
     { "src": "contrib/mac/process_snapshot.py", "root": "runs-bin", "class": "managed", "note": "installed before its dispatcher consumer" },
+    { "src": "contrib/mac/mcp_reaper.py", "root": "runs-bin", "class": "managed", "note": "dispatcher dependency, Security pin both files before live adoption" },
+    { "src": "contrib/mac/job_process_group.py", "root": "runs-bin", "class": "managed", "note": "launcher checks this helper's digest before running it, Security pin both before live adoption" },
     { "src": "contrib/mac/work_market.py", "root": "runs-bin", "class": "managed", "note": "capability routing; Security re-pin before live install" },
     { "src": "contrib/mac/session_handoff.py", "root": "runs-bin", "class": "managed", "note": "advisory handoff pointers; Security re-pin with dispatcher before live install" },
     { "src": "contrib/mac/queue_gate.py", "root": "runs-bin", "class": "managed", "note": "required sibling import of dispatchd.py and restock.py" },
