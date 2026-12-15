@@ -31,7 +31,7 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'onboard', 'demo', 'orient', 'docs', 'completions', 'plugins', 'x', 'comms', 'comms-agent', 'mason', 'outbox',
   'agentnet', 'amplify', 'channels', 'context', 'connectors', 'imessage', 'memory', 'route', 'role', 'radar', 'observe', 'growth', 'world', 'settings', 'drafts', 'forum',
   'director', 'best-of-n', 'invent', 'ideas', 'resource', 'resources', 'repos', 'usage', 'version', 'help',
-  'skills', 'universe', 'runtime', 'tune', 'tools', 'inventory', 'pools', 'messages', 'map',
+  'skills', 'universe', 'runtime', 'tune', 'tools', 'inventory', 'pools', 'quota', 'secrets', 'messages', 'map',
   // Dispatched by index.ts but previously missing here, so completion and
   // "did you mean" were blind to them (caught by cli-registry-drift).
   'verse', 'console', 'local-runtime',
@@ -120,6 +120,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   'comms-agent': ['status', 'run', 'drafts', 'inbox', 'archive', 'runs', 'sends', 'intake', '--json', '--dir', '--lanes', '--file', '--class', '--help'],
   claim: ['acquire', 'release', '--lane', '--reason', '--json', '--help'],
   pools: ['spenddown', 'waste', '--text', '--json', '--watch', '--interval', '--help'],
+  secrets: ['list', 'grant', 'revoke', 'import', 'exec', '--json', '--from', '--as', '--grant', '--only', '--help'],
   usage: ['sensors', 'pools', 'spend', 'limits', 'live', 'resource-live', 'resource-evidence', 'history', 'validate', '--lane', '--json', '--refresh', '--file', '--watch', '--force', '--show', '--browser', '--headed', '--interval', '--queue-dir', '--bus-dir', '--runs-dir', '--targets', '--help'],
   observe: ['session', '--json', '--human-steps', '--bottlenecks', '--prs', '--days', '--claim-minutes', '--help'],
   budget: ['show', 'add', 'get', 'set', '--json', '--provider', '--period', '--usd', '--bucket', '--remaining', '--reset-at', '--at', '--source', '--input', '--help'],

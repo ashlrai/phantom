@@ -8,6 +8,7 @@ const ALLOWED = new Set([
   'src/core/secrets/keychain-read.ts',
   'src/core/devin/secret.ts', // stores via 'security -i'; its injected runner is test-only
   'src/core/verse/account-health.ts', // attributes only, no -w
+  'src/core/pools/secrets.ts', // attributes-only probe; values are read through the shared reader
   'src/core/fleet/cross-review.ts', // a detection pattern, not a call
 ]);
 

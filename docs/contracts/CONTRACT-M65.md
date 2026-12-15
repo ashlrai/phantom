@@ -12,6 +12,11 @@ unavailable. The original valid environment value is returned unchanged.
 - `revealSecret(name)` is deprecated and returns `null` without a subprocess.
   Public Secrets 0.7.9 rejects automatic `reveal --yes`; trusted-terminal reveal
   is an owner interaction, not an unattended credential adapter.
+- `secretsExecTransport(options?)` returns the Phantom Secrets CLI path a child
+  launched with those options can be wrapped with, or `undefined` when Secrets is
+  not installed or the child directory is not an initialized project. It throws
+  under the same sealed-job, shell and denied-discovery rules as the spawn
+  wrappers. Its one caller is the pool secret broker (`src/core/pools/secrets.ts`).
 - `explainProviderKey(envKey, cfg)` returns a closed value-free reason:
   `environment-supported`, `environment-missing`, `placeholder-unusable` or
   `vault-transport-not-supported`. Configuration is not execution readiness.

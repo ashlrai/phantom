@@ -2186,6 +2186,16 @@ async function main(): Promise<void> {
         process.exitCode = await cmdPools(rest);
         break;
       }
+      case 'quota': {
+        const { cmdQuota } = await import('../core/resources/quota-stale-reconcile.js');
+        process.exitCode = await cmdQuota(rest);
+        break;
+      }
+      case 'secrets': {
+        const { cmdSecrets } = await import('./secrets.js');
+        process.exitCode = await cmdSecrets(rest);
+        break;
+      }
       case 'inventory': {
         const { cmdInventory } = await import('./inventory.js');
         process.exitCode = await cmdInventory(rest);

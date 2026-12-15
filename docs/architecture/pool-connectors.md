@@ -209,6 +209,43 @@ vault at run time).
   the first instance; the broker generalizes it to one helper (`phm secrets exec --grant <lane> -- <cmd>`)
   that pinned scripts call once Security pins it. This design does not edit pinned scripts.
 
+Status: shipped in `src/core/pools/secrets.ts` (broker) and `src/core/pools/secret-grants.ts`
+(grants and audit). In use:
+
+```bash
+# once per key: bring it into the Keychain from the environment (stdin to Keychain, never argv, no echo)
+phm secrets import --from env OPENAI_API_KEY
+# say who may use it
+phm secrets grant OPENAI_API_KEY lane:openai-api
+phm secrets grant ANTHROPIC_ADMIN_KEY reader:anthropic-org.api
+# run a command with every secret granted to that lane in its environment
+phm secrets exec --grant lane:openai-api -- codex exec --json
+# names, backends, grantees and last use; never values
+phm secrets list
+```
+
+Config (`pools.secrets` in the ashlr config; all keys optional):
+
+```json
+{ "pools": { "secrets": {
+  "backends": ["keychain", "phantom-secrets", "1password", "env"],
+  "keychain": { "aliases": { "OPENAI_ADMIN_KEY": { "service": "ashlr-openai-org" } } },
+  "onepassword": { "refs": { "ZAI_API_KEY": "op://Fleet/zai/credential" } }
+} } }
+```
+
+In code a reader gets a broker bound to its own grantee (`createSecretBroker('reader:<pool>.<kind>')`).
+`inject(ref, 'env' | 'header', target)` returns a handle that carries no value; `run(command, args, { handles })`
+and `request(url, init, handles)` are the only two places a value goes, and what they return is scrubbed
+(the injected values by exact match, then `scrubSecrets` shapes). Limits worth knowing:
+
+- Header injection needs a backend the broker can read (keychain, env). Phantom Secrets and 1Password
+  resolve the value inside the child, so they deliver into a child environment only.
+- `request` sends over https only (http on loopback) and refuses redirects.
+- Grants scope and record use. They do not protect a key from the local user, who owns the Keychain
+  and the grants file; a grants file another account could write is refused.
+- A sealed Locus job cannot use the broker, the same rule as `phantom exec`.
+
 ## 7. Router contract and the self-improvement loop
 
 `poolHeadroom(poolId)` returns `{ state, remainingPct, projectedUnusedPct, hoursToReset, spendFree, reliability }`.

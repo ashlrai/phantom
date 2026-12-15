@@ -11,6 +11,8 @@ import type { TidyRule } from './workspace.js';
 /** Persisted configuration for the hub. Lives at ~/.ashlr/config.json. */
 export interface AshlrConfig {
   usage?: { liveSources?: import('../usage/resource-live/config.js').LiveSourcesConfig };
+  /** Pool connectors. `secrets` configures the secret broker: backend order, Keychain aliases, 1Password references (names only). */
+  pools?: { secrets?: import('../pools/secrets.js').PoolSecretsConfig };
   /** Optional agent graph inspection root. Explicit existing canonical private directory;
    * absent disables firm MCP resources. Reading never enrolls, executes, or creates keys.
    */

@@ -107,6 +107,7 @@ One line per goal. Add `--json` for typed output; `phm commands` lists every com
 - **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
 - **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list`, `phm role status`
 - **Spend plans:** `phm spend`, `phm pools`, `phm pools waste`, `phm browser doctor`
+- **Share keys safely:** `phm secrets list`, `phm secrets grant <NAME> <grantee>`, `phm secrets import --from env <NAME>`, `phm secrets exec --grant <grantee> -- <command>` (one broker over Keychain, Phantom Secrets, 1Password and env; values reach only a child process or a request header, never output)
 - **Talk to the leader:** `phm needs-you`, `phm asks`, `phm decisions`, `phm decide --question <text> --options <a,b>`, `phm mason thread`, `phm outbox from-log`, `phm bots list`
 - **Release:** `phm releases`, `phm publish orphans`, `phm publish resume --branch <job>`
 

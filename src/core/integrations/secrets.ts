@@ -145,6 +145,31 @@ function installedSecrets(options: CredentialOptions): string | undefined {
   return undefined;
 }
 
+/**
+ * Refuse before probing PATH or launching anything, including absent-Secrets
+ * fallback. A generic host vault cannot choose a sealed job's identity.
+ */
+function refuseUnsafeTransport(options: CredentialOptions): void {
+  if (hasLocusJobEnv() || hasInheritedLocusSession() ||
+      options.env?.LOCUS_SESSION_ID !== undefined || options.env?.LOCUS_EXECUTOR_CAPABILITY !== undefined) {
+    throw new Error('Locus sealed jobs cannot use generic Secrets exec until a qualified scoped credential bridge exists');
+  }
+  if (options.shell) throw new Error('Credential CLI execution requires argv without a shell');
+}
+
+/**
+ * Seam for the pool secret broker (src/core/pools/secrets.ts): the Secrets CLI
+ * a child launched with these options can be wrapped with (`<path> exec -- …`),
+ * or undefined when Secrets is not installed or the child directory is not an
+ * initialized project. Same sealed-job, no-shell and discovery rules as the
+ * wrappers below, so the broker cannot become a second, looser transport.
+ */
+export function secretsExecTransport(options: CredentialOptions = {}): string | undefined {
+  refuseUnsafeTransport(options);
+  const phantom = installedSecrets(options);
+  return phantom !== undefined && phantomProjectAt(options) ? phantom : undefined;
+}
+
 function credentialInvocation(invocation: unknown[], required = false): unknown[] {
   const command = invocation[0];
   if (typeof command !== 'string') return invocation; // Let Node report invalid input.
@@ -153,13 +178,7 @@ function credentialInvocation(invocation: unknown[], required = false): unknown[
   if (!required && !credentialCommand(command, args)) return invocation;
   const rest = invocation.slice(hasArgs ? 2 : 1);
   const options = rest[0] && typeof rest[0] === 'object' ? rest[0] as CredentialOptions : {};
-  // Refuse before probing PATH or launching anything, including absent-Secrets
-  // fallback. A generic host vault cannot choose a sealed job's identity.
-  if (hasLocusJobEnv() || hasInheritedLocusSession() ||
-      options.env?.LOCUS_SESSION_ID !== undefined || options.env?.LOCUS_EXECUTOR_CAPABILITY !== undefined) {
-    throw new Error('Locus sealed jobs cannot use generic Secrets exec until a qualified scoped credential bridge exists');
-  }
-  if (options.shell) throw new Error('Credential CLI execution requires argv without a shell');
+  refuseUnsafeTransport(options);
   const phantom = installedSecrets(options);
   if (phantom) {
     if (!phantomProjectAt(options)) {
