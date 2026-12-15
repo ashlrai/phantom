@@ -832,6 +832,30 @@ echo pending=true; exit 2
     expect(fastGate.steps.find((entry) => entry.name === 'Core no-emit type check')?.run).toContain('npm run typecheck');
   });
 
+  it('fast-gate restores node_modules, skips npm ci on a hit, and saves only from master pushes', () => {
+    type Step = { name?: string; id?: string; if?: string; run?: string; uses?: string; with?: Record<string, string> };
+    const steps = (parse(ciYml).jobs as Record<string, { steps: Step[] }>)['fast-gate']!.steps;
+    const index = (name: string) => steps.findIndex((entry) => entry.name === name);
+    const restore = steps[index('Restore node_modules')]!;
+    const install = steps[index('Install dependencies')]!;
+    const save = steps[index('Save node_modules')]!;
+    expect(restore.uses).toMatch(/^actions\/cache\/restore@[0-9a-f]{40}$/);
+    expect(save.uses).toMatch(/^actions\/cache\/save@[0-9a-f]{40}$/);
+    expect(restore.with?.path).toBe('node_modules');
+    expect(save.with?.key).toBe(restore.with?.key);
+    expect(restore.with?.key).toContain("hashFiles('package-lock.json')");
+    // Restore precedes install; a hit skips npm ci; a miss still installs.
+    expect(index('Restore node_modules')).toBeLessThan(index('Install dependencies'));
+    expect(install.if).toContain(`steps.${restore.id}.outputs.cache-hit != 'true'`);
+    expect(install.run).toContain('npm ci --ignore-scripts');
+    // Save follows install (before any compiler cache lands in node_modules) and is master-push only.
+    expect(index('Install dependencies')).toBeLessThan(index('Save node_modules'));
+    expect(index('Save node_modules')).toBeLessThan(index('Restore protected-branch compiler state'));
+    expect(save.if).toContain("github.event_name == 'push'");
+    expect(save.if).toContain("github.ref == 'refs/heads/master'");
+    expect(save.if).not.toContain('pull_request');
+  });
+
   it('runs a read-only generated-files check as its own required job on every fast-path event', () => {
     type Step = { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; 'continue-on-error'?: unknown };
     const job = (parse(ciYml).jobs as Record<string, { name: string; if?: string; needs?: unknown; 'runs-on': string; permissions?: unknown; steps: Step[] }>)['clean-tree']!;
