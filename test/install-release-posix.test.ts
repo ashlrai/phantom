@@ -154,7 +154,9 @@ if (tool === 'npm') {
     const f = fixture();
     const result = f.run({ TEST_OS: 'Darwin', PHANTOM_TARBALL: f.tarball, PHANTOM_INTEGRITY: f.integrity });
     expect(result.status, result.stderr).toBe(0);
-    expect(readFileSync(join(f.dir, 'phm.log'), 'utf8')).toBe('--version\ndoctor\n');
+    expect(readFileSync(join(f.dir, 'phm.log'), 'utf8')).toBe(
+      `--version\ndoctor\nnode health install --if-enrolled --bin ${join(f.dir, 'home', 'prefix', 'bin', 'phm')} --json\n`,
+    );
     expect(result.stdout).toContain('phm authority resident start');
   });
 

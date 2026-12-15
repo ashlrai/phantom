@@ -7,6 +7,7 @@
  * "unknown", never zero: an unknown slot count is left out of the total and the total says so.
  * The offload setting lives on each Mac's own disk, so only this Mac's is known here.
  */
+import { nodeHealthFacts } from './node-health-types.js';
 import { readOffloadEnabled } from './nodes-offload.js';
 import { planNode } from './nodes-plan.js';
 import { readNodesView, registryDiskFree, type NodeRow, type NodesView, type NodesViewDeps } from './nodes-view.js';
@@ -25,7 +26,7 @@ const gb = (bytes: number) => Math.round(bytes / 1e8) / 10;
 export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<string, number | null>; selfOffload: boolean | null }): NodesPool {
   const nodes = view.nodes.map((row: NodeRow): PoolNode => {
     const status: PoolStatus = row.reachable === true ? 'online' : row.reachable === false || row.stateCode === 'offline' ? 'offline' : UNKNOWN;
-    const disk = extra.disk?.get(row.name) ?? null;
+    const disk = row.health && !row.health.stale && row.diskFreeBytes !== UNKNOWN ? row.diskFreeBytes : extra.disk?.get(row.name) ?? null;
     return {
       name: row.name, isSelf: row.isSelf, status,
       freeSlots: planNode(row).suggested_slots, jobsRunning: row.jobsRunning,
@@ -33,6 +34,8 @@ export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<stri
       freeDiskGb: disk === null ? UNKNOWN : gb(disk),
       offload: row.isSelf ? (extra.selfOffload === null ? UNKNOWN : extra.selfOffload ? 'on' : 'off') : UNKNOWN,
       lastSeen: row.lastSeen, state: row.state,
+      ...(row.phmVersion ? { phmVersion: row.phmVersion } : {}), ...(row.drift ? { drift: row.drift } : {}),
+      ...(row.health ? { health: row.health, phantom: row.phantom } : {}),
     };
   });
   // A Mac that is not online offers nothing; an online Mac with unmeasured slots is counted apart.
@@ -45,7 +48,7 @@ export function buildNodesPool(view: NodesView, extra: { disk?: ReadonlyMap<stri
   // instead of letting the remainder read as the whole pool's count.
   const jobsUnknown = online.filter(n => n.jobsRunning === UNKNOWN).length;
   const line = `${plural(nodes.length, 'Mac')}, ${plural(freeSlots, 'free slot')}${slotsUnknown ? ` (${slotsUnknown} not measured)` : ''}`;
-  return { schema: NODES_POOL_SCHEMA, readOnly: true, schemaVersion: 1, asOf: view.asOf, nodes,
+  return { schema: NODES_POOL_SCHEMA, readOnly: true, schemaVersion: 1, asOf: view.asOf, nodes, ...(view.baseline ? { baseline: view.baseline } : {}),
     total: { macs: nodes.length, online: online.length, freeSlots, slotsUnknown, jobsRunning, jobsUnknown, line }, reasons: view.reasons };
 }
 
@@ -54,9 +57,8 @@ export function readNodesPool(deps: NodesPoolDeps): NodesPool {
   const attempt = <T>(read: () => T): T | null => { try { return read(); } catch { return null; } };
   const view = readNodesView(deps.view);
   const registry = attempt(() => deps.view.readRegistry());
-  const localDisk = attempt(() => deps.view.localStats().diskFree) ?? null;
   const now = Date.parse(view.asOf);
-  const disk = new Map(view.nodes.map(row => [row.name, row.isSelf ? localDisk : registryDiskFree(registry, row, now)]));
+  const disk = new Map(view.nodes.map(row => [row.name, row.isSelf ? (row.diskFreeBytes === UNKNOWN ? null : row.diskFreeBytes) : registryDiskFree(registry, row, now)]));
   return buildNodesPool(view, { disk, selfOffload: attempt(deps.readOffload ?? readOffloadEnabled) });
 }
 
@@ -75,11 +77,14 @@ export function poolParts(node: PoolNode, asOf: string | Unknown): string[] {
   return [
     node.freeSlots === UNKNOWN ? 'free slots unknown' : plural(node.freeSlots, 'free slot'),
     jobsWords(node.jobsRunning),
+    ...(node.health ? [`used slots ${unknownOr(node.jobsRunning, jobs => String(jobs.length))}`] : []),
     `load ${unknownOr(node.load, String)}`,
     `memory free ${unknownOr(node.freeMemoryBytes, b => `${(b / 1024 ** 3).toFixed(1)} GB`)}`,
     `disk free ${unknownOr(node.freeDiskGb, g => `${g} GB`)}`,
     `offload ${node.offload}`,
     seenWords(node.lastSeen, asOf),
+    ...(node.phmVersion ? [`phm ${node.phmVersion}${node.drift ? ` ${node.drift}` : ''}`] : []),
+    ...(node.health ? nodeHealthFacts(node.health) : []),
   ];
 }
 

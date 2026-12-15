@@ -97,6 +97,7 @@ export interface ServiceStatusResult {
   platformSpec: PlatformSpec;
   serviceFilePath?: string;
   errorLog?: string;
+  probeTimeoutMs?: number;
 }
 
 interface CachedServiceStatusEntry {
@@ -403,6 +404,7 @@ interface CommandResult {
   ok: boolean;
   stdout: string;
   stderr: string;
+  timedOut?: boolean;
 }
 
 function runCmd(args: string[], input?: string, timeoutMs = 15_000): CommandResult {
@@ -419,6 +421,7 @@ function runCmd(args: string[], input?: string, timeoutMs = 15_000): CommandResu
       ok,
       stdout: result.stdout ?? '',
       stderr: result.stderr || result.error?.message || '',
+      timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
     };
   } catch (e) {
     return { ok: false, stdout: '', stderr: e instanceof Error ? e.message : String(e) };
@@ -451,6 +454,7 @@ interface LaunchdRuntimeReadOptions {
 }
 
 class LaunchdRuntimeContractError extends Error {}
+class LaunchdRuntimeTimeout extends Error {}
 
 export function parseExactLaunchdPrintRuntime(
   output: string,
@@ -547,6 +551,7 @@ function readLaunchdRuntimeState(
     const pid = pidMatch?.[1] ? Number(pidMatch[1]) : undefined;
     return { loaded: true, ...(pid && pid > 0 ? { pid } : {}) };
   }
+  if (result.timedOut) throw new LaunchdRuntimeTimeout(`launchctl print ${serviceTarget} timed out`);
   if (launchdAbsent(result)) return { loaded: false };
   throw commandError(`launchctl print ${serviceTarget}`, result);
 }
@@ -2224,13 +2229,14 @@ function queryLaunchd(definition: ServiceDefinition, serviceFilePresent: boolean
   const filePath = definition.filePath;
   const uid = typeof process.getuid === 'function' ? process.getuid() : os.userInfo().uid;
   const serviceTarget = `gui/${uid}/ai.ashlr.daemon`;
+  const timeoutMs = 5_000;
   try {
     if (!definition.launchdRuntime) throw new Error('launchd runtime contract is unavailable');
     const runtime = readLaunchdRuntimeState(serviceTarget, {
       expectedPath: filePath,
       expectedProgram: definition.launchdRuntime.program,
       expectedArguments: definition.launchdRuntime.arguments,
-      timeoutMs: 5_000,
+      timeoutMs,
     });
     const registrationState = knownRegistrationState(serviceFilePresent, runtime.loaded);
     return {
@@ -2263,6 +2269,7 @@ function queryLaunchd(definition: ServiceDefinition, serviceFilePresent: boolean
       runtimeState: 'unknown',
       platformSpec: 'launchd',
       serviceFilePath: filePath,
+      ...(error instanceof LaunchdRuntimeTimeout ? { probeTimeoutMs: timeoutMs } : {}),
     };
   }
 }

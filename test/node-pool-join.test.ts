@@ -18,6 +18,14 @@ beforeEach(() => {
   deps.call.mockImplementation((_config, verb) => ({ demoted: false, result: verb === 'join' ? { session: 3 } : { left: true } }));
 });
 describe('repeatable Mac enrollment', () => {
+  it('holds an explicit rejoin under pressure before contacting the witness', async () => {
+    deps.capacity.mockReturnValue({ slots: 0, held: 'memory-pressure' });
+    expect(await cmdNodePool('join', ['--node', 'air', '--slots', '3', '--json'])).toBe(1);
+    expect(deps.call).not.toHaveBeenCalled();
+    expect(JSON.parse(vi.mocked(console.log).mock.calls.at(-1)![0])).toMatchObject({
+      registered: false, capacity: { held: 'memory-pressure' }, error: { code: 'held' },
+    });
+  });
   it('includes local host slot exhaustion in pool status', async () => {
     deps.capacity.mockReturnValue({ slots: 0, held: 'host-slots-exhausted' });
     expect(await cmdNodePool('status', ['--json'])).toBe(0);

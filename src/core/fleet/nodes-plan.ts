@@ -81,7 +81,8 @@ export function planNode(node: NodeRow): PlanNode {
   // whose reachability the tailnet cannot vouch for) cannot promise slots —
   // chooseNodeForLane would refuse the node, so the plan must not advertise
   // capacity it can never assign.
-  const slots: number | Unknown = down || node.phantom === 'not-running' || node.stateCode === 'held' ? 0
+  const stopped = node.stateCode === 'not-running' || (!node.health && node.phantom === 'not-running');
+  const slots: number | Unknown = down || stopped || node.stateCode === 'held' ? 0
     : node.stateCode === 'unknown' ? UNKNOWN : node.freeSlots;
   const why = down ? `${node.state}; no jobs suggested`
     : slots === UNKNOWN ? unknownSlotsWhy(node.state)

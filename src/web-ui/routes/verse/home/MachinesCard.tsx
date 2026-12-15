@@ -14,19 +14,36 @@ import { machinesSummary, macTiles, type MacTile } from './machines-card-model.j
 import styles from './machines-card.module.css';
 
 export const NODES_POOL_PATH = '/api/verse/fleet/control/nodes-pool';
-const MAX_NODES = 32;
+const MAX_NODES = 128;
 const STATUSES = ['online', 'offline', 'unknown'];
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const measured = (v: unknown) => v === 'unknown' || (typeof v === 'number' && Number.isFinite(v) && v >= 0);
 const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 160;
+const list = (v: unknown) => v === null || (Array.isArray(v) && v.length <= 128 && v.every(text));
+const nullableNumber = (v: unknown) => v === null || (typeof v === 'number' && measured(v));
+
+function healthReading(v: unknown): boolean {
+  return object(v) && text(v.sampledAt) && typeof v.stale === 'boolean' &&
+    typeof v.daemon === 'string' && ['running', 'not-running', 'busy', 'unknown'].includes(v.daemon) && (v.daemonReason === null || text(v.daemonReason)) &&
+    nullableNumber(v.swapUsedGiB) && nullableNumber(v.cpuCount) && typeof v.diskFloorBytes === 'number' && measured(v.diskFloorBytes) &&
+    object(v.admission) && typeof v.admission.verdict === 'string' && ['open', 'held', 'unknown'].includes(v.admission.verdict) &&
+    (v.admission.reason === null || text(v.admission.reason)) &&
+    (v.dispatchSlots === undefined || (object(v.dispatchSlots) && typeof v.dispatchSlots.used === 'number' && measured(v.dispatchSlots.used) &&
+      typeof v.dispatchSlots.free === 'number' && measured(v.dispatchSlots.free))) &&
+    list(v.apps) && list(v.runningApps) && Array.isArray(v.clis) && list(v.clis) && Array.isArray(v.signedIn) && list(v.signedIn) &&
+    (v.parity === null || (object(v.parity) && list(v.parity.apps) && list(v.parity.clis) && list(v.parity.signIns)));
+}
 
 /** Accepts only a well-formed phantom.nodes-pool.v1 report; anything else (an older server, another payload) is no reading. */
 export function narrowNodesPool(raw: unknown): NodesPool | null {
   if (!object(raw) || raw.schema !== NODES_POOL_SCHEMA || raw.schemaVersion !== 1 || !Array.isArray(raw.nodes) || raw.nodes.length > MAX_NODES
-    || !object(raw.total) || !text(raw.total.line) || !Array.isArray(raw.reasons)) return null;
+    || !object(raw.total) || !text(raw.total.line) || !Array.isArray(raw.reasons)
+    || (raw.baseline !== undefined && (!object(raw.baseline) || !text(raw.baseline.name) ||
+      (raw.baseline.phmVersion !== null && !text(raw.baseline.phmVersion))))) return null;
   for (const row of raw.nodes as unknown[]) {
     if (!object(row) || !text(row.name) || !text(row.state) || !STATUSES.includes(row.status as string) || !['on', 'off', 'unknown'].includes(row.offload as string)
       || !measured(row.freeSlots) || !measured(row.load) || !measured(row.freeMemoryBytes) || !measured(row.freeDiskGb) || typeof row.lastSeen !== 'string'
+      || (row.health !== undefined && !healthReading(row.health))
       || !(row.jobsRunning === 'unknown' || (Array.isArray(row.jobsRunning) && row.jobsRunning.length <= 500 && row.jobsRunning.every(text)))) return null;
   }
   return raw as unknown as NodesPool;
@@ -75,27 +92,35 @@ function Mac({ mac, onOpenJob }: { mac: MacTile; onOpenJob?: (job: string) => vo
   </li>;
 }
 
-export function MachinesCard({ visible = true, className = '', onOpenJob }: { visible?: boolean; className?: string; onOpenJob?: (job: string) => void }) {
+export function MachinesCard({ visible = true, className = '', onOpenJob, detailed = false }:
+  { visible?: boolean; className?: string; onOpenJob?: (job: string) => void; detailed?: boolean }) {
   const read = useQuery(nodesPoolQuery, { enabled: visible, freshMs: 0 });
   const refresh = useRefetch(nodesPoolQuery);
   usePollWhileVisible(refresh, 30_000, { enabled: visible });
   const pool = narrowNodesPool(read.data);
   // Before the first read, or on an older server, the card stays hidden.
-  if (!pool) return null;
+  if (!pool) return detailed ? <p role="status">{read.error || read.data === null ? 'Node health is unavailable.' : 'Reading node health…'}</p> : null;
+  const title = detailed ? 'Nodes' : 'Machines';
   const snapshotTime = Date.parse(pool.asOf);
   const snapshotIso = Number.isFinite(snapshotTime) ? new Date(snapshotTime).toISOString() : null;
-  return <section className={`${styles.card} ${className}`} aria-label="Machines">
-    <h3 className={styles.title}>Machines</h3>
+  return <section className={`${styles.card} ${className}`} aria-label={title}>
+    <h3 className={styles.title}>{title}</h3>
     {read.error || read.status === 'error'
       ? <p className={styles.muted} role="status">Machines could not refresh. Showing the last reading.</p> : null}
     <p className={styles.muted}>Snapshot: {snapshotIso
       ? <time dateTime={snapshotIso}>{snapshotIso.slice(0, 16).replace('T', ' ')} UTC</time>
       : 'time unknown'}</p>
     <p className={styles.line}>{pool.total.line}</p>
+    {detailed && pool.baseline ? <p className={styles.muted}>Parity against {pool.baseline.name}
+      {pool.baseline.phmVersion ? ` · phm ${pool.baseline.phmVersion}` : ''}</p> : null}
     {pool.nodes.length ? <>
       <p className={styles.muted}>{machinesSummary(pool)}</p>
-      <ul className={styles.macs} aria-label="Macs in the pool">{macTiles(pool).map(mac => <Mac key={mac.name} mac={mac} onOpenJob={onOpenJob} />)}</ul>
+      <ul className={styles.macs} aria-label="Macs in the pool">{macTiles(pool, detailed).map(mac => <Mac key={mac.name} mac={mac} onOpenJob={onOpenJob} />)}</ul>
     </> : <p className={styles.muted}>No Macs known. Run <code>phm node join</code> on each Mac.</p>}
-    <p className={styles.muted}>Same for agents: <code>phm nodes pool --json</code></p>
+    {detailed ? null : <p className={styles.muted}>Same for agents: <code>phm nodes pool --json</code></p>}
   </section>;
+}
+
+export function NodesPane({ visible }: { visible: boolean }) {
+  return <MachinesCard detailed visible={visible} className={styles.nodesPane} />;
 }

@@ -5,6 +5,8 @@
  */
 import { seenWords, type NodesPool, type PoolNode, type PoolStatus } from '../../../../core/fleet/nodes-pool-types.js';
 
+import { parityFacts } from '../../../../core/fleet/node-health-types.js';
+
 /** Job names shown on one tile; the rest are counted. */
 export const JOB_CHIPS = 6;
 
@@ -38,7 +40,26 @@ function memory(node: PoolNode): Pick<MacTile, 'memoryUsed' | 'memoryWords'> {
   return { memoryUsed: used, memoryWords: [free, used === null ? 'share in use unknown' : `${used}% in use`].filter(Boolean).join(', ') };
 }
 
-export function macTile(node: PoolNode, asOf: string): MacTile {
+function healthFacts(node: PoolNode, asOf: string): MacFact[] {
+  const health = node.health;
+  const list = (items: string[] | null) => items === null ? null : items.join(', ') || 'None';
+  return [
+    fact('Phantom', health?.daemonReason ? `${health.daemon} · ${health.daemonReason}` : node.phantom ?? null),
+    fact('Version', node.phmVersion ? `${node.phmVersion}${node.drift ? ` · ${node.drift}` : ''}` : null),
+    fact('Used slots', Array.isArray(node.jobsRunning) ? String(node.jobsRunning.length) : null),
+    fact('Swap used', health?.swapUsedGiB == null ? null : `${health.swapUsedGiB.toFixed(2)} GiB`),
+    fact('Disk floor', health ? `${health.diskFloorBytes / 1e9} GB` : null),
+    ...(health?.dispatchSlots && !health.stale ? [fact('Dispatch slots', `${health.dispatchSlots.used} used / ${health.dispatchSlots.free} free`)] : []),
+    fact('Admission', health ? `${health.admission.verdict}${health.admission.reason ? ` · ${health.admission.reason}` : ''}` : null),
+    fact('Running apps', list(health?.runningApps ?? null)),
+    fact('CLIs', list(health?.clis ?? null)),
+    fact('Signed in', list(health?.signedIn ?? null)),
+    fact('Parity', parityFacts(health?.parity ?? null).join(' · ') || 'Matches primary'),
+    ...(health?.stale ? [fact('Health sample', `Stale · ${seenWords(health.sampledAt, asOf)}`)] : []),
+  ];
+}
+
+export function macTile(node: PoolNode, asOf: string, detailed = false): MacTile {
   const jobs = Array.isArray(node.jobsRunning) ? node.jobsRunning : null;
   const load = amount(node.load), disk = amount(node.freeDiskGb);
   return {
@@ -46,16 +67,17 @@ export function macTile(node: PoolNode, asOf: string): MacTile {
     slots: amount(node.freeSlots), ...memory(node),
     jobs: jobs ? jobs.slice(0, JOB_CHIPS) : null, moreJobs: jobs ? Math.max(0, jobs.length - JOB_CHIPS) : 0,
     facts: [
-      fact('Load', load === null ? null : String(load)),
+      fact('Load', load === null ? null : detailed && node.health?.cpuCount ? `${load} / ${node.health.cpuCount} CPUs` : String(load)),
       fact('Disk free', disk === null ? null : `${disk} GB`),
       // Each Mac keeps its own offload setting, so the report only knows this Mac's.
       fact('Offload', node.offload === 'unknown' ? null : node.offload),
+      ...(detailed ? healthFacts(node, asOf) : []),
     ],
   };
 }
 
 /** The report's order is kept: this Mac first. */
-export const macTiles = (pool: NodesPool): MacTile[] => pool.nodes.map(node => macTile(node, pool.asOf));
+export const macTiles = (pool: NodesPool, detailed = false): MacTile[] => pool.nodes.map(node => macTile(node, pool.asOf, detailed));
 
 /** One line under the total: how many Macs answer, and how many jobs the ones that report are running. */
 export function machinesSummary(pool: NodesPool): string {

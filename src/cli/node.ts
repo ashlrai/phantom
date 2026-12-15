@@ -38,6 +38,8 @@ const NODE_EXTRA_USAGE = `phm node pool --role primary|backup --node <id> --owne
 phm node join [--node <id>] --owner <scope> --primary <alias> --backup <alias> --json
 phm node join --json (repeat on an already configured Mac)
 phm node watch [--once] --json
+phm node health install --bin <absolute-phm> [--json]
+phm node health refresh [--json]
 phm node worker --runner /absolute/host-owned-runner [--light] --json
 phm node run-once [--json] < request.json (reviewed runner stdin endpoint)
 phm node light restock [--apply] --json (bounded muse slice; preview by default)
@@ -126,6 +128,9 @@ async function scopedNodeHelp(
 }
 
 export async function cmdNode(args: string[], deps: NodeFleetDeps = {}): Promise<number> {
+  if (args[0] === 'health') {
+    return (await import('./node-health.js')).cmdNodeHealth(args.slice(1));
+  }
   if (args[0] === 'run-once' && !args.includes('--help') && !args.includes('-h')) {
     return (await import('./node-run-once.js')).cmdNodeRunOnce(args.slice(1));
   }
