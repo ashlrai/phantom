@@ -107,6 +107,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     // schema carries no printable-label pattern — the parser enforces it.
     expect(tool?.inputSchema.properties?.['key']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['key']).not.toHaveProperty('pattern');
+    expect(tool?.inputSchema.properties?.['repo']).toMatchObject({ type: 'string' });
     expect(tool?.inputSchema.properties?.['contains'])
       .toMatchObject({ type: 'string', minLength: 1, maxLength: 512 });
   });
@@ -127,7 +128,7 @@ describe('RQ-PHX-WORKBOARDMCP318 fleet_work_board MCP tool', () => {
     [{ priority: 'P9' }], [{ priority: 'p1' }], [{ priority: 5 }], [{ priority: null }],
     [{ job: 'has space' }], [{ job: null }], [{ bodyKind: 'has space' }], [{ bodyKind: null }],
     [{ result: 'bogus' }], [{ result: 'FAILED' }], [{ result: 5 }], [{ result: null }],
-    [{ key: 'bogus' }], [{ key: 'has space' }], [{ key: 5 }], [{ key: null }],
+    [{ key: 'bogus' }], [{ key: 'has space' }], [{ key: 5 }], [{ key: null }], [{ repo: 'bogus' }], [{ repo: 5 }], [{ repo: null }],
     [{ contains: 5 }], [{ contains: '' }], [{ contains: '   ' }], [{ contains: null }],
     [{ contains: 'x'.repeat(513) }],
     [{ extra: 1 }], [{ limit: 1, root: '/tmp/fake-root' }],

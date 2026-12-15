@@ -551,6 +551,21 @@ describe('cmdFleetWorkBoard', { timeout: 60_000 }, () => {
     expect(exchange.items.map((i: { id: string }) => i.id)).toEqual(['req-beta']);
   });
 
+  it('--repo keeps requests whose body provably scopes to one repo', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    post(filterRequest('req-repo-post', { body: { kind: 'work.post', repo: 'Fake-Org/Fake-Repo' } }));
+    post(filterRequest('req-repo-queue', { body: { kind: 'work.post', claimKeys: ['queue:fake-q-7'] } }));
+    post(filterRequest('req-repo-none', { body: { kind: 'work' } }));
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'FAKE-ORG/fake-repo', '--json'])).toBe(0);
+    expect((JSON.parse(String(log.mock.calls.at(-1)![0])) as { items: Array<{ id: string }> }).items.map(i => i.id))
+      .toEqual(['req-repo-post']);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'fake-org/other-repo', '--json'])).toBe(0);
+    expect((JSON.parse(String(log.mock.calls.at(-1)![0])) as { items: unknown[] }).items).toEqual([]);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'bogus'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo'])).toBe(2);
+    expect(await cmdFleetWorkBoard(['--root', root, '--repo', 'a/b', '--repo', 'c/d'])).toBe(2);
+  });
+
   it('--key keeps requests whose body declares an overlapping claim key', async () => {
     post(filterRequest('req-key-post', { body: { kind: 'work.post', claimKeys: ['repo:fake-org/fake-repo'] } }));
     now += 1_000;

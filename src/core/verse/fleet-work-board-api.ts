@@ -51,7 +51,9 @@
  * verdict every bus read's key filter applies — a `work.post` body's
  * `claimKeys` entry or a `work.claim`/`work.release`/`work.result` body's
  * own `claimKey`, decided on each request envelope's own body with no feed
- * join and a body declaring no key never matching — and `?contains=`
+ * join and a body declaring no key never matching — `?repo=` requests whose
+ * body provably scopes to that one owner/name repo under the shared
+ * `busBodyRepoMatch` verdict, a body naming no repo never matching — and `?contains=`
  * requests whose scrubbed one-line summary
  * carries the needle as a case-insensitive substring — the same shared
  * bus-read filters `ashlr fleet work-board` and `fleet_work_board` apply.
@@ -74,6 +76,7 @@ import {
 import { WORK_ITEM_STATES, type WorkItemState } from '../comms/work-item-state.js';
 import { parseSince } from '../fleet/agent-messages.js';
 import { BUS_PRIORITIES, type BusPriority } from '../fleet/bus-envelope.js';
+import { busWorkFeedRepoKey } from '../agents/bus-work-feed-read.js';
 import { parseClaimKey, WORK_RESULT_OUTCOMES, type WorkResultOutcome } from '../agents/bus-v2-schema.js';
 import { busReadContains } from '../agents/bus-unified.js';
 import { agentChannelNameSchema } from '../agents/bus-identity.js';
@@ -97,7 +100,7 @@ export interface FleetWorkBoardApiDeps {
   read?: (opts: { root: string; now: number; limit?: number; channelRef?: string; state?: WorkItemState;
     since?: number; before?: number; channel?: string; topic?: string; id?: string;
     to?: string; with?: string; from?: string; excludeFrom?: string; priority?: BusPriority;
-    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; contains?: string }) => WorkBoardResult;
+    job?: string; bodyKind?: string; result?: WorkResultOutcome; key?: string; repo?: string; contains?: string }) => WorkBoardResult;
   /** Clock seam for tests; stamps asOf and feeds the classifier. */
   now?: () => Date;
   /** Poster seam for tests. Default: postBusReply() at the default fleet root, as the CLI. */
@@ -300,6 +303,12 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
       sendJson(res, 400, { error: 'key takes a v2 claim key (repo:, path:, queue: or pr:).' });
       return true;
     }
+    const repoRaw = params.get('repo');
+    const repo = repoRaw === null ? undefined : busWorkFeedRepoKey(repoRaw);
+    if (repoRaw !== null && repo === undefined) {
+      sendJson(res, 400, { error: 'repo takes an owner/name repo slug.' });
+      return true;
+    }
     const containsRaw = params.get('contains');
     const contains = containsRaw === null ? undefined : busReadContains(containsRaw);
     if (contains === null) {
@@ -328,6 +337,7 @@ export function createFleetWorkBoardApi(deps: FleetWorkBoardApiDeps = {}): ApiMo
         ...(bodyKind === null ? {} : { bodyKind }),
         ...(result === null ? {} : { result: result as WorkResultOutcome }),
         ...(key === null ? {} : { key }),
+        ...(repo === undefined ? {} : { repo }),
         ...(contains === undefined ? {} : { contains }),
       });
     } catch {
