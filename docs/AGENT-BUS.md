@@ -5506,8 +5506,11 @@ other bus read, a damaged retained row is skipped and counted in `skipped`
 rather than failing the whole mesh; `skipped` is 0 on a clean scan and the
 field is absent when the store itself is unreadable.
 
-Use `--provider`, `--lane`, `--status` and `--contains` to narrow
-`phm agents mesh status`. Provider matches one Agent Bus provider exactly.
+Use `--agent`, `--provider`, `--lane`, `--status` and `--contains` to narrow
+`phm agents mesh status`. `--agent <ref>` keeps one identity - a bare handle,
+`agent:<handle>`, stable id or alias `resolveAgent` accepts, never case-folded;
+a ref naming no registered identity answers an empty `agents` list, never a
+widened roster. Provider matches one Agent Bus provider exactly.
 Lane matches a printable ASCII label of 1–128 characters exactly. Status
 matches `active`, `idle`, `offline` or `unknown` exactly. A `--contains`
 value accepts 1–512 characters of non-blank text and searches the displayed

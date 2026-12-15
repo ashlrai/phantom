@@ -8,12 +8,13 @@ import { listChannelRegistry, probeRegisteredChannel } from '../core/agents/chan
 import { CHANNEL_IDS, type ChannelId } from '../core/agents/channel-policy.js';
 import { formatFleetEdgesLines, parseFleetEdgesQuery, readFleetEdges } from '../core/fleet/fleet-edges.js';
 import { parseFleetEdgesArgs } from './fleet-edges.js';
+import { scrubSecrets } from '../core/util/scrub.js';
 import { sanitizePublicJson } from '../core/util/public-json.js';
 import { AGENTS_BUS_UNIFIED_HELP, AGENTS_BUS_UNIFIED_VERBS, runAgentsBusUnified } from './agents-bus-unified.js';
 
 const HELP = `ashlr agents list|show <id>|validate <id>|versions <id> [--json]
 ashlr agents chat list|read <outcome:id|run:id> --channel <channel> [--topic <topic>] [--after <cursor>] [--limit <1-100>] [--from <agent>] [--exclude-from <agent>] [--contains <text>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--id <id>] [--in-reply-to <id>] [--priority <P0|P1|P2|P3>] [--frame <cli>] [--json]
-ashlr agents mesh status [--root <abs>] [--provider <provider>] [--lane <lane>] [--status <active|idle|offline|unknown>] [--contains <text>] [--frame <cli>] [--json]
+ashlr agents mesh status [--root <abs>] [--agent <ref>] [--provider <provider>] [--lane <lane>] [--status <active|idle|offline|unknown>] [--contains <text>] [--frame <cli>] [--json]
 ashlr agents edges [--window-minutes <1..1440>] [--from <agent>] [--to <agent>] [--with <agent>] [--exclude-from <agent>] [--channel <name>] [--topic <topic>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--priority <P0|P1|P2|P3>] [--kind <ask|reply|handoff|status|blocker>] [--job <id>] [--thread <t>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--contains <text>] [--root <abs>] [--frame <cli>] [--json]
 ashlr agents messages [--since 1h] [--before <10m|2h|1d|ISO|epoch>] [--agent <name|lane>] [--with <name|lane>] [--kind <ask|reply|handoff|status|blocker>] [--priority <P0|P1|P2|P3>] [--job <id>] [--thread <label>] [--channel <name>] [--topic <topic>] [--contains <text>] [--from <name|lane>] [--exclude-from <name|lane>] [--to <name|lane|label>] [--in-reply-to <id>] [--id <id>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--key <claimKey>] [--repo <owner/name>] [--limit N] [--frame <cli>] [--json]
 ashlr agents conversations [--agent <name>] [--with <name>] [--waiting] [--blocked] [--state <waiting|answered|blocked|done>] [--job <id>] [--waiting-on <name>] [--since <15m|2h|1d|ISO>] [--before <15m|2h|1d|ISO>] [--contains <text>] [--in-reply-to <id>] [--id <envelope-id>] [--channel <name>] [--topic <topic>] [--priority <P0|P1|P2|P3>] [--from <name>] [--exclude-from <name>] [--to <name>] [--thread <label>] [--body-kind <kind>] [--result <reserved|admitted|complete|failed>] [--kind <ask|reply|handoff|status|blocker>] [--key <claimKey>] [--repo <owner/name>] [--limit <1..1024>] [--frame <cli>] [--json]
@@ -39,7 +40,9 @@ marked untrusted under BEGIN/END UNTRUSTED AGENT BUS MESH markers — observatio
 fields are published data, never execution authority — with --json carrying it
 as framed beside the JSON read. Provider, lane and status filters match exactly.
 --contains matches display name, lane or current task case-insensitively. All
-supplied filters must match, and --json lists them in filters.
+supplied filters must match, and --json lists them in filters. --agent <ref> narrows
+the roster to one identity (a handle, agent:<handle>, stable id or alias); a ref
+naming no registered identity answers an empty agents list, never a widened one.
 agents edges prints the same fleet.edges.v1 link read phm fleet edges
 serves — per-link message counts, last-hour counts and last receipt times,
 never bodies — taking the same filter flags, so "who does X reach", "which
@@ -147,12 +150,15 @@ export async function runAgentsCli(
   if (isMeshStatus) {
     const { readAgentMesh, formatAgentMeshLines, parseAgentMeshFilters } = await import('../core/agents/mesh.js');
     const flags = parseMeshFlagArgs(rest.slice(2));
-    const filters = flags === null ? null : parseAgentMeshFilters(flags);
+    const { agent, ...selectors } = flags ?? {};
+    // --agent stays off the MCP selector schema, so it is validated here; credential-shaped refs are refused like lane.
+    const agentOk = agent === undefined || (agent.length > 0 && agent.length <= 256 && scrubSecrets(agent) === agent);
+    const filters = flags === null || !agentOk ? null : parseAgentMeshFilters(selectors);
     if (filters === null) {
       err(json ? JSON.stringify({ error: 'invalid-argument' }) : HELP);
       return 2;
     }
-    const result = readAgentMesh({ root }, filters);
+    const result = readAgentMesh({ root, ...(agent === undefined ? {} : { agent }) }, filters);
     // A read that cannot complete answers its own status rather than framing,
     // since it holds no observation fields to mark.
     if (result.status !== 'ok') {
