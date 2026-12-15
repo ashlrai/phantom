@@ -87,6 +87,12 @@ export interface MergeLatencyReport {
   /** PRs still open in the supplied ledger, across all ages. */
   open: number;
   ignored_events: number;
+  /**
+   * Identical replayed timed observations collapsed to one (same PR, type,
+   * time and fields). Two writers or a re-appended file must not turn a unique
+   * boundary into an ambiguous one; distinct observations are never merged.
+   */
+  duplicate_events: number;
   /** Seconds from opening to joining the merge queue. */
   opened_to_queue: LatencyStats | null;
   /** Seconds from joining the merge queue to merged (required checks run inside this time). */
@@ -217,7 +223,8 @@ function actionableQueueDelay(events: MergeEvent[], now: number, stalledAfter: n
  * Classify one open PR's queue-failure state. A transient queue failure is an
  * observed auto-merge drop — the latest timed toggle is `auto_merge_disabled`
  * after a timed `auto_merge_enabled` — whose newest recorded blocker in the
- * episode is `queue`. A disable with no queue blocker is `unattributed` (it
+ * episode is `queue` (a `conflict` event or a failed required `check_observed`
+ * also counts as a blocker). A disable with no blocker is `unattributed` (it
  * may be a deliberate disable; a person decides); one attributed to
  * `conflict`, `required_checks`, `review` or `other` is not reported here —
  * the conflict path owns conflicts and people own the rest. An untimed toggle
@@ -249,9 +256,13 @@ function queueRetryVerdict(events: MergeEvent[], now: number): QueueRetryVerdict
   const enables = toggles.filter(e => e.type === 'auto_merge_enabled' && eventTime(e) < disabledAt);
   if (enables.length === 0) return blocked('unattributed');
   const enabledAt = eventTime(enables[enables.length - 1]!);
-  const lastBlocked = events.filter(e => isTimed(e) && e.type === 'blocked' && eventTime(e) > enabledAt).at(-1);
+  // The newest blocking observation in the episode owns the drop. A conflict
+  // or a failed required check seen after a queue blocker takes over: a
+  // required-check block is never re-armed as a transient queue failure.
+  const lastBlocked = events.filter(e => isTimed(e) && eventTime(e) > enabledAt && (e.type === 'blocked' || e.type === 'conflict'
+    || (e.type === 'check_observed' && e.required === true && e.conclusion === 'failure'))).at(-1);
   if (lastBlocked === undefined) return blocked('unattributed');
-  if (lastBlocked.reason !== 'queue') return { kind: 'none' };
+  if (lastBlocked.type !== 'blocked' || lastBlocked.reason !== 'queue') return { kind: 'none' };
   if (retriesUsed >= MAX_QUEUE_RETRIES) return blocked('too-many-retries');
   if (requestsFailed >= MAX_QUEUE_RETRIES) return blocked('request-failed');
   let head: string | null = null;
@@ -365,16 +376,23 @@ export async function fleetMergeLatency(read: MergeEventReader, now = Date.now()
   let text: string | null;
   try { text = await read(); } catch { text = null; }
   if (text === null) {
-    return { ...base, known: false, merged: 0, merged_time_unknown: 0, open: 0, ignored_events: 0, opened_to_queue: null, queue_to_merge: null,
+    return { ...base, known: false, merged: 0, merged_time_unknown: 0, open: 0, ignored_events: 0, duplicate_events: 0, opened_to_queue: null, queue_to_merge: null,
       total: null, slowest_step: null, retryable_conflicts: null, blocked_conflicts: null, pending_auto_merge: null, queue_retries: null, queue_timelines: null, queue_state_time: null, queue_stage_timing: null, pr_stages: null, oldest_actionable_delay: null };
   }
   const since = now - hours * 3_600_000;
   const byPr = new Map<string, MergeEvent[]>();
   let ignored = 0;
+  let duplicates = 0;
+  const seenEvents = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const event = parseEvent(line);
     if (!event || eventTime(event) > now) { ignored++; continue; }
+    // parseEvent builds keys in a fixed order, so equal observations serialize
+    // equally. Like the router's foldMergeEvents, only timed rows collapse.
+    const identity = event.at ? JSON.stringify(event) : null;
+    if (identity !== null && seenEvents.has(identity)) { duplicates++; continue; }
+    if (identity !== null) seenEvents.add(identity);
     const key = `${event.repo}#${event.pr}`;
     byPr.set(key, [...(byPr.get(key) ?? []), event]);
   }
@@ -459,7 +477,7 @@ export async function fleetMergeLatency(read: MergeEventReader, now = Date.now()
     blocked: Object.fromEntries(BLOCKER_REASONS.map(reason =>
       [reason, stats(timelines.map(t => t.wait_by_reason_s === null ? null : t.wait_by_reason_s[reason] ?? 0))])) as Record<BlockerReason, LatencyStats>,
   };
-  return { ...base, known: true, merged, merged_time_unknown: mergedTimeUnknown, open, ignored_events: ignored, opened_to_queue: q, queue_to_merge: m, total: stats(total),
+  return { ...base, known: true, merged, merged_time_unknown: mergedTimeUnknown, open, ignored_events: ignored, duplicate_events: duplicates, opened_to_queue: q, queue_to_merge: m, total: stats(total),
     queue_stage_timing: queueStageTiming(completedTimelines.map(t => ({ required_checks: t.status.delays_s.required_checks,
       queue_admission: t.ready_to_queue_s, merge: t.ready_in_queue_s }))),
     oldest_actionable_delay: delays.sort((a, b) => Date.parse(a.since) - Date.parse(b.since) || byPrId(a, b))[0] ?? null,
@@ -526,6 +544,7 @@ export function formatMergeLatency(r: MergeLatencyReport): string {
       : 'Dropped auto-merges merge-retry can re-arm: none',
     ...r.queue_retries!.needs_person.map(f => `Needs a person: #${f.pr} (auto-merge dropped, ${f.reason})`),
     ...(r.ignored_events ? [`${r.ignored_events} unreadable events skipped.`] : []),
+    ...(r.duplicate_events ? [`${r.duplicate_events} repeated events counted once.`] : []),
   ].join('\n');
 }
 
