@@ -156,7 +156,7 @@ describe('trajectoryRouteDiagnosticsBacklogItems', () => {
   });
 });
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-trajectory-route-diagnostics-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

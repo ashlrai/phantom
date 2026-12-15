@@ -31,7 +31,7 @@ describe('capacity publish', () => {
     ['--json', '--help'],
     ['--help', '--json'],
     ['publish', '--help', '--json'],
-  ])('prints usage for %j and never collects', async (...args: string[]) => {
+  ])('prints usage for %j and never collects (row %#)', async (...args: string[]) => {
     const out = vi.spyOn(console, 'log').mockImplementation(() => {});
     expect(await cmdCapacity(args)).toBe(0);
     expect(out).toHaveBeenCalledTimes(1);

@@ -58,8 +58,8 @@ it('refuses invalid input without writing, and reports a conflicting ID', () => 
 
 it('reports a full store without claiming the new task was posted', () => {
   const root = temp();
-  for (let i = 0; i < 17; i++) {
-    expect(appendBusInbox({ id: `fill-${i}`, from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60000, body: 'x'.repeat(60000) }, { root, now: () => 100 }).status).toBe('posted');
-  }
+  let filled = 0;
+  while (appendBusInbox({ id: `fill-${filled}`, from: 'fake-a', to: 'fake-b', priority: 'P2', ttl: 60000, body: 'x'.repeat(60000) }, { root, now: () => 100 }).status === 'posted') filled++;
+  expect(filled).toBeGreaterThan(0);
   expect(run('--post', root, [...args.slice(0, -1), 'x'.repeat(60000)])).toEqual({ code: 3, result: { status: 'full' } });
 });

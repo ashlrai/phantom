@@ -190,7 +190,10 @@ describe('AUTHORITY-TRAIN-1', () => {
   });
 
   it('keeps the lifetime and local-enforcement risk as config under the compiled ceiling', () => {
-    expect(configuredGrantLifetimeMs(null)).toBe(STANDING_GRANT_CEILINGS.maxTtlMs);
+    // Absent config drafts a grant that lasts until revoked; a typo is the tighter ceiling.
+    expect(configuredGrantLifetimeMs(null)).toBeNull();
+    expect(configuredGrantLifetimeMs({ authority: {} })).toBeNull();
+    expect(configuredGrantLifetimeMs({ authority: { grantLifetimeMs: -5 } })).toBe(STANDING_GRANT_CEILINGS.maxTtlMs);
     expect(configuredGrantLifetimeMs({ authority: { grantLifetimeMs: STANDING_GRANT_CEILINGS.maxTtlMs - 1 } })).toBe(STANDING_GRANT_CEILINGS.maxTtlMs - 1);
     expect(configuredGrantLifetimeMs({ authority: { grantLifetimeMs: STANDING_GRANT_CEILINGS.maxTtlMs + 1 } })).toBe(STANDING_GRANT_CEILINGS.maxTtlMs);
     expect(configuredLocalEnforcementMaxRisk(null)).toBe(STANDING_GRANT_CEILINGS.localEnforcement.maxRisk);

@@ -423,7 +423,7 @@ describe('knowledgeServeBacklogItems constants', () => {
   });
 });
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-knowledge-serve-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

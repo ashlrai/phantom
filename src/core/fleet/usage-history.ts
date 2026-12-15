@@ -265,7 +265,7 @@ export function usageRunway(pool: string, readings: readonly UsagePoint[], reset
  * One pool's current window: measured points, the ideal line and a pace word.
  * `rows` may hold any pools and any order; only `pool` is read.
  */
-export function poolUsageSeries(pool: string, rows: readonly UsageReading[], nowMs: number, windowMs = USAGE_WINDOW_MS): PoolUsageSeries {
+export function poolUsageSeries(pool: string, rows: readonly UsageReading[], nowMs: number, windowMs = pool === 'zai' ? 5 * 3_600_000 : USAGE_WINDOW_MS): PoolUsageSeries {
   const mine = distinctObservations(rows.filter(r => r.pool === pool), r => r.observed_at, nowMs);
   const resets: UsageResetEvent[] = [];
   let start = 0;

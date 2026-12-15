@@ -379,7 +379,7 @@ export async function gatherLeaderEvidence(sources: LeaderEvidenceSources, nowMs
     engines: [...policy.engines],
     maxBudgetMode: policy.spend.maxMode,
     repos: policy.repos.map((r) => ({ repo: r.nameWithOwner, stage: r.stage, maxRisk: r.maxRisk })),
-    expiresOn: day(policy.expiresAt) ?? policy.expiresAt,
+    expiresOn: policy.expiresAt === null ? 'until revoked' : day(policy.expiresAt) ?? policy.expiresAt,
   } : null;
 
   const budgetRaw = attempt('budget', () => sources.budgetPolicy());

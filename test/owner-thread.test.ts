@@ -310,7 +310,7 @@ describe('owner thread', () => {
     expect(readOwnerCommsStatus(options).undeliveredReplies).toBe(0);
   });
 
-  it('reads an absent thread as an honest empty list and a corrupt one as unavailable', () => {
+  it('reads an absent thread as an honest empty list and a corrupt one as unavailable (2)', () => {
     const { options } = fixture();
     expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], receiptsCoverage: { truncated: false, skipped: 0 } });
     mkdirSync(join(options.runsDir, 'leader'), { recursive: true });

@@ -48,7 +48,7 @@ describe('map edges minutes alias', () => {
     ['--minutes', '1e2'], ['--minutes', '9007199254740992'], ['--minutes', 'abc'],
     ['--minutes', '--json'], ['--minutes', '30', '--minutes', '10'],
     ['--minutes', '30', '--since', '10m'], ['--since', '10m', '--minutes', '30'],
-  ])('rejects invalid arguments %j before reading', async (...args) => {
+  ])('rejects invalid arguments %j before reading (row %#)', async (...args) => {
     expect(await cmdMap(['edges', ...args])).toBe(2);
     expect(readMapEdges).not.toHaveBeenCalled();
   });

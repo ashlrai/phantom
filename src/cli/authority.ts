@@ -527,7 +527,10 @@ async function cmdStatus(parsed: Parsed, deps: AuthorityCliDeps): Promise<number
   const g = status.grant;
   deps.out(`Autonomy: ${status.effectiveSwitch}${status.effectiveSwitch !== status.switch ? ` (switch set to ${status.switch})` : ''}${status.kill ? ' — STOPPED' : ''}`);
   if (status.effectiveReason) deps.out(`  why: ${status.effectiveReason}`);
-  deps.out(`Grant: ${g.state}${g.grantSeq !== null ? ` #${g.grantSeq}` : ''}${g.expiresAt ? `, expires ${g.expiresAt}` : ''}`);
+  const validity = g.grantSeq === null ? '' : g.expiresAt ? `, expires ${g.expiresAt}` : ', until revoked';
+  const releases = g.surfacePolicy === 'signed-release' ? ', carries signed releases' : '';
+  deps.out(`Grant: ${g.state}${g.grantSeq !== null ? ` #${g.grantSeq}` : ''}${validity}${releases}`);
+  if (g.carriedTo) deps.out(`  running signed release ${g.carriedTo.version} (${g.carriedTo.revision.slice(0, 12)})`);
   if (g.reason) deps.out(`  ${g.reason}`);
   if (status.rollout) {
     const r = status.rollout;
@@ -2594,7 +2597,7 @@ async function residentSetupRow(deps: AuthorityCliDeps, service: DaemonServiceSt
   if (observed.plist !== 'current') {
     return { status: 'waiting-on-you', detail: `the running service's plist could not be matched (${observed.plist}) — run ${start} to regenerate it` };
   }
-  return { status: 'already', detail: `the resident daemon is running under grant #${admission.grantSeq ?? '?'} (until ${admission.expiresAt ?? '?'}), from clean release ${admission.revision?.slice(0, 12) ?? '?'}` };
+  return { status: 'already', detail: `the resident daemon is running under grant #${admission.grantSeq ?? '?'} (until ${admission.expiresAt ?? 'revoked'}), from clean release ${admission.revision?.slice(0, 12) ?? '?'}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -2673,7 +2676,7 @@ async function cmdResidentStart(parsed: Parsed, deps: AuthorityCliDeps): Promise
     return 0;
   }
   const action = observed.state === 'running' ? 'regenerate the plist from config and restart' : observed.plist === 'absent' ? 'install and start' : 'regenerate, load and start';
-  deps.out(`Resident daemon under grant #${admission.grantSeq ?? '?'} (expires ${admission.expiresAt ?? '?'}):`);
+  deps.out(`Resident daemon under grant #${admission.grantSeq ?? '?'} (${admission.expiresAt ? `expires ${admission.expiresAt}` : 'until revoked'}):`);
   deps.out(`  release   ${admission.revision ?? '?'} (${admission.packageRoot?.replace(homedir(), '~') ?? '?'})`);
   deps.out(`  service   ai.ashlr.daemon → ${observed.plistPath?.replace(homedir(), '~') ?? '?'} (${observed.state}, plist ${observed.plist})`);
   deps.out(`  budget    $${observed.expectedBudgetUsd ?? '?'}/day from config daemon.dailyBudgetUsd${observed.installedBudgetUsd !== null && observed.installedBudgetUsd !== observed.expectedBudgetUsd ? ` (installed: $${observed.installedBudgetUsd})` : ''}`);

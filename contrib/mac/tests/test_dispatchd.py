@@ -99,6 +99,38 @@ def tick(home, env_extra=None, script=None):
 def slots_of(home):
     return json.loads((home / '.ashlr-runs' / 'queue' / 'slots.json').read_text())
 
+
+class OrphanMcpTickTests(unittest.TestCase):
+    def test_reaps_during_load_hold_but_preserves_desktop_update_interlock(self):
+        with build() as tmp:
+            home = Path(tmp)
+            events = home / '.ashlr-runs/dispatch-events.log'
+            wrapper = home / 'orphan-mcp-tick.py'
+            wrapper.write_text(
+                'import mcp_reaper, os, runpy\n'
+                'def read(**kwargs):\n'
+                '    return mcp_reaper.parse_rows(\n'
+                '        f"424242 1 424242 {os.geteuid()} ?? 03:00 42 "\n'
+                '        "Tue Nov 17 07:03:20 2026 npm exec @upstash/context7-mcp")\n'
+                'reap = mcp_reaper.reap\n'
+                'mcp_reaper.reap = lambda **kw: reap(read=read, sleep=lambda _: None,\n'
+                '                                    responsible=lambda pid: pid, **kw)\n'
+                'mcp_reaper._signal = lambda pids, sig: list(pids)\n'
+                f'runpy.run_path({str(SCRIPT)!r}, run_name="__main__")\n'
+            )
+            result = tick(home, {'LOADGATE_LOADAVG': '200'}, wrapper)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            event_log = events.read_text()
+            self.assertIn('ORPHAN_MCP_REAP SIGTERM count=1', event_log)
+            self.assertIn('ORPHAN_MCP_REAP SIGKILL count=1', event_log)
+            self.assertIn('LOADGATE', event_log)
+            (home / '.ashlr').mkdir()
+            (home / '.ashlr/DESKTOP_UPDATE_STOP').touch()
+            result = tick(home, {'LOADGATE_LOADAVG': '200'}, wrapper)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(events.read_text().count('ORPHAN_MCP_REAP'), 2)
+
+
 class DispatchProfileTests(unittest.TestCase):
     def test_only_ready_authorized_profile_lanes_hold_floor_and_missing_profile_restores_defaults(self):
         slot = dict(target=0, floor=1, ceiling=4, hard_cap=3, executor_ready=True, capabilities=['git'])
@@ -1914,6 +1946,37 @@ class DispatchPriorityTests(unittest.TestCase):
             reaps = [line.split('REAP ')[1].split()[0] for line in result.stdout.splitlines() if 'REAP ' in line]
             self.assertEqual(reaps, [expected[count - 1]], result.stdout)
             self.assertEqual(self.published(home, count), expected[:count])
+
+    def test_job_finished_after_an_overrun_priority_sort_is_still_published(self):
+        """RQ-DISPATCHD-AUTOPUBLISH-1214: a sort that overruns its budget must not freeze the candidate list."""
+        home, env = self.fixture(())
+        self.publish_stubs(home)
+        r = home / '.ashlr-runs'; cache = r / 'queue/worktree-reap-candidates.json'
+        self.finished_worktree(home, 'RQ-OLD')
+        slow = home / 'dispatchd-slow.py'   # only the sort key is slowed; everything else is the real tick
+        slow.write_text(SCRIPT.read_text().replace('def _prio(bp):', 'def _prio(bp):\n    time.sleep(3)'))
+        stalled = tick(home, dict(env, WORKTREE_REAP_BUDGET_S='0.2'), slow)
+        self.assertEqual(stalled.returncode, 0, stalled.stderr)
+        self.assertIn('worktree maintenance budget exhausted; deferred', stalled.stdout)
+        self.assertNotIn('REAP ', stalled.stdout)
+        # The overrun still leaves every finished job in the cache for the next tick.
+        self.assertEqual(json.loads(cache.read_text()), [str(r / 'RQ-OLD.base')])
+        # Two jobs finish after the failed sort; the stamp keeps the next ticks out of the slow sort.
+        self.finished_worktree(home, 'RQ-NEW')
+        self.finished_worktree(home, 'RQ-FIX-MAIN-NEW')
+        for count, job in enumerate(['RQ-OLD', 'RQ-FIX-MAIN-NEW', 'RQ-NEW'], 1):
+            result = tick(home, env, slow)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('budget exhausted', result.stdout)
+            self.assertEqual([line.split('REAP ')[1].split()[0] for line in result.stdout.splitlines() if 'REAP ' in line],
+                             [job], result.stdout)
+            self.published(home, count)
+        finished = [json.loads(row)['job'] for row in (r / 'metrics/jobs.jsonl').read_text().splitlines()
+                    if json.loads(row).get('event') == 'finish']
+        self.assertEqual(finished, ['RQ-OLD', 'RQ-FIX-MAIN-NEW', 'RQ-NEW'])
+        # A published job's .base is gone, so it leaves the cache without waiting for a sort.
+        tick(home, env, slow)
+        self.assertEqual(json.loads(cache.read_text()), [])
 
     def test_existing_reap_holds_next_publish_handoff(self):
         home, env = self.fixture(())

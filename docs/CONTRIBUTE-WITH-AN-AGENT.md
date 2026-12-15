@@ -7,6 +7,34 @@ check (`Merge Gate`). This page is the short version. [CONTRIBUTING.md](https://
 has the full conventions and [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md)
 the rules agents follow.
 
+## First PR in 10 minutes
+
+The shortest route to a first pull request is a small docs fix: it needs no
+build and no secrets, and `verify-changed` checks it in one pass. Ten minutes
+is a budget, not a benchmark; a cold `npm ci` is the slowest step. Each step
+links to the section with the detail and recovery.
+
+1. **Sign in once** (`gh auth login`, `gh auth setup-git`, `gh repo fork ashlrai/phantom --clone=false`), then
+   `git clone https://github.com/ashlrai/phantom.git && cd phantom`,
+   `git remote add fork https://github.com/<you>/phantom.git` and
+   `git switch -c docs/<topic>`. Keep `origin` on upstream ([section 2](#2-clone-and-install)).
+2. **Install:** `npm ci` (Node 22.15 or newer).
+3. **Pick one thing** nobody is on: `npx tsx src/cli/index.ts fleet supply --contributor`
+   lists starter issues, or fix a stale command or dead link you hit. Search
+   open pull requests for the file first ([section 3](#3-make-one-change)).
+4. **Edit, then verify once** in the foreground: `node scripts/verify-changed.mjs`.
+   If your docs name a `phm` command, flag or npm script, also run
+   `npx vitest run test/doc-facts.test.ts`; if you touched a docs page, run
+   `node scripts/generate-docs-llms.mjs` and commit the regenerated `docs/llms.txt`
+   ([section 4](#4-verify-locally-once)).
+5. **Push and open the pull request:** `git push fork docs/<topic>`, then
+   `gh pr create --repo ashlrai/phantom --base master --head <you>:docs/<topic>` with a
+   conventional title such as `docs: fix stale flag in X` ([section 5](#5-push-to-your-fork-and-open-the-pull-request)).
+   `Merge Gate` is the one required check ([section 6](#6-what-ci-requires)).
+
+Paths in [CODEOWNERS](https://github.com/ashlrai/phantom/blob/master/.github/CODEOWNERS) also wait for the owner, so a first change there will not auto-merge
+([Protected paths](#protected-paths-wait-for-the-owner)).
+
 ## 1. Point your agent at the rules
 
 Before your agent edits anything, have it read, in this order:

@@ -220,6 +220,6 @@ it('diffMergePlans reports before/after deltas and ignores foreign schemas', () 
   expect(delta).toMatchObject({ open: -8, merges_per_hour: null });
 });
 
-it('is registered as a fleet subcommand', async () => {
+it('is registered as a fleet subcommand [fleet-merge-plan-preserved-185s]', async () => {
   expect(typeof (await FLEET_SUBCOMMAND_LOADERS['merge-plan']!()).cmdFleetMergePlan).toBe('function');
 });

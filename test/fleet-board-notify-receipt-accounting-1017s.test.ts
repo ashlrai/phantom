@@ -46,7 +46,7 @@ describe('board notifier receipt accounting', () => {
     expect((await run()).planned).toBe(0);
   });
 
-  it.each([undefined, '   '])('keeps a missing or blank sender receipt pending', async receipt => {
+  it.each([undefined, '   '])('keeps a missing or blank sender receipt pending (row %#)', async receipt => {
     const sender = vi.fn().mockReturnValue({ status: 'sent', receipt });
     const senders = { bus: sender };
     await run(senders); const baseline = readBoardNotifySnapshot(dir); block();

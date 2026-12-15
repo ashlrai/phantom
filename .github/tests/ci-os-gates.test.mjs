@@ -52,6 +52,9 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(pathIsOsSensitive('test/improve-claim-notice-state-backlog.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/verse-composer-engine-310.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/pool-pace-stops.test.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/fleet/coordination.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/util/private-storage.ts'), true);
+  assert.equal(pathIsOsSensitive('test/fleet-coordination-windows-ledger.test.ts'), true);
   assert.equal(pathIsOsSensitive('package-lock.json'), true);
   assert.equal(pathIsOsSensitive('.github/workflows/ci.yml'), true);
   assert.equal(pathIsOsSensitive('.github/tests/release-train.test.mjs'), true);

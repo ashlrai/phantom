@@ -718,7 +718,7 @@ describe('cmdFleetAutopilot', () => {
     ['--repo'],                             // missing value
     ['--json', '--json'],
     ['--once', '--once'],
-  ])('rejects invalid arguments %j', async (...args: string[]) => {
+  ])('rejects invalid arguments %j (row %#)', async (...args: string[]) => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const load = vi.fn();

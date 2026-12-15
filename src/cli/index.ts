@@ -2123,7 +2123,8 @@ async function main(): Promise<void> {
 
   // Anonymous install / weekly-active ping (docs/TELEMETRY.md). Fire-and-forget:
   // at most one request per week, opt out with ASHLR_TELEMETRY=0 or DO_NOT_TRACK=1.
-  if (cmd !== '--ashlr-handshake') {
+  // A help request prints usage and does nothing else, so it records no ping.
+  if (cmd !== '--ashlr-handshake' && !wantsHelp(argv)) {
     void (async () => {
       let version = process.env.ASHLR_VERSION;
       if (!version) {

@@ -10,7 +10,8 @@ Phantom (`@ashlr/phantom`, source repository `ashlrai/phantom`, formerly `ashlr-
 contributors take the same path as the fleet: one focused branch pushed to a
 fork, local checks run once, a pull request, and the one required check,
 `Merge Gate`. [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md)
-walks that path from clone to auto-merge; agents also follow
+walks that path from clone to auto-merge and opens with a
+"First PR in 10 minutes" short version; agents also follow
 [AGENTS.md](AGENTS.md). This guide holds the full conventions behind it.
 
 **New to the project?** Everyone here — contributors and agents alike — works

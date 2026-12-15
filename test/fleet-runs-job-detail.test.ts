@@ -217,7 +217,8 @@ describe('getFleetJobDetail (scratch)', () => {
     });
 
     const d = await getFleetJobDetail('JOB5', { runsDir: dir, now: () => ANCHOR });
-    expect(bytesRead).toBeLessThanOrEqual(32 * 1024);
+    // The tail read takes one proof byte before the window (#13807), so the bound is the 32 KiB window plus that byte.
+    expect(bytesRead).toBeLessThanOrEqual(32 * 1024 + 1);
     expect(d.log.bytes).toBeGreaterThan(5 * 1024 * 1024);
     expect(d.log.truncated).toBe(true);
     expect(d.log.tail.at(-1)).toBe('TAIL-SENTINEL last line');

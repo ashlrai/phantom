@@ -13,7 +13,7 @@ function reader(files: Record<string, string>) {
 }
 
 describe('emptyChangedTests', () => {
-  it.each(['', '  \n\t', '// it("ignored")\n/* describe("ignored") */'])('rejects empty or comment-only text', (text) => {
+  it.each(['', '  \n\t', '// it("ignored")\n/* describe("ignored") */'])('rejects empty or comment-only text (row %#)', (text) => {
     const path = 'test/empty.test.ts';
     expect(emptyChangedTests([path], (actual: string) => {
       expect(actual).toBe(resolve(path));
@@ -21,7 +21,7 @@ describe('emptyChangedTests', () => {
     })).toEqual([path]);
   });
 
-  it.each(['it("works", () => {})', 'describe.skip("later", () => {})'])('accepts a declaration', (text) => {
+  it.each(['it("works", () => {})', 'describe.skip("later", () => {})'])('accepts a declaration (row %#)', (text) => {
     expect(emptyChangedTests(['test/real.test.ts'], () => text)).toEqual([]);
   });
 
@@ -32,7 +32,7 @@ describe('emptyChangedTests', () => {
     "export { run } from '../src/core/agents/recut-desk-n1s127.test.js';\n",
     "const suite = await import('../src/core/verse/fleet-graph-api.test.ts');\n",
     "import '../src/core/fleet/red-pr-fix-job.test.tsx';\n",
-  ])('accepts a registration shim whose only payload is a suite import', (text) => {
+  ])('accepts a registration shim whose only payload is a suite import (row %#)', (text) => {
     expect(emptyChangedTests(['test/shim.test.ts'], (actual: string) => (
       actual === resolve('test/shim.test.ts') ? text : 'it("works", () => {});\n'
     ))).toEqual([]);
@@ -45,7 +45,7 @@ describe('emptyChangedTests', () => {
     "import { helper } from '../src/core/helper.js';\n",
     // A commented-out import was stripped before the scan and registers nothing.
     "// import '../src/core/x.test.js';\n",
-  ])('still rejects files whose imports cannot register a suite', (text) => {
+  ])('still rejects files whose imports cannot register a suite (row %#)', (text) => {
     expect(emptyChangedTests(['test/shim.test.ts'], () => text)).toEqual(['test/shim.test.ts']);
   });
 

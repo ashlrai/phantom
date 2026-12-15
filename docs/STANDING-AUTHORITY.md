@@ -1,10 +1,13 @@
 # Standing authority (3.10)
 
 One Touch ID signs a **standing grant**: what the fleet may do, on which repos,
-with which engines and how much of your usage, for up to 30 days — including a
-signed **rollout ladder** the daemon climbs by itself as evidence accrues and
-drops back down on a breach. Lowering authority (Stop, switch down, revoke) is
-instant and needs nothing. Raising it past what you signed needs a new grant.
+with which engines and how much of your usage — including a signed **rollout
+ladder** the daemon climbs by itself as evidence accrues and drops back down on
+a breach. With custody helper 1.4.0 the grant lasts **until you revoke it** and
+**carries across publisher-signed updates**, so restarts and upgrades need
+nothing from you ([durable grants](#durable-grants-and-signed-releases)).
+Lowering authority (Stop, switch down, revoke) is instant and needs nothing.
+Raising it past what you signed needs a new grant.
 
 This page specifies the grant, the ladder and the ledger. For the model,
 custody, Stop and Revoke, setup, and the **residual risks**, see
@@ -33,7 +36,8 @@ custody, Stop and Revoke, setup, and the **residual risks**, see
    every value is at or under the compiled ceilings — refused, never clamped.
 3. The key id is a compiled root and the ES256 signature (IEEE-P1363 r‖s)
    verifies over `ashlr:standing-grant:v1\0` ‖ canonical JSON.
-4. Issued no more than 5 minutes in the future; not expired; at most 30 days.
+4. Issued no more than 5 minutes in the future. A dated grant is not expired
+   and lasts at most 30 days; `expiresAt: null` lasts until revoked.
 5. Not revoked, and `grantSeq` is at least every floor: revocations, every
    grant accepted before it (putting an older grant back is refused), and the
    floor carried over by a ledger recovery.
@@ -41,6 +45,9 @@ custody, Stop and Revoke, setup, and the **residual risks**, see
 7. Signed for **this code**: the authority-surface digest of the release that
    would act. A deploy that changes any authority file pauses the grant
    ("authority code changed — re-approve"); putting the old code back resumes it.
+   A `surfacePolicy: "signed-release"` grant also accepts a release whose
+   signed update manifest names exactly the running digest, revision and
+   version, and is not older than a release the grant already ran (see below).
 8. Recorded as accepted in an intact ledger, as the latest accepted grant.
 
 The daemon additionally needs Stop off, the switch not Off, and OS
@@ -48,11 +55,49 @@ confinement that passes its self-test (`probeAutonomousConfinement()`: the
 real autonomous profile, applied to a throwaway home, must be enforced).
 If confinement fails, nothing ticks.
 
+## Durable grants and signed releases
+
+Asked for on 2026-12-14: one approval that lasts until it is revoked, with no
+re-approval on each restart or desktop update.
+
+- **Until revoked.** A draft has `expiresAt: null` unless
+  `authority.grantLifetimeMs` is set. It ends with `ashlr authority revoke`,
+  a newer grant, or a ledger floor. Stop (`~/.ashlr/KILL`) still halts every
+  tick at once, and raising authority past the grant still needs Touch ID.
+- **Carries across signed releases.** `surfacePolicy: "signed-release"` keeps
+  the grant on a release whose authority code changed only when all of these
+  hold:
+  - The updater kept that release's signed update manifest beside it, at
+    `~/.local/share/ashlr/release-records/<revision>.json`. It verifies
+    against the updater key compiled into the release.
+  - The manifest names that release directory's revision, its `package.json`
+    version, and the authority-surface digest that was just re-hashed from
+    disk.
+  - Its version is not below any release the grant already ran. Each carry is
+    a `grant:surface-carried` ledger row, and its version becomes the floor.
+    A grant installed on a signed release starts with that release's version
+    as the floor.
+
+  A local, unsigned, edited or downgraded build still pauses the grant until
+  you approve again. An npm global install or a source checkout has no record,
+  so it stays bound to the exact digest. Putting back the release the grant was
+  signed on always resumes it.
+- **Restarts.** launchd restarts `ai.ashlr.daemon` (RunAtLoad, KeepAlive)
+  with no prompt, and every tick re-verifies the grant. `launchctl kickstart`,
+  a reboot or a crash therefore needs nothing. `ashlr authority resident
+  start` still asks the owner, because installing the service is a one-time
+  owner act that agents cannot perform.
+- **Helper compatibility.** Durable, signed-release drafts are made only for a
+  custody helper that reports `grantFeatures: ["durable","signed-release"]`
+  (1.4.0). An older helper gets the dated, surface-bound grant it can sign. The
+  Touch ID prompt states "until you revoke it" and whether the grant follows
+  signed updates.
+
 ## Signed limits and compatibility
 
 | Limit | Value |
 |---|---|
-| Lifetime | 30 days compiled ceiling; `authority.grantLifetimeMs` may only shorten it |
+| Lifetime | Until revoked by default (helper 1.4.0); `authority.grantLifetimeMs` opts into a dated grant of at most 30 days (the compiled ceiling) |
 | Risk | medium at most (`high` is never mergeable) |
 | Legacy/default size | 10 files / 300 lines |
 | Local-authored work | low risk; legacy/default volume 4 files / 150 lines |

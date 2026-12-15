@@ -4,6 +4,7 @@
 // Deepen first. Unshallow is the last resort. Exit 1 if the range is still
 // missing so a secret scan cannot shrink to a shorter diff.
 import { execFileSync } from 'node:child_process';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -132,12 +133,40 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
       process.exit(0);
     }
     const rawBase = process.env.BASE_SHA ?? '';
-    const result = ensureRange({
-      base: usableSha(rawBase) ? rawBase : '',
-      head: process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? '',
-      baseRef: process.env.BASE_REF ?? '',
-    });
-    console.log(`fetch range ready (deepened ${result.deepened}${result.unshallowed ? ', unshallowed' : ''})`);
+    const phases = {
+      explicitFetch: { calls: 0, ms: 0 },
+      parentVerification: { calls: 0, ms: 0 },
+      localGraph: { calls: 0, ms: 0 },
+    };
+    const git = (cwd, args) => {
+      const phase = args[0] === 'fetch' ? phases.explicitFetch
+        : args[0] === 'rev-parse' ? phases.parentVerification : phases.localGraph;
+      const start = performance.now();
+      phase.calls++;
+      try {
+        return runGit(cwd, args);
+      } finally {
+        phase.ms += performance.now() - start;
+      }
+    };
+    const started = performance.now();
+    let outcome = 'failed';
+    try {
+      const result = ensureRange({
+        base: usableSha(rawBase) ? rawBase : '',
+        head: process.env.HEAD_SHA ?? process.env.GITHUB_SHA ?? '',
+        baseRef: process.env.BASE_REF ?? '',
+        git,
+      });
+      outcome = result.unshallowed ? 'unshallowed' : result.deepened ? 'deepened' : 'ready';
+      console.log(`fetch range ready (deepened ${result.deepened}${result.unshallowed ? ', unshallowed' : ''})`);
+    } finally {
+      // Fixed keys and numeric timing only. Explicit fetch timing does not
+      // include any lazy fetching Git may perform inside a verification call.
+      const wallMs = Math.round(performance.now() - started);
+      for (const phase of Object.values(phases)) phase.ms = Math.round(phase.ms);
+      console.error(`ci-fetch-range.timing.v1 ${JSON.stringify({ outcome, wallMs, ...phases })}`);
+    }
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

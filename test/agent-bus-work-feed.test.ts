@@ -249,7 +249,7 @@ describe('retained v2 work projection', () => {
   it.each([
     [null], [receipt(post), receipt(post)], [{ ...receipt(post), receivedAt: -1 }],
     [{ ...receipt(post), cursor: 1.5 }], [receipt({ bad: Number.NaN })], Array(BUS_INBOX_MAX_MESSAGES + 1).fill(null),
-  ])('refuses invalid receipt snapshots', (...rows) => {
+  ])('refuses invalid receipt snapshots (row %#)', (...rows) => {
     expect(projectBusWorkFeed(rows)).toEqual({ status: 'refused', reason: 'invalid-receipts' });
   });
   it('uses cursor order for sparse retained rows even with reversed receipt clocks', () => {

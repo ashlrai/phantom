@@ -164,7 +164,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-map-mcp]', () => {
   it('keeps the five-second bound the status sibling has always applied', () => {
     expect(COMMS_SLACK_MAP_TIMEOUT_MS).toBe(5_000);
     expect(FLEET_SLACK_MAP_TIMEOUT_MS).toBe(COMMS_SLACK_MAP_TIMEOUT_MS);
@@ -323,7 +323,7 @@ describe('handleCommsSlackMapTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-map-mcp]', () => {
   it('serves the identical report through the fleet-facing reader shapes', async () => {
     writeHomeFixture({ toml: TOML, comms: 'confirmedByMason = true\n' });
     const input = { topic: 'leaders', snapshot: POSTABLE_SNAPSHOT };

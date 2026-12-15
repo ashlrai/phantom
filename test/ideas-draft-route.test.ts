@@ -21,7 +21,7 @@ const deps = (extra: IdeasDraftDeps = {}): IdeasDraftDeps => ({
 });
 const dropped = () => readdir(join(runsDir, 'leader', 'drop', 'claude')).catch(() => []);
 
-describe('draftIdeas', () => {
+describe('draftIdeas [ideas-draft-route]', () => {
   it('ignores retained prompts and parked rows when admitting a draft', async () => {
     const prompts = join(runsDir, 'queue/prompts');
     await mkdir(prompts, { recursive: true });

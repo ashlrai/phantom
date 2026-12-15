@@ -32,7 +32,7 @@ async function apply(report: Record<string, unknown>) {
   }
 }
 
-describe('self-update smoke gate', () => {
+describe('self-update smoke gate [self-update-smoke-gate-04]', () => {
   it('fails without requiring a restart and records the failed commit', async () => {
     const result = await apply({ updated: true, smokeOk: false, commitAfter });
     expect(result).toMatchObject({ outcome: 'failed', reason: 'smoke test failed', toCommit: commitAfter, restart: { required: false } });

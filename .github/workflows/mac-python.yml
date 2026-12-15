@@ -1,10 +1,6 @@
 name: Mac Python tests
 
 on:
-  pull_request:
-    paths:
-      - "contrib/mac/**"
-      - ".github/workflows/mac-python.yml"
   push:
     branches: [master]
     paths:

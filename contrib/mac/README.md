@@ -1134,22 +1134,25 @@ template. This is independent of worktree/disk pruning and does not install itse
 
 ## Orphaned MCP server trees
 
-Worktree `.mcp.json` files launch MCP servers through `npm exec`. When a job's
-engine exits first, the npm/sh/node trees are re-parented to launchd and keep
-running. `mcp_reaper.py` measures and removes them:
+The dispatcher checks for known MCP commands that have been reparented to
+launchd and started over 120 seconds ago, including during a load hold. It
+signals same-user processes individually, waits 10 seconds after SIGTERM, and
+rechecks identity and ancestry before sending SIGKILL to survivors. It records
+signal counts as `ORPHAN_MCP_REAP` events. A desktop update hold, an unreadable
+inventory, or unknown Darwin responsibility prevents signaling. The reaper
+protects app-owned processes using their process group and Darwin's responsible
+PID, which can survive reparenting.
 
-```
-python3 mcp_reaper.py census --json            # count, npm-exec count, RSS, oldest orphan age
-python3 mcp_reaper.py reap --grace 60 --dry-run
-python3 mcp_reaper.py reap --grace 60          # SIGTERM then SIGKILL, whole group when safe
+```sh
+python3 mcp_reaper.py census --json
+python3 mcp_reaper.py reap --dry-run --json
 ```
 
-Only trees whose root has ppid 1 and age above the grace window are signalled,
-so a live job's servers (engine still the ancestor) are never touched. A group
-is signalled only when every member is in the kill set. If `ps` cannot be read
-the tool reports `known=False` and exits 3 without killing anything. It is not
-in `install.sh` `FILES`; wiring it into the dispatcher tick or `launch.sh`
-(pinned files) goes through a Security package.
+The launcher starts each engine and its inherited stdio MCP servers in a job
+process group. The guard drains that group when the engine exits. The
+dispatcher catches eligible servers that detached from the group or outlived
+a failed guard. The dispatcher, launcher and their helpers require Security
+review and pinning before host adoption.
 
 ## Grok Bot changelog watch (RQ-GROKBOT-CHANGELOG-WATCH-1)
 

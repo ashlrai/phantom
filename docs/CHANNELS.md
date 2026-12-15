@@ -1312,7 +1312,16 @@ the source, since a throwing read is itself the degraded/unknown evidence
 and `unavailable`/`missing` never apply to a live probe that always
 resolves; deep links `phm fleet channel-health`, `phm channels slack
 status`, `phm imessage doctor`, `phm fleet comms-health --json`, `phm comms
-cycle`, `phm channels`) — and PARKED rows in the dispatch ready queue
+cycle`, `phm channels`) — and the `phm channels` overview's own
+failing/unknown verdicts the channel-health source does not already itemize
+(the same `readChannelsOverview` projection `phm channels` and
+`GET /api/channels` serve: a configured channel that cannot carry owner
+traffic — a missing Telegram credential, an invalid or paused email-drop
+config, a row whose health read failed — lists once as high `channel-blocked`
+or warn `channel-unknown`; `connected` and `not-set-up` rows never list, a
+channel channel-health already itemized never lists twice, and a throwing
+overview read reports `unavailable`; deep links `phm channels status --json`,
+`phm channels`) — and PARKED rows in the dispatch ready queue
 (the same `readFleetQueue` `depDetail` projection `phm fleet
 queue-parked`, `phm fleet parked` and the autopilot's `stale-parked-deps`
 gap serve, over `<runsDir>/queue/ready.tsv` plus `metrics/jobs.jsonl`, so

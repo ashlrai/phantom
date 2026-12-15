@@ -84,7 +84,7 @@ describe('ashlr_comms_readiness registration', () => {
   });
 });
 
-describe('adapter argument parsing', () => {
+describe('adapter argument parsing [comms-cutover-readiness-mcp]', () => {
   it('accepts only an empty argument object — every store root stays server-owned', () => {
     expect(parseCommsReadinessArgs({})).toEqual({});
   });

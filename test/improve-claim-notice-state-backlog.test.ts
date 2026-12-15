@@ -541,7 +541,7 @@ describe('claimNoticeStateBacklogItems', () => {
   });
 });
 
-describe('discoverBacklog integration', () => {
+describe('discoverBacklog integration [improve-claim-notice-state-backlog]', () => {
   it('surfaces store health through discovery and dedupes on refresh', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../src/core/daemon/service.js', () => ({
   install: vi.fn(),
+  registerPerUserDaemon: vi.fn(),
   uninstall: vi.fn(),
   ensureRunning: vi.fn(),
   serviceStatus: () => ({

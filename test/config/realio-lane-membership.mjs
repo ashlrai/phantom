@@ -539,7 +539,14 @@ export const REAL_IO_TEST_FILES = [
   'test/universe-file-operations-runner.test.ts', // frozen snapshot admission with private Git fixtures
   'test/universe-campaign-integration.test.ts', // native multi-generation ownership, feedback and durable resource limits
   'test/universe-portfolio-integration.test.ts', // native cross-Universe dependency ordering and concurrent campaign settlement
-  'test/cli-help-no-side-effects.test.ts', // ~750 real CLI subprocesses (every command/verb x --help/-h) in private sandboxes; one bounded beforeAll
+  'test/cli-help-no-side-effects.test.ts', // ~750 real CLI subprocesses (every command/verb x --help/-h) in private sandboxes; part 0 of 8, one bounded beforeAll per part
+  'test/cli-help-no-side-effects-1.test.ts', // part 1 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-2.test.ts', // part 2 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-3.test.ts', // part 3 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-4.test.ts', // part 4 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-5.test.ts', // part 5 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-6.test.ts', // part 6 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
+  'test/cli-help-no-side-effects-7.test.ts', // part 7 of 8 of the --help/-h subprocess guard (see test/helpers/cli-help-guard.ts)
   'test/universe-portfolio-resource-integration.test.ts', // shared resource ledger and confined cross-Universe dependency execution
   'test/universe-resource-quota-integration.test.ts', // inert native metadata capture before confined Universe generation
   'test/universe-capacity-wait-integration.test.ts', // parallel inert campaigns sharing collector and worker capacity

@@ -2416,7 +2416,7 @@ describe('result: read-only owner-scoped outcome', () => {
       expect(JSON.parse(lines.at(-1)!).next).toBeUndefined();
     } finally { vi.restoreAllMocks(); }
   });
-  it('names a pack job without task text on a text pull', async () => {
+  it('names a pack job without task text on a text pull (2)', async () => {
     const lines: string[] = [];
     vi.spyOn(console, 'log').mockImplementation((line: unknown) => { lines.push(String(line)); });
     try {

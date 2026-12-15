@@ -5,7 +5,7 @@
  * browser model (web-ui usage-resources-model.ts) can share it.
  */
 
-/** The twelve resources, in panel order. */
+/** The eleven resources, in panel order. */
 export const USAGE_RESOURCES = [
   { id: 'ultra', label: 'Ultra (Cursor + Grok pool)' },
   { id: 'claude-max', label: 'Claude Max' },
@@ -14,7 +14,7 @@ export const USAGE_RESOURCES = [
   { id: 'codex-personal', label: 'codex-personal' },
   { id: 'devin', label: 'Devin' },
   { id: 'zai', label: 'zai' },
-  { id: 'agy', label: 'agy' },
+  { id: 'agy', label: 'Google AI Ultra · Antigravity five-hour' },
   { id: 'gemini-workspace', label: 'Gemini (Workspace)' },
   { id: 'local', label: 'local' },
   { id: 'stacksync', label: 'Stacksync' },

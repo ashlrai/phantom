@@ -251,6 +251,7 @@ import {
   TICK_BUDGET_MS,
 } from './tick-phases.js';
 import { launchOffTickJob, cancelOffTickJobs, offTickJobsSnapshot, settleOffTickSyncState } from './off-tick-jobs.js';
+import { autoMergeTickSummary, remoteHandoffTickSummary } from './tick-pass-summaries.js';
 import {
   consumeDaemonActivationPermit,
   isDaemonActivationCapability,
@@ -2329,67 +2330,6 @@ async function buildDaemonStrategyPlan(
     },
   });
   return resourceStrategyToDaemonPlan(report);
-}
-
-function autoMergeTickSummary(result: AutoMergePassResult | null): DaemonTick['autoMerge'] | undefined {
-  if (!result) return undefined;
-  const attempted = typeof result.attempted === 'number' ? result.attempted : 0;
-  const judgePerPass = typeof result.judgePerPass === 'number' ? result.judgePerPass : 0;
-  const judged = typeof result.judged === 'number' ? result.judged : 0;
-  const judgeCapped = typeof result.judgeCapped === 'number' ? result.judgeCapped : 0;
-  const verifyBeforeJudgePerPass = typeof result.verifyBeforeJudgePerPass === 'number'
-    ? result.verifyBeforeJudgePerPass
-    : 0;
-  const verifyBeforeJudgeRan = typeof result.verifyBeforeJudgeRan === 'number' ? result.verifyBeforeJudgeRan : 0;
-  const verifyBeforeJudgeCapped = typeof result.verifyBeforeJudgeCapped === 'number' ? result.verifyBeforeJudgeCapped : 0;
-  const judgeEstimatedSpendUsd = typeof result.judgeEstimatedSpendUsd === 'number'
-    ? Math.max(0, result.judgeEstimatedSpendUsd)
-    : 0;
-  const merged = typeof result.merged === 'number' ? result.merged : 0;
-  const handoffs = typeof result.handoffs === 'number' ? result.handoffs : 0;
-  const autoArchived = typeof result.autoArchived === 'number' ? result.autoArchived : 0;
-  const ttlRejected = typeof result.ttlRejected === 'number' ? result.ttlRejected : 0;
-  const invalidRejected = typeof result.invalidRejected === 'number' ? result.invalidRejected : 0;
-  if (
-    attempted <= 0 &&
-    judged <= 0 &&
-    judgeCapped <= 0 &&
-    verifyBeforeJudgeRan <= 0 &&
-    verifyBeforeJudgeCapped <= 0 &&
-    merged <= 0 &&
-    handoffs <= 0 &&
-    autoArchived <= 0 &&
-    ttlRejected <= 0 &&
-    invalidRejected <= 0
-  ) return undefined;
-  return {
-    attempted,
-    ...(judgePerPass > 0 ? { judgePerPass } : {}),
-    judged,
-    ...(judgeCapped > 0 ? { judgeCapped } : {}),
-    ...(verifyBeforeJudgePerPass > 0 ? { verifyBeforeJudgePerPass } : {}),
-    ...(verifyBeforeJudgeRan > 0 ? { verifyBeforeJudgeRan } : {}),
-    ...(verifyBeforeJudgeCapped > 0 ? { verifyBeforeJudgeCapped } : {}),
-    ...(judgeEstimatedSpendUsd > 0 ? { judgeEstimatedSpendUsd } : {}),
-    merged,
-    ...(handoffs > 0 ? { handoffs } : {}),
-    ...(autoArchived > 0 ? { autoArchived } : {}),
-    ...(ttlRejected > 0 ? { ttlRejected } : {}),
-    ...(invalidRejected > 0 ? { invalidRejected } : {}),
-  };
-}
-
-function remoteHandoffTickSummary(
-  result: RemoteHandoffReconcileResult | null,
-): DaemonTick['remoteHandoff'] | undefined {
-  if (!result) return undefined;
-  const checked = typeof result.checked === 'number' ? result.checked : 0;
-  const merged = typeof result.merged === 'number' ? result.merged : 0;
-  const closed = typeof result.closed === 'number' ? result.closed : 0;
-  const open = typeof result.open === 'number' ? result.open : 0;
-  const unknown = typeof result.unknown === 'number' ? result.unknown : 0;
-  if (checked <= 0 && merged <= 0 && closed <= 0 && open <= 0 && unknown <= 0) return undefined;
-  return { checked, merged, closed, open, unknown };
 }
 
 function boundedText(value: string, max = 220): string {
@@ -4557,7 +4497,11 @@ export async function tick(
           sandboxId: null,
           summary:
             `remote handoff reconciliation checked=${summary.checked}, merged=${summary.merged}, ` +
-            `closed=${summary.closed}, open=${summary.open}, unknown=${summary.unknown}`,
+            `closed=${summary.closed}, open=${summary.open}, unknown=${summary.unknown}` +
+            (summary.recovered !== undefined ? `, recovered=${summary.recovered}` : '') +
+            (summary.sourceQuality !== undefined
+              ? `, inbox ${summary.sourceQuality.sourceState}${summary.sourceQuality.complete ? '' : ' (incomplete)'}`
+              : ''),
           result: 'ok',
         });
       }
@@ -6253,7 +6197,33 @@ export async function tick(
       ) {
         await budget.run('counterfactual-replay', async (controls) => {
           state.counterfactualReplayPending = false;
-          try { await runCounterfactualReplay(liveCfg, controls); } catch (err) { noteAncillaryFailure('counterfactual-replay', err); console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err); }
+          try {
+            const report = await runCounterfactualReplay(liveCfg, controls);
+            // Journal every completed replay — healthy passes included, so
+            // the journal doubles as the pass's heartbeat. Until now the
+            // whole CounterfactualReport was awaited and dropped: a replay
+            // that ran but measured nothing, or threw before reporting,
+            // left no pass-level trace while the persisted calibration
+            // report only reaches discover on a successful write.
+            // Best-effort: a journal problem must never surface as a pass
+            // failure.
+            try {
+              const { appendCounterfactualReplayPass } = await import('../improve/counterfactual-replay-pass-journal.js');
+              appendCounterfactualReplayPass(report);
+            } catch { /* pass journal is observability only */ }
+          } catch (err) {
+            noteAncillaryFailure('counterfactual-replay', err);
+            console.warn('[ashlr] daemon:tick runCounterfactualReplay failed:', (err as Error)?.message ?? err);
+            // A pass that threw before runCounterfactualReplay could report
+            // still heartbeats the journal as 'pass-error' — the replay
+            // returns a report on every completed run, so reaching this
+            // catch means the pass never measured anything. Best-effort like
+            // the success-path append.
+            try {
+              const { appendCounterfactualReplayPassError } = await import('../improve/counterfactual-replay-pass-journal.js');
+              appendCounterfactualReplayPassError(err instanceof Error ? err.message : String(err));
+            } catch { /* pass journal is observability only */ }
+          }
         });
       }
 

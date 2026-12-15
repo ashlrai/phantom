@@ -22,7 +22,7 @@ describe('sender failure reasons', () => {
     ['unavailable', 42, 'sender-reason-unavailable'],
     ['refused', `line one\n${'😀'.repeat(200)}`, undefined],
     ['unavailable', `${'x'.repeat(245)} sk-${'a'.repeat(32)}`, undefined],
-  ] as const)('normalizes %s reason and continues', async (status, reason, expected) => {
+  ] as const)('normalizes %s reason and continues (row %#)', async (status, reason, expected) => {
     const previous = [item('a', false), item('b', false)];
     const current = [item('a', true), item('b', true)];
     const notices = planNotifications(diffBoard(previous, current), new Set()).notices;

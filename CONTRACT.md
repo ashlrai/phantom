@@ -1053,6 +1053,21 @@ does the updater accept the replacement grant. Rollback keeps the previous
 grant and does not authorize a different resident. The resumed resident
 passes normal grant checks. The owner ask, hold, and final outcome use
 deduplicated Agent Bus IDs derived from the approval stage.
+Durable grants: `StandingGrantV1.expiresAt` is `string | null`. `null` means
+the grant holds until `phm authority revoke`, a newer grant or KILL; a dated
+grant keeps the 30-day cap. `configuredGrantLifetimeMs` returns `null` when
+`authority.grantLifetimeMs` is absent. Drafts are durable only when the custody
+helper reports `grantFeatures` `durable` and `signed-release` (helper 1.4.0);
+older helpers keep dated drafts. The optional signed field
+`surfacePolicy: 'signed-release'` lets a grant carry to a different authority
+surface only when `verifyReleaseAttestation` proves that surface came from a
+minisign-verified paired update manifest for the installed managed release
+(`release-records/<revision>.json`, written by the updater after the
+installed-byte check) and its version is not below any version the grant
+already ran. An unsigned, locally built or modified surface still voids it.
+`verifyStandingGrant` returns `carried` (the attestation, or `null`),
+`decideDeploy` accepts `carries`, and each first carry appends one
+`grant:surface-carried` ledger event.
 `phm desktop-update prepare --stage <id> --json` verifies the private staged
 app and the original CLI archive before Stop, including the app inventory and
 the candidate authority surface. It caches only the verified original package
@@ -1560,6 +1575,7 @@ leaf `router/market-work-class.ts`, which report builders outside the
 outcomes closure may import directly; outcomes.ts re-exports it),
 `foldRouteDecisions(text)`,
 `foldMarketHandoffAdvisories(text)`,
+`foldQueueReroutes(text)`,
 `foldEmptyTags(text, throughMs?)`, `foldMergeEvents(text)`,
 `foldMergeEventsCiFirstPass(text, {truncated?, throughMs?})`,
 `foldMergeQueueStages(text)`, `foldRewardSignals(text)`,
@@ -1674,7 +1690,23 @@ its `ts` is strictly newer than the standing jobs-ledger advisory's
 parseable timestamp; a market advisory fills the triple when no jobs
 advisory exists, an unorderable jobs advisory leaves the jobs verdict
 standing, and advisory rows naming jobs outside the jobs window join
-nothing. The market read degrades
+nothing. The same market tail's `queue_reroute` rows — the Leader's
+`routeExpiringCapacity` re-hints of READY rows toward under-target
+included lanes ahead of an expiring quota deadline — join through
+`foldQueueReroutes` under the same health and cutoff: each job's newest
+receipt (by finite epoch `ts`, a same-timestamp later append replacing
+the earlier one since these are move receipts, not re-evaluated
+verdicts) supplies `queue_reroute_from` (the receipt's `preferred_lane`
+hint the row carried, `null` for open work), `queue_reroute_to` (its
+`target_lane`, required — a receipt without a bounded target is
+skipped, never a routing move), `queue_reroute_reasons` (its
+`reason_codes` under the same dedup/bound/cap rules as
+`market_reasons`) and `queue_reroute_deadline_at` (its `deadline_at`
+ISO timestamp, bounded and date-parseable). The receipt is queue-side
+intent recorded before dispatch — independent of the route_decision
+verdict, so it stamps whether or not a decision joined — and a job
+absent from the map keeps every field null: unknown, not "no
+re-route ever". The market read degrades
 independently too:
 `RouterOutcomeRead.market_state` reports its health and
 `market_truncated` marks a cut tail; anything but `read` leaves
@@ -4073,6 +4105,19 @@ with `creditUnit: "usd"`.
 
 An unknown `creditAsOf` or `daysLeft` is `null`. `creditClosed` is never `null`: it is
 `false` unless the lane is known to be closed.
+
+## Pools burn target, waste alert and watch
+
+Every `pools.v1` row also carries `burnTargetPctPerHour` (remaining percent over the hours
+to the reset; `null` when usage or the reset is unknown) and `wasteAlert` (`true` when a
+current reading projects more than `POOLS_WASTE_ALERT_PCT` = 10% unused at the reset). A
+reader of an older server treats an absent `burnTargetPctPerHour` as `null` and an absent
+`wasteAlert` as `false`.
+
+[`pools-watch.ts`](src/core/fleet/pools-watch.ts) exports `runPoolsWatch(options): Promise<number>`
+(frames written), `formatPoolsWatchFrame(view, intervalS)`, `poolsWatchAlerts(view)`,
+`parsePoolsWatchInterval(raw)` and the `POOLS_WATCH_{DEFAULT,MIN,MAX}_INTERVAL_S` bounds
+(30, 5, 3600 seconds). `phm pools --watch` is the CLI over it; it never writes.
 
 ---
 

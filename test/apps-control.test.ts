@@ -337,7 +337,7 @@ describe('phm apps', () => {
   it.each([
     // quit Phantom is refused as protected (test/apps-known.test.ts), so it is not queued.
     ['request', 'quit', 'Notes'], ['request', 'open', 'Phantom'], ['open', 'Phantom'], ['focus', 'Phantom'], ['open', 'Messages'],
-  ])('queues %j without touching the desktop or launcher', async (...args) => {
+  ])('queues %j without touching the desktop or launcher (row %#)', async (...args) => {
     allow(['Notes', { name: 'Phantom', bundleId: 'ai.ashlr.desktop' }, { name: 'Messages', mode: 'request' }]);
     const d = fakeDesktop();
     const deps = base();

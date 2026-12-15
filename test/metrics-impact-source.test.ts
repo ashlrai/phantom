@@ -160,7 +160,7 @@ describe('metrics CLI and source files', () => {
     expect(await runMetricsCli(['impact', '--jobs', path, '--json'], { out: s => out.push(s), err: s => err.push(s) })).toBe(1);
     expect(out).toEqual([]); expect(err.join('')).not.toContain('do-not-echo');
   });
-  it.each([['unknown'], ['impact', '--unknown'], ['impact', '--jobs'], ['impact', '--json', '--json']])('rejects invalid arguments %j', async (...args) => {
+  it.each([['unknown'], ['impact', '--unknown'], ['impact', '--jobs'], ['impact', '--json', '--json']])('rejects invalid arguments %j (row %#)', async (...args) => {
     expect(await runMetricsCli(args, { out: () => undefined, err: () => undefined })).toBe(2);
   });
 });

@@ -15,7 +15,7 @@ const status = (items: SlackWorkStatus['items']): SlackWorkStatus => ({ asOf: nu
 const unknown = 'UNKNOWN; owner unknown; claim unknown; fleet as of unknown';
 
 describe('Slack work identity', () => {
-  it.each([[a, b], [b, a]])('rejects conflicting aliases regardless of row order', (first, second) => {
+  it.each([[a, b], [b, a]])('rejects conflicting aliases regardless of row order (row %#)', (first, second) => {
     const work = status([first, second]);
     expect(slackWorkStatusLine(work, { inReplyTo: a.id, in_reply_to: b.id })).toBe(unknown);
     expect(slackWorkStatusLine(work, { inReplyTo: a.id, requestId: hash(b.id) })).toBe(unknown);

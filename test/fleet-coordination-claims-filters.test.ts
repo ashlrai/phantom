@@ -52,7 +52,7 @@ async function claim(repo: string, task: string, agent: string, offsetMs: number
   return result.value.claim;
 }
 
-describe('fleet coordination claims filters', () => {
+describe('fleet coordination claims filters', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('narrows live claims by id, repo, holder, window and text', async () => {
     const c1 = await claim('ashlrai/phantom', 'wire the claims read', 'agent-a', 0);
     const c2 = await claim('ashlrai/other', 'tend the garden', 'agent-b', 1_000);

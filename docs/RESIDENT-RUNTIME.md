@@ -197,8 +197,12 @@ when all of the following hold:
 | 6 | The effective switch is not Off, and a policy is in force (confinement and config readable) | same evaluation | `waiting-on-you` (switch) or `blocked` (no confinement / config) |
 
 Condition 4 is where the operator's **Touch ID** enters. The grant is the
-Touch-ID-signed, 30-day-bounded, host-bound, surface-bound authorization for
-resident work, which is what "standing" means. `resident start` does not ask
+Touch-ID-signed, host-bound authorization for resident work, which is what
+"standing" means. With helper 1.4.0 it lasts until revoked and follows
+publisher-signed releases; an older helper signs a 30-day, surface-bound grant
+([durable grants](STANDING-AUTHORITY.md#durable-grants-and-signed-releases)).
+launchd restarts (RunAtLoad, KeepAlive, `launchctl kickstart`, a reboot) need
+no prompt: each tick re-verifies the grant. `resident start` does not ask
 for a second Touch ID. The custody helper has no presence-only verb:
 `sign-grant` is its only Touch-ID signature (`tools/custody/Sources/CustodyCore/Commands.swift:107`).
 Adding a verb would force a helper reinstall with `sudo`, and ad-hoc re-signing
@@ -212,8 +216,10 @@ below, not built here.
 The [managed desktop CLI upgrade](https://github.com/ashlrai/phantom/blob/master/desktop/README.md#upgrade-an-existing-managed-install)
 uses resident stop before switching the managed pointer, for upgrade and
 journaled rollback alike. `phm desktop install --upgrade --apply` never starts
-the resident or grants authority. Any surface-bound Touch ID re-grant and
-`phm authority resident start` remain explicit owner actions after the switch.
+the resident or grants authority. A surface-bound grant still needs a Touch ID
+re-grant after the switch; a `signed-release` grant carries to the signed
+release. `phm authority resident start` remains an explicit owner action after
+the switch.
 
 **`start`** is the only path that installs or restarts the service. It refuses
 unless all of the following hold, in this order:

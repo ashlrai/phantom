@@ -419,7 +419,7 @@ const next = (record: ExperimentRecord, patch: Partial<ExperimentRecord>): Exper
 });
 
 /** Does the observed delta meet the declared bound in the metric's direction? */
-function meetsBound(record: ExperimentRecord, observed: number): boolean {
+export function meetsBound(record: ExperimentRecord, observed: number): boolean {
   return record.metric.direction === 'increase'
     ? observed >= record.metric.predictedDelta
     : observed <= record.metric.predictedDelta;

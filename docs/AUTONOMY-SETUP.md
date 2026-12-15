@@ -106,11 +106,16 @@ copy.
     drift after a config change; `ashlr authority resident stop` removes the
     service.
 
-Standing grants require Touch ID reapproval every 30 days or after authority
-code changes; until then the resident daemon parks without working. 3.16
-changes authority code, so after installing it run `ashlr authority re-approve`,
-then `ashlr authority resident stop` and `start` to put the daemon on the new
-build.
+**One Touch ID, then automatic.** With custody helper 1.4.0, `ashlr authority
+setup` drafts a grant that lasts until you revoke it and carries across
+publisher-signed updates. You sign it with one Touch ID. After that, restarts,
+`launchctl kickstart`, reboots and signed desktop updates keep the grant with
+no prompt. A local or unsigned build, a downgrade, or raising authority pauses
+it until you approve again, and `ashlr authority revoke` or Stop ends it at
+once. Grants signed by an older helper still need reapproval every 30 days
+and after authority code changes; run `ashlr authority re-approve` once on
+1.4.0 to switch to a durable grant. See
+[durable grants](STANDING-AUTHORITY.md#durable-grants-and-signed-releases).
 
 **Where to check.** `ashlr authority status` and `ashlr authority resident status`
 report this Mac's live grant, switch, rollout stage, and daemon state. A new

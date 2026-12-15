@@ -288,6 +288,15 @@ describe('M30 CI workflow', () => {
     expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', 'fast-gate': 'skipped' }, undefined, revertRef)).toThrow();
     expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', ci: 'success' }, undefined, revertRef)).toThrow();
     expect(execute('workflow_dispatch', 'full', complete, undefined, 'refs/heads/revert/selftest-7')).toThrow();
+    // A workflow_dispatch of a merge queue ref (auto-revert kick for a GITHUB_TOKEN enqueue) is the same fast gate.
+    const queueRef = `refs/heads/gh-readonly-queue/master/pr-9-${'b'.repeat(40)}`;
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success' }, undefined, queueRef)).not.toThrow();
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', 'fast-gate': 'skipped' }, undefined, queueRef)).toThrow();
+    expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success', ci: 'success' }, undefined, queueRef)).toThrow();
+    // Expressions cannot match a regex, so the exact ref is enforced in the gate: anything else under gh-readonly-queue/ fails.
+    for (const bad of ['refs/heads/gh-readonly-queue/x', 'refs/heads/gh-readonly-queue/master/pr-9-zzz', `refs/heads/gh-readonly-queue/main/pr-9-${'b'.repeat(40)}`, `refs/heads/gh-readonly-queue/master/pr-0-${'b'.repeat(40)}`]) {
+      expect(execute('workflow_dispatch', 'full', { ...prOk, quick: 'success' }, undefined, bad), bad).toThrow();
+    }
   });
 
   it('is reusable as the canonical release verification authority', () => {
@@ -303,7 +312,7 @@ describe('M30 CI workflow', () => {
       ['release-build', { contents: 'read', actions: 'read' }],
       ['release-suites', { contents: 'read' }],
       ['release-gate-autotag', { actions: 'write' }],
-      ['autorevert', { contents: 'write', 'pull-requests': 'write', actions: 'write' }],
+      ['autorevert', { contents: 'write', 'pull-requests': 'write', actions: 'write', issues: 'write' }],
       ['autorevert-selftest', { contents: 'write', 'pull-requests': 'write', actions: 'write' }],
     ]);
     // Release-gate dispatches share one group per tag so a second train queues
@@ -398,14 +407,13 @@ describe('M30 CI workflow', () => {
     for (const event of fastEvents) {
       for (const id of ['fast-windows-1', 'fast-windows-2', 'fast-macos']) {
         expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false'), `${id} skipped when the diff is not OS-sensitive`).toBe(false);
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} runs when the diff is OS-sensitive`).toBe(true);
+        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'true'), `${id} stays off OS-sensitive diffs`).toBe(false);
       }
-      for (const id of ['install-smoke-linux', 'install-smoke-macos']) {
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'false'), `${id} skipped outside the install filter`).toBe(false);
-        expect(evaluateIf(jobs[id]!.if, event, 'full', '', 'false', 'false', 'false', false, 'true'), `${id} runs for the install filter`).toBe(true);
-      }
+      expect(evaluateIf(jobs['install-smoke-linux']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false'), 'install-smoke-linux skipped outside the install filter').toBe(false);
+      expect(evaluateIf(jobs['install-smoke-linux']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true'), 'install-smoke-linux runs for the install filter').toBe(true);
+      expect(evaluateIf(jobs['install-smoke-macos']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true', false, 'true'), `${event} macOS smoke stays off pull requests and the merge queue`).toBe(false);
       expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'true', false, 'false', 'false'), `${event} windows smoke ignores the macOS install filter`).toBe(false);
-      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false', 'true'), `${event} windows smoke runs for packaging paths`).toBe(true);
+      expect(evaluateIf(jobs['install-smoke-windows']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false', 'true'), `${event} windows smoke stays off packaging paths`).toBe(false);
       expect(evaluateIf(jobs['fast-windows-3']!.if, event, 'full', '', 'false', 'false', 'false', false, 'false', false, 'false'), `${event} full Windows shard 3 stays off unless this is a release PR`).toBe(false);
       expect(evaluateIf(jobs['fast-windows-4']!.if, event, 'full', '', 'false', 'false', 'true', false, 'false', false, 'false'), `${event} full Windows shard 4 stays off the merge queue`).toBe(false);
       if (event === 'pull_request') {
@@ -918,7 +926,7 @@ echo pending=true; exit 2
     expect(job.permissions).toBeUndefined();
     expect(job['continue-on-error']).toBeUndefined();
     expect(job['timeout-minutes']).toBeLessThanOrEqual(8);
-    expect(job.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/revert/'))");
+    expect(job.if).toBe("github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')))");
     expect(job.env?.ASHLR_CI_BASE_SHA).toBe('${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}');
     expect(job.env?.ASHLR_CI_FAST_SCOPE).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && 'master-union' || '' }}");
     const checkout = job.steps.find((step) => step.uses?.startsWith('actions/checkout@'));
@@ -1251,7 +1259,7 @@ echo pending=true; exit 2
     expect(jobs.classify?.needs).toBeUndefined();
     expect(jobs.classify?.if).toBeUndefined();
     expect(jobs.site?.needs).toBe('classify');
-    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')");
+    expect(jobs.site?.if).toBe("needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')");
     expect(shared, 'shared Mac still requires its own complete named gate').toBeDefined();
     // Each Mac gate queues straight after classify: chaining one Mac job behind
     // another adds a whole Mac queue wait to the PR's wall clock.
@@ -1265,9 +1273,9 @@ echo pending=true; exit 2
     for (const id of ['ci', 'ci-shared-macos', 'mac-general', 'mac-isolated', 'native-macos-broker-foundation', 'windows-service-authority']) {
       expect(jobs[id]!.needs).toBe('classify');
       const push = id === 'ci' ? " && !(github.event_name == 'push' && github.ref == 'refs/heads/master')" : " && github.event_name != 'push'";
-      expect(jobs[id]!.if).toBe(`needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/')`);
+      expect(jobs[id]!.if).toBe(`needs.classify.outputs.lane == 'full'${push} && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')`);
     }
-    expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 11 * * *' }]);
+    expect((parse(ciYml) as { on: { schedule: unknown } }).on.schedule).toEqual([{ cron: '17 */6 * * *' }, { cron: '17 11 * * *' }, { cron: '41 5 * * *' }]);
     expect(jobs['mac-general']!.strategy!.matrix.shard).toEqual([1, 2, 3, 4]);
     expect(jobs['mac-general']!.strategy!['max-parallel']).toBe(2);
     // Daily Mac rotation (RQ-DAILY-15-PHANTOM-2): only the scheduled or a sliced
@@ -1999,7 +2007,15 @@ describe('complete Mac job runtime envelope', () => {
 describe('combined Ubuntu authority runtime envelope', () => {
   it('budgets the complete web and bounded backend producer without widening other roles', () => {
     const workflow = parse(ciYml);
-    expect(workflow.jobs.ci['timeout-minutes']).toBe("${{ matrix.label == 'ubuntu, authority 1/3' && 60 || 25 }}");
+    expect(workflow.jobs.ci['timeout-minutes']).toBe("${{ matrix.label == 'ubuntu, authority 1/3' && 60 || matrix.os == 'ubuntu-latest' && 40 || 25 }}");
+    // The other Ubuntu authority shards' outer limit covers the thirty-minute
+    // wrapper plus the build/lint preamble; Windows portability stays at 25.
+    const ubuntu = workflow.jobs.ci.strategy.matrix.include.filter((row: { os: string }) => row.os === 'ubuntu-latest');
+    expect(ubuntu.map((row: { label: string }) => row.label)).toEqual(['ubuntu, authority 1/3', 'ubuntu, authority 2/3', 'ubuntu, authority 3/3']);
+    const outer = Number(/'ubuntu-latest' && (\d+) \|\|/.exec(workflow.jobs.ci['timeout-minutes'])?.[1]);
+    const wrapper = Number(/const DEFAULT_HARD_TIMEOUT_MS = (\d+) \* 60_000;/.exec(readFileSync(resolve(repoRoot, 'scripts/test-ci.mjs'), 'utf8'))?.[1]);
+    // Six minutes is the measured 3/3 preamble (checkout, build, typecheck, lint, docs).
+    expect(outer).toBeGreaterThanOrEqual(wrapper + 6);
     expect(workflow.jobs.ci.strategy['fail-fast']).toBe(false);
     expect(workflowJob('ci')).toContain('node .github/scripts/ci-qualification-lane.mjs web');
     expect(workflowJob('ci')).toContain('npm run test:ci -- ${{ matrix.test_args }}');
