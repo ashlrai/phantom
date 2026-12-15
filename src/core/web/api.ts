@@ -2383,7 +2383,7 @@ export async function handleApi(
         return true;
       }
       const { persistOnboardPlanTier } = await import('../onboard.js');
-      const result = persistOnboardPlanTier(body);
+      const result = persistOnboardPlanTier(body, cfg);
       if (!result.ok) {
         sendJson(res, 400, { error: result.error });
         return true;
