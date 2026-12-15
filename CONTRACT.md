@@ -8449,7 +8449,7 @@ label `agentLabels` reports or its display name, a participant when it is
 a substring of its participantId or displayName; the CLI narrows the
 channels section by channel name under the same `channel list --contains`
 rule, and a rejected needle answers `invalid` before the store is read),
-`agentIdentityKeys(options?)`, `agentAddressMatcher(identityOf, label)`,
+`agentIdentityKeys(options?)`,
 `agentRefAddressMatcher(ref, registry, identityOf?)` (the read-filter
 predicate every caller-supplied agent ref shares — `inbox`/`channel read`
 `from`/`excludeFrom`, `comms bus read|watch` `--to`/`--from`/`--exclude-from`,

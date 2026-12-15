@@ -8,7 +8,7 @@ import type { AccountSchedulingView } from './scheduling-types.js';
 import { assessSeat, HEADROOM_READING_MAX_AGE_MS, type SeatCapacity } from './headroom.js';
 import { CLAUDE_API_SEAT_ID, effectiveSeatPolicy, taskArmKey, taskArmsFor } from './policy.js';
 import { listSeatIds, reasonSentences } from './seat-reasons.js';
-import { COST_BASIS_RANK, costBasisOf, engineTier, RESOURCE_TIERS, type ResourceTier } from './tiers.js';
+import { COST_BASIS_RANK, engineTier, RESOURCE_TIERS, type ResourceTier } from './tiers.js';
 import { isJudgmentRoutingTask, JUDGMENT_STAGE_ORDER } from './stage-delegation.js';
 import type {
   BudgetMode,
@@ -100,14 +100,6 @@ const CHEAP_FIRST: readonly ResourceTier[] = [...RESOURCE_TIERS].reverse();
 export function capacityTier(capacity: Pick<SeatCapacity, 'engine' | 'tier'>): ResourceTier {
   return capacity.tier ?? engineTier(capacity.engine);
 }
-
-/** Legacy display helper. This inferred rung is not an operational quality,
- * price or funding proof, and default account ranking does not consume it. */
-export function costRung(capacity: Pick<SeatCapacity, 'engine' | 'tier' | 'costBasis' | 'free'>): ResourceTier {
-  if (capacity.free || (capacity.costBasis ?? costBasisOf(capacity.engine)) === 'free') return 'free';
-  return capacityTier(capacity);
-}
-
 
 /** Legacy mode order, used only when a caller explicitly supplies tier
  * preferences. Catalog tier metadata alone does not request that preference. */

@@ -13,15 +13,12 @@
 import {
   parseCommsHealthArgs, readCommsHealth,
 } from '../core/comms/health-mcp.js';
-import type { CommsHealthDeps, CommsHealthResult } from '../core/comms/health-mcp.js';
+import type { CommsHealthDeps } from '../core/comms/health-mcp.js';
 
 /** The health takes no caller input — every store root stays server-owned. */
 export const parseFleetCommsHealthArgs = parseCommsHealthArgs;
 
 export type FleetCommsHealthDeps = CommsHealthDeps;
-
-/** The shared health union with the MCP envelope metadata on every member. */
-export type FleetCommsHealthResult = CommsHealthResult;
 
 /**
  * One comms health read through the shared `readTelegramHealth`

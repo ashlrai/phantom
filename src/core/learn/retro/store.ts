@@ -821,8 +821,6 @@ export async function writeSweepState(state: SweepStateV1): Promise<void> {
 // improvement backlog folds it (src/core/improve/retro-sweep-backlog.ts).
 // A sweep that throws mid-run writes no row: it did not complete.
 
-export const RETRO_SWEEP_JOURNAL_SCHEMA = 'learn.retro-sweep.v1' as const;
-
 /**
  * Closed vocabulary of unavailable-source labels runSweep can record.
  * The feed validates journal rows against it; sweep.ts's guard labels and
@@ -987,8 +985,6 @@ async function compactRetroSweeps(): Promise<void> {
 // ('disabled' config, 'not-due' before 02:00 or already completed tonight)
 // are schedule position, not run evidence, and write no row.
 
-export const NIGHTLY_RETRO_JOURNAL_SCHEMA = 'learn.nightly-retro.v1' as const;
-
 /** Terminal outcomes the journal records; routine gates ('disabled', 'not-due') never reach it. */
 export const NIGHTLY_RETRO_STATUSES = ['completed', 'unavailable', 'busy'] as const;
 export type NightlyRetroRunStatus = (typeof NIGHTLY_RETRO_STATUSES)[number];
@@ -1144,8 +1140,6 @@ async function compactNightlyRetroRuns(): Promise<void> {
 // (src/core/improve/learn-prune-backlog.ts). Rejected-note drops are the
 // designed first target and journal alongside pending drops — the fold, not
 // the writer, decides which statuses are evidence.
-
-export const LEARN_PRUNE_JOURNAL_SCHEMA = 'learn.pruned.v1' as const;
 
 /** What a prune pass dropped records from. */
 export const LEARN_PRUNE_KINDS = ['retros', 'notes'] as const;

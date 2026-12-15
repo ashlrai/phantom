@@ -20,18 +20,12 @@
  *   blockersFromAgentReport, evaluateFleetGate, decidePreMutateGate,
  *   parseLocusEnforceToken, resolveLocusEnforceMode, extractLocusConfigEnforce,
  *   extractLocusConfigFirm, decideLocusSessionRun,
- *   scrubbedChildEnv, validateMintEnv, applyLocusSessionEnv, parseMcpConfigJson,
+ *   scrubbedChildEnv, validateMintEnv, applyLocusSessionEnv,
  *   mergeLocusIntoMcpConfig, locusServerSpec
  *
- * Shell-out / FS: locusAvailable, locusAgentReport, locusVerifySession,
- *   locusWatchOnce, ensureLocusReady, locusFleetGate,
+ * Shell-out / FS: locusAvailable, locusAgentReport, locusFleetGate,
  *   assertLocusPreMutate, applyLocusPreMutateGate, withLocusSession,
- *   runWithLocusSessionIfConfigured, locusDoctorLine, registerLocusInMcpConfig
- *
- * Fleet heartbeat (session pack / watch tick — never secrets):
- *   locus verify session --json  → full doctor + whoami + safe_next pack
- *   locus watch --once --json    → compact NDJSON tick (kind=watch)
- *   Soft only under LOCUS_ENFORCE=warn (readiness/doctor) — never hard-blocks alone.
+ *   runWithLocusSessionIfConfigured
  *
  * Pre-mutate enforcement (opt-in — never always-on):
  *   Resolution order for mode (see resolveLocusEnforceMode):
@@ -70,9 +64,9 @@
  */
 
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { getLocusJobEnv, hasLocusJobEnv, runInLocusJobEnv, withLocusJobChildEnv } from "./locus-job-env.js";
 import { loadConfigReadOnly } from "../config.js";
 import type { AshlrConfig } from "../types.js";
@@ -83,21 +77,17 @@ import type { AshlrConfig } from "../types.js";
 
 const LOCUS_BIN = process.env.LOCUS_BIN ?? "locus";
 const TIMEOUT_MS = 12_000;
-/** MCP config files are small JSON; 4 MiB is a hard ceiling on the read. */
-const MCP_CONFIG_READ_BYTES = 4 * 1024 * 1024;
 const EXECUTOR_CAPABILITY_ENV = "LOCUS_EXECUTOR_CAPABILITY";
 const CONTROL_CAPABILITY_ENV = "LOCUS_CONTROL_CAPABILITY";
 
 /** Identity plane + secret plane — the Ashlr agent safety pair. */
 export const REQUIRED_SERVERS = ["locus", "phantom"] as const;
-export type RequiredServer = (typeof REQUIRED_SERVERS)[number];
 
 /** MCP multiplexor binary — never raw provider MCPs. */
 export const MCP_COMMAND = "locus-mcp" as const;
 
 export type LocusAgentExitCode = 0 | 1 | 2;
 export type AgentStatus = "ready" | "protected" | "unsafe";
-export type DoctorVerdict = "SAFE" | "WARN" | "UNSAFE";
 
 /**
  * Tokens from `locus status --oneline`:
@@ -184,16 +174,6 @@ export interface LocusWatchHeartbeat {
   source?: "watch" | "legacy-runtime";
 }
 
-/** Result of `locusWatchOnce` (never throws). */
-export interface LocusWatchProbeResult {
-  available: boolean;
-  heartbeat: LocusWatchHeartbeat | null;
-  exitCode: number;
-  error?: string;
-  /** True when heartbeat.session_ok. */
-  ok: boolean;
-}
-
 /**
  * Values-free subset of `locus verify session --json` for hub heartbeats.
  * Nested doctor/whoami objects are kept as opaque records (names/verdicts only
@@ -213,16 +193,6 @@ export interface LocusSessionVerificationPack {
   } | null;
   session_ok: boolean;
   [key: string]: unknown;
-}
-
-/** Result of `locusVerifySession` (never throws). */
-export interface LocusSessionVerifyResult {
-  available: boolean;
-  pack: LocusSessionVerificationPack | null;
-  exitCode: number;
-  error?: string;
-  /** True when pack.session_ok. */
-  sessionOk: boolean;
 }
 
 /** Parsed form of `locus status --oneline`. */
@@ -387,34 +357,10 @@ export interface MergeLocusMcpResult {
   serverName: string;
 }
 
-export interface RegisterLocusMcpResult extends MergeLocusMcpResult {
-  path: string;
-  /** True when the file was written. */
-  written: boolean;
-  created: boolean;
-}
-
-export class LocusNotReadyError extends Error {
-  readonly probe: LocusProbeResult;
-
-  constructor(message: string, probe: LocusProbeResult) {
-    super(message);
-    this.name = "LocusNotReadyError";
-    this.probe = probe;
-  }
-}
-
 export class LocusMintError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LocusMintError";
-  }
-}
-
-export class LocusMcpConfigError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "LocusMcpConfigError";
   }
 }
 
@@ -1565,7 +1511,7 @@ export function decidePreMutateGate(
  * `locus.enforce` / `locus.firm`; else off. Pass `config` explicitly in tests
  * to avoid reading the real home config (or pass `null` to disable config).
  *
- * Prefer this over bare `ensureLocusReady` at shared spawn sites so opt-in
+ * Prefer this over a bare `locusFleetGate` at shared spawn sites so opt-in
  * enforcement does not break CI that lacks a Locus pin.
  */
 export function assertLocusPreMutate(
@@ -1904,173 +1850,6 @@ export function locusStatusOneline(env?: NodeJS.ProcessEnv): string {
   }
 }
 
-/**
- * Run `locus verify session --json` — full doctor + whoami + safe_next pack.
- * Preferred when hub needs structured session health (not just a compact tick).
- * Never throws. Never surfaces secret values (CLI contract).
- *
- * Note: CLI exits nonzero when `session_ok` is false but still emits JSON —
- * we parse stdout regardless of exit code.
- */
-export function locusVerifySession(
-  env?: NodeJS.ProcessEnv,
-): LocusSessionVerifyResult {
-  if (!locusAvailable()) {
-    return {
-      available: false,
-      pack: null,
-      exitCode: 2,
-      error: "locus CLI not found on PATH",
-      sessionOk: false,
-    };
-  }
-  try {
-    const r = spawnSync(LOCUS_BIN, ["verify", "session", "--json"], {
-      encoding: "utf8",
-      timeout: TIMEOUT_MS,
-      env: locusEnv(env),
-      maxBuffer: 4 * 1024 * 1024,
-    });
-    const exitCode = typeof r.status === "number" ? r.status : 2;
-    const stdout = (r.stdout ?? "").trim();
-    if (!stdout) {
-      return {
-        available: true,
-        pack: null,
-        exitCode,
-        error: r.stderr?.trim() || "empty verify session output",
-        sessionOk: false,
-      };
-    }
-    const pack = parseSessionVerificationPack(stdout);
-    return {
-      available: true,
-      pack,
-      exitCode,
-      sessionOk: pack.session_ok === true,
-    };
-  } catch (e) {
-    return {
-      available: true,
-      pack: null,
-      exitCode: 2,
-      error: e instanceof Error ? e.message : String(e),
-      sessionOk: false,
-    };
-  }
-}
-
-/**
- * Run `locus watch --once --json` — single compact fleet heartbeat tick.
- * Prefer for continuous/periodic hub heartbeats; use
- * {@link locusVerifySession} when full doctor/whoami objects are needed.
- * Never throws. Never surfaces secret values.
- */
-export function locusWatchOnce(env?: NodeJS.ProcessEnv): LocusWatchProbeResult {
-  if (!locusAvailable()) {
-    return {
-      available: false,
-      heartbeat: null,
-      exitCode: 2,
-      error: "locus CLI not found on PATH",
-      ok: false,
-    };
-  }
-  try {
-    const r = spawnSync(LOCUS_BIN, ["watch", "--once", "--json"], {
-      encoding: "utf8",
-      timeout: TIMEOUT_MS,
-      env: locusEnv(env),
-      maxBuffer: 1024 * 1024,
-    });
-    const exitCode = typeof r.status === "number" ? r.status : 2;
-    const stdout = (r.stdout ?? "").trim();
-    if (!stdout) {
-      return {
-        available: true,
-        heartbeat: null,
-        exitCode,
-        error: r.stderr?.trim() || "empty watch output",
-        ok: false,
-      };
-    }
-    const heartbeat = parseWatchHeartbeat(stdout);
-    return {
-      available: true,
-      heartbeat,
-      exitCode,
-      ok: heartbeat.session_ok === true,
-    };
-  } catch (e) {
-    return {
-      available: true,
-      heartbeat: null,
-      exitCode: 2,
-      error: e instanceof Error ? e.message : String(e),
-      ok: false,
-    };
-  }
-}
-
-/**
- * Soft fleet-heartbeat probe for doctor/readiness under LOCUS_ENFORCE=warn.
- *
- * - mode=off / enforce: no shell-out from this helper (monorepo-safe default;
- *   enforce already has hard pre-mutate / readiness paths)
- * - mode=warn: runs `locus watch --once --json` for a soft annotation only
- * - Never throws; never hard-blocks by itself
- *
- * Pass `mode` explicitly in tests to stay hermetic (skips ~/.ashlr).
- */
-export function locusSoftWatchHeartbeat(
-  env?: NodeJS.ProcessEnv,
-  mode?: LocusEnforceMode,
-): LocusWatchProbeResult | null {
-  const resolved =
-    mode !== undefined
-      ? mode
-      : resolveLocusEnforceMode(env, readLocusConfigFromAshlr());
-  // Soft roll-out only — never a second hard gate.
-  if (resolved !== "warn") {
-    return null;
-  }
-  return locusWatchOnce(env);
-}
-
-/**
- * Throw unless the identity plane is ready for mutating work.
- *
- * Fail closed: missing CLI, empty report, status≠ready, or unhealthy oneline.
- * Use before hub jobs that call tools / deploy / mutate infra.
- */
-export function ensureLocusReady(env?: NodeJS.ProcessEnv): LocusAgentReport {
-  const probe = locusAgentReport(env);
-  if (!probe.available) {
-    throw new LocusNotReadyError(
-      probe.error ?? "locus CLI not found on PATH",
-      probe,
-    );
-  }
-  if (!probe.report) {
-    throw new LocusNotReadyError(
-      probe.error ?? "locus agent report failed",
-      probe,
-    );
-  }
-  const r = probe.report;
-  const oneline = r.status_oneline ?? "unknown";
-  if (r.status === "unsafe" || !probe.gateOk) {
-    const hint =
-      r.next_steps?.[0] ??
-      "locus enter <alias> && locus agent setup --apply --client all";
-    throw new LocusNotReadyError(
-      `locus not ready: status=${r.status} pin=${oneline} — ${hint}`,
-      probe,
-    );
-  }
-  return r;
-}
-
 // ---------------------------------------------------------------------------
 // CI mint / ephemeral session
 // ---------------------------------------------------------------------------
@@ -2143,7 +1922,7 @@ export function locusCiMint(
  * @example
  * ```ts
  * await withLocusSession("acme", async ({ env, sessionId }) => {
- *   ensureLocusReady(env);
+ *   assertLocusPreMutate({ env });
  *   // spawn workers / locus-mcp children with `env`
  *   return sessionId;
  * });
@@ -2202,26 +1981,6 @@ export function locusServerSpec(opts?: MergeLocusMcpOptions): McpServerEntry {
   };
 }
 
-/**
- * Parse MCP JSON text into an object. Empty/invalid → `{ mcpServers: {} }`.
- * Pure; never throws.
- */
-export function parseMcpConfigJson(raw: string): McpConfigJson {
-  const text = (raw ?? "").trim();
-  if (!text) {
-    return { mcpServers: {} };
-  }
-  try {
-    const v = JSON.parse(text) as unknown;
-    if (v === null || typeof v !== "object" || Array.isArray(v)) {
-      return { mcpServers: {} };
-    }
-    return v as McpConfigJson;
-  } catch {
-    return { mcpServers: {} };
-  }
-}
-
 function serverEntryEqual(a: unknown, b: McpServerEntry): boolean {
   try {
     return JSON.stringify(a) === JSON.stringify(b);
@@ -2261,136 +2020,4 @@ export function mergeLocusIntoMcpConfig(
     changed,
     serverName,
   };
-}
-
-/**
- * Read MCP JSON at `path`, merge locus server, write if changed.
- * Creates parent directories. Safe for project `.mcp.json` / `.cursor/mcp.json`.
- *
- * @example
- * ```ts
- * registerLocusInMcpConfig(".mcp.json", { client: "ashlr-hub" });
- * ```
- */
-export function registerLocusInMcpConfig(
-  path: string,
-  opts?: MergeLocusMcpOptions,
-): RegisterLocusMcpResult {
-  if (!path?.trim()) {
-    throw new LocusMcpConfigError("path is required");
-  }
-  const created = !existsSync(path);
-  let raw = "";
-  if (!created) {
-    try {
-      // MCP configs are KB-sized; refuse to read a pathological file whole.
-      const size = statSync(path).size;
-      if (size > MCP_CONFIG_READ_BYTES) {
-        throw new Error(`file too large (${size} bytes)`);
-      }
-      raw = readFileSync(path, "utf8");
-    } catch (e) {
-      throw new LocusMcpConfigError(
-        `failed to read ${path}: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-  }
-  const parsed = parseMcpConfigJson(raw);
-  const merged = mergeLocusIntoMcpConfig(parsed, opts);
-
-  if (!merged.changed && !created) {
-    return {
-      ...merged,
-      path,
-      written: false,
-      created: false,
-    };
-  }
-
-  try {
-    const dir = dirname(path);
-    if (dir && dir !== "." && !existsSync(dir)) {
-      mkdirSync(dir, { recursive: true });
-    }
-    writeFileSync(path, `${JSON.stringify(merged.config, null, 2)}\n`, "utf8");
-  } catch (e) {
-    throw new LocusMcpConfigError(
-      `failed to write ${path}: ${e instanceof Error ? e.message : String(e)}`,
-    );
-  }
-
-  return {
-    ...merged,
-    path,
-    written: true,
-    created,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// MCP / doctor integration helpers
-// ---------------------------------------------------------------------------
-
-/**
- * MCP server specs hub should register (names only — values never here).
- */
-export function locusMcpServerSpecs(locusHome?: string): Record<
-  string,
-  { command: string; args: string[]; env: Record<string, string> }
-> {
-  const home = locusHome ?? process.env.LOCUS_HOME ?? join(homedir(), ".locus");
-  const locus = locusServerSpec({ locusHome: home });
-  return {
-    locus: {
-      command: locus.command,
-      args: locus.args ?? [],
-      env: locus.env ?? {},
-    },
-    // phantom registered by hub's ecosystem probe separately
-  };
-}
-
-/**
- * Doctor line for `ashlr doctor` — names only, never secrets.
- * @see integrations/ashlr-hub/doctor-check.md
- */
-export function locusDoctorLine(): {
-  id: string;
-  ok: boolean;
-  detail: string;
-  fix?: string;
-} {
-  const probe = locusAgentReport();
-  if (!probe.available) {
-    return {
-      id: "locus",
-      ok: false,
-      detail: "locus CLI not installed",
-      fix: "cargo install --git https://github.com/ashlrai/locus --package locus-cli --locked",
-    };
-  }
-  if (!probe.report) {
-    return {
-      id: "locus",
-      ok: false,
-      detail: probe.error ?? "agent report failed",
-      fix: "locus agent setup --apply --client all",
-    };
-  }
-  const r = probe.report;
-  const detail = `status=${r.status} pin=${r.status_oneline} ready=${r.ready}`;
-  return {
-    id: "locus",
-    ok: probe.gateOk,
-    detail,
-    fix: probe.gateOk
-      ? undefined
-      : (r.next_steps?.[0] ?? "locus enter <alias> && locus agent setup --apply"),
-  };
-}
-
-/** True when ~/.locus exists (initialized). */
-export function locusHomeInitialized(): boolean {
-  const home = process.env.LOCUS_HOME ?? join(homedir(), ".locus");
-  return existsSync(home);
 }

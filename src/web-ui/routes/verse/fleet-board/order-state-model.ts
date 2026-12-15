@@ -30,16 +30,6 @@ export interface OrderRow {
   blocker?: string | null;
 }
 
-export interface OrderStateBody {
-  v: 1;
-  generatedAt?: string;
-  asOf: string;
-  sources: Record<string, string> | 'unavailable';
-  /** Lane-holds read health; absent on older servers. */
-  lanes?: 'healthy' | 'unavailable';
-  orders: OrderRow[];
-}
-
 export type OrderStateParse = { kind: 'ok'; asOf: string; rows: OrderRow[] } | { kind: 'unavailable' };
 
 export const ORDER_STATE_PATH = '/api/verse/fleet/work-board/orders';
