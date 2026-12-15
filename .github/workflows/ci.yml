@@ -1610,8 +1610,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Ubuntu authority 1/3 runs the complete web suite before its existing
     # thirty-minute backend wrapper, then verifies and uploads the original pack.
-    # Other matrix roles retain their existing twenty-five-minute outer limit.
-    timeout-minutes: ${{ matrix.label == 'ubuntu, authority 1/3' && 60 || 25 }}
+    # Ubuntu authority 2/3 and 3/3 run build (and on 3/3 typecheck, lint and
+    # docs, about six minutes) before the same thirty-minute wrapper, so their
+    # outer limit must cover the wrapper plus that preamble: at 25 minutes every
+    # full run from 2026-12-14 cancelled 3/3 mid-suite (test step 18-20 min) and
+    # 2/3 twice, before the wrapper's own cap or any test could report.
+    # Windows portability roles retain their twenty-five-minute outer limit.
+    timeout-minutes: ${{ matrix.label == 'ubuntu, authority 1/3' && 60 || matrix.os == 'ubuntu-latest' && 40 || 25 }}
     env: &node_ci_environment
       ASHLR_VITEST_TEST_TIMEOUT_MS: ${{ matrix.os == 'windows-latest' && '30000' || '5000' }}
       ASHLR_RUN_NATIVE_LAUNCHD_TEST: ${{ matrix.native_launchd || '0' }}

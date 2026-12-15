@@ -714,7 +714,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     expect(await verifyPublishedRelease(proposed, fixtureReader(separateJobs, { workflowBytes: Buffer.from(legacy) }), NOW))
       .toMatchObject({ sourceSha: SOURCE, ci: { id: 20, attempt: 1 } });
     for (const edited of [current.replace('    timeout-minutes: 90', '    timeout-minutes: 91'),
-      current.replace("matrix.label == 'ubuntu, authority 1/3' && 60 || 25", "matrix.label == 'ubuntu, authority 1/3' && 61 || 25")]) {
+      current.replace("matrix.label == 'ubuntu, authority 1/3' && 60 ||", "matrix.label == 'ubuntu, authority 1/3' && 61 ||")]) {
       await expect(verifyPublishedRelease(proposed, fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: Buffer.from(edited) }), NOW)).rejects.toThrow();
     }
   });
