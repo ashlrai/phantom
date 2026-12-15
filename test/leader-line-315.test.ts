@@ -64,6 +64,11 @@ import type { InboundEvent } from '../src/core/integrations/telegram.js';
 import { fakeLedger, makeApplyDeps, makePolicy } from './helpers/leader-310b-fakes.js';
 import type { LeaderPowersPorts } from '../src/core/vision/leader-powers.js';
 import { setJevForTest } from '../src/core/vision/leader-intent.js';
+// gatherBriefFacts lazily imports every default source, overridden or not.
+// These two graphs are the heavy ones; left cold, their transform is charged
+// to the first brief test's deadline. Load them at collection with the rest.
+import '../src/core/comms/unified-inbox.js';
+import '../src/core/vision/leader.js';
 
 // ---------------------------------------------------------------------------
 // Fake Telegram
