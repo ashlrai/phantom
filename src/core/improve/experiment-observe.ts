@@ -133,13 +133,10 @@ export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
 /**
  * One declared arm's measured evidence. The completion fields are this
- * module's addition over the arm tally; the merge/CI/cost/wall fields
- * are foldExperimentArms' own columns verbatim — same denominators,
- * same null-when-unrecorded rules.
+ * module's addition over the arm tally. Each measured column uses
+ * the same denominator as foldExperimentArms.
  */
-export interface ExperimentArmEvidence {
-  /** Outcomes in the retained window stamped `ab=<id> arm=<arm>`. */
-  jobs: number;
+export interface ExperimentArmEvidence extends Omit<ExperimentArmTally, 'ab' | 'arm'> {
   /**
    * Of those, jobs with a recorded terminal productivity verdict:
    * `exit_code !== null` (finish row), `task_outcome !== null` (batch
@@ -156,40 +153,31 @@ export interface ExperimentArmEvidence {
   task_outcomes: number;
   /** completed >= record.allocation.minCompletedPerArm — the expand sample floor. */
   meets_min_completed: boolean;
-  /** Of those, outcomes whose standing merge verdict is recorded (`merged` non-null). */
-  resolved: number;
-  /** Of those, held merges — `merged === true` with `reverted !== true`. */
-  held: number;
-  /** Of those, merges recorded as reverted. */
-  reverted: number;
-  /** held / resolved; null when no merge verdict was recorded. */
-  merge_rate: number | null;
-  /** Of those, outcomes carrying a recorded CI first-pass verdict. */
-  ci_first_pass_known: number;
-  /** ci_first_pass === true over ci_first_pass_known; null when none recorded. */
-  ci_first_pass_rate: number | null;
-  /** Of those, outcomes with a recorded cost_usd. */
-  cost_known: number;
-  /** Mean recorded cost_usd over cost_known; null when none recorded. */
-  cost_usd_mean: number | null;
-  /** Of those, outcomes with a recorded wall_s. */
-  wall_known: number;
-  /** Mean recorded wall_s over wall_known; null when none recorded. */
-  wall_s_mean: number | null;
 }
+
+const ARM_DELTA_COLUMNS = [
+  ['merge_rate', 'resolved'],
+  ['ci_first_pass_rate', 'ci_first_pass_known'],
+  ['cost_usd_mean', 'cost_known'],
+  ['wall_s_mean', 'wall_known'],
+  ['launch_fail_rate', 'jobs'],
+  ['launch_give_up_rate', 'jobs'],
+  ['launch_retry_rate', 'jobs'],
+  ['launch_attempt_mean', 'launch_attempt_known'],
+  ['revert_rate', 'resolved'],
+] as const;
 
 /**
  * One measured arm-tally column's candidate-minus-control difference —
  * the arithmetic half of an expand event's observedDelta. `candidate_n`
  * /`control_n` are the column's own evidence denominator on each arm
- * (resolved for merge_rate, the column's *_known count for the rest), so
- * a reader can weigh the delta by its coverage without re-deriving it.
+ * so a reader can weigh the delta by its coverage without re-deriving it.
  * `delta` is candidate - control in the column's own units, rounded to
  * the arm tally's six decimals, and stays null unless BOTH arms
  * recorded the column — an unmeasured side is unknown, never zeroed.
  */
 export interface ExperimentArmDelta {
-  column: 'merge_rate' | 'ci_first_pass_rate' | 'cost_usd_mean' | 'wall_s_mean';
+  column: typeof ARM_DELTA_COLUMNS[number][0];
   candidate: number | null;
   control: number | null;
   delta: number | null;
@@ -551,10 +539,13 @@ function hasTerminalVerdict(o: RouterOutcome): boolean {
 function armEvidence(
   arm: 'candidate' | 'control',
   labeled: readonly RouterOutcome[],
-  cell: ExperimentArmTally | undefined,
+  retainedCell: ExperimentArmTally | undefined,
   minCompletedPerArm: number,
 ): ExperimentArmEvidence {
   const mine = labeled.filter((o) => o.arm === arm);
+  // The router report caps its displayed cells. A declared arm can
+  // still have evidence when enough unexpected labels filled that cap.
+  const cell = retainedCell ?? foldExperimentArms(mine)[0];
   let completed = 0;
   let finishVerdicts = 0;
   let taskOutcomes = 0;
@@ -574,12 +565,23 @@ function armEvidence(
     held: cell?.held ?? 0,
     reverted: cell?.reverted ?? 0,
     merge_rate: cell?.merge_rate ?? null,
+    revert_rate: cell?.revert_rate ?? null,
     ci_first_pass_known: cell?.ci_first_pass_known ?? 0,
     ci_first_pass_rate: cell?.ci_first_pass_rate ?? null,
     cost_known: cell?.cost_known ?? 0,
     cost_usd_mean: cell?.cost_usd_mean ?? null,
     wall_known: cell?.wall_known ?? 0,
     wall_s_mean: cell?.wall_s_mean ?? null,
+    launch_fail_known: cell?.launch_fail_known ?? 0,
+    launch_gave_up: cell?.launch_gave_up ?? 0,
+    launch_retried: cell?.launch_retried ?? 0,
+    launch_permanent: cell?.launch_permanent ?? 0,
+    launch_retryable: cell?.launch_retryable ?? 0,
+    launch_attempt_known: cell?.launch_attempt_known ?? 0,
+    launch_attempt_mean: cell?.launch_attempt_mean ?? null,
+    launch_fail_rate: cell?.launch_fail_rate ?? null,
+    launch_give_up_rate: cell?.launch_give_up_rate ?? null,
+    launch_retry_rate: cell?.launch_retry_rate ?? null,
   };
 }
 
@@ -587,7 +589,7 @@ const round6 = (v: number): number => Math.round(v * 1e6) / 1e6;
 
 /**
  * The measured arm-tally columns an expand event's observedDelta can be
- * computed over — the same four rows arms.deltas reports. The alias
+ * computed over — the rows arms.deltas reports. The alias
  * table maps normalized metric-name spellings onto them; normalization
  * lowercases and strips every non-alphanumeric character, so 'merge-rate',
  * 'merge_rate' and 'Merge Rate' all land on 'mergerate'.
@@ -617,6 +619,15 @@ const METRIC_COLUMN_ALIASES: ReadonlyMap<string, ExperimentArmDelta['column']> =
   ['wallsmean', 'wall_s_mean'],
   ['walltimemean', 'wall_s_mean'],
   ['meanwalltime', 'wall_s_mean'],
+  ['launchfailrate', 'launch_fail_rate'],
+  ['launchfailurerate', 'launch_fail_rate'],
+  ['launchgiveuprate', 'launch_give_up_rate'],
+  ['launchretryrate', 'launch_retry_rate'],
+  ['launchattemptmean', 'launch_attempt_mean'],
+  ['meanlaunchattempt', 'launch_attempt_mean'],
+  ['meanlaunchattempts', 'launch_attempt_mean'],
+  ['revertrate', 'revert_rate'],
+  ['mergerevertrate', 'revert_rate'],
 ]);
 
 /**
@@ -632,30 +643,22 @@ export function experimentMetricColumn(name: string): ExperimentArmDelta['column
 
 /**
  * Candidate-minus-control over each measured arm-tally column. The
- * column's own denominator rides along per arm (resolved for
- * merge_rate — its rate divides held by resolved — and the column's
- * *_known count for the rate/mean columns) so the delta's coverage is
+ * column's own denominator rides along per arm so its coverage is
  * visible without re-reading the tallies. A column either arm never
  * recorded yields delta null — the expand event's inconclusive guard
  * then applies exactly as it would to a hand-computed null.
  */
 function armDeltas(candidate: ExperimentArmEvidence, control: ExperimentArmEvidence): ExperimentArmDelta[] {
-  const spec: { column: ExperimentArmDelta['column']; value: (a: ExperimentArmEvidence) => number | null; n: (a: ExperimentArmEvidence) => number }[] = [
-    { column: 'merge_rate', value: (a) => a.merge_rate, n: (a) => a.resolved },
-    { column: 'ci_first_pass_rate', value: (a) => a.ci_first_pass_rate, n: (a) => a.ci_first_pass_known },
-    { column: 'cost_usd_mean', value: (a) => a.cost_usd_mean, n: (a) => a.cost_known },
-    { column: 'wall_s_mean', value: (a) => a.wall_s_mean, n: (a) => a.wall_known },
-  ];
-  return spec.map(({ column, value, n }) => {
-    const c = value(candidate);
-    const t = value(control);
+  return ARM_DELTA_COLUMNS.map(([column, denominator]) => {
+    const c = candidate[column];
+    const t = control[column];
     return {
       column,
       candidate: c,
       control: t,
       delta: c === null || t === null ? null : round6(c - t),
-      candidate_n: n(candidate),
-      control_n: n(control),
+      candidate_n: candidate[denominator],
+      control_n: control[denominator],
     };
   });
 }

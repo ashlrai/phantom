@@ -58,6 +58,8 @@ export interface ExperimentArmTally {
   reverted: number;
   /** held / resolved; null when no merge verdict was recorded. */
   merge_rate: number | null;
+  /** reverted / resolved; null when no merge verdict was recorded. */
+  revert_rate: number | null;
   /** Of those, outcomes carrying a recorded CI first-pass verdict. */
   ci_first_pass_known: number;
   /** ci_first_pass === true over ci_first_pass_known; null when none recorded. */
@@ -70,6 +72,19 @@ export interface ExperimentArmTally {
   wall_known: number;
   /** Mean recorded wall_s over wall_known; null when none recorded. */
   wall_s_mean: number | null;
+  /** Jobs whose latest recognized launch_failed receipt includes a reason. */
+  launch_fail_known: number;
+  launch_gave_up: number;
+  launch_retried: number;
+  launch_permanent: number;
+  launch_retryable: number;
+  /** Receipts with an attempt count and their mean. */
+  launch_attempt_known: number;
+  launch_attempt_mean: number | null;
+  /** Recorded failure, give-up and retry counts divided by all jobs in the arm. */
+  launch_fail_rate: number | null;
+  launch_give_up_rate: number | null;
+  launch_retry_rate: number | null;
 }
 
 interface ArmCell {
@@ -85,6 +100,13 @@ interface ArmCell {
   costSum: number;
   wallKnown: number;
   wallSum: number;
+  launchFailures: number;
+  gaveUp: number;
+  retried: number;
+  permanent: number;
+  retryable: number;
+  attemptKnown: number;
+  attemptSum: number;
 }
 
 /**
@@ -100,6 +122,8 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
     const cell = cells.get(key) ?? {
       ab: o.ab, arm: o.arm, jobs: 0, resolved: 0, held: 0, reverted: 0,
       ciKnown: 0, ciPass: 0, costKnown: 0, costSum: 0, wallKnown: 0, wallSum: 0,
+      launchFailures: 0, gaveUp: 0, retried: 0, permanent: 0, retryable: 0,
+      attemptKnown: 0, attemptSum: 0,
     };
     cell.jobs += 1;
     if (o.merged !== null) {
@@ -112,6 +136,17 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
     if (o.ci_first_pass !== null) { cell.ciKnown += 1; if (o.ci_first_pass) cell.ciPass += 1; }
     if (o.cost_usd !== null) { cell.costKnown += 1; cell.costSum += o.cost_usd; }
     if (o.wall_s !== null) { cell.wallKnown += 1; cell.wallSum += o.wall_s; }
+    if (o.launch_fail_reason !== null) {
+      cell.launchFailures += 1;
+      if (o.launch_fail_action === 'give_up') cell.gaveUp += 1;
+      if (o.launch_fail_action === 'retry') cell.retried += 1;
+      if (o.launch_fail_class === 'permanent') cell.permanent += 1;
+      if (o.launch_fail_class === 'retryable') cell.retryable += 1;
+      if (o.launch_fail_attempt !== null) {
+        cell.attemptKnown += 1;
+        cell.attemptSum += o.launch_fail_attempt;
+      }
+    }
     cells.set(key, cell);
   }
   return [...cells.values()]
@@ -125,11 +160,22 @@ export function foldExperimentArms(outcomes: readonly RouterOutcome[]): Experime
       held: c.held,
       reverted: c.reverted,
       merge_rate: c.resolved === 0 ? null : round6(c.held / c.resolved),
+      revert_rate: c.resolved === 0 ? null : round6(c.reverted / c.resolved),
       ci_first_pass_known: c.ciKnown,
       ci_first_pass_rate: c.ciKnown === 0 ? null : round6(c.ciPass / c.ciKnown),
       cost_known: c.costKnown,
       cost_usd_mean: c.costKnown === 0 ? null : round6(c.costSum / c.costKnown),
       wall_known: c.wallKnown,
       wall_s_mean: c.wallKnown === 0 ? null : round6(c.wallSum / c.wallKnown),
+      launch_fail_known: c.launchFailures,
+      launch_gave_up: c.gaveUp,
+      launch_retried: c.retried,
+      launch_permanent: c.permanent,
+      launch_retryable: c.retryable,
+      launch_attempt_known: c.attemptKnown,
+      launch_attempt_mean: c.attemptKnown === 0 ? null : round6(c.attemptSum / c.attemptKnown),
+      launch_fail_rate: round6(c.launchFailures / c.jobs),
+      launch_give_up_rate: round6(c.gaveUp / c.jobs),
+      launch_retry_rate: round6(c.retried / c.jobs),
     }));
 }
