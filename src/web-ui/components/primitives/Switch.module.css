@@ -10,64 +10,111 @@
   color: var(--text-primary);
 }
 
-.track {
+/*
+ * GEOMETRY. Every size below derives from four custom properties so the knob
+ * always fills the track's inner height with the same inset on all four sides,
+ * in every state (off, on, pressed, disabled) and at every density:
+ *
+ *   knob   = track height − 2 × border − 2 × inset
+ *   travel = track width − track height      (the knob's left inset becomes
+ *                                             its right inset when on)
+ *
+ * WHY `[role='switch']` ON EVERY TRACK SELECTOR. The track is a <button>, and
+ * section stylesheets style their own buttons with descendant rules such as
+ * `.root button { padding: … }` / `.toolbar button { min-height: … }` (0,1,1).
+ * A bare `.track` (0,1,0) lost to those, so the track grew to the toolbar's
+ * control height and button padding while the knob stayed 12px — the knob
+ * looked shrunken inside an oversized pill (Fleet › Compute & agents). The
+ * attribute lifts every track rule to (0,2,0), above any `.x button` rule,
+ * and the geometry resets (min-height, padding, margin) are explicit.
+ * ./Switch.geometry.test.ts guards both.
+ */
+.track[role='switch'] {
+  --switch-w: 34px;
+  --switch-h: 18px;
+  --switch-border: var(--space-px);
+  --switch-inset: 2px;
+  --switch-knob: calc(var(--switch-h) - 2 * var(--switch-border) - 2 * var(--switch-inset));
+  --switch-travel: calc(var(--switch-w) - var(--switch-h));
+  /* Pressed: the knob stretches toward its direction of travel by this much. */
+  --switch-stretch: 2px;
+
   position: relative;
+  box-sizing: border-box;
   flex: none;
-  width: 34px;
-  height: 18px;
+  display: inline-block;
+  width: var(--switch-w);
+  min-width: var(--switch-w);
+  height: var(--switch-h);
+  min-height: 0;
+  max-height: var(--switch-h);
+  margin: 0;
   padding: 0;
-  border: 1px solid var(--border-strong);
+  border: var(--switch-border) solid var(--border-strong);
   border-radius: var(--radius-full);
   background: var(--bg-active);
+  line-height: 0;
+  vertical-align: middle;
+  appearance: none;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
     border-color var(--duration-fast) var(--ease-standard);
 }
 
-.track:hover:not(:disabled) {
+.track[role='switch']:hover:not(:disabled) {
+  background: var(--bg-active);
   border-color: var(--text-tertiary);
 }
 
-.track[aria-checked='true'] {
+.track[role='switch'][aria-checked='true'] {
   background: var(--accent-600);
   border-color: var(--accent-600);
 }
 
-.track[aria-checked='true']:hover:not(:disabled) {
+.track[role='switch'][aria-checked='true']:hover:not(:disabled) {
   background: var(--accent-700);
   border-color: var(--accent-700);
 }
 
-/* Press: the knob narrows slightly toward the direction of travel. No bounce,
-   no translate on the track itself. */
-.track:active:not(:disabled) .knob {
-  width: 14px;
-}
-
-.track[aria-checked='true']:active:not(:disabled) .knob {
-  transform: translateX(14px);
-}
-
-.track:disabled {
+.track[role='switch']:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
 
 .knob {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
+  top: var(--switch-inset);
+  left: var(--switch-inset);
+  width: var(--switch-knob);
+  height: var(--switch-knob);
   border-radius: var(--radius-full);
   background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
   transition:
     transform var(--duration-fast) var(--ease-standard),
     width var(--duration-fast) var(--ease-standard);
 }
 
-.track[aria-checked='true'] .knob {
-  transform: translateX(16px);
+.track[role='switch'][aria-checked='true'] .knob {
+  transform: translateX(var(--switch-travel));
   background: var(--accent-contrast);
+}
+
+/* Press: the knob stretches slightly toward the direction of travel. Height
+   and inset never change, so the vertical padding stays even. No bounce, no
+   translate on the track itself. */
+.track[role='switch']:active:not(:disabled) .knob {
+  width: calc(var(--switch-knob) + var(--switch-stretch));
+}
+
+.track[role='switch'][aria-checked='true']:active:not(:disabled) .knob {
+  transform: translateX(calc(var(--switch-travel) - var(--switch-stretch)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track[role='switch'],
+  .knob {
+    transition: none;
+  }
 }

@@ -256,6 +256,14 @@ eligible roles; a saved connection or tier label alone does not qualify a run.
 
 The visible resource bar and the open **Credit balances** disclosure share one recorded-balance query cache. The bar shows API promotion records separately from subscription meters; the disclosure shows each pool in detail. The authorized GET is `/api/verse/resources/credit-pools`; it accepts no query parameters, provider command, file path, or caller-selected identity. A cold request returns `warming` while the existing bounded worker reads private evidence. Stale and unavailable readings retain their qualifiers. The HTTP fast path uses existing in-memory collector status and identity snapshots.
 
+The resource bar's glance groups resources by provider. It comes from the authorized GET `/api/verse/resources/providers` (schema `provider-resources.v1`, built in `src/core/resources/provider-resources.ts`). That route takes no query parameters and makes bounded, read-only, no-follow reads of three fleet state files under the runs directory (`ASHLR_RUNS_DIR`, default `~/.ashlr-runs`):
+
+- `queue/pool-usage.json` (`pool-usage.v1`) for subscription windows and lane health;
+- `state/pools-balance.json` (`pools-balance.v1`; `ASHLR_POOLS_BALANCE` overrides the path) for org promo credit balances;
+- `state/resource-pool.json` for liveness of agents and runtimes with no quota.
+
+Each row has a kind. A meter row shows what is left. A status row (an API key, an agent or a local runtime) has no limit, so it shows no bar. A shared row (Claude Duet) draws on another row's limit. Every row carries its reading's own `observedAt` and a `staleAfter` derived from its source's cadence: three times the cadence, clamped to 5–30 minutes. The client re-checks freshness against its own clock. Account identifiers never cross into the view.
+
 Credit records project only their account ID, pool kind, exact amount, original capture time, scope, source, and expiration. Private identity digests, credential paths, and collection generations do not enter the response. Native account evidence verifies the association, not a manually captured monetary balance. Internal capture requires paired fresh native witnesses and a matching generation at publication. A changed or unknown identity hides the amounts. This read surface neither captures new balances nor changes provider billing.
 
 The endpoint reads fixed local stores. Opening it does not start a model, provider probe, cloud scheduler, or dispatch. Missing records mean **unknown**, not zero dollars. A recorded deadline passing does not establish a newly refreshed balance or prove that a provider actually expired a grant.
