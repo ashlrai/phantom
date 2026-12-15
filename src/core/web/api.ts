@@ -2967,6 +2967,19 @@ export async function handleApi(
       return true;
     }
 
+    // ── GET /api/app/codemode (codemode.v1, Resources > Code mode; same data as `phm codemode status --json`) ──
+    // Read-only projection of the runs dir's compiled scripts and replay ledger.
+    if (path === '/api/app/codemode') {
+      if (method !== 'GET') {
+        res.setHeader('Allow', 'GET');
+        sendJson(res, 405, { error: 'method not allowed' });
+        return true;
+      }
+      const { readCodemodeFeed } = await import('../codemode/feed.js');
+      sendJson(res, 200, readCodemodeFeed());
+      return true;
+    }
+
     // ── GET /api/app/pools (pools.v1, the Pools pane; same data as `phm pools`) ──
     if (path === '/api/app/pools') {
       if (method !== 'GET') {
