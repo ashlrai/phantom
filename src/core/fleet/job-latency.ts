@@ -86,17 +86,18 @@ function notePr(events: Events, event: string, at: number, row: Record<string, u
 const gitOperations = ['index.lock', 'worktree_add', 'worktree_remove', 'fetch', 'push'] as const;
 type GitOperation = typeof gitOperations[number];
 type Observation = { machine: string; lane: string; repo: string | null; operation: GitOperation; start: number; end: number;
-  elapsed: number | null; failed: number | null; retries: number | null };
+  elapsed: number | null; failed: number | null; retries: number | null; timedOut: boolean | null };
 
 function gitObservation(row: Record<string, unknown>): Observation | null {
   const operation = gitOperations.find(op => op === row.operation);
-  const { machine, lane, elapsed_ms, failed, retries, repo } = row;
+  const { machine, lane, elapsed_ms, failed, retries, repo, timed_out } = row;
   if (!operation || typeof machine !== 'string' || !machine || typeof lane !== 'string' || !lane) return null;
   const elapsed = typeof elapsed_ms === 'number' && Number.isSafeInteger(elapsed_ms) && elapsed_ms >= 0 ? elapsed_ms : null;
   const end = ledgerEventTs(row, null) ?? NaN;
   return { machine, lane, repo: typeof repo === 'string' && repo ? repo : null, operation, start: elapsed === null ? NaN : end - elapsed, end, elapsed,
     failed: typeof failed === 'boolean' ? Number(failed) : null,
-    retries: typeof retries === 'number' && Number.isSafeInteger(retries) && retries >= 0 ? retries : null };
+    retries: typeof retries === 'number' && Number.isSafeInteger(retries) && retries >= 0 ? retries : null,
+    timedOut: typeof timed_out === 'boolean' ? timed_out : null };
 }
 
 function p90(samples: number[]) {
@@ -124,13 +125,26 @@ function summarizeRepositories(rows: Observation[]) {
     const key = JSON.stringify([row.machine, row.repo]);
     groups.set(key, [...(groups.get(key) ?? []), row]);
   }
-  const byRepo = new Map<string | null, { fetch: number[]; fetches: number; failures: number; concurrent: number }>();
+  const byRepo = new Map<string | null, {
+    fetch: number[];
+    fetches: number;
+    failures: number;
+    concurrent: number;
+    fetchTimeouts: number;
+    timedFetchTimeouts: number;
+    slowOperations: number;
+  }>();
   for (const group of groups.values()) {
-    const entry = byRepo.get(group[0]!.repo) ?? { fetch: [], fetches: 0, failures: 0, concurrent: 0 };
+    const entry = byRepo.get(group[0]!.repo) ?? {
+      fetch: [], fetches: 0, failures: 0, concurrent: 0, fetchTimeouts: 0, timedFetchTimeouts: 0, slowOperations: 0,
+    };
     for (const row of group) {
+      if (row.elapsed !== null && row.elapsed >= SLOW_FETCH_MS) entry.slowOperations++;
       if (row.operation === 'fetch') {
         entry.fetches++;
         if (row.elapsed !== null) entry.fetch.push(row.elapsed);
+        if (row.timedOut === true) entry.fetchTimeouts++;
+        if (row.timedOut === true && row.retries !== null && row.retries > 0) entry.timedFetchTimeouts += row.retries;
       }
       if (row.operation !== 'index.lock' || row.failed !== 1) continue;
       entry.failures++;
@@ -145,6 +159,9 @@ function summarizeRepositories(rows: Observation[]) {
     fetches: e.fetches,
     timed_fetches: e.fetch.length || null,
     slow_fetches: e.fetch.length ? e.fetch.filter(ms => ms >= SLOW_FETCH_MS).length : null,
+    repeated_fetch_timeouts: e.timedFetchTimeouts,
+    fetch_timeout_events: e.fetchTimeouts,
+    slow_operations: e.slowOperations,
     fetch_total_ms: e.fetch.length ? e.fetch.reduce((a, b) => a + b, 0) : null,
     fetch_p90_ms: p90([...e.fetch]),
     fetch_max_ms: e.fetch.length ? Math.max(...e.fetch) : null,
@@ -186,8 +203,16 @@ function summarizeGit(rows: Observation[]) {
         const elapsed = samples.flatMap(row => row.elapsed === null ? [] : [row.elapsed]);
         return { operation, timed_samples: elapsed.length || null, p90_ms: p90(elapsed),
           ...(operation === 'index.lock' ? { failures: sum(samples.map(row => row.failed)) } : {}),
-          ...(operation === 'fetch' || operation === 'push' ? { retries: sum(samples.map(row => row.retries)),
-            concurrent_retries: sum(samples.filter(row => concurrent.has(row)).map(row => row.retries)) } : {}),
+          ...(operation === 'fetch' ? {
+            retries: sum(samples.map(row => row.retries)),
+            concurrent_retries: sum(samples.filter(row => concurrent.has(row)).map(row => row.retries)),
+            timed_out: sum(samples.map(row => row.timedOut === null ? null : Number(row.timedOut))),
+            repeated_timeouts: sum(samples.map(row => row.timedOut === true && row.retries !== null && row.retries > 0 ? row.retries : null)),
+            slow_operations: sum(samples.map(row => row.elapsed !== null && row.elapsed >= SLOW_FETCH_MS ? 1 : null)),
+          } : operation === 'push' ? {
+            retries: sum(samples.map(row => row.retries)),
+            concurrent_retries: sum(samples.filter(row => concurrent.has(row)).map(row => row.retries)),
+          } : {}),
         };
       }),
     })) };

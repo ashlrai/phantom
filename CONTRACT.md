@@ -5058,11 +5058,17 @@ positively overlap another recorded Git interval on the same machine in a
 different lane; this does not imply a retry was caused by the overlap.
 Unknown fields and sample counts are `null`; observed zero is valid.
 Rows may also carry `repo`, the repository folder name (never a full path);
-rows without it fold into one `repo: null` entry. `git_contention.repositories`
-lists, per repository, `fetches`, `timed_fetches`, `slow_fetches` (at or above
-`slow_fetch_ms`, 5000), `fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`,
-`index_lock_failures` and `concurrent_index_lock_failures` (another lane's
-timed operation spans the failure, or another lane failed at the same instant).
+rows without it fold into one `repo: null` entry. Fetch and push rows may also
+carry `timed_out` as a boolean when the call hit its own timeout budget.
+`git_contention.repositories` lists, per repository, `fetches`,
+`timed_fetches`, `slow_fetches` (at or above `slow_fetch_ms`, 5000),
+`repeated_fetch_timeouts` (timed-out fetch rows whose recorded retries is a
+positive integer), `fetch_timeout_events` (all timed-out fetch rows),
+`slow_operations` (all timed operations at or above `slow_fetch_ms`),
+`fetch_total_ms`, `fetch_p90_ms`, `fetch_max_ms`, `index_lock_failures` and
+`concurrent_index_lock_failures` (another lane's timed operation spans the
+failure, or another lane failed at the same instant). The per-machine lane fold
+adds, on `fetch`, `timed_out`, `repeated_timeouts` and `slow_operations` sums.
 `phm fleet job-latency --git [--json]` prints only this view as
 `fleet.git-diagnostics.v1`.
 
