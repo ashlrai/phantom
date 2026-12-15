@@ -20,6 +20,7 @@ import {
   type AgentNetworkConfig, type SlackBridgeConfig,
 } from './slack-network.js';
 import { readSlackJournal, type SlackJournalRead, type SlackObservation } from './slack-journal.js';
+import { readSlackOutboundJournal, type SlackOutboundRead } from './slack-outbound.js';
 import { readSlackSendReceipts, type SlackSendReceiptRead } from './slack-send-receipts.js';
 import { bindSlackReplies, type InboundRequest, type SlackReplyBinding } from './slack-reply-binding.js';
 import {
@@ -98,6 +99,24 @@ export interface SlackBridgeStatus {
     busFailedSample: { channelId: string; threadTs: string; messageTs: string; at: string }[];
     /** Verified count of damaged send-store rows skipped while binding replies. */
     sendsSkipped?: number;
+  };
+  /**
+   * Send-side outcomes the run loop journaled to
+   * `<runs>/slack-bridge/outbound.jsonl`: `deliveries` counts each
+   * `deliverSlackEnvelope` status and `passes` buckets each claim-notice pass
+   * disjointly ('degraded' = completed with failed > 0; 'halted' = every
+   * unavailable status and 'error'). Both are null when the read verified no
+   * rows (unreadable journal): unknown, never an invented zero. On a degraded
+   * parse they are floors over verified rows (`skipped`, `projectionOmitted`
+   * disclose coverage); 'missing' is verified-absent, so its zeros are real.
+   */
+  outbound: {
+    state: SlackOutboundRead['state'];
+    lastAt: string | null;
+    deliveries: { sent: number; duplicate: number; uncertain: number; refused: number } | null;
+    passes: { completed: number; degraded: number; halted: number; dryRun: number } | null;
+    projectionOmitted?: true;
+    skipped?: number;
   };
   work: SlackWorkStatus;
   ready: boolean;
@@ -183,7 +202,7 @@ function slackIdentityCount(config: AgentNetworkConfig): number {
   return config.teamIdentities.filter((identity) => identity.channel === 'slack').length;
 }
 
-function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalIncomplete: boolean): string {
+function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig['slack'], bridge: SlackBridgeConfig | undefined, slackIds: number, ingested: number, ignored: number, topReason: string | undefined, journalIncomplete: boolean, outbound: SlackBridgeStatus['outbound']): string {
   if (state === 'missing') return 'create ~/.ashlr/agent-network.toml -- see docs/AGENT-NETWORK.md (Slack bridge)';
   if (state === 'invalid') return 'fix ~/.ashlr/agent-network.toml -- the file does not parse as TOML';
   if (slack === 'invalid') return 'fix the [slack] table -- strict parse fails closed; see docs/AGENT-NETWORK.md (Slack bridge)';
@@ -198,6 +217,18 @@ function nextStep(state: AgentNetworkConfig['state'], slack: AgentNetworkConfig[
   // is only claimed over a complete verified window.
   if (ingested === 0 && ignored > 0 && !journalIncomplete) {
     return `ready, but every observed event was ignored (top reason: ${topReason ?? 'unspecified'}); fix that before expecting replies`;
+  }
+  // Send-side evidence; counts cover the retained window.
+  if (outbound.deliveries === null) {
+    return 'the Slack outbound journal could not be verified - inspect <runs>/slack-bridge/outbound.jsonl on the host';
+  }
+  const unconfirmed = outbound.deliveries.uncertain + outbound.deliveries.refused;
+  if (unconfirmed > 0) {
+    return `${unconfirmed} Slack send outcome(s) unconfirmed or refused in the retained outbound journal - reconcile with phm channels slack run --seconds 60 --json`;
+  }
+  const adversePasses = (outbound.passes?.halted ?? 0) + (outbound.passes?.degraded ?? 0);
+  if (adversePasses > 0) {
+    return `${adversePasses} Slack claim-notice pass(es) halted or degraded in the retained outbound journal - inspect with phm fleet claim-notices --dry-run --json`;
   }
   return 'mapping is ready; run phm channels slack probe --json for authenticated identity, then phm channels slack run --seconds 60 --json';
 }
@@ -307,6 +338,33 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
   const ready = config.state === 'ok' && bridge !== undefined &&
     bridge.botTokenRef !== undefined && bridge.appTokenRef !== undefined &&
     bridge.map.length > 0 && slackIds > 0;
+  const outboundJournal = readSlackOutboundJournal({
+    ...(options.runsDir ? { runsDir: options.runsDir } : {}),
+    limit: 4096,
+  });
+  // The unreadable catch-all 'degraded' carries no `skipped`: nothing was
+  // verified, so counts stay null rather than zero.
+  const outboundVerified = outboundJournal.state !== 'degraded' || outboundJournal.skipped !== undefined;
+  const deliveries = outboundVerified ? { sent: 0, duplicate: 0, uncertain: 0, refused: 0 } : null;
+  const passes = outboundVerified ? { completed: 0, degraded: 0, halted: 0, dryRun: 0 } : null;
+  if (deliveries !== null && passes !== null) {
+    for (const entry of outboundJournal.entries) {
+      if (entry.kind === 'delivery') deliveries[entry.status] += 1;
+      else if (entry.status === 'dry-run') passes.dryRun += 1;
+      else if (entry.status === 'completed') {
+        if ((entry.failed ?? 0) > 0) passes.degraded += 1;
+        else passes.completed += 1;
+      } else passes.halted += 1;
+    }
+  }
+  const outbound: SlackBridgeStatus['outbound'] = {
+    state: outboundJournal.state,
+    lastAt: outboundVerified ? outboundJournal.entries[0]?.at ?? null : null,
+    deliveries,
+    passes,
+    ...(outboundJournal.projectionOmitted === true ? { projectionOmitted: true as const } : {}),
+    ...((outboundJournal.skipped ?? 0) > 0 ? { skipped: outboundJournal.skipped } : {}),
+  };
   return {
     v: 1,
     at: now().toISOString(),
@@ -351,11 +409,12 @@ export function buildSlackBridgeStatus(options: SlackBridgeStatusOptions = {}): 
       })),
       ...(sends.skipped !== undefined ? { sendsSkipped: sends.skipped } : {}),
     },
+    outbound,
     work: readSlackWorkStatus(options),
     ready,
     transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
     next: nextStep(config.state, config.slack, bridge, slackIds, ingested, ignored, ignoredReasons[0]?.reason,
-      journal.state !== 'ok' || journal.projectionOmitted === true),
+      journal.state !== 'ok' || journal.projectionOmitted === true, outbound),
   };
 }
 
@@ -506,6 +565,13 @@ export function slackBridgeStatusLines(status: SlackBridgeStatus): string[] {
   const r = status.replies;
   lines.push(`replies: ${r.state} answered=${r.answered} unanswered=${r.unanswered} oldest=${slackStatusCell(r.oldestUnansweredAt)} uncertain=${r.uncertainSends} unverified=${r.unverified} uncertainRequests=${r.uncertainRequests} busFailed=${r.busFailed}` +
     `${r.sendsSkipped !== undefined ? ` sendsSkipped=${r.sendsSkipped} (counts cover verified receipts only)` : ''}`);
+  const o = status.outbound;
+  lines.push(`outbound: ${o.state} last=${slackStatusCell(o.lastAt)}` +
+    `${o.deliveries === null || o.passes === null ? ' counts=unknown (journal unverifiable)' : ''}` +
+    `${o.deliveries !== null ? ` deliveries(sent=${o.deliveries.sent} duplicate=${o.deliveries.duplicate} uncertain=${o.deliveries.uncertain} refused=${o.deliveries.refused})` : ''}` +
+    `${o.passes !== null ? ` passes(completed=${o.passes.completed} degraded=${o.passes.degraded} halted=${o.passes.halted} dryRun=${o.passes.dryRun})` : ''}` +
+    `${o.projectionOmitted === true ? ' projectionOmitted=true (counts cover the retained window only)' : ''}` +
+    `${o.skipped !== undefined ? ` skipped=${o.skipped} (damaged rows skipped)` : ''}`);
   lines.push(`work: ${status.work.inbox}; ${slackFleetAsOf(status.work)}${status.work.truncated ? '; latest only' : ''}`);
   for (const item of status.work.items) lines.push(`  ${item.id}: ${slackWorkStatusLine(status.work, { inReplyTo: item.id })}`);
   lines.push(`ready: ${slackStatusCell(status.ready)}`);

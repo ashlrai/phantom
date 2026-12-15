@@ -424,7 +424,16 @@ step is not claimed over a partial window. The send-store read behind
 `sent` receipt could have answered a request the counts call unanswered,
 so partial coverage is never passed off as complete — a structurally
 damaged store reports `degraded` with no count because per-row coverage is
-unknown. `map` prints the
+unknown. The `outbound` section folds the send-side journal
+(`outbound.jsonl`): `deliveries` counts each `deliverSlackEnvelope` outcome and
+`passes` buckets each claim-notice pass disjointly as completed, degraded
+(completed with recorded failures), halted or dry-run. An unreadable journal
+leaves both counts null (unknown, never an invented zero); a degraded parse
+reports floors with `outbound.skipped`/`outbound.projectionOmitted`; `missing`
+is a verified-absent journal with real zeros. Unconfirmed or refused sends, or
+halted or degraded notice passes, make `next` name the reconcile step
+(`phm channels slack run --seconds 60 --json` or
+`phm fleet claim-notices --dry-run --json`). `map` prints the
 topic/channel table, resolves one `--topic` to its channel, and evaluates a
 saved `{conversation, members}` snapshot through the audience gates plus the
 shared send policy. Both are read-only: no socket, no Slack API call, no

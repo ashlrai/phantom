@@ -50,6 +50,11 @@ const status: SlackBridgeStatus = {
     unansweredSample: [{ channelId: 'C0FAKE0001', threadTs: '1731000000.000100', messageTs: '1731000000.000100', at: '2026-01-01T00:00:00.000Z' }],
     busFailed: 0, busFailedSample: [],
   },
+  outbound: {
+    state: 'ok', lastAt: '2026-01-01T00:00:00.000Z',
+    deliveries: { sent: 2, duplicate: 0, uncertain: 0, refused: 0 },
+    passes: { completed: 1, degraded: 0, halted: 0, dryRun: 0 },
+  },
   work: { asOf: '2026-01-01T00:00:00.000Z', readAt: '2026-01-01T00:00:00.000Z', inbox: 'ok', truncated: false, items: [] },
   ready: true,
   transport: { health: 'unknown', observedAt: null, probeCommand: 'phm channels slack probe --json' },
