@@ -2987,7 +2987,12 @@ async function main(): Promise<void> {
         // and `phm fleet bus ...` are the shared task board.
         const mailboxVerb = rest[0] === 'send' || rest[0] === 'inbox' || rest[0] === 'ack' ||
           (rest[0] === '--json' && (rest[1] === 'send' || rest[1] === 'inbox' || rest[1] === 'ack'));
-        if (rest[0] === 'recent') {
+        if (rest[0] === 'post' || rest[0] === 'tail' ||
+          (rest[0] === 'ack' && rest.some(a => a === '--by' || a.startsWith('--by=')))) {
+          // Append-only agent log; `ack <id> --by` is its ack, `ack <id> --to` stays the mailbox's.
+          const { cmdBusLog } = await import('./bus-log.js');
+          process.exitCode = await cmdBusLog(rest);
+        } else if (rest[0] === 'recent') {
           const { cmdBusRecent } = await import('./bus-recent.js');
           process.exitCode = await cmdBusRecent(rest.slice(1));
         } else if (mailboxVerb) {
