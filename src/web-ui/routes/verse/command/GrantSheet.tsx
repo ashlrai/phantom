@@ -69,6 +69,7 @@ function fmtDate(iso: string): string {
 }
 
 export function grantDays(g: Pick<StandingGrantV1, 'issuedAt' | 'expiresAt'>): number | null {
+  if (g.expiresAt === null) return null;
   const a = Date.parse(g.issuedAt);
   const b = Date.parse(g.expiresAt);
   return Number.isFinite(a) && Number.isFinite(b) ? Math.round((b - a) / DAY) : null;
@@ -112,7 +113,12 @@ export function DraftScope({ draft }: { draft: AuthorityGrantDraft }) {
       <section className={styles.scopeBlock} aria-label="Expiry">
         <MicroLabel>Expiry</MicroLabel>
         <p className={styles.scopeLead}>
-          {days !== null ? `${days} days` : '—'}, until {fmtDate(g.expiresAt)}
+          {g.expiresAt === null ? 'Until you revoke it' : <>{days !== null ? `${days} days` : '—'}, until {fmtDate(g.expiresAt)}</>}
+        </p>
+        <p className={styles.scopeMeta}>
+          {g.surfacePolicy === 'signed-release'
+            ? 'Carries to Phantom releases signed by the publisher key; a local, unsigned or older build needs a new approval'
+            : 'Bound to this release’s authority code; an update that changes it needs a new approval'}
         </p>
         <p className={styles.scopeMeta}>
           Signed by key <span className={styles.mono}>{g.keyId}</span> · sequence {g.grantSeq} · bound to this Mac

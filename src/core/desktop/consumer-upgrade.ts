@@ -7,6 +7,7 @@ import {canonicalJson} from '../authority/canonical-json.js';
 import {decideDeploy, recordDeployDeferral} from '../authority/deploy-gate.js';
 import {configuredDeployWindowOpen} from '../authority/grant-bounds.js';
 import {readInstalledGrant} from '../authority/standing-grant.js';
+import {grantExpiryMs} from '../authority/types.js';
 import {verifyAuthoritySurfaceAt} from '../authority/surface.js';
 import {loadConfigReadOnly} from '../config.js';
 import {readPinnedRuntimeArchive, extractPinnedRuntimeArchive, type PinnedRuntimeArchiveOptions} from '../local-runtime/archive.js';
@@ -15,11 +16,11 @@ import {appendBusInbox} from '../fleet/bus-inbox.js';
 import {validateBusEnvelope, type BusEnvelope} from '../fleet/bus-envelope.js';
 import {ConsumerInstallHeld, checkConsumerQuiescence, quiescenceHold, createConsumerInstallDependencies, directory, parents, owned, regular, write, sha, ioRead, packageReady,
   type ConsumerInstallDependencies, type ConsumerInstallIo, type ConsumerTransaction} from './consumer-install.js';
-import {applyConsumerOwnedUpdate, createDesktopUpdateDependencies, extractSignedAppArchive, planConsumerOwnedUpdate,
+import {applyConsumerOwnedUpdate, createDesktopUpdateDependencies, extractSignedAppArchive, keepReleaseRecord, planConsumerOwnedUpdate,
   planApprovedConsumerUpdate, verifyConsumerApprovalStage,
   type ConsumerOwnedUpdatePlan, type DesktopUpdateDependencies} from './qualified-update.js';
 import {consumerApprovalAuthority, type ConsumerApprovalAuthority, type ConsumerApprovalRequest} from './consumer-approval.js';
-import {verifyCompatibleUpdateManifest, verifyMinisign, verifyUpdateBundleRecord, type CompatibleUpdateManifest} from './update-manifest.js';
+import {verifyCompatibleUpdateManifest, verifyMinisign, verifyUpdateBundleRecord, type CompatibleUpdateManifest, type UpdateEnvelope} from './update-manifest.js';
 
 const {basename, join}=posix;
 
@@ -84,6 +85,8 @@ interface Admission {
   deps:ConsumerUpgradeDependencies; helper:ConsumerTransaction; io:ConsumerInstallIo; before:Pointer;
   aliases:ReturnType<ConsumerTransaction['inspectLocalAliases']>; destination:string; manifest?:CompatibleUpdateManifest;
   pins?:PinnedRuntimeArchiveOptions; journal?:Journal; attempted:boolean;
+  /** The verified signed manifest envelope, kept beside the installed release for signed-release grants. */
+  envelope?:UpdateEnvelope;
   selected?:NonNullable<ReturnType<ConsumerTransaction['selectLocalApp']>>;
   source?:ReturnType<ConsumerTransaction['inspectLocalApp']>;
   ownedPlan?: ConsumerOwnedUpdatePlan;
@@ -126,11 +129,13 @@ async function quiescence(a:Admission,r:ConsumerUpgradeResult,recover=false):Pro
 function deployWindowOpen(): boolean {
   try { return configuredDeployWindowOpen(loadConfigReadOnly()); } catch { return false; }
 }
-function enforceGrantDeployGate(candidateDigest: string, r: ConsumerUpgradeResult): void {
+/** `signed`: the candidate's digest comes from a publisher-signed manifest verified in this inspection. */
+function enforceGrantDeployGate(candidateDigest: string, r: ConsumerUpgradeResult, signed: boolean): void {
   const installed = readInstalledGrant();
   if (installed.state !== 'ok') return;
   const grantDigest = installed.envelope.payload.authoritySurfaceDigest;
-  const decision = decideDeploy({ candidateDigest, grantDigest, windowOpen: deployWindowOpen() });
+  const carries = signed && installed.envelope.payload.surfacePolicy === 'signed-release';
+  const decision = decideDeploy({ candidateDigest, grantDigest, windowOpen: deployWindowOpen(), carries });
   if (decision.action === 'queue') {
     recordDeployDeferral({ grantId: installed.envelope.payload.grantId, candidateDigest, grantDigest });
     throw new Held('authority-bump-queued');
@@ -140,10 +145,10 @@ function enforceGrantDeployGate(candidateDigest: string, r: ConsumerUpgradeResul
     r.daemon.restart.reason = null;
   }
 }
-function touchId(r:ConsumerUpgradeResult,root:string,digest:string):void {
+function touchId(r:ConsumerUpgradeResult,root:string,digest:string,signed:boolean):void {
   try {const old=verifyAuthoritySurfaceAt(root,'installed',{fresh:true});if(old.ok)r.daemon.restart.touchId=old.digest!==digest;}catch { /* Unknown remains unknown. */ }
-  r.daemon.restart.reason=r.daemon.restart.touchId===true?'authority-surface-changed: standing grant is surface-bound; run phm authority grant (Touch ID) before resident start':null;
-  enforceGrantDeployGate(digest, r);
+  r.daemon.restart.reason=r.daemon.restart.touchId===true?'authority-surface-changed: the standing grant does not carry to this release; run phm authority grant (Touch ID) before resident start':null;
+  enforceGrantDeployGate(digest, r, signed);
 }
 /** Inspection writes only private staged public artifacts. Admission cannot be serialized or replayed. */
 export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDependencies,options:ConsumerUpgradeOptions):Promise<ConsumerUpgradeResult> {
@@ -174,7 +179,7 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
       need(io.isCanonicalLauncher(join(a.destination,'bin/ashlr')),'launcher-identity');
       need(await deps.smokeVersion(join(a.destination,'bin/ashlr'))===journal.previous.version,'smoke-failed');
       a.journal=journal;r.candidate={version:journal.previous.version,release:journal.previous.release};r.previous={version:journal.current.version,release:journal.current.release};
-      const surface=verifyAuthoritySurfaceAt(a.destination,'installed',{fresh:true});if(surface.ok)touchId(r,before.target,surface.digest!);
+      const surface=verifyAuthoritySurfaceAt(a.destination,'installed',{fresh:true});if(surface.ok)touchId(r,before.target,surface.digest!,false);
     } else {
       need(options.to===undefined||semver.test(options.to),'invalid-version');
       const url=options.to?`https://github.com/ashlrai/phantom/releases/download/v${options.to}/latest.json`:'https://github.com/ashlrai/phantom/releases/latest/download/latest.json';
@@ -205,7 +210,7 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
         (host?.state==='absent' || host?.state==='supported') && ownedDeps.operatorStop?.()==='inactive');
       const askReason = auto && (admission!.grantState==='none' ? 'update-grant-missing' :
         admission!.grantState==='expired' ? 'update-grant-expired' :
-        admission!.surfaceDigest!==m.authoritySurfaceDigest ? 'update-surface-changed' :
+        admission!.surfaceDigest!==m.authoritySurfaceDigest && admission!.carriesSignedReleases!==true ? 'update-surface-changed' :
         !admission!.active ? 'update-grant-unavailable' : null);
       const authority = askReason && ownedUpdate?.authority ? ownedUpdate.authority : null;
       const authoritySnapshot = authority?.snapshot();
@@ -240,10 +245,10 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
       const archive=await readPinnedRuntimeArchive(pins),pkg=order===0?before.target:join(stage,'package');
       if(order>0){fs.mkdirSync(pkg,{mode:0o700});extractPinnedRuntimeArchive(archive,pkg);}
       await packageReady(pkg,{pins,manifest:m});
-      need(regular(join(pkg,'bin/ashlr'),65536).data.equals(regular(join(deps.packageRoot,'bin/ashlr'),65536).data),'launcher-identity');a.pins=pins;a.manifest=m;
+      need(regular(join(pkg,'bin/ashlr'),65536).data.equals(regular(join(deps.packageRoot,'bin/ashlr'),65536).data),'launcher-identity');a.pins=pins;a.manifest=m;a.envelope={manifestText:latest.phantom.manifestText,signature:latest.phantom.signature};
       if(r.app.state==='current')verifyUpdateBundleRecord(io.readBoundedFile(join(a.selected!.path,'Contents/Resources/phantom-release.json'),8192),m);
       if(order===0&&r.app.state==='current'){r.state='current';r.reason='already-current';return freeze(r);}
-      touchId(r,before.target,m.authoritySurfaceDigest);
+      touchId(r,before.target,m.authoritySurfaceDigest,true);
       if (ownedDeps && a.selected && r.app.state === 'update-available') {
         if (host?.state === 'unsupported') r.daemon.restart.reason='drain-interlock-unsupported';
         if (auto) {
@@ -255,7 +260,7 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
             const grant = await authority.draft(m.authoritySurfaceDigest,now);
             const request:ConsumerApprovalRequest = {
               binding:{transaction:stageId, releaseDigest:digest, surfaceDigest:m.authoritySurfaceDigest,
-                expiresAtMs:Math.min(expiresAtMs,Date.parse(grant.expiresAt))},
+                expiresAtMs:Math.min(expiresAtMs,grantExpiryMs(grant.expiresAt))},
               previous:before.target, authority:authoritySnapshot, grant, app:a.selected,
             };
             need(authority.snapshot()===authoritySnapshot && verifyConsumerApprovalStage(ownedDeps,request),'update-stage-unverified');
@@ -442,6 +447,7 @@ export async function applyConsumerDesktopUpgrade(observed:ConsumerUpgradeResult
       const archive=await readPinnedRuntimeArchive(a.pins);parents(deps.home,join(deps.home,'.local/share/ashlr/releases'),false,tightenedPaths);
       if(!repair){fs.mkdirSync(a.destination,{mode:0o700});created=directory(a.destination);extractPinnedRuntimeArchive(archive,a.destination);}
       await packageReady(a.destination,{pins:a.pins,manifest:a.manifest});
+      keepReleaseRecord(a.destination,a.envelope);
     } else {
       parents(deps.home,a.destination,false,tightenedPaths);need(versionAt(a.destination)===r.candidate!.version,'no-rollback');
       need(io.isCanonicalLauncher(join(a.destination,'bin/ashlr')),'launcher-identity');

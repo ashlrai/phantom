@@ -73,6 +73,9 @@ enum Runner {
       // 3.15: which grant engines this build signs — the TS side drafts
       // `devin` only when it is listed here (older helpers omit the key).
       line.strings("grantEngines", GrantContract.fleetEngines)
+      // 1.4.0: durable (until-revoked) and signed-release grants; the TS
+      // side drafts them only when both are listed here.
+      line.strings("grantFeatures", GrantContract.grantFeatures)
       IO.out(line.text)
 
     case let .initKey(rotate):

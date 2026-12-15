@@ -128,7 +128,12 @@ describe('standing grant — shared verifier / custody-helper contract', () => {
     expect(sorted(Object.keys(legacy))).toEqual(sorted(STANDING_GRANT_KEYS.grant.filter(
       key => !(STANDING_GRANT_OPTIONAL_KEYS.grant as readonly string[]).includes(key),
     )));
-    const grant: StandingGrantV1 = { ...legacy, websitePublication: { profile: 'phantom-public-web', profileDigest: 'c'.repeat(64), mode: 'automatic' } };
+    const grant: StandingGrantV1 = {
+      ...legacy,
+      surfacePolicy: 'signed-release',
+      websitePublication: { profile: 'phantom-public-web', profileDigest: 'c'.repeat(64), mode: 'automatic' },
+    };
+    expect(STANDING_GRANT_OPTIONAL_KEYS.grant).toEqual(['surfacePolicy', 'websitePublication']);
     expect(sorted(Object.keys(grant))).toEqual(sorted(STANDING_GRANT_KEYS.grant));
     expect(sorted(Object.keys(grant.websitePublication!))).toEqual(sorted(STANDING_GRANT_KEYS.websitePublication));
     for (const repo of grant.repos) expect(sorted(Object.keys(repo))).toEqual(sorted(STANDING_GRANT_KEYS.repo));

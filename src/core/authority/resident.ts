@@ -48,6 +48,7 @@ import {
   type StandingEvaluation,
 } from './effective-config.js';
 import { runningPackageRoot } from './surface.js';
+import { grantExpiryMs } from './types.js';
 import { NON_OPERATOR_ENV_MARKERS } from './operator-context-markers.js';
 export { NON_OPERATOR_ENV_MARKERS } from './operator-context-markers.js';
 
@@ -152,7 +153,7 @@ export function evaluateResidentAdmission(input: ResidentAdmissionInput): Reside
   if (!ev.policy) {
     return verdict('policy-unavailable', 'blocked', ev.inactiveReason ?? 'no standing policy is in force', null);
   }
-  return verdict('admitted', 'admitted', `grant #${grant.grantSeq} is active until ${grant.expiresAt}; release ${base.revision?.slice(0, 12) ?? '?'} is a clean build`, null);
+  return verdict('admitted', 'admitted', `grant #${grant.grantSeq} is active ${grant.expiresAt === null ? 'until revoked' : `until ${grant.expiresAt}`}; release ${base.revision?.slice(0, 12) ?? '?'} is a clean build`, null);
 }
 
 /** Observe and verify NOW, for the code this process runs (fresh: the surface is re-hashed). */
@@ -366,7 +367,7 @@ export function mintResidentServiceCapability(opts: { nowMs?: number } = {}): Mi
   // invalidated by Stop / a switch change on every read).
   primeStandingPolicyCache(evaluation);
   const grantId = evaluation.grant.grantId;
-  const grantExpiresAtMs = Date.parse(evaluation.grant.expiresAt);
+  const grantExpiresAtMs = grantExpiryMs(evaluation.grant.expiresAt);
   const mintedAtMs = opts.nowMs ?? Date.now();
   const capability: ResidentServiceCapability = Object.freeze({
     kind: 'resident-service' as const,

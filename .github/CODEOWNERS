@@ -294,6 +294,7 @@
 /test/authority-server-enforcement-314.test.ts @masonwyatt23
 /test/authority-setup-api.test.ts @masonwyatt23
 /test/authority-setup-resume.test.ts @masonwyatt23
+/test/authority-signed-release-carry.test.ts @masonwyatt23
 /test/authority-standing-grant-310b.test.ts @masonwyatt23
 /test/authority-surface-310b.test.ts @masonwyatt23
 /test/authority-tier1-closure-310b.test.ts @masonwyatt23
