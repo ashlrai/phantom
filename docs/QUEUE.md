@@ -348,6 +348,32 @@ phm route explain --json
 phm pool admission --json
 ```
 
+### Contextual lane routing
+
+The Mac work market runs the lane bandit in shadow mode by default. Its
+route decision receipt records the current router's pick, the bandit's pick,
+and the credit-safe lanes it could choose from. The bandit learns from settled
+launches using the task's declared line limit, repository, tier and preferred
+pool. Sparse contexts borrow evidence from broader groups.
+
+Set `PHM_ROUTER_BANDIT_MODE=enforce` in the reviewed dispatcher configuration
+to apply the sampled lane. Set it to `off` to turn off sampling. The existing
+market checks capabilities, repo and data access, local opt-in, lane health
+and capacity first. The bandit also requires quota pacing and residency to
+allow the claim. Enforce mode defers work with no credit-safe lane and starts
+jobs individually at the selected tier.
+
+Local and verified free execution need no credit reservation. Devin uses
+its verified whole-session ACU allowance and reserve. Other included lanes
+need a fresh `as_of`, a future `reset_at`, `credits_remaining` and a
+`session_cap` in `queue/budget-overrides.json`. Use the same units for both
+credit quantities and set the cap to the launcher-enforced maximum. The
+router reserves full caps for in-flight claims and claims made since the last
+reading. Unknown or stale headroom and metered execution cannot be sampled.
+
+Compare both policies on recorded outcomes in the
+[lane routing replay](observability/README.md#lane-routing-replay).
+
 ## Utilization and unfed capacity
 
 The Leader board's `queueDepthByTier` groups parsed ready rows under `frontier`,
