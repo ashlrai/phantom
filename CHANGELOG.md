@@ -169,6 +169,27 @@ Merged after #7384 (#7385 to #7604). Bridge, recovery and release bookkeeping is
 
 - Remove the disabled observation-only npm admission workflow and the m522 admission test that only read it.
 
+### Since 3.30.137
+
+Merged after the 3.30.137 release (2026-12-09). Bridge and recovery bookkeeping is left out. See `docs/release-notes/4.0.0.md` for the 4.0.0 summary.
+
+**Release**
+
+- Nominate Phantom 4.0.0 with a `Release-As: 4.0.0` trailer and add `docs/release-notes/4.0.0.md` ([#12905](https://github.com/ashlrai/phantom/pull/12905)).
+- Let `release-cadence` admit the exact next major `Release-As` trailer, page through compare history longer than 250 commits, retry when master moves, and fail closed on incomplete compare data or ambiguous same-commit footers ([#12885](https://github.com/ashlrai/phantom/pull/12885)).
+- Refuse an option-like `--out` value in `scripts/verify-consumer-surface-contract.mjs` so `--strict` cannot be swallowed as the output path ([#12882](https://github.com/ashlrai/phantom/pull/12882)).
+
+**CI and tooling**
+
+- Make `scripts/typecheck-fast.mjs` use the local native `tsgo` and run projects in parallel ([#12875](https://github.com/ashlrai/phantom/pull/12875)).
+- Parse test paths in `ci-fast-run` against the checkout and selected-plan files, and apply the 30 s Windows Vitest timeout default there ([#12901](https://github.com/ashlrai/phantom/pull/12901), [#12921](https://github.com/ashlrai/phantom/pull/12921)).
+- Add a deterministic wrong-owner fixture to the Windows install smoke ([#12862](https://github.com/ashlrai/phantom/pull/12862)).
+
+**Fixes**
+
+- Refuse a symlinked deletion-sweep report on Windows in `scripts/must-earn-its-place.mjs` ([#12884](https://github.com/ashlrai/phantom/pull/12884)).
+- Make a batch of tests portable across Windows, macOS and Linux (path joins, POSIX mode-bit guards, canonical paths, timeouts) ([#12909](https://github.com/ashlrai/phantom/pull/12909), [#12912](https://github.com/ashlrai/phantom/pull/12912), [#12914](https://github.com/ashlrai/phantom/pull/12914), [#12917](https://github.com/ashlrai/phantom/pull/12917), [#12926](https://github.com/ashlrai/phantom/pull/12926), [#12928](https://github.com/ashlrai/phantom/pull/12928)).
+
 ## [3.30.137] - 2026-12-09
 
 
