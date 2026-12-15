@@ -10,7 +10,8 @@ from typing import Literal
 
 CapabilityFailure = Literal["empty_capability_gh_unavailable"]
 EmptyRetryFailure = CapabilityFailure | Literal["provider_authentication", "provider_rate_limit",
-    "provider_usage_limit", "provider_credits_exhausted", "sandbox_denied", "tool_missing"]
+    "provider_usage_limit", "provider_credits_exhausted", "sandbox_denied", "tool_missing",
+    "devin_exit_1_empty_repeated"]
 _EMPTY_RETRY_REASONS = {"provider_authentication", "provider_rate_limit", "provider_usage_limit",
                         "provider_credits_exhausted", "sandbox_denied", "tool_missing"}
 _DEVIN_EMPTY_RETRY_REASON = {
@@ -29,41 +30,63 @@ def capability_failure(tail: str) -> CapabilityFailure | None:
     return None
 
 
-def latest_attempts(rows):
+def latest_attempts(rows, previous=None):
     claims, latest = {}, {}
     for row in rows:
         if not isinstance(row, dict): continue
         key = row.get('job')
         if row.get('event') == 'claim':
             claims[key] = row
-            latest.pop(key, None)  # a newer unfinished claim invalidates old log evidence
+            finish = latest.pop(key, None)  # a newer unfinished claim invalidates old log evidence
+            if previous is not None and finish is not None:
+                if devin_exit_one_empty(finish): previous[key] = finish
+                else: previous.pop(key, None)
         if row.get('event') == 'finish': latest[key] = dict(claims.get(key, {}), **row)
     return latest
 
 
-def empty_retry_blocks(identity, rows, now) -> dict[str, EmptyRetryFailure]:
-    """One confirmed lane failure is enough; re-cuts do not reset the bound.
+def devin_exit_one_empty(row):
+    """An observed empty error with no specific recorded cause."""
+    return (row.get('lane') == 'devin' and row.get('empty') is True
+            and type(row.get('exit_code')) is int and row['exit_code'] == 1
+            and row.get('failure_class') in (None, 'failed_empty_unknown')
+            and row.get('failure_reason') in (None, 'agent_exit_nonzero')
+            and row.get('pool_error') is None and row.get('capability_failure') is None)
 
-    Unknown failures stay unknown. Evidence expires after 24h, or a productive
-    attempt supersedes it. Base movement alone does not repair a lane's tools.
-    """
-    blocked = {}
-    for row in latest_attempts(rows).values():
+
+def empty_retry_blocks(identity, rows, now) -> dict[str, EmptyRetryFailure]:
+    """Block confirmed causes immediately and unexplained Devin exit 1 after two attempts."""
+    if not identity: return {}
+
+    def matching_stamp(row):
+        if row.get('repo') != identity.get('repo') or not any(
+                identity.get(k) and row.get(k) == identity[k] for k in ('task_hash', 'prompt_hash')):
+            return None
+        try:
+            stamp = datetime.fromisoformat(str(row['ts']).replace('Z', '+00:00'))
+            if stamp.tzinfo and 0 <= now - stamp.timestamp() < 86400: return stamp
+        except (KeyError, ValueError, TypeError): pass
+        return None
+
+    blocked, previous, devin_attempts = {}, {}, set()
+    for job, row in latest_attempts(rows, previous).items():
+        stamp = matching_stamp(row)
+        if stamp is None or row.get('empty') is not True or not isinstance(row.get('lane'), str): continue
         reason = row.get('capability_failure') or row.get('failure_reason')
+        failure_class = row.get('failure_class')
         if isinstance(reason, str) and reason in _EMPTY_RETRY_REASONS | {'empty_capability_gh_unavailable'}:
             mapped = reason
         else:
-            mapped = _DEVIN_EMPTY_RETRY_REASON.get(row.get('failure_class')) if isinstance(row.get('failure_class'), str) else None
-        if (not identity or row.get('repo') != identity.get('repo') or row.get('empty') is not True
-                or mapped is None): continue
-        same = any(identity.get(k) and row.get(k) == identity[k] for k in ('task_hash', 'prompt_hash'))
-        try:
-            stamp = datetime.fromisoformat(str(row['ts']).replace('Z', '+00:00'))
-            if not stamp.tzinfo: continue
-            age = now - stamp.timestamp()
-        except (KeyError, ValueError, TypeError): continue
-        if same and 0 <= age < 86400 and isinstance(row.get('lane'), str):
+            mapped = _DEVIN_EMPTY_RETRY_REASON.get(failure_class) if isinstance(failure_class, str) else None
+        if mapped is not None:
             blocked[row['lane']] = mapped
+        elif isinstance(job, str) and devin_exit_one_empty(row):
+            devin_attempts.add((job, stamp))
+            prior = previous.get(job)
+            prior_stamp = matching_stamp(prior) if prior else None
+            if prior_stamp is not None and prior_stamp < stamp: devin_attempts.add((job, prior_stamp))
+    if len(devin_attempts) >= 2:
+        blocked.setdefault('devin', 'devin_exit_1_empty_repeated')
     return blocked
 
 
@@ -380,6 +403,9 @@ def empty_streaks(jobs_path):
         outcome = str(row.get("state") or row.get("outcome") or row.get("event") or "").upper()
         if row.get("event") == "merged" or outcome == "MERGED":
             streaks[job] = 0
+        elif (row.get('event') == 'finish' and row.get('lane') == 'devin'
+              and classify_empty(row.get('empty'), row.get('exit_code'), row.get('pool_error')) == EMPTY_ERROR):
+            streaks[job] = 0  # Infrastructure failures go through retry routing, never DONE-NOOP.
         elif outcome in _TERMINAL_EMPTY or row.get("empty") is True:
             streaks[job] = streaks.get(job, 0) + 1
         elif row.get("event") == "finish" or row.get("empty") is False:

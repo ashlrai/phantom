@@ -156,6 +156,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/playbooks/`
 - `src/core/plugins/`
 - `src/core/policy/`
+- `src/core/pools/`
 - `src/core/portfolio/`
 - `src/core/proactive/`
 - `src/core/providers/`
