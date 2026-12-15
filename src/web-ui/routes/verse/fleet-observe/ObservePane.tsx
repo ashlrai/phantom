@@ -18,7 +18,7 @@ import { formatCount, formatDuration, formatRelative } from '../autonomy/format.
 import { agentBusFeedQuery } from '../fleet-events/agent-bus-feed-query.js';
 import { requestWorkerLogJob } from '../fleet-job-log/worker-log-selection.js';
 import { fleetUsageRunsQuery } from '../fleet-usage/fleet-usage-queries.js';
-import { formatReset, rowsFromAccounts } from '../fleet-usage/usage-pane-model.js';
+import { rowsFromAccounts } from '../fleet-usage/usage-pane-model.js';
 import { liveAgeSeconds } from '../fleet/live-age.js';
 import { ageText } from '../fleet/workers-card-model.js';
 import type { PaneProps } from '../panes/pane-registry.js';
@@ -28,6 +28,7 @@ import { verseAccountsQuery } from '../usage/usage-queries.js';
 import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
+import { gaugeMetaText } from './gauge-meta.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import styles from './fleet-observe.module.css';
 
@@ -127,7 +128,7 @@ export function ObservePane({ visible, host }: PaneProps) {
             <span className={styles.fill} style={{ width: `${Math.max(0, Math.min(100, g.usedPercent ?? 0))}%` }} />
           </span>
           <span className={styles.pct}>{usedPercentText(g.usedPercent)}</span>
-          <span className={styles.meta}>{g.limitReached ? 'limit reached' : formatReset(g.resetsAt, nowMs)}</span>
+          <span className={styles.meta}>{gaugeMetaText(g, nowMs)}</span>
         </li>)}</ul>}
     </section>
 
