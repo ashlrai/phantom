@@ -16,6 +16,8 @@ import {
   type UsageResourceReading,
 } from './resource-usage-types.js';
 
+const MAX_OBSERVATION_AGE_MS = 60 * 60_000;
+
 export const ZAI_USAGE_SOURCE = 'zai-lane-resources';
 
 export interface ZaiUsageDeps {
@@ -23,6 +25,7 @@ export interface ZaiUsageDeps {
   runsDir?: string;
   env?: NodeJS.ProcessEnv;
   homeDir?: string;
+  now?: () => number;
   readText?: (path: string) => Promise<string>;
   /** File mtime in epoch ms, or null when unreadable. */
   mtimeMs?: (path: string) => Promise<number | null>;
@@ -50,13 +53,20 @@ export async function readZaiUsage(deps: ZaiUsageDeps = {}): Promise<UsageResour
   const row = Object.prototype.hasOwnProperty.call(rows, 'zai') ? rows.zai : undefined;
   if (!isUsageRecord(row)) return null;
   const frac = row.used_frac;
-  if (!isNonNegativeNumber(frac) || mtime === null) return null;
+  if (!isNonNegativeNumber(frac)) return null;
+  // The shared file can be rewritten for other lanes without updating Z.ai.
+  const observedMs = row.observed_at === undefined ? mtime : parseEpochOrIsoMs(row.observed_at);
+  const now = (deps.now ?? Date.now)();
+  if (observedMs === null || !Number.isFinite(observedMs) || observedMs < 0 ||
+    observedMs > now || now - observedMs > MAX_OBSERVATION_AGE_MS) return null;
+  const resetsAt = resetIso(row.reset_at) ?? resetIso(row.reset_epoch);
+  if (resetsAt !== null && Date.parse(resetsAt) <= now) return null;
   return {
     used: Math.round(Math.min(frac, 1) * 10_000) / 100,
     limit: 100,
     unit: 'percent',
-    resetsAt: resetIso(row.reset_at),
+    resetsAt,
     source: ZAI_USAGE_SOURCE,
-    asOf: new Date(mtime).toISOString(),
+    asOf: new Date(observedMs).toISOString(),
   };
 }
