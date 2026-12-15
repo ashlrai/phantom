@@ -16,6 +16,53 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.2](https://github.com/ashlrai/phantom/compare/v4.0.1...v4.0.2) (2026-12-15)
+
+
+### Changes
+
+* **RQ-DOT-PHX-4-LEADER-LINE-FIXTURE-1211:** RQ-DOT-PHX-4-LEADER-LINE-FIXTURE-1211 ([#13949](https://github.com/ashlrai/phantom/issues/13949)) ([92f881e](https://github.com/ashlrai/phantom/commit/92f881e58d18b3d74ed3b1707aac930fa04a34de))
+* **RQ-DOT-PHX-4-WIN-UNIVERSE-SUPERVISOR-FIXTURE-1211:** RQ-DOT-PHX-4-WIN-UNIVERSE-SUPERVISOR-FIXTURE-1211 ([#13951](https://github.com/ashlrai/phantom/issues/13951)) ([ad04404](https://github.com/ashlrai/phantom/commit/ad04404fd45d755a1ed4b6d3ccdb720ff2937ed6))
+* **RQ-DRAIN-PHANTOM-1108:** reworks [#1108](https://github.com/ashlrai/phantom/issues/1108) ([#14000](https://github.com/ashlrai/phantom/issues/14000)) ([730d094](https://github.com/ashlrai/phantom/commit/730d09495dc01b3a92d073aebbf0f5ab35be17b4))
+* **RQ-DRAIN-PHANTOM-1116:** RQ-DRAIN-PHANTOM-1116: reworks [#1116](https://github.com/ashlrai/phantom/issues/1116) ([#13994](https://github.com/ashlrai/phantom/issues/13994)) ([5455596](https://github.com/ashlrai/phantom/commit/5455596c1496f0689d609919953de0ddfe79875a))
+* **RQ-EO-BRIDGE-TRIAGE-0-1215:** BRIDGE_NOTES ([#13952](https://github.com/ashlrai/phantom/issues/13952)) ([4f7bfec](https://github.com/ashlrai/phantom/commit/4f7bfecb549c918d82beb030b511d9fba7587d63))
+* **RQ-EO-PHX-13934-GREEN-1215:** RQ-EO-PHX-13934-GREEN-1215: land PR [#13934](https://github.com/ashlrai/phantom/issues/13934) on current master ([#13955](https://github.com/ashlrai/phantom/issues/13955)) ([99b88c5](https://github.com/ashlrai/phantom/commit/99b88c52fea39f4f0200383598be91de88c69da8))
+* **RQ-EO-PHX-CONTRIB-PATH-1215:** RQ-EO-PHX-CONTRIB-PATH-1215 ([#13954](https://github.com/ashlrai/phantom/issues/13954)) ([25e991c](https://github.com/ashlrai/phantom/commit/25e991c28ad1dcd0e3c76063ddd207070bec4145))
+* **RQ-EO-PHX-DESKTOP-GLM-RESET-1215:** BRIDGE_NOTES — RQ-EO-PHX-DESKTOP-GLM-RESET-1215 ([#13961](https://github.com/ashlrai/phantom/issues/13961)) ([3bb9614](https://github.com/ashlrai/phantom/commit/3bb96148badc873e8846436ea2ce91153b9f496f))
+* **RQ-EO-PHX-DOCS-CONSOLIDATE-1215:** RQ-EO-PHX-DOCS-CONSOLIDATE-1215 ([#13990](https://github.com/ashlrai/phantom/issues/13990)) ([45e8199](https://github.com/ashlrai/phantom/commit/45e8199ac20fb6358c31d2e1399f446234c3b5a9))
+* **RQ-EO-PHX-MASTER-CI-GREEN-1215:** RQ-EO-PHX-MASTER-CI-GREEN-1215 ([#13987](https://github.com/ashlrai/phantom/issues/13987)) ([d890b04](https://github.com/ashlrai/phantom/commit/d890b04a29600f828afedb4aeadaa94cbc280b11))
+* **RQ-EO-PHX-WORKFLOW-CONSOLIDATE-1215:** ([#13991](https://github.com/ashlrai/phantom/issues/13991)) ([2d1fb63](https://github.com/ashlrai/phantom/commit/2d1fb63b0ba6e5daff79464b4b9e5580768dd0da))
+* **RQ-EO-ROLLOUT-40-1215:** BRIDGE_NOTES — RQ-EO-ROLLOUT-40-1215 ([#13953](https://github.com/ashlrai/phantom/issues/13953)) ([9609bb8](https://github.com/ashlrai/phantom/commit/9609bb858d47d1bb43706c029f44b624712d303c))
+* **RQ-PHX-CODEOWNERS-RW3-1:** chore(codeowners): add test ownership lines from drain rewri ([#13957](https://github.com/ashlrai/phantom/issues/13957)) ([9654adb](https://github.com/ashlrai/phantom/commit/9654adb97f2a8b2a45523443b71e40b0e620bd2a))
+* **RQ-PHX-ORPHAN-MCP-REAPER-1215:** Orphan MCP reaper ([#13958](https://github.com/ashlrai/phantom/issues/13958)) ([526399d](https://github.com/ashlrai/phantom/commit/526399df01f140ecfd3bbd50cf404e16d2fcee71))
+* **RQ-PHX-RW2-10039-DV:** rewrite of [#10039](https://github.com/ashlrai/phantom/issues/10039): bridge: RQ-DEVINCLOUD-RQ-DVL-CXRSI-179573 ([#13960](https://github.com/ashlrai/phantom/issues/13960)) ([304a1d9](https://github.com/ashlrai/phantom/commit/304a1d99e3d823c61cbcc62f6c60c223d58ea7fc))
+* **RQ-PHX-RW2-12522-CL:** rewrite of [#12522](https://github.com/ashlrai/phantom/issues/12522): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17966153 ([#13962](https://github.com/ashlrai/phantom/issues/13962)) ([2803698](https://github.com/ashlrai/phantom/commit/28036985b86f60373ea094453b8837107b84ae84))
+* **RQ-PHX-RW3-13021-CP:** rewrite of [#13021](https://github.com/ashlrai/phantom/issues/13021): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17968489 ([#13966](https://github.com/ashlrai/phantom/issues/13966)) ([7f366b2](https://github.com/ashlrai/phantom/commit/7f366b2b59c62c43744d94d4e1db50a0a1e23352))
+* **RQ-PHX-RW3-13197-DV:** rewrite of [#13197](https://github.com/ashlrai/phantom/issues/13197): bridge: RQ-DEVINCLOUD-RQ-DVL-FLEET-179693 ([#13970](https://github.com/ashlrai/phantom/issues/13970)) ([ec7caab](https://github.com/ashlrai/phantom/commit/ec7caab6156a67bc0c6552561dbc22d2e1fddfbc))
+* **RQ-PHX-RW3-13259-CP:** rewrite of [#13259](https://github.com/ashlrai/phantom/issues/13259): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17969654 ([#13974](https://github.com/ashlrai/phantom/issues/13974)) ([ea6550e](https://github.com/ashlrai/phantom/commit/ea6550e32285112120053a8389f05955c76fbb82))
+* **RQ-PHX-RW3-13308-CP:** rewrite of [#13308](https://github.com/ashlrai/phantom/issues/13308): bridge: RQ-DEVINCLOUD-RQ-DVL-RSI-17969839 ([#13975](https://github.com/ashlrai/phantom/issues/13975)) ([253abe1](https://github.com/ashlrai/phantom/commit/253abe14e57f4d028b12b30715273314ccce9678))
+* **RQ-PHX-RW3-13317-CP:** rewrite of [#13317](https://github.com/ashlrai/phantom/issues/13317): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17969863 ([#13976](https://github.com/ashlrai/phantom/issues/13976)) ([86b7ca2](https://github.com/ashlrai/phantom/commit/86b7ca202a6445b68eef4827d31c0739f5d4dab2))
+* **RQ-PHX-RW3-13354-CL:** rewrite of [#13354](https://github.com/ashlrai/phantom/issues/13354): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17970047 ([#13980](https://github.com/ashlrai/phantom/issues/13980)) ([3f2de70](https://github.com/ashlrai/phantom/commit/3f2de7027786e0892cae5bb3b883908f68bc129d))
+* **RQ-PHX-RW3-13378-DV:** rewrite of [#13378](https://github.com/ashlrai/phantom/issues/13378): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17970150 ([#13978](https://github.com/ashlrai/phantom/issues/13978)) ([c1fd646](https://github.com/ashlrai/phantom/commit/c1fd6461cc65f2496c54e62f2b1fdc8eac46f02c))
+* **RQ-PHX-RW3-13451-CL:** rewrite of [#13451](https://github.com/ashlrai/phantom/issues/13451): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17970401 ([#13977](https://github.com/ashlrai/phantom/issues/13977)) ([5f8d6c1](https://github.com/ashlrai/phantom/commit/5f8d6c1bfc7a6452f60de6faa34dbdfce49e53fb))
+* **RQ-PHX-RW3-13471-DV:** rewrite of [#13471](https://github.com/ashlrai/phantom/issues/13471): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17970484 ([#13985](https://github.com/ashlrai/phantom/issues/13985)) ([5454fe4](https://github.com/ashlrai/phantom/commit/5454fe4953191d1a19795519186437128ef58fd1))
+* **RQ-PHX-RW3-13486-DV:** rewrite of [#13486](https://github.com/ashlrai/phantom/issues/13486): bridge: RQ-DEVINCLOUD-RQ-DVL-BUS-17970536 ([#13982](https://github.com/ashlrai/phantom/issues/13982)) ([2e0b525](https://github.com/ashlrai/phantom/commit/2e0b525e89bf8024dbcc742591a9a4c060818239))
+* **RQ-PHX-RW3-13828-DV:** rewrite of [#13828](https://github.com/ashlrai/phantom/issues/13828): bridge: RQ-DEVINCLOUD-RQ-DVL-RSI-17971998 ([#13988](https://github.com/ashlrai/phantom/issues/13988)) ([6e02d3a](https://github.com/ashlrai/phantom/commit/6e02d3ac922b22144982b7f7f79c386b2c494df2))
+* **RQ-POOL-PHX-ARCH-API-1215:** RQ-POOL-PHX-ARCH-API-1215: architecture doc truth pass ([#14003](https://github.com/ashlrai/phantom/issues/14003)) ([5a68d0b](https://github.com/ashlrai/phantom/commit/5a68d0b5104e0cad48e2d3e7ccf168dbb6eb2be4))
+* **RQ-POOL-PHX-DOCS-LINKS-AGY-1215:** ([#14001](https://github.com/ashlrai/phantom/issues/14001)) ([a6712e7](https://github.com/ashlrai/phantom/commit/a6712e741adf3257fc9f8b99c379028b01ec0ca0))
+* **RQ-UPKEEP-DOCS-phantom-20261214:** RQ-UPKEEP-DOCS-phantom-20261214 ([#13993](https://github.com/ashlrai/phantom/issues/13993)) ([66e384a](https://github.com/ashlrai/phantom/commit/66e384ab41c7ae3582c2fdb8e1caf02b1f47a578))
+
+
+### Maintenance
+
+* **codeowners:** regenerate after [#13994](https://github.com/ashlrai/phantom/issues/13994) (test/leader-line-315.test.ts) ([#13997](https://github.com/ashlrai/phantom/issues/13997)) ([0060c08](https://github.com/ashlrai/phantom/commit/0060c0886b84fe6bf126a374eee9d2a0e171aaf1))
+* remove .bridge-evidence and root fleet scratch, keep them out ([#13959](https://github.com/ashlrai/phantom/issues/13959)) ([d9811f6](https://github.com/ashlrai/phantom/commit/d9811f6f786214c1800032c8ba71b5f6ec81a426))
+
+
+### Documentation
+
+* **architecture:** pool connectors — connect any compute, live usage, secret broker, router contract ([#13996](https://github.com/ashlrai/phantom/issues/13996)) ([93e54cf](https://github.com/ashlrai/phantom/commit/93e54cfe37cbb9228364c85c7cb98e7579b28795))
+
 ## [Unreleased]
 
 ### Since v4.0.0
