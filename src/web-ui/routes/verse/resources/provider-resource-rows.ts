@@ -14,6 +14,7 @@
  *     while their evidence is current, and "Last seen 3h ago" once it is not;
  *   - a budget row with no metered spend says the budget in words
  *     ("$500/week budget · draws on Claude Max") beside the shared meter.
+ *   - Claude Duet is a meter row with its own metered dollar budget: "$438 of $500 left".
  */
 import type {
   ProviderResourceRow, ProviderResourcesView, ResourceFreshness,
@@ -130,7 +131,7 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
   // No status reading yet is not "Not connected": say what is true. Evidence
   // past its window no longer proves "running": say when it was last seen.
   if (row.kind === 'status') value = freshness === 'awaiting' ? 'Awaiting first reading' : freshness === 'stale' && ago ? `Last seen ${ago}` : statusWords(row);
-  else if (budget && spent === null) value = `${dollars(budget.weeklyUsd)}/week budget · ${row.sharesWith === 'anthropic:claude-max' ? 'draws on Claude Max' : 'shared limit'}`;
+  else if (budget && spent === null && row.kind === 'shared') value = `${dollars(budget.weeklyUsd)}/week budget · ${row.sharesWith === 'anthropic:claude-max' ? 'draws on Claude Max' : 'shared limit'}`;
   else if (!meter) value = 'Awaiting first reading';
   else value = meterText!;
   if (row.kind === 'shared' && meter && !budget) value = `${value} · shared`;
@@ -148,7 +149,7 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
   const detail = [
     row.subtitle,
     freshnessText,
-    ...(budget && spent === null && meterText ? [`Shared limit: ${meterText}`] : []),
+    ...(budget && spent === null && row.kind === 'shared' && meterText ? [`Shared limit: ${meterText}`] : []),
     ...(reset ? [`Resets ${reset}${row.resetsAt ? ` (${new Date(row.resetsAt).toLocaleString()})` : ''}`] : []),
     ...(expires ? [`Expires ${expires}${row.expiresAt ? ` (${new Date(row.expiresAt).toLocaleString()})` : ''}`] : []),
     ...(row.note ? [row.note] : []),
