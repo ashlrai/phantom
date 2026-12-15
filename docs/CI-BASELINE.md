@@ -1315,8 +1315,9 @@ resolution; any other fetch failure, unresolvable spec, alias, or computed
 import prevents independence claims. Pass evidence comes in two shapes: a
 verbose per-test line (`✓ file > suite > test`) resolves only the named
 test, while the default reporter's green-module line (`✓ file (N tests)`)
-resolves any failure identity in that file because every test the module
-contains passed on that run. Other pass output does not establish a test
+clears a suite-load failure only when at least one case ran, and proves
+a named test passed only when the module has a positive test count and
+no result qualifiers. Other pass output does not establish a test
 pass. The scan caps open PRs and jobs at 100 each and pages workflow-run
 listings up to 500 runs (five 100-run pages), since scheduled ops runs can
 put hundreds on one quiet tip. A run or job listing supplies evidence only
