@@ -20,32 +20,29 @@ Unknown tier values are rejected; `standard` is normalised to `work`.
 Credit consumption is calculated per request as:
 
 - **glm-5.3:** `(inputTokens*6.9 + cacheReadTokens*1.7 + outputTokens*24) / 10000`
-- **glm-5.3-flash:** input credits `2.3`, cache credits `0.56`, output credits `8` (all per 1 000 tokens, no divisor).
+- **glm-5.3-flash:** `(inputTokens*2.3 + cacheReadTokens*0.56 + outputTokens*8) / 10000`
 
-The lane reports the dollar-equivalent in usage records. No real spending
-information is read, logged, or printed by Phantom. The formula is a
-calculation only; it does not prove the account holds sufficient funds.
+The pacer estimates usage in plan credits and applies a safety margin to the
+usage reported by Claude Code. It charges the reservation when usage is missing.
 
 ## Included allowance
 
 Each authenticated Z.ai account receives:
 
 - **2 000 credits** every 5 hours (rolling window).
-- **10 000 credits** per week (calendar week).
+- **10 000 credits** per seven-day subscription window.
 
-Credits are consumed in order, starting with the weekly bucket then the
-rolling 5-hour bucket. Running out of credits stops new task admission; it
-does not cancel an in-flight request. Credits never reset early: a window
-expires only when its 5 hours or week elapses.
+Both limits apply to each request. Running out of reservation headroom stops
+new task admission. Existing tasks keep their reservations.
 
 ## Rolling-window pacing
 
-The 5-hour bucket uses a rolling window, not a fixed period. Each task start
-advances the window start by five hours. Tasks submitted before the window
-expires draw from it; otherwise they wait or fail with `quota_exhausted`.
-The weekly bucket is a calendar-week counter that resets on Monday 00:00 UTC.
-Phantom does not reorder or prioritise tasks across buckets; it only checks
-whether each bucket has remaining credits.
+The launcher checks a rolling five-hour credit counter and, until the account's
+weekly anchor is confirmed and pinned, a conservative rolling seven-day counter.
+The [provider's weekly window](https://docs.z.ai/devpack/faq) starts when the
+subscription is activated. The Pools pane uses the deadline in the quota
+publication, and the dispatcher gives eligible jobs priority when included
+credits are likely to go unused. See [Account-aware resource pools](../RESOURCE-POOLS.md#zai-glm-coding-lite-lane).
 
 ## Lane identity and usage reading
 
@@ -63,24 +60,24 @@ The lane emits three error classes:
 
 | Code               | Meaning                                          | Recovery action                     |
 | ------------------ | ------------------------------------------------- | ----------------------------------- |
-| `quota_exhausted`  | Both the rolling 5-hour bucket and weekly bucket are at zero. | Wait for a window to replenish.     |
-| `auth_failed`      | The authenticated session is missing, expired, or revoked. | Refresh auth through Phantom Secrets. |
-| `rate_limited`     | Z.ai returned an HTTP 429 with a retry-after header. | Honour the retry-after window and retry once. |
+| `quota_exhausted`  | Z.ai returned a quota or plan limit error. | Wait for the reported window to replenish or check the subscription. |
+| `auth_failed`      | Z.ai rejected the credential. | Check the existing lane credential in the trusted terminal. |
+| `rate_limited`     | Z.ai returned HTTP 429. | Wait for provider capacity. |
 
-No retry is attempted on `quota_exhausted`. The lane never exposes a raw
-response body, status code, or credential in logs. Only the error code is
-recorded.
+The pacer emits a fixed classifier for these errors. The launcher's normal
+output goes through the pinned scrub gate.
 
 ## Secrets transport
 
-The lane uses a Phantom Secrets-owned endpoint for token injection. The
-endpoint URL and bearer token are stored in Phantom Secrets and never appear
-in logs, environment variables, or CLI output. Phantom calls the endpoint on
-behalf of the lane and injects the token into the request header. No new
-secrets are created or printed.
+The pinned macOS launcher uses the existing `~/.zai-lane/api_key` store. The
+directory must be owned by the dispatcher user with mode `0700`, and the key
+file must be a nonempty regular file owned by the same user with mode `0600`.
+The launcher uses a private file descriptor to read the key into the isolated
+Claude Code child's configuration. The command line and dispatcher status
+carry no key. The child uses the fixed Z.ai Coding Plan endpoint and pinned
+settings.
 
 ## Test fixtures
 
-Fixture-based tests use a loopback server that returns a fixed credit balance,
-a mocked Z.ai response, and each error class. No live API calls, credentials,
-or token values are used.
+Fixture tests exercise quota display and dispatcher routing with temporary
+homes, synthetic quota readings and an inert launcher.

@@ -37,7 +37,7 @@ export function poolsWatchAlerts(view: Pick<PoolsViewV1, 'pools'>): string[] {
     .map(row => {
       const hours = row.hoursLeft === null ? 'unknown' : `${Math.max(1, Math.round(row.hoursLeft))} h`;
       const held = row.held === true ? '; lane is held' : '';
-      return `ALERT ${poolLabel(row.id)}: ${Math.round(row.projectedUnusedPct)}% will go unused at reset in ${hours} `
+      return `ALERT ${row.label ?? poolLabel(row.id)}: ${Math.round(row.projectedUnusedPct)}% will go unused at reset in ${hours} `
         + `(burn ${pct(row.burnPctPerHour)}, needs ${pct(row.burnTargetPctPerHour)}${held})`;
     });
 }

@@ -39,6 +39,19 @@ const props = { visible: true } as PaneProps;
 beforeEach(() => { evictAll(); vi.spyOn(Date, 'now').mockReturnValue(NOW); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+it('shows the GLM Lite five-hour pace and its separate weekly window', async () => {
+  serve(view(lane('zai', { window: '5h', usedPct: 25, resetAt: at(2), burnPctPerHour: 1,
+    observation: { source: 'zai-lane-resources', asOf: at(-0.1) },
+    quotaScopes: [{ id: 'weekly', usedPct: 80, resetAt: at(36) }] })));
+  render(<FleetPoolsPane {...props} />);
+  const row = await screen.findByRole('listitem', { name: 'zai pool' });
+  expect(within(row).getByText('5 h plan')).toBeInTheDocument();
+  expect(within(row).getByRole('meter')).toHaveAttribute('aria-valuenow', '25');
+  expect([fact(row, 'Resets'), fact(row, 'Needs')]).toEqual(['in 2 h', '37.5%/h']);
+  const windows = within(row).getByRole('list', { name: 'zai additional windows' });
+  expect(within(windows).getByRole('img', { name: 'Weekly: 80% used' })).toBeInTheDocument();
+});
+
 it('draws one card per resource, most at risk first, with its bar, projection and labelled readings', async () => {
   serve(view(...MIXED));
   render(<FleetPoolsPane {...props} />);

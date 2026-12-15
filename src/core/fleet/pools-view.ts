@@ -52,7 +52,10 @@ export interface PoolScope {
 }
 export interface PoolRow {
   id: string;
+  label?: string;
   kind: 'subscription' | 'credits' | 'unmetered';
+  /** Duration when a subscription uses a shorter window than the weekly default. */
+  windowHours?: 5;
   usedPct: number | null;
   /** `measured`: a current reading. `refilled`: the reset passed and no sensor has read the new window yet, so used is 0. `unknown`: no usable reading. */
   state: PoolReadingState;
@@ -171,9 +174,14 @@ function burnTarget(usedPct: number, hoursLeft: number): number | null {
 function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSample[]): PoolRow {
   const evidence = lane.quotaEvidence;
   const asOf = evidence?.measuredQuota?.observedAt ?? lane.observation?.asOf ?? evidence?.statusQuota?.observedAt ?? null;
-  const name = poolLabel(lane.lane);
+  const shortWindow = lane.window === '5h';
+  const label = shortWindow && lane.lane === 'zai' ? 'Z.ai GLM Coding Lite' : null;
+  const name = label ?? poolLabel(lane.lane);
+  const windowHours = shortWindow ? 5 : WEEK_HOURS;
   const row: PoolRow = {
-    id: lane.lane, kind: lane.window === 'weekly' ? 'subscription' : lane.window === 'credits' ? 'credits' : 'unmetered',
+    id: lane.lane, kind: lane.window === 'weekly' || shortWindow ? 'subscription' : lane.window === 'credits' ? 'credits' : 'unmetered',
+    ...(label ? { label } : {}),
+    ...(shortWindow ? { windowHours: 5 as const } : {}),
     usedPct: null, state: 'unknown', resetAt: lane.resetAt, hoursLeft: null, elapsedPct: null, burnPctPerHour: null, burnBasis: null,
     burn: { samples: 0, window_h: 0, method: 'none' }, projectedUnusedPct: null, burnTargetPctPerHour: null, wasteAlert: false,
     projectedEmptyAt: null, verdict: 'unknown',
@@ -186,14 +194,15 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   if (row.kind === 'credits' && row.creditUnit === 'usd') return giftRow(row, name, now);
   if (row.kind === 'credits') return unknown('credit balance has no total or expiry, so percent used is not known');
   if (lane.usedPct === null) return unknown('no reading');
-  const own: BurnSample[] = samples.filter(sample => sample.pool === lane.lane)
+  const reportedMs = lane.resetAt === null ? NaN : Date.parse(lane.resetAt);
+  const resetPassed = Number.isFinite(reportedMs) && reportedMs <= now;
+  if (shortWindow && resetPassed) return unknown(`window reset at ${lane.resetAt}; no reading for the new window`);
+  const own: BurnSample[] = samples.filter(sample => sample.pool === lane.lane && (!shortWindow || sample.reset_at === lane.resetAt))
     .map(sample => ({ at: sample.observed_at, used_pct: sample.used_pct, reset_at: sample.reset_at }));
   const effective = effectivePoolReading({ used_pct: lane.usedPct, observed_at: asOf, reset_at: lane.resetAt },
     own.map(sample => ({ used_pct: sample.used_pct, observed_at: sample.at })), now);
   if (effective.state === 'refilled') return refilledRow(row, name, lane.resetAt!, now);
   // A reading from the new window carries the old reset time; a weekly pool's next reset is whole weeks on.
-  const reportedMs = lane.resetAt === null ? NaN : Date.parse(lane.resetAt);
-  const resetPassed = Number.isFinite(reportedMs) && reportedMs <= now;
   // The lane's own reading still carrying the old reset time is not a reading of the new window.
   if (resetPassed && effective.observed_at === asOf) return unknown(`window reset at ${lane.resetAt}; no reading for the new window`);
   const rolled = resetPassed && row.kind === 'subscription';
@@ -219,10 +228,10 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   });
   if (!Number.isFinite(resetMs)) return unknown('reset time not reported');
   const hoursLeft = (resetMs - now) / HOUR_MS;
-  const elapsedHours = Math.max(0, WEEK_HOURS - hoursLeft);
+  const elapsedHours = Math.max(0, windowHours - hoursLeft);
   row.hoursLeft = round1(hoursLeft);
   row.burnTargetPctPerHour = burnTarget(usedPct, hoursLeft);
-  row.elapsedPct = round1(clampPct(elapsedHours / WEEK_HOURS * 100));
+  row.elapsedPct = round1(clampPct(elapsedHours / windowHours * 100));
 
   // Burn: a held lane spends nothing; otherwise the slope of the pool's own recent readings (the current reading is the
   // newest point); otherwise the dispatcher's reported figure. Never the window average: it hides a recent climb.
@@ -239,9 +248,14 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
     row.burn = { samples: fitted.samples, window_h: fitted.window_h, method: 'reported' };
   } else {
     row.burn = { samples: fitted.samples, window_h: fitted.window_h, method: BURN_METHOD };
-    row.reason = fitted.reason;
-    row.verdict = 'not enough readings';
-    row.summary = `${name}: not enough readings (${fitted.samples} of ${BURN_MIN_SAMPLES} in the last ${BURN_WINDOW_HOURS} h)`;
+    if (shortWindow && usedPct >= 100) {
+      row.verdict = 'fully used';
+      row.summary = `${name}: fully used`;
+    } else {
+      row.reason = fitted.reason;
+      row.verdict = 'not enough readings';
+      row.summary = `${name}: not enough readings (${fitted.samples} of ${BURN_MIN_SAMPLES} in the last ${BURN_WINDOW_HOURS} h)`;
+    }
     return row;
   }
   row.burnPctPerHour = Math.round(burn * 100) / 100;
@@ -255,7 +269,7 @@ function poolRow(lane: ResourceLaneRow, now: number, samples: readonly PoolSampl
   if (emptyHours !== null && earlyHours > 0) row.projectedEmptyAt = new Date(now + emptyHours * HOUR_MS).toISOString();
   const held = lane.held === true ? ' (lane is held)' : '';
   if (usedPct >= 100) { row.verdict = 'fully used'; row.summary = `${name}: fully used`; }
-  else if (earlyHours >= POOLS_EMPTY_EARLY_HOURS) {
+  else if (earlyHours >= POOLS_EMPTY_EARLY_HOURS * windowHours / WEEK_HOURS) {
     row.verdict = 'slow down';
     row.summary = `${name}: empty about ${clockWords(now + emptyHours! * HOUR_MS)}, ${hoursWords(earlyHours)} before reset: slow down`;
   } else if (row.wasteRisk !== 'low') {
@@ -305,7 +319,8 @@ export function formatPoolsText(view: PoolsViewV1): string {
   if (!view.pools.length) lines.push('No resources reported.');
   for (const row of view.pools) {
     lines.push(row.summary);
-    lines.push(`  risk ${row.wasteRisk}; used ${cell(row.usedPct, '%')}; resets ${row.resetAt ?? 'unknown'} (${cell(row.hoursLeft, 'h')} left); `
+    const window = row.windowHours ? `${row.windowHours}h window; ` : '';
+    lines.push(`  ${window}risk ${row.wasteRisk}; used ${cell(row.usedPct, '%')}; resets ${row.resetAt ?? 'unknown'} (${cell(row.hoursLeft, 'h')} left); `
       + `burn ${cell(row.burnPctPerHour, '%/h')}${row.burnBasis ? ` (${row.burnBasis === 'least-squares' ? `${row.burnBasis}, ${row.burn.samples} readings over ${row.burn.window_h} h` : row.burnBasis})` : ''}; target ${cell(row.burnTargetPctPerHour, '%/h')}; unused at reset ${cell(row.projectedUnusedPct, '%')}; empty ${row.projectedEmptyAt ?? (row.burnPctPerHour === null ? 'unknown' : 'not before reset')}; as of ${row.asOf ?? 'unknown'}`);
     for (const cap of row.cappedModels ?? []) lines.push(`  ${describeCap({ model: cap.model, capped_at: cap.cappedAt }, row.usedPct)}; resets ${cap.resetAt ?? 'unknown'}`);
     for (const scope of row.scopes) lines.push(`  ${scope.id}: used ${cell(scope.usedPct, '%')}; resets ${scope.resetAt ?? 'unknown'} (${cell(scope.hoursLeft, 'h')} left)`);

@@ -408,6 +408,38 @@ class MarketUnit(unittest.TestCase):
 
 
 class MarketTick(unittest.TestCase):
+    def test_glm_lite_only_spends_current_included_capacity_with_lane_credentials(self):
+        for scenario, expected in [('ready', 'zai'), ('missing', 'codex-personal'),
+                                   ('unsafe', 'codex-personal'), ('stale', 'codex-personal'),
+                                   ('full', 'codex-personal'), ('frontier', 'codex-personal')]:
+            with self.subTest(scenario=scenario):
+                home, queue = self.fixture({'codex-personal': 1, 'zai': 1}, overrides={
+                    'zai': {'executor_ready': True, 'capabilities': ['git', 'node', 'claude-cli'], 'posture': 'preserve',
+                            'tiers': ['work', 'frontier']}})
+                directory = home / '.zai-lane'
+                if scenario != 'missing':
+                    directory.mkdir(mode=0o700)
+                    key = directory / 'api_key'
+                    key.write_text('fixture only')
+                    key.chmod(0o644 if scenario == 'unsafe' else 0o600)
+                now = int(time.time())
+                observed = now - (901 if scenario == 'stale' else 1)
+                reading = dict(id='glm-lite', lane='zai', source='zai-lane-resources', unit='percent', verified=True,
+                               observed_at=observed, reset_at=now + 3600, stale_after=observed + 900,
+                               used_pct=100 if scenario == 'full' else 30)
+                state = queue.parent / 'state'
+                state.mkdir()
+                (state / 'resource-live.json').write_text(json.dumps(dict(schema='resource-live.v1', readings=[reading])))
+                self.add(home, 'RQ-ZAI-LITE', 'codex-personal', needs=['git'], max_cost_class='included')
+                if scenario == 'frontier':
+                    ready = queue / 'ready.tsv'
+                    ready.write_text(ready.read_text().replace('\twork\t', '\tfrontier\t'))
+                self.run_tick(home)
+                self.assertEqual(self.routes(home)[0]['chosen_lane'], expected)
+                self.assertTrue(dispatched(home, 'RQ-ZAI-LITE'))
+                status = json.loads((queue / 'status.json').read_text())
+                self.assertEqual(status['lanes']['zai']['held'], scenario in ('missing', 'unsafe', 'full'))
+
     def test_weekly_provenance_and_real_tick_match_shared_receipt(self):
         home, q = self.fixture({'devin': 1})
         root = self.devin_accounting(home)
