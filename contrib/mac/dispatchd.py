@@ -2818,9 +2818,20 @@ _reap_candidates = [p for p in _reap_candidates if isinstance(p, str) and os.pat
 tick_phase("worktree_reap", gate_limit("WORKTREE_REAP_BUDGET_S", 15))
 _requeue_written = len(requeue)
 try:
+    # RQ-DISPATCHD-AUTOPUBLISH-1214: the cache is a priority order, never the membership. The full sort below is
+    # stamped before it starts and saved only when it finishes, so a sort that overran its budget used to leave the
+    # previous list in place for every later tick: a job that finished after the last complete sort was never a
+    # candidate, so it got no finish row and no publisher. Membership now follows the .base files on every tick
+    # (one glob, no per-job reads): vanished entries drop out and new ones join behind the cached order, priority
+    # buckets first, until the next complete sort places them.
+    _reap_cached = list(_reap_candidates)
+    _reap_live = set(glob.glob(R + "/*.base")); _reap_known = set(_reap_candidates)
+    _reap_candidates = [p for p in _reap_candidates if p in _reap_live] + sorted(
+        _reap_live - _reap_known, key=lambda p: (_bucket(os.path.basename(p)[:-5]), p))
+    if _reap_candidates != _reap_cached: jsave(_reap_cache, _reap_candidates)
     if not os.path.exists(_reap_stamp) or NOW - os.path.getmtime(_reap_stamp) >= 600:
         open(_reap_stamp, "w").close()
-        _reap_candidates = sorted(glob.glob(R + "/*.base"), key=_prio)
+        _reap_candidates = sorted(_reap_candidates, key=_prio)
         jsave(_reap_cache, _reap_candidates)
     reap_worktrees()
 except MaintenanceDeadline:

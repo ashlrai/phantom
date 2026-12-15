@@ -1915,6 +1915,37 @@ class DispatchPriorityTests(unittest.TestCase):
             self.assertEqual(reaps, [expected[count - 1]], result.stdout)
             self.assertEqual(self.published(home, count), expected[:count])
 
+    def test_job_finished_after_an_overrun_priority_sort_is_still_published(self):
+        """RQ-DISPATCHD-AUTOPUBLISH-1214: a sort that overruns its budget must not freeze the candidate list."""
+        home, env = self.fixture(())
+        self.publish_stubs(home)
+        r = home / '.ashlr-runs'; cache = r / 'queue/worktree-reap-candidates.json'
+        self.finished_worktree(home, 'RQ-OLD')
+        slow = home / 'dispatchd-slow.py'   # only the sort key is slowed; everything else is the real tick
+        slow.write_text(SCRIPT.read_text().replace('def _prio(bp):', 'def _prio(bp):\n    time.sleep(3)'))
+        stalled = tick(home, dict(env, WORKTREE_REAP_BUDGET_S='0.2'), slow)
+        self.assertEqual(stalled.returncode, 0, stalled.stderr)
+        self.assertIn('worktree maintenance budget exhausted; deferred', stalled.stdout)
+        self.assertNotIn('REAP ', stalled.stdout)
+        # The overrun still leaves every finished job in the cache for the next tick.
+        self.assertEqual(json.loads(cache.read_text()), [str(r / 'RQ-OLD.base')])
+        # Two jobs finish after the failed sort; the stamp keeps the next ticks out of the slow sort.
+        self.finished_worktree(home, 'RQ-NEW')
+        self.finished_worktree(home, 'RQ-FIX-MAIN-NEW')
+        for count, job in enumerate(['RQ-OLD', 'RQ-FIX-MAIN-NEW', 'RQ-NEW'], 1):
+            result = tick(home, env, slow)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('budget exhausted', result.stdout)
+            self.assertEqual([line.split('REAP ')[1].split()[0] for line in result.stdout.splitlines() if 'REAP ' in line],
+                             [job], result.stdout)
+            self.published(home, count)
+        finished = [json.loads(row)['job'] for row in (r / 'metrics/jobs.jsonl').read_text().splitlines()
+                    if json.loads(row).get('event') == 'finish']
+        self.assertEqual(finished, ['RQ-OLD', 'RQ-FIX-MAIN-NEW', 'RQ-NEW'])
+        # A published job's .base is gone, so it leaves the cache without waiting for a sort.
+        tick(home, env, slow)
+        self.assertEqual(json.loads(cache.read_text()), [])
+
     def test_existing_reap_holds_next_publish_handoff(self):
         home, env = self.fixture(())
         self.publish_stubs(home)

@@ -397,6 +397,47 @@ describe('lanes, presence and the router seam', () => {
       await running;
       vi.useRealTimers();
     }
+    // The cancelled record never moves behind the lanes this hook already published.
+    const published = h.ticks.filter((t) => t.holdProduction === 'Mirror preparation is in progress.').at(-1)!;
+    expect(Date.parse(published.at)).toBeGreaterThan(NOW);
+    expect(Date.parse(h.ticks.at(-1)!.at)).toBeGreaterThanOrEqual(Date.parse(published.at));
+  });
+  it('a cancelled tick that settles after a later tick is audited but does not replace the newer record', async () => {
+    const cancelled = 'The tick\'s preparation was cancelled before it finished (deadline or shutdown), so nothing is dispatched.';
+    let release!: () => void;
+    let calls = 0;
+    const controller = new AbortController();
+    const hooks = createLiveTickHooks({ deps: { ...h.deps,
+      // Awaited just before the cancellation check: the first tick parks here.
+      laneAutoEvidence: () => (++calls === 1 ? new Promise<null>((resolve) => { release = () => resolve(null); }) : Promise.resolve(null)),
+    } });
+    hooks.effectiveConfig(CFG);
+    const first = hooks.beforeTick({ ...hookCtx, signal: controller.signal });
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'));
+    controller.abort();
+    const later = await hooks.beforeTick({ ...hookCtx, nowMs: NOW + 15 * 60_000 });
+    expect(later.holdProduction).toBeNull();
+    const newest = h.ticks.at(-1)!;
+    expect(newest.at).toBe(new Date(NOW + 15 * 60_000).toISOString());
+    const written = h.ticks.length;
+
+    release();
+    expect((await first).holdProduction).toBe(cancelled);
+    expect(h.ticks).toHaveLength(written);
+    expect(hooks.lastTickState()).toBe(newest);
+    expect(h.audits.some((a) => a.includes(cancelled))).toBe(true);
+    hooks.stopBackground('test finished');
+  });
+  it('a cancelled tick with no later tick still records why nothing was dispatched', async () => {
+    const controller = new AbortController();
+    const hooks = createLiveTickHooks({ deps: { ...h.deps,
+      laneAutoEvidence: async () => { controller.abort(); return null; } } });
+    hooks.effectiveConfig(CFG);
+    const result = await hooks.beforeTick({ ...hookCtx, signal: controller.signal });
+    expect(result.holdProduction).toContain('preparation was cancelled');
+    expect(h.ticks.at(-1)).toMatchObject({ at: NOW_ISO, holdProduction: result.holdProduction });
+    expect(hooks.lastTickState()).toBe(h.ticks.at(-1));
+    hooks.stopBackground('test finished');
   });
 
   it('finishes mirror preparation and ignores a late first lane observation', async () => {
