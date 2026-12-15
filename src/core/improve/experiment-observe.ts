@@ -17,8 +17,8 @@
  * (src/core/router/outcomes.ts `readRouterOutcomes`) down to the rows
  * stamped `ab=<id>`, reuses the established per-(ab, arm) tally
  * vocabulary (src/core/router/experiment-arms.ts `foldExperimentArms`)
- * for the merge/CI/cost/wall columns, and adds the completion count the
- * expand floor is denominated in: an outcome counts `completed` when a
+ * for the merge/CI/cost/wall columns and advisory review summaries. It adds
+ * the completion count used by the expand floor. An outcome counts `completed` when a
  * terminal productivity verdict was recorded for it — a finish row's
  * `exit_code`, a batch member's `task_outcome` word, or the standing
  * merge verdict (`merged` non-null, the same `resolved` count the arm
@@ -93,6 +93,7 @@ import { dirname, join } from 'node:path';
 
 import {
   foldExperimentArms,
+  type ExperimentArmReviewEvidence,
   type ExperimentArmTally,
 } from '../router/experiment-arms.js';
 import {
@@ -133,11 +134,11 @@ export const EXPERIMENT_OBSERVE_SCHEMA = 'improve.experiment-observe.v1';
 
 /**
  * One declared arm's measured evidence. The completion fields are this
- * module's addition over the arm tally; the merge/CI/cost/wall fields
- * are foldExperimentArms' own columns verbatim — same denominators,
- * same null-when-unrecorded rules.
+ * module's addition over the arm tally. The merge/CI/cost/wall and review
+ * fields use foldExperimentArms' own columns with the same denominators and
+ * null-when-unrecorded rules.
  */
-export interface ExperimentArmEvidence {
+export interface ExperimentArmEvidence extends ExperimentArmReviewEvidence {
   /** Outcomes in the retained window stamped `ab=<id> arm=<arm>`. */
   jobs: number;
   /**
@@ -580,6 +581,10 @@ function armEvidence(
     cost_usd_mean: cell?.cost_usd_mean ?? null,
     wall_known: cell?.wall_known ?? 0,
     wall_s_mean: cell?.wall_s_mean ?? null,
+    cross_review_known: cell?.cross_review_known ?? 0,
+    cross_review: cell?.cross_review ?? null,
+    review_load_known: cell?.review_load_known ?? 0,
+    review_load: cell?.review_load ?? null,
   };
 }
 
