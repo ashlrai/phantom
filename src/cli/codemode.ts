@@ -16,6 +16,7 @@ import { join } from 'node:path';
 
 import { BUILTIN_TEMPLATES, familyForJob, templateFor } from '../core/codemode/builtin.js';
 import { candidates, gatherEvidence, readFinishes, sinceIso } from '../core/codemode/evidence.js';
+import { readCodemodeFeed } from '../core/codemode/feed.js';
 import { replay, spawnRunner } from '../core/codemode/replay.js';
 import { cheapestLane, parseRoster } from '../core/codemode/route.js';
 import {
@@ -76,19 +77,9 @@ export async function runCodemodeCli(args: string[], deps: CodemodeDeps = {}): P
   const [verb] = args;
 
   if (verb === 'status') {
-    const ledger = readLedger(runs);
-    const sav = new Map(savings(ledger).map((s) => [s.family, s]));
-    const fams = BUILTIN_TEMPLATES.map((t) => {
-      const c = readCompiled(runs, t.family);
-      return {
-        family: t.family,
-        title: t.title,
-        match: t.match,
-        compiled: c ? { version: c.version, status: c.status, demoted: isDemoted(c, ledger), compiledAt: c.compiledAt, evidenceRuns: c.evidence.runs, minRuns: c.evidence.minRuns, baseline: c.evidence.baseline } : null,
-        savings: sav.get(t.family) ?? null,
-      };
-    });
-    if (json) out(JSON.stringify({ schema: 'phantom.codemode-status/v1', runsDir: runs, families: fams }, null, 2));
+    const feed = readCodemodeFeed(runs, now());
+    const fams = feed.families;
+    if (json) out(JSON.stringify(feed, null, 2));
     else {
       for (const f of fams) {
         const c = f.compiled;
