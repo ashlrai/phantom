@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { ensureRange, mergeBase, resolveScanBase, shallowInRange, usableSha } from '../scripts/ci-fetch-range.mjs';
 
 const sh = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -120,4 +121,52 @@ test('push and merge-group bases are exact and an all-zero before is refused', (
   const settled = ensureRange({ cwd: dir, base: 'd'.repeat(40), head: 'f'.repeat(40), git });
   assert.equal(settled.unshallowed, true);
   assert.ok(calls.some((call) => call.includes('--unshallow')));
+});
+
+test('range CLI reports warm parent work separately from explicit fetch, without changing output', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-range-warm-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  sh(dir, 'init', '-q', '-b', 'master');
+  sh(dir, 'config', 'user.email', 'ci@example.invalid');
+  sh(dir, 'config', 'user.name', 'ci');
+  sh(dir, 'config', 'commit.gpgsign', 'false');
+  sh(dir, 'commit', '-q', '--allow-empty', '-m', 'base');
+  const base = sh(dir, 'rev-parse', 'HEAD');
+  for (const message of ['first', 'second', 'third']) {
+    sh(dir, 'commit', '-q', '--allow-empty', '-m', message);
+  }
+  const head = sh(dir, 'rev-parse', 'HEAD');
+  const script = fileURLToPath(new URL('../scripts/ci-fetch-range.mjs', import.meta.url));
+  const run = (extra, args = []) => spawnSync(process.execPath, [script, ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, BASE_SHA: base, HEAD_SHA: head, BASE_REF: '', ...extra },
+  });
+  const parse = (stderr) => {
+    const rows = stderr.split('\n').filter(line => line.startsWith('ci-fetch-range.timing.v1 '));
+    assert.equal(rows.length, 1);
+    return JSON.parse(rows[0].slice('ci-fetch-range.timing.v1 '.length));
+  };
+  const warm = run({});
+  assert.equal(warm.status, 0);
+  assert.match(warm.stdout, /^fetch range ready \(deepened 0\)\r?\n$/);
+  const timing = parse(warm.stderr);
+  assert.equal(timing.outcome, 'ready');
+  assert.deepEqual(timing.explicitFetch, { calls: 0, ms: 0 });
+  assert.equal(timing.parentVerification.calls, 3);
+  assert.equal(timing.localGraph.calls, 2);
+  for (const ms of [timing.wallMs, timing.parentVerification.ms, timing.localGraph.ms]) {
+    assert.ok(Number.isInteger(ms) && ms >= 0);
+  }
+
+  const refused = run({ HEAD_SHA: 'invalid-head' });
+  assert.equal(refused.status, 1);
+  assert.equal(refused.stdout, '');
+  assert.equal(parse(refused.stderr).outcome, 'failed');
+  assert.match(refused.stderr, /head must be an exact commit SHA/);
+
+  const scanBase = run({ EVENT_NAME: 'push', PUSH_BEFORE: base }, ['scan-base']);
+  assert.equal(scanBase.status, 0);
+  assert.equal(scanBase.stdout.trim(), base);
+  assert.equal(scanBase.stderr, '');
 });
