@@ -1699,18 +1699,34 @@ function gh(method: string, path: string, body?: unknown): string {
   const env: NodeJS.ProcessEnv = { ...process.env, GH_TOKEN: token };
   delete env.RELEASE_APP_TOKEN;
   const call = releaseGithubCall(method, path, body);
-  try {
-    return execFileSync('gh', call.args, {
-      encoding: 'utf8', input: call.input,
-      maxBuffer: 8 * 1024 * 1024, env,
-    });
-  } catch (error) {
-    // The current version's tag does not exist yet right after a release PR
-    // merges; observeTrain treats a null read as "not tagged". Only that exact
-    // GET maps 404 to empty; every other failure stays fail-closed.
-    if (method === 'GET' && isMissingTagRef(path, (error as { stderr?: unknown }).stderr)) return '';
-    throw new Error(`github ${method} ${path} failed`);
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return execFileSync('gh', call.args, {
+        encoding: 'utf8', input: call.input,
+        maxBuffer: 8 * 1024 * 1024, env,
+      });
+    } catch (error) {
+      const stderr = (error as { stderr?: unknown }).stderr;
+      // The current version's tag does not exist yet right after a release PR
+      // merges; observeTrain treats a null read as "not tagged". Only that exact
+      // GET maps 404 to empty; every other failure stays fail-closed.
+      if (method === 'GET' && isMissingTagRef(path, stderr)) return '';
+      if (attempt < GH_TRANSIENT_ATTEMPTS && isTransientGithubFailure(method, path, stderr)) continue;
+      throw new Error(`github ${method} ${path} failed`);
+    }
   }
+}
+
+const GH_TRANSIENT_ATTEMPTS = 3;
+/** gh prints this when GitHub answers with an empty body (a 5xx or gateway
+ *  blip, as in release-train run 49531472123). Reads retry on it or a 5xx.
+ *  A workflow dispatch retries only on the empty-body signature: the publish
+ *  workflow serializes on its concurrency group, so a duplicate cannot race. */
+export function isTransientGithubFailure(method: string, path: string, stderr: unknown): boolean {
+  if (typeof stderr !== 'string') return false;
+  const emptyBody = /unexpected end of JSON input/.test(stderr);
+  if (method === 'GET') return emptyBody || /\bHTTP 5\d\d\b/.test(stderr);
+  return method === 'POST' && WORKFLOW_DISPATCH.test(path) && emptyBody;
 }
 
 const TAG_REF_PATH = new RegExp(`^repos/${REPOSITORY}/git/ref/tags/v\\d+\\.\\d+\\.\\d+$`);
