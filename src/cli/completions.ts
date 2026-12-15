@@ -257,7 +257,7 @@ const SUBCOMMANDS: Record<string, string[]> = {
   completions: ['zsh', 'bash'],
   commands: ['--json', '--help'],
   plugins: ['init', 'list', 'info', 'enable', 'disable'],
-  skills: ['list', 'audit'],
+  skills: ['list', 'audit', 'deprecate', 'revoke'],
   pages: ['publish', 'list', '--json', '--help'],
   publish: ['resume', 'orphans', 'sweep', '--branch', '--repo', '--runs-dir', '--apply', '--limit', '--json', '--help'],
   runtime: ['install', 'status', 'rollback', 'run'],

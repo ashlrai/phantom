@@ -855,6 +855,18 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
     jsonShape: 'ExternalSkillAuditReport',
   },
   {
+    usage: 'ashlr skills deprecate <skill-id> [--json]',
+    description: 'Append an attested successor revision marking a learned skill deprecated - the sanctioned withdrawal for a card whose observed outcomes turned adverse. Retrieval never falls back across it. Exit 1 when the transition cannot be proven.',
+    safety: 'append',
+    jsonShape: 'SkillLifecycleReport',
+  },
+  {
+    usage: 'ashlr skills revoke <skill-id> [--json]',
+    description: 'Same lifecycle transition as deprecate with the stronger revoked verdict. Exit 1 when the transition cannot be proven.',
+    safety: 'append',
+    jsonShape: 'SkillLifecycleReport',
+  },
+  {
     usage: 'ashlr knowledge impact <target> [--json]',
     description: 'References + dependents of a file/symbol within and across enrolled repos.',
     safety: 'read',
@@ -1762,6 +1774,8 @@ export const HELP_ENTRIES: HelpEntry[] = [
   { cmd: 'skills list --all [--json]', desc: 'Every skill fleet agents have: agent skill directories and learned (the Skills pane).', topic: 'run' },
   { cmd: 'eval prompts --dataset <jobs.jsonl>', desc: 'Per-class prompt-variant A/B replay; promotes a variant only on a significant lift.', topic: 'run' },
   { cmd: 'skills audit <pack-path> [--json]', desc: 'Read-only quarantine audit for external skill structure, trigger routing, collisions, and behavioral fixtures.', topic: 'run' },
+  { cmd: 'skills deprecate <skill-id> [--json]', desc: 'Append an attested successor revision marking a learned skill deprecated - the sanctioned withdrawal for adverse observed outcomes.', topic: 'run' },
+  { cmd: 'skills revoke <skill-id> [--json]', desc: 'Same lifecycle transition as deprecate with the stronger revoked verdict.', topic: 'run' },
   { cmd: 'reflect [--since <Nd>]',       desc: 'Score your OWN past runs/swarms locally; report effectiveness/cost deltas (read-only).', topic: 'autonomy' },
   { cmd: 'reflect playbooks [--persist]', desc: 'Distill repeatable playbooks from past swarms (report-only; --persist writes them to the genome).', topic: 'autonomy' },
   { cmd: 'reflect propose',              desc: 'Emit routing/policy/prompt tuning suggestions as PENDING inbox proposals (never auto-applies).', topic: 'autonomy' },
