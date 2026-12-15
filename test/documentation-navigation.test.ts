@@ -297,4 +297,34 @@ describe('operator documentation navigation', () => {
     expect(result.ok).toBe(true);
     expect(result.externalRequests).toBe(0);
   });
+
+  it('walks table cells, nested lists, formatted headings and large documents linearly', () => {
+    const tableAndLists = [
+      '# Section with **bold** and `code`',
+      '',
+      '| [Header Link](a.md) | Notes |',
+      '| --- | --- |',
+      '| [Cell Link](b.md) | ![Icon](c.svg) |',
+      '',
+      '- Outer [One](d.md)',
+      '  - Nested [Two](e.md) and <a id="inline-anchor"></a>',
+    ].join('\n');
+    const parsed = inspectMarkdown(tableAndLists);
+    expect(parsed.links).toEqual(['a.md', 'b.md', 'c.svg', 'd.md', 'e.md']);
+    expect(parsed.anchors).toEqual(new Set(['section-with-bold-and-code', 'inline-anchor']));
+    expect(parsed.errors).toEqual([]);
+
+    const sections: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      sections.push(`## [4.0.${i}] - 2026-12-15\n`);
+      for (let j = 0; j < 50; j++) {
+        sections.push(`- Change ${i}.${j} ([#${i * 50 + j}](https://example.invalid/pr/${i * 50 + j}))`);
+      }
+      sections.push('');
+    }
+    const large = inspectMarkdown(sections.join('\n'));
+    expect(large.links).toHaveLength(2000);
+    expect(large.anchors.size).toBe(40);
+    expect(large.errors).toEqual([]);
+  });
 });
