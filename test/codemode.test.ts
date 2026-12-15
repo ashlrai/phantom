@@ -9,6 +9,7 @@ import { runCodemodeCli } from '../src/cli/codemode.js';
 import { CI_FIXUP, PR_DRAIN, PR_REWRITE, familyForJob } from '../src/core/codemode/builtin.js';
 import { candidates, extractCommands, gatherEvidence, jobType, normalizeCommand } from '../src/core/codemode/evidence.js';
 import { isReadOnlyArgv, replay } from '../src/core/codemode/replay.js';
+import { readCodemodeFeed } from '../src/core/codemode/feed.js';
 import { cheapestLane, parseRoster } from '../src/core/codemode/route.js';
 import { DRIFT_DEMOTE, isDemoted, nextCompiled, readLedger, savings, type LedgerRow } from '../src/core/codemode/store.js';
 import type { CompileEvidence, CompiledScript, Runner, ScriptTemplate } from '../src/core/codemode/types.js';
@@ -226,5 +227,9 @@ describe('compile, ledger and savings', () => {
     expect(await runCodemodeCli(['savings', '--json'], io)).toBe(0);
     expect(await runCodemodeCli(['status', '--json'], io)).toBe(0);
     expect(await runCodemodeCli(['nope'], io)).toBe(2);
+    const feed = readCodemodeFeed(runs, new Date('2026-12-15T20:00:00Z'));
+    expect(feed.schema).toBe('codemode.v1');
+    expect(feed.totals).toMatchObject({ replays: 2, settled: 1 });
+    expect(feed.families.find((f) => f.family === 'pr-drain')?.compiled).toMatchObject({ status: 'promoted', demoted: false });
   });
 });
