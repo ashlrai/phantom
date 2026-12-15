@@ -7067,6 +7067,58 @@ describe('phm comms inbox cli', () => {
     expect(log.mock.calls.every(c => String(c[0]).startsWith('{'))).toBe(true);
   });
 
+  it('decorates every watch snapshot with the same bounded framed block the single read prints', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');
+    postWork('cli-watch-frame', { priority: 'P0' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {},
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--max-samples', '2', '--frame', 'claude'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.total).toBe(2);
+      expect(typeof sample.framed).toBe('string');
+      expect(sample.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('END UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('[now] needs-you  Rotate the deploy secret');
+      expect(sample.framed).toContain('2 pending');
+    }
+    // The framed block is byte-identical to the one the single --frame read
+    // prints for the same view.
+    log.mockClear();
+    expect(await command(['--frame', 'claude'])).toBe(0);
+    expect(samples[0]!.framed).toBe(String(log.mock.calls.at(-1)?.[0]));
+  });
+
+  it('frames the freshly-emitted selection under --watch --new-only --frame', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) postWork('cli-new-frame');
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '2', '--frame', 'codex'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    // Sample 1: the verified-empty pending set frames its own 'Nothing pending.' line.
+    expect(samples[0]!.items).toEqual([]);
+    expect(samples[0]!.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+    expect(samples[0]!.framed).toContain('Nothing pending.');
+    // Sample 2: only the newly-appeared item is listed, so the frame marks
+    // the emitted selection — never the carryover the record does not show.
+    expect(samples[1]!.items.map(i => i.id)).toEqual(['bus:cli-new-frame']);
+    expect(samples[1]!.framed).toContain('cli-new-frame');
+    expect(samples[1]!.framed).not.toContain('Nothing pending.');
+  });
+
   it('emits only newly-appeared items under --watch --new-only', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     let waits = 0;
@@ -7169,13 +7221,11 @@ describe('phm comms inbox cli', () => {
     }
   });
 
-  it('refuses watch misuse: flags without --watch, --frame with --watch, bad bounds and duplicates', async () => {
+  it('refuses watch misuse: flags without --watch, bad bounds and duplicates', async () => {
     const { command, lines } = setupCli();
     for (const args of [
       ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
       ['--new-only', '--interval-ms', '1000'],
-      ['--watch', '--frame', 'claude'], ['--watch', '--frame', 'devin'],
-      ['--frame', 'claude', '--watch'],
       ['--watch', '--interval-ms'], ['--watch', '--interval-ms', '--json'],
       ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
       ['--watch', '--interval-ms', '1.5'], ['--watch', '--interval-ms', 'abc'],

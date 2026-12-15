@@ -86,8 +86,8 @@ describe('fleet comms-inbox', () => {
       ['bogus'], ['--unknown'], ['--json', '--json'], ['--blocking', '--non-blocking'],
       // Watch-only flags are refused outside a watch stream.
       ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
-      // --frame stays a single bounded page; --watch stays a stream.
-      ['--watch', '--frame', 'claude'], ['--frame', 'gemini'], ['--frame'],
+      // --frame takes one of the session CLIs — missing or unknown refuses.
+      ['--frame', 'gemini'], ['--frame'],
       ['--root', 'relative/path'], ['--root', '/x', '--root', '/y'],
       ['--source'], ['--source', 'bogus'], ['--kind', 'bogus'],
       ['--severity', 'bogus'], ['--priority', 'P0'],
@@ -252,6 +252,27 @@ describe('fleet comms-inbox', () => {
     expect(samples[1]!.items.map(item => item.id)).toEqual(['bus:b']);
     expect(samples[1]!.observation).toEqual({ bounded: true, selectionReduced: false, recovered: false });
     expect(waits).toEqual([1000]);
+    log.mockRestore();
+  });
+
+  it('decorates every watch snapshot with the same framed block the single read prints', async () => {
+    const deps: FleetCommsInboxDeps = {
+      wait: async () => {},
+      read: async () => fakeReport(),
+    };
+    const log = output();
+    expect(await cmdFleetCommsInbox(['--watch', '--max-samples', '2', '--frame', 'codex'], deps)).toBe(0);
+    const samples = lines(log).map(text => JSON.parse(text) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('END UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('fake pending work');
+    }
+    // Byte-identical to the block the single --frame read prints.
+    log.mockClear();
+    expect(await cmdFleetCommsInbox(['--frame', 'codex'], deps)).toBe(0);
+    expect(samples[0]!.framed).toBe(String(log.mock.calls.at(-1)?.[0]));
     log.mockRestore();
   });
 

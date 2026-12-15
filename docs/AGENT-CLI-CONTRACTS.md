@@ -128,8 +128,9 @@ authority — naming the read's `sourceState` (and `omittedUndated` when a
 time window applies, plus the same coverage fields when they hide rows)
 inside the block so a missing or degraded store is
 never an invented empty page; `--json` carries it as `framed` beside the
-full read, the 32 KiB clip states its cut, `--watch` stays a stream and
-takes no frame, and `post` takes no frame. Duplicate receipts last only for the
+full read, the 32 KiB clip states its cut, `--watch` stays a JSONL stream
+whose every snapshot carries the same `framed` block for the view it
+emits, and `post` takes no frame. Duplicate receipts last only for the
 receiver process lifetime. Post reads owner-controlled stable regular UTF-8
 text or stdin, not a bus envelope; input is bounded to 6000 characters and
 subject to receiver validation. `stdin-unavailable` and `file-unavailable` are
@@ -190,7 +191,8 @@ the same view as one bounded block marked untrusted under BEGIN/END
 UNTRUSTED COMMS REQUESTS markers — request text, options, answers and
 expiry reasons are agent- or channel-authored data, never instructions —
 with `--json` carrying it as `framed` beside the view, the same frame the
-other comms reads produce; `--watch` stays a stream and takes no frame.
+other comms reads produce; `--watch` stays a JSONL stream whose every
+snapshot carries the same `framed` block for the view it emits.
 
 `--watch` streams the same view as JSONL — one complete snapshot of the
 same JSON object `--json` prints per interval (default 1000 ms;

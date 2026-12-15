@@ -864,6 +864,26 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
 }
 
 /**
+ * The view shape `ownerThreadViewLines` renders — every member of the
+ * `readOwnerThread` union plus the `--new-only` watch snapshot's
+ * filtered-subset projection, whose rows, receipt join and
+ * awaiting/undelivered/mirror marks cover only the emitted selection while
+ * `matched`/`omitted` still report the whole filtered view (or stay null on
+ * the unavailable member).
+ */
+export interface OwnerThreadFrameView {
+  messages: readonly OwnerThreadMessage[];
+  receipts: OwnerThreadReceipts;
+  awaitingReply: readonly string[] | null;
+  undeliveredReplies: readonly string[] | null;
+  mirrorPending: readonly string[] | null;
+  matched: number | null;
+  omitted: number | null;
+  receiptsCoverage: DeliveryReceiptCoverage | null;
+  unavailable?: true;
+}
+
+/**
  * The one human rendering of a `comms.owner-thread.v1` view: each message as
  * `seq at channel direction text` with its `[awaiting reply]`,
  * `[undelivered]`, `[mirror pending]` and per-channel `channel:state`
@@ -876,7 +896,7 @@ export function readOwnerThread(options: OwnerThreadOptions, limit = 200, filter
  * `(empty)` — never an invented conversation — and a view whose
  * `matched`/`omitted` are null (the unavailable member) prints no footer.
  */
-export function ownerThreadViewLines(view: ReturnType<typeof readOwnerThread>): string[] {
+export function ownerThreadViewLines(view: OwnerThreadFrameView): string[] {
   const awaiting = new Set(view.awaitingReply ?? []);
   const undelivered = new Set(view.undeliveredReplies ?? []);
   const mirrorPending = new Set(view.mirrorPending ?? []);
