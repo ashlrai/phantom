@@ -60,6 +60,13 @@ export interface ProviderResourceRow {
   note: string | null;
   /** Where the reading comes from, for the tooltip. */
   source: string | null;
+  /**
+   * A dollar budget the owner set for this resource (Claude Duet: about $500 a
+   * week). `spentUsd` is null whenever no source meters the spend; the row
+   * then shows the budget in words beside the shared limit's meter, never an
+   * invented number. Absent on rows without a budget and from older servers.
+   */
+  budget?: { weeklyUsd: number; spentUsd: number | null; resetsAt: string | null } | null;
 }
 
 export interface ProviderResourceGroup {
@@ -111,6 +118,9 @@ function isRow(value: unknown): value is ProviderResourceRow {
   if (status !== null && (typeof status !== 'object' || typeof status['connected'] !== 'boolean'
     || !(status['verified'] === null || typeof status['verified'] === 'boolean')
     || typeof status['running'] !== 'boolean' || !finiteOrNull(status['activeJobs']))) return false;
+  const budget = row['budget'] as Record<string, unknown> | null | undefined;
+  if (budget !== undefined && budget !== null && (typeof budget !== 'object' || typeof budget['weeklyUsd'] !== 'number'
+    || !Number.isFinite(budget['weeklyUsd']) || !finiteOrNull(budget['spentUsd']) || !isoOrNull(budget['resetsAt']))) return false;
   return true;
 }
 

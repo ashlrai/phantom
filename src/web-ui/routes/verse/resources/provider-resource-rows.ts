@@ -10,7 +10,10 @@
  *     stale (a reading exists but is past it; the age goes in the tooltip),
  *     awaiting (no reading has ever arrived: a calm "Awaiting first reading",
  *     never an empty hatched bar);
- *   - status-only rows (no limit exists) read "Connected · verified · running".
+ *   - status-only rows (no limit exists) read "Connected · verified · running"
+ *     while their evidence is current, and "Last seen 3h ago" once it is not;
+ *   - a budget row with no metered spend says the budget in words
+ *     ("$500/week budget · draws on Claude Max") beside the shared meter.
  */
 import type {
   ProviderResourceRow, ProviderResourcesView, ResourceFreshness,
@@ -31,6 +34,8 @@ export interface ProviderRowView {
   level: MeterLevel;
   /** The headline value beside the name. */
   value: string;
+  /** What the bar itself says, for its accessible value ("79% left"); null without a bar. */
+  meterText: string | null;
   /** Status rows: verified is true. */
   verified: boolean;
   /** Quiet secondary line: reset and freshness. */
@@ -110,29 +115,40 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
     : freshness === 'stale'
       ? `Stale · last reading ${ago ?? 'at an unknown time'}`
       : 'Awaiting first reading';
-  const meter = row.kind === 'status' ? null : row.meter;
+  const budget = row.budget ?? null;
+  // A metered budget becomes its own dollar bar; an unmetered one keeps the shared limit's bar.
+  const spent = budget && budget.spentUsd !== null && budget.weeklyUsd > 0 ? budget.spentUsd : null;
+  const meter = row.kind === 'status' ? null
+    : budget && spent !== null ? { unit: 'usd' as const, leftPercent: (budget.weeklyUsd - spent) / budget.weeklyUsd * 100, remaining: Math.max(0, budget.weeklyUsd - spent), limit: budget.weeklyUsd }
+      : row.meter;
   const leftPercent = meter ? Math.min(100, Math.max(0, meter.leftPercent)) : null;
+  const meterText = !meter ? null
+    : meter.unit === 'usd' && meter.remaining !== null && meter.limit !== null ? `${dollars(meter.remaining)} of ${dollars(meter.limit)} left`
+      : `${Math.round(leftPercent!)}% left`;
 
   let value: string;
-  // No status reading yet is not "Not connected": say what is true.
-  if (row.kind === 'status') value = freshness === 'awaiting' ? 'Awaiting first reading' : statusWords(row);
+  // No status reading yet is not "Not connected": say what is true. Evidence
+  // past its window no longer proves "running": say when it was last seen.
+  if (row.kind === 'status') value = freshness === 'awaiting' ? 'Awaiting first reading' : freshness === 'stale' && ago ? `Last seen ${ago}` : statusWords(row);
+  else if (budget && spent === null) value = `${dollars(budget.weeklyUsd)}/week budget · ${row.sharesWith === 'anthropic:claude-max' ? 'draws on Claude Max' : 'shared limit'}`;
   else if (!meter) value = 'Awaiting first reading';
-  else if (meter.unit === 'usd' && meter.remaining !== null && meter.limit !== null) value = `${dollars(meter.remaining)} of ${dollars(meter.limit)} left`;
-  else value = `${Math.round(leftPercent!)}% left`;
-  if (row.kind === 'shared' && meter) value = `${value} · shared`;
+  else value = meterText!;
+  if (row.kind === 'shared' && meter && !budget) value = `${value} · shared`;
 
   const parts: string[] = [];
   const reset = untilText(row.resetsAt, nowMs);
   const expires = untilText(row.expiresAt, nowMs);
   if (meter && reset) parts.push(`resets ${reset}`);
   else if (meter && expires) parts.push(`expires ${expires}`);
-  if (freshness === 'live' || freshness === 'stale') parts.push(`updated ${ago ?? 'at an unknown time'}`);
+  if (row.kind === 'status' && freshness === 'stale' && ago) { /* the headline already says when */ }
+  else if (freshness === 'live' || freshness === 'stale') parts.push(`updated ${ago ?? 'at an unknown time'}`);
   else if (row.kind !== 'status' && meter === null) parts.push(row.subtitle);
   const meta = parts.join(' · ');
 
   const detail = [
     row.subtitle,
     freshnessText,
+    ...(budget && spent === null && meterText ? [`Shared limit: ${meterText}`] : []),
     ...(reset ? [`Resets ${reset}${row.resetsAt ? ` (${new Date(row.resetsAt).toLocaleString()})` : ''}`] : []),
     ...(expires ? [`Expires ${expires}${row.expiresAt ? ` (${new Date(row.expiresAt).toLocaleString()})` : ''}`] : []),
     ...(row.note ? [row.note] : []),
@@ -141,7 +157,7 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
   return {
     id: row.id, brand: row.brand, title: row.title, subtitle: row.subtitle, kind: row.kind, freshness,
     leftPercent, level: leftPercent === null ? 'ok' : levelOf(leftPercent),
-    value, verified: row.status?.verified === true && row.status.connected, meta, freshnessText, detail,
+    value, meterText, verified: row.status?.verified === true && row.status.connected && freshness === 'live', meta, freshnessText, detail,
     summary: `${row.title}, ${row.subtitle}: ${value}. ${freshnessText}${reset ? `, resets ${reset}` : ''}.`,
   };
 }

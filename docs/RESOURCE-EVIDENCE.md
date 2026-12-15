@@ -262,6 +262,16 @@ The resource bar's glance groups resources by provider. It comes from the author
 - `state/pools-balance.json` (`pools-balance.v1`; `ASHLR_POOLS_BALANCE` overrides the path) for org promo credit balances;
 - `state/resource-pool.json` for liveness of agents and runtimes with no quota.
 
+It also takes readings from readers the app already runs (`src/core/resources/provider-readings.ts`). None of these readers starts a provider command or reads a credential:
+
+- the Codex personal session logs, through the same reader `/api/verse/fleet/runs` uses;
+- verified `codex-personal` and `claude-weekly` readings in `state/resource-live.json`;
+- `metrics/claude-quota.json`, only while fresh;
+- the account collector's persisted `routing/capacity.json` seat;
+- for Dot, the newest message and acknowledged reply timestamps in its iMessage teammate log and ack journal.
+
+A window row (Codex CLI, Claude Max) shows the freshest verified candidate across all sources, and a live reading beats a stale one. Dot reads "Connected · verified · running" while its newest message or reply is under an hour old, and "Last seen …" after that. Claude Duet shows the owner's stated weekly budget ($500) in words beside the Claude Max meter. No source meters Duet spend, so the route never reports a spend figure.
+
 Each row has a kind. A meter row shows what is left. A status row (an API key, an agent or a local runtime) has no limit, so it shows no bar. A shared row (Claude Duet) draws on another row's limit. Every row carries its reading's own `observedAt` and a `staleAfter` derived from its source's cadence: three times the cadence, clamped to 5–30 minutes. The client re-checks freshness against its own clock. Account identifiers never cross into the view.
 
 Credit records project only their account ID, pool kind, exact amount, original capture time, scope, source, and expiration. Private identity digests, credential paths, and collection generations do not enter the response. Native account evidence verifies the association, not a manually captured monetary balance. Internal capture requires paired fresh native witnesses and a matching generation at publication. A changed or unknown identity hides the amounts. This read surface neither captures new balances nor changes provider billing.
