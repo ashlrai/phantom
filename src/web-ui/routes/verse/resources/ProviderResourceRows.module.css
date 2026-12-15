@@ -1,0 +1,209 @@
+/* Provider-grouped resource rows (ProviderResourceRows.tsx). Solid rounded
+   meters, a freshness dot instead of pills, quiet secondary text. Nothing here
+   is hatched or dashed: an unread resource reads "Awaiting first reading". */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-width: 0;
+}
+.root:not([data-expanded]) { align-items: center; }
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  width: 100%;
+}
+.root:not([data-expanded]) .group { align-items: center; gap: 2px; }
+.root[data-expanded] .group + .group {
+  margin-top: var(--space-1);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.groupName {
+  margin: 0;
+  padding: var(--space-1) var(--space-2) 2px;
+  font-family: var(--font-display);
+  font-size: var(--text-2xs-size);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+/* ── row ─────────────────────────────────────────────────────────────── */
+
+.row {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  text-align: start;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+.row:hover { background: var(--bg-hover); }
+.row:focus-visible { outline: 2px solid var(--border-focus); outline-offset: 1px; }
+
+.root:not([data-expanded]) .row {
+  align-items: center;
+  gap: 3px;
+  width: calc(var(--control-h) + var(--space-1));
+  padding: 4px 0;
+}
+
+.head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.mark {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+  flex: none;
+}
+
+/* Two lines, so a long product name never truncates its meaning away. */
+.names {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.title {
+  font-size: var(--text-sm-size);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.subtitle {
+  font-size: var(--text-2xs-size);
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+
+/* ── freshness dot ───────────────────────────────────────────────────── */
+
+.dot {
+  position: relative;
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex: none;
+}
+.dot[data-freshness='live'] { background: var(--status-success-solid); }
+.dot[data-freshness='live']::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--status-success-solid);
+  animation: livePulse 2.4s var(--ease-standard) infinite;
+}
+.dot[data-freshness='stale'] { background: var(--status-warning-solid); opacity: 0.7; }
+.dot[data-freshness='awaiting'] { box-shadow: inset 0 0 0 1.5px var(--status-unknown-solid); opacity: 0.8; }
+
+@keyframes livePulse {
+  0% { transform: scale(1); opacity: 0.55; }
+  70%, 100% { transform: scale(2.4); opacity: 0; }
+}
+
+.railMark { position: relative; display: grid; place-items: center; }
+.railMark .dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: 6px;
+  height: 6px;
+  outline: 1.5px solid var(--bg-canvas);
+}
+
+/* ── meter ───────────────────────────────────────────────────────────── */
+
+.reading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline-start: calc(22px + var(--space-2));
+}
+
+.meter {
+  position: relative;
+  display: block;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--bg-active);
+}
+.meter[data-size='bar'] { height: 6px; }
+.meter[data-size='hairline'] { width: 22px; height: 3px; }
+
+.meterFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--status-success-solid);
+  transition: inline-size var(--duration-slow) var(--ease-standard);
+}
+.meter[data-level='low'] .meterFill { background: var(--status-warning-solid); }
+.meter[data-level='out'] .meterFill { background: var(--status-danger-solid); }
+/* A stale reading keeps its last value, visibly quieter; never hatched. */
+.meter[data-freshness='stale'] .meterFill { opacity: 0.45; }
+
+.value {
+  font-size: var(--text-xs-size);
+  font-variant-numeric: tabular-nums;
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.meta,
+.awaiting,
+.status {
+  padding-inline-start: calc(22px + var(--space-2));
+  font-size: var(--text-2xs-size);
+  line-height: 1.35;
+  color: var(--text-tertiary);
+  overflow-wrap: anywhere;
+}
+.awaiting { color: var(--text-secondary); font-style: italic; }
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs-size);
+  color: var(--text-secondary);
+}
+.status[data-connected] { color: var(--text-primary); }
+.check { width: 12px; height: 12px; color: var(--status-success-solid); flex: none; }
+
+/* ── tooltip ─────────────────────────────────────────────────────────── */
+
+.tip { display: grid; gap: 3px; max-width: 300px; font-size: var(--text-xs-size); }
+.tipHead { display: flex; align-items: center; gap: 6px; }
+.tipValue { font-weight: var(--font-weight-medium); }
+.tipLine { color: var(--text-secondary); overflow-wrap: anywhere; }
+
+@media (prefers-reduced-motion: reduce) {
+  .dot[data-freshness='live']::after { animation: none; opacity: 0; }
+  .meterFill, .row { transition: none; }
+}
