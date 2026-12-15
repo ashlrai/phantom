@@ -5,7 +5,7 @@
 > daemon and conductor trust roots are empty, so non-dry daemon and resident
 > loop execution is dormant.
 
-> A sibling to `docs/SPEC-V3-TEAM.md` and `docs/SPEC-V3-LOCAL-WEAPON.md`. Those
+> Builds on the retired v3 team and local-tier specs, which
 > made ashlr **plural across machines** and the **local tier strong**. This one
 > makes the whole thing **autonomous at fleet scale**: many agents, three
 > backends, building and maintaining the entire ecosystem of dev tools 24/7 —

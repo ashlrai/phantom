@@ -494,4 +494,3 @@ touch the live working tree. All mutations flow through the inbox.
 | `src/core/fleet/pulse-export.ts` | OTLP span export + `ashlr.fleet.owner` stamping |
 | `src/core/types.ts:L240–268` | `cfg.pulse` and `cfg.user` type definitions |
 | `docs/PULSE-BRIDGE.md` | Full `ashlr pulse connect` reference (M62) |
-| `docs/SPEC-V3-TEAM.md` | Multi-machine architecture spec |
