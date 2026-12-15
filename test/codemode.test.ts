@@ -105,8 +105,31 @@ describe('code mode replay', () => {
     expect(isReadOnlyArgv(['git', '-C', '/r', 'log'])).toBe(true);
   });
 
+  it('hardens read-only checks like the host replayer', () => {
+    for (const f of ['-c', '-ccore.pager=x', '--output=/tmp/x', '-o', '--ext-diff', '--textconv', '--filters', '--exec=sh', '--upload-pack=x', '--git-dir=/x', '--work-tree=/x', '--namespace=n', '--config=a=b']) {
+      expect(isReadOnlyArgv(['git', 'log', f]), f).toBe(false);
+    }
+    expect(isReadOnlyArgv(['git', '-C', '/r', 'log', '--oneline', '-n', '5'])).toBe(true);
+    for (const f of ['-w', '--web', '--web=1', '-sw']) expect(isReadOnlyArgv(['gh', 'pr', 'view', '1', f]), f).toBe(false);
+    for (const v of ['phantom', 'a/b/c', 'github.com/a/b', 'https://github.com/a/b', '', '/b', 'a/']) {
+      expect(isReadOnlyArgv(['gh', 'pr', 'view', '1', '-R', v]), v).toBe(false);
+    }
+    expect(isReadOnlyArgv(['gh', 'pr', 'view', '1', '--repo=github.com/a/b'])).toBe(false);
+    expect(isReadOnlyArgv(['gh', 'pr', 'view', '1', '-R', 'ashlrai/phantom'])).toBe(true);
+    for (const bad of ['a\0b', 'a\nb', 'a\rb']) {
+      expect(isReadOnlyArgv(['gh', 'pr', 'view', bad])).toBe(false);
+      expect(isReadOnlyArgv(['git', 'log', bad])).toBe(false);
+    }
+  });
+
+  it('a probe timeout falls back without counting as drift', async () => {
+    const slow: Runner = async () => ({ exit: null, stdout: '', error: 'timeout' });
+    const res = await replay(compiled(PR_DRAIN), { job: 'RQ-DRAIN-phantom-1010-R2', prompt: DRAIN_PROMPT }, slow);
+    expect(res).toMatchObject({ verdict: 'fallback', reason: 'step_timeout:pr', drift: false });
+  });
+
   it('ci-fixup: a later green run of the same workflow heals the job', async () => {
-    const prompt = 'Job FIXUP-CI-phantom-docs-336363 (tier work, repo phantom). failed (run https://github.com/ashlrai/phantom/actions/runs/49606336363).';
+    const prompt = "Job FIXUP-CI-phantom-docs-336363 (tier work, repo phantom). the daily CI workflow 'Regenerate reference docs' failed on master at 8cd0e9eac0 (run https://github.com/ashlrai/phantom/actions/runs/49606336363).";
     const r = fake({
       'gh run view': [0, { databaseId: 49606336363, workflowName: 'Regenerate reference docs', headBranch: 'master', conclusion: 'failure' }],
       'gh run list': [0, [{ databaseId: 49609999999, status: 'in_progress', conclusion: '' }, { databaseId: 49608888888, status: 'completed', conclusion: 'success' }]],
@@ -121,6 +144,14 @@ describe('code mode replay', () => {
     expect((await replay(compiled(CI_FIXUP), { job: 'FIXUP-CI-phantom-docs-336363', prompt }, red)).verdict).toBe('fallback');
   });
 
+  it('ci-fixup: a recovery prompt that merely mentions a run has no run id to replay', async () => {
+    const recover = 'Job FIXUP-CI-x-429600 finished and pushed branch b. See https://github.com/ashlrai/x/actions/runs/49251276722 for context.';
+    const r = fake({});
+    const res = await replay(compiled(CI_FIXUP), { job: 'FIXUP-CI-x-429600', prompt: recover }, r);
+    expect(res.reason).toBe('param_missing:runId');
+    expect(r.calls).toEqual([]);
+  });
+
   it('pr-rewrite: a merged sibling rewrite settles the job', async () => {
     const r = fake({ 'gh pr view': [0, { state: 'CLOSED' }], 'gh pr list': [0, [{ number: 13984, state: 'MERGED', title: 'bridge: RQ-PHX-RW3-13553-CL' }]] });
     const res = await replay(compiled(PR_REWRITE), { job: 'RQ-PHX-RW3-13553-CP', prompt: 'Rewrite of ashlrai/phantom PR #13553.' }, r);
@@ -133,6 +164,8 @@ describe('code mode replay', () => {
     expect(familyForJob('RQ-DRAIN-phantom-1014-R2')).toBe('pr-drain');
     expect(familyForJob('RQ-PHX-RW3-13093-CP')).toBe('pr-rewrite');
     expect(familyForJob('FIXUP-CI-ashlr-stack-ci-911427')).toBe('ci-fixup');
+    // R2 jobs recover or retry finished work; a green run must not settle them.
+    expect(familyForJob('FIXUP-CI-ashlr-md-assemble-verified-md-429600R2')).toBeUndefined();
     expect(familyForJob('RQ-LEXICON4A1215Q8')).toBeUndefined();
     // DRAINPH jobs rework a closed PR: a closed PR is their input, not a noop.
     expect(familyForJob('RQ-DRAINPH1248Q7')).toBeUndefined();

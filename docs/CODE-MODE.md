@@ -56,6 +56,18 @@ unknown, never as zero.
    slot: local models (`codex-local`) first, then subscriptions, then org
    credits (`claude-api`, `openai-api`).
 
+On the dispatch host, dispatchd never imports the replayer. It runs one literal
+command, `/usr/bin/python3 -I <runs>/bin/code_mode.py replay <job>`, with a hard timeout of 30 s and a
+fixed environment (HOME, USER, LOGNAME, TMPDIR, LANG, `PATH=/usr/bin:/bin:/opt/homebrew/bin`,
+`GIT_TERMINAL_PROMPT=0`), and reads one JSON object of at most 64 KB from stdout. A non-zero
+exit, a timeout, or bad or oversized output means the job launches as before.
+The entry point reads `queue/prompts/<job>.md` itself (job id checked, no symlinks, size
+capped) and runs `/opt/homebrew/bin/gh` and `/usr/bin/git` by absolute path. Its probes are
+checked again before they run: no NUL or line breaks, no git option that can run
+code or write a file (`-c`, `--output`, `--ext-diff`, `--textconv`, `--exec`, `--upload-pack`, `--git-dir`, `--work-tree`, `--config` and similar), no gh browser
+mode, and `-R`/`--repo` must be exactly OWNER/REPO. The receipt reason is stripped of control characters and capped at
+200 characters before it is written anywhere. A probe timeout falls back but is not counted as drift.
+
 Both replayers interpret the same JSON. `test/codemode.test.ts` pins the
 Python fixture to the TypeScript template.
 
@@ -89,6 +101,11 @@ Replays ran on current GitHub state.
   run created before the agent started. That agent still spent 233 s and
   59,768 tokens. The other 8 heals came after launch (often from the agent's
   own fix), so a launch-time replay would correctly have fallen back.
+  That one pre-launch heal was an R2 job. R2 jobs recover or retry finished work
+  (a pushed branch with no PR), so a green run says nothing about them. The
+  family now matches only original jobs (id ends in digits) and reads the run id
+  from the "failed on <branch> at <sha> (run <url>)" sentence, not any run URL in
+  the prompt. 600 of 603 original FIXUP-CI prompts on the host carry that sentence.
 
 ## Operating
 
