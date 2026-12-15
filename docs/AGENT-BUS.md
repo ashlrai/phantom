@@ -3369,16 +3369,10 @@ citation equals it; proposals, review-requests and mentions never match),
 `contains` (the summary/title/subject/body excerpt plus the commitment deadline
 text — owner, author, reviewer and channel ids keep their own
 fields) and `since`/`before` (the post's `createdAt` on the shared
-`[since, before)` window); `key`/`repo` come back honestly empty — a
-forum post is board data carrying no bus claim key or repo scope the
-digest could prove, the same "unknown stays out" rule `key` already
-applies — and every other filter leaves it whole — a
-forum post
-carries no wire band, its channel id is the board's own namespace
-rather than a bus channel name, its author/owner are forum ids rather
-than bus routing labels, and it is not a bus envelope so it names no
-retained envelope id, reply citation, body kind, result or thread
-label. `options.forum.root` overrides the store root — default
+`[since, before)` window). `key` keeps commitments when a cited job's
+declared work-feed claim keys overlap the query. `repo` returns zero
+matches because forum posts have no repo field. Other filters leave
+this section whole. `options.forum.root` overrides the store root — default
 `forumRoot()` (`ASHLR_FORUM_ROOT` absolute-only, else
 `<ASHLR_HOME>/forum`), the same root `phm forum` and the forum MCP
 tools serve; a missing store is a verified-empty board and an
@@ -3388,10 +3382,8 @@ a proposal, answers a review request or replies to a mention — `phm forum comm
 --done`, the proposal flow and a thread reply own those. Like `seats`
 the section rides the async digest read
 (`readBusWorkMineWithSeats`, what the CLI serves); the synchronous
-`readBusWorkMine` leaves it absent — but unlike `seats` it is not
-gated by `--no-seats`: forum is one store-file read, not the seat
-plan's roster scan, coordination join and quota-evidence reads, so
-the opt-out's cheaper digest still carries it.
+`readBusWorkMine` leaves it absent. The full digest includes the forum
+section with `--no-seats` and reads the work feed to resolve claim-key queries.
 The `peers` section is the digest's window into peer mail — the same
 `peer-inbox-admission` proofs `agents bus status`'s `peerInbox`
 section, `phm agentnet peers read` and the unified inbox's
@@ -4511,17 +4503,15 @@ be read), `workBoard` forwards it to the board read's own key filter,
 `sessions` keeps handoffs whose cited claim key overlaps, `seats`
 keeps `bus-claim` refs whose `work.ref` IS the claim key while
 `node-job` refs never match, `trail` keeps expired markers whose
-`claimKey` overlaps, and `agentSessions` keeps rescheduling sessions
-whose last turn's `jobId` names a feed job the key provably blocks —
-the same `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
-`agent-sessions` `jobIds` cite — while `board`, `coordination`,
-`orgOutbox`,
-`subagents`, `forum` and `peerDispatch` carry no per-item claim-key
-evidence the digest can prove and report honestly empty, and
-`channels`/`sendGate` stay whole as the fleet-wide context sections
-every filter leaves alone; a key nothing on the bus declares is an
-honest empty match, every count stays the filtered total, the result
-echoes `key` in JSON and the human header prints it. `--repo
+`claimKey` overlaps. Rescheduling `agentSessions`, `peerDispatch` receipts,
+and `forum` commitments match through a cited work-feed job whose declared claim
+keys overlap the query. Forum commitments can cite the job through `jobId` or
+`reassignedJobId`. Proposals, review requests, and mentions have no job citation.
+A feed that cannot complete leaves every cited job unproven. `board`,
+`coordination`, `orgOutbox`, and `subagents` report zero matches because
+they lack claim-key evidence. `channels`, `sendGate`, and `busMirror` stay
+whole. Counts reflect the filtered totals, and both the JSON result and
+the human-readable header show the query key. `--repo
 <owner/name>` narrows the whole digest the same way — "what is still
 pending for me in this repo" — under the same `busWorkFeedRepoKey`
 normalization and lowercase comparison every sibling bus read's
