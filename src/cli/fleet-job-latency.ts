@@ -19,8 +19,8 @@ async function command(args: string[], mergeOnly: boolean): Promise<number> {
   const usage = mergeOnly ? `Usage: phm pulse merge-latency [--jobs <jobs.jsonl>] [--json]
 Reads all attempts in metrics/jobs.jsonl under ~/.ashlr-runs or an absolute $ASHLR_RUNS_DIR. Use --jobs to read a different ledger.
 Stages: publish to ci_start, ci_start to ci_complete, ci_complete to merged, publish to merged.
-JSON: pulse.merge-latency.v1; seconds are observed totals, never estimates.
-Each job ID must name one attempt. Missing, invalid, repeated or reversed boundaries are unknown.
+JSON: pulse.merge-latency.v1; queue_to_merge_timing adds one typed, plain-words path for queue-to-merge timing with explicit unavailable reasons.
+Each job ID must name one attempt. Missing, invalid, repeated or reversed boundaries stay unavailable instead of being guessed.
 Outcome MERGED uses mergedAt when supplied, otherwise its event time. Line order does not matter.`
     : USAGE;
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }

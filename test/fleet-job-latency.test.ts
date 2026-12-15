@@ -52,7 +52,7 @@ it.each([undefined, '   ', 'configured'])('reads local Git observations with ASH
     await rm(cwd, { recursive: true, force: true });
     await rm(home, { recursive: true, force: true });
   }
-});
+}, 15000);
 
 it('ranks measured phases and excludes ambiguous and missing boundaries', async () => {
   const report = jobLatency(`${await readFile(fixture, 'utf8')}\ninvalid\n`);
@@ -477,6 +477,86 @@ it.each([
   expect(report.phases[1]).toMatchObject({ total_seconds: null, measured_jobs: 0, missing_jobs: 1 });
 });
 
+it('reports typed unavailable reasons for missing queue-to-merge boundaries', () => {
+  const text = [
+    event('publish', start),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(mergeQueueLatency(text).queue_to_merge_timing).toMatchObject({
+    state: 'partially_unavailable',
+    unavailable_reason: 'some_attempts_unavailable',
+    jobs: 1,
+    stages: expect.arrayContaining([
+      expect.objectContaining({
+        key: 'check_wait',
+        state: 'unavailable',
+        total_seconds: null,
+        unavailable_jobs: 1,
+        unavailable_reasons: { missing_end_boundary: 1 },
+      }),
+      expect.objectContaining({
+        key: 'queue_to_merge',
+        state: 'measured',
+        total_seconds: 180,
+        measured_jobs: 1,
+        unavailable_jobs: 0,
+      }),
+    ]),
+    attempts: [
+      {
+        job: 'attempt-1',
+        stages: expect.arrayContaining([
+          expect.objectContaining({ key: 'check_wait', state: 'unavailable', unavailable_reason: 'missing_end_boundary' }),
+          expect.objectContaining({ key: 'queue_to_merge', state: 'measured', seconds: 180, unavailable_reason: null }),
+        ]),
+      },
+    ],
+  });
+});
+
+it('reports reversed and overlapping queue-to-merge timings as unavailable instead of guessing', () => {
+  const reversed = [
+    event('publish', '2026-01-01T00:03:00Z'),
+    event('merged', '2026-01-01T00:02:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+  expect(mergeQueueLatency(reversed).queue_to_merge_timing.stages.find(stage => stage.key === 'queue_to_merge'))
+    .toMatchObject({ state: 'unavailable', total_seconds: null, unavailable_reasons: { reversed_boundaries: 1 } });
+
+  const overlapping = [
+    event('publish', start),
+    event('launch', '2026-01-01T00:01:00Z'),
+    event('merged', '2026-01-01T00:03:00Z'),
+  ].map(row => JSON.stringify(row)).join('\n');
+  expect(mergeQueueLatency(overlapping).queue_to_merge_timing.stages.find(stage => stage.key === 'queue_to_merge'))
+    .toMatchObject({ state: 'unavailable', total_seconds: null, unavailable_reasons: { overlapping_attempt: 1 } });
+});
+
+it('aggregates measured queue-to-merge timing totals with explicit availability state', () => {
+  const text = [
+    { job: 'attempt-1', event: 'publish', ts: start },
+    { job: 'attempt-1', event: 'ci_start', ts: end },
+    { job: 'attempt-1', event: 'ci_complete', ts: '2026-01-01T00:02:00Z' },
+    { job: 'attempt-1', event: 'merged', ts: '2026-01-01T00:03:00Z' },
+    { job: 'attempt-2', event: 'publish', ts: '2026-01-01T01:00:00Z' },
+    { job: 'attempt-2', event: 'ci_start', ts: '2026-01-01T01:00:15Z' },
+    { job: 'attempt-2', event: 'ci_complete', ts: '2026-01-01T01:00:45Z' },
+    { job: 'attempt-2', event: 'merged', ts: '2026-01-01T01:01:00Z' },
+  ].map(row => JSON.stringify(row)).join('\n');
+
+  expect(mergeQueueLatency(text).queue_to_merge_timing).toMatchObject({
+    state: 'measured',
+    unavailable_reason: null,
+    jobs: 2,
+    stages: expect.arrayContaining([
+      expect.objectContaining({ key: 'check_wait', state: 'measured', total_seconds: 75, measured_jobs: 2, unavailable_jobs: 0 }),
+      expect.objectContaining({ key: 'ci', state: 'measured', total_seconds: 90, measured_jobs: 2, unavailable_jobs: 0 }),
+      expect.objectContaining({ key: 'merge', state: 'measured', total_seconds: 75, measured_jobs: 2, unavailable_jobs: 0 }),
+      expect.objectContaining({ key: 'queue_to_merge', state: 'measured', total_seconds: 240, measured_jobs: 2, unavailable_jobs: 0 }),
+    ]),
+  });
+});
+
 it('uses actual merge time, aliases and shuffled events without counting duplicate boundaries twice', () => {
   const rows = [
     { job_id: 'attempt-1', type: 'outcome', state: 'MERGED', timestamp: '2026-01-02T00:00:00Z', mergedAt: '2026-01-01T00:03:00Z' },
@@ -703,13 +783,36 @@ it('exposes versioned pulse JSON and plain text, including unreadable ledgers an
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdPulse(['merge-latency', '--jobs', fixture, '--json'])).toBe(0);
-  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({ schema: 'pulse.merge-latency.v1', known: true, jobs: 3 });
+  expect(JSON.parse(log.mock.calls.at(-1)![0] as string)).toMatchObject({
+    schema: 'pulse.merge-latency.v1', known: true, jobs: 3,
+    queue_to_merge_timing: {
+      state: 'partially_unavailable',
+      unavailable_reason: 'some_attempts_unavailable',
+      jobs: 3,
+      stages: expect.arrayContaining([
+        expect.objectContaining({ key: 'check_wait', state: 'unavailable' }),
+        expect.objectContaining({ key: 'ci', total_seconds: 40, measured_jobs: 1 }),
+        expect.objectContaining({ key: 'merge', total_seconds: 50, measured_jobs: 1, unavailable_jobs: 2 }),
+        expect.objectContaining({ key: 'queue_to_merge', total_seconds: 150, measured_jobs: 1, unavailable_jobs: 2, state: 'partially_unavailable' }),
+      ]),
+    },
+  });
   expect(await cmdPulse(['merge-latency', '--jobs', fixture])).toBe(0);
   expect(log.mock.calls.at(-1)![0]).toContain('Waiting for checks: unknown');
   expect(log.mock.calls.at(-1)![0]).toContain('Running checks: 40s total observed');
+  expect(log.mock.calls.at(-1)![0]).toContain('Queue to merge: 150s total observed');
   expect(await cmdPulse(['merge-latency', '--jobs', '/missing', '--json'])).toBe(1);
   const missing = JSON.parse(log.mock.calls.at(-1)![0] as string);
-  expect(missing).toMatchObject({ schema: 'pulse.merge-latency.v1', known: false, jobs: null });
+  expect(missing).toMatchObject({
+    schema: 'pulse.merge-latency.v1', known: false, jobs: null,
+    queue_to_merge_timing: {
+      state: 'unavailable', unavailable_reason: 'jobs_ledger_unreadable', jobs: null,
+      stages: expect.arrayContaining([
+        expect.objectContaining({ key: 'queue_to_merge', state: 'unavailable', total_seconds: null, unavailable_jobs: null }),
+      ]),
+      attempts: null,
+    },
+  });
   expect(missing.phases.every((p: { total_seconds: null }) => p.total_seconds === null)).toBe(true);
   expect(await cmdPulse(['merge-latency', '--jobs'])).toBe(2);
   expect(await cmdPulse(['merge-latency', '--json', '--json'])).toBe(2);

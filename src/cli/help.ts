@@ -886,9 +886,9 @@ export const AGENT_COMMANDS: AgentCommandDoc[] = [
   },
   {
     usage: 'phm pulse merge-latency [--jobs <jobs.jsonl>] [--json]',
-    description: 'Observed time waiting for checks, running checks and waiting to merge. Read-only; missing, reversed or ambiguous boundaries stay unknown.',
+    description: 'Observed queue-to-merge timing in plain words and typed JSON. Read-only; missing, reversed or ambiguous boundaries stay unavailable with explicit reasons.',
     safety: 'read',
-    jsonShape: 'pulse.merge-latency.v1 {known,jobs,ignored_events,phases,top_wastes}; durations are total_seconds, unknown is null',
+    jsonShape: 'pulse.merge-latency.v1 {known,jobs,ignored_events,phases,top_wastes,queue_to_merge_timing}; durations are total_seconds, unavailable stays typed',
   },
   {
     usage: 'ashlr pulse [--window 1d|7d|30d] --json',
