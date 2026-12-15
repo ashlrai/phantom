@@ -294,9 +294,7 @@ in-flight backends.
 
 ## 13. Living-Spec Mechanics
 
-This document is the source of truth; changes go through PRs like any code. After
-import, `ashlr spec import --from docs/SPEC-V4-FOUNDRY.md` makes it a first-class
-SpecArtifact. The registered goal tracks delivery; its milestones mirror §7. Each
+This document is the source of truth; changes go through PRs like any code. The registered goal tracks delivery; its milestones mirror §7. Each
 milestone updates its row in §7 and ticks its invariants in §9 with the test that
 proves them. The gates in §8 — especially the M47 merge-to-`main` trust gate —
 open only when their named tests are green on the founders' machines and CI.

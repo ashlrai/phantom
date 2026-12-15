@@ -343,7 +343,7 @@ narrow or widen it. Everything else runs without ceremony.
   traffic goes over A2A tasks + the queue. The leader agent is a router and
   digest writer, not a free-chatting "org chart" (research: 4% vs 30%).
 * **`phantom.toml`:** layered user → org → repo, zero-config auto-detect,
-  warnings on unknown keys, `phm config validate` / `phm config explain`
+  warnings on unknown keys, `phm config effective`
   (effective value + origin). Holds the source-owner map, approval list
   overrides and steward budgets.
 * **One instruction source** generates AGENTS.md, CLAUDE.md and Skills

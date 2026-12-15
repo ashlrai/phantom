@@ -627,7 +627,7 @@ KILL, pauses, uncertainty holds and account reserves remain authoritative. This
 command does not authenticate accounts, install a service, renew allowance or
 deploy production. A usable evaluator must offer meaningful additional headroom:
 an already-passing binary test cannot prove repeated strict improvement. The
-[Hub verification benchmark proposal](https://github.com/ashlrai/ashlr-hub/blob/master/artifacts/hub-verification-benchmark-plan.md)
+[Hub verification benchmark proposal](https://github.com/ashlrai/phantom/blob/master/artifacts/hub-verification-benchmark-plan.md)
 records a candidate graded metric and its still-unfinished evaluator requirements.
 
 ### Inspect a completed predecessor
