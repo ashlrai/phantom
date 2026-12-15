@@ -385,7 +385,8 @@ export function resetWords(resetAt: string | null, nowMs: number): string {
 /** Human lines for the CLI: one line per pool, then its window as a sparkline. */
 export function usageHistoryText(snapshot: UsageHistoryV1, nowMs: number): string[] {
   if (!snapshot.pools.length) return [snapshot.source_state === 'degraded' ? 'Usage history unavailable (unknown).' : 'No readings yet.'];
-  return [...snapshot.pools.map(p => p.runway.sentence), '', ...snapshot.pools.flatMap(p => {
+  return [...(snapshot.source_state === 'degraded' ? ['Usage history evidence is degraded; current usage and pace should not be treated as fully verified.', ''] : []),
+    ...snapshot.pools.map(p => p.runway.sentence), '', ...snapshot.pools.flatMap(p => {
     const used = p.used_pct === null ? 'unknown' : `${round1(p.used_pct)}% used`;
     const ideal = p.ideal_pct === null ? '' : `, ideal ${p.ideal_pct}%`;
     const head = `${p.pool}: ${used}${ideal}, pace ${p.pace}, ${resetWords(p.reset_at, nowMs)}`;
