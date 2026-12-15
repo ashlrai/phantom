@@ -107,7 +107,6 @@ import {
   checkGuardedPath,
   checkGuardedPathAsync,
   ENROLLMENT_PHRASING,
-  isDirectoryPath,
   isDirectoryPathAsync,
   type GuardedPathCheck,
 } from './path-guard.js';
@@ -888,36 +887,15 @@ function stableReadConfig(fallback: AshlrConfig): AshlrConfig {
 // Scope — enrollment registry
 // ---------------------------------------------------------------------------
 
-/** Read the enrollment registry as the cockpit's scope view. Never throws. */
-export function readVerseScope(): VerseScope {
-  let snapshot;
-  try {
-    snapshot = readEnrollmentRegistry();
-  } catch {
-    return { repos: [], degradedReason: 'unreadable-registry' };
-  }
-  if (snapshot.state === 'degraded') {
-    return { repos: [], degradedReason: snapshot.reason };
-  }
-  return {
-    repos: snapshot.repos.map((path) => ({
-      path,
-      name: basename(path) || path,
-      // sync-io-ok: the synchronous twin, kept for non-server callers; routes use readVerseScopeAsync
-      exists: isDirectoryPath(path),
-    })),
-  };
-}
-
 /** Enrolled repos' existence is checked this many at a time (each is a stat into an operator folder). */
 const SCOPE_STAT_CONCURRENCY = 4;
 
 /**
- * {@link readVerseScope} for the routes (GET /api/verse/control, GET
- * /api/verse/scope, the enroll/unenroll echo, daemon start): the registry is
- * read as before (it lives in ~/.ashlr), but each repo's existence check —
+ * The cockpit's scope view (GET /api/verse/control, GET /api/verse/scope, the
+ * enroll/unenroll echo, daemon start). The enrollment registry is read
+ * synchronously (it lives in ~/.ashlr), but each repo's existence check —
  * a stat INTO an operator folder, which a pending macOS privacy prompt parks
- * (folder-io.ts) — runs off the event loop. Same view. Never throws.
+ * (folder-io.ts) — runs off the event loop. Never throws.
  */
 export async function readVerseScopeAsync(): Promise<VerseScope> {
   let snapshot;

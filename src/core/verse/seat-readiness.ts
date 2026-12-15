@@ -31,12 +31,9 @@
  * seat whose runtime is not answering, or a seat that is itself blocked is
  * never offered.
  */
-import type { SeatConnection, SeatHealthReport, SeatReadiness } from './health-types.js';
+import type { SeatHealthReport, SeatReadiness } from './health-types.js';
 import type { VerseSeat } from './types.js';
 import { isWindowlessEngine } from '../routing/tiers.js';
-
-/** The only connections that refuse a turn. Everything else is a warning. */
-export const SEAT_BLOCKING_CONNECTIONS: ReadonlySet<SeatConnection> = new Set<SeatConnection>(['signed-out', 'exhausted']);
 
 /** At most this many alternatives are offered — a list, not a directory. */
 export const SEAT_MAX_ALTERNATIVES = 5;

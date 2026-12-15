@@ -23,7 +23,6 @@ export const poolNodeSchema = z.object({
 }).strict();
 
 export type PoolNode = z.infer<typeof poolNodeSchema>;
-export type PoolLogin = PoolNode['logins'][number];
 const inventorySchema = z.object({ schema: z.literal('pool-nodes.v1'), nodes: z.array(poolNodeSchema).max(128) }).strict();
 export type PoolNodeInventory = z.infer<typeof inventorySchema>;
 export const LOGIN_MAX_AGE_MS = 15 * 60_000;

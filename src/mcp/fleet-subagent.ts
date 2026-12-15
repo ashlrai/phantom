@@ -22,7 +22,6 @@ import type {
 export { SUBAGENT_OPS as FLEET_SUBAGENT_OPS } from '../core/subagent/subagent-mcp.js';
 export type FleetSubagentArgs = SubagentArgs;
 export type FleetSubagentDeps = SubagentDeps;
-export type FleetSubagentResult = SubagentResult;
 
 /** The full read verdict — a well-formed call's projection, or the honest unavailable marker a throwing read reports. */
 export type FleetSubagentRead =

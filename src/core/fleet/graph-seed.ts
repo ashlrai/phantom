@@ -133,7 +133,7 @@ export interface FleetGraphSeedV1 {
 // fleet.json — the inventory file's input contract
 // ---------------------------------------------------------------------------
 
-/**
+/*
  * The file is a small `v: 1` JSON document. Every section is optional; every
  * record is a plain object whose allowed fields are exactly the ref names in
  * SECTION_REFS below (any extra field is ignored — never copied — unless its
@@ -150,14 +150,6 @@ export interface FleetGraphSeedV1 {
  *                  "setBy": "mason", "landingId": "…" } ]
  *   }
  */
-export interface FleetInventoryFileV1 {
-  v?: 1;
-  generatedAt?: string;
-  repos?: unknown[];
-  lanes?: unknown[];
-  seats?: unknown[];
-  holds?: unknown[];
-}
 
 export interface FleetGraphSeedInput {
   /** Parsed fleet.json content — validated field by field; `undefined` = no readable inventory. */

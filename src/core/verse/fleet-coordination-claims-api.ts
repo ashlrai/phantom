@@ -32,11 +32,6 @@ export interface FleetCoordinationClaimsApiDeps {
   returnsVerify?: ApiModule;
 }
 
-export interface FleetClaimView {
-  id: string; repo: string; task: string; agent: string;
-  claimedAt: string; expiresAt: string; expiresInSeconds: number | null;
-}
-
 export function createFleetCoordinationClaimsApi(deps: FleetCoordinationClaimsApiDeps = {}): ApiModule {
   const read = deps.read ?? (() => readFleetBoard({ reap: false }));
   const now = deps.now ?? (() => new Date());

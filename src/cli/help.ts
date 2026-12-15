@@ -1403,15 +1403,6 @@ export async function cmdDocs(args: string[]): Promise<number> {
   return 0;
 }
 
-/** Human-facing summary table for `ashlr docs` discoverability surfaces. */
-export function renderAgentTable(): string {
-  const c = makeColors(isTty());
-  const w = Math.max(...AGENT_COMMANDS.map((x) => x.usage.length));
-  return AGENT_COMMANDS
-    .map((x) => `    ${c.cyan(pad(x.usage, w))}  ${c.dim(`[${x.safety}]`)} ${x.description}`)
-    .join('\n');
-}
-
 // ---------------------------------------------------------------------------
 // M32: topic-grouped help — `ashlr help [<topic>] [--search <term>] [--all]`
 // ---------------------------------------------------------------------------

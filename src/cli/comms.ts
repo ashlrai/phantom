@@ -35,7 +35,7 @@ import { listRequests, postRequest, readCommsQueue } from '../core/comms/request
 import { runCommsCycle } from '../core/comms/dispatch.js';
 import { registerCommsHandlers } from '../core/comms/handlers.js';
 import { runChangeDigest, readDigestState, type ChangeDigestResult } from '../core/comms/change-digest.js';
-import { LEGACY_BRIEFING_KIND, type CommsMigrationSummary } from '../core/comms/migrations.js';
+import { type CommsMigrationSummary } from '../core/comms/migrations.js';
 import { existsSync, readFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -113,13 +113,6 @@ function isDue(name: 'last-digest' | 'last-askvision', intervalHours: number): b
 async function sendDigest(opts: { nowMs?: number } = {}): Promise<ChangeDigestResult> {
   return runChangeDigest(opts);
 }
-
-/**
- * Wire kind of the pre-3.14 Leader briefing QUESTION (and the legacy
- * Strategist briefing). A persisted value — rows in requests.jsonl still
- * resolve through comms/handlers.ts — but nothing new is posted under it.
- */
-export const LEADER_BRIEFING_KIND = LEGACY_BRIEFING_KIND;
 
 /**
  * Where the newest Leader memo is on its way to Mason's phone:

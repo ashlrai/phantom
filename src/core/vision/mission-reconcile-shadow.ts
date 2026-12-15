@@ -74,11 +74,6 @@ export type MissionReconcileShadowHoldReason =
   | MissionReconcilePreviewHoldReason
   | 'no-ready-node';
 
-export type MissionReconcileShadowReason =
-  | 'would-create'
-  | MissionReconcileShadowHoldReason
-  | MissionReconcileShadowSkipReason;
-
 export interface MissionReconcileNormalizedSource {
   /** Missing is an authoritative empty source only when complete is true. */
   state: 'missing' | 'healthy' | 'degraded';

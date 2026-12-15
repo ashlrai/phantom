@@ -274,15 +274,6 @@ function computeLiveness(
   return result('stopped', false, null, `The daemon is not running.${lastTick}`);
 }
 
-/**
- * `running` as a surface should report it: the recorded flag only when
- * liveness cannot contradict it. `false` for a stale record, `null` when
- * nothing can be proven either way.
- */
-export function verifiedRunning(liveness: DaemonLivenessV1): boolean | null {
-  return liveness.alive;
-}
-
 export interface ClearStaleResult {
   ok: boolean;
   /** True when daemon.json was rewritten. */

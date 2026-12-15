@@ -292,15 +292,6 @@ export function recordOutcome(
   return registry;
 }
 
-/** The posterior a candidate would be sampled from right now (prior when absent). */
-export function posteriorFor(
-  registry: ReadonlyMap<string, ArmPosterior>,
-  ctx: BanditContext,
-  arm: ArmKey,
-): ArmPosterior {
-  return registry.get(contextualArmKey(arm, ctx)) ?? armPrior();
-}
-
 // ---------------------------------------------------------------------------
 // Thompson selection
 // ---------------------------------------------------------------------------
