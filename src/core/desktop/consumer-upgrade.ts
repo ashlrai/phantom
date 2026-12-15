@@ -275,7 +275,18 @@ export async function inspectConsumerDesktopUpgrade(input:ConsumerUpgradeDepende
       // that shows no grant blocks. No admission reader stays on the owner-confirmed
       // steps, because there is no grant evidence to contradict.
       if (admission && (admission.grantState === 'none' || !admission.active || !admission.grantId || !admission.envelopeDigest || !admission.surfaceDigest)) {
-        r.state = 'held'; r.reason = 'update-grant-unavailable'; return freeze(r);
+        r.state = 'held'; r.reason = 'update-grant-unavailable';
+        if (r.app.state === 'update-available') {
+          r.steps = [
+            'A signed desktop update is available but was not applied.',
+            host?.state === 'unsupported'
+              ? 'This host cannot drain unattended. Keep Phantom running until an owner can coordinate a manual maintenance window.'
+              : 'Keep Phantom running until an owner verifies update authorization.',
+            'Review local authority status before retrying. Stop alone does not resolve a missing or unverified grant.',
+            'Do not quit Phantom or replace the app while work is active or cannot be verified.',
+          ];
+        }
+        return freeze(r);
       }
     }
     try {await quiescence(a,r,options.apply);}catch(error) {if(options.apply)throw error;}
