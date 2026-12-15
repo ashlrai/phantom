@@ -24,8 +24,9 @@ export function parseRouterFeed(value: unknown): RouterFeed {
 
   const seen = new Set<string>();
   for (const job of feed.jobs) {
+    // The anchored pattern already refuses whitespace (JS `$` does not match before a trailing newline).
     if (typeof job?.jobId !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(job.jobId) ||
-        job.jobId.trim() !== job.jobId || !OUTCOMES.has(job.outcome) || seen.has(job.jobId.toUpperCase())) {
+        !OUTCOMES.has(job.outcome) || seen.has(job.jobId.toUpperCase())) {
       throw new Error('Invalid or duplicate router job');
     }
     seen.add(job.jobId.toUpperCase());
@@ -52,6 +53,7 @@ function summarize(template: string, jobs: RouterJob[]) {
   const merged = completed.filter(job => job.outcome === 'merged');
   const empty = completed.filter(job => job.outcome === 'empty').length;
   const incomplete = completed.filter(job => job.outcome === 'incomplete').length;
+  const failed = completed.filter(job => job.outcome === 'failed').length;
   const count = completed.length;
   const eligible = count >= MIN_COMPLETED;
   const rate = (observations: number) => count ? observations / count : null;
@@ -69,7 +71,7 @@ function summarize(template: string, jobs: RouterJob[]) {
 
   return {
     template, jobs: jobs.length, completed: count, pending: jobs.length - count,
-    merged: merged.length, empty, incomplete, mergeRate: rate(merged.length),
+    merged: merged.length, empty, incomplete, failed, mergeRate: rate(merged.length),
     emptyRate: rate(empty), incompleteRate: rate(incomplete), emptyOrIncompleteRate: rate(empty + incomplete),
     eligible, recommendation, tokens, mergedImpact,
     impactVersion: compatible ? merged[0]?.impact?.version ?? null : null,

@@ -112,4 +112,35 @@ describe('router template metrics', () => {
     expect(await cmdMetrics(['templates', '--stdin', '--json'], io)).toBe(2);
     expect(out.map(line => JSON.parse(line))).toEqual([{ error: 'Invalid router snapshot' }]);
   });
+
+  it('counts failed jobs as completed and reports them in JSON and text', async () => {
+    const rows = jobs('RQ-GUARD', ['failed', 'failed', 'failed', 'merged', 'empty']);
+    expect(rankTemplates(feed(rows)).templates[0]).toMatchObject({
+      completed: 5, merged: 1, empty: 1, incomplete: 0, failed: 3, mergeRate: 0.2,
+    });
+    const out: string[] = [];
+    const io = {
+      out: (line: string) => { out.push(line); }, err: (line: string) => { throw new Error(line); },
+      stdin: { async *[Symbol.asyncIterator]() { yield JSON.stringify(feed(rows)); } },
+    };
+    expect(await cmdMetrics(['templates', '--stdin'], io)).toBe(0);
+    expect(out.join('\n')).toContain('RQ-GUARD-*  1/5 merged, 1 empty, 0 incomplete, 3 failed, 0 pending');
+  });
+
+  it('sends human-mode refusals to stderr and keeps stdout empty', async () => {
+    for (const [argv, input] of [
+      [['templates', '--bogus'], ''],
+      [['templates', '--stdin'], 'PRIVATE INVALID JSON'],
+    ] as const) {
+      const out: string[] = [], err: string[] = [];
+      const io = {
+        out: (line: string) => { out.push(line); }, err: (line: string) => { err.push(line); },
+        stdin: { async *[Symbol.asyncIterator]() { yield input; } },
+      };
+      expect(await cmdMetrics([...argv], io)).toBe(2);
+      expect(out).toEqual([]);
+      expect(err).toHaveLength(1);
+      expect(err[0]).not.toContain('PRIVATE');
+    }
+  });
 });

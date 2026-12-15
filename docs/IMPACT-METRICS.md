@@ -198,7 +198,9 @@ letters, digits and hyphens. Families group by the first two segments for
 `RQ` and `LAND`, and the first segment for other jobs. IDs are matched
 case-insensitively. Invalid or duplicate records return exit 2.
 
-Pending jobs appear in counts and are excluded from rates. A family needs five
+Pending jobs appear in counts and are excluded from rates. Failed jobs count
+as completed and are reported per family (`failed`), but do not change the
+advisory flags. A family needs five
 completed jobs to rank. An empty rate above 30% flags `retire-or-rewrite`.
 Otherwise, a combined empty and incomplete rate above 30% flags `rewrite`.
 Both flags are advisory.
