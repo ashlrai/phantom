@@ -703,7 +703,7 @@ test('legacy completions without an execution host do not weight the worker’s 
   expect(f.plan()[0]).toMatchObject({ jobId: 'next', nodeId: 'peer' });
 });
 
-test('pool latency ignores legacy completions without a recorded execution host', () => {
+test('pool latency ignores legacy completions without a recorded execution host (2)', () => {
   const f = fixture();
   const worker = f.add('worker', { hostId: 'old-mac' });
   const nodes = new DriveNodes(f.store, { now: f.now });

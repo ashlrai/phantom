@@ -24,6 +24,9 @@ on:
     # Daily install smokes only. Distinct from the six-hour cron so the full
     # matrix can require that exact schedule and stay off this run.
     - cron: "17 11 * * *"
+    # Daily full-shard native coverage (macOS and Windows), independent of the
+    # release_pr classifier. Only the fast-windows and fast-macos jobs opt in.
+    - cron: "41 5 * * *"
   # Release-gate runs (Desktop release smoke + Release suites) are started by
   # release-prep.yml once per master sha and by Auto-tag on a tag, both via
   # workflow_dispatch release_gate=true. The old half-hour schedule duplicated
@@ -51,6 +54,10 @@ on:
         default: false
       windows_fast:
         description: Run the Windows Fast Gate regression suites and print their full diagnostics
+        type: boolean
+        default: false
+      autorevert_selftest:
+        description: Open an empty-commit auto-revert self-test pull request from master
         type: boolean
         default: false
 
@@ -94,25 +101,35 @@ jobs:
           SCRUB_SHA256: 5c865256e6809b7452ec6b9fbec1abf39bf01c351ed5a5d7b32d506f3d29d11a
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
           echo "${SCRUB_SHA256}  .github/tests/secret-shape/scrub.pl" | sha256sum --check --strict
-          if [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
-            echo "secret-shape base is missing" >&2
-            exit 1
-          fi
-          if [ -z "${BASE_SHA}" ]; then
-            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-              git fetch --no-tags --filter=blob:none --unshallow origin
-            fi
-            if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+          # A dispatch on a merge queue ref or a revert/ ref scans from the merge
+          # base with the default branch, never HEAD^1. Unresolved fails closed.
+          dispatch_base="$(node .github/scripts/ci-dispatch-base.mjs)"
+          if [ -n "${dispatch_base}" ]; then
+            base="${dispatch_base}"
+          else
+            if [ "${BASE_SHA}" = "0000000000000000000000000000000000000000" ]; then
               echo "secret-shape base is missing" >&2
               exit 1
             fi
-            BASE_SHA="$(git rev-parse "${HEAD_SHA}^")"
+            if [ -z "${BASE_SHA}" ]; then
+              if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                git fetch --no-tags --filter=blob:none --unshallow origin
+              fi
+              if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                echo "secret-shape base is missing" >&2
+                exit 1
+              fi
+              BASE_SHA="$(git rev-parse "${HEAD_SHA}^")"
+            fi
+            base="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")"
           fi
-          base="$(git merge-base "${BASE_SHA}" "${HEAD_SHA}")"
-          git diff --no-color --no-ext-diff "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
+          # --text also scans paths git would call binary (a NUL byte, or -diff or binary in .gitattributes); --no-textconv keeps the raw blob.
+          git diff --no-color --no-ext-diff --no-textconv --text "${base}" "${HEAD_SHA}" > "${RUNNER_TEMP}/candidate.diff"
           set +e
           perl .github/tests/secret-shape/scrub.pl --check --allow-fixtures < "${RUNNER_TEMP}/candidate.diff" > "${RUNNER_TEMP}/secret-shape.out" 2>&1
           code=$?
@@ -135,7 +152,7 @@ jobs:
     # its own deferred-quick behavior, so the fast path is keyed on the master
     # branch ref exactly.
     name: Quick typecheck
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -172,12 +189,16 @@ jobs:
       # Only the release-please PR may change the release version. A hand bump
       # still gets a tag and draft from auto-tag, but the release train refuses
       # it (release_message_mismatch) and it is never published (#4098, #4735).
-      # PR-only: the merge queue admits a PR after its PR checks pass.
+      # pull_request keeps its own SHAs. merge_group has no pull_request payload,
+      # so those expressions are empty and the check dies before git runs
+      # (run 49210292824). Push does not run this step and does not use
+      # github.event.before. The checkout is fetch-depth 1; the preceding
+      # "Fetch the candidate range" step already fetches this same base SHA.
       - name: Require release-please provenance for version bumps
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
           HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
@@ -321,7 +342,7 @@ jobs:
     # is a hard Merge Gate requirement while Quick stays advisory. The stable
     # check name is also read by Auto-tag on the exact tagged sha.
     name: Check generated files
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -399,7 +420,7 @@ jobs:
     # gate. It must still run and report on every fast event so Auto-tag and
     # the release gate can require it green on the exact sha.
     name: Check authority drift (hermetic)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -471,7 +492,7 @@ jobs:
     # same selection and unions the bounded fallback sample, so a red the PR
     # gate would see is visible on that commit.
     name: Fast gate (typecheck + affected tests)
-    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master')
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'push' && github.ref == 'refs/heads/master') || (github.event_name == 'workflow_dispatch' && (startsWith(github.ref, 'refs/heads/revert/') || startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')))
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
@@ -503,6 +524,9 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           BASE_REF: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
         run: node .github/scripts/ci-fetch-range.mjs
+      - name: Pin workflow_dispatch diff base to the parent commit
+        if: github.event_name == 'workflow_dispatch'
+        run: echo "ASHLR_CI_BASE_SHA=$(git rev-parse 'HEAD^')" >> "$GITHUB_ENV"
       # Keyed by the checked-out head, not the run id: an exact hit skips the
       # reparse, and restore-keys picks up the graph a master push published.
       # Save is best-effort. Fork pull requests have a read-only cache token,
@@ -744,6 +768,8 @@ jobs:
     outputs:
       lane: ${{ steps.lane.outputs.lane }}
       os_sensitive: ${{ steps.os.outputs.os_sensitive }}
+      release_pr: ${{ steps.os.outputs.release_pr }}
+      windows_install: ${{ steps.os.outputs.windows_install }}
       xplat_install: ${{ steps.paths.outputs.xplat_install }}
       release_gate: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate == true }}
       mac_slice: ${{ steps.mac.outputs.mac_slice }}
@@ -780,6 +806,7 @@ jobs:
         id: os
         env:
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
           ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: node .github/scripts/ci-os-paths.mjs
@@ -803,9 +830,11 @@ jobs:
   fast-windows-1:
     name: Fast gate (windows 1/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
-    timeout-minutes: 8
+    # 2x the measured full-suite shard p90 (622s). A pull request that only
+    # runs its affected shard finishes well inside this cap.
+    timeout-minutes: 21
     defaults:
       run:
         shell: bash
@@ -814,6 +843,9 @@ jobs:
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       CI_FAST_BAIL: '1'
       CI_SHARD: '1/2'
+      WINDOWS_FULL_SHARD: '1/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -822,7 +854,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -830,7 +862,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -838,12 +870,12 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Save dependency graph
-        if: github.event_name != 'workflow_dispatch' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule' && steps.dep_graph.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -851,20 +883,67 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       - name: Select affected tests
         id: select
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
+      - name: Decide whether this pull request shard has tests
+        id: work
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
+        run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
+      - name: Restore node_modules
+        id: modules
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Restore Windows build
+        id: dist
+        if: github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Build
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        run: npm run build
+      - name: Save Windows build
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Run affected tests (shard 1/2)
-        if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
+      - name: Run full Windows suite (shard 1/4)
+        if: needs.classify.outputs.release_pr == 'true' || github.event_name == 'schedule'
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+        run: |
+          mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
+          node scripts/test-ci.mjs "${files[@]}"
       - name: Run Windows regression suites (shard 1/2)
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -877,9 +956,9 @@ jobs:
   fast-windows-2:
     name: Fast gate (windows 2/2)
     needs: classify
-    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')
+    if: (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: windows-latest
-    timeout-minutes: 8
+    timeout-minutes: 21
     defaults:
       run:
         shell: bash
@@ -888,6 +967,9 @@ jobs:
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
       CI_FAST_BAIL: '1'
       CI_SHARD: '2/2'
+      WINDOWS_FULL_SHARD: '2/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -896,7 +978,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           persist-credentials: false
       - name: Fetch the candidate range
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -904,7 +986,7 @@ jobs:
         run: node .github/scripts/ci-fetch-range.mjs
       - name: Restore dependency graph
         id: dep_graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         continue-on-error: true
         uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
         with:
@@ -912,36 +994,84 @@ jobs:
           key: phantom-dep-graph-v2-${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           restore-keys: phantom-dep-graph-v2-
       - name: Update dependency graph
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-dep-graph.mjs update --out "$CI_DEP_GRAPH"
       - name: Select affected tests
         id: select
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name != 'workflow_dispatch' && github.event_name != 'schedule'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-select.mjs
       - name: Hash typecheck inputs
         id: inputs
-        if: github.event_name != 'workflow_dispatch'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         env:
           CI_DEP_GRAPH: ${{ runner.temp }}/dep-graph.json
         run: node .github/scripts/ci-fast-inputs.mjs plan
+      - name: Decide whether this pull request shard has tests
+        id: work
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
+        env:
+          WINDOWS_PLAN: ${{ runner.temp }}/fast-gate-plan.json
+        run: node .github/scripts/ci-windows-suite.mjs --affected
       - name: Set up Node.js 22
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: '22.22.3'
           cache: npm
+      - name: Restore node_modules
+        id: modules
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Restore Windows build
+        id: dist
+        if: github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Build
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        run: npm run build
+      - name: Save Windows build
+        if: (github.event_name == 'schedule' || steps.work.outputs.run == 'true' || needs.classify.outputs.release_pr == 'true') && steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
       - name: Core no-emit type check
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         env:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests (shard 2/2)
-        if: github.event_name != 'workflow_dispatch' && steps.select.outputs.mode != 'docs'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.work.outputs.run == 'true' && needs.classify.outputs.release_pr != 'true'
         run: node .github/scripts/ci-fast-run.mjs
+      - name: Run full Windows suite (shard 2/4)
+        if: needs.classify.outputs.release_pr == 'true' || github.event_name == 'schedule'
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+        run: |
+          mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
+          node scripts/test-ci.mjs "${files[@]}"
       - name: Run Windows regression suites (shard 2/2)
         if: github.event_name == 'workflow_dispatch'
         run: |
@@ -951,12 +1081,143 @@ jobs:
             node scripts/test-ci.mjs "${windows_tests[@]}"
           fi
 
+  fast-windows-3:
+    name: Fast gate (windows 3/4)
+    needs: classify
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
+    runs-on: windows-latest
+    timeout-minutes: 21
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINDOWS_FULL_SHARD: '3/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Restore Windows build
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Build
+        if: steps.dist.outputs.cache-hit != 'true'
+        run: npm run build
+      - name: Save Windows build
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Run full Windows suite (shard 3/4)
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+        run: |
+          mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
+          node scripts/test-ci.mjs "${files[@]}"
+
+  fast-windows-4:
+    name: Fast gate (windows 4/4)
+    needs: classify
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
+    runs-on: windows-latest
+    timeout-minutes: 21
+    defaults:
+      run:
+        shell: bash
+    env:
+      WINDOWS_FULL_SHARD: '4/4'
+      # Hosted Windows needs more than the 5s unit default on every fast-windows step.
+      ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js 22
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: '22.22.3'
+          cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Restore Windows build
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Build
+        if: steps.dist.outputs.cache-hit != 'true'
+        run: npm run build
+      - name: Save Windows build
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+      - name: Run full Windows suite (shard 4/4)
+        env:
+          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
+          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
+        run: |
+          mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
+          node scripts/test-ci.mjs "${files[@]}"
+
   fast-macos:
     name: Fast gate (macos)
     needs: classify
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true'
+    if: (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true') || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')
     runs-on: macos-latest
-    timeout-minutes: 8
+    # The daily macOS rotation slices, with the build, need more than the 8 minute release-PR cap.
+    timeout-minutes: ${{ github.event_name == 'schedule' && 30 || 8 }}
     env:
       ASHLR_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
       ASHLR_CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
@@ -1015,8 +1276,24 @@ jobs:
           PROJECTS: ${{ steps.inputs.outputs.projects }}
         run: node .github/scripts/ci-os-typecheck.mjs
       - name: Run affected tests
-        if: steps.select.outputs.mode != 'docs'
+        if: github.event_name != 'schedule' && steps.select.outputs.mode != 'docs'
         run: node .github/scripts/ci-fast-run.mjs
+      - name: Build for the daily macOS suites
+        if: github.event_name == 'schedule'
+        run: npm run build
+      - name: Run daily Mac rotation slice (general)
+        if: github.event_name == 'schedule' && needs.classify.outputs.mac_slice != ''
+        env:
+          MAC_SLICE: ${{ needs.classify.outputs.mac_slice }}
+        run: node .github/scripts/ci-mac-rotation.mjs run general
+      - name: Run daily Mac rotation slice (isolated)
+        if: github.event_name == 'schedule' && needs.classify.outputs.mac_slice != ''
+        env:
+          MAC_SLICE: ${{ needs.classify.outputs.mac_slice }}
+        run: node .github/scripts/ci-mac-rotation.mjs run isolated
+      - name: Clean disposable native launchd fixture
+        if: always() && github.event_name == 'schedule'
+        run: node scripts/cleanup-launchd-test.mjs
 
   install-smoke-linux:
     name: install smoke (linux)
@@ -1046,9 +1323,10 @@ jobs:
   install-smoke-windows:
     name: install smoke (windows)
     needs: classify
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.xplat_install == 'true')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || (github.event_name == 'pull_request' && needs.classify.outputs.release_pr == 'true')
     runs-on: windows-latest
-    timeout-minutes: 20
+    # 2x the measured p90 (1181s) of the install-and-build smoke.
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
@@ -1064,8 +1342,22 @@ jobs:
         with:
           node-version: '22.22.3'
           cache: npm
+      - name: Restore node_modules
+        id: modules
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install dependencies
+        if: steps.modules.outputs.cache-hit != 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Save node_modules
+        if: steps.modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
       - name: Install this commit and run phm --version
         run: node .github/scripts/ci-install-smoke.mjs commit
       - name: Install the published release and run phm --version
@@ -1074,7 +1366,7 @@ jobs:
   install-smoke-macos:
     name: install smoke (macos)
     needs: classify
-    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.xplat_install == 'true')
+    if: (github.event_name == 'schedule' && github.event.schedule == '17 11 * * *') || (github.event_name == 'workflow_dispatch' && inputs.install_smoke == true)
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
@@ -1118,7 +1410,7 @@ jobs:
   gate-windows:
     name: Gate (windows)
     if: always()
-    needs: [classify, fast-windows-1, fast-windows-2, install-smoke-windows]
+    needs: [classify, fast-windows-1, fast-windows-2, fast-windows-3, fast-windows-4, install-smoke-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -1130,7 +1422,7 @@ jobs:
       - name: Require Windows jobs
         env:
           GATE_NEEDS: ${{ toJSON(needs) }}
-          GATE_REQUIRED_JOBS: ${{ ((github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) || ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.classify.outputs.os_sensitive == 'true')) && 'fast-windows-1,fast-windows-2' || '' }}
+          GATE_REQUIRED_JOBS: ${{ (needs.classify.outputs.release_pr == 'true' || (github.event_name == 'schedule' && github.event.schedule == '41 5 * * *')) && 'fast-windows-1,fast-windows-2,fast-windows-3,fast-windows-4' || (github.event_name == 'workflow_dispatch' && inputs.windows_fast == true) && 'fast-windows-1,fast-windows-2' || '' }}
         run: node .github/scripts/ci-os-gate.mjs
 
   gate-macos:
@@ -1153,7 +1445,7 @@ jobs:
   site:
     name: Site PR (ecosystem)
     needs: classify
-    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'site' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -1190,7 +1482,7 @@ jobs:
     # leaves them for the full lane, which builds first. The Merge Gate still reports.
     name: Docs PR (docs-only)
     needs: classify
-    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'docs' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -1225,7 +1517,7 @@ jobs:
     needs: classify
     # Direct master pushes take the seconds-fast gate only; a push event whose
     # ref is a tag is the reusable M33 verify call and keeps the full matrix.
-    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && !(github.event_name == 'push' && github.ref == 'refs/heads/master') && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     # Node 22.15 is the hard minimum — install.sh and CONTRIBUTING.md both enforce it.
     # Ubuntu is the exhaustive authority, partitioned by Vitest's deterministic
     # file sharding so the full suite has margin below the hermetic hard cap.
@@ -1318,8 +1610,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Ubuntu authority 1/3 runs the complete web suite before its existing
     # thirty-minute backend wrapper, then verifies and uploads the original pack.
-    # Other matrix roles retain their existing twenty-five-minute outer limit.
-    timeout-minutes: ${{ matrix.label == 'ubuntu, authority 1/3' && 60 || 25 }}
+    # Ubuntu authority 2/3 and 3/3 run build (and on 3/3 typecheck, lint and
+    # docs, about six minutes) before the same thirty-minute wrapper, so their
+    # outer limit must cover the wrapper plus that preamble: at 25 minutes every
+    # full run from 2026-12-14 cancelled 3/3 mid-suite (test step 18-20 min) and
+    # 2/3 twice, before the wrapper's own cap or any test could report.
+    # Windows portability roles retain their twenty-five-minute outer limit.
+    timeout-minutes: ${{ matrix.label == 'ubuntu, authority 1/3' && 60 || matrix.os == 'ubuntu-latest' && 40 || 25 }}
     env: &node_ci_environment
       ASHLR_VITEST_TEST_TIMEOUT_MS: ${{ matrix.os == 'windows-latest' && '30000' || '5000' }}
       ASHLR_RUN_NATIVE_LAUNCHD_TEST: ${{ matrix.native_launchd || '0' }}
@@ -1377,8 +1674,25 @@ jobs:
           done
           echo "TMPDIR=$private_tmp" >> "$GITHUB_ENV"
 
+      - name: Restore Windows node_modules
+        id: win_modules
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
       - name: Install dependencies
+        if: runner.os != 'Windows' || steps.win_modules.outputs.cache-hit != 'true'
         run: npm ci
+
+      - name: Save Windows node_modules
+        if: runner.os == 'Windows' && steps.win_modules.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       # Check publication contracts once, before the producer's build. Every
       # module still runs in the exhaustive Ubuntu and Mac qualification.
@@ -1414,12 +1728,29 @@ jobs:
         # src/core/local-eval/memory-benchmark-floors.ts or any pack goes over its budget.
         run: npm run --silent bench:memory -- --check > /dev/null
 
+      - name: Restore Windows build
+        id: win_dist
+        if: runner.os == 'Windows'
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
+
       - name: Build
+        if: runner.os != 'Windows' || steps.win_dist.outputs.cache-hit != 'true'
         run: npm run build
         env:
           # tsc + vite exceed the default old-space ceiling on 7GB macOS runners (exit 134);
           # a ceiling, not a reservation, so Linux/Windows are unaffected.
           NODE_OPTIONS: --max-old-space-size=5120
+
+      - name: Save Windows build
+        if: runner.os == 'Windows' && steps.win_dist.outputs.cache-hit != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
 
       # Save all generated bytes immediately after the successful build, before
       # tests can touch dist. Pack smoke later checks this exact same-job snapshot.
@@ -1569,7 +1900,7 @@ jobs:
     # general Mac matrix, so waiting on mac-isolated only added a second Mac
     # queue wait to every PR.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: CI (Node 22, ${{ matrix.label }})
     strategy:
       fail-fast: false
@@ -1613,7 +1944,7 @@ jobs:
     # partition runs on every master push, reusable workflow_call runs and any PR
     # labelled `ci:full-mac`. Merge-queue commits defer it like PRs: the master
     # push that follows the queue still runs it.
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Mac exhaustive (${{ matrix.shard }}/4)
     runs-on: macos-15
     # Complete single-worker partitions measured 60–65 minutes. Match the
@@ -1702,7 +2033,7 @@ jobs:
 
   mac-isolated:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Mac exhaustive (isolated)
     runs-on: macos-15
     timeout-minutes: 30
@@ -1788,7 +2119,7 @@ jobs:
     # Own checkout and fixtures remain independent evidence. Queues with the
     # isolated lane rather than after it, so a PR waits on one Mac queue, not two.
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     runs-on: macos-latest
     timeout-minutes: 20
     # Full-audit FIFO pools are shared across runs; release jobs use other groups.
@@ -1989,7 +2320,7 @@ jobs:
 
   windows-service-authority:
     needs: classify
-    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *')
+    if: needs.classify.outputs.lane == 'full' && github.event_name != 'push' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && needs.classify.outputs.release_gate != 'true' && (github.event_name != 'schedule' || github.event.schedule == '17 */6 * * *') && !startsWith(github.ref, 'refs/heads/revert/') && !startsWith(github.ref, 'refs/heads/gh-readonly-queue/master/pr-')
     name: Windows service authority (Server 2022)
     runs-on: windows-2022
     timeout-minutes: 15
@@ -2072,19 +2403,27 @@ jobs:
           MG_BASE: ${{ github.event.merge_group.base_sha }}
           PUSH_BEFORE: ${{ github.event.before }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          REF_NAME_FULL: ${{ github.ref }}
         run: |
           set -euo pipefail
+          # A dispatch on a merge queue ref or a revert/ ref scans from the merge
+          # base with the default branch, never HEAD^1. Unresolved fails closed.
+          dispatch_base="$(node .github/scripts/ci-dispatch-base.mjs)"
           case "$EVENT_NAME" in
             pull_request) base="$(git merge-base "$PR_BASE" "$HEAD_SHA")" || base="" ;;
             merge_group|push) base="$(node .github/scripts/ci-fetch-range.mjs scan-base)" || base="" ;;
             *)
-              if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-                git fetch --no-tags --filter=blob:none --unshallow origin
-              fi
-              if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-                base=""
+              if [ -n "$dispatch_base" ]; then
+                base="$dispatch_base"
               else
-                base="$(git rev-parse "${HEAD_SHA}^" 2>/dev/null || true)"
+                if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                  git fetch --no-tags --filter=blob:none --unshallow origin
+                fi
+                if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+                  base=""
+                else
+                  base="$(git rev-parse "${HEAD_SHA}^" 2>/dev/null || true)"
+                fi
               fi
               ;;
           esac
@@ -2188,8 +2527,15 @@ jobs:
           // Direct master pushes take the same seconds-fast gate as PRs; a push
           // event carrying a TAG ref is the reusable M33 verify call and keeps
           // its full-lane requirement.
+          // Expressions have no regex: job conditions use the master/pr- prefix, so the
+          // exact merge queue ref is enforced here and in the secret scans. A ref
+          // under gh-readonly-queue/ that is not gh-readonly-queue/master/pr-N-<sha>
+          // fails the gate.
+          const queueRef = /^refs\/heads\/gh-readonly-queue\/master\/pr-[1-9][0-9]*-[0-9a-f]{40}$/.test(process.env.REF ?? '');
+          if (process.env.EVENT_NAME === 'workflow_dispatch' && (process.env.REF ?? '').startsWith('refs/heads/gh-readonly-queue/') && !queueRef) throw new Error('Invalid merge queue ref');
+          const revertDispatch = process.env.EVENT_NAME === 'workflow_dispatch' && ((process.env.REF ?? '').startsWith('refs/heads/revert/') || queueRef);
           const masterPush = process.env.EVENT_NAME === 'push' && process.env.REF === 'refs/heads/master';
-          const fast = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
+          const fast = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush || revertDispatch;
           const release = jobs.classify.outputs?.release_gate === 'true';
           const masterRef = process.env.REF === 'refs/heads/master';
           const taggedRef = /^refs\/tags\/v\d+\.\d+\.\d+$/.test(process.env.REF ?? '');
@@ -2215,10 +2561,11 @@ jobs:
           // deliberately off Merge Gate needs; Auto-tag and the release gate
           // read it from the exact sha instead.
           // RQ-CI-FASTGATE-2: fast-gate (typecheck plus affected tests) is a
-          // hard requirement on pull_request, merge_group, and a direct master
-          // push. Tag pushes, the schedule, and dispatch skip it. It does not
-          // replace clean-tree, secret-shape or secret-scan.
-          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush;
+          // hard requirement on pull_request, merge_group, a direct master
+          // push, and a workflow_dispatch of refs/heads/revert/ so a
+          // GITHUB_TOKEN revert pull request gets the same check names.
+          // Tag pushes, the schedule, and any other dispatch skip it.
+          const fastGate = process.env.EVENT_NAME === 'pull_request' || process.env.EVENT_NAME === 'merge_group' || masterPush || revertDispatch;
           const chosen = release ? ['release-build'] : fastGate ? ['clean-tree', 'fast-gate'] : fast ? ['clean-tree'] : selected;
           const advisory = fast && !release ? ['quick'] : [];
           const excluded = ['quick', 'clean-tree', 'fast-gate', ...lanes].filter((name) => !chosen.includes(name) && !advisory.includes(name));
@@ -2550,3 +2897,59 @@ jobs:
           gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/workflows/auto-tag.yml/dispatches" --input - <<EOF
           {"ref":"master","inputs":{"sha":"${GITHUB_SHA}"}}
           EOF
+
+  # Final job of this workflow. It runs only after Merge Gate fails on a
+  # push to master. The built-in GITHUB_TOKEN opens the revert pull request,
+  # enables auto-merge, approves the action_required pull_request runs that
+  # GitHub holds for a bot-opened pull request, waits for the required checks,
+  # and calls enqueuePullRequest if auto-merge has not queued it. No admin
+  # merge, force-push, or push to master.
+  autorevert:
+    name: Auto-revert red master
+    needs: [merge-gate]
+    if: ${{ failure() && github.event_name == 'push' && github.ref == 'refs/heads/master' && needs.merge-gate.result == 'failure' }}
+    concurrency:
+      group: autorevert-${{ github.sha }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Revert the failed master commit
+        env:
+          AUTOREVERT_MODE: revert
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/autorevert.mjs
+
+  # Manual proof of the same pipeline. An empty commit is pushed to
+  # revert/selftest-<run_id>, then settled as above. A workflow_dispatch run
+  # on that branch does not count toward the pull request, so none is made.
+  autorevert-selftest:
+    name: Auto-revert selftest
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.autorevert_selftest == true && github.ref == 'refs/heads/master' }}
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Open the empty-commit self-test pull request
+        env:
+          AUTOREVERT_MODE: selftest
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci/autorevert.mjs

@@ -1938,6 +1938,20 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "pattern": "^(local|own_[a-f0-9]{32})$",
           "type": "string",
         },
+        "provider": {
+          "enum": [
+            "phantom",
+            "devin-cloud",
+            "devin-desktop",
+            "codex",
+            "claude",
+            "cursor",
+            "grok",
+            "ollama",
+            "omlx",
+          ],
+          "type": "string",
+        },
       },
       "type": "object",
     },
@@ -5155,6 +5169,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "description": "<description>",
           "type": "string",
         },
+        "claimable": {
+          "description": "<description>",
+          "type": "boolean",
+        },
         "claims": {
           "description": "<description>",
           "type": "boolean",
@@ -5198,6 +5216,10 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
           "maximum": 512,
           "minimum": 1,
           "type": "integer",
+        },
+        "open": {
+          "description": "<description>",
+          "type": "boolean",
         },
         "owner": {
           "description": "<description>",
@@ -7489,6 +7511,7 @@ exports[`native MCP tool inventory > preserves the complete input schema contrac
             "thread-hops",
             "thread-receipts",
             "tasks",
+            "capacity",
           ],
           "type": "string",
         },

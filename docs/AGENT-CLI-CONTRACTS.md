@@ -281,7 +281,11 @@ its slot target as the dispatcher last reported them, and `source` names the
 reader behind the usage reading; each is `null` when not reported. `scopes`
 lists per-model windows (`id`, `usedPct`, `resetAt`, `hoursLeft`) beside the
 pool's own: it is empty unless the pool's reading is current, and a scope whose
-own reset has passed has `usedPct: null`. These fields were added to `pools.v1`
+own reset has passed has `usedPct: null`. `burnTargetPctPerHour` is what is left
+over the hours to the reset (the pace that ends the window at about 100%), `null`
+when usage or the reset is unknown; `wasteAlert` is `true` when a current reading
+projects more than 10% unused at the reset, and `false` otherwise, including when
+the projection is unknown. These fields were added to `pools.v1`
 without a version change; a reader must treat an absent one as unknown. `gaps`
 lists what the view cannot see. Exit 0 with
 JSON on stdout, 2 on an unknown flag.
@@ -290,6 +294,12 @@ The `window-average` burn and unused-at-reset projection are anchored to the
 reading's capture time, not the request time: a request cannot create a new usage
 observation. They use unrounded values; rounding is for output only. The hours-left
 countdown, time marker, and freshness checks still use the request time.
+
+`phm pools --watch [--interval <seconds>] [--json]` re-reads the same view every
+interval (default 30 s, 5 to 3600) until SIGINT or SIGTERM, then exits 0. With
+`--json` each frame is one `pools.v1` object on its own line (NDJSON); a frame that
+could not be read is `{"schema":"pools.watch.error.v1","at","error"}` and the watch
+carries on. A bad interval or an unknown flag exits 2 before any frame.
 
 `phm pools spenddown` is the chart view of the same rows
 ([`pools-spenddown.ts`](../src/core/fleet/pools-spenddown.ts), `GET
@@ -314,6 +324,7 @@ draw only this JSON.
 ```sh
 phm pools
 phm pools --text
+phm pools --watch --json
 phm pools spenddown
 phm pools spenddown --text
 ```

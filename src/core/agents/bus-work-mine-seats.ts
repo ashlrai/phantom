@@ -261,9 +261,9 @@ export async function readBusWorkMineSeats(agent: string, options: BusWorkMineOp
  * and the synchronous peer/trail store reads, merged into one
  * `BusWorkMineResult`. An invalid agent or job ref fails fast through
  * `readBusWorkMine` before any async section read runs. The forum read is
- * a single store file and always runs; the peer and trail reads are
- * bounded store scans and always run; the agent-session census is a
- * bounded session-log fold and always runs — it is fleet-wide pending
+ * always included and consults the work feed for claim-key filters.
+ * The peer and trail reads are bounded store scans and always run. The
+ * agent-session census is a bounded session-log fold and always runs — it is fleet-wide pending
  * work like `sessions`/`subagents`, not seat-scoped, so
  * `options.includeSeats === false` does not skip it (that flag exists to
  * skip the seat plan's expensive quota/coordination reads, which the

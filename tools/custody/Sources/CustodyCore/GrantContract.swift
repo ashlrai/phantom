@@ -51,7 +51,7 @@ public enum GrantContract {
 
   // --- STANDING_GRANT_KEYS (exact key set per object level) ---------------
   public static let keysEnvelope = ["payload", "signature"]
-  public static let keysGrant = ["v", "grantId", "grantSeq", "keyId", "issuedAt", "expiresAt", "hostBinding", "authoritySurfaceDigest", "repos", "merge", "spend", "engines", "leader", "conductorGoals", "rollout", "websitePublication"]
+  public static let keysGrant = ["v", "grantId", "grantSeq", "keyId", "issuedAt", "expiresAt", "hostBinding", "authoritySurfaceDigest", "surfacePolicy", "repos", "merge", "spend", "engines", "leader", "conductorGoals", "rollout", "websitePublication"]
   public static let keysWebsitePublication = ["profile", "profileDigest", "mode"]
   public static let keysRepo = ["nameWithOwner", "stage", "enforcement", "maxRisk", "maxMergesPerDay"]
   public static let keysMerge = ["maxFiles", "maxLines", "selfRepo", "volumePolicy"]
@@ -63,7 +63,7 @@ public enum GrantContract {
   public static let keysStageRepo = ["nameWithOwner", "stage"]
   public static let keysCriteria = ["minMerges", "minPostMergeGreenPct", "maxRevertRatePct", "minHours", "maxSandboxViolations", "reserveBreaches"]
   // STANDING_GRANT_OPTIONAL_KEYS
-  public static let optionalKeysGrant = ["websitePublication"]
+  public static let optionalKeysGrant = ["surfacePolicy", "websitePublication"]
   public static let optionalKeysMerge = ["volumePolicy"]
   public static let optionalKeysSeat = ["maxSessionWindowPercent"]
 
@@ -78,6 +78,11 @@ public enum GrantContract {
   // dispatch lane. Reported by `status.grantEngines` so the TS side drafts it
   // only for a helper that signs it.
   public static let fleetEngines = ["local", "grok-cli", "claude-cli", "codex", "devin"]
+  // GRANT_SURFACE_POLICIES (types.ts): how a grant follows authority-code changes.
+  public static let grantSurfacePolicies = ["signed-release"]
+  // Reported by `status.grantFeatures` (helper 1.4.0): `durable` = expiresAt
+  // may be null (valid until revoked), `signed-release` = surfacePolicy.
+  public static let grantFeatures = ["durable", "signed-release"]
   /// Historical Devin seat prefix. Explicit Leader roles are valid; judges require independent family evidence.
   public static let producerOnlySeatPrefix = "devin"
   public static let leaderGrantClasses = ["A", "B"]

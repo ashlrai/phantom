@@ -10,7 +10,7 @@ import { createFleetRunsApi } from '../src/core/verse/fleet-runs-api.js';
 import { VERSE_FLEET_RUNS_PATH } from '../src/core/verse/fleet-runs-types.js';
 import type { VerseApiContext } from '../src/core/verse/verse-api.js';
 
-it('persists healthy merge observations once and isolates private ledger failures', async () => {
+it('persists healthy merge observations once and isolates private ledger failures [intent-snapshot-recovery-09spq1]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'intent-snapshot-'));
   try {
     const at = '2026-01-01T00:00:00.000Z';

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { collectAgentRoster, parseRosterViewOptions, projectRosterView, selectAgentRoster,
-  type AgentRosterDeps, type RosterSession } from '../src/core/fleet/agent-roster.js';
+import { collectAgentRoster, parseRosterViewOptions, projectRosterView, scopeAgentRosterProvider, selectAgentRoster,
+  type AgentRoster, type AgentRosterDeps, type RosterSession, type RosterSourceId } from '../src/core/fleet/agent-roster.js';
 import { runAgentsRosterCli } from '../src/cli/agents-roster.js';
 import { parseFleetAgentRosterArgs, selectFleetAgentRoster } from '../src/mcp/fleet-agent-roster.js';
 
@@ -79,9 +79,48 @@ describe('M2-4 reduced multi-owner roster', () => {
   });
   it('M2-4 selectors reject malformed principals, caller roots and conflicting views', () => {
     for (const input of [{ principal: 'owner-b' }, { principal: 'local', allOwners: true },
-      { allOwners: 'true' }, { root: '/tmp/fixture' }]) {
+      { allOwners: 'true' }, { root: '/tmp/fixture' }, { provider: 'not-a-source' }, { provider: 7 }]) {
       expect(parseRosterViewOptions(input)).toBeNull();
       expect(parseFleetAgentRosterArgs(input)).toBeNull();
     }
+    expect(parseRosterViewOptions({ provider: 'claude' })).toEqual({ provider: 'claude' });
+  });
+  it('provider narrows only the probed session lists — members, claims and source health stay whole', async () => {
+    const roster = await collectAgentRoster(harness());
+    const sess = (provider: RosterSourceId, id: string): RosterSession => ({
+      provider, sessionId: id, title: null, state: 'running', ownership: null,
+      claims: [], lastActivity: null, blockers: [],
+    });
+    const claude = sess('claude', 'claude-1'), codex = sess('codex', 'codex-1');
+    roster.sessions.push(claude, codex);
+    for (const [source, session] of [['claude', claude], ['codex', codex]] as const) {
+      const entry = roster.sources.find(row => row.source === source)!;
+      entry.availability = 'known'; entry.ok = true; entry.error = null;
+      entry.sessions.push(session);
+    }
+    // Detailed local view: only the claude session survives; claims and the
+    // nine source health reports are untouched.
+    const local = selectAgentRoster(roster, { provider: 'claude' }) as AgentRoster;
+    expect(local.sessions.map(row => [row.provider, row.sessionId])).toEqual([['claude', 'claude-1']]);
+    expect(local.claims).toEqual(roster.claims);
+    expect(local.sources).toHaveLength(roster.sources.length);
+    expect(local.sources.every(source => source.sessions.every(row => row.provider === 'claude'))).toBe(true);
+    // The reduced allOwners view keeps the provider-agnostic external member row.
+    expect(selectAgentRoster(roster, { provider: 'claude', allOwners: true })).toHaveLength(2);
+    // The fleet provider-only path narrows the full roster without the local
+    // principal narrowing — the external member stays exactly as the default read reports it.
+    const fleet = selectFleetAgentRoster(roster, { provider: 'claude' }) as AgentRoster;
+    expect(fleet.sessions.map(row => row.provider)).toEqual(['claude']);
+    expect(fleet.members).toEqual(roster.members);
+    expect(fleet.claims).toEqual(roster.claims);
+    expect(scopeAgentRosterProvider(roster, undefined)).toBe(roster);
+  });
+  it('CLI --provider reaches the same narrowed view and refuses an unknown source', async () => {
+    const output: string[] = [], errors: string[] = [];
+    expect(await runAgentsRosterCli(['--provider', 'claude', '--json'], text => output.push(text), text => errors.push(text), harness())).toBe(0);
+    const view = JSON.parse(output[0]!) as AgentRoster;
+    expect(view.sessions.every(row => row.provider === 'claude')).toBe(true);
+    expect(view.sources).toHaveLength(9);
+    expect(await runAgentsRosterCli(['--provider', 'not-a-source'], text => output.push(text), text => errors.push(text), harness())).toBe(2);
   });
 });

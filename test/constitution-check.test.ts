@@ -96,7 +96,7 @@ describe('repository and CLI', () => {
     expect(await cmdConstitution(['check', '--root', root, '--json'])).toBe(1);
     expect(JSON.parse(String(log.mock.calls[0][0]))).toEqual({ ok: false, error: 'unreadable constitution' });
   });
-  it.each([[], ['unknown'], ['check', '--root'], ['check', '--bogus']])('rejects bad usage %j', async (...args) => {
+  it.each([[], ['unknown'], ['check', '--root'], ['check', '--bogus']])('rejects bad usage %j (row %#)', async (...args) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await cmdConstitution(args as string[])).toBe(2);
   });

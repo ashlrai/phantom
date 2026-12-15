@@ -38,6 +38,7 @@ import {
   RETRO_FAILURE_KINDS,
   type KnowledgeDecisionRequest,
   type KnowledgeNoteV1,
+  type KnowledgeScope,
   type KnowledgeTrialSummary,
   type LessonsCauseRow,
   type LessonsStateV1,
@@ -307,4 +308,124 @@ export async function buildLessonsState(nowMs: number, windowDays = 30): Promise
     playbook,
     sweptAt: sweep.sweptAt,
   };
+}
+
+// ---------------------------------------------------------------------------
+// CLI report (`phm improve knowledge`)
+// ---------------------------------------------------------------------------
+
+/** Note rows one report section shows before summarizing the remainder. */
+export const LESSONS_STATE_LINES_DEFAULT_LIMIT = 20;
+const LESSONS_STATE_LINES_HARD_MAX = 200;
+/** Causes and playbook veto lessons listed before an ellipsis line. */
+const LESSONS_STATE_CAUSES_SHOWN = 6;
+const LESSONS_STATE_PLAYBOOK_SHOWN = 10;
+/** One-line note text cap so a long lesson never floods the report. */
+const LESSONS_STATE_TEXT_CHARS = 140;
+
+export interface LessonsStateLinesOptions {
+  /** Most approved and most pending note rows each (default 20, hard-capped). */
+  limit?: number;
+}
+
+function lessonsScopeSummary(scope: KnowledgeScope): string {
+  const repo = scope.repo ?? 'any-repo';
+  const paths = scope.pathGlobs.length > 0 ? scope.pathGlobs.join(',') : 'any-path';
+  const kinds = scope.taskKinds.length > 0 ? scope.taskKinds.join(',') : 'any-kind';
+  return `${repo} ${paths} ${kinds}`;
+}
+
+function lessonsOneLine(text: string, max = LESSONS_STATE_TEXT_CHARS): string {
+  const one = text.replace(/\s+/g, ' ').trim();
+  return one.length > max ? `${one.slice(0, max - 1)}…` : one;
+}
+
+/**
+ * Sparse exact tallies → `merged=5 rejected=2` style fragments. `runs`/`joined`
+ * are always exact observations of the retained window; the terminal and
+ * realized maps exist only once a note reaches the join floor, so their
+ * absence is unknown — the line omits them rather than printing zeros.
+ */
+function lessonsTallyFragment(tally: object | undefined): string {
+  return Object.entries(tally ?? {})
+    .map(([k, n]) => (typeof n === 'number' && n > 0 ? `${k}=${n}` : null))
+    .filter((s): s is string => s !== null)
+    .join(' ');
+}
+
+function lessonsOutcomesFragment(o: KnowledgeNoteV1['outcomes']): string | null {
+  if (o === undefined) return null;
+  const parts = [`runs=${o.runs}`, `joined=${o.joined}`];
+  const terminal = lessonsTallyFragment(o.outcomes);
+  if (terminal !== '') parts.push(`terminal[${terminal}]`);
+  const realized = lessonsTallyFragment(o.realized);
+  if (realized !== '') parts.push(`realized[${realized}]`);
+  return parts.join(' ');
+}
+
+function lessonsTrialFragment(t: KnowledgeNoteV1['trial']): string | null {
+  if (t === undefined) return null;
+  const delta = t.delta === null ? 'delta=?' : `delta=${t.delta >= 0 ? '+' : ''}${t.delta.toFixed(2)}`;
+  return `trial ${t.verdict} ${delta}`;
+}
+
+function lessonsNoteLines(n: KnowledgeNoteV1, indent: string): string[] {
+  const out = [`${indent}${n.id}  hits=${n.hits} last=${n.lastHitAt ?? 'never'}  seen=${n.seen}  ${lessonsScopeSummary(n.scope)}`];
+  const outcomes = lessonsOutcomesFragment(n.outcomes);
+  if (outcomes !== null) out.push(`${indent}  outcomes: ${outcomes}`);
+  const trial = lessonsTrialFragment(n.trial);
+  if (trial !== null) out.push(`${indent}  ${trial}`);
+  out.push(`${indent}  ${lessonsOneLine(n.text)}`);
+  return out;
+}
+
+/**
+ * Render a LessonsStateV1 (buildLessonsState) as human-readable lines — the
+ * same projection GET /api/verse/learning/lessons serves, for
+ * `phm improve knowledge`. Pure: no I/O, no clock. Absent evidence stays
+ * absent — an unreadable trajectory join omits the outcome tallies rather
+ * than printing zeros, and an unmeasured holdout prints "not measured"
+ * rather than a verdict. `retros` is reported as a retained count only;
+ * `causes` already summarizes the recurring failures they carry.
+ */
+export function lessonsStateLines(state: LessonsStateV1, opts: LessonsStateLinesOptions = {}): string[] {
+  const limit = Math.max(1, Math.min(opts.limit ?? LESSONS_STATE_LINES_DEFAULT_LIMIT, LESSONS_STATE_LINES_HARD_MAX));
+  const lines: string[] = [];
+  lines.push(`learned knowledge — window ${state.windowDays}d · swept ${state.sweptAt ?? 'never'} · ${state.retros.length} retros retained`);
+  const kinds = lessonsTallyFragment(state.endKinds);
+  if (kinds !== '') lines.push(`end kinds: ${kinds}`);
+  if (state.causes.length > 0) {
+    lines.push('recurring causes:');
+    for (const c of state.causes.slice(0, LESSONS_STATE_CAUSES_SHOWN)) {
+      lines.push(`  ${c.code} ×${c.count} — ${c.label}`);
+    }
+    if (state.causes.length > LESSONS_STATE_CAUSES_SHOWN) {
+      lines.push(`  … ${state.causes.length - LESSONS_STATE_CAUSES_SHOWN} more`);
+    }
+  }
+  const k = state.knowledge;
+  lines.push(`knowledge: pending=${k.pending.length} approved=${k.approved.length} rejected=${k.rejected} · approvedBytes=${k.approvedBytes} / capBytes=${k.capBytes}`);
+  if (k.trial !== undefined) {
+    const overall = k.trial.overall;
+    const delta = overall.delta === null ? 'delta=?' : `delta=${overall.delta >= 0 ? '+' : ''}${overall.delta.toFixed(2)}`;
+    lines.push(`trial (cloud holdout ${Math.round(k.trial.holdout * 100)}%): ${overall.verdict} ${delta} · served=${overall.served.tasks} holdout=${overall.holdout.tasks}`);
+  } else {
+    lines.push('trial: not measured (the task store or revert evidence was unreadable, or no finished run has been eligible)');
+  }
+  const approvedShown = k.approved.slice(0, limit);
+  lines.push(`approved notes (${k.approved.length}${k.approved.length > approvedShown.length ? `, showing ${approvedShown.length}` : ''}):`);
+  for (const n of approvedShown) lines.push(...lessonsNoteLines(n, '  '));
+  const pendingShown = k.pending.slice(0, limit);
+  lines.push(`pending notes (${k.pending.length}${k.pending.length > pendingShown.length ? `, showing ${pendingShown.length}` : ''}):`);
+  for (const n of pendingShown) lines.push(...lessonsNoteLines(n, '  '));
+  if (state.playbook.length > 0) {
+    lines.push(`playbook veto lessons (${state.playbook.length}):`);
+    for (const p of state.playbook.slice(0, LESSONS_STATE_PLAYBOOK_SHOWN)) {
+      lines.push(`  - ${lessonsOneLine(p.text)} (hits=${p.hits})`);
+    }
+    if (state.playbook.length > LESSONS_STATE_PLAYBOOK_SHOWN) {
+      lines.push(`  … ${state.playbook.length - LESSONS_STATE_PLAYBOOK_SHOWN} more`);
+    }
+  }
+  return lines;
 }

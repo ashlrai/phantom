@@ -23,12 +23,18 @@ def supervise(command, marker, cap=WALL_CAP_S):
     try:
         code = child.wait(timeout=cap)
     except subprocess.TimeoutExpired:
-        # SIGKILL avoids an unbounded termination grace period. Children share the
-        # launcher's session unless the host launcher deliberately detaches them.
+        # Give the engine guard a bounded opportunity to kill the nested group
+        # before cutting off the launcher's own group. Keep the leader unreaped
+        # so its process group ID stays reserved during both signals.
         try:
+            os.killpg(child.pid, signal.SIGUSR1)
+            time.sleep(0.25)
             os.killpg(child.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # Darwin reports EPERM when this group has only exited members.
+            child.wait(timeout=1)
         child.wait()
         Path(marker).write_text(json.dumps({"reason": "timeout", "wall_s": round(time.monotonic() - started, 3),
                                            "wall_cap_s": cap}) + "\n")

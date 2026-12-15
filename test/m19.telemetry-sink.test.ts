@@ -903,7 +903,7 @@ describe('native OTLP cost (1h cache writes priced separately)', () => {
   it.each([
     [{ cache_creation_tokens: 1_000_000, cache_creation_1h: 400_000 }, 'fills 5m'],
     [{ cache_creation_tokens: 1_000_000, cache_creation_5m: 600_000 }, 'fills 1h'],
-  ])('backfills the omitted lifetime from the merged remainder (%s)', (usage) => {
+  ])('backfills the omitted lifetime from the merged remainder (%s) (row %#)', (usage) => {
     expect(receivedCostUsd(span(usage as ReceivedOtelSpan['usage'])))
       .toBeCloseTo(claudeIn(600_000) * 1.25 + claudeIn(400_000) * 2.0, 10);
   });

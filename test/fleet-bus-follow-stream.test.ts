@@ -1284,7 +1284,7 @@ it('filters the CLI stream by --id and --in-reply-to', async () => {
   expect(rows.at(-1)).toEqual({ type: 'checkpoint', cursor: 3, skipped: 0 });
 });
 
-it('ends --until-reply \'replied\' on the first page that emits the awaited reply', async () => {
+it('ends --until-reply \'replied\' on the first page that emits the awaited reply [fleet-bus-follow-stream]', async () => {
   post('request');
   post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
   post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
@@ -1334,7 +1334,7 @@ it('settles delivery of a reply page that starts before the deadline', async () 
   expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
 });
 
-it('expires --until-reply when the awaited reply never arrives inside the window', async () => {
+it('expires --until-reply when the awaited reply never arrives inside the window [fleet-bus-follow-stream]', async () => {
   post('request');
   post('noise', 'worker-a', { body: { inReplyTo: 'other', text: 'ack' } });
   const { records, pending, expire } = follow({ inReplyTo: 'request', untilReply: true });
@@ -1346,7 +1346,7 @@ it('expires --until-reply when the awaited reply never arrives inside the window
   expect(records.at(-1)).toEqual({ type: 'checkpoint', cursor: 2, skipped: 0 });
 });
 
-it('rejects --until-reply without --in-reply-to as an invalid request', async () => {
+it('rejects --until-reply without --in-reply-to as an invalid request [fleet-bus-follow-stream]', async () => {
   post('reply', 'worker-a', { body: { inReplyTo: 'request', text: 'ack' } });
   const { records, pending } = follow({ untilReply: true });
   const result = await pending;

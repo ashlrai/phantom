@@ -35,7 +35,7 @@ it('cmdApp steer --json prints one object and exits 0', async () => {
   expect(JSON.parse(log.mock.calls[0]![0] as string)).toMatchObject({ ok: true, status: 'accepted', channel: 'cli' });
 });
 
-it.each([['steer', '--text', '--json'], ['steer', '--json', '--text', '--text']])('rejects a missing text value without writing (%j)', async (...args) => {
+it.each([['steer', '--text', '--json'], ['steer', '--json', '--text', '--text']])('rejects a missing text value without writing (%j) (row %#)', async (...args) => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   expect(await cmdApp(args, { runsDir: dir })).toBe(2);
   expect(readdirSync(dir)).toEqual([]);

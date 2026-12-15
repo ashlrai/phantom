@@ -105,7 +105,9 @@ function help(): void {
     'sourceJobIds cite (the evidence shadow skill-nudge drafts are built on);',
     '--runs-dir selects the fleet runs dir for that read (default',
     'ASHLR_RUNS_DIR, then ~/.ashlr-runs).',
-    'list --all shows every skill fleet agents have: Claude Code, Codex and learned.',
+    'list --all shows every skill fleet agents have: user skill directories',
+    'for each agent tool (Claude Code, Codex, Devin, Cursor, GitHub Copilot,',
+    'Windsurf, Kiro, Antigravity and the shared agents dir) plus learned.',
     'Audits an external skills/ catalog and evals/cases fixtures without',
     'executing scripts, importing prompts, or granting skill authority.',
   ].join('\n'));

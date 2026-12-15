@@ -87,7 +87,9 @@ describe('fleet usage-history output', () => {
   const rows: UsageReading[] = [
     { pool: 'claude', used_pct: 15, observed_at: at(2.75, 0).at, reset_at: RESET, source: 'test' },
     { pool: 'claude', used_pct: 23, observed_at: at(1, 0).at, reset_at: RESET, source: 'test' },
-    { pool: 'zai', used_pct: 5, observed_at: at(1, 0).at, reset_at: RESET, source: 'test' },
+    // Zai is a five-hour pool (#13931): its reading resets inside that window, not
+    // on the weekly Claude reset, or the reading would fall before its window start.
+    { pool: 'zai', used_pct: 5, observed_at: at(1, 0).at, reset_at: iso(NOW + 3 * H), source: 'test' },
   ];
   const snapshot = (): UsageHistoryV1 => ({ schema: 'fleet.usage-history.v1', v: 1, generated_at: iso(NOW), source_state: 'healthy',
     pools: ['claude', 'zai'].map(p => poolUsageSeries(p, rows, NOW)) });

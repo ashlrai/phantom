@@ -169,7 +169,7 @@ it('renders byte-identical output to `phm mason thread` over the same fixture', 
   expect(err).not.toHaveBeenCalled();
 });
 
-it('rejects unknown, duplicate, stray and malformed arguments', async () => {
+it('rejects unknown, duplicate, stray and malformed arguments [fleet-mason-thread]', async () => {
   const f = fixture();
   const d = deps(f.overrides);
   for (const args of [

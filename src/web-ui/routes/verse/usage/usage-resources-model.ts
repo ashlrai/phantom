@@ -1,7 +1,7 @@
 /**
  * usage-resources-model.ts — the "Every resource" panel's rows (RQ-NIGHT-USAGE-1).
  *
- * Narrows the GET /api/verse/usage-resources body to the twelve fixed rows,
+ * Narrows the GET /api/verse/usage-resources body to the eleven fixed rows,
  * then projects each row into display text. Every state is rendered
  * honestly: a resource with no reader says "No reader yet", a reader that
  * ran but measured nothing says "No reading yet" — never a fake number.
@@ -67,7 +67,7 @@ function narrowRow(raw: unknown): UsageResourceRow | null {
   return row as unknown as UsageResourceRow;
 }
 
-/** Full-body narrowing: v + generatedAt + exactly the twelve resources, in order. */
+/** Full-body narrowing: v + generatedAt + exactly the eleven resources, in order. */
 export function narrowUsageResources(raw: unknown): UsageResourcesWire | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const body = raw as Record<string, unknown>;

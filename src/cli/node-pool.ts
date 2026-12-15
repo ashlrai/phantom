@@ -169,10 +169,25 @@ export async function cmdNodePool(verb: string, args: string[], deps: { installe
           return 1;
         }
         if (result.demoted || !result.result['session']) {
-          emit({ schemaVersion: 1, command: verb, registered: false,
-            error: { code: 'held',
-              message: 'The pool answered but did not accept this node\'s registration — a live session may have appeared mid-join, or the witness moved.',
-              fix: 'Check live sessions with: phm node status --json, then retry: phm node join --json' } });
+          // A demoted reply is a custody-layer hold, not a join refusal: the
+          // request reached the witness layer under a custody origin that is
+          // not the pool's current authority (result.active), so it was fenced
+          // before join logic ran — the active witness is usually unreachable
+          // over SSH while the standby still counts it live, or custody is
+          // mid-handoff. That is a different cause and remedy than the active
+          // witness running join and returning no session (a live session
+          // appearing mid-join), so the two name different fixes instead of one
+          // "live session / witness moved" guess that sends the operator to
+          // the wrong check. result.active is the role name the reply already
+          // carries — never a host, address or credential.
+          const error = result.demoted
+            ? { code: 'held',
+                message: `The pool's active witness is '${result.active}', and this join was held because the request's custody did not match it — it was not admitted by the pool's current authority.`,
+                fix: `Check that the ${result.active} witness is reachable over SSH and its watch heartbeat is live (phm node watch --json on that host), or wait for custody to pass to the standby after about 15 minutes of its silence, then retry: phm node join --json` }
+            : { code: 'held',
+                message: 'The pool answered but did not accept this node\'s registration — a live session may have appeared mid-join, or the witness moved.',
+                fix: 'Check live sessions with: phm node status --json, then retry: phm node join --json' };
+          emit({ schemaVersion: 1, command: verb, registered: false, error });
           return 1;
         }
         // Registration proves the route, then release the probe session so the

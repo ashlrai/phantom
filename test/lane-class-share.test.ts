@@ -16,6 +16,15 @@ describe('lane class share', () => {
       .toEqual(['phx', 'fixup', 'fixup', 'filler', 'filler', 'filler', 'other', 'other', 'other']);
   });
 
+  it('classifies time- and sequence-stamped filler ids, not only date-stamped ones', () => {
+    // Author filler ids stamp A<digits>Q8 with a date (A20261031, eight digits)
+    // or a time/sequence (A111623, A103123, A11180 — five to six digits). The
+    // canonical FILLER_ID in slot-yield.ts accepts any digit run; ids the
+    // fleet's other filler reads already count must not read 'other' here.
+    expect(['RQ-LOCUS1A111623Q8', 'RQ-CDX1A103123Q8', 'RQ-MD0A11180Q8', 'RQ-MD3A111800Q8', 'RQ-LEXICON21A110919Q8', 'RQ-NEEDSYOUN19NQ8', 'RQ-CL-DOCS-1795041171'].map(classifyLaneJob))
+      .toEqual(['filler', 'filler', 'filler', 'filler', 'filler', 'other', 'other']);
+  });
+
   it('reports every class, missing finishes, per-lane totals and unique PRs', () => {
     const ids = ['RQ-PHX-test', 'RQ-FIXUP-1Q8', 'RQ-PHX2A20261031Q8', 'manual'];
     const rows = ids.flatMap((id, i) => [row(id, 'launch'), ...(i === 3 ? [] : [row(id, 'finish', { tokens_total: (i + 1) * 10 })])]);

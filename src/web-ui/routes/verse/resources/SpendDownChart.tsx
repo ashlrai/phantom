@@ -1,5 +1,7 @@
-import { poolSentence, queuedText, slotsText, SPENDDOWN_SCHEMA, type SpendDownRow, type SpendDownV1 } from '../../../../core/fleet/pools-spenddown.js';
-import { PACE_SCHEMA, paceSentence, paceWord, type FleetPaceV1 } from '../../../../core/fleet/pace-verdict.js';
+import { poolSentence, queuedText, slotsText, SPENDDOWN_SCHEMA } from '../../../../core/fleet/spenddown-words.js';
+import type { SpendDownRow, SpendDownV1 } from '../../../../core/fleet/pools-spenddown.js';
+import { PACE_SCHEMA, paceSentence, paceWord } from '../../../../core/fleet/pace-words.js';
+import type { FleetPaceV1 } from '../../../../core/fleet/pace-verdict.js';
 import { apiGet } from '../../../data/client.js';
 import type { QueryDef } from '../../../data/queries.js';
 import styles from './SpendDownChart.module.css';

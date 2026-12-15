@@ -360,7 +360,7 @@ describe('ashlr_comms_mason_inbox read', () => {
   });
 });
 
-describe('handler', () => {
+describe('handler [comms-mason-inbox-mcp]', () => {
   it('returns the invalid refusal for malformed arguments and the read for well-formed ones', async () => {
     await expect(handleCommsMasonInboxTool({})).resolves.toMatchObject({ sourceState: 'missing' });
     await expect(handleCommsMasonInboxTool({ priority: 'bogus' })).resolves.toEqual({ error: 'invalid' });

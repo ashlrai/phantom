@@ -80,7 +80,7 @@ const viaRealReader = (dir: string) => {
   return { calls, reader };
 };
 
-describe('fleet_job_current_snapshot over MCP', () => {
+describe('fleet_job_current_snapshot over MCP [fleet-job-current-snapshot-04-sqc1]', () => {
   it('is advertised read-only with required jobId and snapshot and no caller ref', async () => {
     const client = await connect();
     const tool = (await client.listTools()).tools.find(t => t.name === 'fleet_job_current_snapshot');

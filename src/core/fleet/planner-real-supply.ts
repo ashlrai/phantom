@@ -37,10 +37,10 @@ export const COMPANION_PROBE_REPOS = [
   'ashlrai/ashlr-plugin',
 ] as const;
 
-export type RealSupplyKind = 'dependabot-critical' | 'scheduled-red' | 'dependabot-high' | 'issue'
+type RealSupplyKind = 'dependabot-critical' | 'scheduled-red' | 'dependabot-high' | 'issue'
   | 'undocumented-verb' | 'readme-missing-command';
 
-export interface RealSupplyCandidate {
+interface RealSupplyCandidate {
   /** Repo in owner/name form, e.g. 'ashlrai/ashlr-plugin'. */
   repo: string;
   kind: RealSupplyKind;
@@ -50,7 +50,7 @@ export interface RealSupplyCandidate {
   goal: string;
 }
 
-export interface RealSupplyRepo {
+interface RealSupplyRepo {
   repo: string;
   status: 'ok' | 'unknown';
   reason?: string;
@@ -61,7 +61,7 @@ export interface RealSupplyRepo {
  * `unknown` with the read failure's reason, or `skipped` when deps turned
  * the read off. An unread source is never reported as an empty success.
  */
-export interface RealSupplyLocal {
+interface RealSupplyLocal {
   status: 'ok' | 'unknown' | 'skipped';
   reason?: string;
 }
@@ -74,7 +74,7 @@ export interface RealSupplyV1 {
   candidates: RealSupplyCandidate[];
 }
 
-export interface RealSupplyAlert {
+interface RealSupplyAlert {
   package: string;
   manifest: string;
   severity: 'critical' | 'high' | 'medium' | 'low';
@@ -89,25 +89,25 @@ export interface RealSupplyFacts {
   issues: { number: number; title: string }[];
 }
 
-export type RealSupplyRead = { ok: true; facts: RealSupplyFacts } | { ok: false; reason: string };
+type RealSupplyRead = { ok: true; facts: RealSupplyFacts } | { ok: false; reason: string };
 export type RealSupplyReader = (repo: string) => Promise<RealSupplyRead>;
 
 /** One checkout's registry↔docs drift facts, before ranking. */
-export interface RealSupplyLocalFacts {
+interface RealSupplyLocalFacts {
   /** Registry verbs (src/cli/fleet-subcommand-registry.ts) no doc under docs/ names. */
   undocumentedVerbs: string[];
   /** `fleet <verb>` commands README.md names that the registry lacks. */
   readmeMissingCommands: string[];
 }
 
-export type RealSupplyLocalRead = { ok: true; facts: RealSupplyLocalFacts } | { ok: false; reason: string };
+type RealSupplyLocalRead = { ok: true; facts: RealSupplyLocalFacts } | { ok: false; reason: string };
 export type RealSupplyLocalReader = () => Promise<RealSupplyLocalRead>;
 
 /**
  * The narrow file access the local signals need — injectable so a test can
  * run the real reader against a small fixture instead of the whole repo.
  */
-export interface RealSupplyLocalIo {
+interface RealSupplyLocalIo {
   /** UTF-8 text of one regular file under the root; rejects when unreadable. */
   readFile(path: string): Promise<string>;
   /** Every *.md path under dir, recursive, sorted. */
@@ -255,7 +255,7 @@ async function ghApiJson(gh: CloudGh, endpoint: string): Promise<{ ok: true; val
  * metadata (default branch), open Dependabot alerts, the newest scheduled
  * runs on that branch and open issues (PRs filtered out).
  */
-export function ghRealSupplyReader(gh: CloudGh): RealSupplyReader {
+function ghRealSupplyReader(gh: CloudGh): RealSupplyReader {
   return async (repo) => {
     const meta = await ghApiJson(gh, `repos/${repo}`);
     if (!meta.ok) return meta;

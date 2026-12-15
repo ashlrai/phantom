@@ -35,7 +35,7 @@ import {
   primeStandingPolicyCache,
   type StandingEvaluation,
 } from '../authority/effective-config.js';
-import type { DaemonCapabilityKind } from '../authority/types.js';
+import { grantExpiryMs, type DaemonCapabilityKind } from '../authority/types.js';
 import { readBuildIdentity, type BuildIdentity } from '../build-identity.js';
 import {
   acquireLocalStoreLock,
@@ -270,7 +270,7 @@ export function mintResidentStandingCapability(
     };
   }
   const grantId = evaluation.grant.grantId;
-  const expiresAtMs = Date.parse(evaluation.grant.expiresAt);
+  const expiresAtMs = grantExpiryMs(evaluation.grant.expiresAt);
   const capability = Object.freeze({
     kind: 'resident-standing' as const,
     permitId: randomBytes(16).toString('hex'),

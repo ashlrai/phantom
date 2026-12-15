@@ -4,7 +4,7 @@ import type { QueueJobV1 } from './queue-v1.js';
 import { isVersionCap } from './phm-version.js';
 import { isLocalModelCap } from '../../local-runtime/omlx/models.js';
 import type { NodeAuth, NodeCapacitySample, NodesState } from './state.js';
-import { isNodeCapacity, isHostStats, validCap, validId, validSecretName } from './state.js';
+import { isNodeCapacity, isHostStats, validCap, validId, validJobId, validSecretName } from './state.js';
 import { actionableClaim, fencedJobsForNode, nodeCanAcceptWork, nodeCapacityView, openJobsForNode, type RouteAssignment } from './router.js';
 import { NODE_TASK_LIMIT, NODE_TASK_PART_LIMIT, validNodeTask, type EmbeddedNodeTask } from './task.js';
 
@@ -170,6 +170,15 @@ const needId = (flags: Map<string, string>, name: string, fix?: () => string | u
 const optId = (flags: Map<string, string>, name: string): string | undefined => {
   const value = flags.get(name);
   if (value !== undefined && !validId(value)) throw badFlag(name, `${name} is not a valid id.`, ID_FIX);
+  return value;
+};
+/** `--job` on enqueue names a job the runner will execute. Withdraw, result
+ * and claim keep needId: a legacy id this narrower rule refuses must stay
+ * addressable. */
+const JOB_ID_FIX = 'A runnable job id is one path segment: it starts with a letter or digit and uses only letters, digits and . _ - (120 characters max), because the runner stores it as node-work/<id>/ and node-results/<id>.json. The bridge form ready:<key>:<attempt> is also accepted. Run: phm node --help';
+const needJobId = (flags: Map<string, string>): string => {
+  const value = need(flags, '--job');
+  if (!validJobId(value)) throw badFlag('--job', '--job is not a runnable job id.', JOB_ID_FIX);
   return value;
 };
 const needIdList = (flags: Map<string, string>, name: string): string[] => {
@@ -854,7 +863,7 @@ export function runNodeFleet(verb: string, flags: Map<string, string>, nodes: Dr
         ...(auth === undefined ? {} : { auth }) };
     }
     case 'enqueue': {
-      const jobId = needId(flags, '--job');
+      const jobId = needJobId(flags);
       requireOwnerFlag(flags, nodes, 'enqueue');
       const owner = needId(flags, '--owner');
       const requires = optCapList(flags, '--requires', '--secrets');

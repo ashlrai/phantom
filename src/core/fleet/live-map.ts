@@ -16,6 +16,7 @@
  * kind then id, and every node and edge carries the same keys in the same
  * order, so the same inputs and clock always print byte-identical JSON.
  */
+import { LIVE_MAP_LEVEL } from './live-map-level.js';
 import { fleetOrgTree, orgLaneCounts, orgLive, type FleetOrgTree, type OrgTreeJob } from './org-tree.js';
 import type { FleetOrgMap } from './org-map.js';
 import { orgLayoutOf, type FleetOrgLayout3D } from './org-layout-3d.js';
@@ -41,7 +42,7 @@ export { messageLineWidth } from './live-map-style.js';
 export type LiveMapNodeKind = 'leader' | 'lane' | 'job' | 'computer' | 'resource' | 'planner';
 export type LiveMapEdgeKind = 'reports-to' | 'runs-on' | 'uses-resource' | 'messaged-in-last-15-min';
 /** Rows of the 2D view, top to bottom: leader, lanes, jobs, computers, resources. */
-export const LIVE_MAP_LEVEL: Readonly<Record<LiveMapNodeKind, number>> = { leader: 0, lane: 1, job: 2, computer: 3, resource: 4, planner: 1 };
+export { LIVE_MAP_LEVEL } from './live-map-level.js';
 const EDGE_ORDER: readonly LiveMapEdgeKind[] = ['reports-to', 'runs-on', 'uses-resource', 'messaged-in-last-15-min'];
 
 /** Key order is the JSON contract. */
@@ -217,7 +218,7 @@ export function buildFleetLiveMap(inputs: LiveMapInputs): FleetLiveMap {
   if (!usage) gaps.push('Pool usage unknown: the usage ledger could not be read.');
   for (const row of [...usage?.lanes ?? []].sort((a, b) => cmp(a.lane, b.lane))) {
     if (row.window === 'none') continue;
-    const what = row.window === 'weekly' ? 'weekly quota' : 'credits';
+    const what = row.window === 'weekly' ? 'weekly quota' : row.window === '5h' ? '5-hour quota' : 'credits';
     const pct = row.usedPct === null ? null : Math.round(row.usedPct);
     const status = row.deadSignal ? 'exhausted' : pct === null ? 'unknown' : pct >= 100 ? 'exhausted' : 'available';
     const detail = row.window === 'credits' && row.creditsRemaining !== null ? `${row.creditsRemaining} credits left`

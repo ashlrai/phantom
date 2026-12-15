@@ -573,10 +573,11 @@ describe('experimentBacklogItems', () => {
     expect(policy[0]!.prompt).toContain('the journal is absent');
   });
 
-  it('emits the flowing live-exposure item when every live experiment shows stamped jobs', async () => {
+  it('emits no live-exposure item when stamped routing-kind arms resolve stored and the consumer is landed', async () => {
     const j = journal();
     // Publish the candidate policy document the experiment's digest pins,
-    // so the flowing cell isolates the missing consumer as the only gap.
+    // so the flowing cell sees a fully covered channel: stamped work,
+    // stored document and a landed 'routing' consumer — nothing to file.
     const put = putPolicyDocument({
       schema: 'improve.policy-document.v1',
       kind: 'routing',
@@ -607,23 +608,11 @@ describe('experimentBacklogItems', () => {
     ].join('\n'));
     const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
     // The pointer verifies, so no pointer-health item; expanded is the
-    // deployed goal state, so no stall item either — the live-exposure
-    // cell reports flowing measurement into the missing application
-    // consumer at priority 3.
+    // deployed goal state, so no stall item either — and 'routing' now
+    // has a landed consumer, so the flowing channel files nothing.
     expect(items.filter((i) => i.id.startsWith('improve-exp-policy-'))).toHaveLength(0);
     expect(items.filter((i) => i.id.startsWith('improve-exp-stalled-'))).toHaveLength(0);
-    const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
-    expect(live).toHaveLength(1);
-    expect(live[0]!.priority).toBe(3);
-    expect(live[0]!.prompt).toContain('exp-good');
-    expect(live[0]!.prompt).toContain('900‰');
-    expect(live[0]!.prompt).toContain('active-policy pointer names exp-good');
-    expect(live[0]!.prompt).toContain('2 stamped job(s)');
-    expect(live[0]!.prompt).toContain('no consumer applies the candidate policy');
-    expect(live[0]!.prompt).toContain('measurement are flowing');
-    // The stored candidate digest isolates the consumer as the only gap.
-    expect(live[0]!.prompt).toContain('1 live candidate policyDigest(s) resolve \'stored\', 0 \'missing\'');
-    expect(live[0]!.prompt).toContain('every live candidate policyDigest resolves to a stored improve.policy-document.v1 document');
+    expect(items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'))).toHaveLength(0);
   });
 
   it('emits the missing-document live-exposure item when stamped arms resolve no stored policy', async () => {
@@ -680,7 +669,7 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).toContain('The other 1 experiment(s) resolve \'stored\'');
   });
 
-  it('keeps the consumer claim with unknown resolution when the store cannot be read', async () => {
+  it('reports the unreadable store for routing-kind live exposure whose consumer fails closed', async () => {
     const j = journal();
     drive(j, 'exp-canary-live', 'routing', daysAgo(2), [
       bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
@@ -693,10 +682,12 @@ describe('experimentBacklogItems', () => {
     const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
     expect(live).toHaveLength(1);
     expect(live[0]!.priority).toBe(3);
-    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
+    expect(live[0]!.title).toContain('did not read');
     expect(live[0]!.prompt).not.toContain('no stored document');
     expect(live[0]!.prompt).toContain("store returned 'not-file'");
     expect(live[0]!.prompt).toContain('resolve is unknown');
+    expect(live[0]!.prompt).toContain('experiment-policy-apply');
+    expect(live[0]!.prompt).not.toContain('no consumer applies the candidate policy');
   });
 
   it('emits no live-exposure item when stamped prompt-kind arms resolve stored and the consumer is landed', async () => {
@@ -746,38 +737,19 @@ describe('experimentBacklogItems', () => {
     expect(live[0]!.prompt).not.toContain('no consumer applies the candidate policy');
   });
 
-  it('scopes the no-consumer item to kinds without a landed consumer in a mixed flowing cell', async () => {
+  it('fails the whole mixed flowing cell closed when the store cannot be read', async () => {
     const j = journal();
-    const put = putPolicyDocument({
-      schema: 'improve.policy-document.v1',
-      kind: 'routing',
-      surface: 'lane-weights',
-      revision: 'rev-1',
-      content: { lanes: { fast: { weight: 2 } } },
-    }, { dir: j.dir });
-    expect(put.ok).toBe(true);
-    if (!put.ok) return;
-    const routingRec = record('exp-route', 'routing');
-    (routingRec['candidate'] as Record<string, unknown>)['policyDigest'] = put.digest;
+    // Both per-job kinds now have landed consumers, so the only flowing
+    // gap left is a store that cannot prove resolution — the cell must
+    // name every measurable experiment, not scope to one kind.
     drive(j, 'exp-route', 'routing', daysAgo(2), [
       bindEval(daysAgo(2)), recordEval(daysAgo(2, 1)), openCanary(daysAgo(2, 2)),
-    ], routingRec);
-    // The prompt-kind experiment's digest must also resolve 'stored' or
-    // the missing-document item fires instead of the consumer one.
-    const putPrompt = putPolicyDocument({
-      schema: 'improve.policy-document.v1',
-      kind: 'prompt',
-      surface: 'system-prompt',
-      revision: 'rev-1',
-      content: { fragment: 'Prefer small diffs.' },
-    }, { dir: j.dir });
-    expect(putPrompt.ok).toBe(true);
-    if (!putPrompt.ok) return;
-    const promptRec = record('exp-prompt', 'prompt');
-    (promptRec['candidate'] as Record<string, unknown>)['policyDigest'] = putPrompt.digest;
+    ]);
     drive(j, 'exp-prompt', 'prompt', daysAgo(1), [
       bindEval(daysAgo(1)), recordEval(daysAgo(1, 1)), openCanary(daysAgo(1, 2)),
-    ], promptRec);
+    ]);
+    // A directory where the store file belongs reads 'not-file'.
+    mkdirSync(join(j.dir, 'policy-documents.jsonl'));
     const jobsPath = join(j.dir, 'jobs.jsonl');
     writeFileSync(jobsPath, [
       JSON.stringify({ job: 'job-1', event: 'claim', ab: 'exp-route', arm: 'candidate' }),
@@ -787,13 +759,14 @@ describe('experimentBacklogItems', () => {
     const items = await experimentBacklogItems({ repo: REPO, journalPath: j.journalPath, pointerPath: j.pointerPath, jobsPath, now: NOW });
     const live = items.filter((i) => i.id.startsWith('improve-exp-live-exposure-'));
     expect(live).toHaveLength(1);
-    expect(live[0]!.title).toContain('routing');
-    expect(live[0]!.title).toContain('no consumer applies the candidate policy');
-    expect(live[0]!.title).toContain('(1 of 2)');
-    // Only the routing experiment is named as consumer-less; exp-prompt
-    // still appears in the exposure line but never in the unapplied set.
-    expect(live[0]!.prompt).toContain('kind(s) (exp-route)');
+    expect(live[0]!.priority).toBe(3);
+    expect(live[0]!.title).toContain('did not read');
+    expect(live[0]!.title).toContain('(2 experiment(s))');
+    expect(live[0]!.prompt).toContain('exp-route');
+    expect(live[0]!.prompt).toContain('exp-prompt');
+    expect(live[0]!.prompt).toContain("store returned 'not-file'");
     expect(live[0]!.prompt).toContain('experiment-policy-apply');
+    expect(live[0]!.prompt).not.toContain('no consumer applies the candidate policy');
   });
 
   it('emits the starving live-exposure item when the ledger reads but shows no stamped jobs', async () => {

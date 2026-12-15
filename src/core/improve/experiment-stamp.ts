@@ -289,7 +289,7 @@ export interface ExperimentStampResult {
   attempts: number;
   journalState: ExperimentJournalRead['state'];
   journalPath: string;
-  /** 'not-read' when the pass stopped before touching the file (no live exposure, aborted). */
+  /** 'not-read' when the pass stopped before touching the file (no live exposure, aborted, or an earlier source's read failed first). */
   queueState: 'read' | 'missing' | 'unreadable' | 'not-file' | 'too-large' | 'error' | 'not-read';
   queuePath: string;
   jobsState: 'read' | 'missing' | 'unreadable' | 'not-file' | 'too-large' | 'error' | 'not-read';
@@ -343,8 +343,12 @@ export async function syncExperimentStamps(opts: ExperimentStampOptions = {}): P
 
   const maxAttempts = Math.max(1, Math.floor(opts.maxAttempts ?? EXPERIMENT_STAMP_MAX_ATTEMPTS));
   let lastPlan: ExperimentStampPlan | null = null;
-  let queueState: ExperimentStampResult['queueState'] = 'error';
-  let jobsState: ExperimentStampResult['jobsState'] = 'error';
+  // 'not-read' until the pass actually touches each file: a queue read
+  // that fails on every attempt leaves jobs unexamined, and reporting
+  // 'error' there would claim a jobs-ledger failure that never happened
+  // (the ledger reads cannot even return 'error').
+  let queueState: ExperimentStampResult['queueState'] = 'not-read';
+  let jobsState: ExperimentStampResult['jobsState'] = 'not-read';
   let jobsTruncated = false;
   let attempts = 0;
   let applied = false;

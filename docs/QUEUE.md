@@ -445,8 +445,8 @@ and publishes it as `unfed_capacity` in `queue/status.json`: per lane `running`,
 `blocked`, a count per reason code saying why those rows did not run there
 (`missing_capability`, `data_class_exceeded`, `provider_backoff`,
 `global_admission`, `deferred_after_selection`, `not_evaluated`, and the other
-decision codes; `admission_stopped` when the load gate, a pause or the disk
-guard stopped the whole tick). Held, full and zero-target lanes are never
+decision codes; `admission_stopped` when the load gate, a pause, the disk
+guard or the desktop-update interlock stopped the whole tick). Held, full and zero-target lanes are never
 unfed. When at least one lane is unfed the same record is appended to
 `metrics/work-market.jsonl` as an `unfed_capacity` event, one row per tick. It
 holds counts and codes only: no job ids, task text or credentials.
@@ -1207,17 +1207,25 @@ their declared values. On an admission-stopped tick the dispatcher
 counts every JID+tier-valid row by its raw lane column instead, and the
 derived report follows that. Independently of `source`, `fleetStop` names the
 tick's fleet-wide stop in the dispatcher's own codes — `admission_stopped`
-when the PAUSE file, disk guard or load gate kept the market from running,
-`global_admission` when the launch budget or fleet cap was spent — or `null`
+when the PAUSE file, disk guard, load gate or desktop-update interlock kept
+the market from running, `global_admission` when the launch budget or fleet
+cap was spent — or `null`
 when no stop is recorded. `fleetStopWhy` names the recorded reason when
 status.json kept one: the PAUSE file's parsed reasons, the admission gate's
 reasons, the joined admission reason, or the cap/launch-budget comparison;
-it stays null when the stop kept no readable detail. The verdict comes from
+it stays null when the stop kept no readable detail — except that the
+desktop-update interlock is the one market skip status.json cannot record
+(dispatchd's `desktop_update_interlock.held(H)` reads only the
+`~/.ashlr/DESKTOP_UPDATE_STOP` sentinel), so an `admission_stopped` verdict
+that arrives with no recorded reason reports `desktop update interlock held`
+when the sentinel reads held at report time, and stays unexplained when it
+does not. The verdict comes from
 status.json's `paused`
 and `admission` fields even when no lanes have blocked rows. Published
 `blocked` codes provide fallback evidence. An `admission_stopped` code from
 either source outranks `global_admission` from the other. When the published
-codes raise the status verdict this way, `fleetStopWhy` is null, because
+codes raise the status verdict this way, `fleetStopWhy` is null unless the
+interlock sentinel supplies the missing reason, because
 status.json recorded the reason for a different stop. Derived per-lane reasons use
 the fleet-wide stop when one is recorded. Each resource's `feedable` counts
 the waiting-elsewhere rows the lane does not reject — its
@@ -1304,7 +1312,13 @@ jobs, and rows from exports without a status. It excludes in-flight and
 historical rows (`RUNNING`, `DONE`, `FINISHED`, `LANDED`, `MERGED`, `FAILED`,
 `CANCELLED`, `SPLIT-PARENT`, and the same words under `status=` or `state=`).
 It expands batches into their member PRs, and counts each PR once across job
-IDs. Queuegen's `-retry<N>` rebase retries resolve to their base job's PRs —
+IDs. When the row carries repo evidence — a header repo column, a
+`repo=`/`repository=`/`project=` cell, or the positional repo slot — the
+batch id's embedded repo anchors the member split, so digit-suffixed repo
+names and three-or-more-member batches count every member under the right
+repo. Rows without agreeing repo evidence keep the conservative unanchored
+read, which may under-count a larger batch but never invents PRs. Queuegen's
+`-retry<N>` rebase retries resolve to their base job's PRs —
 a retry is the same conflict, not a new one. References in titles, prompts,
 and requirements do not contribute to the estimate.
 
@@ -2332,11 +2346,15 @@ The planner runs the dispatcher's installed `bin/precheck.sh` before grouping;
 code 13 items are excluded, not declared completed. Unavailable checks also
 exclude items for this plan. Re-run planning after restoring the precheck.
 
-The typed `fleet.restock-plan.v1` response contains `jobs` (stable job ids,
-repository, original items and combined prompt), `excluded` (id, precheck code
-and reason), `held` (ids waiting for enough items), and `invalid` (admission
-lint drops). Groups smaller than six wait for more work. No candidate task text
-is executed by the planner. The planner does not install or change host scripts.
+The typed `fleet.restock-plan.v1` response contains `readOnly: true`,
+`jobs` (stable job ids, repository, original items and combined prompt),
+`excluded` (id, precheck code and reason), `held` (ids waiting for enough
+items), and `invalid` (admission lint drops). Groups smaller than six wait
+for more work. No candidate task text is executed by the planner. The
+planner does not install or change host scripts. A missing or unreadable
+`router-queue.md` answers the same schema with `readOnly` and an `error`
+message naming the probed path — under `--json` on stdout, otherwise on
+stderr — and exits 1.
 
 ## Find repeated router jobs
 
@@ -2549,6 +2567,20 @@ guessed), and, for issues only, `assigned` — a boolean that is `true` when
 the tracker row named at least one assignee, the issue's own "someone owns
 this" mark (assignee identities never reach the report; a missing or
 malformed field carries no mark rather than guessing "unassigned") — and,
+for issues only, `locked` — a boolean that is `true` when the tracker
+reports the issue's conversation locked, commenting disabled, so the
+contributor cannot ask clarifying questions or report problems on the
+issue and must judge the work from the issue text and its existing
+comments alone (the lock reason stays on the issue page; a missing or
+malformed field carries no mark rather than guessing "unlocked") — and
+`goodFirstIssue` — `true` when the item's cleaned label names carry the
+maintainer's `good first issue` mark, emitted as the ranking verdict
+itself — the same case-insensitive match that lists the item ahead of
+scan order — rather than left for a `--json` consumer to re-derive from
+`labels`, whose spellings keep tracker casing, so `Good First Issue`
+promotes identically while a case-sensitive `labels` check would miss it
+(present only when the mark matched; it follows the item's own labels
+whatever the kind, and real scans never label checkout-local work) — and,
 for issues only, `triageHold` — the canonical sorted names of the triage
 hold labels the issue carries, `needs-info` or `needs-triage`,
 docs/COMMUNITY.md's "not ready yet" half of the supply vocabulary (labels
@@ -2653,7 +2685,13 @@ nothing is in flight. The `assigned` item flag is the claim signal neither
 PR scan can see before a PR exists: an issue the tracker itself has assigned
 already has an owner, so text mode prints an `assigned on the tracker` line
 under the item and the contributor checks the assignee and comments before
-starting. The `triageHold` item field is the readiness half of the same
+starting. The `locked` item flag is the tracker-state mark of the same
+vocabulary: an issue whose conversation the tracker has locked takes no
+new comments — clarifying questions and problem reports have nowhere to
+go — so text mode prints a `conversation locked on the tracker` line
+under the item and the issue text and its existing comments are all the
+information there is, read before starting. The `triageHold` item field is
+the readiness half of the same
 vocabulary: an issue still carrying `needs-info` or `needs-triage` beside a
 supply label may not be ready — the ready marks can be stale or the report
 is being re-triaged — so the item names the hold labels and text mode
@@ -2977,10 +3015,14 @@ toward expiring quota. When the timestamps differ, the plan uses the
 dispatcher-reported lane queue counts and leaves ready rows in place.
 
 `phm resources plan --json --write-advice` explicitly publishes a private
-queue sidecar. The dispatcher uses it for five minutes as a tie-break among
-otherwise eligible lanes at the same deadline, cost posture and fit, favoring
-lanes below their advised concurrency. It cannot raise actual targets or
-bypass holds, spend policy, quota, job constraints, or machine admission.
+queue sidecar, and the Leader's board tick republishes the same sidecar from
+its own per-tick resource plan whenever the recorded `generated_at` is older
+than a minute — so the file stays inside the dispatcher's five-minute
+freshness bound without an operator. The dispatcher uses it as a tie-break
+among otherwise eligible lanes at the same deadline, cost posture and fit,
+favoring lanes below their advised concurrency. It cannot raise actual
+targets or bypass holds, spend policy, quota, job constraints, or machine
+admission.
 
 The expiring-quota rerouter requires a valid configured target for a lane.
 A valid lower `effective_target` from the same dispatcher snapshot tightens
@@ -3056,7 +3098,7 @@ source needs 5 launches before it is judged. The hourly digest adds a `yield_low
 
 ## Waiting to launch
 
-Run `phm queue stuck --json` to list READY router jobs without a recorded launch. It reads `queue/router-queue.md` and `dispatch-events.log` under the runs directory (`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`), the same resolution the other fleet readers use. `age_s` uses the enqueue epoch, or the first timestamped dispatch event for the job; `age: "unknown"` means neither is available. If dispatch events are unavailable, `eventsAvailable` is false and the list may include jobs that have launched. The desktop Queue view shows the same reading. The dispatch-events log is append-only and unbounded, so it is folded line by line: memory stays flat however large the log grows, and every event still counts.
+Run `phm queue stuck --json` to list READY router jobs whose current wait has no recorded launch. It reads `queue/router-queue.md` and `dispatch-events.log` under the runs directory (`ASHLR_RUNS_DIR`, else `~/.ashlr-runs`), the same resolution the other fleet readers use. `age_s` uses the enqueue epoch, or the first timestamped dispatch event for the job; `age: "unknown"` means neither is available — a READY row re-queued after a recorded launch reports unknown unless its own `enq=` stamp postdates that launch, the only evidence that bounds the new wait. If dispatch events are unavailable, `eventsAvailable` is false and the list may include jobs that have launched. The desktop Queue view shows the same reading. The dispatch-events log is append-only and unbounded, so it is folded line by line: memory stays flat however large the log grows, and every event still counts.
 
 ### Retry empty jobs
 

@@ -306,7 +306,7 @@ describe('resident lane auto', () => {
   it.each([
     paidSeat, { ...included, costBasis: 'per-token' as const }, { ...included, costBasis: 'credits' as const },
     { ...included, onDemandEnabled: true },
-  ])('holds an auto lane without a non-metered billing boundary', cap => {
+  ])('holds an auto lane without a non-metered billing boundary (row %#)', cap => {
     expect(pick(evidence(), cap)).toMatchObject({ model: null, autoModel: { reason: 'held', candidates: [] } });
   });
 

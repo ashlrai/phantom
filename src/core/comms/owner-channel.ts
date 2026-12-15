@@ -54,7 +54,11 @@ export interface OwnerDelivery {
 }
 
 export interface OwnerChannelTransport {
-  pull(): Promise<OwnerInbound[]>;
+  /** Pull-based intake for transports that can observe new owner messages.
+   * Absent means the channel's inbound arrives through its own push path —
+   * the per-channel bridges that call `noteOwnerReceipt` — so a pull is
+   * refused rather than reported as an empty poll. */
+  pull?(): Promise<OwnerInbound[]>;
   deliver(input: OwnerDelivery): Promise<{ status: 'sent' | 'duplicate' | 'refused'; reason: string }>;
 }
 

@@ -12,7 +12,8 @@ import type { PoolRow, PoolsViewV1 } from './pools-view.js';
 import { signInFix } from './pools-waste.js';
 import type { QueueSupplyV1 } from './queue-supply.js';
 
-export const SPENDDOWN_SCHEMA = 'pools.spenddown.v1';
+export { SPENDDOWN_SCHEMA, poolSentence, queuedText, slotsText } from './spenddown-words.js';
+import { SPENDDOWN_SCHEMA, poolSentence, queuedText, slotsText, dayAndHour } from './spenddown-words.js';
 
 /** on-pace and under are the two good-to-know cases; idle is a freshly refilled pool whose lane has queued rows but nothing running; over runs dry early; drained is empty now; unknown has no reading. */
 export type SpendDownState = 'on-pace' | 'under' | 'idle' | 'over' | 'drained' | 'unknown';
@@ -73,11 +74,6 @@ export interface SpendDownV1 {
 
 const frac = (pct: number | null): number | null => pct === null ? null : Math.round(Math.min(100, Math.max(0, pct)) * 10) / 1000;
 
-/** "Fri 6 PM", in the reader's own time zone. */
-function dayAndHour(iso: string): string {
-  const at = new Date(iso);
-  return `${at.toLocaleString('en-US', { weekday: 'short' })} ${at.toLocaleString('en-US', { hour: 'numeric' })}`.replace(/\s/g, ' ');
-}
 
 /** "20 min old", "3 h old", "2 d old". */
 function ageText(min: number): string {
@@ -113,25 +109,7 @@ function verdictOf(row: PoolRow, state: SpendDownState, ageMin: number | null): 
   }
 }
 
-/** "6 days left", "5 hours left", "under an hour left"; "reset time unknown" when there is no future reset. */
-function timeLeftText(hours: number | null): string {
-  if (hours === null) return 'reset time unknown';
-  if (hours < 1) return 'under an hour left';
-  if (hours < 48) return `${Math.round(hours)} hour${Math.round(hours) === 1 ? '' : 's'} left`;
-  return `${Math.round(hours / 24)} days left`;
-}
 
-/** The row in one sentence. Pace words: "on pace", "behind: will leave N% unused", "spent until <time>", "unknown". */
-export function poolSentence(row: Pick<SpendDownRow, 'label' | 'state' | 'used_frac' | 'resets_in_h' | 'reset_at' | 'projected_at_reset' | 'blocked'>): string {
-  if (row.used_frac === null) return `${row.label}: unknown`;
-  const pace = row.blocked === 'sign-in' ? 'blocked: sign-in'
-    : row.state === 'on-pace' || row.state === 'idle' ? 'on pace'
-    : row.state === 'under' ? `behind: will leave ${row.projected_at_reset === null ? 'some' : `${Math.round((1 - row.projected_at_reset) * 100)}%`} unused`
-    : row.state === 'over' ? 'ahead: will run out early'
-    : row.state === 'drained' ? (row.reset_at === null ? 'spent' : `spent until ${dayAndHour(row.reset_at)}`)
-    : 'unknown';
-  return `${row.label}: ${Math.round(row.used_frac * 100)}% used, ${timeLeftText(row.resets_in_h)}, ${pace}`;
-}
 
 /** ready jobs x median job minutes, in hours with one decimal; 0 for an empty queue; null when either input is unknown. */
 export function queuedHours(ready: number | null | undefined, medianMin: number | null | undefined): number | null {
@@ -152,7 +130,7 @@ export function buildSpendDown(view: Pick<PoolsViewV1, 'pools' | 'generatedAt'>,
     const fully = state === 'drained';
     const fix = signInFix(row, extras.heldReasons);
     const out: SpendDownRow = {
-      id: row.id, label: poolLabel(row.id), state, used_frac: frac(row.usedPct), reset_at: row.resetAt,
+      id: row.id, label: row.label ?? poolLabel(row.id), state, used_frac: frac(row.usedPct), reset_at: row.resetAt,
       even_pace_frac: frac(row.elapsedPct),
       projected_at_reset: fully ? 1 : row.projectedUnusedPct === null ? null : frac(100 - row.projectedUnusedPct),
       projected_empty_at: row.projectedEmptyAt, verdict: fix === null ? verdictOf(row, state, ageMin) : 'blocked: sign-in', resets_in_h: resetsIn, as_of: row.asOf, reading_age_min: ageMin, reason: row.usedPct === null ? row.reason ?? 'no reading' : row.reason,
@@ -176,13 +154,7 @@ export function formatSpendDownText(data: SpendDownV1): string {
   }).join('\n');
 }
 
-/** "2 running of 3 slots, 5 queued"; an unreported figure reads "unknown", never 0. */
-export function slotsText(running: number | null, target: number | null, queued: number | null): string {
-  return `${running === null ? 'running unknown' : `${running} running${target === null ? '' : ` of ${target} slots`}`}, ${queued === null ? 'queue unknown' : `${queued} queued`}`;
-}
 
-/** "3.5 h queued", "nothing queued", "queued: unknown". */
-export const queuedText = (hours: number | null): string => hours === null ? 'queued: unknown' : hours === 0 ? 'nothing queued' : `${hours} h queued`;
 
 const RECENT_JOBS_HOURS = 72;
 

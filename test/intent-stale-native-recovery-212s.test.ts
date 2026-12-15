@@ -43,7 +43,7 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-it('discovers the strict append tool and previews without changing the ledger', async () => {
+it('discovers the strict append tool and previews without changing the ledger [intent-stale-native-recovery-212s]', async () => {
   expect(listNativeTools().find(tool => tool.name === 'intent_stale')?.inputSchema).toEqual({
     type: 'object', properties: { apply: { type: 'boolean' } }, additionalProperties: false,
   });
@@ -55,7 +55,7 @@ it('discovers the strict append tool and previews without changing the ledger', 
   expect(await readFile(intentLedgerPath())).toEqual(before);
 });
 
-it('refreshes stale tracking without closing or dispatching work', async () => {
+it('refreshes stale tracking without closing or dispatching work [intent-stale-native-recovery-212s]', async () => {
   const items = [item('in-progress'), item('merged'), item('proposed', []),
     ...(['shipped', 'verified', 'closed', 'superseded'] as const).map(status => item(status))];
   await writeLedger({ ...emptyLedger(), items });
@@ -76,7 +76,7 @@ it('refreshes stale tracking without closing or dispatching work', async () => {
   expect(await readdir(root)).toEqual(['intent']);
 });
 
-it('rejects unknown keys and nonboolean apply before mutation', async () => {
+it('rejects unknown keys and nonboolean apply before mutation [intent-stale-native-recovery-212s]', async () => {
   await writeLedger({ ...emptyLedger(), items: [item('in-progress')] });
   const before = await readFile(intentLedgerPath());
   for (const args of [{ apply: true, root: '/fake' }, { apply: 'true' }, { apply: null }, { now: old }, { paths: [] }]) {
@@ -85,7 +85,7 @@ it('rejects unknown keys and nonboolean apply before mutation', async () => {
   }
 });
 
-it('reports corrupt ledgers and refuses both preview and apply under KILL', async () => {
+it('reports corrupt ledgers and refuses both preview and apply under KILL [intent-stale-native-recovery-212s]', async () => {
   await writeLedger({ ...emptyLedger(), items: [item('in-progress')] });
   await writeFile(intentLedgerPath(), '{broken');
   expect((await call({ apply: true })).isError).toBe(true);

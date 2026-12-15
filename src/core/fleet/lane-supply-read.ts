@@ -10,7 +10,7 @@ import { defaultRunsDir } from './host-top.js';
 import { SELF_TICK_LAST } from './self-tick-last.js';
 import { buildLaneSupply, type LaneSupplyReport } from './lane-supply.js';
 
-export interface ReadLaneSupplyDeps {
+interface ReadLaneSupplyDeps {
   runsDir?: string;
   now?: () => number;
   snapshot?: (queueDir: string) => Promise<FleetLaneSnapshot>;

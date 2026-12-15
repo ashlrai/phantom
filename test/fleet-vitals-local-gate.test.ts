@@ -27,7 +27,7 @@ async function fixture(rows: unknown[] | string) {
   return root;
 }
 
-it('reports unknown evidence when the ledger is absent, empty or unreadable', async () => {
+it('reports unknown evidence when the ledger is absent, empty or unreadable [fleet-vitals-local-gate]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'local-gate-vitals-')); roots.push(root);
   await mkdir(join(root, 'metrics'), { recursive: true });
   expect(await readLocalGateEvidence(root)).toEqual({
@@ -132,7 +132,7 @@ it('prints the gate line and emits local_gate in --json output', async () => {
   expect(lines.some(line => line.includes('verify-changed x1'))).toBe(true);
 });
 
-it('prints unknown, never a zeroed guess, when no ledger exists', async () => {
+it('prints unknown, never a zeroed guess, when no ledger exists [fleet-vitals-local-gate]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'local-gate-vitals-')); roots.push(root);
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetVitals(['--runs-dir', root])).toBe(0);

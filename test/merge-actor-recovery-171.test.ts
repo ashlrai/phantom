@@ -48,7 +48,7 @@ const LOADERS = { 'merge-identity': () => import('../src/cli/fleet-merge-identit
 
 afterEach(() => { vi.restoreAllMocks(); gh.run.mockReset(); });
 
-describe('classifyMerge', () => {
+describe('classifyMerge [merge-actor-recovery-171]', () => {
   it('credits a queue merge to its enqueuer, never the queue relay', () => {
     expect(classifyMerge(records[2]!)).toEqual({ number: 3, mergedAt: records[2]!.mergedAt, class: 'automation', actor: 'ashlr-release', via: 'queue-enqueuer' });
     expect(classifyMerge(records[3]!)).toMatchObject({ class: 'human', actor: 'mason', via: 'queue-enqueuer' });
@@ -67,7 +67,7 @@ describe('classifyMerge', () => {
   });
 });
 
-describe('summarizeMerges window', () => {
+describe('summarizeMerges window [merge-actor-recovery-171]', () => {
   it('includes since and excludes until (half-open)', () => {
     const s = summarizeMerges(records, { repo: 'ashlrai/phantom', since: '2026-11-03T10:00:00Z', until: '2026-11-05T10:00:00Z' });
     expect(s.total).toBe(2);
@@ -85,7 +85,7 @@ describe('summarizeMerges window', () => {
   });
 });
 
-describe('readMerges pagination', () => {
+describe('readMerges pagination [merge-actor-recovery-171]', () => {
   it('follows cursors across pages and skips non-PR nodes', async () => {
     const calls: string[][] = [];
     const runner = pagedGh([records.slice(0, 3), records.slice(3, 5), records.slice(5)]);

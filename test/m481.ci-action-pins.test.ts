@@ -120,6 +120,12 @@ describe('M481 CI workflow action trust chain', () => {
     const refs = Object.values(refsByJob).flat();
 
     expect(refsByJob).toEqual({
+      autorevert: [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      ],
+      'autorevert-selftest': [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+      ],
       'secret-shape': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
       ],
@@ -167,11 +173,35 @@ describe('M481 CI workflow action trust chain', () => {
         'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
       ],
       'fast-windows-2': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
         'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+      ],
+      'fast-windows-3': [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+        'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+      ],
+      'fast-windows-4': [
+        'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+        'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
       ],
       'fast-macos': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
@@ -186,6 +216,8 @@ describe('M481 CI workflow action trust chain', () => {
       'install-smoke-windows': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
         'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
       ],
       'install-smoke-macos': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
@@ -211,12 +243,20 @@ describe('M481 CI workflow action trust chain', () => {
       ci: [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
         'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
         'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
       ],
       'ci-shared-macos': [
         'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
         'actions/setup-node@820762786026740c76f36085b0efc47a31fe5020',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809',
+        'actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809',
         'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
         'actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a',
       ],

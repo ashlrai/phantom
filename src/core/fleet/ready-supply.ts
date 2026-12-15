@@ -16,7 +16,7 @@ export interface ReadySupplyLane {
 }
 
 /** Lane-open supply: ready rows carrying no honest lane hint, which the market may place on any lane that accepts open work. */
-export interface ReadySupplyUnhinted {
+interface ReadySupplyUnhinted {
   total: number;
   /** Of those, rows whose id marks Phantom work — the same RQ-PHX- rule `totals` uses. */
   phantom: number;

@@ -374,7 +374,7 @@ describe('effectJournalBacklogItems', () => {
 // discoverBacklog wiring — the feed is registered and dedupes downstream.
 // ---------------------------------------------------------------------------
 
-describe('discoverBacklog wiring', () => {
+describe('discoverBacklog wiring [improve-effect-journal-backlog]', () => {
   const greenGh = async (args: string[]) => {
     const path = args[4] ?? '';
     if (path === 'repos/ashlrai/phantom') {

@@ -172,7 +172,7 @@ describe('CLI conflicted ingestion guards', () => {
   });
 
   it.each([['conflicted', '--shell'], ['conflicted', 'extra'], ['conflicted', '--json', '--json']])(
-    'rejects unexpected CLI args %j before reading work', async (...args) => {
+    'rejects unexpected CLI args %j before reading work (row %#)', async (...args) => {
       expect((await run(args)).code).toBe(2);
       expect(existsSync(file('state.json'))).toBe(false);
     });

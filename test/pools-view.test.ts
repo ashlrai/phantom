@@ -55,7 +55,7 @@ describe('buildPoolsView', () => {
   it('reports an on-pace pool with every field measured', () => {
     expect(one(FIXTURE[1]!)).toEqual({
       id: 'on-pace', kind: 'subscription', usedPct: 60, state: 'measured', resetAt: at(60), hoursLeft: 60, elapsedPct: 64.3, burnPctPerHour: 0.7,
-      burnBasis: 'reported', burn: { samples: 1, window_h: 0, method: 'reported' }, projectedUnusedPct: 0, projectedEmptyAt: at(60 + 0) === '' ? null : expect.any(String), verdict: 'on pace', wasteRisk: 'low', creditsRemaining: null, held: false,
+      burnBasis: 'reported', burn: { samples: 1, window_h: 0, method: 'reported' }, projectedUnusedPct: 0, burnTargetPctPerHour: 0.67, wasteAlert: false, projectedEmptyAt: at(60 + 0) === '' ? null : expect.any(String), verdict: 'on pace', wasteRisk: 'low', creditsRemaining: null, held: false,
       running: 1, target: 2, source: 'claude-native-usage', scopes: [], asOf: at(-0.1), reason: null, summary: 'On pace: on pace',
     });
   });
@@ -75,6 +75,27 @@ describe('buildPoolsView', () => {
 
   it('says how much a behind pool would leave unused', () => {
     expect(one(FIXTURE[5]!)).toMatchObject({ projectedUnusedPct: 68, wasteRisk: 'high', verdict: 'add work', summary: 'Behind sooner: 68% will go unused: add work', reason: null });
+  });
+
+  it('sets the burn target to what is left over the hours to reset, and alerts only above 10% projected unused', () => {
+    // 80% left over 24 h: spend 3.33%/h to end the window at about 100%.
+    expect(one(FIXTURE[5]!)).toMatchObject({ burnTargetPctPerHour: 3.33, wasteAlert: true });
+    // 90% used, 10 h left, burning 0.9%/h: exactly 1% unused, no alert. At 0.8%/h, 2% unused: still under the line.
+    expect(one(lane('close', { usedPct: 90, resetAt: at(10), burnPctPerHour: 0.9 }))).toMatchObject({ burnTargetPctPerHour: 1, projectedUnusedPct: 1, wasteAlert: false });
+    // 10% exactly is not over 10%; 10.5% is.
+    expect(one(lane('edge', { usedPct: 80, resetAt: at(10), burnPctPerHour: 1 }))).toMatchObject({ projectedUnusedPct: 10, wasteAlert: false });
+    expect(one(lane('over', { usedPct: 80, resetAt: at(10), burnPctPerHour: 0.95 }))).toMatchObject({ projectedUnusedPct: 10.5, wasteAlert: true });
+    // A held lane spends nothing, so its whole remainder is projected waste.
+    expect(one(lane('held', { held: true, usedPct: 30, burnPctPerHour: 2 }))).toMatchObject({ wasteAlert: true, burnTargetPctPerHour: 0.83 });
+    // No burn yet: the target is known, the projection and the alert are not.
+    expect(one(lane('fresh', { usedPct: 40, resetAt: at(84) }, 0))).toMatchObject({ burnTargetPctPerHour: 0.71, projectedUnusedPct: null, wasteAlert: false });
+    // Unknown usage or reset: no target, no alert.
+    expect(one(FIXTURE[0]!)).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    expect(one(lane('no-reset', { resetAt: null }))).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    expect(one(FIXTURE[2]!)).toMatchObject({ burnTargetPctPerHour: null, wasteAlert: false });
+    // Refilled: the whole window is left over the hours to the next weekly reset.
+    expect(buildPoolsView(ledger(lane('claude', { usedPct: 100, resetAt: at(-1) }, -2.5)), NOW).pools[0]).toMatchObject({ state: 'refilled', burnTargetPctPerHour: 0.6, wasteAlert: false });
+    expect(formatPoolsText(buildPoolsView(ledger(FIXTURE[5]!), NOW))).toContain('; target 3.33%/h; unused at reset 68%');
   });
 
   it('treats a held lane as spending nothing', () => {
@@ -159,9 +180,9 @@ describe('buildPoolsView', () => {
     const text = formatPoolsText(buildPoolsView(ledger(...FIXTURE), NOW)).split('\n');
     expect(text[0]).toBe(`Pools as of ${at(0)} (most at risk of waste first)`);
     expect(text[1]).toBe('Behind sooner: 68% will go unused: add work');
-    expect(text[2]).toBe(`  risk high; used 20%; resets ${at(24)} (24h left); burn 0.5%/h (reported); unused at reset 68%; empty not before reset; as of ${at(-0.1)}`);
+    expect(text[2]).toBe(`  risk high; used 20%; resets ${at(24)} (24h left); burn 0.5%/h (reported); target 3.33%/h; unused at reset 68%; empty not before reset; as of ${at(-0.1)}`);
     expect(text).toContain('Missing: unknown: no reading');
-    expect(text).toContain(`  risk unknown; used unknown; resets ${at(84)} (unknown left); burn unknown; unused at reset unknown; empty unknown; as of ${at(-0.1)}`);
+    expect(text).toContain(`  risk unknown; used unknown; resets ${at(84)} (unknown left); burn unknown; target unknown; unused at reset unknown; empty unknown; as of ${at(-0.1)}`);
     expect(formatPoolsText(buildPoolsView(ledger(), NOW))).toContain('No resources reported.');
   });
 });
@@ -203,8 +224,13 @@ describe('pools over a runs directory', () => {
     expect(String(out.mock.calls[1]![0])).toMatch(/^Pools as of 2026-11-17T12:00:00.000Z .*\nCodex cmp: 68% will go unused: add work/);
     expect(await cmdPools(['--help'])).toBe(0);
     expect(String(out.mock.calls[2]![0])).toContain('Usage: phm pools [--text]');
-    expect(await cmdPools(['--watch'])).toBe(2);
-    expect(err).toHaveBeenCalledTimes(1);
+    expect(await cmdPools(['--bogus'])).toBe(2);
+    // --watch is a mode, not a free flag: a bad interval or a stray flag is refused before any frame is read.
+    expect(await cmdPools(['--watch', '--interval', '1'])).toBe(2);
+    expect(await cmdPools(['--watch', '--interval'])).toBe(2);
+    expect(await cmdPools(['--watch', '--bogus'])).toBe(2);
+    expect(await cmdPools(['--interval', '30'])).toBe(2);
+    expect(err).toHaveBeenCalledTimes(5);
   });
 
   it('serves the same view over GET /api/app/pools and refuses writes', async () => {
@@ -219,5 +245,71 @@ describe('pools over a runs directory', () => {
     expect(read).toMatchObject({ handled: true, status: 200, body: { schema: 'pools.v1', generatedAt: at(0),
       pools: [{ id: 'codex-cmp', wasteRisk: 'high', projectedUnusedPct: 68, asOf: at(0) }], staleAfterMinutes: 60 } });
     expect(await call('POST')).toMatchObject({ handled: true, status: 405 });
+  });
+
+  it('shows the GLM Lite quota on the CLI and desktop endpoint from the same publication', async () => {
+    const root = join(dirs[0]!, '.ashlr-runs');
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    const path = join(root, 'queue/resources.json');
+    const publication = (observed: string, reset: string) => writeFileSync(path, JSON.stringify({ lanes: {
+      zai: { used_frac: 0.25, observed_at: observed, reset_at: reset,
+        weekly: { used_frac: 0.8, reset_at: at(36) } },
+    } }));
+    publication(at(-0.1), at(2));
+    const expected = { id: 'zai', kind: 'subscription', usedPct: 25, elapsedPct: 60,
+      resetAt: at(2), hoursLeft: 2, burnTargetPctPerHour: 37.5, source: 'zai-lane-resources', asOf: at(-0.1),
+      scopes: [{ id: 'weekly', usedPct: 80, resetAt: at(36), hoursLeft: 36 }] };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdPools(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0]).pools).toContainEqual(expect.objectContaining(expected));
+    expect(await cmdPools(['--text'])).toBe(0);
+    expect(log.mock.calls.at(-1)![0]).toContain('Z.ai GLM Coding Lite');
+    expect(log.mock.calls.at(-1)![0]).toContain(`resets ${at(2)} (2h left)`);
+    expect(log.mock.calls.at(-1)![0]).toContain(`as of ${at(-0.1)}`);
+    const end = vi.fn();
+    const res = { writeHead: vi.fn(), setHeader: vi.fn(), end } as unknown as ServerResponse;
+    await handleApi({ url: POOLS_PATH, method: 'GET', headers: {} } as IncomingMessage, res, {} as never,
+      { token: 'test', allowDispatch: false });
+    expect(JSON.parse(end.mock.calls[0]![0]).pools).toContainEqual(expect.objectContaining(expected));
+
+    writeFileSync(join(root, 'queue/status.json'), JSON.stringify({ last_tick: at(0), lanes: { zai: { running: 1, target: 3 } },
+      budget: { zai: { weekly_used_pct: 92, as_of: at(0), reset_at: at(36) } } }));
+    for (const [observed, reset] of [[at(-1), at(2)], [at(-0.1), at(0)], [at(1), at(4)], [at(-0.1), at(36)]] as const) {
+      publication(observed, reset);
+      const view = buildPoolsView(await readResourceLedger({ now: () => NOW }), NOW);
+      expect(view.pools).toContainEqual(expect.objectContaining({ id: 'zai', kind: 'subscription',
+        usedPct: null, resetAt: null, asOf: null, running: 1, target: 3, state: 'unknown' }));
+    }
+    // A stale publication recycles no times on either rendered surface.
+    expect(await cmdPools(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0]).pools).toContainEqual(expect.objectContaining(
+      { id: 'zai', state: 'unknown', usedPct: null, resetAt: null, asOf: null }));
+    expect(await cmdPools(['--text'])).toBe(0);
+    const stale = log.mock.calls.at(-1)![0] as string;
+    expect(stale).toContain('Z.ai GLM Coding Lite: unknown: no reading');
+    expect(stale).toContain('resets unknown');
+    expect(stale).toContain('as of unknown');
+  });
+
+  it('shows published account usage identically on the CLI and desktop endpoint', async () => {
+    const root = join(dirs[0]!, '.ashlr-runs');
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    mkdirSync(join(root, 'state'));
+    writeFileSync(join(root, 'state/resource-live.json'), JSON.stringify({ schema: 'resource-live.v1', readings: [{
+      id: 'devin', verified: true, used: 30, limit: 200, unit: 'acu', observed_at: at(-0.1), stale_after: at(0.1),
+      reset_at: at(48), source: 'devin-api-v3-org-cycle', source_tier: 'official',
+    }] }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdPools(['--json'])).toBe(0);
+    const cli = JSON.parse(log.mock.calls.at(-1)![0]);
+    const end = vi.fn();
+    const res = { writeHead: vi.fn(), setHeader: vi.fn(), end } as unknown as ServerResponse;
+    await handleApi({ url: POOLS_PATH, method: 'GET', headers: {} } as IncomingMessage, res, {} as never,
+      { token: 'test', allowDispatch: false });
+    expect(JSON.parse(end.mock.calls[0]![0])).toEqual(cli);
+    expect(cli.pools).toContainEqual(expect.objectContaining({ id: 'devin', state: 'measured', usedPct: 15,
+      usage: { used: 30, limit: 200, unit: 'acu' }, source: 'devin-api-v3-org-cycle', asOf: at(-0.1) }));
+    expect(await cmdPools(['--text'])).toBe(0);
+    expect(log.mock.calls.at(-1)![0]).toContain('30 of 200 acu used');
   });
 });

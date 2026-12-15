@@ -40,7 +40,7 @@ describe('full permissions evidence', () => {
     const rows = buildPermissionRows(decodePermissionProbe('{"automationMessages":-600}'));
     expect(rows.find((row) => row.id === 'automation-messages')).toMatchObject({ status: 'unknown', reason: expect.stringContaining('Open the named app yourself') });
   });
-  it.each([null, [], { accessibility: 'true', automationMessages: { status: 'invalid' } }])('narrows malformed native evidence at runtime', (observed) => {
+  it.each([null, [], { accessibility: 'true', automationMessages: { status: 'invalid' } }])('narrows malformed native evidence at runtime (row %#)', (observed) => {
     expect(buildPermissionRows(observed).every((row) => row.status === 'unknown')).toBe(true);
   });
   it('never accepts unsupported grant claims or exposes raw native diagnostics', () => {

@@ -149,7 +149,16 @@ describe('independent pinned local runtime archive acceptance', () => {
     expect(events[1]).toEqual(events[0]); expect(summaries).toHaveLength(1); expect(handlesAtEmission).toBe(0);
     const firstBarrier = events[1]!.findIndex(event => event.startsWith('directory-barrier:'));
     expect(firstBarrier).toBeGreaterThan(0);
-    expect(events[1]!.slice(firstBarrier).every(event => event.startsWith('directory-barrier:'))).toBe(true);
+    // Since 09aa327e6d the durability wrappers call the live node:fs bindings, so the
+    // spies also see each barrier's own open, sync and close of that same directory.
+    const tail = events[1]!.slice(firstBarrier);
+    expect(tail.length % 4).toBe(0);
+    for (let i = 0; i < tail.length; i += 4) {
+      const dir = tail[i]!.slice('directory-barrier:'.length);
+      expect(tail.slice(i, i + 4)).toEqual([
+        `directory-barrier:${dir}`, `open:${dir}`, `sync:${dir}`, `close:${dir}`,
+      ]);
+    }
     expect(snapshot(roots[1]!)).toEqual(snapshot(roots[0]!));
     expect(files(roots[1]!).map(path => fs.lstatSync(path).mode & 0o777)).toEqual(files(roots[0]!).map(path => fs.lstatSync(path).mode & 0o777));
     const summary = summaries[0]!;

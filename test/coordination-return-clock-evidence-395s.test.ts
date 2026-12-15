@@ -104,7 +104,7 @@ describe('RESULT receipt temporal qualification at asOf', () => {
   });
 
   it.each([NaN, Infinity, -Infinity, 9e15, -9e15])(
-    'never advertises current evidence under an unrenderable observation (%p)', (nowMs) => {
+    'never advertises current evidence under an unrenderable observation (%p) (row %#)', (nowMs) => {
       const board = boardWith([receipt('live', 1_000, 2_000)]);
       expect(() => projectCoordinationReturns(board, nowMs)).not.toThrow();
       const view = projectCoordinationReturns(board, nowMs);

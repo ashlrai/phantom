@@ -10,7 +10,7 @@ const rows = [
   { event: 'outcome', state: 'MERGED', job: 'c', lane: 'fast', ts: '2026-11-09T12:10:00Z' },
   { event: 'outcome', state: 'MERGED', job: 'old', lane: 'work', ts: '2026-11-08T12:59:00Z' },
 ];
-describe('merge graph', () => {
+describe('merge graph [merge-graph]', () => {
   it('buckets unique merges by lane and computes medians from known times', () => {
     const report = mergeGraph(rows.map(row => JSON.stringify(row)).join('\n'), now);
     const work = report.lanes!.find(lane => lane.lane === 'work')!;

@@ -304,7 +304,7 @@ describe('phm leader thread', () => {
   it.each([
     ['--limit'], ['--limit', '0'], ['--json', '--text'], ['--bogus'],
     ['--legacy', '--since', '24'], ['--legacy', '--follow'],
-  ])('rejects invalid or incompatible options: %j', async (...args) => {
+  ])('rejects invalid or incompatible options: %j (row %#)', async (...args) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(await runLeaderCli(['thread', ...args])).toBe(2);
     expect(error).toHaveBeenCalledWith(expect.stringContaining('Usage:'));

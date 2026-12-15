@@ -441,17 +441,19 @@ export function readDispatchProductionFileTail(
       !sameBigIntFileSnapshot(before, after) ||
       !sameBigIntFileSnapshot(after, pathAfter)
     ) return null;
-    const bytesRead = buffer.length;
+    // The proof byte is not window data: report only the bytes inside the
+    // requested window so the caller's maxBytes budget is never exceeded.
+    const bytesRead = start > 0 ? buffer.length - 1 : buffer.length;
     let text: string;
     if (start > 0) {
       const boundaryWasNewline = buffer[0] === 0x0a;
-      text = buffer.subarray(1, bytesRead).toString('utf8');
+      text = buffer.subarray(1).toString('utf8');
       if (!boundaryWasNewline) {
         const firstNewline = text.indexOf('\n');
         text = firstNewline >= 0 ? text.slice(firstNewline + 1) : '';
       }
     } else {
-      text = buffer.subarray(0, bytesRead).toString('utf8');
+      text = buffer.toString('utf8');
     }
     return { text, bytesRead, truncated: start > 0 };
   } catch {

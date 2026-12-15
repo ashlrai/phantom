@@ -136,6 +136,7 @@ class FullLauncher(unittest.TestCase):
             repo=home/'Projects/ashlrai/repo'; repo.mkdir(parents=True)
             shutil.copy(ROOT/'contrib/mac/host_pressure_admission.py', bins)
             shutil.copy(ROOT/'contrib/mac/host_session_observation.py', bins)
+            shutil.copy(ROOT/'contrib/mac/job_process_group.py', bins)
             (bins/'scrub.pl').write_text('while (<STDIN>) { print; }\n')
             fake=home/'fake'; fake.mkdir()
             git=fake/'git'; git.write_text('#!/bin/sh\ncase "$*" in *rev-parse*) echo 0123456789012345678901234567890123456789;; esac\n'); git.chmod(0o755)

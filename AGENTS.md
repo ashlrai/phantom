@@ -66,6 +66,10 @@ Synced from the Ashlr Fleet Constitution v3.0 (Nov 1, 2026). This overrides any 
 - Never commit secrets. Use Phantom Secrets placeholders.
 - Never force-push to the default branch.
 
+## Agent-native merge standard
+
+Ordinary pull requests have no human merge gate. Every pull request enables auto-merge and lands through the merge queue. The queue stays under five minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and affected-only tests, including Windows. The full suite runs nightly and is required on release pull requests. A red push to master opens an auto-revert pull request on `revert/<sha>` that uses the same queue and the same required checks. Signing, notarization, the updater, the release workflow, and the ban on history rewrite are unchanged.
+
 ## Working in this repository
 - Node `>=22.15.0`. Install a single clone with `npm ci` (also what CI and releases use); several trusted local worktrees on one machine can share one store with `npm run install:worktree` (pnpm 10.28.2, same volume). Build with `npm run build`, run the CLI from source with `npm run dev -- <command>`; for `--json` output piped to a parser use `npx tsx src/cli/index.ts <command>` instead, because `npm run` prints its own banner on stdout.
 - Backend tests: `npm test` for all backend suites, or `npm run test:ci -- test/<file>.test.ts` for affected suites with the hermetic runner. Run tests with a temporary HOME, for example `HOME=$(mktemp -d) npm run test:ci -- test/agents-md-audit.test.ts`.

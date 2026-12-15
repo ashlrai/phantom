@@ -842,27 +842,14 @@ export interface BusWorkMineOptions {
    * whose `bus-claim` work ref overlaps (`node-job` refs are job ids,
    * never claim keys, and never match); `trail` keeps expired markers
    * whose `claimKey` overlaps — the `phm trail list --key` verdict;
-   * `agentSessions` keeps rescheduling sessions whose last recorded
-   * turn's `jobId` names a feed job the key provably blocks — the same
-   * `busWorkFeedJobIdsBlockedByKey` join the unified inbox's
-   * `agent-sessions` items cite through their `jobIds`, resolved lazily
-   * over the digest's one shared feed read so a feed that cannot
-   * complete leaves every session unproven under `key`, the same
-   * "unknown stays out" rule the feed-dependent sections follow — a
-   * session recording no turn or a job the feed does not project never
-   * matches; `peers` keeps admitted peer mail whose body declares an overlapping
-   * key. `board` deliveries, `channels` memberships, `sendGate`'s gate
-   * verdict, `busMirror`'s mirror-lag verdict, `forum` posts,
-   * `peerDispatch` receipts, `subagents`
-   * records, `orgOutbox` events and `coordination` ledger records carry
-   * no claim-key citation their projections can prove — `board`,
-   * `channels`, `sendGate` and `busMirror` stay unfiltered like they do
-   * under `priority`/`channel` (a board
-   * delivery's underlying envelope is not exposed to the digest, and the
-   * verdict sections are fleet context, not per-item records), while
-   * `forum`, `peerDispatch`, `subagents`, `orgOutbox` and
-   * `coordination` come back honestly empty the same way they do under
-   * `job` — a record of those kinds provably names no claim scope.
+   * `agentSessions`, `peerDispatch` and `forum` keep items citing a job
+   * whose work-feed claim keys overlap the query through
+   * `busWorkFeedJobIdsBlockedByKey`. The forum uses each commitment's
+   * `jobId` and `reassignedJobId`. A feed that cannot complete leaves
+   * every cited job unproven. `peers` keeps admitted mail whose body
+   * declares an overlapping key. `board`, `subagents`, `orgOutbox` and
+   * `coordination` return zero matches because they lack claim-key
+   * evidence. `channels`, `sendGate` and `busMirror` stay whole.
    * `claimDrift` forwards the value to `readClaimStoreDrift`'s `key`
    * join — drift rows match only through a retained receipt whose body
    * declares an overlapping key, an unproven join reporting the
@@ -915,8 +902,8 @@ export interface BusWorkMineOptions {
    * status row names in the durable statuses registry — while an
    * unresolved/unknown referent names no provable scope and never
    * lists; `forum` posts carry no repo field their payload schema
-   * proves, so the section comes back honestly empty the same way it
-   * does under `job`/`key`; `subagents` and `orgOutbox` records provably
+   * proves, so the section reports zero matches under `repo`;
+   * `subagents` and `orgOutbox` records provably
    * name no repo the digest can read, so they come back honestly empty
    * the same way; `board`, `channels`, `sendGate` and `busMirror` stay
    * unfiltered like they do under every per-item filter — a board

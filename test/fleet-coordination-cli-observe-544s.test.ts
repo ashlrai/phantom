@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdFleetCoordination } from '../src/cli/fleet-coordination.js';
+import { assurePrivateStoragePath } from '../src/core/util/private-storage.js';
 
 let dir: string;
 let ledger: string;
@@ -23,7 +24,13 @@ beforeEach(() => {
 });
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllEnvs(); rmSync(dir, { recursive: true, force: true }); });
 
-describe('coordination CLI observation', () => {
+function sealLedger(path: string, anchor: string): void {
+  if (process.platform !== 'win32') return;
+  const secured = assurePrivateStoragePath(path, 'file', 'secure-created', { anchorPath: anchor });
+  expect(secured.ok, secured.reason).toBe(true);
+}
+
+describe('coordination CLI observation', process.platform === 'win32' ? { timeout: 180_000 } : {}, () => {
   it('repeats board, inbox and returns without writing expired claims or artifacts', async () => {
     const events = [
       event('claim', { claim: claim('expired', 1_500_000) }),
@@ -34,6 +41,7 @@ describe('coordination CLI observation', () => {
       event('assign', { proposal: { id: 'proposal', repo: 'example/project', task: 'next', to: 'agent-alpha', at: 1_000_000, expiresAt: 3_000_000, executionAuthorized: false } }),
     ];
     writeFileSync(ledger, events.map(row => JSON.stringify(row) + '\n').join(''), { mode: 0o600 });
+    sealLedger(ledger, dir);
     const before = readFileSync(ledger);
     const entries = readdirSync(dir);
     for (let repeat = 0; repeat < 2; repeat++) {

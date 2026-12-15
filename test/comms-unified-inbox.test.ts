@@ -199,6 +199,15 @@ const read = (extra: Partial<UnifiedInboxOptions> = {}): Promise<UnifiedInbox> =
   // temp dirs; pin a verified-settled read so the suite stays hermetic.
   // The source has its own describe block below with injected verdicts.
   readDevinConsumptionUnconfirmed: () => false,
+  // The channels overview reads home config, chat.db and relay stores; pin a
+  // verified-all-connected read so the suite stays hermetic. The source has
+  // its own describe block below with injected overviews.
+  readChannelsOverview: async () => ({
+    schema: 'phantom.channels.v1' as const, version: 1 as const,
+    at: new Date(now).toISOString(),
+    counts: { connected: 8, 'not-set-up': 0, failing: 0, unknown: 0 },
+    channels: [],
+  }),
   // The Devin task store resolves under the same worker-shared
   // `<ashlrHome>/devin/tasks/`; pin a verified-absent inventory so the
   // suite stays hermetic. The devin-tasks describe block below exercises
@@ -8204,9 +8213,11 @@ describe('readUnifiedInbox router queue', () => {
       `${localStamp(now - 300_000)} LAUNCH RQ-GAMMA\n${localStamp(now - 7_300_000)} NOTE RQ-BETA picked up\n`,
       { mode: 0o600 });
     const inbox = await read();
-    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 2 });
+    // RQ-GAMMA launched after its enq= stamp but is still READY: a row re-queued
+    // after a launch stays listed with an unknown age (src/core/queue/stuck.ts).
+    expect(inbox.sources['router-queue']).toEqual({ state: 'healthy', pending: 3 });
     const items = inbox.items.filter(i => i.source === 'router-queue');
-    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA']);
+    expect(items.map(i => i.id).sort()).toEqual(['router-queue:RQ-ALPHA', 'router-queue:RQ-BETA', 'router-queue:RQ-GAMMA']);
     expect(items.find(i => i.id === 'router-queue:RQ-ALPHA')!.since).toBe(new Date(now - 7_200_000).toISOString());
     // No enq= on the row: the first dispatch-event mention is the wait's start.
     expect(items.find(i => i.id === 'router-queue:RQ-BETA')!.since).toBe(new Date(now - 7_300_000).toISOString());
@@ -10065,6 +10076,127 @@ describe('readUnifiedInbox channel health', () => {
   });
 });
 
+describe('readUnifiedInbox channels overview', () => {
+  type OverviewRead = NonNullable<UnifiedInboxOptions['readChannelsOverview']>;
+  const row = (channel: string, state: 'connected' | 'not-set-up' | 'failing' | 'unknown', over: Record<string, unknown> = {}) => ({
+    channel, label: channel === 'imessage' ? 'iMessage' : channel === 'telegram' ? 'Telegram' : channel === 'email' ? 'Email' : channel === 'slack' ? 'Slack' : 'Mobile',
+    state, reason: state === 'connected' || state === 'not-set-up' ? null : `${channel} problem`,
+    lastInboundAt: null, lastOutboundAt: 'unknown', messages24h: 'unknown',
+    verifiedSenders: null, address: null, next: null, ...over,
+  });
+  const overview = (channels: ReturnType<typeof row>[]): Awaited<ReturnType<OverviewRead>> => ({
+    schema: 'phantom.channels.v1', version: 1, at: new Date(now).toISOString(),
+    counts: { connected: 0, 'not-set-up': 0, failing: 0, unknown: 0 }, channels: channels as never,
+  });
+  const liveHealth = async () => ({ schemaVersion: 1 as const, asOf: new Date(now).toISOString(), channels: [] });
+  const readChannels = (readChannelsOverview: OverviewRead, extra: Partial<UnifiedInboxOptions> = {}) =>
+    read({ readChannelsOverview, readChannelHealth: liveHealth, readChannelConfig: () => ({}) as AshlrConfig, ...extra });
+
+  it('reports healthy with a real zero when every channel is connected or not set up', async () => {
+    const inbox = await readChannels(async () => overview([
+      row('email', 'connected'), row('telegram', 'not-set-up'), row('mobile', 'connected'),
+    ]));
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 0 });
+    expect(inbox.items.filter(i => i.source === 'channels')).toHaveLength(0);
+  });
+
+  it('lists an uncovered failing channel as a high channel-blocked item with its reason and next step', async () => {
+    const inbox = await readChannels(async () => overview([
+      row('telegram', 'failing', { reason: 'Telegram credential is missing', next: 'finish telegram setup in the main config' }),
+      row('email', 'failing', { reason: 'email-drop polling is paused (enabled:false)', next: 'set enabled true to resume' }),
+    ]));
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 2 });
+    const tg = inbox.items.find(i => i.id === 'channels:telegram')!;
+    expect(tg).toMatchObject({
+      source: 'channels', kind: 'channel-blocked', severity: 'high', blocking: false,
+      title: 'Telegram channel failing', since: null, expiresAt: null,
+      act: ['phm comms cycle', 'phm channels status --json', 'phm channels'],
+    });
+    expect(tg.detail).toContain('Telegram credential is missing');
+    expect(tg.detail).toContain('finish telegram setup in the main config');
+    expect(tg.jobIds).toBeUndefined();
+    const em = inbox.items.find(i => i.id === 'channels:email')!;
+    expect(em).toMatchObject({ kind: 'channel-blocked', severity: 'high', title: 'Email channel failing' });
+    expect(em.act).toEqual(['phm channels status --json', 'phm channels']);
+  });
+
+  it('lists an uncovered unknown channel as warn channel-unknown', async () => {
+    const inbox = await readChannels(async () => overview([row('mobile', 'unknown', { reason: 'no status reader for this channel' })]));
+    const item = inbox.items.find(i => i.id === 'channels:mobile')!;
+    expect(item).toMatchObject({ kind: 'channel-unknown', severity: 'warn', title: 'Mobile channel state unknown' });
+    expect(item.act).toEqual(['phm channels status --json', 'phm channels']);
+  });
+
+  it('never lists a verdict channel-health already itemized — one pending thing, one item', async () => {
+    const health = {
+      schemaVersion: 1 as const, asOf: new Date(now).toISOString(),
+      channels: [{
+        channel: 'slack' as const, configured: true, processAlive: false, runtimeHost: null,
+        lastInboundAt: null, lastReplyAt: null, unansweredCount: 0,
+        proof: { requestCoverage: 'idle' as const, futureDatedCount: 0 },
+        state: 'BLOCKED' as const, missing: ['slack bridge process not running'], asOf: new Date(now).toISOString(),
+      }],
+    };
+    const inbox = await read({
+      readChannelHealth: async () => health,
+      readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: async () => overview([
+        row('slack', 'failing', { reason: 'Slack blocked', next: 'start the bridge' }),
+        row('imessage', 'unknown', { reason: 'iMessage health could not be read' }),
+        row('email', 'failing', { reason: 'email-drop config is invalid' }),
+      ]),
+    });
+    expect(inbox.items.filter(i => i.id === 'channel-health:slack')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:slack')).toHaveLength(0);
+    expect(inbox.items.filter(i => i.id === 'channels:imessage')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:email')).toHaveLength(1);
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 2 });
+  });
+
+  it('lists a slack/imessage unknown row when the whole bridge-health read failed', async () => {
+    const inbox = await read({
+      readChannelHealth: async () => { throw new Error('health boom'); },
+      readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: async () => overview([
+        row('slack', 'unknown', { reason: 'Slack health could not be read' }),
+        row('imessage', 'unknown', { reason: 'iMessage health could not be read' }),
+      ]),
+    });
+    expect(inbox.items.filter(i => i.source === 'channels').map(i => i.id).sort())
+      .toEqual(['channels:imessage', 'channels:slack']);
+    expect(inbox.items.find(i => i.id === 'channels:slack')).toMatchObject({ kind: 'channel-unknown', severity: 'warn' });
+  });
+
+  it('does not double-list the telegram config-unreadable verdict channel-health owns', async () => {
+    const inbox = await read({
+      readChannelHealth: async () => liveHealth(),
+      readChannelConfig: () => { throw new Error('config boom'); },
+      readChannelsOverview: async () => overview([row('telegram', 'unknown', { reason: 'the main config could not be read' })]),
+    });
+    expect(inbox.items.filter(i => i.id === 'channel-health:telegram')).toHaveLength(1);
+    expect(inbox.items.filter(i => i.id === 'channels:telegram')).toHaveLength(0);
+    expect(inbox.sources['channels']).toEqual({ state: 'healthy', pending: 0 });
+  });
+
+  it('reports unavailable — never an empty channel list — when the overview read throws', async () => {
+    const inbox = await readChannels(async () => { throw new Error('overview boom'); });
+    expect(inbox.sources['channels']).toEqual({ state: 'unavailable', pending: null });
+    expect(inbox.items.filter(i => i.source === 'channels')).toHaveLength(0);
+  });
+
+  it('narrows under --source and --kind like every other source', async () => {
+    const failing = async () => overview([row('email', 'failing', { reason: 'email-drop config is invalid' })]);
+    const bySource = await readChannels(failing, { filter: { source: 'channels' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(bySource.items[0]!.source).toBe('channels');
+    const byKind = await read({
+      readChannelHealth: liveHealth, readChannelConfig: () => ({}) as AshlrConfig,
+      readChannelsOverview: failing, filter: { kind: 'channel-blocked' },
+    });
+    expect(byKind.items.filter(i => i.source === 'channels').map(i => i.id)).toEqual(['channels:email']);
+  });
+});
+
 describe('readUnifiedInbox owner pair', () => {
   type PairRead = NonNullable<UnifiedInboxOptions['readOwnerPair']>;
   const pairOk = (pending: { sent: number; startedAt: number; expiresAt: number } | null, paired = false) =>
@@ -11276,6 +11408,54 @@ describe('orders in the unified inbox', () => {
     const first = (await read(base)).items.find(i => i.source === 'orders')!;
     const byId = await read({ ...base, filter: { id: first.id } });
     expect(byId.items.filter(i => i.source === 'orders').map(i => i.id)).toEqual([first.id]);
+  });
+
+  it('lists each order merge notice still owed a channel as warn order-notice-pending; a terminally recorded key never lists', async () => {
+    // orderSourceRoute parses 'slack (entry-1)' into channel slack / entryId entry-1;
+    // a merged job the ledger has not recorded is a completion notice still owed.
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'healthy', pending: 1 });
+    const item = inbox.items.find(i => i.source === 'orders')!;
+    expect(item).toMatchObject({
+      kind: 'order-notice-pending', severity: 'warn', blocking: false,
+      title: 'Order notice pending delivery — slack',
+      detail: 'Merged: RQ-MERGED for your 11-06 08:00 order.',
+      since: null, expiresAt: null,
+      jobIds: ['RQ-MERGED'],
+      act: ['phm fleet order-notices --json', 'phm fleet order-state'],
+    });
+    expect(item.id).toMatch(/^orders:notice-[0-9a-f]{16}$/);
+    // A non-merged job and an unparseable order source raise no merge notice.
+    const quiet = await read(seam(trace([
+      order({ source: 'slack (entry-2)', key: 'k2', jobs: [job({ id: 'RQ-OPEN', state: 'launched' })] }),
+      order({ source: 'Slack', key: 'k3', jobs: [job({ id: 'RQ-NOROUTE', state: 'merged' })] }),
+    ])));
+    expect(quiet.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(quiet.items.filter(i => i.source === 'orders')).toHaveLength(0);
+    // Once the ledger records the key sent or skipped, the notice is terminal — never pending.
+    mkdirSync(join(runsDir, 'queue'), { recursive: true });
+    writeFileSync(join(runsDir, 'queue', 'order-notices.jsonl'),
+      `${JSON.stringify({ key: 'entry-1:RQ-MERGED', status: 'sent', channel: 'slack', at: '2026-11-07T11:00:00.000Z' })}\n`, { mode: 0o600 });
+    const settled = await read(seam(trace([merged])));
+    expect(settled.sources.orders).toEqual({ state: 'healthy', pending: 0 });
+    expect(settled.items.filter(i => i.source === 'orders')).toHaveLength(0);
+  });
+
+  it('degrades the orders source when the order-notices ledger cannot be read — pending stays a floor', async () => {
+    const merged = order({
+      at: '2026-11-06 08:00', source: 'slack (entry-1)', key: '11-06 08:00',
+      jobs: [job({ id: 'RQ-MERGED', state: 'merged' })],
+    });
+    // order-notices.jsonl as a directory makes the ledger read throw (EISDIR,
+    // not ENOENT) — the pending set is then a floor, never an empty list.
+    mkdirSync(join(runsDir, 'queue', 'order-notices.jsonl'), { recursive: true });
+    const inbox = await read(seam(trace([merged])));
+    expect(inbox.sources.orders).toEqual({ state: 'degraded', pending: 1 });
+    expect(inbox.items.filter(i => i.source === 'orders')).toHaveLength(1);
   });
 });
 

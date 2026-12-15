@@ -33,12 +33,14 @@
  * discoverBacklog: it recomputes planOrderResults over readOrderTrace
  * with leaderNetworkItemResolver — the exact (order, merged job) pairs
  * --apply would attempt — diffs the planned keys against the ledger's
- * 'written' set, and joins metrics/jobs.jsonl through jobTimelines for
- * each owed job's merge stamp. A planned receipt with no 'written' row
- * whose job merged more than ORDER_RESULTS_OWED_MS ago is evidence the
- * pipeline has had days to deliver and did not; fresher owed receipts
- * and receipts whose merge stamp cannot be resolved are context, never
- * evidence — unknown stays unknown.
+ * 'written' set, and reads each owed job's merge stamp off the order
+ * trace's own jobs.jsonl fold — the same merge evidence that planned
+ * the receipt — so the feed makes one ledger pass per discovery, not
+ * two. A planned receipt with no 'written' row whose job merged more
+ * than ORDER_RESULTS_OWED_MS ago is evidence the pipeline has had days
+ * to deliver and did not; fresher owed receipts and receipts whose
+ * merge stamp cannot be resolved are context, never evidence —
+ * unknown stays unknown.
  *
  * Honesty rules, same as every other backlog source:
  *  - Read-only. The trace, the route state, the ledger and the jobs
@@ -67,10 +69,12 @@
  *    every apply pass then fails at the same read, so no receipt can
  *    ever be recorded. A missing ledger is a clean empty source (a
  *    fresh install owes whatever it has planned), never degraded.
- *  - Merge stamps come from jobTimelines' own dialect fold over the
- *    whole jobs.jsonl — the same file the trace reads — so a receipt
- *    owed against a job whose merge row carries no parseable stamp
- *    reports unknown age and never emits on it alone.
+ *  - Merge stamps come from the order trace's own fold of
+ *    metrics/jobs.jsonl — the same rows that proved each job merged —
+ *    so a receipt's staleness is measured on the evidence that planned
+ *    it, never a second dialect's re-derivation. A merged job whose
+ *    evidence carried no parseable stamp reports unknown age and never
+ *    emits on it alone.
  *  - The bridge, the trace, the route state and both ledgers describe
  *    this install's machinery and carry no repository column, so like
  *    the sibling fleet-evidence feeds items emit only when the
@@ -85,7 +89,6 @@
  *    re-adding.
  */
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -97,7 +100,6 @@ import {
   readOrderResultsLedger,
 } from '../fleet/order-result-bridge.js';
 import { readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';
-import { jobTimelines } from '../metrics/loop.js';
 import { scrubSecrets } from '../util/scrub.js';
 
 /** The fleet's own repository label: order machinery evidence is this install's, never another target's. */
@@ -138,7 +140,7 @@ export interface OwedOrderResult {
   orderAt: string | null;
   /** The validated github pull URL the merge evidence carried. */
   artifact: string;
-  /** Merge stamp in epoch ms from jobTimelines; null = unknown, never stale. */
+  /** Merge stamp in epoch ms from the order trace's merge fold; null = unknown, never stale. */
   mergedAtMs: number | null;
 }
 
@@ -297,14 +299,19 @@ export async function orderResultsBacklogItems(opts: OrderResultsItemsOptions): 
     const owedPlan = planned.filter((p) => !written.has(p.key));
     if (owedPlan.length === 0) return [];
 
-    // Merge stamps for the owed jobs, from the same jobs.jsonl the
-    // trace folded — a read failure leaves every stamp unknown, which
-    // is context, never stale evidence.
-    const mergedAtByJob = new Map<string, number | null>();
-    try {
-      const text = await readFile(join(runsDir, 'metrics', 'jobs.jsonl'), 'utf8');
-      for (const [id, timeline] of jobTimelines(text, nowMs)) mergedAtByJob.set(id, timeline.mergedAt);
-    } catch { /* unreadable ⇒ every owed receipt's merge age stays unknown */ }
+    // Merge stamps for the owed jobs, from the same jobs.jsonl fold the
+    // trace already ran — every planned jobId is a trace order job, so
+    // the trace's own merge stamp covers the whole owed set. A merged
+    // job whose evidence carried no parseable stamp stays absent here,
+    // which is context, never stale evidence.
+    const mergedAtByJob = new Map<string, number>();
+    for (const order of trace.orders) {
+      for (const job of order.jobs) {
+        if (job.mergedAt === undefined || mergedAtByJob.has(job.id)) continue;
+        const ms = Date.parse(job.mergedAt);
+        if (Number.isFinite(ms)) mergedAtByJob.set(job.id, ms);
+      }
+    }
 
     const owed: OwedOrderResult[] = owedPlan.map((p) => ({
       key: p.key,

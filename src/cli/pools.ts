@@ -1,12 +1,19 @@
 /** `phm pools`: thin argv layer over core/fleet/pools-view.ts. Read-only. */
 export const POOLS_USAGE = `Usage: phm pools [--text]
 One row per resource: used percent, reset time, hours left, burn per hour
-(slope of the last 6 h of readings, with its reading count), projected unused
-percent at reset, when it runs empty, a plain-words verdict ("empty about 3 PM
+(slope of the last 6 h of readings, with its reading count), the burn target
+(what is left over the hours to reset: spend at this rate to end at about 100%), projected unused
+percent at reset, wasteAlert (over 10% would go unused), when it runs empty, a plain-words verdict ("empty about 3 PM
 Thu, 27 h before reset: slow down" or "40% will go unused: add work"), waste risk, running jobs against the slot
 target, the reader behind the reading, its as-of time and any per-model windows.
 JSON (pools.v1) by default; --text for people. Most at risk first, then soonest reset.
 A stale or missing reading is unknown with a reason, never zero.
+
+Usage: phm pools --watch [--interval <seconds>] [--json]
+The same view, re-read every --interval seconds (default 30, 5 to 3600) until Ctrl-C. Each frame opens with one
+ALERT line per pool that would leave over 10% unused at its reset, with the burn it has and the burn it needs.
+Text redraws the terminal (appends frames when stdout is not a terminal); --json writes one pools.v1 object per line.
+Read-only.
 
 Usage: phm pools spenddown [--text]
 One row per plan for a spend-down chart: used_frac, reset_at, even_pace_frac (where a straight line
@@ -32,14 +39,12 @@ export async function cmdPools(args: string[]): Promise<number> {
     console.log(flags.includes('--json') ? JSON.stringify(waste, null, 2) : formatPoolsWasteText(waste));
     return 0;
   }
+  if (!spenddown && args.includes('--watch')) return watch(args);
   const flags = spenddown ? args.slice(1) : args;
   if (flags.some(a => a !== '--text' && a !== '--json')) { console.error(POOLS_USAGE); return 2; }
-  const [{ readResourceLedger }, { buildPoolsView, formatPoolsText }, { readUsageSamples }] = await Promise.all([
-    import('../core/fleet/runs-resource-ledger.js'), import('../core/fleet/pools-view.js'), import('../core/fleet/usage-history.js'),
-  ]);
+  const { formatPoolsText } = await import('../core/fleet/pools-view.js');
   const now = Date.now();
-  const { readLiveCaps } = await import('../core/fleet/model-caps.js');
-  const view = buildPoolsView(await readResourceLedger({ now: () => now }), now, await readUsageSamples({ nowMs: now }), await readLiveCaps(now));
+  const view = await readView(now);
   if (spenddown) {
     const { readSpendDown, formatSpendDownText } = await import('../core/fleet/pools-spenddown.js');
     const chart = await readSpendDown(view, { nowMs: now });
@@ -47,5 +52,39 @@ export async function cmdPools(args: string[]): Promise<number> {
     return 0;
   }
   console.log(flags.includes('--text') ? formatPoolsText(view) : JSON.stringify(view, null, 2));
+  return 0;
+}
+
+async function readView(now: number) {
+  const [{ readResourceLedger }, { buildPoolsView }, { readUsageSamples }, { readLiveCaps }] = await Promise.all([
+    import('../core/fleet/runs-resource-ledger.js'), import('../core/fleet/pools-view.js'), import('../core/fleet/usage-history.js'),
+    import('../core/fleet/model-caps.js'),
+  ]);
+  return buildPoolsView(await readResourceLedger({ now: () => now }), now, await readUsageSamples({ nowMs: now }), await readLiveCaps(now));
+}
+
+async function watch(args: string[]): Promise<number> {
+  const { parsePoolsWatchInterval, runPoolsWatch, POOLS_WATCH_DEFAULT_INTERVAL_S } = await import('../core/fleet/pools-watch.js');
+  let intervalS = POOLS_WATCH_DEFAULT_INTERVAL_S;
+  let json = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg === '--watch' || arg === '--text') continue;
+    if (arg === '--json') { json = true; continue; }
+    const parsed = arg === '--interval' ? parsePoolsWatchInterval(args[++i]) : null;
+    if (parsed === null) { console.error(POOLS_USAGE); return 2; }
+    intervalS = parsed;
+  }
+  const stop = new AbortController();
+  const onSignal = () => stop.abort();
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+  try {
+    await runPoolsWatch({ read: () => readView(Date.now()), write: text => process.stdout.write(text), intervalS, json,
+      clear: process.stdout.isTTY === true, signal: stop.signal });
+  } finally {
+    process.off('SIGINT', onSignal);
+    process.off('SIGTERM', onSignal);
+  }
   return 0;
 }

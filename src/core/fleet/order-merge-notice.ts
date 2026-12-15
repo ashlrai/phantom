@@ -1,58 +1,21 @@
 import { createHash } from 'node:crypto';
-import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { readEmailDropConfig } from '../comms/email-drop-config.js';
 import { ensurePrivateDirectory } from '../verse/preferences.js';
-import { scrubSecrets } from '../util/scrub.js';
 import { postLeaderMessage } from '../vision/leader-thread.js';
 import { appendBusInbox } from './bus-inbox.js';
 import { acquireLocalStoreLockWithOutcome, releaseLocalStoreLock } from './local-store-lock.js';
-import type { OrderTraceV1 } from './order-trace.js';
+import { readOrderNoticeLedger, type OrderMergeNotice } from './order-notice-plan.js';
 
-export interface OrderMergeNotice { key: string; entryId: string; jobId: string; channel: string; text: string }
+// The pure plan/ledger half lives in order-notice-plan.ts so plan-only
+// readers never import this module's send path; re-exported here so every
+// existing importer keeps resolving the same symbols.
+export { orderSourceRoute, planOrderMergeNotices, readOrderNoticeLedger } from './order-notice-plan.js';
+export type { OrderMergeNotice } from './order-notice-plan.js';
+
 export type OrderMergeNoticeSenders = Partial<Record<string, (notice: OrderMergeNotice) => Promise<void>>>;
-
-export function orderSourceRoute(source: string): { channel: string; entryId: string } | null {
-  const match = /^([a-z0-9._-]{1,32}) \(([A-Za-z0-9._:-]{1,64})\)$/.exec(source);
-  return match ? { channel: match[1]!, entryId: match[2]! } : null;
-}
-
-export function planOrderMergeNotices(trace: OrderTraceV1, sent: ReadonlySet<string>): OrderMergeNotice[] {
-  const seen = new Set(sent);
-  const notices: OrderMergeNotice[] = [];
-  for (const order of trace.orders) {
-    const route = orderSourceRoute(order.source);
-    if (!route) continue;
-    for (const job of order.jobs) {
-      if (job.state !== 'merged') continue;
-      for (const channel of new Set([route.channel, ...(order.alsoChannels ?? [])])) {
-        const key = `${route.entryId}:${job.id}${channel === route.channel ? '' : `:${channel}`}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        notices.push({ ...route, channel, key, jobId: job.id,
-          text: scrubSecrets(`Merged: ${job.id} for your ${order.key} order${job.url ? ` (${job.url})` : ''}.`).slice(0, 200) });
-      }
-    }
-  }
-  return notices;
-}
-
-/** Malformed rows are ignored; skipped routes are terminal just like successful sends. */
-export function readOrderNoticeLedger(root: string): Set<string> {
-  let text: string;
-  try { text = readFileSync(join(root, 'queue', 'order-notices.jsonl'), 'utf8'); }
-  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return new Set(); throw error; }
-  const seen = new Set<string>();
-  for (const line of text.split('\n')) {
-    try {
-      const row: unknown = JSON.parse(line);
-      if (row && typeof row === 'object' && 'key' in row && typeof row.key === 'string'
-        && 'status' in row && (row.status === 'sent' || row.status === 'skipped')) seen.add(row.key);
-    } catch { /* Partial or malformed rows do not prevent retries. */ }
-  }
-  return seen;
-}
 
 const postBusNotice = async (notice: OrderMergeNotice): Promise<void> => {
   const id = createHash('sha256').update(notice.key).digest('hex').slice(0, 32);

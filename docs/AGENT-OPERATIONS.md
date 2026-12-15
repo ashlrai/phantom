@@ -1557,7 +1557,7 @@ the metrics slice. Projections are observations and grant no spending authority.
 - `phm metrics loop` (where the loop waits)
 - `phm map replay --since 6h` (what happened while you were away)
 - `phm asks sync` (the few things only Mason can answer)
-- `phm pools --text` (one line per pool: used, hours to reset, and whether it will leave usage unused)
+- `phm pools --text` (one line per pool: used, hours to reset, the burn it needs, and whether it will leave usage unused); `phm pools --watch` keeps it on screen with an ALERT line for each pool that would leave over 10% unused
 
 Reading `phm pools`: a `wasteRisk` of `high` means that pool will leave included usage unused, so queue more work for it. `unknown` means there is no current reading. It is never zero and never spare capacity.
 

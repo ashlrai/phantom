@@ -116,7 +116,7 @@ afterEach(async () => {
   await rm(runs, { recursive: true, force: true });
 });
 
-describe('POST /api/ideas/draft mounted through handleApi', () => {
+describe('POST /api/ideas/draft mounted through handleApi [ideas-draft-original-4348-api-10srs1]', () => {
   it('refuses when dispatch is off, with no filesystem changes', async () => {
     const res = await post({ ideaIds: ['idea-1'] }, { allowDispatch: false });
     expect(res.handled).toBe(true);
