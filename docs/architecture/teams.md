@@ -147,8 +147,10 @@ Use `--team <id>` consistently, including when deciding an approval.
 presence, points to scoped shared-context tools, and suggests a next action:
 join the first human owner, register an agent, or retrieve context before work.
 These are setup hints, not an authorization or readiness check. Offline members
-retain their roles. `--json` returns the existing raw `TeamState` without the
-human guidance. See [the local team walkthrough](../TEAM.md#local-team-at-a-glance).
+retain their roles. The checklist (human owner/admin joined, repo linked, agent
+registered) is computed by `teamSetup` in `src/cli/team.ts`; the first unmet step
+is the `Next:` command. `--json` returns the raw `TeamState` plus that checklist
+as `setup`, so agents read the same guidance humans see. See [the local team walkthrough](../TEAM.md#local-team-at-a-glance).
 
 Shared context is retrieved separately through `phm_team_context_get` with an
 explicit owner scope; the CLI overview does not print context entries. Team
