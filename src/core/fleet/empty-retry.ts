@@ -44,6 +44,12 @@ const EMPTY_RETRY_REASONS: ReadonlySet<string> = new Set([
   'empty_capability_gh_unavailable',
 ]);
 
+/** dispatchd.py devin_failure() labels that imply a recoverable reroute target. */
+const DEVIN_EMPTY_RETRY_REASON = new Map<string, string>([
+  ['authentication', 'provider_authentication'],
+  ['quota', 'provider_usage_limit'],
+]);
+
 /** launch_precheck `TASK_MIN_CHARS`: shorter normalized task text proves nothing. */
 const TASK_MIN_CHARS = 16;
 /** launch_precheck's evidence window: a finish older than a day never blocks. */
@@ -114,15 +120,19 @@ export function emptyRetryBlocks(
   for (const row of attempts) {
     // Python `a or b`: the first truthy value wins, then the str check gates.
     const reason = (row['capability_failure'] || row['failure_reason']) as unknown;
-    if (row['repo'] !== identity['repo'] || row['empty'] !== true
-        || typeof reason !== 'string' || !EMPTY_RETRY_REASONS.has(reason)) continue;
+    const mapped = typeof reason === 'string' && EMPTY_RETRY_REASONS.has(reason)
+      ? reason
+      : typeof row['failure_class'] === 'string'
+        ? DEVIN_EMPTY_RETRY_REASON.get(row['failure_class']) ?? null
+        : null;
+    if (row['repo'] !== identity['repo'] || row['empty'] !== true || mapped === null) continue;
     const same = (Boolean(identity['task_hash']) && row['task_hash'] === identity['task_hash'])
       || (Boolean(identity['prompt_hash']) && row['prompt_hash'] === identity['prompt_hash']);
     const stamp = isoEpochSeconds(row['ts']);
     if (stamp === null) continue;
     const age = nowS - stamp;
     if (same && age >= 0 && age < RETRY_WINDOW_S && typeof row['lane'] === 'string') {
-      blocked.set(row['lane'], reason);
+      blocked.set(row['lane'], mapped);
     }
   }
   return blocked;
