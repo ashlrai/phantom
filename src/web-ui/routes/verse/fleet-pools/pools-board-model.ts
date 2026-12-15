@@ -18,7 +18,9 @@ export function poolCounts(pools: readonly PoolRow[]): Record<PoolFilter, number
 export function poolsHeadline(pools: readonly PoolRow[]): string {
   const { all, fast, behind, unknown } = poolCounts(pools);
   if (all === 0) return 'No resources reported.';
-  if (unknown === all) return 'No current reading for any resource. Nothing here is known to be on pace.';
+  const measured = pools.filter(row => row.state === 'measured').length;
+  if (unknown === all) return measured
+    ? `Usage is measured for ${measured} of ${all} resources; pace is unknown.` : 'No current reading for any resource. Nothing here is known to be on pace.';
   const flagged = [fast ? `${fast} too fast` : '', behind ? `${behind} behind` : ''].filter(Boolean).join(', ');
   return `${flagged || 'Nothing is behind'}${unknown ? `, ${unknown} unknown` : ''}.`;
 }
@@ -90,7 +92,7 @@ export function poolBar(row: PoolRow): PoolBarShares {
   };
 }
 
-export const KIND_WORD: Readonly<Record<PoolRow['kind'], string>> = { subscription: 'weekly plan', credits: 'credit balance', unmetered: 'no usage window' };
+export const KIND_WORD: Readonly<Record<PoolRow['kind'], string>> = { subscription: 'usage allowance', credits: 'credit balance', unmetered: 'no usage window' };
 const BASIS_WORD: Readonly<Record<NonNullable<PoolRow['burnBasis']>, string>> = { reported: 'reported', 'least-squares': 'trend of recent readings', held: 'lane is held' };
 const number = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const pct = (value: number | null): string | null => value === null ? null : `${value}%`;
@@ -102,6 +104,12 @@ export function poolFacts(row: PoolRow, view: Pick<PoolsViewV1, 'generatedAt'>, 
   const age = hoursUntil(row.asOf, view);
   const read: PoolFact = { label: 'Read', value: age === null || age > 0 ? null : -age * 60 < 1 ? 'just now' : `${span(-age)} ago`, note: row.source ?? undefined };
   const jobs: PoolFact = { label: 'Jobs', value: row.running === null ? null : `${row.running}${row.target === null ? '' : ` of ${row.target}`} running` };
+  if (row.usage) {
+    const { used, limit, unit } = row.usage;
+    const amount: PoolFact = unit === 'models' ? { label: 'Models available', value: limit === null ? null : number.format(limit) }
+      : { label: 'Used', value: used === null ? null : `${number.format(used)}${limit === null ? '' : ` of ${number.format(limit)}`} ${unit}` };
+    return [amount, ...(row.resetAt ? [{ label: 'Window ends', value: localTime(row.resetAt) }] : []), jobs, read];
+  }
   if (row.kind === 'unmetered') return [jobs];
   if (row.kind === 'credits') return [{ label: 'Balance', value: row.creditsRemaining === null ? null : `${number.format(row.creditsRemaining)} credits` }, jobs, read];
   const until = hoursUntil(row.resetAt, view);

@@ -279,4 +279,26 @@ describe('pools over a runs directory', () => {
         usedPct: null, resetAt: null, running: 1, target: 3, state: 'unknown' }));
     }
   });
+
+  it('shows published account usage identically on the CLI and desktop endpoint', async () => {
+    const root = join(dirs[0]!, '.ashlr-runs');
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    mkdirSync(join(root, 'state'));
+    writeFileSync(join(root, 'state/resource-live.json'), JSON.stringify({ schema: 'resource-live.v1', readings: [{
+      id: 'devin', verified: true, used: 30, limit: 200, unit: 'acu', observed_at: at(-0.1), stale_after: at(0.1),
+      reset_at: at(48), source: 'devin-api-v3-org-cycle', source_tier: 'official',
+    }] }));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdPools(['--json'])).toBe(0);
+    const cli = JSON.parse(log.mock.calls.at(-1)![0]);
+    const end = vi.fn();
+    const res = { writeHead: vi.fn(), setHeader: vi.fn(), end } as unknown as ServerResponse;
+    await handleApi({ url: POOLS_PATH, method: 'GET', headers: {} } as IncomingMessage, res, {} as never,
+      { token: 'test', allowDispatch: false });
+    expect(JSON.parse(end.mock.calls[0]![0])).toEqual(cli);
+    expect(cli.pools).toContainEqual(expect.objectContaining({ id: 'devin', state: 'measured', usedPct: 15,
+      usage: { used: 30, limit: 200, unit: 'acu' }, source: 'devin-api-v3-org-cycle', asOf: at(-0.1) }));
+    expect(await cmdPools(['--text'])).toBe(0);
+    expect(log.mock.calls.at(-1)![0]).toContain('30 of 200 acu used');
+  });
 });
