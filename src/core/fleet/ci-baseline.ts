@@ -10,7 +10,7 @@ import { nextFixGeneration } from './ci-fix-generations.js';
 
 type Failure = { testId: string; file: string; names: string; excerpt: string };
 type Pr = { number: number; headRefOid: string; headRefName: string; files?: { path: string }[]; changedFiles?: number };
-type Run = { id: number; head_sha: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
+type Run = { id: number; head_sha: string; head_branch?: string; workflow_id: number; run_attempt?: number; status: string; conclusion?: string; path?: string; event?: string };
 type Job = { id: number; conclusion?: string | null; head_sha: string };
 type JobLog = { conclusion: Job['conclusion']; text: string };
 type Observation = { pr: Pr; failure: Failure; touched: boolean | null; runId: number; runAttempt?: number };
@@ -4317,7 +4317,12 @@ export async function analyzeCiBaseline(repo: string, gh: CloudGh = defaultCiGh)
     const runs = await listWorkflowRuns(`repos/${repo}/actions/runs?head_sha=${encodeURIComponent(ref)}&branch=master&per_page=100`);
     if (runs === null) { degradedReads.runsLists += 1; return null; }
     const seen = new Set<number>();
+    // The branch filter scopes the request but the returned payload is
+    // verified too: a run whose own head_branch names another branch cannot
+    // stand as master evidence, and is dropped before the workflow dedupe so
+    // it cannot shadow a master run of the same workflow at this commit.
     return runs
+      .filter(r => r.head_branch === 'master')
       .filter(r => !NON_CHECK_MASTER_WORKFLOWS.has(workflowBaseName(r.path)))
       .filter(r => { if (seen.has(r.workflow_id)) return false; seen.add(r.workflow_id); return true; });
   }
