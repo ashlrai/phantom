@@ -185,8 +185,6 @@ export function rhoBand(rho: number | null): RhoBand {
   return 'green';
 }
 
-export const RHO_COLORS: Record<RhoBand, string> = { green: '#2e9e5b', amber: '#d99a1e', red: '#d64545', unknown: '#7a7f87' };
-
 /**
  * Bottleneck: highest rho over stations with a known rho; ties broken by the
  * fastest-growing queue (queue_growth_per_h), then larger L, then flow order.

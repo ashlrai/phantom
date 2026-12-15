@@ -70,13 +70,3 @@ export function ProviderCards({ view }: { view: ResourceView }) {
     </article>
   </div>;
 }
-
-export function useResourceView(intervalMs = 15_000) {
-  const query = useQuery(resourceViewQuery);
-  const refetch = useRefetch(resourceViewQuery);
-  useEffect(() => {
-    const timer = window.setInterval(refetch, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [refetch, intervalMs]);
-  return query;
-}

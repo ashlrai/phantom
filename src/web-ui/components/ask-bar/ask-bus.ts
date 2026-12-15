@@ -152,22 +152,6 @@ export function subscribeAskStatus(handler: (status: AskStatusV1) => void): () =
   return () => window.removeEventListener(ASK_STATUS_EVENT, listener);
 }
 
-/** Subscribe to `ask.v1` posts — for an intake bridge or a test consumer. */
-export function subscribeAskPosts(handler: (ask: AskV1) => void): () => void {
-  const listener = (event: Event) => {
-    const detail = (event as CustomEvent<unknown>).detail;
-    // The intake bridge re-validates with the core schema validator; this
-    // structural floor keeps junk details from being treated as asks at all.
-    if (isRecord(detail) && detail['schema'] === 'ask.v1'
-      && isStr(detail['id']) && ASK_ID_PATTERN.test(detail['id'])
-      && isStr(detail['text'])) {
-      handler(detail as unknown as AskV1);
-    }
-  };
-  window.addEventListener(ASK_POST_EVENT, listener);
-  return () => window.removeEventListener(ASK_POST_EVENT, listener);
-}
-
 // ---------------------------------------------------------------------------
 // Building an envelope — the schema's floor, checked before the post
 // ---------------------------------------------------------------------------
