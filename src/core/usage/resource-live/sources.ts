@@ -33,7 +33,7 @@ import type { DevinModelCatalog } from '../../devin/models.js';
 import type { DevinWeeklyCapacity } from '../../devin/weekly-capacity.js';
 import { NEEDS_SIGNIN, type ResourceLiveSource, type ResourceLiveSources } from './source-types.js';
 import { RESOURCE_LIVE_STALE_MS, type ResourceLiveTier } from './types.js';
-import { readPrivateJson, readResourceEvidenceFile } from './store.js';
+import { agentCheck, readPrivateJson, readResourceEvidenceFile, type EvidenceId } from './store.js';
 import type { CapacitySnapshot } from '../../routing/budget-store.js';
 import type { LiveSourcesConfig } from './config.js';
 import { capacitySource } from './capacity-source.js';
@@ -42,8 +42,9 @@ import { anthropicCostSource } from '../../fabric/readers/anthropic-cost.js';
 import { operatorPageSources, type OperatorUsagePageReader } from './operator-page.js';
 import { publishCodexResetBank } from './banked-resets.js';
 import { ANTIGRAVITY_USAGE_TIMEOUT_MS, readAntigravityUsage } from '../../fabric/readers/antigravity-usage.js';
-import { antigravityAccountBinding, ANTIGRAVITY_ACCOUNT_ENV, ANTIGRAVITY_RECEIPT_MAX_AGE_MS, ANTIGRAVITY_RECEIPT_WINDOW_MS } from './antigravity-account.js';
 import { ANTIGRAVITY_SOURCE } from './antigravity-quota.js';
+
+export { antigravityAgentCheck } from './store.js';
 
 export interface ResourceLiveSourceOptions extends LiveSourcesConfig {
   readCapacity?: () => CapacitySnapshot | null;
@@ -203,45 +204,6 @@ function loopbackModels(o: ResourceLiveSourceOptions, runtime: 'lm-studio' | 'ol
     return Array.isArray(models) ? { used: null, limit: models.length, unit: 'models', reset_at: null,
       source: `${runtime}-loopback-models`, observed_at: iso(nowMs) } : null;
   } }];
-}
-
-const evidenceSchema = z.object({
-  used: z.number().finite().nonnegative(),
-  limit: z.number().finite().positive(),
-  observed_at: z.string().datetime(),
-  reset_at: z.string().datetime().nullable(),
-  window_start: z.string().datetime().optional(),
-  expires_at: z.string().datetime().optional(),
-  account_binding: z.string().regex(/^[a-f0-9]{64}$/).optional(),
-}).strict();
-
-type EvidenceId = 'antigravity' | 'google-workspace' | 'dot' | 'cursor' | 'grok-bot' | 'claude-api' | 'openai-api';
-function agentCheck(load: () => Promise<unknown>, id: EvidenceId): ResourceLiveSource {
-  const credit = id === 'claude-api' || id === 'openai-api';
-  return { tier: 'operator-entry', read: async nowMs => {
-    const file = await load() as Record<string, unknown> | null;
-    if (file?.schema !== 'resource-evidence.v1' || typeof file.readings !== 'object' || file.readings === null) return null;
-    const parsed = evidenceSchema.safeParse((file.readings as Record<string, unknown>)[id]);
-    if (!parsed.success) return null;
-    const row = parsed.data;
-    const observed = Date.parse(row.observed_at);
-    const start = row.window_start ? Date.parse(row.window_start) : null;
-    if (observed > nowMs || nowMs - observed >= RESOURCE_LIVE_STALE_MS || row.used > row.limit
-      || (start !== null && (start > observed || row.reset_at === null || start >= Date.parse(row.reset_at)))
-      || (!credit && row.limit !== 100) || (credit && (!row.expires_at || Date.parse(row.expires_at) <= nowMs))) return null;
-    const { account_binding, ...observation } = row;
-    if (id === 'antigravity') {
-      const expected = antigravityAccountBinding(process.env[ANTIGRAVITY_ACCOUNT_ENV]);
-      const reset = Date.parse(row.reset_at ?? '');
-      if (!expected || account_binding !== expected || start === null || !(reset > nowMs) ||
-        reset - start !== ANTIGRAVITY_RECEIPT_WINDOW_MS || nowMs - observed >= ANTIGRAVITY_RECEIPT_MAX_AGE_MS) return null;
-    } else if (account_binding !== undefined) return null;
-    return { ...observation, unit: credit ? 'usd' : 'percent', source: `${id}-agent-check` };
-  } };
-}
-
-export function antigravityAgentCheck(runsDir: string): ResourceLiveSource {
-  return agentCheck(() => readResourceEvidenceFile(runsDir), 'antigravity');
 }
 
 function antigravity(o: ResourceLiveSourceOptions): ResourceLiveSource {

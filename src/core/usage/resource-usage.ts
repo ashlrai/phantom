@@ -12,7 +12,7 @@
  *     reading shape: used / limit / unit / resets-at / source / as-of,
  *     or null when the reader ran but has nothing to report.
  *
- *   usageResourceReaders() — the registry mapping each of the twelve
+ *   usageResourceReaders() — the registry mapping each of the eleven
  *     resources to a reader or null. A resource with no reader is an
  *     explicit "no reader yet" row — adding one is a small follow-up that
  *     touches this file only.
@@ -31,12 +31,16 @@
  *  - No reading is ever fabricated: unknown usage is null, not 0%.
  */
 
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { collectCodexSessionUsages, type CodexSessionUsage } from '../fleet/codex-session-usage.js';
 import { readDevinUsage, type DevinUsageResult } from '../fabric/readers/devin-usage.js';
 import { readGrokUltraRunway } from '../fleet/grok-ultra-store.js';
 import type { GrokUltraRunway } from '../fleet/grok-ultra-types.js';
 import { fetchClaudeUsageApi, type ClaudeApiUsageResult } from '../fabric/usage-api.js';
 import { readZaiUsage } from './zai-usage.js';
+import { antigravityAccountBinding, ANTIGRAVITY_ACCOUNT_ENV } from './resource-live/antigravity-account.js';
+import { antigravityAgentCheck } from './resource-live/store.js';
 import { readClaudeApiGrantViews } from '../resources/claude-api-grant.js';
 import type { ClaudeApiGrantReadView } from '../resources/claude-api-grant-types.js';
 import {
@@ -113,6 +117,8 @@ export interface UsageResourceReaderDeps {
   homeDir?: string;
   /** Accounts root for the Claude API promotion (gift) store. */
   accountsRoot?: string;
+  /** Existing private evidence store; defaults to ASHLR_RUNS_DIR or ~/.ashlr-runs. */
+  runsDir?: string;
   now?: () => number;
   /** Reader seams — default to the repo's real readers. */
   collectCodex?: typeof collectCodexSessionUsages;
@@ -269,14 +275,25 @@ function claudeApiMonthlyReader(deps: UsageResourceReaderDeps): UsageResourceRea
   };
 }
 
+/** Explicit 5-hour Google AI Ultra receipt; never use another AGY account or window. */
+function antigravityUltraReader(deps: UsageResourceReaderDeps): UsageResourceReader | null {
+  const env = deps.env ?? process.env;
+  if (!antigravityAccountBinding(env[ANTIGRAVITY_ACCOUNT_ENV])) return null;
+  const runsDir = deps.runsDir ?? env['ASHLR_RUNS_DIR'] ?? join(deps.homeDir ?? homedir(), '.ashlr-runs');
+  const reader = antigravityAgentCheck(runsDir, env);
+  return async () => {
+    const result = await reader.read((deps.now ?? Date.now)());
+    if (!result || !('used' in result)) return null;
+    return { used: result.used, limit: result.limit, unit: 'percent', resetsAt: result.reset_at,
+      source: 'google-ai-ultra-5h-operator-evidence', asOf: result.observed_at };
+  };
+}
+
 // ---------------------------------------------------------------------------
 // The registry — null is the honest "no reader yet" marker
 // ---------------------------------------------------------------------------
 
-/**
- * Every resource mapped to its reader, or null when nothing in the repo
- * reads it yet. A follow-up reader changes this file only.
- */
+/** Each row's configured reader, or null if no reader is available. */
 export function usageResourceReaders(
   deps: UsageResourceReaderDeps = {},
 ): Record<UsageResourceId, UsageResourceReader | null> {
@@ -289,7 +306,7 @@ export function usageResourceReaders(
     'codex-personal': codexReader('codex-personal', deps, codex),
     devin: devinReader(deps),
     zai: () => (deps.readZai ?? (() => readZaiUsage({ env: deps.env, homeDir: deps.homeDir })))(),
-    agy: null,
+    agy: antigravityUltraReader(deps),
     'gemini-workspace': null,
     local: null,
     stacksync: null,
