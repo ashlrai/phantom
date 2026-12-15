@@ -109,9 +109,9 @@ export function createFleetOrgMapApi(read = readFleetOrgMap): ApiModule {
   };
 }
 /** Per-window shared read (see sharedRead): the org map took 33 s+ live; pulses must join it, not pile up. */
-function sharedOrgMap(): (minutes: number) => Promise<FleetOrgMap & { tree: FleetOrgTree }> {
+function sharedOrgMap(): (minutes?: number) => Promise<FleetOrgMap & { tree: FleetOrgTree }> {
   const byWindow = new Map<number, () => Promise<FleetOrgMap & { tree: FleetOrgTree }>>();
-  return (minutes: number) => {
+  return (minutes = 60) => {
     let read = byWindow.get(minutes);
     if (!read) { read = sharedRead(() => readFleetOrgMap(minutes)); byWindow.set(minutes, read); }
     return read();
