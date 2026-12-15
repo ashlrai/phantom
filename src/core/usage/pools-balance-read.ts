@@ -85,7 +85,7 @@ function credentialNameOk(name: string): boolean {
   return /^[A-Z][A-Z0-9_]{0,64}$/.test(name);
 }
 
-export async function readKeychainPassword(service: string): Promise<string | null> {
+async function readKeychainPassword(service: string): Promise<string | null> {
   if (process.platform !== 'darwin' || !credentialNameOk(service)) return null;
   return new Promise(resolvePassword => {
     execFile('/usr/bin/security', ['find-generic-password', '-s', service, '-w'], {
@@ -320,7 +320,7 @@ export async function collectPoolBalances(io: PoolsBalanceIo): Promise<PoolBalan
 }
 
 /** Marker Core's interim promo writer watches. Created before pools-balance.json, and left in place after that. */
-export async function claimReaderOwnership(runsDir: string, nowMs: number): Promise<string> {
+async function claimReaderOwnership(runsDir: string, nowMs: number): Promise<string> {
   const dir = join(runsDir, 'state');
   await mkdir(dir, { recursive: true, mode: 0o700 });
   const marker = join(dir, READER_OWNS_FILE);
@@ -334,7 +334,7 @@ export async function claimReaderOwnership(runsDir: string, nowMs: number): Prom
   return marker;
 }
 
-export async function writePoolsBalance(path: string, doc: PoolsBalanceDocument): Promise<void> {
+async function writePoolsBalance(path: string, doc: PoolsBalanceDocument): Promise<void> {
   await mkdir(resolve(path, '..'), { recursive: true, mode: 0o700 });
   const tmp = `${path}.${randomUUID()}.tmp`;
   const text = `${JSON.stringify(doc, null, 2)}\n`;

@@ -27,14 +27,14 @@ import { readDispatchStatus } from './spend.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 
 export const BURN_WHO_SCHEMA = 'usage.burn.v1' as const;
-export const BURN_POOL = 'claude';
+const BURN_POOL = 'claude';
 const HOUR_MS = 3_600_000;
 const WEEK_HOURS = 168;
 const SHARE_WINDOW_HOURS = 6;
 const MAX_BYTES = 8 * 1024 * 1024;
 const LOOP_LOG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,39}\.log$/;
 
-export interface BurnConsumer { name: string; kind: 'dispatchd' | 'loop' | 'leader'; starts: number; startsPerHour: number; sharePercent: number }
+interface BurnConsumer { name: string; kind: 'dispatchd' | 'loop' | 'leader'; starts: number; startsPerHour: number; sharePercent: number }
 export interface BurnWho {
   schema: typeof BURN_WHO_SCHEMA; v: 1;
   pool: typeof BURN_POOL;
@@ -60,7 +60,7 @@ export interface BurnWho {
   consumers: BurnConsumer[];
   startsNote: string;
 }
-export interface BurnWhoInputs {
+interface BurnWhoInputs {
   /** Raw fable-usage.json text, or null when missing. */
   usageJson: string | null;
   /** Parsed queue/status.json, or null. */
@@ -212,7 +212,7 @@ export function whoIsBurning(input: BurnWhoInputs): BurnWho {
   return out;
 }
 
-export interface ReadBurnOptions { runsDir?: string; now?: number; timeZone?: string }
+interface ReadBurnOptions { runsDir?: string; now?: number; timeZone?: string }
 
 /** Reads the files `phm fleet burn` explains. Any missing file is just an empty source. */
 export async function readBurnWho(options: ReadBurnOptions = {}): Promise<BurnWho> {

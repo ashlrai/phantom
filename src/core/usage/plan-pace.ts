@@ -16,13 +16,13 @@ import type { PoolUsageSeries } from '../fleet/usage-history.js';
 import { isFiniteNumber, isUsageRecord, roundTo } from './resource-usage-types.js';
 import { poolLabel } from './runway.js';
 
-export const PLAN_PACE_SCHEMA = 'usage.plan-pace.v1' as const;
+const PLAN_PACE_SCHEMA = 'usage.plan-pace.v1' as const;
 const TOO_FAST_HOURS = 6;
 const TOO_SLOW_UNSPENT_PCT = 15;
 export const PACE_ALERT_GAP_MS = 2 * 3_600_000;
 const STATE_MAX_BYTES = 8 * 1024;
 
-export type PlanPaceVerdict = 'on pace' | 'too fast' | 'too slow' | 'unknown';
+type PlanPaceVerdict = 'on pace' | 'too fast' | 'too slow' | 'unknown';
 
 export interface PlanPaceRow {
   plan: string;
@@ -42,7 +42,7 @@ export interface PlanPaceRow {
   reason: string | null;
 }
 
-export interface PlanPaceV1 { schema: typeof PLAN_PACE_SCHEMA; v: 1; generated_at: string; plans: PlanPaceRow[] }
+interface PlanPaceV1 { schema: typeof PLAN_PACE_SCHEMA; v: 1; generated_at: string; plans: PlanPaceRow[] }
 
 /** Pure verdict from numbers the runway report already measured. */
 export function paceVerdict(hoursEarly: number | null, unspentPct: number | null): PlanPaceVerdict {
@@ -96,7 +96,7 @@ export function paceAlertLine(row: PlanPaceRow, nowMs: number, timeZone?: string
 }
 
 /** Last alert time (ms) per plan. */
-export type PaceAlertState = Record<string, number>;
+type PaceAlertState = Record<string, number>;
 
 /** Pure: lines to post now (at most one per plan per 2 hours) and the state once they are posted. */
 export function planPaceAlerts(rows: readonly PlanPaceRow[], state: PaceAlertState, nowMs: number, timeZone?: string):
@@ -126,7 +126,7 @@ function parsePaceAlertState(text: string | null): PaceAlertState {
   return out;
 }
 
-export interface PaceAlertDeps {
+interface PaceAlertDeps {
   stateDir: string;
   /** Synchronous so the locked read-plan-post-write section never yields. Throws when the post fails. */
   post(text: string): void;

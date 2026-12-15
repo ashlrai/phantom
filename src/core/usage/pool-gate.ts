@@ -10,12 +10,12 @@
  */
 import { readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { POOLS_BALANCE_MAX_AGE_S, POOLS_BALANCE_SCHEMA } from './pools-balance.js';
+import { POOLS_BALANCE_MAX_AGE_S, POOLS_BALANCE_SCHEMA, isRecord } from './pools-balance.js';
 import { poolsBalancePath, runsDirFrom } from './pools-balance-read.js';
 
 export const POOL_GATE_SCHEMA = 'pool.gate.v1' as const;
 /** pool_balance.MAX_BYTES: a larger file is refused before it is parsed. */
-export const POOL_GATE_MAX_BYTES = 1 << 20;
+const POOL_GATE_MAX_BYTES = 1 << 20;
 const CLOCK_SKEW_S = 60;
 const CLOCK_SKEW_MAX_S = 60;
 const CADENCE_FACTOR = 3;
@@ -29,10 +29,6 @@ const PROMO_POOLS: Record<string, string> = {
 };
 /** pool_balance.PROMO_LANES, in declaration order for stable output. */
 const PROMO_LANES = ['claude-api', 'codex-api'] as const;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 /** pool_balance._num: a finite JSON number; bools and numeric strings do not count. */
 function numValue(value: unknown): number | null {
@@ -83,7 +79,7 @@ function docFreshness(doc: Record<string, unknown> | null): { maxAge: number; sk
 }
 
 /** pool_balance.read's filesystem half: bounded stat, then a utf-8 read. */
-export type PoolGateFileState = 'missing' | 'oversized' | 'unreadable' | 'bad-schema';
+type PoolGateFileState = 'missing' | 'oversized' | 'unreadable' | 'bad-schema';
 export type PoolGateRead = { state: 'ok'; text: string } | { state: PoolGateFileState };
 
 async function defaultReadFile(path: string): Promise<PoolGateRead> {
@@ -150,14 +146,14 @@ function rowVerdict(row: Record<string, unknown>, lane: string, nowS: number, ma
   return { reason: 'exhausted until reset', hard: false };
 }
 
-export interface PoolGateBlock {
+interface PoolGateBlock {
   lane: string;
   reason: string;
   /** Promo credit: the router refuses the lane even for pinned jobs. */
   hard: boolean;
 }
 
-export interface PoolGateComputation {
+interface PoolGateComputation {
   /** 'ok' only when a fresh, schema-valid document was evaluated; 'stale' when it parsed but generated_at aged out. */
   file: 'ok' | PoolGateFileState | 'stale';
   doc: Record<string, unknown> | null;
