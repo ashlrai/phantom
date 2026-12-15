@@ -316,6 +316,13 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   '65edce70f9760c9a94de39d5603ab00de3b7d162567421974cfb62a049400116',
   // master ci.yml after #13888 (Windows release-PR full shards get the 30s vitest timeout). Exact bytes only.
   '40070937c2b2fed4d88c48db1cd58605b2c19933f539d5748db2fc57c435eb93',
+  // master ci.yml after #13904 (autorevert gains issues: write for its flag issue),
+  // #13913 (scheduled native Windows/macOS fast shards), #13914 (secret-shape
+  // scans binary-flagged diffs with --text) and the Ubuntu authority 2/3 and 3/3
+  // 40-minute outer limit. Merge Gate jobs, needs and top-level permissions match
+  // the entry above; secret-shape only widens what it scans. Exact bytes only;
+  // needs Security review.
+  '5684422cae739f35ec171c3c2f43c06379dd4fe7106de4f1127ab126ec193761',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;

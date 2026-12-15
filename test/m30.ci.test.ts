@@ -2007,7 +2007,15 @@ describe('complete Mac job runtime envelope', () => {
 describe('combined Ubuntu authority runtime envelope', () => {
   it('budgets the complete web and bounded backend producer without widening other roles', () => {
     const workflow = parse(ciYml);
-    expect(workflow.jobs.ci['timeout-minutes']).toBe("${{ matrix.label == 'ubuntu, authority 1/3' && 60 || 25 }}");
+    expect(workflow.jobs.ci['timeout-minutes']).toBe("${{ matrix.label == 'ubuntu, authority 1/3' && 60 || matrix.os == 'ubuntu-latest' && 40 || 25 }}");
+    // The other Ubuntu authority shards' outer limit covers the thirty-minute
+    // wrapper plus the build/lint preamble; Windows portability stays at 25.
+    const ubuntu = workflow.jobs.ci.strategy.matrix.include.filter((row: { os: string }) => row.os === 'ubuntu-latest');
+    expect(ubuntu.map((row: { label: string }) => row.label)).toEqual(['ubuntu, authority 1/3', 'ubuntu, authority 2/3', 'ubuntu, authority 3/3']);
+    const outer = Number(/'ubuntu-latest' && (\d+) \|\|/.exec(workflow.jobs.ci['timeout-minutes'])?.[1]);
+    const wrapper = Number(/const DEFAULT_HARD_TIMEOUT_MS = (\d+) \* 60_000;/.exec(readFileSync(resolve(repoRoot, 'scripts/test-ci.mjs'), 'utf8'))?.[1]);
+    // Six minutes is the measured 3/3 preamble (checkout, build, typecheck, lint, docs).
+    expect(outer).toBeGreaterThanOrEqual(wrapper + 6);
     expect(workflow.jobs.ci.strategy['fail-fast']).toBe(false);
     expect(workflowJob('ci')).toContain('node .github/scripts/ci-qualification-lane.mjs web');
     expect(workflowJob('ci')).toContain('npm run test:ci -- ${{ matrix.test_args }}');
