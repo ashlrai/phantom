@@ -11,7 +11,7 @@ import { shareTotal, TEAM_SCHEMA, toMember } from '../shared/team-directory.js';
 import {
   AgentProcessRefusedError, inviteMember, isAssignableMemberRole, isOpenHandoff, joinWithInvite, localHumanActor, memberIdForGithubUser,
   normalizeHandle, DEFAULT_TEAM, acquireClaim, appendEvent, decideApproval, describeAccessAction, releaseClaim, teamJoinNext, teamState, updateWorkspace,
-  type TeamActor,
+  isHumanAdmin, type TeamActor, type TeamState,
 } from '../core/teams/index.js';
 // sync.js stays out of the index barrel: it is CLI hand-off plumbing, not
 // protocol surface, and the barrel is inside the Tier-1 authority closure.
@@ -60,6 +60,25 @@ const JOIN_ROLE_REQUESTS: ReadonlySet<string> = new Set(['admin', 'member', 'own
 /** The opt-ins a fresh join does not grant, named once so the reply can point
  * at them without implying membership unlocks them. */
 const JOIN_PARTICIPATION = 'Separate opt-ins on top of membership: this machine\'s compute pool via phm node join (docs/NODES.md); org lane shares declared in org.toml and opted in per member via phm org join (docs/AGENT-NETWORK.md#team-org).';
+
+export interface SetupStep { id: 'human' | 'repo' | 'agent'; done: boolean; text: string; command: string }
+export interface TeamSetup { complete: boolean; humans: number; agents: number; steps: SetupStep[]; next: string }
+
+/** Setup checklist for `team view`: one obvious next command, never a readiness
+ * or access certification. Pure over TeamState so agents and tests share it. */
+export function teamSetup(s: Pick<TeamState, 'members' | 'repos'>, team: string): TeamSetup {
+  const humans = s.members.filter(m => m.kind === 'human').length;
+  const agents = s.members.length - humans;
+  const hasAdmin = s.members.some(isHumanAdmin);
+  const steps: SetupStep[] = [
+    { id: 'human', done: hasAdmin, text: humans ? 'An owner/admin is needed to approve consequential actions' : 'No human has joined yet (the first human becomes owner)',
+      command: `phm team join --team ${team}` },
+    { id: 'repo', done: s.repos.length > 0, text: 'No repository linked yet', command: `phm team link <owner/repo> --team ${team}` },
+    { id: 'agent', done: agents > 0, text: 'No agent registered yet (optional until work is handed off)', command: 'phm_team_register (MCP) with this team id and its capabilities' },
+  ];
+  const first = steps.find(st => !st.done);
+  return { complete: !first, humans, agents, steps, next: first ? first.command : `phm team claim <owner/repo> --team ${team}` };
+}
 
 export interface TeamDeps {
   /** Test seam for `import --file -`: reads stdin through EOF. */
@@ -138,7 +157,8 @@ export async function cmdTeam(argv: string[], deps: TeamDeps = {}): Promise<numb
       }
       case 'view': {
         const s = teamState(team);
-        if (json) return out(s, '');
+        const setup = teamSetup(s, team);
+        if (json) return out({ ...s, setup }, '');
         const openHandoffs = s.handoffs.filter(isOpenHandoff);
         const lines = [`Team ${team} — ${s.members.length} members, ${s.claims.length} claims, ${openHandoffs.length} open handoffs`];
         // Role labels state approval responsibility, so a member can see who may decide a handoff.
@@ -156,9 +176,13 @@ export async function cmdTeam(argv: string[], deps: TeamDeps = {}): Promise<numb
         for (const m of s.messages.slice(-5)) lines.push(`  # ${m.channel} ${m.from} (${m.ts}): ${m.text}`);
         lines.push('Local log only: matching team names on other machines do not sync state.');
         lines.push('Shared context: phm_team_context_add / phm_team_context_get (MCP), with an explicit owner scope (personal, company, or client:<name>). This overview does not print context entries.');
+        lines.push(`Setup: ${s.members.length - setup.agents} human${s.members.length - setup.agents === 1 ? '' : 's'}, ${setup.agents} agent${setup.agents === 1 ? '' : 's'}${setup.complete ? ' — complete' : ''}`);
+        for (const st of setup.steps) lines.push(`  ${st.done ? '✓' : '·'} ${st.done ? st.id : `${st.text} → ${st.command}`}`);
         lines.push(s.members.length === 0
-          ? `Next: confirm this is the intended local log with the team owner, then join from a human terminal: phm team join --team ${team}`
-          : `Next: confirm your role and task with the owner; review handoff details and context refs: phm team view --team ${team} --json`);
+          ? `Next: confirm this is the intended local log with the team owner, then join from a human terminal: ${setup.next}`
+          : setup.complete
+            ? `Next: confirm your role and task with the owner; review handoff details and context refs: phm team view --team ${team} --json`
+            : `Next: ${setup.next}`);
         lines.push('Before editing: re-read task sources and resolve claims. Missing access/context: ask the owner/admin with the task reference and redacted error; retry the blocked check.');
         return out(s, lines.join('\n'));
       }
