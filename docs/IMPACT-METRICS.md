@@ -169,3 +169,43 @@ The JSON report exposes `outcomes`, `templates`, `bandit`, and `jev` with the
 same version. This change provides the offline contract and real triage hook;
 automatic router ledger collection and supplying history to production callers
 belong to RQ-METRICS-ROUTER-FEED. No background consumer is activated here.
+
+## Router template outcomes
+
+Pipe a router snapshot into `phm metrics templates --stdin` to rank template
+families. Add `--json` for the version 1 report. Without a snapshot, the
+command reports the source as unavailable. It makes no network requests or
+writes. The snapshot can be up to 16 MiB.
+
+```json
+{
+  "schemaVersion": 1,
+  "available": true,
+  "jobs": [
+    {
+      "jobId": "RQ-PLAN-EXAMPLE",
+      "outcome": "merged",
+      "tokens": 12000,
+      "impact": { "score": 4, "version": "shared-scorer-version" }
+    }
+  ]
+}
+```
+
+Supply one record per job with its settled outcome or `pending`. Settled
+outcomes are `merged`, `empty`, `incomplete` and `failed`. Job IDs use
+letters, digits and hyphens. Families group by the first two segments for
+`RQ` and `LAND`, and the first segment for other jobs. IDs are matched
+case-insensitively. Invalid or duplicate records return exit 2.
+
+Pending jobs appear in counts and are excluded from rates. A family needs five
+completed jobs to rank. An empty rate above 30% flags `retire-or-rewrite`.
+Otherwise, a combined empty and incomplete rate above 30% flags `rewrite`.
+Both flags are advisory.
+
+Productivity is merged impact per million tokens spent across all completed
+jobs, including failed and empty jobs. Each merged job needs a shared score
+receipt, and every completed job needs a token count. Families with missing or
+incompatible measurements are excluded from the productivity ranking. If
+rankable families use different score versions, the report omits that ranking
+and still ranks merge rate and combined empty and incomplete rate.
