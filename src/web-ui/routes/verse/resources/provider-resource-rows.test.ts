@@ -11,25 +11,25 @@ function row(over: Partial<ProviderResourceRow>): ProviderResourceRow {
 }
 
 describe('Claude Duet budget wording', () => {
-  const duet = row({ id: 'anthropic:duet', title: 'Claude Duet', kind: 'shared', sharesWith: 'anthropic:claude-max',
-    meter: { unit: 'percent', leftPercent: 79, remaining: null, limit: null }, budget: { weeklyUsd: 500, spentUsd: null, resetsAt: null } });
+  const duet = row({ id: 'anthropic:duet', title: 'Claude Duet', kind: 'meter',
+    meter: { unit: 'usd', leftPercent: 87.6, remaining: 437.92, limit: 500 }, budget: { weeklyUsd: 500, spentUsd: 62.08, resetsAt: null } });
 
-  it('says the budget in words beside the shared Claude Max meter when spend is not metered', () => {
+  it('is its own dollar bar from the metered spend', () => {
     const view = providerRowView(duet, NOW);
-    expect(view.value).toBe('$500/week budget · draws on Claude Max');
-    expect(view.leftPercent).toBe(79);
-    expect(view.meterText).toBe('79% left');
-    expect(view.detail).toContain('Shared limit: 79% left');
+    expect(view.value).toBe('$438 of $500 left');
+    expect(view.leftPercent).toBeCloseTo(87.58, 1);
   });
 
-  it('becomes a dollar meter only when a source meters the spend', () => {
-    const view = providerRowView({ ...duet, budget: { weeklyUsd: 500, spentUsd: 120, resetsAt: null } }, NOW);
-    expect(view.value).toBe('$380 of $500 left');
-    expect(view.leftPercent).toBe(76);
+  it('waits for the first reading instead of claiming to draw on Claude Max', () => {
+    const view = providerRowView({ ...duet, meter: null, freshness: 'awaiting', budget: { weeklyUsd: 500, spentUsd: null, resetsAt: null } }, NOW);
+    expect(view.value).toBe('Awaiting first reading');
   });
 
-  it('keeps the old shared wording for rows without a budget', () => {
-    expect(providerRowView({ ...duet, budget: undefined }, NOW).value).toBe('79% left · shared');
+  it('keeps the shared wording for a shared row with an unmetered budget', () => {
+    const shared = row({ id: 'anthropic:duet', kind: 'shared', sharesWith: 'anthropic:claude-max', meter: { unit: 'percent', leftPercent: 79, remaining: null, limit: null },
+      budget: { weeklyUsd: 500, spentUsd: null, resetsAt: null } });
+    expect(providerRowView(shared, NOW).value).toBe('$500/week budget · draws on Claude Max');
+    expect(providerRowView({ ...shared, budget: undefined }, NOW).value).toBe('79% left · shared');
   });
 });
 

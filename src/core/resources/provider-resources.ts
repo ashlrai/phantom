@@ -52,10 +52,9 @@ const POOL_USAGE_CADENCE_S = 180;
 const RESOURCE_POOL_CADENCE_S = 300;
 const POOLS_BALANCE_CADENCE_S = 600;
 /**
- * The owner's stated Claude Duet budget (2026-12-15: "about $500/week of
- * usage"). No config key, state file or writer carries a Duet budget or Duet
- * spend, so this is shown as words only; spend stays null until a source
- * meters it.
+ * Claude Duet's weekly promotional credit. The live spend, the 24-hour cap and the
+ * reset come from pool_usage.py (duet_usage_reader.py reads claude.ai Settings >
+ * Usage); this constant is only the stated budget shown until that first reading.
  */
 export const CLAUDE_DUET_WEEKLY_BUDGET_USD = 500;
 
@@ -111,6 +110,11 @@ interface PoolReading {
   remainingPct: number | null;
   remainingUsd: number | null;
   limitUsd: number | null;
+  /** Dollars spent of limitUsd (Claude Duet's weekly credit, read from claude.ai Settings > Usage). */
+  spentUsd: number | null;
+  dailyUsedUsd: number | null;
+  dailyLimitUsd: number | null;
+  dailyResetAt: string | null;
   resetAt: string | null;
   observedAt: string | null;
   /** The writer's own per-reading verdict. */
@@ -138,6 +142,10 @@ function poolReadings(doc: Json | null): Map<string, PoolReading> {
       remainingPct: num(pool['remaining_pct']),
       remainingUsd: num(pool['remaining_usd']),
       limitUsd: num(pool['limit_usd']),
+      spentUsd: num(pool['spent_usd']),
+      dailyUsedUsd: num(pool['daily_used_usd']),
+      dailyLimitUsd: num(pool['daily_limit_usd']),
+      dailyResetAt: iso(pool['daily_reset_at']),
       resetAt: iso(pool['reset_at']),
       observedAt: iso(pool['observed_at']),
       writerStale: pool['stale'] !== false,
@@ -370,27 +378,41 @@ function dotCommsRow(comms: NonNullable<ProviderReadings['dot']>, now: number): 
   };
 }
 
+/** Duet's credit is read about every 30 minutes, so its reading goes stale on that cadence, not the 3-minute writer's. */
+const DUET_READING_MAX_AGE_S = 90 * 60;
+
+/**
+ * Claude Duet has its own weekly credit and a 24-hour cap, separate from the Claude Max
+ * limit. With a reading the row is a dollar bar (spent of the weekly credit); without one it
+ * waits for the first reading rather than borrowing the Claude Max bar.
+ */
+function duetRow(duet: PoolReading, ctx: Ctx): ProviderResourceRow {
+  const limit = duet.limitUsd !== null && duet.limitUsd > 0 ? duet.limitUsd : CLAUDE_DUET_WEEKLY_BUDGET_USD;
+  const spent = duet.spentUsd !== null && duet.limitUsd !== null && duet.limitUsd > 0 ? duet.spentUsd : null;
+  const left = spent === null ? null : Math.max(0, limit - spent);
+  const staleAfter = spent !== null && !duet.writerStale && duet.observedAt ? new Date(Date.parse(duet.observedAt) + DUET_READING_MAX_AGE_S * 1000).toISOString() : null;
+  const resetsAt = duet.resetAt && Date.parse(duet.resetAt) > ctx.now ? duet.resetAt : null;
+  const daily = duet.dailyLimitUsd !== null && duet.dailyUsedUsd !== null
+    ? `24-hour cap: $${Math.round(duet.dailyUsedUsd * 100) / 100} of $${duet.dailyLimitUsd} used.`
+    : '';
+  return {
+    ...base('anthropic:duet', 'claude', 'Claude Duet', 'Own weekly credit · separate from Claude Max'),
+    kind: 'meter',
+    meter: left === null ? null : { unit: 'usd', leftPercent: clampPct(left / limit * 100), remaining: left, limit },
+    status: null, resetsAt,
+    observedAt: duet.observedAt, staleAfter, freshness: freshnessAt(spent !== null, staleAfter, ctx.now), source: duet.source,
+    budget: { weeklyUsd: limit, spentUsd: spent, resetsAt },
+    note: spent === null
+      ? 'No Duet usage reading yet. Duet has its own weekly credit; it only falls back to Claude Max when that credit or its 24-hour cap is used up.'
+      : ('Duet spends its own weekly credit first and falls back to Claude Max only when the credit or the 24-hour cap is used up. ' + daily).trim(),
+  };
+}
+
 function anthropicRows(ctx: Ctx): ProviderResourceRow[] {
   const max = windowRow(ctx, 'claude-max', 'anthropic:claude-max', 'claude', 'Claude Max', 'Claude Code subscription · weekly limit', ctx.readings.claude);
   const rows: Array<ProviderResourceRow | null> = [max];
   const duet = ctx.pools.get('claude-duet');
-  if (duet) {
-    const hasReading = duet.remainingPct !== null;
-    const staleAfter = hasReading && !duet.writerStale ? staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S) : null;
-    const own = {
-      meter: hasReading ? { unit: 'percent' as const, leftPercent: clampPct(duet.remainingPct!), remaining: null, limit: null } : null,
-      resetsAt: duet.resetAt && Date.parse(duet.resetAt) > ctx.now ? duet.resetAt : null,
-      observedAt: duet.observedAt, staleAfter, freshness: freshnessAt(hasReading, staleAfter, ctx.now), source: duet.source,
-    };
-    // Duet has no allowance of its own: its bar IS the Claude Max bar, whichever reader supplied it.
-    const shared = max?.meter ? { meter: max.meter, resetsAt: max.resetsAt, observedAt: max.observedAt, staleAfter: max.staleAfter, freshness: max.freshness, source: max.source } : own;
-    rows.push({
-      ...base('anthropic:duet', 'claude', 'Claude Duet', 'Draws on the Claude Max weekly limit'),
-      kind: 'shared', sharesWith: 'anthropic:claude-max', status: null, ...shared,
-      budget: { weeklyUsd: CLAUDE_DUET_WEEKLY_BUDGET_USD, spentUsd: null, resetsAt: null },
-      note: `${duet.note ?? 'No separate allowance: Duet spends the Claude Max weekly limit.'} Budget about $${CLAUDE_DUET_WEEKLY_BUDGET_USD}/week; no source meters Duet spend, so no spend is shown.`,
-    });
-  }
+  if (duet) rows.push(duetRow(duet, ctx));
   rows.push(creditRow(ctx, 'anthropic-org-promo', 'anthropic-org', 'anthropic:org-credits', 'claude', 'Anthropic credits', 'Org promo grant · monthly'));
   return rows.filter((row): row is ProviderResourceRow => row !== null);
 }
