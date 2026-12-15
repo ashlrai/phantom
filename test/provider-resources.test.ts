@@ -18,8 +18,8 @@ function poolUsage(overrides: Record<string, unknown> = {}) {
     pools: [
       { id: 'claude-max', state: 'live', remaining_pct: 79, reset_at: '2026-12-18T23:00:00Z', observed_at: '2026-12-15T14:30:22-05:00', stale: false,
         lanes: { claude: { running: 6 } }, source: 'claude-broker headers' },
-      { id: 'claude-duet', state: 'live', remaining_pct: 79, reset_at: '2026-12-18T23:00:00Z', observed_at: '2026-12-15T14:30:22-05:00', stale: false, lanes: {},
-        note: 'Claude Duet has no separate allowance.' },
+      { id: 'claude-duet', state: 'live', remaining_pct: 76, spent_usd: 120, limit_usd: 500, remaining_usd: 380, daily_used_usd: 20.91, daily_limit_usd: 75, reset_at: '2026-12-18T23:00:00Z',
+        observed_at: '2026-12-15T14:30:22-05:00', stale: false, lanes: {}, note: 'Claude Duet weekly credit.' },
       { id: 'codex', state: 'unknown', remaining_pct: null, reset_at: '2026-12-21T22:02:21+00:00', observed_at: '2026-12-15T00:07:11-05:00', stale: true,
         lanes: { 'codex-personal': { running: 0 } }, reason: 'no verified reading' },
       { id: 'devin', state: 'stale', remaining_pct: 99, reset_at: '2026-12-20T08:00:00Z', observed_at: '2026-12-15T10:38:40Z', stale: true, plan: 'Max', lanes: {} },
@@ -122,11 +122,13 @@ describe('provider resources view', () => {
     expect(rowOf(view, 'agents:instinct').status).toMatchObject({ connected: true, running: true, verified: null });
   });
 
-  it('Claude Duet draws on the Claude Max limit instead of inventing its own', () => {
+  it('Claude Duet has its own weekly credit instead of borrowing the Claude Max bar', () => {
     const duet = rowOf(view, 'anthropic:duet');
-    expect(duet.kind).toBe('shared');
-    expect(duet.sharesWith).toBe('anthropic:claude-max');
-    expect(duet.note).toContain('no separate allowance');
+    expect(duet.kind).toBe('meter');
+    expect(duet.sharesWith).toBeNull();
+    expect(duet.meter).toEqual({ unit: 'usd', leftPercent: 76, remaining: 380, limit: 500 });
+    expect(duet.budget).toMatchObject({ weeklyUsd: 500, spentUsd: 120 });
+    expect(duet.note).toContain('24-hour cap: $20.91 of $75 used');
   });
 
   it('never carries account identifiers into the view', () => {

@@ -22,8 +22,8 @@ const codexUnknown = { id: 'codex', state: 'unknown', remaining_pct: null, reset
   lanes: { 'codex-personal': { running: 1 } }, reason: 'no verified reading' };
 const claudeMax = (remaining: number, observedAt: string, stale = false) => ({ id: 'claude-max', state: 'live', remaining_pct: remaining,
   reset_at: '2026-12-18T23:00:00Z', observed_at: observedAt, stale, lanes: {}, source: 'claude-broker headers' });
-const duet = { id: 'claude-duet', state: 'live', remaining_pct: 79, reset_at: '2026-12-18T23:00:00Z', observed_at: iso(-30 * MIN), stale: false, lanes: {},
-  note: 'Claude Duet has no separate allowance.' };
+const duet = { id: 'claude-duet', state: 'live', remaining_pct: 87.58, spent_usd: 62.08, limit_usd: 500, remaining_usd: 437.92, daily_used_usd: 20.91, daily_limit_usd: 75,
+  reset_at: '2026-12-18T23:00:00Z', observed_at: iso(-30 * MIN), stale: false, lanes: {}, note: 'Claude Duet weekly credit.' };
 
 function reading(over: Partial<WindowReading>): WindowReading {
   return { usedPercent: 40, resetsAt: '2026-12-21T22:02:21Z', observedAt: iso(-5 * MIN), staleAfter: iso(25 * MIN), source: 'Codex session logs (personal account)', window: 'weekly', ...over };
@@ -70,16 +70,26 @@ describe('freshest verified reading per window row', () => {
 });
 
 describe('Claude Duet budget', () => {
-  it('shows the stated weekly budget with spend unmetered and mirrors the Claude Max meter', () => {
+  it('shows Duet spend against its own weekly credit, independent of Claude Max', () => {
     const view = build([claudeMax(79, iso(-40 * MIN)), duet], { claude: [reading({ usedPercent: 25, observedAt: iso(-4 * MIN) })] });
     const max = rowOf(view, 'anthropic:claude-max')!, row = rowOf(view, 'anthropic:duet')!;
     expect(CLAUDE_DUET_WEEKLY_BUDGET_USD).toBe(500);
-    expect(row).toMatchObject({ kind: 'shared', sharesWith: 'anthropic:claude-max', budget: { weeklyUsd: 500, spentUsd: null, resetsAt: null } });
-    expect(row.meter).toEqual(max.meter);
-    expect([row.observedAt, row.staleAfter, row.freshness]).toEqual([max.observedAt, max.staleAfter, max.freshness]);
-    expect(row.note).toContain('no source meters Duet spend');
+    expect(row).toMatchObject({ kind: 'meter', sharesWith: null, budget: { weeklyUsd: 500, spentUsd: 62.08 }, observedAt: iso(-30 * MIN), freshness: 'live' });
+    expect(row.meter).toMatchObject({ unit: 'usd', remaining: 437.92, limit: 500 });
+    expect(row.meter).not.toEqual(max.meter);
+    expect(row.staleAfter).toBe(new Date(NOW - 30 * MIN + 90 * MIN).toISOString());
     expect(narrowProviderResourcesView(view)).not.toBeNull();
     expect(narrowProviderResourcesView({ ...view, providers: [{ ...view.providers[0]!, rows: [{ ...row, budget: { weeklyUsd: 'x' } }] }] })).toBeNull();
+  });
+
+  it('waits for a first reading rather than borrowing the Claude Max bar', () => {
+    const view = build([claudeMax(79, iso(-40 * MIN)), { id: 'claude-duet', state: 'unknown', remaining_pct: null, stale: true, lanes: {}, observed_at: null }], {});
+    expect(rowOf(view, 'anthropic:duet')).toMatchObject({ kind: 'meter', meter: null, freshness: 'awaiting', budget: { weeklyUsd: 500, spentUsd: null } });
+  });
+
+  it('has no live bar once the writer marks the reading stale', () => {
+    const old = { ...duet, observed_at: iso(-120 * MIN), stale: true };
+    expect(rowOf(build([claudeMax(79, iso(-40 * MIN)), old], {}), 'anthropic:duet')!.freshness).toBe('stale');
   });
 });
 
