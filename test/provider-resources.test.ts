@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  buildProviderResources, freshnessAt, maxReadingAgeS, providerResourcePaths, readProviderResources,
+  buildProviderResources, freshnessAt, maxReadingAgeS, poolFreshS, providerResourcePaths, readProviderResources,
 } from '../src/core/resources/provider-resources.js';
 import { narrowProviderResourcesView, type ProviderResourceRow } from '../src/core/resources/provider-resources-types.js';
 
@@ -68,15 +68,20 @@ describe('provider resources view', () => {
     const max = rowOf(view, 'anthropic:claude-max');
     expect(max.freshness).toBe('live');
     expect(max.meter).toEqual({ unit: 'percent', leftPercent: 79, remaining: null, limit: null });
-    // 3 × 180 s after the pool-usage document, not after the hour-old upstream reading.
-    expect(max.staleAfter).toBe('2026-12-15T20:37:00.000Z');
+    // The reading's own observed_at plus Claude Max's 2 h window, not the 3-minute document stamp.
+    expect(max.staleAfter).toBe('2026-12-15T21:30:22.000Z');
     expect(max.observedAt).toBe('2026-12-15T19:30:22.000Z');
     expect(max.resetsAt).toBe('2026-12-18T23:00:00.000Z');
   });
 
-  it('goes stale on time when the document stops refreshing', () => {
-    const later = buildProviderResources({ poolUsage: poolUsage(), poolsBalance, resourcePool }, Date.parse('2026-12-15T20:40:00Z'));
+  it('goes stale on time past the pool window, never at 8 minutes', () => {
+    const eightMinutes = buildProviderResources({ poolUsage: poolUsage(), poolsBalance, resourcePool }, Date.parse('2026-12-15T19:38:30Z'));
+    expect(rowOf(eightMinutes, 'anthropic:claude-max').freshness).toBe('live');
+    const later = buildProviderResources({ poolUsage: poolUsage(), poolsBalance, resourcePool }, Date.parse('2026-12-15T21:31:00Z'));
     expect(rowOf(later, 'anthropic:claude-max').freshness).toBe('stale');
+    expect(poolFreshS('claude-duet')).toBe(90 * 60);
+    expect(poolFreshS('openai-org')).toBe(45 * 60);
+    expect(poolFreshS('unknown-pool')).toBe(30 * 60);
     expect(freshnessAt(true, '2026-12-15T20:37:00.000Z', Date.parse('2026-12-15T20:36:59Z'))).toBe('live');
     expect(freshnessAt(true, null, NOW)).toBe('stale');
     expect(freshnessAt(false, null, NOW)).toBe('awaiting');
@@ -99,7 +104,7 @@ describe('provider resources view', () => {
     const credits = rowOf(view, 'openai:org-credits');
     expect(credits.meter).toEqual({ unit: 'usd', leftPercent: expect.closeTo(64.845, 2), remaining: 129.69, limit: 200 });
     expect(credits.freshness).toBe('live');
-    expect(credits.staleAfter).toBe('2026-12-15T20:54:51.000Z');
+    expect(credits.staleAfter).toBe('2026-12-15T21:09:51.000Z');
     expect(credits.expiresAt).toBe('2027-01-01T04:59:59.000Z');
     expect(rowOf(view, 'anthropic:org-credits').meter?.remaining).toBe(200);
   });
@@ -140,7 +145,8 @@ describe('provider resources view', () => {
     expect(broken.providers).toEqual([]);
     expect(broken.sources.poolUsage.state).toBe('invalid');
     expect(maxReadingAgeS(600)).toBe(1800);
-    expect(maxReadingAgeS(60)).toBe(300);
+    expect(maxReadingAgeS(60)).toBe(1800);
+    expect(maxReadingAgeS(900)).toBe(2700);
   });
 });
 
