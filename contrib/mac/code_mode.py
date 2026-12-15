@@ -2,25 +2,65 @@
 
 Interprets the same compiled scripts `phm codemode compile` writes under
 <runs>/state/codemode/scripts: read-only gh/git probes plus a decision table.
-replay() returns a result dict ("noop" settles the job with no model call,
-"fallback" launches the agent as before) or None when no promoted script fits.
-Fail-open: any error returns None and the job launches unchanged.
+
+dispatchd runs exactly one literal command, with a hard timeout and a fixed env:
+
+    /usr/bin/python3 -I <R>/bin/code_mode.py replay <job>
+
+and reads one JSON object (at most 64 KB) from stdout. Verdict "noop" settles the
+job with no model call; anything else, a non-zero exit, a timeout or bad output
+means the job launches as before. Nothing here imports from dispatchd.
 """
 import json
 import os
 import re
+import stat
+import subprocess
+import sys
 import time
 
 GH_READ = {("pr", "view"), ("pr", "list"), ("run", "view"), ("run", "list")}
 GIT_READ = {"log", "cat-file", "ls-tree", "merge-base", "rev-parse"}
 DRIFT_DEMOTE = 3
+EXE = {"gh": "/opt/homebrew/bin/gh", "git": "/usr/bin/git"}
+PROBE_ENV = {"PATH": "/usr/bin:/bin:/opt/homebrew/bin", "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+JID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+PROMPT_MAX = 1 << 20
+OUT_MAX = 60000
+DEADLINE_S = 24.0
+REASON_MAX = 200
 _PH = re.compile(r"\{([A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*)\}")
+_GIT_BAD = ("-c", "--output", "-o", "--ext-diff", "--textconv", "--filters", "--exec", "--upload-pack",
+            "--git-dir", "--work-tree", "--namespace", "--config")
+_OWNER_REPO = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
+_GH_WEB = re.compile(r"^-[A-Za-z]*w[A-Za-z]*$")
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def clean(text, n=REASON_MAX):
+    """One line, no control characters (tab, CR, LF, NUL included), at most n characters."""
+    return _CTRL.sub("", str(text))[:n]
+
+
+def _gh_repo_ok(argv):
+    for i, a in enumerate(argv):
+        v = None
+        if a in ("-R", "--repo"): v = argv[i + 1] if i + 1 < len(argv) else ""
+        elif a.startswith("--repo="): v = a[7:]
+        elif a.startswith("-R") and len(a) > 2: v = a[2:]
+        if v is not None and not (_OWNER_REPO.match(v) and v.count("/") == 1 and "://" not in v): return False
+    return True
 
 
 def read_only(argv):
-    if not argv: return False
-    if argv[0] == "gh": return len(argv) > 2 and (argv[1], argv[2]) in GH_READ
+    if not argv or not all(isinstance(a, str) for a in argv): return False
+    if any("\x00" in a or "\n" in a or "\r" in a for a in argv): return False
+    if argv[0] == "gh":
+        if len(argv) < 3 or (argv[1], argv[2]) not in GH_READ: return False
+        if any(a == "--web" or a.startswith("--web=") or _GH_WEB.match(a) for a in argv[1:]): return False
+        return _gh_repo_ok(argv)
     if argv[0] == "git":
+        if any(a.startswith(_GIT_BAD) for a in argv[1:]): return False
         sub = argv[3] if len(argv) > 3 and argv[1] == "-C" else (argv[1] if len(argv) > 1 else None)
         return sub in GIT_READ
     return False
@@ -152,7 +192,7 @@ def run_script(s, job, prompt, runner, clock=time.time):
     params, missing = extract_params(s, job, prompt)
     def done(verdict, reason, drift=False):
         return {"schema": "phantom.codemode-replay/v1", "job": job, "family": s["family"], "version": s["version"],
-                "verdict": verdict, "reason": reason, "drift": drift, "wallMs": max(0, int((clock() - t0) * 1000)),
+                "verdict": verdict, "reason": clean(reason), "drift": drift, "wallMs": max(0, int((clock() - t0) * 1000)),
                 "steps": steps, "params": params, "facts": {k: _clip(v) for k, v in outputs.items()}}
     if missing: return done("fallback", "param_missing:" + ",".join(missing))
     for st in s["steps"]:
@@ -162,7 +202,10 @@ def run_script(s, job, prompt, runner, clock=time.time):
         s0 = clock()
         try:
             r = runner(argv, st["timeoutS"]); code, out = r.returncode, r.stdout or ""
-        except Exception as e:
+        except subprocess.TimeoutExpired:
+            steps.append({"id": st["id"], "exit": None, "ms": max(0, int((clock() - s0) * 1000)), "ok": False})
+            return done("fallback", "step_timeout:" + st["id"])   # load, not drift: never demotes a script
+        except Exception:
             code, out = None, ""
         steps.append({"id": st["id"], "exit": code, "ms": max(0, int((clock() - s0) * 1000)), "ok": code == 0})
         if code != 0: return done("fallback", "step_failed:" + st["id"], True)
@@ -210,3 +253,74 @@ def replay(job, prompt, runs, runner, record=True, clock=time.time):
     except Exception:
         return None
     return None
+
+
+def read_prompt(runs, job, cap=PROMPT_MAX):
+    """queue/prompts/<job>.md as text, or None. No symlinks (file or any parent), regular file, size cap."""
+    if not JID.match(job): return None
+    rr = os.path.realpath(runs)
+    d = os.path.join(rr, "queue", "prompts")
+    p = os.path.join(d, job + ".md")
+    try:
+        if os.path.realpath(os.path.join(runs, "queue", "prompts", job + ".md")) != p: return None   # a symlink anywhere below runs
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > cap: return None
+        with os.fdopen(fd, "rb", closefd=False) as fh: data = fh.read(cap + 1)
+        return None if len(data) > cap else data.decode("utf-8", "replace")
+    finally:
+        os.close(fd)
+
+
+def exec_runner(deadline, clock=time.time):
+    """Runs a read_only gh/git argv by absolute path with a fixed env; raises TimeoutExpired past the step or overall deadline."""
+    import signal
+    def run(argv, timeout):
+        exe = EXE.get(argv[0])
+        if exe is None or not read_only(argv): raise ValueError("refused")
+        left = deadline - clock()
+        if left <= 0.5: raise subprocess.TimeoutExpired(argv, 0)
+        env = {"HOME": os.environ.get("HOME", ""), **PROBE_ENV}
+        p = subprocess.Popen([exe] + argv[1:], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             env=env, start_new_session=True, text=True)
+        try: out, _ = p.communicate(timeout=min(timeout, left))
+        except subprocess.TimeoutExpired:
+            try: os.killpg(p.pid, signal.SIGKILL)
+            except OSError: pass
+            try: p.communicate(timeout=0.5)
+            except Exception: pass
+            raise
+        if len(out) > 4_000_000: raise ValueError("oversized probe output")
+        return subprocess.CompletedProcess(argv, p.returncode, out, "")
+    return run
+
+
+def encode(res):
+    """Compact one-line JSON for dispatchd, always under OUT_MAX bytes."""
+    if res is None: res = {"schema": "phantom.codemode-replay/v1", "verdict": "none", "reason": "no_script"}
+    out = {k: res[k] for k in ("schema", "job", "family", "version", "verdict", "reason", "drift", "wallMs") if k in res}
+    if "reason" in out: out["reason"] = clean(out["reason"])
+    if "family" in out: out["family"] = clean(out["family"], 64)
+    s = json.dumps(out, separators=(",", ":"))
+    return s if len(s.encode()) <= OUT_MAX else json.dumps({"schema": out.get("schema"), "verdict": "none", "reason": "oversized"})
+
+
+def main(argv, runs=None, runner=None, out=None):
+    out = out or sys.stdout.write
+    if len(argv) != 3 or argv[1] != "replay" or not JID.match(argv[2]):
+        sys.stderr.write("usage: code_mode.py replay <job>\n"); return 2
+    job = argv[2]
+    runs = runs or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    prompt = read_prompt(runs, job)
+    res = None
+    if prompt is not None:
+        res = replay(job, prompt, runs, runner or exec_runner(time.time() + DEADLINE_S))
+    out(encode(res) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
