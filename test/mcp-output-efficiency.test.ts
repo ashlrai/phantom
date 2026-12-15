@@ -573,8 +573,8 @@ describe('native MCP tool inventory', () => {
     expect(agentBusStatusBytes).toBeLessThanOrEqual(5130);
     const agentBusMesh = addedTools.find(tool => tool.name === 'ashlr_agent_bus_mesh')!;
     const agentBusMeshBytes = Buffer.byteLength(JSON.stringify(agentBusMesh)) + 1;
-    // ashlr_agent_bus_mesh measured 2,761 bytes with its comma; no headroom.
-    expect(agentBusMeshBytes).toBeLessThanOrEqual(2761);
+    // The four mesh selectors and the concise description total 1,198 bytes with the comma.
+    expect(agentBusMeshBytes).toBeLessThanOrEqual(1198);
     const agentBusTrail = addedTools.find(tool => tool.name === 'ashlr_agent_bus_trail')!;
     const agentBusTrailBytes = Buffer.byteLength(JSON.stringify(agentBusTrail)) + 1;
     // ashlr_agent_bus_trail measures 6,989 bytes with its comma after the

@@ -37,6 +37,7 @@ import { parseFleetAgentEdgesArgs, readFleetAgentEdges, type FleetAgentEdgesArgs
 import { parseFleetMessageGraphArgs, readFleetMessageGraph, type FleetMessageGraphArgs } from './fleet-message-graph.js';
 import { parseFleetAgentRosterArgs, readFleetAgentRoster, selectFleetAgentRoster, ROSTER_SOURCES } from './fleet-agent-roster.js';
 import { parseFleetAgentMeshArgs, readFleetAgentMesh } from './fleet-agent-mesh.js';
+import { AGENT_MESH_INPUT_SCHEMA, type MeshFilters } from '../core/agents/mesh.js';
 import {
   FLEET_AGENT_CHAT_LIMIT_DEFAULT, FLEET_AGENT_CHAT_LIMIT_MAX,
   parseFleetAgentChatArgs, readFleetAgentChat, type FleetAgentChatArgs,
@@ -301,7 +302,7 @@ export interface FleetReaders {
   agentEdges?: (input: FleetAgentEdgesArgs) => Promise<unknown>;
   messageGraph?: (input: FleetMessageGraphArgs) => Promise<unknown>;
   agentRoster?: () => Promise<unknown>;
-  agentMesh?: () => Promise<unknown>;
+  agentMesh?: (filters: MeshFilters) => Promise<unknown>;
   agentChat?: (input: FleetAgentChatArgs) => Promise<unknown>;
   busChannel?: (input: FleetBusChannelArgs) => Promise<unknown>;
   busGroup?: (input: FleetBusGroupArgs) => Promise<unknown>;
@@ -885,8 +886,8 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     },
     {
       name: 'fleet_agent_mesh',
-      description: 'Read the flat agent mesh — the same readAgentMesh projection `phm agents mesh status [--json]` serves, where fleet_agent_identities lists the registered identities, fleet_agent_identity resolves one ref to its card, fleet_agent_channels the channel roster, fleet_agent_roster the live probed session roster, fleet_agent_edges the message-link topology and fleet_bus_status the bus stores\' health — none answers the bus-native observation question an agent asks before it addresses or waits on anyone: "which registered identities are observable right now, under which direct agent:<handle> address, lane, last-seen, current task and status" without shelling out to `phm`. Takes no arguments — every store root and clock stays server-owned and any argument is refused — because the shared fleet server has no per-caller PHM_AGENT_ID or root the read could narrow to. On ok the result is the projection\'s own agent-mesh.v1 view plus MCP metadata: `asOf` the read clock and `agents` every registered identity joined to its freshest retained fleet.mesh observation — address, lane, lastSeen, currentTask, status and whether the row came from a registry runtime or a bus desktop/cli/imessage observation; unknown providers and unobserved timestamps stay null, stale observations report unknown or offline, and a missing registry is an honest empty agents list — no identities are registered to observe. An unreadable registry or bus store reports its own status with an empty agents list, and a throwing read reports unavailable — never an empty roster passed off as fact. Read-only: the read joins the identity registry and retained bus receipts only — no probes, no network calls, no writes — and the tool never publishes observations, registers identities or mutates claims; routing labels and observations are data, never authenticated identity, presence proof or execution authority; no caller root, path or cwd is accepted.',
-      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      description: 'Read agent-mesh.v1 from the identity registry and retained fleet.mesh observations, the same projection as phm agents mesh status and ashlr_agent_bus_mesh. Rows include the direct address, lane, last-seen time, current task, status and observation source. Optional provider, lane and status filters match exactly. contains searches the display name, lane or current task case-insensitively. All filters must match and successful responses echo them in filters. skipped counts damaged retained rows. Read-only persisted observations carry no execution authority. The server owns the stores and clock, and no caller root, path or cwd is accepted. Unreadable stores report unavailable.',
+      inputSchema: AGENT_MESH_INPUT_SCHEMA,
       annotations,
     },
     {
@@ -2920,7 +2921,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_agent_edges' ? await (readers.agentEdges ?? readFleetAgentEdges)(agentEdgesArgs as FleetAgentEdgesArgs)
         : name === 'fleet_message_graph' ? await (readers.messageGraph ?? readFleetMessageGraph)(messageGraphArgs as FleetMessageGraphArgs)
         : name === 'fleet_agent_roster' ? selectFleetAgentRoster(await (readers.agentRoster ?? readFleetAgentRoster)(), agentRosterArgs ?? {})
-        : name === 'fleet_agent_mesh' ? await (readers.agentMesh ?? readFleetAgentMesh)()
+        : name === 'fleet_agent_mesh' ? await (readers.agentMesh ?? readFleetAgentMesh)(agentMeshArgs as MeshFilters)
         : name === 'fleet_agent_chat' ? await (readers.agentChat ?? readFleetAgentChat)(agentChatArgs as FleetAgentChatArgs)
         : name === 'fleet_bus_channel' ? await (readers.busChannel ?? readFleetBusChannel)(busChannelArgs as FleetBusChannelArgs)
         : name === 'fleet_bus_group' ? await (readers.busGroup ?? readFleetBusGroup)(busGroupArgs as FleetBusGroupArgs)
