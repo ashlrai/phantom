@@ -1,7 +1,7 @@
 /** Offline proposal planner. Nothing here executes job text or grants authority. */
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { constants, type BigIntStats } from 'node:fs';
+import { lstat, open } from 'node:fs/promises';
 import { isPlainRecord, scoreItem, sourceTierMultiplier, WORK_SOURCES } from './scoring.js';
 
 export const RQ_MAX_FILE_BYTES = 8 * 1024 * 1024;
@@ -129,15 +129,19 @@ function rqJobIsParked(job: RqJob): boolean {
 }
 
 /**
- * One bounded UTF-8 read through a single non-following descriptor: size
- * checks cannot be defeated by replacing or growing the file between stat and
- * read. Preserves BOM bytes so queue SHAs match actual file bytes.
+ * Read a bounded UTF-8 snapshot and reject files that change during the read.
+ * Preserve BOM bytes so queue SHAs match actual file bytes.
  */
 export async function readBoundedRqSnapshot(path: string): Promise<string> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  // Path and descriptor checks also reject symlinks and replacements on
+  // platforms without O_NOFOLLOW.
+  const before = await lstat(path, { bigint: true });
+  if (!before.isFile() || before.size > BigInt(RQ_MAX_FILE_BYTES)) throw new Error('Invalid snapshot file');
+  const sameFile = (stat: BigIntStats) => stat.isFile() && stat.dev === before.dev && stat.ino === before.ino &&
+    stat.size === before.size && stat.mtimeNs === before.mtimeNs && stat.ctimeNs === before.ctimeNs;
+  const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const stat = await file.stat();
-    if (!stat.isFile() || stat.size > RQ_MAX_FILE_BYTES) throw new Error('Invalid snapshot file');
+    if (!sameFile(await file.stat({ bigint: true }))) throw new Error('Invalid snapshot file');
     const buffer = Buffer.alloc(RQ_MAX_FILE_BYTES + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -146,6 +150,8 @@ export async function readBoundedRqSnapshot(path: string): Promise<string> {
       length += bytesRead;
     }
     if (length > RQ_MAX_FILE_BYTES) throw new Error('Snapshot is too large');
+    if (BigInt(length) !== before.size || !sameFile(await file.stat({ bigint: true })) ||
+      !sameFile(await lstat(path, { bigint: true }))) throw new Error('Snapshot changed during read');
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buffer.subarray(0, length));
   } finally { await file.close(); }
 }
@@ -213,7 +219,7 @@ function candidates(value: unknown, config: RqConfig): Candidate[] {
     if (typeof vision !== 'string' || vision.length > 128_000) throw new Error('Invalid VISION snapshot');
     let fenced = false;
     let fence = '';
-    for (const [index, line] of vision.split('\n').entries()) {
+    for (const [index, line] of vision.split(/\r?\n/).entries()) {
       const marker = line.match(/^\s{0,3}(`{3,}|~{3,})/);
       if (marker) {
         const token = marker[1]!;
@@ -288,12 +294,17 @@ export function planRqBacklog(configValue: unknown, sourceValue: unknown, queueT
   // Stable, locale-independent ordering even when snapshots arrive reordered.
   available.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const jobs: RqJob[] = [];
+  // Count the original bytes and the newline an append may need.
+  let bytes = Buffer.byteLength(queueText) + Number(queueText.length > 0 && !queueText.endsWith('\n'));
   for (const item of available) {
-    if (ready + jobs.length >= target) break;
+    if (ready + jobs.length >= target || queue.length + jobs.length >= MAX_ROWS) break;
     const objective = objectiveKey(item);
     const title = workKey(item);
     if (ids.has(item.id) || objectives.has(objective) || titles.has(title)) continue;
     const { score: _score, ...job } = item;
+    const size = Buffer.byteLength(formatRqQueue([job]));
+    if (bytes + size > RQ_MAX_FILE_BYTES) break;
+    bytes += size;
     jobs.push(job);
     ids.add(job.id);
     objectives.add(objective);
