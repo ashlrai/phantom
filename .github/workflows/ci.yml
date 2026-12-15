@@ -1094,7 +1094,7 @@ jobs:
       WINDOWS_FULL_SHARD: '3/4'
       # Hosted Windows needs more than the 5s unit default on every fast-windows step.
       ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
-    steps:
+    steps: &fast_windows_full_steps
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1138,7 +1138,7 @@ jobs:
         with:
           path: dist
           key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
-      - name: Run full Windows suite (shard 3/4)
+      - name: Run full Windows suite (shard ${{ env.WINDOWS_FULL_SHARD }})
         env:
           # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
           ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
@@ -1159,57 +1159,7 @@ jobs:
       WINDOWS_FULL_SHARD: '4/4'
       # Hosted Windows needs more than the 5s unit default on every fast-windows step.
       ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Set up Node.js 22
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: '22.22.3'
-          cache: npm
-      - name: Restore node_modules
-        id: modules
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          path: node_modules
-          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Install dependencies
-        if: steps.modules.outputs.cache-hit != 'true'
-        run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Save node_modules
-        if: steps.modules.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          path: node_modules
-          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - name: Restore Windows build
-        id: dist
-        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
-      - name: Build
-        if: steps.dist.outputs.cache-hit != 'true'
-        run: npm run build
-      - name: Save Windows build
-        if: steps.dist.outputs.cache-hit != 'true'
-        continue-on-error: true
-        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
-        with:
-          path: dist
-          key: phantom-dist-v1-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/**/*.ts', 'src/**/*.tsx') }}
-      - name: Run full Windows suite (shard 4/4)
-        env:
-          # Match the scheduled Windows matrix: hosted Windows needs more than the 5s unit default.
-          ASHLR_VITEST_TEST_TIMEOUT_MS: '30000'
-        run: |
-          mapfile -t files < <(node .github/scripts/ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD")
-          node scripts/test-ci.mjs "${files[@]}"
+    steps: *fast_windows_full_steps
 
   fast-macos:
     name: Fast gate (macos)
