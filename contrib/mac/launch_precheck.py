@@ -13,6 +13,12 @@ EmptyRetryFailure = CapabilityFailure | Literal["provider_authentication", "prov
     "provider_usage_limit", "provider_credits_exhausted", "sandbox_denied", "tool_missing"]
 _EMPTY_RETRY_REASONS = {"provider_authentication", "provider_rate_limit", "provider_usage_limit",
                         "provider_credits_exhausted", "sandbox_denied", "tool_missing"}
+_DEVIN_EMPTY_RETRY_REASON = {
+    # dispatchd.py's devin_failure() labels are closed and sanitized already.
+    # Map only the route-worthy ones onto the shared empty-retry vocabulary.
+    "authentication": "provider_authentication",
+    "quota": "provider_usage_limit",
+}
 
 
 def capability_failure(tail: str) -> CapabilityFailure | None:
@@ -44,9 +50,12 @@ def empty_retry_blocks(identity, rows, now) -> dict[str, EmptyRetryFailure]:
     blocked = {}
     for row in latest_attempts(rows).values():
         reason = row.get('capability_failure') or row.get('failure_reason')
+        if isinstance(reason, str) and reason in _EMPTY_RETRY_REASONS | {'empty_capability_gh_unavailable'}:
+            mapped = reason
+        else:
+            mapped = _DEVIN_EMPTY_RETRY_REASON.get(row.get('failure_class')) if isinstance(row.get('failure_class'), str) else None
         if (not identity or row.get('repo') != identity.get('repo') or row.get('empty') is not True
-                or not isinstance(reason, str)
-                or reason not in _EMPTY_RETRY_REASONS | {'empty_capability_gh_unavailable'}): continue
+                or mapped is None): continue
         same = any(identity.get(k) and row.get(k) == identity[k] for k in ('task_hash', 'prompt_hash'))
         try:
             stamp = datetime.fromisoformat(str(row['ts']).replace('Z', '+00:00'))
@@ -54,7 +63,7 @@ def empty_retry_blocks(identity, rows, now) -> dict[str, EmptyRetryFailure]:
             age = now - stamp.timestamp()
         except (KeyError, ValueError, TypeError): continue
         if same and 0 <= age < 86400 and isinstance(row.get('lane'), str):
-            blocked[row['lane']] = reason
+            blocked[row['lane']] = mapped
     return blocked
 
 

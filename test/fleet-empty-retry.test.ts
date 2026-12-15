@@ -87,6 +87,7 @@ describe('emptyRetryBlocks', () => {
       finish({ empty: 1 }),
       finish({ failure_reason: 'worker_crash' }),
       finish({ failure_reason: null, capability_failure: 'not_a_reason' }),
+      finish({ failure_reason: null, failure_class: 'failed_empty_unknown' }),
       finish({ ts: 'not-a-date' }),
       finish({ ts: '2026-11-26T12:00:00.000' }), // naive stamp: no zone, never counts
     ]) {
@@ -96,6 +97,15 @@ describe('emptyRetryBlocks', () => {
     const both = emptyRetryBlocks(identity,
       latestJobAttempts([claim(), finish({ capability_failure: 'sandbox_denied' })]).values(), NOW_S);
     expect(both.get('claude')).toBe('sandbox_denied');
+  });
+
+  it('maps Devin empty failure_class labels onto shared retry reasons', () => {
+    const auth = emptyRetryBlocks(identity,
+      latestJobAttempts([claim({ lane: 'devin' }), finish({ lane: 'devin', failure_reason: null, failure_class: 'authentication' })]).values(), NOW_S);
+    const quota = emptyRetryBlocks(identity,
+      latestJobAttempts([claim({ lane: 'devin' }), finish({ lane: 'devin', failure_reason: null, failure_class: 'quota' })]).values(), NOW_S);
+    expect(auth.get('devin')).toBe('provider_authentication');
+    expect(quota.get('devin')).toBe('provider_usage_limit');
   });
 
   it('expires evidence at 24h and rejects future or naive stamps', () => {

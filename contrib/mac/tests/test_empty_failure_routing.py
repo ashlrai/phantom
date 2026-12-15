@@ -51,12 +51,21 @@ class EmptyFailureRouting(unittest.TestCase):
         finish = dict(event='finish', job='old', empty=True, failure_reason='provider_authentication',
                       ts=datetime.fromtimestamp(10000, timezone.utc).isoformat())
         self.assertEqual(lp.empty_retry_blocks(ident, [claim, finish], 10000), {'codex-personal': 'provider_authentication'})
-        for patch in ({'failure_reason': 'agent_exit_nonzero'}, {'failure_reason': []}, {'ts': 'bad'},
+        for patch in ({'failure_reason': 'agent_exit_nonzero'}, {'failure_reason': []}, {'failure_reason': None, 'failure_class': 'failed_empty_unknown'}, {'ts': 'bad'},
                       {'ts': '1970-01-01T02:46:40'}, {'empty': False}, {'repo': 'locus'}, {'task_hash': 'other'}):
             self.assertEqual(lp.empty_retry_blocks(ident, [claim, dict(finish, **patch)], 10000), {})
         for now in (9999, 96400):
             self.assertEqual(lp.empty_retry_blocks(ident, [claim, finish], now), {})
         self.assertEqual(lp.empty_retry_blocks(ident, [claim, finish, claim], 10000), {})
+
+    def test_devin_failure_class_can_reroute_on_transient_auth_or_quota(self):
+        ident = dict(repo='phantom', task_hash='task')
+        claim = dict(ident, event='claim', job='old', lane='devin')
+        ts = datetime.fromtimestamp(10000, timezone.utc).isoformat()
+        auth = dict(event='finish', job='old', empty=True, failure_reason=None, failure_class='authentication', ts=ts)
+        quota = dict(event='finish', job='old', empty=True, failure_reason=None, failure_class='quota', ts=ts)
+        self.assertEqual(lp.empty_retry_blocks(ident, [claim, auth], 10000), {'devin': 'provider_authentication'})
+        self.assertEqual(lp.empty_retry_blocks(ident, [claim, quota], 10000), {'devin': 'provider_usage_limit'})
 
     def test_dispatch_reroutes_only_to_eligible_included_capacity(self):
         for mode, expected in (('included', 'claude'), ('held', None), ('metered', None),
