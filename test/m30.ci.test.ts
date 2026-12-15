@@ -335,6 +335,21 @@ describe('M30 CI workflow', () => {
     expect(step?.env?.NODE_OPTIONS).toBe('--max-old-space-size=5120');
   });
 
+  it('runs full Windows shards 3/4 and 4/4 from one step list keyed only by the job shard', () => {
+    const { jobs } = parse(ciYml) as {
+      jobs: Record<string, { name: string; env: Record<string, string>; steps: Array<{ name?: string; run?: string }> }>;
+    };
+    const [third, fourth] = [jobs['fast-windows-3']!, jobs['fast-windows-4']!];
+    expect(fourth.steps).toEqual(third.steps);
+    expect({ ...fourth, name: '', env: {}, steps: [] }).toEqual({ ...third, name: '', env: {}, steps: [] });
+    expect([third.name, fourth.name]).toEqual(['Fast gate (windows 3/4)', 'Fast gate (windows 4/4)']);
+    expect([third.env.WINDOWS_FULL_SHARD, fourth.env.WINDOWS_FULL_SHARD]).toEqual(['3/4', '4/4']);
+    const suite = third.steps.at(-1)!;
+    expect(suite.name).toBe('Run full Windows suite (shard ${{ env.WINDOWS_FULL_SHARD }})');
+    expect(suite.run).toContain('ci-windows-suite.mjs --full "$WINDOWS_FULL_SHARD"');
+    expect(JSON.stringify(third.steps)).not.toMatch(/[34]\/4/);
+  });
+
   it('never holds a macOS or Windows runner on pull_request or merge_group (RQ-CI-FANOUT)', () => {
     // Successor to the per-PR platform-diff gate reworked in #971: rather than
     // classifying platform code, no pull request or merge-queue commit may
