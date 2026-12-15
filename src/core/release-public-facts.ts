@@ -323,6 +323,8 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // the entry above; secret-shape only widens what it scans. Exact bytes only;
   // needs Security review.
   '5684422cae739f35ec171c3c2f43c06379dd4fe7106de4f1127ab126ec193761',
+  // master ci.yml as of 2026-12-15 (after #14094 and later merges). Exact bytes only.
+  '9590f0f18fd19da1ffa835a06595f37da1f124b4797cf2bec5c03a967c61b822',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
