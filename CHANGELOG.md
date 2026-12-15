@@ -16,6 +16,27 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ---
 
+## [4.0.4](https://github.com/ashlrai/phantom/compare/v4.0.3...v4.0.4) (2026-12-15)
+
+
+### Changes
+
+* **FIXUP-CI-phantom-regenerate-reference-336363:** FIXUP-CI-phantom-regenerate-reference-336363 ([#14073](https://github.com/ashlrai/phantom/issues/14073)) ([2e7a12e](https://github.com/ashlrai/phantom/commit/2e7a12ece4e9617cfc395c508d0dcf51d166094c))
+* **RQ-DEVINRECOVERQ8:** BRIDGE_NOTES ([#14062](https://github.com/ashlrai/phantom/issues/14062)) ([356a612](https://github.com/ashlrai/phantom/commit/356a612dbc2b49c26b88a3cffda37276e9227e85))
+* **RQ-DOCS-AUTOSYNC:** RQ-DOCS-AUTOSYNC ([#14070](https://github.com/ashlrai/phantom/issues/14070)) ([8cd0e9e](https://github.com/ashlrai/phantom/commit/8cd0e9eac00958942ea6804450f2c50b5b684176))
+* **RQ-DOT-CLI-OUTBOX-POOL-1201:** RQ-DOT-CLI-OUTBOX-POOL-1201 ([#14052](https://github.com/ashlrai/phantom/issues/14052)) ([cceafb0](https://github.com/ashlrai/phantom/commit/cceafb0330736e129111564994031ebda42ce581))
+* **RQ-EO-PHX-PR-SWEEP-2-1215R2:** RQ-EO-PHX-PR-SWEEP-2-1215R2 (recovery of RQ-EO-PHX-PR-SWEEP- ([#14051](https://github.com/ashlrai/phantom/issues/14051)) ([994813c](https://github.com/ashlrai/phantom/commit/994813c4c4cf5c118ff7b45050cbdefaa2ff5a3c))
+* **RQ-GITLATENCYQ8:** BRIDGE_NOTES ([#14054](https://github.com/ashlrai/phantom/issues/14054)) ([8cd824d](https://github.com/ashlrai/phantom/commit/8cd824d76968f15d222832f232569118e5fb4f85))
+* **RQ-MR-PARK-GEN-VERCEL:** RQ-MR-PARK-GEN-VERCEL ([#14063](https://github.com/ashlrai/phantom/issues/14063)) ([c12df53](https://github.com/ashlrai/phantom/commit/c12df53b9e44d1d8a6da389222ec63e0a0c720d6))
+* **RQ-ONB-4-LOCAL-MODELS:** RQ-ONB-4-LOCAL-MODELS ([#14064](https://github.com/ashlrai/phantom/issues/14064)) ([def8abf](https://github.com/ashlrai/phantom/commit/def8abf0805fc61b60f832c82e048aed76efb905))
+* **RQ-POOL-PHX-CONTRACT-API-1215:** BRIDGE_NOTES ([#14060](https://github.com/ashlrai/phantom/issues/14060)) ([e5a034f](https://github.com/ashlrai/phantom/commit/e5a034fa7691c62f8bba92d674eef27443658442))
+* **RQ-POOL-PHX-ERRMSG-1215:** RQ-POOL-PHX-ERRMSG-1215 ([#14068](https://github.com/ashlrai/phantom/issues/14068)) ([04f0f20](https://github.com/ashlrai/phantom/commit/04f0f205e3f3477b535c1d6caf370ca94755db92))
+* **RQ-POOL-PHX-FLAKY-1215:** RQ-POOL-PHX-FLAKY-1215 ([#14061](https://github.com/ashlrai/phantom/issues/14061)) ([a6cc3c4](https://github.com/ashlrai/phantom/commit/a6cc3c4f3936e143178092900bbe6ef1e2289eca))
+* **RQ-PUSHDIAGQ8:** BRIDGE_NOTES ([#14058](https://github.com/ashlrai/phantom/issues/14058)) ([598a17a](https://github.com/ashlrai/phantom/commit/598a17aa479ba2473cea96f677043d3aacb07577))
+* **RQ-RECUT-GEN-036:** RQ-RECUT-GEN-036 ([#14055](https://github.com/ashlrai/phantom/issues/14055)) ([65788d0](https://github.com/ashlrai/phantom/commit/65788d021a6107bda35b6c338cf557c6d359f1ce))
+* **RQ-SELFOPT-BANDIT-ROUTER:** RQ-SELFOPT-BANDIT-ROUTER ([#14066](https://github.com/ashlrai/phantom/issues/14066)) ([2a0aeac](https://github.com/ashlrai/phantom/commit/2a0aeacec14537e8ce0e4718ab86a4e16bb6b461))
+* **RQ-V4-QUEUE-PRUNE-MERGED-1:** RQ-V4-QUEUE-PRUNE-MERGED-1 ([#14065](https://github.com/ashlrai/phantom/issues/14065)) ([8728d09](https://github.com/ashlrai/phantom/commit/8728d09a0cfc0de830c3a8f0076c36d5b294c180))
+
 ## [Unreleased]
 
 ### Since v4.0.0
