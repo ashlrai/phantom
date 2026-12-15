@@ -776,6 +776,8 @@ if AP and "devin" in LANES:
         if (a != "floor" or _profile_floors is None) and isinstance(lim.get(a), int): slots["devin"][a] = lim[a]
     clamp_lane("devin")   # RQ-LOADGATE-1: the overrides floor/ceiling are reapplied every tick, so hard_cap is reapplied right after
 hold = set(rd(R + "/HOLD").split())
+if "zai" in LANES and not work_market.zai_credential_configured(H):
+    hold.add("zai")
 def _ph_check():   # auto-release PUBLISH_HOLD once org Actions backlog < 50 queued runs; checks at most every 10 min
     ph, st = R + "/PUBLISH_HOLD", R + "/PUBLISH_HOLD.checked"
     if not os.path.exists(ph): return
@@ -1907,11 +1909,23 @@ def antigravity_window(sidecar, seats, now):
     obs, start, reset = (work_market._epoch(row.get(k)) for k in ("observed_at", "window_start", "reset_at"))
     if start is None or reset is None or not start <= obs <= now < reset or reset - start != 18000:
         return None
+    return subscription_window(sidecar, row, reset)
+
+def subscription_window(sidecar, row, reset):
     plan = sidecar.get("burn_down")
     entries = plan.get("allowances") if isinstance(plan, dict) else None
     projected = next((r.get("projected_unused") for r in entries if isinstance(r, dict)
-                      and r.get("id") == "antigravity" and r.get("deadline_at") == row["reset_at"]), None) if isinstance(entries, list) else None
+                      and r.get("id") == row["id"] and r.get("deadline_at") == row["reset_at"]), None) if isinstance(entries, list) else None
     return dict(known=True, stale=False, used_pct=row.get("used_pct"), reset_at=reset, projected_unused_pct=projected)
+
+def zai_window(sidecar, now):
+    row = live_allowance(sidecar, "glm-lite", now)
+    if not row or row.get("unit") != "percent" or row.get("lane") != "zai" or row.get("source") != "zai-lane-resources":
+        return None
+    observed, reset = (work_market._epoch(row.get(k)) for k in ("observed_at", "reset_at"))
+    if observed is None or reset is None or not now < reset <= observed + 5 * 3600:
+        return None
+    return subscription_window(sidecar, row, reset)
 
 def promo_window(sidecar, lane, now):
     row = live_allowance(sidecar, lane, now)
@@ -1927,6 +1941,9 @@ _RESOURCE_LIVE = jload(R + "/state/resource-live.json", {})
 if "agy" in LANES and "agy" not in UIA:
     agy = antigravity_window(_RESOURCE_LIVE, jload(Q + "/subscription-seats.json", {}), NOW)
     if agy is not None: UIA["agy"] = agy
+_ZAI_WINDOW = zai_window(_RESOURCE_LIVE, NOW) if "zai" in LANES and "zai" not in hold else None
+if _ZAI_WINDOW and work_market.number(_ZAI_WINDOW.get("used_pct")) == 100:
+    hold.add("zai")
 _API_LANES = {"claude-api", "openai-api"}.intersection(LANES)
 _PROMOS = {lane: promo_window(_RESOURCE_LIVE, lane, NOW) for lane in _API_LANES}
 _RESOURCE_TARGETS = work_market.advisory_targets(jload(Q + "/resource-capacity-advice.json", {}), NOW)
@@ -1936,6 +1953,7 @@ def dispatch_deadline(lane, executor):
     if lane in _API_LANES:
         return work_market.deadline_priority(_PROMOS[lane], NOW, promotional=True)
     if cost != "included": return None
+    if lane == "zai": return work_market.deadline_priority(_ZAI_WINDOW, NOW, short_window=True)
     return work_market.deadline_priority(UIA.get(lane), NOW, short_window=lane == "agy")
 
 tick_phase("restock", 5)
@@ -2426,6 +2444,7 @@ if not pause and not desktop_update_interlock.held(H) and not disk_hard_stop and
         lane_ = batcher.choose_lane({c["lane"] for c in picked} & set(BS_CFG["lanes"]), batcher.lane_scores(batch_stats()), has_capacity, f[2])
         return (picked, lane_, size) if lane_ else None
     market_allowance = dict(_BUDGET_OV)
+    market_allowance.pop("zai", None)   # GLM Lite ranks on its five-hour reading.
     market_allowance["devin"] = dict(weekly_acu=work_market.read_devin_allowance(H, os.environ.get("ASHLR_HOME")))
     market_view = work_market.lane_view(LANES, slots, running, {l: tgt(l) for l in LANES},
                                         hold, market_models, BUS["quota"], JOBS_RAW,

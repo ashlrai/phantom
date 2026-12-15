@@ -19,6 +19,8 @@ import { readLatestClaudeRateLimitEvent } from '../../fabric/claude-rate-limit-e
 import { readCodexUsage, type CodexUsageReading } from '../../fabric/readers/codex-usage.js';
 import { readClaudeQuotaReading, usableClaudeWeekly, type ClaudeQuotaReadingV1 } from '../../fleet/claude-quota-reading.js';
 import { readGrokUltraRunway } from '../../fleet/grok-ultra-store.js';
+import { currentZaiUsage } from '../zai-usage.js';
+import { SHORT_QUOTA_MAX_AGE_MS } from '../../fleet/resource-reset-evidence.js';
 import type { GrokUltraRunway } from '../../fleet/grok-ultra-types.js';
 import { readFableAdmission } from '../../routing/fable-admission.js';
 import type { FablePlan } from '../../routing/fable-orchestrator.js';
@@ -152,14 +154,17 @@ function codexBudgetWeekly(runsDir: string): ResourceLiveSource {
 
 /** A row of the "Every resource" registry, which already validates and normalizes these readers. */
 function registry(o: ResourceLiveSourceOptions, id: UsageResourceId, tier: ResourceLiveTier): ResourceLiveSource {
-  return { tier, read: async () => {
+  return { tier, read: async now => {
     const reader = usageResourceReaders({ ...o.resourceReaders, accountsRoot: o.accountsRoot,
       env: { ...(o.resourceReaders?.env ?? {}), ASHLR_RUNS_DIR: o.runsDir } })[id];
     const reading = reader ? await reader() : null;
     if (!reading || !validUsageReading(reading)) return null;
+    if (id === 'zai' && (reading.unit !== 'percent' || reading.limit !== 100 || reading.used === null ||
+        !currentZaiUsage({ ...reading, used: reading.used }, now))) return null;
     return { used: reading.used, limit: reading.limit, unit: reading.unit,
       reset_at: id === 'claude-api-gift' ? null : reading.resetsAt,
       ...(id === 'claude-api-gift' && reading.resetsAt ? { expires_at: reading.resetsAt } : {}),
+      ...(id === 'zai' ? { stale_after: iso(Date.parse(reading.asOf) + SHORT_QUOTA_MAX_AGE_MS) } : {}),
       source: reading.source, observed_at: reading.asOf };
   } };
 }

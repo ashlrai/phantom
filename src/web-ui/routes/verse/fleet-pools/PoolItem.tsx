@@ -36,7 +36,7 @@ export function PoolItem({ row, view, windows }: { row: PoolRow; view: Pick<Pool
       <span className={styles.name}>
         <ProviderBadge of={row.id} iconOnly size={14} />
         <strong>{row.id}</strong>
-        <span className={styles.tag}>{KIND_WORD[row.kind]}</span>
+        <span className={styles.tag}>{row.windowHours ? `${row.windowHours} h plan` : KIND_WORD[row.kind]}</span>
         {row.held === true ? <span className={styles.tag} data-held>held</span> : null}
       </span>
       {/* The words carry the state; the mark before them only repeats it. */}
@@ -51,7 +51,7 @@ export function PoolItem({ row, view, windows }: { row: PoolRow; view: Pick<Pool
       <dd data-unknown={fact.value === null || undefined}>{fact.value ?? 'unknown'}</dd>
       {fact.note ? <dd className={styles.note}>{fact.note}</dd> : null}
     </div>)}</dl> : null}
-    {row.scopes.length > 0 ? <ul className={styles.scopes} aria-label={`${row.id} windows by model`}>{row.scopes.map(scope => {
+    {row.scopes.length > 0 ? <ul className={styles.scopes} aria-label={`${row.id} ${row.windowHours ? 'additional windows' : 'windows by model'}`}>{row.scopes.map(scope => {
       const name = scopeName(scope.id);
       return <li key={scope.id}>
         <span>{name}</span>

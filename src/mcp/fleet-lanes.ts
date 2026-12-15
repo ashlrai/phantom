@@ -14,7 +14,7 @@
  */
 import { readLaneTargets, type LaneTargetsV1 } from '../core/fleet/runs-lane-targets.js';
 import { readFleetRunsDirState, type FleetRunsDirState } from '../core/fleet/runs-dir-state.js';
-import { readResourceLedger, type ResourceLedgerV1 } from '../core/fleet/runs-resource-ledger.js';
+import { readResourceLedger, type ResourceLaneRow, type ResourceLedgerV1 } from '../core/fleet/runs-resource-ledger.js';
 import { scrubPrivateText } from '../core/util/scrub.js';
 
 export const MAX_FLEET_LANES = 32;
@@ -29,7 +29,7 @@ export interface FleetLaneRow {
   heldBy: string | null;
   heldReason: string | null;
   heldUntil: string | null;
-  window: 'weekly' | 'credits' | 'none' | null;
+  window: ResourceLaneRow['window'] | null;
   usedPct: number | null;
   creditsRemaining: number | null;
   resetAt: string | null;

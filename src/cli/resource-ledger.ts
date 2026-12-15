@@ -69,6 +69,8 @@ function printLedger(ledger: LedgerView): void {
     console.log(`\n${lane.lane}: running/target ${value(lane.running)}/${value(lane.target)}; held ${value(lane.held)}; window ${lane.window}`);
     if (lane.window === 'weekly') {
       console.log(`  Weekly usage: ${lane.usedPct === null ? 'unknown' : `${lane.usedPct}%`}`);
+    } else if (lane.window === '5h') {
+      console.log(`  Five-hour usage: ${lane.usedPct === null ? 'unknown' : `${lane.usedPct}%`}`);
     } else if (lane.window === 'credits') {
       console.log(`  Credits remaining: ${value(lane.creditsRemaining)}`);
     } else {

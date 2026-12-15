@@ -246,4 +246,37 @@ describe('pools over a runs directory', () => {
       pools: [{ id: 'codex-cmp', wasteRisk: 'high', projectedUnusedPct: 68, asOf: at(0) }], staleAfterMinutes: 60 } });
     expect(await call('POST')).toMatchObject({ handled: true, status: 405 });
   });
+
+  it('shows the GLM Lite quota on the CLI and desktop endpoint from the same publication', async () => {
+    const root = join(dirs[0]!, '.ashlr-runs');
+    vi.stubEnv('ASHLR_RUNS_DIR', root);
+    const path = join(root, 'queue/resources.json');
+    const publication = (observed: string, reset: string) => writeFileSync(path, JSON.stringify({ lanes: {
+      zai: { used_frac: 0.25, observed_at: observed, reset_at: reset,
+        weekly: { used_frac: 0.8, reset_at: at(36) } },
+    } }));
+    publication(at(-0.1), at(2));
+    const expected = { id: 'zai', kind: 'subscription', usedPct: 25, elapsedPct: 60,
+      resetAt: at(2), hoursLeft: 2, burnTargetPctPerHour: 37.5, source: 'zai-lane-resources', asOf: at(-0.1),
+      scopes: [{ id: 'weekly', usedPct: 80, resetAt: at(36), hoursLeft: 36 }] };
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    expect(await cmdPools(['--json'])).toBe(0);
+    expect(JSON.parse(log.mock.calls.at(-1)![0]).pools).toContainEqual(expect.objectContaining(expected));
+    expect(await cmdPools(['--text'])).toBe(0);
+    expect(log.mock.calls.at(-1)![0]).toContain('Z.ai GLM Coding Lite');
+    const end = vi.fn();
+    const res = { writeHead: vi.fn(), setHeader: vi.fn(), end } as unknown as ServerResponse;
+    await handleApi({ url: POOLS_PATH, method: 'GET', headers: {} } as IncomingMessage, res, {} as never,
+      { token: 'test', allowDispatch: false });
+    expect(JSON.parse(end.mock.calls[0]![0]).pools).toContainEqual(expect.objectContaining(expected));
+
+    writeFileSync(join(root, 'queue/status.json'), JSON.stringify({ last_tick: at(0), lanes: { zai: { running: 1, target: 3 } },
+      budget: { zai: { weekly_used_pct: 92, as_of: at(0), reset_at: at(36) } } }));
+    for (const [observed, reset] of [[at(-1), at(2)], [at(-0.1), at(0)], [at(1), at(4)], [at(-0.1), at(36)]] as const) {
+      publication(observed, reset);
+      const view = buildPoolsView(await readResourceLedger({ now: () => NOW }), NOW);
+      expect(view.pools).toContainEqual(expect.objectContaining({ id: 'zai', kind: 'subscription',
+        usedPct: null, resetAt: null, running: 1, target: 3, state: 'unknown' }));
+    }
+  });
 });
