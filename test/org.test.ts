@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -904,6 +904,59 @@ describe('cmdOrg', () => {
     const plan = JSON.parse(logs.pop()!);
     expect(plan.budgets.map((b: { lane: string }) => b.lane).sort()).toEqual(['build', 'claude']);
     vi.unstubAllEnvs();
+  });
+
+  it('plan reads a Windows fleet snapshot on the owner/ACL verdict, never on POSIX mode bits', async () => {
+    const home = tmp(); vi.stubEnv('ASHLR_HOME', home); vi.stubEnv('HOME', home);
+    const logs: string[] = [];
+    vi.spyOn(console, 'log').mockImplementation((s) => { logs.push(String(s)); });
+    const orgFile = join(home, 'org.toml');
+    writeFileSync(orgFile, [
+      'version = 1', 'leader = "founder"', '',
+      '[[members]]', 'id = "founder"', 'name = "Founder"', 'role = "founder"',
+      'machines = [{ id = "mac1" }]',
+      'contributions = [{ lane = "claude", share = 100, pool = "claude-max" }]',
+      'agents = [{ id = "a-claude", lane = "claude", machine = "mac1", roles = ["implementer"] }]',
+    ].join('\n'));
+    expect(await cmdOrg(['join', '--file', orgFile, '--member', 'founder', '--machine', 'mac1', '--lane', 'claude', '--json'])).toBe(0);
+    logs.pop();
+    const now = Date.now(), fleetFile = join(home, 'fleet.json');
+    writeFileSync(fleetFile, JSON.stringify({ readings: { 'claude-max': {
+      pool: 'claude-max', source: 'claude-max-reader', fetchedAt: new Date(now - 60_000).toISOString(),
+      pctUsed: 40, resetAt: new Date(now + 2 * 3_600_000).toISOString() } } }));
+    // Windows reports every writable file as 0o666; a POSIX host needs the chmod to match.
+    chmodSync(fleetFile, 0o666);
+    const jobs = join(home, 'jobs.json');
+    writeFileSync(jobs, '[{"id":"J1","priority":5,"costPct":2}]\n');
+    // The store is loaded fresh behind a scripted adapter, so the same case
+    // runs on every host: only the adapter's answer decides trust on win32.
+    let trusted = true;
+    const inspected: unknown[] = [];
+    vi.resetModules();
+    vi.doMock('../src/core/util/private-storage.js', async (original) => ({
+      ...await original<typeof import('../src/core/util/private-storage.js')>(),
+      assurePrivateStoragePath: (path: string, kind: string, mode: string, options?: { anchorPath?: string }) => {
+        if (path === fleetFile) inspected.push({ kind, mode, anchorPath: options?.anchorPath });
+        return path === fleetFile && !trusted ? { ok: false, reason: 'untrusted-item-write' } : { ok: true, reason: 'owned-safe-path' };
+      },
+    }));
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs])).toBe(0);
+      expect(logs.pop()!).toContain('budget founder/claude: 60% assignable (60% headroom on claude-max × share 100, resets in 2h)');
+      // A refused verdict is unknown usage, planned conservatively; no bytes are trusted.
+      trusted = false;
+      expect(await cmdOrg(['plan', '--file', orgFile, '--queue', jobs])).toBe(0);
+      expect(logs.pop()!).toContain('budget founder/claude: 25% assignable (usage unknown — no fresh reading on claude-max; conservative headroom assumed × share 100)');
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+      vi.doUnmock('../src/core/util/private-storage.js');
+      vi.resetModules();
+      vi.unstubAllEnvs();
+    }
+    // Each read asked the adapter about the snapshot itself, anchored at its directory.
+    expect(inspected).toEqual([1, 2].map(() => ({ kind: 'file', mode: 'inspect-owned', anchorPath: home })));
   });
 
   it('plan text names why each unknown-usage budget is unknown and which fixes org.toml', async () => {

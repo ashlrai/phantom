@@ -6,6 +6,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { canonicalPath, privateDirectory } from '../universe/artifacts.js';
 import { acquireLocalStoreLockWithOutcome, ownsLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-store-lock.js';
 import { writePrivateFileAtomically } from '../util/private-file-write.js';
+import { assurePrivateStoragePath } from '../util/private-storage.js';
 import { readDevinUsage, withDevinUsage, type DevinUsageResult } from './readers/devin-usage.js';
 import { buildResourceView, MACHINE_MAX_AGE_MS, resourceObject, type ResourceView } from './resource-view.js';
 
@@ -45,12 +46,29 @@ function parseFleet(raw: string): Record<string, unknown> {
   }
   return fleet;
 }
-function safeFile(stat: Stats): boolean {
+function ownedRegularFile(stat: Stats): boolean {
   return stat.isFile() && stat.nlink === 1 && stat.size <= MAX_BYTES &&
-    (typeof process.getuid !== 'function' || stat.uid === process.getuid()) && (Number(stat.mode) & 0o022) === 0;
+    (typeof process.getuid !== 'function' || stat.uid === process.getuid());
+}
+function safeFile(stat: Stats): boolean {
+  return ownedRegularFile(stat) && (Number(stat.mode) & 0o022) === 0;
 }
 function sameFile(a: Stats, b: Stats): boolean {
   return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+}
+/**
+ * Trust check for the opened fleet snapshot. Windows reports every writable
+ * file as 0o666 and has no uid, so mode bits cannot express privacy there. The
+ * owner/ACL adapter answers the same question instead: a trusted owner and no
+ * untrusted writer on the file or on its directory (the anchor is inspected as
+ * the file's parent). Its verdict is by path, so the path must still name the
+ * opened file afterwards.
+ */
+function safeFleetFile(file: string, opened: Stats): boolean {
+  if (process.platform !== 'win32') return safeFile(opened);
+  return ownedRegularFile(opened) &&
+    assurePrivateStoragePath(file, 'file', 'inspect-owned', { anchorPath: dirname(file) }).ok &&
+    sameFile(opened, lstatSync(file));
 }
 function readFleetSync(file: string): Record<string, unknown> {
   let fd: number;
@@ -58,7 +76,7 @@ function readFleetSync(file: string): Record<string, unknown> {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {}; throw error; }
   try {
     const stat = fstatSync(fd);
-    if (!safeFile(stat)) throw new Error('Unsafe fleet snapshot');
+    if (!safeFleetFile(file, stat)) throw new Error('Unsafe fleet snapshot');
     const buffer = Buffer.alloc(stat.size + 1); let offset = 0;
     while (offset < buffer.length) {
       const count = readSync(fd, buffer, offset, buffer.length - offset, offset);
@@ -91,10 +109,11 @@ async function readFleetView(directory: string, nowMs: number,
     const resolvedDir = resolve(directory);
     const dirStat = await lstat(resolvedDir);
     if (!dirStat.isSymbolicLink() && dirStat.isDirectory()) {
-      const handle = await open(join(resolvedDir, 'fleet.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const file = join(resolvedDir, 'fleet.json');
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const stat = await handle.stat();
-        if (safeFile(stat)) {
+        if (safeFleetFile(file, stat)) {
           const buffer = Buffer.alloc(stat.size + 1); let offset = 0;
           while (offset < buffer.length) {
             const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
