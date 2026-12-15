@@ -130,6 +130,28 @@ capped at 512 nodes per source and 512 claims per node, with `truncated` reporte
 An explicit node-pool config binds the local machine to an enrolled node. Otherwise
 it is labelled as an independent local host, without guessing a primary/Muse alias.
 
+Node liveness follows the heartbeat cadence, not a record's 30 s claim TTL. An
+idle worker beats about every 62 s (one run plus the launchd loop's 15 s sleep),
+so a node is `ready` within max(90 s, 3 × cadence), `stale` until max(300 s,
+twice that), then `offline`. A `heartbeat_s` or `cadence_s` in
+`node-pool/config.json` overrides the 62 s default. Claims still need an unexpired
+record.
+
+Worker homes are discovered as well. These are sibling `$ASHLR_HOME-*`
+directories with a `node-pool/config.json` (for example `~/.ashlr-mbp1`), plus
+any absolute paths in `ASHLR_NODE_POOL_HOMES`. Their pool files merge into the
+inventory on the same freshest-heartbeat rule. A worker configured there whose
+record is absent is listed as `unknown`.
+
+The additive `machines` array groups nodes per Mac:
+- workers configured on this computer belong to this Mac;
+- `<host>-w<N>` belongs to `<host>` when that host is a pool node;
+- any other node is its own Mac.
+
+Lane `quotaOk` is the dispatcher's own verdict when present. Otherwise, for the
+promo lanes, it comes from a fresh pools-balance gate. Every other lane stays
+null and the UI shows nothing for it.
+
 Worker beats now include optional `--host-stats <JSON>`: a closed numeric schema
 of sample time, uptime, CPU counters, load averages, RAM and free disk. Older nodes
 stay visible with unknown host metrics. These observations never influence admission.

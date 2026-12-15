@@ -5085,7 +5085,11 @@ observations, fenced job placement and dispatcher lane hard caps. All missing
 measurements are null and source failures are explicit. No parameters or writes
 are accepted. Node beats may carry the closed numeric `HostStats` schema defined
 in `src/core/drive/nodes/state.ts`; legacy beats remain valid. This telemetry
-never changes routing authority. See [machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
+never changes routing authority. Node `state` is cadence-based: `ready` within
+max(90 s, 3 × the heartbeat cadence), `stale` until max(300 s, twice that),
+`offline` after. The additive `machines` array groups nodes per physical Mac,
+and lane `quotaOk` falls back to the pools-balance gate for promo lanes. See
+[machine telemetry](docs/MACHINE-TELEMETRY.md#unified-fleet-compute-map).
 
 ## Fleet session map (`fleet.sessions.v1`)
 

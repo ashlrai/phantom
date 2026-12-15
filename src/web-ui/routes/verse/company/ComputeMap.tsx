@@ -83,6 +83,12 @@ export function laneQuotaState(held: boolean | null | undefined, quotaOk: boolea
   return quotaOk === true ? 'ok' : 'unknown';
 }
 
+/** A Mac's headline state: any live worker makes it online. */
+export function machineStateWords(state: 'ready' | 'stale' | 'offline' | 'unknown'): string {
+  return state === 'ready' ? 'Online' : state === 'stale' ? 'Heartbeat late' : state === 'offline' ? 'Offline' : 'Status unknown';
+}
+const nodeCount = (n: number) => n === 1 ? '1 node' : `${n} nodes`;
+
 function CoreSparks({ history, current }: { history?: CoreHistory; current: boolean }) {
   if (!history || !current) return null;
   return <details><summary>Per-core utilization · last {history.samples.length} observations</summary>
@@ -223,6 +229,14 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
   const nodes = data?.nodes ?? [];
   const offlineNodes: ComputeNode[] = [], primaryNodes: ComputeNode[] = [];
   for (const node of nodes) (isOfflineWithoutFreshMetrics(node, now) ? offlineNodes : primaryNodes).push(node);
+  // Workers nest under the Mac they run on (server-mapped from node-pool homes and
+  // <host>-w<N> naming). A Mac whose every node is offline folds whole into
+  // "Offline machines"; older servers send no machines and keep the flat list.
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const machineGroups = (data?.machines ?? []).map(m => ({ machine: m, members: m.nodeIds.map(id => byId.get(id)).filter((n): n is ComputeNode => !!n) }))
+    .filter(g => g.members.length > 0);
+  const liveGroups = machineGroups.filter(g => g.members.some(n => !isOfflineWithoutFreshMetrics(n, now)));
+  const offlineGroups = machineGroups.filter(g => !liveGroups.includes(g));
   const jobs = sessions.data?.mapSessions ?? [];
   const location = (job: MapSession) => job.nodeId;
   const selected = jobs.find(j => j.job === selection) ?? sessions.data?.mapRecent?.find(j => j.job === selection);
@@ -237,6 +251,20 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
           {rows.map(s => <Token key={s.job} session={s} selected={s.job === selection} choose={() => select(s.job)} />)}</div> : null;
       })}</section>;
     });
+  }
+  function machineCard(n: ComputeNode) {
+    const s = n.stats, current = fresh(s?.sampledAtMs, now), ceiling = s?.cores.length ? 2 * s.cores.length : null;
+    const ratio = loadRatio(n, now);
+    return <article className={styles.machine} key={n.id} data-heat={heat && ratio !== null ? heatBand(ratio) : 'unknown'}
+      style={{ flexGrow: s ? 1 + s.cores.length / maxCores : 1 }}>
+      <h3>{n.id}{n.local ? ' · this host' : ''}</h3><MachineReadings node={n} now={now} />
+      {ratio !== null && <div className={styles.capacity}>
+        <meter aria-label={`${n.id} load versus ceiling`} min={0} max={1} optimum={0} low={HEAT_WARM} high={HEAT_HOT} value={Math.min(1, ratio)} />
+        <small>{(ratio * 100).toFixed(0)}% of load ceiling (2 × CPU = {ceiling}) · memory and slot gates are independent</small>
+      </div>}
+      <CoreSparks history={history[n.id]} current={current} />
+      {tokens(jobs.filter(j => location(j) === n.id))}
+    </article>;
   }
   const row = selected && [...(sessions.data?.sessions ?? []), ...(sessions.data?.recent ?? [])].find(s => s.job === selected.job);
   return <section className={styles.root} aria-label="Fleet compute map" data-panel={selected ? 'open' : undefined}>
@@ -274,21 +302,33 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
       selection={selection} onSelect={select} onOrbit={(y, t) => { setYaw(y); setTilt(t); }} />}
     <details className={styles.viewport} open={mode === '2D' || undefined}>
       <summary>{mode === '2D' ? 'Machines' : 'Machine details (text)'}</summary>
+      {machineGroups.length > 0 ? <>
+        <div className={styles.machineGroups}>{liveGroups.map(({ machine, members }) => <section key={machine.id} className={styles.machineGroup}
+          aria-label={`${machine.id}${machine.local ? ', this Mac' : ''}`} data-state={machine.state}>
+          <header><strong>{machine.id}{machine.local ? ' · this Mac' : ''}</strong>
+            <small>{machineStateWords(machine.state)} · {nodeCount(members.length)} · last heartbeat <Observation value={machine.heartbeatAt} now={now} /></small></header>
+          <div className={styles.scene}>
+            {members.filter(n => !isOfflineWithoutFreshMetrics(n, now)).map(machineCard)}
+            {members.filter(n => isOfflineWithoutFreshMetrics(n, now)).map(node => <OfflineMachine key={node.id} node={node} now={now}>
+              {tokens(jobs.filter(j => location(j) === node.id))}
+            </OfflineMachine>)}
+          </div>
+        </section>)}</div>
+        {offlineGroups.length > 0 && <details aria-label="Offline machines" className={styles.offline}
+          open={offlineGroups.some(g => g.members.some(node => jobs.some(job => location(job) === node.id))) || undefined}>
+          <summary>Offline machines <span>{offlineGroups.length}</span></summary>
+          <div className={styles.machineGroups}>{offlineGroups.map(({ machine, members }) => <section key={machine.id} className={styles.machineGroup}
+            aria-label={machine.id} data-state={machine.state}>
+            <header><strong>{machine.id}</strong>
+              <small>Offline · {nodeCount(members.length)} · last heartbeat <Observation value={machine.heartbeatAt} now={now} /></small></header>
+            <div className={styles.offlineRows}>{members.map(node => <OfflineMachine key={node.id} node={node} now={now}>
+              {tokens(jobs.filter(j => location(j) === node.id))}
+            </OfflineMachine>)}</div>
+          </section>)}</div>
+        </details>}
+      </> : <>
       <div className={styles.scene}>
-        {primaryNodes.map(n => {
-          const s = n.stats, current = fresh(s?.sampledAtMs, now), ceiling = s?.cores.length ? 2 * s.cores.length : null;
-          const ratio = loadRatio(n, now);
-          return <article className={styles.machine} key={n.id} data-heat={heat && ratio !== null ? heatBand(ratio) : 'unknown'}
-            style={{ flexGrow: s ? 1 + s.cores.length / maxCores : 1 }}>
-            <h3>{n.id}{n.local ? ' · this host' : ''}</h3><MachineReadings node={n} now={now} />
-            {ratio !== null && <div className={styles.capacity}>
-              <meter aria-label={`${n.id} load versus ceiling`} min={0} max={1} optimum={0} low={HEAT_WARM} high={HEAT_HOT} value={Math.min(1, ratio)} />
-              <small>{(ratio * 100).toFixed(0)}% of load ceiling (2 × CPU = {ceiling}) · memory and slot gates are independent</small>
-            </div>}
-            <CoreSparks history={history[n.id]} current={current} />
-            {tokens(jobs.filter(j => location(j) === n.id))}
-          </article>;
-        })}
+        {primaryNodes.map(machineCard)}
       </div>
       {offlineNodes.length > 0 && <details aria-label="Offline machines" className={styles.offline}
         open={offlineNodes.some(node => jobs.some(job => location(job) === node.id)) || undefined}>
@@ -297,6 +337,7 @@ export function ComputeMap({ visible, host }: Pick<PaneProps, 'visible'> & Parti
           {tokens(jobs.filter(j => location(j) === node.id))}
         </OfflineMachine>)}</div>
       </details>}
+      </>}
     </details>
     {computeLoading ? <div className={styles.skeletonGrid} aria-busy="true"><span className={styles.visuallyHidden}>Reading machines…</span><SkeletonCard /><SkeletonCard /></div>
       : data && !nodes.length && <p className={styles.empty}>No nodes observed.</p>}
