@@ -16,25 +16,26 @@ export async function handleTeamInvites(req: IncomingMessage, res: ServerRespons
   try { input = JSON.parse(await readBody(req)); }
   catch { sendJson(res, 400, { error: 'Invalid JSON body.' }); return true; }
   if (!input || typeof input !== 'object' || Array.isArray(input)) { sendJson(res, 400, { error: 'Expected an object.' }); return true; }
-  const body = input as Record<string, unknown>;
+  const body: Record<string, unknown> = input;
+  const { token, ttlMs, assertion } = body;
   const accept = !!match[2];
   const allowed = accept ? ['token', 'assertion'] : ['ttlMs', 'assertion'];
   if (Object.keys(body).some(k => !allowed.includes(k))
-    || (accept ? typeof body.token !== 'string' : body.ttlMs !== undefined && typeof body.ttlMs !== 'number')
-    || (body.assertion !== undefined && typeof body.assertion !== 'string')) {
+    || (accept ? typeof token !== 'string' : ttlMs !== undefined && typeof ttlMs !== 'number')
+    || (assertion !== undefined && typeof assertion !== 'string')) {
     sendJson(res, 400, { error: 'Invalid invitation fields.' }); return true;
   }
   const op = accept ? 'accept' as const : 'create' as const;
-  if (typeof body.assertion !== 'string' || !await verifyPresenceSignature(invitePresenceBytes(match[1]!, op), body.assertion)) {
+  if (typeof assertion !== 'string' || !await verifyPresenceSignature(invitePresenceBytes(match[1]!, op), assertion)) {
     sendJson(res, 403, { error: 'human-presence-required', code: 'human-presence-required' }); return true;
   }
   let actor;
   try { actor = humanActorForPresence(ctx.token); }
   catch { sendJson(res, 403, { error: 'human-presence-required', code: 'human-presence-required' }); return true; }
   try {
-    if (accept) sendJson(res, 200, acceptTeamInvite(match[1]!, body.token as string, actor));
+    if (accept) sendJson(res, 200, acceptTeamInvite(match[1]!, token as string, actor));
     else {
-      const invite = createTeamInvite(match[1]!, actor, body.ttlMs as number | undefined);
+      const invite = createTeamInvite(match[1]!, actor, ttlMs as number | undefined);
       // This authenticated issuance response intentionally carries the newly
       // minted capability. Generic read-model sanitization would redact it.
       res.writeHead(201, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

@@ -32,13 +32,14 @@ export async function handleBotTemplates(req: IncomingMessage, res: ServerRespon
   try { input = JSON.parse(await readBody(req)); }
   catch { sendJson(res, 400, { error: 'Invalid JSON body.' }); return true; }
   if (!input || typeof input !== 'object' || Array.isArray(input)) { sendJson(res, 400, { error: 'Expected an object.' }); return true; }
-  const body = input as Record<string, unknown>;
-  if (Object.keys(body).some(k => !['templateId', 'id', 'name'].includes(k)) || typeof body.templateId !== 'string' || typeof body.id !== 'string' ||
-      (body.name !== undefined && typeof body.name !== 'string')) {
+  const body: Record<string, unknown> = input;
+  const { templateId, id, name } = body;
+  if (Object.keys(body).some(k => !['templateId', 'id', 'name'].includes(k)) || typeof templateId !== 'string' || typeof id !== 'string' ||
+      (name !== undefined && typeof name !== 'string')) {
     sendJson(res, 400, { error: 'Expected { templateId, id, name? }.' }); return true;
   }
   try {
-    const result = await createBotFromTemplate({ templateId: body.templateId, id: body.id, name: body.name as string | undefined });
+    const result = await createBotFromTemplate({ templateId, id, name });
     sendJson(res, 201, result);
   } catch (error) {
     if (error instanceof BotTemplateError) sendJson(res, error.status, { error: error.message });
