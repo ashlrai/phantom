@@ -53,7 +53,11 @@ function tailLines(file) {
   try {
     const buf = Buffer.alloc(len);
     readSync(fd, buf, 0, len, size - len);
-    return buf.toString('utf8').split('\n').filter(Boolean).slice(-TAIL_LINES);
+    const lines = buf.toString('utf8').split('\n');
+    // A tail that starts mid-file starts mid-line: drop that fragment so a cut
+    // word (say "...terror" read as "error") is never judged as a log line.
+    if (len < size) lines.shift();
+    return lines.filter(Boolean).slice(-TAIL_LINES);
   } finally {
     closeSync(fd);
   }

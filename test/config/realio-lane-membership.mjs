@@ -936,4 +936,6 @@ export const REAL_IO_TEST_FILES = [
   'test/node-router.test.ts', // multi-command phm node CLI flows perform real LocalNodesStore writes and macOS private-storage ACL checks; exceeded 5s unit timeout under parallel load
   'test/coding-cost-feed-cli.test.ts', // spawns real `node --import tsx` children for the documented offline adapter contract
   'test/routing-eval-main.test.ts', // spawns a real `node --import tsx` child for the eval:routing entry contract
+  'test/guardian-health-check.test.ts', // runs tools/registry.mjs in a real node child and writes a 65 KB log fixture
+  'test/no-direct-keychain-reads.test.ts', // git grep over the whole src tree; the JS walk it replaced timed out under load
 ];
