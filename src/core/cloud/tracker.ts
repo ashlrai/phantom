@@ -88,6 +88,8 @@ export interface CloudRefreshPassStats {
 export interface CloudTrackerDeps {
   gh?: (args: string[]) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
   now?: () => Date;
+  /** Monotonic clock for the GitHub sweep budget, independent of receipt dates. */
+  monotonicNow?: () => number;
   /**
    * Called once per completed pass with its outcome tallies — evidence
    * capture for the pass journal, never a control path. A throwing callback
@@ -114,6 +116,9 @@ export const STALE_LAUNCH_MS = 10 * CLOUD_LAUNCH_TIMEOUT_MS;
 /** Bound on gh calls per refresh; a cursor rotates through the watched tasks. */
 const MAX_CHECKS_PER_REFRESH = 50;
 const GH_TIMEOUT_MS = 30_000;
+const GH_SWEEP_BUDGET_MS = 90_000;
+// Each task may need both a PR lookup and a close-time outcome lookup.
+const GH_TASK_RESERVE_MS = 2 * GH_TIMEOUT_MS;
 /** A full page is uncertain: another matching PR might have been truncated. */
 export const GH_PR_LIMIT = 100;
 
@@ -373,23 +378,22 @@ async function followSupersedingPr(
 let lastCheckedTaskId: string | null = null;
 function watchedForRefresh(tasks: readonly CloudTaskV1[], nowMs: number): CloudTaskV1[] {
   const watchedTasks = tasks.filter((task) => watched(task, nowMs));
-  if (watchedTasks.length <= MAX_CHECKS_PER_REFRESH) {
-    lastCheckedTaskId = watchedTasks.at(-1)?.id ?? null;
-    return watchedTasks;
-  }
+  if (watchedTasks.length === 0) return [];
   const prior = watchedTasks.findIndex((task) => task.id === lastCheckedTaskId);
   // After a process restart, the ten-minute scheduler slot selects a cohort;
   // subsequent manual refreshes advance from the last checked task.
   const start = prior >= 0 ? (prior + 1) % watchedTasks.length
-    : (Math.floor(nowMs / (10 * 60_000)) * MAX_CHECKS_PER_REFRESH) % watchedTasks.length;
-  const selected = Array.from({ length: MAX_CHECKS_PER_REFRESH }, (_, index) => watchedTasks[(start + index) % watchedTasks.length]!);
-  lastCheckedTaskId = selected.at(-1)!.id;
-  return selected;
+    : watchedTasks.length <= MAX_CHECKS_PER_REFRESH ? 0
+      : (Math.floor(nowMs / (10 * 60_000)) * MAX_CHECKS_PER_REFRESH) % watchedTasks.length;
+  return Array.from({ length: Math.min(watchedTasks.length, MAX_CHECKS_PER_REFRESH) },
+    (_, index) => watchedTasks[(start + index) % watchedTasks.length]!);
 }
 
 export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ checked: number; updated: number }> {
   const gh = deps.gh ?? defaultCloudGh;
   const nowMs = (deps.now ?? (() => new Date()))().getTime();
+  const monotonicNow = deps.monotonicNow ?? (() => performance.now());
+  const sweepDeadline = monotonicNow() + GH_SWEEP_BUDGET_MS;
   let checked = 0;
   let updated = 0;
   let tasks: CloudTaskV1[];
@@ -424,6 +428,10 @@ export async function refreshCloudTasks(deps: CloudTrackerDeps = {}): Promise<{ 
   }
 
   for (const task of watchedForRefresh(tasks, nowMs)) {
+    // Deferral is not a lookup failure. Preserve the task untouched and resume
+    // from the last attempted task, not the end of the preselected cohort.
+    if (monotonicNow() + GH_TASK_RESERVE_MS > sweepDeadline) break;
+    lastCheckedTaskId = task.id;
     checked += 1;
     if (task.supersededBy) {
       if (await followSupersedingPr(task, gh, nowMs, noteWriteFailed)) updated += 1;
