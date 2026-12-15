@@ -750,7 +750,28 @@ with a null pending — never an empty board passed off as fact — and
 unreadable claims or coordination evidence, a truncated board, or inbox
 rows the settled scan had to skip past damage, is `degraded`. Act: `phm
 fleet work-board --state <state>`, `phm fleet
-work-trace --id <id>` — plus agent
+work-trace --id <id>` — plus the work-board notifier's attempt journal
+(the same bounded tail `phm improve`'s board-notify backlog fold reads,
+`<runs>/work-board-notify/attempts.jsonl`: one row per plan drop and per
+non-delivered send result each board-notify pass appends;
+sent.jsonl owns durable receipts, so until now a refused, unavailable or
+no-sender send, or a postable ASSIGNED/BLOCKED/VERIFIED transition the
+planner dropped for missing evidence, left no current-state trace on any
+pending-work surface). Each adverse cell over the trailing day folds into
+one warn item: send outcomes keyed by (channel, outcome, reason) as
+`board-notify-send-refused`/`board-notify-send-unavailable`/
+`board-notify-send-no-sender`, plan drops keyed by their evidence signal as
+`board-notify-plan-dropped`; 'already notified' dedupe drops are the sent
+ledger working as designed and never list. Cells carry the row count, the
+distinct item count (a retried notice for one item is one event), the
+scrubbed channel, outcome, signal and reason and first/last seen ages;
+`since` is the cell's newest row and `expiresAt` is null, and items carry no
+job/channel/topic fields since the journal's channel is a source-channel
+label and itemId a bus envelope id. Source state is the read's own: `ok` is
+`healthy` unless a truncated tail, an omitted projection or damaged skipped
+rows make coverage a floor (`degraded`), a verified-absent journal is
+`missing`, a throwing seam `unavailable` with pending null. Items deep-link the board-notify
+dry-run plan and the latest pass report (both `--json`) — plus agent
 conversation threads still needing a person — the same `waiting` and
 `blocked` threads the one shared conversations projection computes,
 fleet-wide: a waiting item names who must answer, how long it has waited
