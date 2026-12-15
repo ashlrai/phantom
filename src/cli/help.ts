@@ -2091,6 +2091,7 @@ function renderSummary(): void {
   console.log('  ' + c.dim('phm help --search <t>') + ' find a command by keyword');
   console.log('  ' + c.dim('phm help --all') + '        every command (the legacy full table)');
   console.log('  ' + c.dim('phm docs --agent') + '      the agent contract cheat sheet');
+  console.log('  ' + c.dim('phm --debug <command>') + '  show stack traces for unexpected CLI errors');
   console.log('');
 }
 

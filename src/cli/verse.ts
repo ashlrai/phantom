@@ -21,7 +21,7 @@
  */
 
 import { parsePositiveInt } from './args.js';
-import { describeListenError, parsePortArg } from './port.js';
+import { parsePortArg, reportListenError } from './port.js';
 import { openBrowser } from './serve.js';
 import { makeColors, isTty } from './ui.js';
 
@@ -73,7 +73,7 @@ export interface VerseOptions {
 export const VERSE_DEFAULT_ACCOUNTS_POLL_SECONDS = 30;
 export const VERSE_DEFAULT_ACCOUNTS_IDLE_MINUTES = 5;
 
-export function parseVerseArgs(args: string[]): VerseOptions | { error: string; code: number } {
+export function parseVerseArgs(args: string[], command: VerseCommandName = 'verse'): VerseOptions | { error: string; code: number } {
   let port = DEFAULT_PORT;
   let open = true;
   let json = false;
@@ -87,7 +87,7 @@ export function parseVerseArgs(args: string[]): VerseOptions | { error: string; 
     const arg = args[i];
 
     if (arg === '--port' || arg === '-p') {
-      const result = parsePortArg(args[++i]);
+      const result = parsePortArg(args[++i], command);
       if ('error' in result) return { error: result.error, code: 2 };
       port = result.n;
 
@@ -331,7 +331,7 @@ export async function cmdVerse(args: string[], command: VerseCommandName = 'vers
     const { cmdVerseRemote } = await import('./verse-remote.js');
     return cmdVerseRemote(args.slice(1));
   }
-  const parsed = parseVerseArgs(args);
+  const parsed = parseVerseArgs(args, command);
 
   if ('error' in parsed) {
     if (parsed.code === 0) {
@@ -385,7 +385,7 @@ async function runVerse(parsed: VerseOptions, command: VerseCommandName, signal:
     // Local agents reach the self-surface through this 0600 file (docs/DESKTOP-OPERATOR.md).
     try { (await import('../core/verse/self-surface.js')).publishSelfSurfaceEndpoint(handle.url); } catch { /* the console runs without it */ }
   } catch (err) {
-    console.error(red('error: ') + (describeListenError(err, port) ?? 'Failed to start server: ' + String(err)));
+    reportListenError(err, port, command);
     return 1;
   }
 

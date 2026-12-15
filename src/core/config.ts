@@ -60,7 +60,7 @@ function resolveConfigDir(): string {
 /** Read `config.json` from an explicit directory. Does not create files or follow `$HOME`. */
 export function loadConfigAt(configDir: string): AshlrConfig {
   const configPath = join(configDir, 'config.json');
-  return existsSync(configPath) ? readConfigOrDefaults(configPath) : firstRunConfig();
+  return existsSync(configPath) ? readConfig(configPath) : firstRunConfig();
 }
 
 function resolveConfigPath(): string {
@@ -758,85 +758,61 @@ function warnUnknownFoundryKeys(parsed: Record<string, unknown>, configPath: str
 // loadConfig()
 // ---------------------------------------------------------------------------
 
-function readConfigOrDefaults(configPath: string): AshlrConfig {
-  // Read and parse the existing config file
+function configShellPath(path: string): string {
+  return process.platform === 'win32'
+    ? `'${path.replaceAll("'", "''")}'`
+    : `'${path.replaceAll("'", "'\\''")}'`;
+}
+
+function editConfigCommand(path: string): string {
+  return `${process.platform === 'win32' ? 'notepad' : 'vi'} ${configShellPath(path)}`;
+}
+
+function readConfigObject(configPath: string): Record<string, unknown> {
   let raw: string;
   try {
     raw = readFileSync(configPath, 'utf8');
-  } catch (err) {
-    console.warn(
-      `[ashlr] Warning: could not read config at ${configPath}: ${String(err)}. Using defaults.`,
-    );
-    return defaultConfig();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    const path = configShellPath(configPath);
+    if (code === 'EACCES' || code === 'EPERM') {
+      const fix = process.platform === 'win32' ? `Get-Acl -LiteralPath ${path}` : `chmod u+r ${path}`;
+      const hint = process.platform === 'win32' ? 'to check which account can read it' : 'if you own the file';
+      throw new Error(`Could not read config at ${configPath} because access was denied. Run \`${fix}\` ${hint}.`);
+    }
+    const inspect = process.platform === 'win32' ? `Get-Item -LiteralPath ${path}` : `ls -ld ${path}`;
+    throw new Error(`Could not read config at ${configPath} (${code ?? 'file read failed'}). Run \`${inspect}\` and make sure the path points to a readable file.`);
   }
 
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
-  } catch (err) {
-    console.warn(
-      `[ashlr] Warning: config file at ${configPath} is not valid JSON: ${String(err)}. Using defaults.`,
-    );
+  } catch {
+    throw new Error(`Config file at ${configPath} is not valid JSON. Run \`${editConfigCommand(configPath)}\` and correct the JSON syntax.`);
+  }
+
+  if (!isPlainObject(parsed)) {
+    throw new Error(`Config file at ${configPath} does not contain a JSON object. Run \`${editConfigCommand(configPath)}\` and put the settings inside { }.`);
+  }
+  return parsed;
+}
+
+function readConfig(configPath: string, strict = false): AshlrConfig {
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = readConfigObject(configPath);
+  } catch (error) {
+    const message = (error as Error).message;
+    if (strict) throw new Error(`[ashlr] Refusing autonomous activation. ${message}`, { cause: error });
+    console.warn(`[ashlr] Warning: ${message} Using defaults.`);
     return defaultConfig();
   }
 
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    console.warn(
-      `[ashlr] Warning: config file at ${configPath} does not contain a JSON object. Using defaults.`,
-    );
-    return defaultConfig();
-  }
-
-  warnUnknownFoundryKeys(parsed as Record<string, unknown>, configPath);
-  warnInvalidGateways(parsed as Record<string, unknown>, configPath);
-  warnInvalidLocalInference(parsed as Record<string, unknown>, configPath);
+  warnUnknownFoundryKeys(parsed, configPath);
+  validateConfigBlocks(parsed, configPath, strict);
 
   // Deep-merge the user's persisted config over the defaults so newly-added
   // fields always have a value even on older config files.
-  return sanitizeLiveSourcesConfigBoundary(sanitizeExecutionIdentityConfigBoundary(
-    deepMerge(defaultConfig(), parsed as Partial<AshlrConfig>),
-  ));
-}
-
-function readConfigStrict(configPath: string): AshlrConfig {
-  let raw: string;
-  try {
-    raw = readFileSync(configPath, 'utf8');
-  } catch (error) {
-    throw new Error(
-      `[ashlr] Refusing autonomous activation: could not read config at ${configPath}: ${String(error)}`,
-    );
-  }
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(
-      `[ashlr] Refusing autonomous activation: config at ${configPath} is not valid JSON: ${String(error)}`,
-    );
-  }
-
-  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    throw new Error(
-      `[ashlr] Refusing autonomous activation: config at ${configPath} must contain a JSON object.`,
-    );
-  }
-
-  warnUnknownFoundryKeys(parsed as Record<string, unknown>, configPath);
-  const gatewayProblems = gatewaysConfigProblems((parsed as Record<string, unknown>)['gateways']);
-  if (gatewayProblems.length) {
-    throw new Error(
-      `[ashlr] Refusing autonomous activation: config at ${configPath} has an invalid gateways block: ${gatewayProblems.join('; ')}.`,
-    );
-  }
-  const localInferenceProblems = localInferenceConfigProblems((parsed as Record<string, unknown>)['localInference']);
-  if (localInferenceProblems.length) {
-    throw new Error(
-      `[ashlr] Refusing autonomous activation: config at ${configPath} has an invalid localInference block: ${localInferenceProblems.join('; ')}.`,
-    );
-  }
-
   return sanitizeLiveSourcesConfigBoundary(sanitizeExecutionIdentityConfigBoundary(
     deepMerge(defaultConfig(), parsed as Partial<AshlrConfig>),
   ));
@@ -848,7 +824,7 @@ function readConfigStrict(configPath: string): AshlrConfig {
  */
 export function loadConfigReadOnly(): AshlrConfig {
   const configPath = resolveConfigPath();
-  return existsSync(configPath) ? readConfigOrDefaults(configPath) : firstRunConfig();
+  return existsSync(configPath) ? readConfig(configPath) : firstRunConfig();
 }
 
 /**
@@ -859,7 +835,7 @@ export function loadConfigReadOnly(): AshlrConfig {
  */
 export function loadConfigReadOnlyStrict(): AshlrConfig {
   const configPath = resolveConfigPath();
-  return existsSync(configPath) ? readConfigStrict(configPath) : defaultConfig();
+  return existsSync(configPath) ? readConfig(configPath, true) : defaultConfig();
 }
 
 /**
@@ -888,7 +864,7 @@ export function loadConfig(): AshlrConfig {
     return defaults;
   }
 
-  return readConfigOrDefaults(configPath);
+  return readConfig(configPath);
 }
 
 // ---------------------------------------------------------------------------
@@ -1242,26 +1218,20 @@ export function gatewaysConfigProblems(value: unknown): string[] {
   return problems;
 }
 
-function warnInvalidLocalInference(parsed: Record<string, unknown>, configPath: string): void {
-  const problems = localInferenceConfigProblems(parsed['localInference']);
-  if (problems.length) {
-    console.warn(
-      `[ashlr] Warning: ${configPath} has an invalid localInference block (${problems.join('; ')}). ` +
-        'openai-compat refuses to run until it is fixed.',
-    );
-    return;
-  }
+function validateConfigBlocks(parsed: Record<string, unknown>, configPath: string, strict: boolean): void {
+  const report = (block: string, problems: string[], consequence: string): void => {
+    if (!problems.length) return;
+    const message = `${configPath} has an invalid ${block} block (${problems.join(', ')}). Run \`${editConfigCommand(configPath)}\` and correct the listed fields.`;
+    if (strict) throw new Error(`[ashlr] Refusing autonomous activation. ${message}`);
+    console.warn(`[ashlr] Warning: ${consequence} ${message}`);
+  };
+
+  report('gateways', gatewaysConfigProblems(parsed['gateways']), 'Invalid gateway entries are disabled.');
+  const inferenceProblems = localInferenceConfigProblems(parsed['localInference']);
+  report('localInference', inferenceProblems, 'openai-compat cannot start.');
+  if (strict || inferenceProblems.length) return;
   const r = parseLocalInferenceConfig(parsed['localInference']);
   if (r.ok && r.config?.warning) {
     console.warn(`[ashlr] Warning: ${configPath} localInference uses a non-loopback endpoint (allowRemote: true). Prompts leave this machine.`);
   }
-}
-
-function warnInvalidGateways(parsed: Record<string, unknown>, configPath: string): void {
-  const problems = gatewaysConfigProblems(parsed['gateways']);
-  if (!problems.length) return;
-  console.warn(
-    `[ashlr] Warning: ${configPath} has an invalid gateways block (${problems.join('; ')}). ` +
-      'An invalid entry is never used as a gateway target.',
-  );
 }

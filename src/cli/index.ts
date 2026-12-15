@@ -88,6 +88,7 @@ import { openInEditor } from './open.js';
 import { pick, selectionFailure } from './picker.js';
 import { classifyRepos } from './status.js';
 import { pad, makeColors } from './ui.js';
+import { cliErrorMessage, reportCliError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
 import type { AshlrConfig, AshlrIndex, IndexedItem, GitStatus, ToolsRegistry, McpRegistry } from '../core/types.js';
 
@@ -1043,7 +1044,7 @@ const DANGEROUS_KEY_SEGMENTS = new Set(['__proto__', 'prototype', 'constructor']
 function assertSafeConfigKey(key: string): void {
   for (const segment of key.split('.')) {
     if (DANGEROUS_KEY_SEGMENTS.has(segment)) {
-      die(`Illegal config key segment: "${segment}"`, 2);
+      die(`Illegal config key segment "${segment}". Phantom reserves it for JavaScript internals. Run \`phm config set --help\` and use a regular setting name.`, 2);
     }
   }
 }
@@ -1908,7 +1909,7 @@ async function cmdConfig(args: string[]): Promise<void> {
     if (!key) die('Usage: ashlr config get <key>', 2);
     const val = getConfigValue(cfg, key);
     if (val === undefined) {
-      die(`Key "${key}" not found in config.`);
+      die('Setting not found in config. Run `phm config list` to see the main settings and check the spelling.');
     }
     if (isSensitiveKey(key)) {
       console.log('<redacted>');
@@ -1943,30 +1944,12 @@ async function cmdConfig(args: string[]): Promise<void> {
     const isStructured =
       Array.isArray(existing) || (existing !== null && typeof existing === 'object');
 
-    if (STRUCTURED_KEYS.has(topKey) && isStructured) {
-      // Structured path — require --json with a value
-      if (!hasJsonFlag || jsonValue === undefined) {
-        die(
-          `Key "${key}" holds a structured value (array/object) and cannot be ` +
-          `set with a plain scalar.\n` +
-          `Use --json to set it:\n` +
-          `  ashlr config set ${key} --json '${JSON.stringify(existing)}'`,
-          2,
-        );
-      }
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(jsonValue);
-      } catch {
-        die(`Invalid JSON for "${key}": ${jsonValue}`, 2);
-      }
-      // Walk to the parent object and set the leaf key
-      setByPath(cfg, key, parsed);
-      persistConfigSet(cfg, repairHandoffV2WasEnabled, previousRepairHandoffV2Activation, key);
-      const persisted = getConfigValue(cfg, key);
-      const shown = isSensitiveKey(key) ? '<redacted>' : JSON.stringify(persisted);
-      console.log(`${green('set')} ${key} = ${shown}`);
-      return;
+    const jsonHelp = 'Run `phm config --help` and pass one quoted JSON value after --json.';
+    if (hasJsonFlag && jsonValue === undefined) {
+      die(`The setting was not updated because --json has no value. ${jsonHelp}`, 2);
+    }
+    if (!hasJsonFlag && STRUCTURED_KEYS.has(topKey) && isStructured) {
+      die(`This setting holds an ${Array.isArray(existing) ? 'array' : 'object'} and requires --json. ${jsonHelp}`, 2);
     }
 
     // Scalar path: --json is allowed but not required
@@ -1975,7 +1958,7 @@ async function cmdConfig(args: string[]): Promise<void> {
       try {
         parsed = JSON.parse(jsonValue);
       } catch {
-        die(`Invalid JSON for "${key}": ${jsonValue}`, 2);
+        die(`The setting was not updated because --json received invalid JSON. ${jsonHelp}`, 2);
       }
       setByPath(cfg, key, parsed);
       persistConfigSet(cfg, repairHandoffV2WasEnabled, previousRepairHandoffV2Activation, key);
@@ -2024,7 +2007,7 @@ async function cmdHelp(rest: string[] = []): Promise<number> {
 // ─── Top-level dispatch ───────────────────────────────────────────────────────
 
 async function main(): Promise<void> {
-  const argv = process.argv.slice(2);
+  const argv = process.argv.slice(process.argv[2] === '--debug' ? 3 : 2);
 
   // ── Internal account-probe helper re-entry ──────────────────────────────
   // Fixed effectful probe helpers; never an arbitrary entrypoint. Inside a
@@ -3719,14 +3702,13 @@ async function main(): Promise<void> {
       }
     }
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    // Distinguish "not implemented" stubs from real errors
-    if (msg.includes('not implemented')) {
-      die(`Module not yet implemented: ${msg}\nThis command depends on a core module that hasn't been built yet.`);
-    }
-    die(msg);
+    failCommand(err);
   }
 }
 
-// Run — top-level await is fine in ESM with Node 22
-await main();
+function failCommand(error: unknown): void {
+  reportCliError(cliErrorMessage(error), error);
+  process.exitCode = 1;
+}
+
+await main().catch(failCommand);

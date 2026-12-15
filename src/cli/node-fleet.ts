@@ -10,7 +10,7 @@ import { nodeSampleHostId } from '../core/drive/nodes/capacity-sample.js';
 import { manualSecretsNote } from '../core/drive/nodes/router.js';
 import { validId, type NodeAuth, type NodesState } from '../core/drive/nodes/state.js';
 import type { GhAuthVerdict } from '../core/drive/nodes/auth-probe.js';
-import { NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
+import { NODE_RUNTIME_INSTALL, NODE_RUNTIME_MIN, nodeRuntimeSupported } from '../core/util/node-runtime.js';
 import { isVersionCap, type SelfUpdatePlan } from '../core/drive/nodes/phm-version.js';
 import { CONTRIBUTOR_GUIDE, CONTRIBUTOR_MIN_FREE_DISK_BYTES, CONTRIBUTOR_NODE_JOIN_COMMAND, CONTRIBUTOR_READINESS_COMMAND, CONTRIBUTOR_REPO_URL, CONTRIBUTOR_WORK_COMMAND, contributorDisk, contributorMemory, contributorProviderSignIn, type ContributorDisk, type ContributorMemory } from '../core/drive/nodes/contributor.js';
 import type { HostHeadroom } from '../core/run/host-headroom.js';
@@ -2654,7 +2654,7 @@ export async function cmdNodeFleet(verb: string, args: string[], deps: NodeFleet
       if (!nodeRuntimeSupported(runtime)) {
         throw new UsageError('unsupported-runtime',
           `This computer runs Node.js ${runtime}; Phantom requires stable Node.js ${NODE_RUNTIME_MIN} or newer.`,
-          `Install Node.js ${NODE_RUNTIME_MIN}+ from https://nodejs.org, then rerun the join. Run: phm node --help`, 1);
+          `${NODE_RUNTIME_INSTALL} Then retry the join. Run \`phm node join --help\` for its options.`, 1);
       }
       // A standalone join defaults --node to this computer's sanitized hostname,
       // the same default a pool join applies. Like the version cap below it stays
