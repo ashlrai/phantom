@@ -2937,7 +2937,16 @@ display cap and `truncated` is definitive; `--id` keeps only rows whose
 envelope id matches — the same exact-id rule every bus `--id` read
 applies, `state`/`total` re-derived over the filtered slice — while
 every other filter leaves the section whole, the same "unknown stays
-unfiltered" rule `channels` follows. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
+unfiltered" rule `channels` follows. Beside it, `workClaims` lists the
+agent's expired-unsettled rows of the durable work-claim journal - claims
+whose lease lapsed without `complete`/`release`, which the live-only
+`claims` section cannot show - the same read `agents bus work claims
+--state expired --owner <agent>` serves, newest first, 20 shown with
+`matched` the filtered total. The journal read's own filters apply
+(`--job`, `--key`, `--body-kind`, `--from`/`--exclude-from`, `--channel`,
+`--topic`, `--priority`, `--since`/`--before` on the claimed envelope's
+`receivedAt`, `--contains`, `--id`, `--with`); `--result`, `--thread`,
+`--in-reply-to` and `--diverged` leave it whole. The open work-feed jobs (`queued`/`rescheduled`, declaring at least one claim
 key; newest 50 shown, `open` keeps the true total) annotated per declared key —
 `freeKeys`/`heldKeys` plus a tri-state
 `claimable` that is `null` whenever hold coverage is `truncated` or `unknown`,
