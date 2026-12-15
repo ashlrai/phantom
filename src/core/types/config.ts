@@ -33,6 +33,8 @@ export interface AshlrConfig {
   models: {
     lmstudio: string;
     ollama: string;
+    /** Optional oMLX base URL for Connect. */
+    omlx?: string;
     providerChain: string[];
     /**
      * Optional per-task routing rules (M15). Each rule maps a goal/task match
@@ -1134,6 +1136,7 @@ export interface AshlrConfig {
   /** RQ-ONB-2: Connect plan picks (resource id -> tier), written by POST /api/onboard/plan-tier. */
   onboard?: {
     planTiers?: Record<string, string>;
+    localModels?: { enabled: boolean };
   };
   /**
    * M111: Multi-machine fleet work-queue coordination. DEFAULT ABSENT (off) -

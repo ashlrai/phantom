@@ -77,6 +77,7 @@ function canonForCompare(p: string): string {
 }
 
 import type { AshlrConfig, DaemonState, ProposalStatus } from '../types.js';
+import { loadConfigReadOnlyStrict } from '../config.js';
 import { buildSnapshot, type DashboardSnapshotWithSourceQuality } from '../dashboard.js';
 import { currentThroughputLevel, noteThroughputSample } from '../daemon/count-preferences.js';
 import { loadEffectiveConfigSnapshot } from '../effective-config.js';
@@ -2363,13 +2364,17 @@ export async function handleApi(
     // real-source readings. Read-only like /api/orient; probes are bounded.
     if (path === '/api/onboard/status' && method === 'GET') {
       const { buildOnboardStatusReport } = await import('../onboard.js');
-      sendJson(res, 200, await buildOnboardStatusReport(cfg, ctx.allowDispatch));
+      try {
+        sendJson(res, 200, await buildOnboardStatusReport(loadConfigReadOnlyStrict(), ctx.allowDispatch));
+      } catch {
+        sendJson(res, 500, { error: 'Could not read Connect settings' });
+      }
       return true;
     }
 
-    // ── POST /api/onboard/plan-tier ── persists a pick to cfg.onboard.planTiers.
+    // POST /api/onboard/{plan-tier,local-models} saves Connect settings.
     // Same posture as every mutation route: 404 w/o dispatch, token + JSON required.
-    if (path === '/api/onboard/plan-tier' && method === 'POST') {
+    if ((path === '/api/onboard/plan-tier' || path === '/api/onboard/local-models') && method === 'POST') {
       if (!ctx.allowDispatch) {
         sendJson(res, 404, { error: 'not found' });
         return true;
@@ -2382,8 +2387,8 @@ export async function handleApi(
         sendJson(res, 400, { error: 'invalid JSON body' });
         return true;
       }
-      const { persistOnboardPlanTier } = await import('../onboard.js');
-      const result = persistOnboardPlanTier(body);
+      const { persistOnboardLocalModels, persistOnboardPlanTier } = await import('../onboard.js');
+      const result = path === '/api/onboard/local-models' ? persistOnboardLocalModels(body) : persistOnboardPlanTier(body);
       if (!result.ok) {
         sendJson(res, 400, { error: result.error });
         return true;
