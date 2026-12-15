@@ -83,6 +83,12 @@ describe('ProviderResourceRows', () => {
     expect(api.querySelector('svg')).not.toBeNull();
   });
 
+  it('says a status row with no reading yet is awaiting, not disconnected', () => {
+    const awaiting = providerRowView({ ...view.providers[0]!.rows[1]!, id: 'openai:dot', title: 'Dot', freshness: 'awaiting', observedAt: null, staleAfter: null,
+      status: { connected: false, verified: null, running: false, activeJobs: null } }, NOW);
+    expect(awaiting.value).toBe('Awaiting first reading');
+  });
+
   it('keeps a stale reading quiet: last value, muted dot, age in words not a pill', () => {
     render(<ProviderResourceRows expanded enabled now={NOW} view={view} />);
     const devin = screen.getByRole('button', { name: /^Devin/ });

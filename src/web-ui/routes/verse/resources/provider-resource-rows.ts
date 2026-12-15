@@ -114,7 +114,8 @@ export function providerRowView(row: ProviderResourceRow, nowMs: number): Provid
   const leftPercent = meter ? Math.min(100, Math.max(0, meter.leftPercent)) : null;
 
   let value: string;
-  if (row.kind === 'status') value = statusWords(row);
+  // No status reading yet is not "Not connected": say what is true.
+  if (row.kind === 'status') value = freshness === 'awaiting' ? 'Awaiting first reading' : statusWords(row);
   else if (!meter) value = 'Awaiting first reading';
   else if (meter.unit === 'usd' && meter.remaining !== null && meter.limit !== null) value = `${dollars(meter.remaining)} of ${dollars(meter.limit)} left`;
   else value = `${Math.round(leftPercent!)}% left`;

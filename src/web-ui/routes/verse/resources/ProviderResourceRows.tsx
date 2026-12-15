@@ -66,7 +66,7 @@ const ProviderRow = memo(function ProviderRow({ row, expanded }: { row: Provider
         </span>
         <FreshnessDot row={row} />
       </span>
-      {row.kind === 'status' ? (
+      {row.kind === 'status' && row.freshness !== 'awaiting' ? (
         <span className={styles.status} data-connected={row.value !== 'Not connected' || undefined}>
           {row.verified ? <IconCheck className={styles.check} aria-hidden="true" /> : null}
           <span>{row.value}</span>
@@ -107,11 +107,13 @@ export interface ProviderResourceRowsProps {
   now?: number;
   /** Reports whether the provider view is showing rows (the bar then demotes its fallbacks). */
   onLive?: (live: boolean) => void;
+  /** The bar's compact density: one line per row, the rest in the tooltip. */
+  compact?: boolean;
   /** Injected view (tests, previews): skips the network read. */
   view?: ProviderResourcesView | null;
 }
 
-export function ProviderResourceRows({ expanded, enabled, now: fixedNow, onLive, view: provided }: ProviderResourceRowsProps) {
+export function ProviderResourceRows({ expanded, enabled, now: fixedNow, onLive, compact = false, view: provided }: ProviderResourceRowsProps) {
   const sectionVisible = useSectionVisible();
   const documentVisible = useDocumentVisible();
   const visible = sectionVisible && documentVisible;
@@ -136,7 +138,7 @@ export function ProviderResourceRows({ expanded, enabled, now: fixedNow, onLive,
   useEffect(() => { onLive?.(live); }, [live, onLive]);
   if (!live) return null;
   return (
-    <div className={styles.root} data-expanded={expanded || undefined} data-provider-resources role="group" aria-label="Resources by provider">
+    <div className={styles.root} data-expanded={expanded || undefined} data-compact={expanded && compact || undefined} data-provider-resources role="group" aria-label="Resources by provider">
       {groups.map(group => (
         <section key={group.id} className={styles.group} aria-label={`${group.label} resources`} data-provider-group={group.id}>
           {expanded ? <h3 className={styles.groupName}>{group.label}</h3> : null}

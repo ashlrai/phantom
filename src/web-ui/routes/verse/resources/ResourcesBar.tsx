@@ -754,7 +754,7 @@ export function ResourcesBar({ expanded, now: fixedNow }: { expanded: boolean; n
       </button> : null}
       <span className={styles.visuallyHidden} role="status">{announcement}</span>
       {(observeRead.data !== undefined || observeRead.error) && !observationsAvailable ? <span role="status">Usage observations unavailable.</span> : null}
-      <ProviderResourceRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onProvidersLive} />
+      <ProviderResourceRows expanded={expanded} compact={resources.compact} enabled={resources.bar} now={fixedNow} onLive={onProvidersLive} />
       {providersLive ? null : <WorldLaneRows expanded={expanded} enabled={resources.bar} now={fixedNow} onLive={onWorldLive} />}
       <NodeProfileRows enabled={resources.bar} expanded={expanded} />
       {providerView && expanded ? <Suspense fallback={null}>

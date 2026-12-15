@@ -196,6 +196,11 @@
 .status[data-connected] { color: var(--text-primary); }
 .check { width: 12px; height: 12px; color: var(--status-success-solid); flex: none; }
 
+/* Compact density: title and reading only; subtitle and timing live in the tooltip. */
+.root[data-compact] .subtitle,
+.root[data-compact] .meta { display: none; }
+.root[data-compact] .row { gap: 2px; padding-block: 4px; }
+
 /* ── tooltip ─────────────────────────────────────────────────────────── */
 
 .tip { display: grid; gap: 3px; max-width: 300px; font-size: var(--text-xs-size); }
