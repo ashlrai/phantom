@@ -86,6 +86,11 @@ import { SURFACES } from '../core/fleet/surface-owner.js';
 import { NOTE as SESSION_HANDOFF_NOTE, parseFleetSessionHandoffArgs, readFleetSessionHandoff } from './fleet-session-handoff.js';
 import { NOTE as SESSION_HANDOFFS_NOTE, parseFleetSessionHandoffsArgs, readFleetSessionHandoffs } from './fleet-session-handoffs.js';
 import { NOTE as PEER_LEDGER_NOTE, parseFleetPeerLedgerArgs, readFleetPeerLedger, type FleetPeerLedgerArgs } from './fleet-peer-ledger.js';
+import { PEER_MESSAGE_KINDS } from '../core/agentnet/peer-inbox.js';
+import {
+  AGENT_BUS_PEER_INBOX_LIMIT_DEFAULT, AGENT_BUS_PEER_INBOX_LIMIT_MAX,
+  parseAgentBusPeerInboxArgs, readAgentBusPeerInbox, type AgentBusPeerInboxArgs,
+} from '../core/agents/bus-peer-inbox-mcp.js';
 import { NOTE as BRIDGE_CHECK_NOTE, parseFleetBridgeCheckArgs, readFleetBridgeCheck } from './fleet-bridge-check.js';
 import { parseFleetSurfaceOwnerArgs, readFleetSurfaceOwner } from './fleet-surface-owner.js';
 import { parseFleetClaimExecutionArgs, readFleetClaimExecution } from './fleet-claim-execution.js';
@@ -330,6 +335,7 @@ export interface FleetReaders {
   workStatuses?: (input: FleetWorkStatusesArgs) => Promise<unknown>;
   runtime?: () => Promise<unknown>;
   peerLedger?: (input: FleetPeerLedgerArgs) => unknown;
+  peerInbox?: (input: AgentBusPeerInboxArgs) => Promise<unknown>;
   sessionHandoff?: (input: { job: string }) => unknown;
   sessionHandoffs?: (input: SessionHandoffListFilter) => unknown;
   surfaceOwner?: (surface: string) => Promise<unknown>;
@@ -434,6 +440,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     instructions: 'Read-only local persisted fleet observations. No tool starts, advances, pauses, or repairs the loop. Unknown or degraded evidence grants no execution authority.',
   });
   const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const peerLabel = { type: 'string', pattern: '^[\\x21-\\x7e]{1,128}$' } as const;
   server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
     {
       name: 'fleet_staging_inventory',
@@ -1482,6 +1489,38 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         fromAgent: { type: 'string', pattern: '^[a-z][a-z0-9-]{0,31}$' },
         target: { type: 'string', pattern: '^[a-zA-Z0-9_.:/#-]{1,128}$' },
       }, additionalProperties: false },
+      annotations,
+    },
+    {
+      name: 'fleet_peer_inbox',
+      description: 'Page admitted peer mail for the live callsigns an `agent` ref denotes. Shares the native `ashlr_agent_bus_peer_inbox` admission proofs and full `phm agentnet peers read` filter set. Pass `nextCursor` as `after` to resume. `limit` caps returned rows after filtering (1–100, default 50). `matched: true` adds the total and omitted count, both `null` when coverage cannot establish them. Each row reports `admittedFor` and the page reports store coverage. Read-only with server-owned stores.',
+      inputSchema: {
+        type: 'object', required: ['agent'], additionalProperties: false,
+        properties: {
+          agent: { ...peerLabel, description: 'Handle, agent:<handle>, stable agent ID or alias.' },
+          after: { type: 'integer', minimum: 0, default: 0, description: 'Resume after this cursor.' },
+          limit: { type: 'integer', minimum: 1, maximum: AGENT_BUS_PEER_INBOX_LIMIT_MAX, default: AGENT_BUS_PEER_INBOX_LIMIT_DEFAULT, description: 'Maximum rows after filtering.' },
+          matched: { type: 'boolean', description: 'Include the filtered total and the count beyond the page.' },
+          from: { ...peerLabel, description: 'Exact sender callsign or mapped topic.' },
+          excludeFrom: { ...peerLabel, description: 'Exact sender callsign or mapped topic to exclude.' },
+          to: { ...peerLabel, description: 'Exact recipient callsign or mapped topic.' },
+          with: { ...peerLabel, description: 'Two-way exchange with this peer. Requires to.' },
+          since: { type: 'string', description: 'Inclusive receipt cutoff as a duration, epoch ms or ISO time.' },
+          before: { type: 'string', description: 'Exclusive receipt cutoff in the same format as since.' },
+          contains: { type: 'string', minLength: 1, maxLength: BUS_READ_CONTAINS_MAX, description: 'Case-insensitive substring of the scrubbed body summary.' },
+          id: { ...peerLabel, description: 'Exact envelope ID.' },
+          kind: { ...peerLabel, description: 'Exact body kind. Must agree with bodyKind when both are supplied.' },
+          bodyKind: { ...peerLabel, description: 'Alias for kind.' },
+          priority: { type: 'string', enum: [...BUS_PRIORITIES] },
+          peerKind: { type: 'string', enum: [...PEER_MESSAGE_KINDS], description: 'Kind inside a peer.message payload.' },
+          thread: { ...peerLabel, description: 'Exact conversation thread label.' },
+          replyTo: { ...peerLabel, description: 'Exact parent ID in the peer.message payload.' },
+          job: { ...peerLabel, description: 'Job ID cited by the body.' },
+          result: { type: 'string', enum: [...WORK_RESULT_OUTCOMES], description: 'Outcome of a work.result body.' },
+          repo: { type: 'string', description: 'Repository scope as owner/name.' },
+          key: { type: 'string', description: 'Claim key that overlaps a claim key declared by the body.' },
+        },
+      },
       annotations,
     },
     {
@@ -2540,7 +2579,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
       const { readNativeUpdateStatus } = await import('../core/desktop/native-update-status.js');
       return { content: [{ type: 'text', text: JSON.stringify(readNativeUpdateStatus()) }] };
     }
-    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_bus_stream' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_message_graph' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_agent_chat' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_group' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_board_read' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_bots' && name !== 'fleet_bot' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_work_claims' && name !== 'fleet_work_statuses' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_channels_status' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_slack_map' && name !== 'fleet_slack_trace' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_requests' && name !== 'fleet_mason_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_owner_pair' && name !== 'fleet_mason_thread' && name !== 'fleet_leader_thread' && name !== 'fleet_leader_replies' && name !== 'fleet_leader_network' && name !== 'fleet_subagent' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_comms_agent_inbox' && name !== 'fleet_comms_agent_archive' && name !== 'fleet_comms_agent_runs' && name !== 'fleet_comms_agent_drafts' && name !== 'fleet_comms_agent_sends' && name !== 'fleet_drafts' && name !== 'fleet_comms_diagnose' && name !== 'fleet_forum' && name !== 'fleet_notify_rules' && name !== 'fleet_notify_route' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_imessage_doctor' && name !== 'fleet_teammate_latency' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
+    if (name !== 'fleet_staging_inventory' && name !== 'fleet_staging_inventory_retry' && name !== 'fleet_staging_inventory_batch' && name !== 'fleet_status' && name !== 'fleet_empties' && name !== 'fleet_loop' && name !== 'fleet_bus_hops' && name !== 'fleet_host_runs' && name !== 'fleet_bus_inbox' && name !== 'fleet_bus_stream' && name !== 'fleet_agent_inbox' && name !== 'fleet_agent_work' && name !== 'fleet_agent_wakes' && name !== 'fleet_agent_follow' && name !== 'fleet_agent_messages' && name !== 'fleet_agent_channels' && name !== 'fleet_agent_identity' && name !== 'fleet_agent_identities' && name !== 'fleet_agent_conversations' && name !== 'fleet_agent_edges' && name !== 'fleet_message_graph' && name !== 'fleet_agent_roster' && name !== 'fleet_agent_mesh' && name !== 'fleet_agent_chat' && name !== 'fleet_bus_channel' && name !== 'fleet_bus_group' && name !== 'fleet_bus_presence' && name !== 'fleet_bus_show' && name !== 'fleet_bus_thread' && name !== 'fleet_bus_status' && name !== 'fleet_bus_claims' && name !== 'fleet_bus_board' && name !== 'fleet_bus_board_read' && name !== 'fleet_bus_dead_letters' && name !== 'fleet_seat_handoffs' && name !== 'fleet_bot_seats' && name !== 'fleet_bots' && name !== 'fleet_bot' && name !== 'fleet_work_feed' && name !== 'fleet_work_board' && name !== 'fleet_work_trace' && name !== 'fleet_work_state' && name !== 'fleet_work_claims' && name !== 'fleet_work_statuses' && name !== 'fleet_coordination_claims' && name !== 'fleet_coordination_returns' && name !== 'fleet_coordination_inbox' && name !== 'fleet_coordination_board' && name !== 'fleet_runtime_identity' && name !== 'fleet_runtime' && name !== 'fleet_peer_ledger' && name !== 'fleet_peer_inbox' && name !== 'fleet_session_handoff' && name !== 'fleet_session_handoffs' && name !== 'fleet_surface_owner' && name !== 'fleet_claim_execution' && name !== 'fleet_channel_health' && name !== 'fleet_channels_overview' && name !== 'fleet_channels_status' && name !== 'fleet_tailnet_peers' && name !== 'fleet_pool_reach' && name !== 'fleet_review_pick' && name !== 'fleet_order_state' && name !== 'fleet_claim_notices' && name !== 'fleet_slack_replies' && name !== 'fleet_slack_evidence' && name !== 'fleet_slack_status' && name !== 'fleet_slack_map' && name !== 'fleet_slack_trace' && name !== 'fleet_lanes' && name !== 'fleet_unfed' && name !== 'fleet_usage_resets' && name !== 'fleet_reset_history' && name !== 'fleet_reset_await' && name !== 'fleet_reset_group_await' && name !== 'fleet_reset_release_await' && name !== 'fleet_reset_follow' && name !== 'fleet_job_history' && name !== 'fleet_job_history_batch' && name !== 'fleet_job_current_batch' && name !== 'fleet_job_current' && name !== 'fleet_job_current_snapshot' && name !== 'fleet_job_patch' && name !== 'fleet_job_overlap' && name !== 'fleet_path_history' && name !== 'fleet_path_cochanges' && name !== 'fleet_job_precheck' && name !== 'fleet_job_precheck_batch' && name !== 'fleet_main_health' && name !== 'fleet_waste_risk' && name !== 'fleet_kept' && name !== 'fleet_trim' && name !== 'fleet_email_outbox' && name !== 'fleet_email_outbox_await' && name !== 'fleet_email_outbox_batch_await' && name !== 'fleet_email_diagnosis' && name !== 'fleet_gmail_triage_latest' && name !== 'fleet_disk_forecast' && name !== 'fleet_gmail_archive_plan_latest' && name !== 'fleet_comms_inbox' && name !== 'fleet_comms_requests' && name !== 'fleet_mason_inbox' && name !== 'fleet_comms_status' && name !== 'fleet_comms_thread' && name !== 'fleet_owner_history' && name !== 'fleet_owner_pair' && name !== 'fleet_mason_thread' && name !== 'fleet_leader_thread' && name !== 'fleet_leader_replies' && name !== 'fleet_leader_network' && name !== 'fleet_subagent' && name !== 'fleet_comms_health' && name !== 'fleet_comms_agent_status' && name !== 'fleet_comms_agent_inbox' && name !== 'fleet_comms_agent_archive' && name !== 'fleet_comms_agent_runs' && name !== 'fleet_comms_agent_drafts' && name !== 'fleet_comms_agent_sends' && name !== 'fleet_drafts' && name !== 'fleet_comms_diagnose' && name !== 'fleet_forum' && name !== 'fleet_notify_rules' && name !== 'fleet_notify_route' && name !== 'fleet_comms_readiness' && name !== 'fleet_imessage_path' && name !== 'fleet_imessage_acks' && name !== 'fleet_imessage_tasks' && name !== 'fleet_imessage_doctor' && name !== 'fleet_teammate_latency' && name !== 'fleet_ci_resume_inputs' && name !== 'fleet_ci_receipt_await' && name !== 'fleet_ci_receipt_await_batch' && name !== 'fleet_release_candidate' && name !== 'fleet_orchestration_read' && name !== 'fleet_intent_read' && name !== 'fleet_self_tick_last' && name !== 'fleet_recheck' && name !== 'fleet_recheck_history' && name !== 'fleet_bridge_check') {
       throw new McpError(ErrorCode.InvalidParams, 'Unknown fleet tool.');
     }
     if (args == null || typeof args !== 'object' || Array.isArray(args)) {
@@ -2669,6 +2708,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
     const sessionHandoffArgs = name === 'fleet_session_handoff' ? parseFleetSessionHandoffArgs(args) : null;
     const sessionHandoffsArgs = name === 'fleet_session_handoffs' ? parseFleetSessionHandoffsArgs(args) : null;
     const peerLedgerArgs = name === 'fleet_peer_ledger' ? parseFleetPeerLedgerArgs(args) : null;
+    const peerInboxArgs = name === 'fleet_peer_inbox' ? parseAgentBusPeerInboxArgs(args) : null;
     const recheckArgs = name === 'fleet_recheck' ? parseFleetRecheckArgs(args) : null;
     const recheckHistory = name === 'fleet_recheck_history' ? parseFleetRecheckHistoryArgs(args) : null;
     const releaseCandidate = name === 'fleet_release_candidate' ? parseFleetReleaseCandidateArgs(args) : null;
@@ -2686,6 +2726,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         name === 'fleet_unfed' ? unfedArgs === null :
         name === 'fleet_runtime' ? parseFleetRuntimeArgs(args) === null :
         name === 'fleet_peer_ledger' ? peerLedgerArgs === null :
+        name === 'fleet_peer_inbox' ? peerInboxArgs === null :
         name === 'fleet_session_handoff' ? sessionHandoffArgs === null :
         name === 'fleet_session_handoffs' ? sessionHandoffsArgs === null :
         name === 'fleet_surface_owner' ? surfaceOwner === null :
@@ -2816,6 +2857,7 @@ export function createFleetServer(readers: FleetReaders = { status: readFleetSta
         : name === 'fleet_coordination_board' ? await (readers.coordinationBoard ?? readFleetCoordinationBoard)(coordinationBoardArgs as FleetCoordinationBoardArgs)
         : name === 'fleet_runtime' ? await (readers.runtime ?? readFleetRuntime)()
         : name === 'fleet_peer_ledger' ? (readers.peerLedger ?? readFleetPeerLedger)(peerLedgerArgs as FleetPeerLedgerArgs)
+        : name === 'fleet_peer_inbox' ? await (readers.peerInbox ?? readAgentBusPeerInbox)(peerInboxArgs!)
         : name === 'fleet_session_handoff' ? (readers.sessionHandoff ?? readFleetSessionHandoff)(sessionHandoffArgs!)
         : name === 'fleet_session_handoffs' ? (readers.sessionHandoffs ?? readFleetSessionHandoffs)(sessionHandoffsArgs!)
         : name === 'fleet_surface_owner' ? await (readers.surfaceOwner ?? readFleetSurfaceOwner)(surfaceOwner!.surface)
