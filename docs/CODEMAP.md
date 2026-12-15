@@ -177,6 +177,7 @@ imports, individual files, semantics or contract coverage.
 - `src/core/run/`
 - `src/core/sandbox/`
 - `src/core/seams/`
+- `src/core/secrets/`
 - `src/core/security/`
 - `src/core/spec/`
 - `src/core/spend/`
