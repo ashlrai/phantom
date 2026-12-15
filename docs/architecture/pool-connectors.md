@@ -172,6 +172,18 @@ a disagreement over 5 points (or $5) marks the pool `estimated`, keeps the highe
 value for admission and logs a `reader_disagreement` outcome that lowers the losing
 reader's reliability score. Reliability per (reader, node) feeds the next ranking.
 
+### Adding a machine: one command, one key
+
+A new computer joins Phantom in three steps that the same command sequence covers; none needs a second tool:
+
+1. **Join the router.** On the new machine, `phm node join --owner <scope>` registers it with the node router (caps, slots, lease fencing; see [add-a-computer](../add-a-computer.md)) and writes its row in the node inventory (`pool-nodes.v1`, §5): kind, reach, logins, CLIs, secret names and load. Logins are inventoried by visible signed-in state, never by reading session files, so the pool registry can place a session read on this machine as soon as it joins.
+2. **Trust its custody key (Mac only).** Every Mac signs grants with its own Secure Enclave key, which cannot be copied, so a grant drafted on one Mac is never valid on another. The Mac's public key goes into `STANDING_GRANT_TRUST_ROOTS` (`src/core/authority/trust-roots.ts`) through the owner's pull request, the one step that stays a human sign-off. `phm authority setup` opens that PR for the local key by appending to the existing roots, and the grant drafter names the root matching the local helper's key (`signingRootFor`). A key that is not compiled in is refused by name.
+3. **Inventory its pools.** `phm pools discover` runs on the new node, reports the CLIs, desktop apps and logins it holds, and adds its pools to the registry with the node as a reader location. Logins the machine lacks show up as `needs_signin` with the one-line fix.
+
+Boxes and agent environments (Masbot's box, Dot, Duet) have no custody key and skip step 2: they join over the agent bus, never hold grant authority, and contribute only compute and usage readings.
+
+Status: `phm node join` registration exists today; the trust-root append and the drafter's key selection ship with the custody-key PR; the inventory row and `phm pools discover` are the SESSIONS row (RQ-PHX-POOLCONN-SESSIONS-1215).
+
 ## 6. Secret broker: every vault works as one
 
 `src/core/pools/secrets.ts` resolves a `SecretRef` through pluggable backends, in config

@@ -289,6 +289,7 @@
 /test/authority-codeowners-310b.test.ts @masonwyatt23
 /test/authority-effective-policy-310b.test.ts @masonwyatt23
 /test/authority-evidence-unknown-310.test.ts @masonwyatt23
+/test/authority-fleet-trust-roots.test.ts @masonwyatt23
 /test/authority-grant-scope-315.test.ts @masonwyatt23
 /test/authority-ledger-310b.test.ts @masonwyatt23
 /test/authority-no-file-trust-310b.test.ts @masonwyatt23
