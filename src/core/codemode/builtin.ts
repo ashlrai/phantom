@@ -93,9 +93,11 @@ export const CI_FIXUP: ScriptTemplate = {
   schema: CODEMODE_SCRIPT_SCHEMA,
   family: 'ci-fixup',
   title: 'Fix a red CI workflow on master',
-  match: '^FIXUP-CI-',
+  // Original red-CI jobs only (id ends in digits). R2 jobs recover or retry finished work (a pushed branch with no PR),
+  // so a green run says nothing about them.
+  match: '^FIXUP-CI-.+-[0-9]+$',
   params: {
-    runId: { from: 'prompt', re: 'actions/runs/([0-9]+)', required: true },
+    runId: { from: 'prompt', re: 'failed on [A-Za-z0-9._/-]+ at [0-9a-f]+ \\(run https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/actions/runs/([0-9]+)\\)', required: true },
     repo: { from: 'prompt', re: 'repo ([A-Za-z0-9._-]+)\\)', default: 'phantom' },
   },
   steps: [

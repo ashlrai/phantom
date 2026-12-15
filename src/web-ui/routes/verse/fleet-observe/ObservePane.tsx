@@ -30,6 +30,7 @@ import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-pat
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
+import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
 
 const POLL_MS = 5_000;
@@ -68,6 +69,9 @@ export function ObservePane({ visible, host }: PaneProps) {
   const roster = useMemo(() => rosterQuery.data === undefined ? null : readRoster(rosterQuery.data), [rosterQuery.data]);
   const generatedAt = snapshot && typeof snapshot === 'object' && 'generatedAt' in snapshot && typeof snapshot.generatedAt === 'string' ? snapshot.generatedAt : null;
   const held = heldIncidents(lanes);
+  const stuck = useMemo(() => stuckIncidents(sessions, (s) =>
+    s.ageSeconds === null || generatedAt === null ? s.ageSeconds : liveAgeSeconds(s.ageSeconds, generatedAt, nowMs),
+  ), [sessions, generatedAt, nowMs]);
 
   if (snapshot === null) return <p className={styles.message}>Observe is not in this build</p>;
   if (snapshot === undefined) return <div className={styles.root} role="status">{runs.status === 'error' ? 'The fleet could not be read.' : <><span>Reading the fleet…</span><SkeletonLine /><SkeletonLine /></>}</div>;
@@ -150,7 +154,11 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Incidents">
       <h3 className={styles.title}>Incidents</h3>
-      {incidents.length + held.length === 0 ? <p className={styles.quiet}>No open incidents.</p> : <ul className={styles.list}>
+      {incidents.length + held.length + stuck.length === 0 ? <p className={styles.quiet}>No open incidents.</p> : <ul className={styles.list}>
+        {stuck.map(({ job, lane, text }) => <li key={`${lane}:${job}`} className={styles.row} data-tone="warn">
+          <span className={styles.text}>{text}</span>
+          {job ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
+        </li>)}
         {held.map((text) => <li key={text} className={styles.row} data-tone="danger"><span className={styles.text}>{text}</span></li>)}
         {incidents.slice(0, 8).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
           {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}</li>)}

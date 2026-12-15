@@ -117,7 +117,8 @@ export interface CompileDecision {
  */
 export function nextCompiled(t: ScriptTemplate, evidence: CompileEvidence, prev: CompiledScript | null, demoted: boolean, now = new Date()): CompileDecision {
   for (const s of t.steps) {
-    if (!isReadOnlyArgv(s.argv)) throw new Error('codemode: step ' + t.family + '/' + s.id + ' is not a read-only probe');
+    // Placeholders stand for a plain word at replay; the filled argv is checked again before it runs.
+    if (!isReadOnlyArgv(s.argv.map((x) => x.replace(/\{[^}]*\}/g, 'x')))) throw new Error('codemode: step ' + t.family + '/' + s.id + ' is not a read-only probe');
   }
   const sha = templateSha(t);
   const status: CompiledScript['status'] = evidence.runs >= evidence.minRuns ? 'promoted' : 'candidate';

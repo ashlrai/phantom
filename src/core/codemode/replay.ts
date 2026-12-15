@@ -21,11 +21,37 @@ import {
 const GH_READ = new Set(['pr view', 'pr list', 'run view', 'run list']);
 const GIT_READ = new Set(['log', 'cat-file', 'ls-tree', 'merge-base', 'rev-parse']);
 
-/** Code mode only replays read-only probes; anything else is refused at compile and at replay. */
+const GIT_BAD_PREFIXES = ['-c', '--output', '-o', '--ext-diff', '--textconv', '--filters', '--exec', '--upload-pack', '--git-dir', '--work-tree', '--namespace', '--config'];
+const OWNER_REPO = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+const GH_WEB = /^-[A-Za-z]*w[A-Za-z]*$/;
+
+function ghRepoOk(argv: readonly string[]): boolean {
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string;
+    let v: string | undefined;
+    if (a === '-R' || a === '--repo') v = argv[i + 1] ?? '';
+    else if (a.startsWith('--repo=')) v = a.slice(7);
+    else if (a.startsWith('-R') && a.length > 2) v = a.slice(2);
+    if (v !== undefined && !(OWNER_REPO.test(v) && !v.includes('://'))) return false;
+  }
+  return true;
+}
+
+/**
+ * Code mode only replays read-only probes; anything else is refused at compile and at replay.
+ * Mirrors read_only() in contrib/mac/code_mode.py: no NUL or line breaks, no git option that
+ * can run code or write a file, no gh browser mode, and -R/--repo exactly OWNER/REPO.
+ */
 export function isReadOnlyArgv(argv: readonly string[]): boolean {
+  if (argv.length === 0 || argv.some((a) => /[\x00\r\n]/.test(a))) return false;
   const [exe, a, b] = argv;
-  if (exe === 'gh') return GH_READ.has(a + ' ' + b);
+  if (exe === 'gh') {
+    if (!GH_READ.has(a + ' ' + b)) return false;
+    if (argv.slice(1).some((x) => x === '--web' || x.startsWith('--web=') || GH_WEB.test(x))) return false;
+    return ghRepoOk(argv);
+  }
   if (exe === 'git') {
+    if (argv.slice(1).some((x) => GIT_BAD_PREFIXES.some((p) => x.startsWith(p)))) return false;
     const sub = a === '-C' ? argv[3] : a;
     return sub !== undefined && GIT_READ.has(sub);
   }
@@ -161,6 +187,7 @@ export async function replay(
     const r: StepResult = { id: step.id, exit: res.exit, ms: Math.max(0, now() - s0), ok: res.exit === 0 };
     if (res.error) r.error = res.error.slice(0, 200);
     steps.push(r);
+    if (res.error === 'timeout') return done('fallback', 'step_timeout:' + step.id); // load, not drift
     if (!r.ok) return done('fallback', 'step_failed:' + step.id, true);
     if (step.parse === 'json') {
       try {
