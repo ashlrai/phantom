@@ -46,6 +46,7 @@ Topic summary and discovery hints.
   phm help --search <t> find a command by keyword
   phm help --all        every command (the legacy full table)
   phm docs --agent      the agent contract cheat sheet
+  phm --debug <command>  show stack traces for unexpected CLI errors
 ```
 
 ## `phm help --all`
