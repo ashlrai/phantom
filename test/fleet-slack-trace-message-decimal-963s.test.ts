@@ -43,7 +43,7 @@ it.each([
   [{ ingress: 'unknown' }, { journal: 'ok', sends: 'ok' }],
   [{ outcome: 'uncertain' }, { journal: 'ok', sends: 'ok' }],
   [{}, { journal: 'degraded', sends: 'ok' }],
-] as const)('preserves incomplete evidence and source health', async (change, sources) => {
+] as const)('preserves incomplete evidence and source health (row %#)', async (change, sources) => {
   const { code, result } = await run([{ ...row, ...change }], '1795600000.1000000', sources);
   expect(code).toBe(1);
   expect(result.rows[0]).toMatchObject({ ...row, ...change, state: 'RECEIVED' });

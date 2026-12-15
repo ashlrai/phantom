@@ -11,7 +11,7 @@ import { cmdRouterGateway, ROUTER_GATEWAY_USAGE, ROUTER_GATEWAY_VERBS } from './
 import { cmdRouterOutcomes, ROUTER_OUTCOMES_USAGE } from './router-outcomes.js';
 import { cmdRouterTune, ROUTER_TUNE_USAGE } from './router-tune.js';
 
-const USAGE = 'Usage: ashlr router rank --tier local|mid|frontier [--routes FILE] [--slots pool=count ...] [--json]\n' +
+export const ROUTER_RANK_USAGE = 'Usage: ashlr router rank --tier local|mid|frontier [--routes FILE] [--slots pool=count ...] [--json]\n' +
   'Slots are currently free slots supplied by the dispatcher; omitted pools are unknown.\n' +
   'FILE maps pools to routeBackend decisions. Omitted routes are unknown. Reads budgets; prioritizes lanes without imminent forecast exhaustion. Never reserves or dispatches.';
 
@@ -21,7 +21,7 @@ export async function cmdRouter(args: string[]): Promise<number> {
   if (args[0] === 'outcomes') return cmdRouterOutcomes(args.slice(1));
   if ((ROUTER_GATEWAY_VERBS as readonly string[]).includes(args[0] ?? '')) return cmdRouterGateway(args);
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!) || ['rank --help', 'rank -h'].includes(args.join(' '))) {
-    console.log(`${USAGE}\n\n${ROUTER_GATEWAY_USAGE}\n\n${ROUTER_CATALOG_USAGE}\n\n${ROUTER_OUTCOMES_USAGE}\n\n${ROUTER_TUNE_USAGE}`); return 0;
+    console.log(`${ROUTER_RANK_USAGE}\n\n${ROUTER_GATEWAY_USAGE}\n\n${ROUTER_CATALOG_USAGE}\n\n${ROUTER_OUTCOMES_USAGE}\n\n${ROUTER_TUNE_USAGE}`); return 0;
   }
   let tier: EngineTier | undefined; let json = false; let routesFile: string | undefined;
   const slots: LaneSlots = {};
@@ -41,7 +41,28 @@ export async function cmdRouter(args: string[]): Promise<number> {
       } else throw new Error();
     }
     if (!tier) throw new Error();
-  } catch { console.error(USAGE); return 2; }
+  } catch {
+    // --json can sit after the flag that fails, so the refusal reads it off
+    // raw argv — the same rule the node and fleet dispatchers follow. A
+    // --json caller gets the standard command envelope on stdout —
+    // {schemaVersion, command, error:{code,message,fix}} — so an agent piping
+    // --json always gets one parseable object or none; the usage text stays
+    // on stderr and the exit code stays 2. Only 'rank' reaches this parser as
+    // a real verb (every other first word already threw above), and rank is
+    // read-only — it reads budgets and route decisions, never reserves or
+    // dispatches — so its envelope carries the readOnly marker; an unknown
+    // word is a dispatch refusal, not a rank report.
+    if (args.includes('--json')) {
+      const rank = args[0] === 'rank';
+      const detail = !rank && args[0] !== undefined && !args[0].startsWith('-')
+        ? `Unknown router command '${args[0]}'.` : '';
+      console.log(JSON.stringify({ schemaVersion: 1, command: rank ? 'router rank' : 'router',
+        ...(rank ? { readOnly: true } : {}),
+        error: { code: 'usage', message: detail === '' ? ROUTER_RANK_USAGE : `${detail}\n${ROUTER_RANK_USAGE}`,
+          fix: 'Run: phm router --help' } }));
+    }
+    console.error(ROUTER_RANK_USAGE); return 2;
+  }
   try {
     const routes: LaneResourceSnapshot['routes'] = {};
     // routeBackend's subscription probes publish usage; consume its decisions rather than rerun it.

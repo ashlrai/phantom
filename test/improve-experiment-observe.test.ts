@@ -10,6 +10,18 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cmdImprove } from '../src/cli/improve.js';
+
+// Every stamped kind now has a landed policy consumer, so the "stamped but no consumer"
+// branch is reached by masking a kind here (the real consumer set is untouched).
+const maskedConsumerKinds = vi.hoisted(() => new Set<string>());
+vi.mock('../src/core/improve/experiments.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/improve/experiments.js')>();
+  return {
+    ...actual,
+    experimentKindHasPolicyConsumer: (kind: Parameters<typeof actual.experimentKindHasPolicyConsumer>[0]) =>
+      !maskedConsumerKinds.has(kind) && actual.experimentKindHasPolicyConsumer(kind),
+  };
+});
 import { observeExperiment, experimentMetricColumn, queueStampCoverageFor, EXPERIMENT_OBSERVE_SCHEMA } from '../src/core/improve/experiment-observe.js';
 import {
   advanceExperiment,
@@ -103,6 +115,7 @@ function lastJson(): any {
 }
 
 beforeEach(() => {
+  maskedConsumerKinds.clear();
   root = realpathSync(mkdtempSync(join(tmpdir(), 'phm-exp-observe-')));
   vi.stubEnv('HOME', root);
   vi.stubEnv('ASHLR_HOME', join(root, '.ashlr'));
@@ -157,9 +170,9 @@ describe('observeExperiment journal handling', () => {
     expect(res.report.experiment.state).toBe('canary');
     expect(res.report.experiment.candidatePermille).toBe(50);
     expect(res.report.experiment.jobSurface).toBe(true);
-    // 'routing' is a per-job kind (stamped) but has no landed policy
-    // consumer — its arm deltas are task-mix noise, not a policy effect.
-    expect(res.report.experiment.hasPolicyConsumer).toBe(false);
+    // 'routing' is a per-job kind (stamped) and experiment-policy-apply
+    // applies its lane hint, so its arm deltas are a policy effect.
+    expect(res.report.experiment.hasPolicyConsumer).toBe(true);
     const journaled = experimentStates(readExperimentJournal(experimentJournalPath())).get(ID);
     expect(journaled).toBeDefined();
     expect(res.report.experiment.digest).toBe(experimentRecordDigest(journaled!));
@@ -299,9 +312,9 @@ describe('phm improve experiment observe <id>', () => {
   });
 
   it('reports hasPolicyConsumer per kind — stamped kinds split on a landed consumer', async () => {
-    // 'prompt' reaches experiment-policy-apply (a landed consumer); 'routing'
-    // is stamped and measured but nothing applies its arm policy. The report
-    // must tell the two apart so a routing delta never reads as a policy
+    // 'prompt' and 'routing' both reach experiment-policy-apply (a landed
+    // consumer). The report must tell a stamped kind with a consumer apart
+    // from one without (masked here), so such a delta never reads as a policy
     // effect.
     journalCanary({ kind: 'prompt', id: 'exp-prompt-1' });
     const prompt = await observeExperiment({ id: 'exp-prompt-1', runsDir });
@@ -315,7 +328,14 @@ describe('phm improve experiment observe <id>', () => {
     expect(routing.state).toBe('read');
     if (routing.state === 'read') {
       expect(routing.report.experiment.jobSurface).toBe(true);
-      expect(routing.report.experiment.hasPolicyConsumer).toBe(false);
+      expect(routing.report.experiment.hasPolicyConsumer).toBe(true);
+    }
+    maskedConsumerKinds.add('routing');
+    const masked = await observeExperiment({ id: 'exp-routing-1', runsDir });
+    expect(masked.state).toBe('read');
+    if (masked.state === 'read') {
+      expect(masked.report.experiment.jobSurface).toBe(true);
+      expect(masked.report.experiment.hasPolicyConsumer).toBe(false);
     }
   });
 
@@ -353,8 +373,9 @@ describe('phm improve experiment observe <id>', () => {
   });
 
   it('warns that a stamped kind with no policy consumer measures task-mix noise', async () => {
-    // 'routing' is stamped and measured (jobSurface) but no consumer applies
-    // its arm policy — the arm deltas cannot be a policy effect.
+    // A stamped, measured kind (jobSurface) whose consumer is masked: nothing
+    // applies its arm policy, so the arm deltas cannot be a policy effect.
+    maskedConsumerKinds.add('routing');
     journalCanary({ kind: 'routing' });
     expect(await cmdImprove(['experiment', 'observe', ID, '--runs-dir', runsDir])).toBe(0);
     const out = logs.join('\n');

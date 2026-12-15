@@ -4,14 +4,38 @@
  * touches the real home, the real fleet store, or the real gh.
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { MergeBacklogReadItem, MergeBacklogReadV1 } from '../src/core/fleet/merge-backlog-read.js';
 import type { MergedFleetPr } from '../src/core/fleet/superseded-prs.js';
 import { recutLoopTick, type RecutLoopDeps } from '../src/core/fleet/recut-loop.js';
 import type { DirtyLandedPr } from '../src/core/fleet/dirty-landed-inspect.js';
+
+// The tick takes an exact-private lock (acquireLocalStoreLockWithOutcome), and on native Windows each
+// exact-private check is a cold powershell.exe. As in comms-bus-contains-filter and m21, Windows answers
+// that process with the semantic harness; the production adapter still validates against on-disk facts.
+vi.mock('../src/core/util/private-storage.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/core/util/private-storage.js')>();
+  const { createSemanticPrivateStorageHarness, trustedWindowsSystemRootForTest } =
+    await import('./helpers/semantic-private-storage.js');
+  let semantic: ReturnType<typeof createSemanticPrivateStorageHarness> | undefined;
+  const harness = () => semantic ??= createSemanticPrivateStorageHarness({
+    systemRoot: trustedWindowsSystemRootForTest(),
+  });
+  const modeled = (runner: unknown) => process.platform === 'win32' && runner === undefined;
+  return {
+    ...actual,
+    assurePrivateStoragePath: (...args: Parameters<typeof actual.assurePrivateStoragePath>) =>
+      modeled(args[3]?.runner)
+        ? actual.assurePrivateStoragePath(args[0], args[1], args[2], { ...args[3], runner: harness().runner })
+        : actual.assurePrivateStoragePath(...args),
+    assurePrivateStoragePaths: (...args: Parameters<typeof actual.assurePrivateStoragePaths>) =>
+      modeled(args[1]?.runner)
+        ? actual.assurePrivateStoragePaths(args[0], { ...args[1], runner: harness().runner })
+        : actual.assurePrivateStoragePaths(...args),
+  };
+});
 
 const NOW = Date.parse('2026-11-01T00:10:00.000Z');
 const HEAD_SHA = '0123abcd'.repeat(5);
@@ -22,7 +46,7 @@ let dropDir: string;
 const prevOrchOff = process.env.ORCH_OFF;
 
 beforeEach(() => {
-  runsDir = mkdtempSync(join(tmpdir(), 'recut-loop-test-'));
+  runsDir = mkdtempSync(join(process.env['HOME']!, 'recut-loop-test-'));
   dropDir = join(runsDir, 'leader', 'drop', 'claude');
   delete process.env.ORCH_OFF;
 });

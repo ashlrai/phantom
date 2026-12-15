@@ -662,14 +662,20 @@ it('cites a node-job handoff notice under its job thread and leaves claim keys u
   const node = router.join('helper-node')!;
   const leader = router.heartbeat(node)!.leader!;
   router.enqueue('node-job-7'); router.claim(leader, node, 'node-job-7');
-  router.enqueue('x'.repeat(130)); router.claim(leader, node, 'x'.repeat(130));
+  // A plain runner id stops at 120 characters, and `job:` plus that still fits
+  // a 128-character bus label. The uncitable case is a longer bridge id the
+  // runner still accepts: `job:` plus these 130 characters is 134. The key is
+  // `z`, not hex: a long run of a-f is bare hex and the handoff plan refuses
+  // secret-shaped metadata.
+  const longJob = `ready:${'z'.repeat(122)}:1`;
+  router.enqueue(longJob); router.claim(leader, node, longJob);
   acquireCoordination({ root: fleetRoot, origin: 'resource', key: 'pr:o/r#9', owner: 'helper', sourceId: 'bus-cite-claim', leaseMs: 3600000, leaseUntil: now + 3600000, now });
   await writeFile(join(o.root, 'seat-state.json'), JSON.stringify({ helper: { state: 'draining', since: iso(), exhaustedReset: null } }));
   const opts: SeatOptions = { ...o, nodesStore: store, readQuota: async () => exhausted,
     ownerNotice: async () => ({ status: 'accepted' }) };
   const result = await applySeatHandoff('helper', opts);
   expect(result.handoffs.map(h => `${h.work.kind}:${h.work.ref}`).sort())
-    .toEqual([`bus-claim:pr:o/r#9`, 'node-job:node-job-7', `node-job:${'x'.repeat(130)}`].sort());
+    .toEqual([`bus-claim:pr:o/r#9`, 'node-job:node-job-7', `node-job:${longJob}`].sort());
   const page = listBusInboxAfter(0, 100, { root: fleetRoot, now: o.now });
   expect(page.status).toBe('ok');
   const rows = page.status === 'ok' ? page.messages : [];
@@ -686,7 +692,7 @@ it('cites a node-job handoff notice under its job thread and leaves claim keys u
   expect(cited['thread']).toBe('job:node-job-7');
   expect(busBodyJobIds(cited)).toEqual(['node-job-7']);
   // A ref too long to form a valid bus label cites nothing rather than guessing.
-  expect(bodyOf(`node-job ${'x'.repeat(130)}`)).not.toHaveProperty('thread');
+  expect(bodyOf(`node-job ${longJob}`)).not.toHaveProperty('thread');
   // A bus-claim ref is a coordination claim key, never a job citation.
   expect(bodyOf('bus-claim pr:o/r#9')).not.toHaveProperty('thread');
 });

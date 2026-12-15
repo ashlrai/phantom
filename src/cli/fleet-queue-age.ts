@@ -38,6 +38,12 @@ export async function cmdFleetQueueAge(args: string[]): Promise<number> {
   } catch {
     if (json) console.log(JSON.stringify({ schema: 'fleet.queue-age.v1', readOnly: true, error: 'unable to read valid PR events; use --help for the format' }));
     else console.error('error: unable to read valid PR events; use --help for the format');
+    // --json still answers with the report envelope: the same schema the
+    // success path emits, readOnly and an error reason, so a script never
+    // parses prose on stderr for the failure verdict — the contract the
+    // unfed/skip-reasons family already keeps.
+    if (json) console.log(JSON.stringify({ schema: 'fleet.queue-age.v1', readOnly: true, error: 'unable to read valid PR events' }));
+    console.error('error: unable to read valid PR events; use --help for the format');
     return 1;
   }
 }

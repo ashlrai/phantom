@@ -48,7 +48,7 @@ describe('fleet supply work', () => {
       { title: 'Next roadmap item', source: 'docs/ROADMAP-NEXT.md:1' },
       { title: 'Docs roadmap item', source: 'docs/ROADMAP.md:1' },
     ]);
-    expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: 'src/a.ts:1' }]);
+    expect(await readTodos(root)).toEqual([{ title: 'Fix a thing', source: `${join('src', 'a.ts')}:1` }]);
     expect(typeof (await FLEET_SUBCOMMAND_LOADERS.supply!()).cmdFleetSupply).toBe('function');
   });
 

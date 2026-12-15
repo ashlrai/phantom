@@ -4,6 +4,7 @@
  * zero and never "unused capacity".
  */
 import { wasteLevel } from '../../../core/fleet/pools-view.js';
+import type { FleetUsageFeedLane } from '../../../core/resources/fleet-usage.js';
 
 export const FLEET_USAGE_SCHEMA = 'fleet-usage.v1';
 /** Source readings older than this are flagged even if the feed forgot to. */
@@ -12,7 +13,7 @@ export const FLEET_USAGE_LANES = ['claude', 'claude-api', 'codex-personal', 'cod
 
 export interface FleetUsageLane {
   lane: string;
-  window: 'weekly' | 'credits' | 'none';
+  window: FleetUsageFeedLane['window'];
   usedPct: number | null;
   resetAt: string | null;
   burnPctPerHour: number | null;
@@ -43,7 +44,7 @@ export function parseFleetUsage(input: unknown): FleetUsageV1 {
   for (const entry of raw.lanes as Record<string, unknown>[]) {
     const lane = str(entry?.lane);
     if (!lane) continue;
-    const window = entry.window === 'weekly' || entry.window === 'credits' ? entry.window : 'none';
+    const window = entry.window === 'weekly' || entry.window === '5h' || entry.window === 'credits' ? entry.window : 'none';
     const used = num(entry.usedPct);
     lanes.push({
       lane, window, usedPct: used === null ? null : Math.min(100, Math.max(0, used)), resetAt: str(entry.resetAt),
@@ -74,7 +75,7 @@ const pct = (value: number) => `${Math.round(value * 10) / 10}%`;
 /**
  * Projected unused share at reset: remaining capacity minus what the observed
  * burn would consume before then. A held lane burns nothing, so all remaining
- * capacity is at risk. Lanes without a weekly window or reading are "unknown".
+ * capacity is at risk. Lanes without a window or reading are "unknown".
  */
 export function wasteRisk(lane: FleetUsageLane, nowMs: number): WasteRisk {
   const resetMs = lane.resetAt === null ? NaN : Date.parse(lane.resetAt);

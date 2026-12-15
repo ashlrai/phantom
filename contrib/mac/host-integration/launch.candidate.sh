@@ -143,9 +143,18 @@ if [[ "$J" =~ ^RQ-APP-LOCALBUILD(-[A-Za-z0-9]+)?$ ]]; then
   echo "launched $J localbuild pid $! base ${BASE:0:9}"; exit 0
 fi
 # <<< LOCALBUILD rev1
+# Keep each engine and its inherited stdio MCPs in a group owned by this job.
+JG_FILE="$R/bin/job_process_group.py"
+case "$POOL" in
+  codex-cmp|codex-personal|codex-local|claude|claude-api|gemini|zai|agy|grok|cursor|devin|devin-flash)
+    [ -f "$JG_FILE" ] && [ ! -L "$JG_FILE" ] && [ -O "$JG_FILE" ] &&
+      [ "$(/usr/bin/shasum -a 256 "$JG_FILE" | /usr/bin/cut -d' ' -f1)" = "14dc982f840a96684d83c3247aa3142494683469954ce8437bc7adcd0201c0cf" ] ||
+      { echo "HELD: job process group helper missing or pin mismatch"; exit 5; }
+    JG=(/usr/bin/python3 -I -B "$JG_FILE") ;;
+esac
 case $POOL in
  codex-personal) lm_ok "$LM/mcp.json" "$LM_MJ"; lm_ok "$HOME/.codex-2/lane.config.toml" adfc46b45a74f9589e1f9a0de0ea758c2906a54c8d1e8b1e8f04291bb85e45e96   # APPS-ALLOWLIST rev1g: deny-by-default codex_apps profile
-  native_pressure_ok || exit 3; { nohup "${E[@]}" CODEX_HOME="$HOME/.codex-2" sandbox-exec -f $R/bin/codex-personal.sb codex exec -p lane -m $M ${EF:+-c model_reasoning_effort=$EF} "${LMC[@]}" -c web_search=live --sandbox danger-full-access -C $WT - < $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;
+  native_pressure_ok || exit 3; { nohup "${E[@]}" CODEX_HOME="$HOME/.codex-2" "${JG[@]}" sandbox-exec -f $R/bin/codex-personal.sb codex exec -p lane -m $M ${EF:+-c model_reasoning_effort=$EF} "${LMC[@]}" -c web_search=live --sandbox danger-full-access -C $WT - < $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;
  claude) lm_ok "$LM/mcp.json" "$LM_MJ"   # >>> CLAUDE-BROKER rev1 (Security 2026-11-04)
   # The lane never holds a Claude credential: claude talks to the loopback broker with a dummy bearer; the broker (outside every
   # sandbox) injects the one fleet setup-token. claude-cli.sb now denies the keychain, /usr/bin/security and ~/.claude-fleet-broker.
@@ -157,7 +166,7 @@ case $POOL in
     /usr/bin/curl -s -m 2 -o /dev/null -I "$CBU/api/hello" || { echo "HELD: claude-broker not running (token not provisioned? see queue/run/claude-broker.log)"; exit 3; }
   fi
   { nohup "${E[@]}" ANTHROPIC_BASE_URL="$CBU" CLAUDE_CODE_OAUTH_TOKEN=ashlr-lane-dummy-not-a-credential CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-      sandbox-exec -f $R/bin/claude-cli.sb claude -p --dangerously-skip-permissions --strict-mcp-config --mcp-config "$LM/mcp.json" --model $M --output-format stream-json --verbose < $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;   # <<< CLAUDE-BROKER rev1
+      "${JG[@]}" sandbox-exec -f $R/bin/claude-cli.sb claude -p --dangerously-skip-permissions --strict-mcp-config --mcp-config "$LM/mcp.json" --model $M --output-format stream-json --verbose < $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;   # <<< CLAUDE-BROKER rev1
  claude-api) # >>> claude-api lane (Mason 10:28 PM Oct 26): gifted + monthly Anthropic API credits, paced by claude-api.py
   # key: Phantom Secrets first (phantom exec injects it; the value never reaches this script), else a mode-600 user-owned
   # non-symlink key file read on fd 3 by the child itself (never on argv, never echoed or logged); neither -> HOLD exit 3
@@ -179,7 +188,7 @@ case $POOL in
   [[ "$M" =~ ^[A-Za-z0-9._-]+$ && "$CAPOOL" =~ ^(gift|monthly)$ ]] || { echo "HELD: claude-api bad model or pool from gate"; rm -f "$R/queue/run/$J.api.reserve"; exit 3; }
   echo "CLAUDE_API $J pool=$CAPOOL model=$M key=$KM" >> "$R/$J.base.meta"
   lm_ok "$LM/mcp.json" "$LM_MJ"
-  CMD=(sandbox-exec -f "$R/bin/claude.sb" claude -p --dangerously-skip-permissions --strict-mcp-config --mcp-config "$LM/mcp.json" --model "$M" --output-format json)
+  CMD=("${JG[@]}" sandbox-exec -f "$R/bin/claude.sb" claude -p --dangerously-skip-permissions --strict-mcp-config --mcp-config "$LM/mcp.json" --model "$M" --output-format json)
   # stdout (the JSON result) and stderr both pass through scrub.pl before touching disk; the scrubbed JSON is deleted once
   # record has taken the cost fields, so no raw or scrubbed agent stdout persists under .ashlr-runs
   ( umask 077; : > "$R/$J.log"
@@ -198,7 +207,7 @@ case $POOL in
   { [ -f "$LSB" ] && [ ! -L "$LSB" ] && [ "$(shasum -a 256 "$LSB" | cut -d' ' -f1)" = "$LSB_SHA" ]; } || { echo "REFUSED: codex-local.sb missing or sha mismatch"; exit 5; }
   case "$M" in fast|strong) ;; *) echo "HELD: bad codex-local model"; exit 3;; esac
   curl -sf -m 2 --noproxy '*' http://127.0.0.1:8123/v1/models >/dev/null || { echo "HELD: codex-local unhealthy"; exit 3; }
-  { nohup "${E[@]}" CODEX_HOME="$HOME/.codex-local" HF_HUB_OFFLINE=1 env -u PHANTOM_SESSION_KEYS sandbox-exec -f "$LSB" codex exec "${LMC[@]}" \
+  { nohup "${E[@]}" CODEX_HOME="$HOME/.codex-local" HF_HUB_OFFLINE=1 env -u PHANTOM_SESSION_KEYS "${JG[@]}" sandbox-exec -f "$LSB" codex exec "${LMC[@]}" \
    -c model_provider=omlx -c 'model_providers.omlx.name="omlx"' -c 'model_providers.omlx.base_url="http://127.0.0.1:8123/v1"' \
    -c 'model_providers.omlx.wire_api="responses"' -c model_providers.omlx.requires_openai_auth=false -m "$M" --sandbox danger-full-access -C "$WT" - < $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;
   # <<< RQ-LOCAL-LANE
@@ -218,7 +227,7 @@ case $POOL in
   # (gemini-pace: quota_exhausted terminal|retryable, gemini-pace: auth_failed) for dispatchd AB_RX, then the JSON is deleted
   ( umask 077; : > "$R/$J.log"
     { { "${E[@]}" SANDBOX=sandbox-exec GEMINI_CLI_SYSTEM_SETTINGS_PATH="$GSS" GEMINI_CLI_TRUST_WORKSPACE=true GOOGLE_GENAI_USE_GCA=true \
-          GEMINI_TELEMETRY_ENABLED=false GEMINI_FORCE_FILE_STORAGE=true sandbox-exec -f "$GSB" gemini -p "" --approval-mode yolo --output-format json -m "$M" \
+          GEMINI_TELEMETRY_ENABLED=false GEMINI_FORCE_FILE_STORAGE=true "${JG[@]}" sandbox-exec -f "$GSB" gemini -p "" --approval-mode yolo --output-format json -m "$M" \
           < "$R/$J.prompt" 2>&1 1>&4 4>&- | $SCRUB >> "$R/$J.log"; rcw "${PIPESTATUS[0]}"; } 4>&1 | $SCRUB > "$R/$J.gemini.json"; }
     python3 "$R/bin/gemini-pace.py" record "$J" 0 "$R/$J.gemini.json" "$R/$J.log" 2>&1 | $SCRUB >> "$R/$J.log"
     rm -f "$R/$J.gemini.json" ) </dev/null >/dev/null 2>&1 &
@@ -236,7 +245,7 @@ case $POOL in
   ZQ=$(python3 "$R/bin/zai-pace.py" gate "$J" "$TIER"); [ $? -eq 0 ] || { echo "${ZQ:-HELD: zai gate failed}"; exit 3; }
   echo "ZAI $J model=$M max_turns=$ZT" >> "$R/$J.base.meta"
   lm_ok "$LM/mcp.json" "$LM_MJ"
-  CMD=(sandbox-exec -f "$ZSB" claude -p --dangerously-skip-permissions --setting-sources user --strict-mcp-config --mcp-config "$LM/mcp.json" --max-turns "$ZT" --model "$M" --output-format json)
+  CMD=("${JG[@]}" sandbox-exec -f "$ZSB" claude -p --dangerously-skip-permissions --setting-sources user --strict-mcp-config --mcp-config "$LM/mcp.json" --max-turns "$ZT" --model "$M" --output-format json)
   # stdout (the JSON result) and stderr both pass through scrub.pl; record charges credits from usage, prints at most one fixed
   # classifier line (zai-pace: quota_exhausted <kind> | auth_failed | rate_limited) for dispatchd AB_RX, then the JSON is deleted
   ( umask 077; : > "$R/$J.log"
@@ -270,7 +279,7 @@ case $POOL in
   echo "AGY $J model=$M timeout=$AT" >> "$R/$J.base.meta"
   ( umask 077; : > "$R/$J.log"
     { { python3 -I -c 'import json,sys;print(json.dumps({"event":"user","message":{"role":"user","content":sys.stdin.read()}}))' < "$R/$J.prompt" | \
-        "${E[@]}" HOME="$AH" GIT_CONFIG_GLOBAL="$HOME/.gitconfig" sandbox-exec -f "$ASB" /opt/homebrew/bin/agy --input-format stream-json --output-format stream-json \
+        "${E[@]}" HOME="$AH" GIT_CONFIG_GLOBAL="$HOME/.gitconfig" "${JG[@]}" sandbox-exec -f "$ASB" /opt/homebrew/bin/agy --input-format stream-json --output-format stream-json \
           --print-timeout "$AT" --model "$M" --dangerously-skip-permissions --disable-slash-commands --settings '{"useG1Credits":false}' -p '' \
           2>&1 1>&4 4>&- | $SCRUB >> "$R/$J.log"; rcw "${PIPESTATUS[1]}"; } 4>&1 | $SCRUB > "$R/$J.agy.ndjson"; }
     python3 "$R/bin/agy-pace.py" record "$J" 0 "$R/$J.agy.ndjson" "$R/$J.log" 2>&1 | $SCRUB >> "$R/$J.log"
@@ -300,7 +309,7 @@ case $POOL in
   ( umask 077; : > "$R/$J.log"
     { { "${E[@]}" HOME="$GH" GIT_CONFIG_GLOBAL="$HOME/.gitconfig" GROK_TELEMETRY_ENABLED=0 GROK_TELEMETRY_TRACE_UPLOAD=0 GROK_FEEDBACK_ENABLED=0 \
           GROK_DISABLE_AUTOUPDATER=1 GROK_CLAUDE_SKILLS_ENABLED=0 GROK_CURSOR_MCPS_ENABLED=0 GROK_MEMORY=0 GROK_MARKETPLACE_REQUIRE_SHA=1 \
-          sandbox-exec -f "$KSB" "$GB" --prompt-file "$R/$J.prompt" --output-format json --no-auto-update --always-approve \
+          "${JG[@]}" sandbox-exec -f "$KSB" "$GB" --prompt-file "$R/$J.prompt" --output-format json --no-auto-update --always-approve \
           --max-turns "$GT" -m "$M" ${GE:+--reasoning-effort "$GE"} --cwd "$WT" \
           </dev/null 2>&1 1>&4 4>&- | $SCRUB >> "$R/$J.log"; rcw "${PIPESTATUS[0]}"; } 4>&1 | $SCRUB > "$R/$J.grok.json"; }
     python3 "$R/bin/grok-pace.py" record "$J" "$(cat "$R/queue/run/$J.rc" 2>/dev/null || echo 1)" "$R/$J.grok.json" "$R/$J.log" 2>&1 | $SCRUB >> "$R/$J.log"
@@ -324,7 +333,7 @@ case $POOL in
   CQ=$(python3 "$R/bin/cursor-pace.py" gate "$J" "$TIER"); [ $? -eq 0 ] || { echo "${CQ:-HELD: cursor gate failed}"; exit 3; }
   echo "CURSOR $J model=$M" >> "$R/$J.base.meta"
   lm_ok "$CH/.cursor/mcp.json" a800de242bea0e4b894a344d99547e81c12c8e9e53d803ed88d154a1d5185c4f0
-  CMD=(sandbox-exec -f "$CSB" "$CB" -p --output-format json --force --approve-mcps --trust --workspace "$WT" --model "$M" \
+  CMD=("${JG[@]}" sandbox-exec -f "$CSB" "$CB" -p --output-format json --force --approve-mcps --trust --workspace "$WT" --model "$M" \
        "Your full task is in the file $R/$J.prompt. Read that file first and carry out exactly what it says.")
   ( umask 077; : > "$R/$J.log"
     { { "${E[@]}" HOME="$CH" NO_OPEN_BROWSER=1 AGENT_CLI_CREDENTIAL_STORE=memory GIT_CONFIG_GLOBAL="$HOME/.gitconfig" \
@@ -334,7 +343,7 @@ case $POOL in
     python3 -I -c 'import json,sys;d=json.load(open(sys.argv[1]));print(str(d.get("result","") if isinstance(d,dict) else "")[:20000])' "$R/$J.cursor.json" 2>/dev/null | $SCRUB >> "$R/$J.log"
     rm -f "$R/$J.cursor.json" ) </dev/null >/dev/null 2>&1 &
   ;; # <<< cursor lane
- devin) native_pressure_ok || exit 3; { nohup "${E[@]}" sandbox-exec -f $R/bin/agent.sb devin --permission-mode dangerous --respect-workspace-trust false --model $M -p --prompt-file $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;
+ devin) native_pressure_ok || exit 3; { nohup "${E[@]}" "${JG[@]}" sandbox-exec -f $R/bin/agent.sb devin --permission-mode dangerous --respect-workspace-trust false --model $M -p --prompt-file $R/$J.prompt 2>&1 | $SCRUB > $R/$J.log; rcw "${PIPESTATUS[0]}"; } & ;;
 esac
 child_pid=$!
 # Observation only: registration cannot alter the launch outcome or signal the child.

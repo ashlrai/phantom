@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cmdCommsOwner, cmdCommsOwnerStatus } from '../src/cli/comms-owner-thread.js';
 import { OWNER_THREAD_FRAME_BEGIN, OWNER_THREAD_FRAME_END } from '../src/core/agents/bus-cli-adapters.js';
 import { createLeaderMailbox } from '../src/core/comms/leader-mailbox.js';
+import { recordTeammateText } from '../src/core/comms/imessage-teammate-inbox.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerChannelTransport, type OwnerDelivery, type OwnerThreadSettings } from '../src/core/comms/owner-channel.js';
 import { liveOwnerTransports, proveOwnerDirectMessage, resolveLiveEmailRecipient, resolveLiveIMessageHandle, resolveLiveSlackOwnerId } from '../src/core/comms/owner-live-transport.js';
 import { acceptOwnerInbound, postOwnerNotice, pullOwnerChannel, readOwnerAwaitingReplies, readOwnerCommsStatus, readOwnerThread, readOwnerUndeliveredReplies, sendOwnerHello, sendOwnerReply, type OwnerThreadOptions } from '../src/core/comms/owner-thread.js';
@@ -309,7 +310,7 @@ describe('owner thread', () => {
     expect(readOwnerCommsStatus(options).undeliveredReplies).toBe(0);
   });
 
-  it('reads an absent thread as an honest empty list and a corrupt one as unavailable', () => {
+  it('reads an absent thread as an honest empty list and a corrupt one as unavailable (2)', () => {
     const { options } = fixture();
     expect(readOwnerUndeliveredReplies({ runsDir: options.runsDir })).toEqual({ status: 'ok', items: [], receiptsCoverage: { truncated: false, skipped: 0 } });
     mkdirSync(join(options.runsDir, 'leader'), { recursive: true });
@@ -362,6 +363,43 @@ describe('owner thread', () => {
     expect(status.messages).toBe(0);
   });
 
+  it('prints the per-teammate reply-gap verdict the status JSON embeds', async () => {
+    const { options } = fixture();
+    // A teammate text unanswered past the shared late threshold: the human
+    // status read names the proven-late backlog the --json replyGap carries.
+    expect(recordTeammateText({ rowid: 7, handle: 'teammate@example.invalid', text: 'ping?' }, options.runsDir, new Date(1_700_000_000_000 - 8 * 60_000))).toBe(true);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { expect(await cmdCommsOwnerStatus(false, options)).toBe(0); } finally { console.log = write; }
+    expect(lines.join('\n')).toContain('Teammate replies: late — 1 unanswered, oldest waiting 8m');
+  });
+
+  it('prints teammate reply coverage as unknown when the store cannot prove it', async () => {
+    const { options } = fixture();
+    // No teammate store at all: the bounded read proves nothing, so the human
+    // read names unknown — never a silent all-clear.
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { expect(await cmdCommsOwnerStatus(false, options)).toBe(0); } finally { console.log = write; }
+    expect(lines.join('\n')).toContain('teammate replies: unknown');
+  });
+
+  it('stays quiet on an ok teammate reply gap', async () => {
+    const { options } = fixture();
+    // Inside the warn window the gap is ok — no debt, so the human read
+    // prints neither a late row nor an unknown coverage note.
+    expect(recordTeammateText({ rowid: 7, handle: 'teammate@example.invalid', text: 'ping?' }, options.runsDir, new Date(1_700_000_000_000 - 2 * 60_000))).toBe(true);
+    const lines: string[] = [];
+    const write = console.log;
+    console.log = (line?: unknown) => { lines.push(String(line)); };
+    try { expect(await cmdCommsOwnerStatus(false, options)).toBe(0); } finally { console.log = write; }
+    const output = lines.join('\n');
+    expect(output).not.toContain('replies: late');
+    expect(output).not.toContain('teammate replies: unknown');
+  });
+
   it('keeps the plan-reply count when the thread itself cannot be read', () => {
     const { options } = fixture();
     const leaderDir = join(options.runsDir, 'leader');
@@ -382,6 +420,13 @@ describe('owner thread', () => {
     expect(active.calls.filter(call => call.startsWith('pull:') || call.startsWith('deliver:'))).toEqual([]);
     const paused = fixture({ paused: true });
     expect((await acceptOwnerInbound({ channel: 'desktop', senderId: 'local-owner', text: 'later', idempotencyKey: 'desktop-msg-01', at: 1_700_000_000_000 }, paused.options)).status).toBe('halted');
+  });
+
+  it('refuses a pull on a transport that carries no pull source', async () => {
+    const { options, calls } = fixture();
+    options.transports = { ...options.transports, telegram: { deliver: options.transports!.telegram!.deliver } };
+    expect(await pullOwnerChannel('telegram', options)).toEqual([{ status: 'refused', reason: 'No pull source is attached for this channel.' }]);
+    expect(calls.filter(call => call.startsWith('pull:'))).toEqual([]);
   });
 
   it('keeps iMessage text off the bus mirror', async () => {

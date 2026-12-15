@@ -53,7 +53,7 @@ import { sanitizePublicJson } from '../util/public-json.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { ownerDisplayName } from '../owner-display.js';
 import { clearStop, revokeStandingAndDrain, stopAutonomyAndDrain } from '../authority/clamp.js';
-import { custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
+import { custodySignsDurableGrants, custodyStatus, signGrant, type CustodyStatus } from '../authority/custody-client.js';
 import { grantHasEliteDirect } from '../authority/elite-models.js';
 import {
   displaySurfaceTarget,
@@ -94,6 +94,7 @@ import {
   STANDING_GRANT_CEILINGS,
   VERSE_AUTHORITY_PATH,
   VERSE_AUTHORITY_SETUP_PATH,
+  grantExpiryMs,
   type AuthoritySetupReportV1,
   type AuthorityCustodyView,
   type AuthorityGrantDraft,
@@ -222,6 +223,8 @@ function grantView(ev: StandingEvaluation): AuthorityGrantView {
     keyId: grant?.keyId ?? null,
     issuedAt: grant?.issuedAt ?? null,
     expiresAt: grant?.expiresAt ?? null,
+    surfacePolicy: grant?.surfacePolicy ?? null,
+    carriedTo: ev.carried ? { version: ev.carried.version, revision: ev.carried.revision } : null,
     repos: grant ? grant.repos.map((repo) => ({ ...repo })) : [],
     engines: grant ? [...grant.engines] : [],
     maxMode: grant?.spend.maxMode ?? null,
@@ -734,6 +737,8 @@ export async function buildStandingGrantDraft(
     eliteDirect?: boolean;
     /** Test and caller seam. Absent reads the daemon plist and this process. */
     signerDaemon?: () => SignerDaemonJudgement | Promise<SignerDaemonJudgement>;
+    /** Test seam for the helper's reported grant features. Absent runs `ashlr-custody status`. */
+    custody?: () => Promise<Pick<CustodyStatus, 'grantFeatures'>>;
   } = {},
 ): Promise<AuthorityDraftResponse> {
   const binding = await (opts.signerDaemon ?? defaultSignerDaemonBinding)();
@@ -762,7 +767,7 @@ export async function buildStandingGrantDraft(
     keyId,
     hostBinding,
     authoritySurfaceDigest: binding.digest,
-    lifetimeMs: draftLifetimeMs(),
+    ...(await draftDurability(opts.custody)),
     localEnforcementMaxRisk: draftLocalRisk(),
   };
   let payload: StandingGrantV1;
@@ -844,8 +849,24 @@ function draftConfig(): ReturnType<typeof loadConfigReadOnly> | null {
   }
 }
 
-function draftLifetimeMs(): number {
-  return configuredGrantLifetimeMs(draftConfig());
+/**
+ * Lifetime and surface policy for a draft. With a custody helper that signs
+ * them: until revoked (unless config sets a lifetime) and `signed-release`,
+ * so publisher-signed updates keep the grant. With an older helper: a dated,
+ * surface-bound grant it can sign. Unreadable status is the older helper.
+ */
+async function draftDurability(
+  custody?: () => Promise<Pick<CustodyStatus, 'grantFeatures'>>,
+): Promise<{ lifetimeMs: number | null; surfacePolicy?: 'signed-release' }> {
+  const configured = configuredGrantLifetimeMs(draftConfig());
+  let durable = false;
+  try {
+    durable = custodySignsDurableGrants(await (custody ?? custodyStatus)());
+  } catch {
+    durable = false;
+  }
+  if (!durable) return { lifetimeMs: configured ?? STANDING_GRANT_CEILINGS.maxTtlMs };
+  return { lifetimeMs: configured, surfacePolicy: 'signed-release' };
 }
 
 function draftLocalRisk(): ReturnType<typeof configuredLocalEnforcementMaxRisk> {
@@ -884,14 +905,14 @@ export async function draftDesktopUpdateGrant(candidateSurface: string, nowMs: n
   if (installed.state === 'ok' && snapshot.chain === 'ok') {
     const prior = installed.envelope.payload;
     const proof = verifyStandingGrant(installed.envelope, {
-      nowMs: Math.min(nowMs, Date.parse(prior.expiresAt) - 1), hostBinding,
+      nowMs: Math.min(nowMs, grantExpiryMs(prior.expiresAt) - 1), hostBinding,
       surfaceDigest: prior.authoritySurfaceDigest, minGrantSeq: Math.max(snapshot.index.maxAcceptedGrantSeq, snapshot.index.minGrantSeq),
       revokedGrantIds: snapshot.index.revokedGrantIds,
     }, STANDING_GRANT_TRUST_ROOTS);
     if (proof.ok && snapshot.index.lastAccepted?.envelopeDigest === proof.envelopeDigest) {
       const draft = buildReapprovalGrantPayload(prior, ledgerPositionIndex(prior), {
         nowMs, grantSeq: nextGrantSeq(), grantId: randomBytes(16).toString('hex'), keyId, hostBinding,
-        authoritySurfaceDigest: candidateSurface,
+        authoritySurfaceDigest: candidateSurface, ...(await draftDurability()),
       });
       return {...draft, repos:prior.repos, rollout: {...draft.rollout, autoAdvance: prior.rollout.autoAdvance}};
     }

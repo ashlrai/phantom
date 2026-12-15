@@ -7,6 +7,34 @@ check (`Merge Gate`). This page is the short version. [CONTRIBUTING.md](https://
 has the full conventions and [AGENTS.md](https://github.com/ashlrai/phantom/blob/master/AGENTS.md)
 the rules agents follow.
 
+## First PR in 10 minutes
+
+The shortest route to a first pull request is a small docs fix: it needs no
+build and no secrets, and `verify-changed` checks it in one pass. Ten minutes
+is a budget, not a benchmark; a cold `npm ci` is the slowest step. Each step
+links to the section with the detail and recovery.
+
+1. **Sign in once** (`gh auth login`, `gh auth setup-git`, `gh repo fork ashlrai/phantom --clone=false`), then
+   `git clone https://github.com/ashlrai/phantom.git && cd phantom`,
+   `git remote add fork https://github.com/<you>/phantom.git` and
+   `git switch -c docs/<topic>`. Keep `origin` on upstream ([section 2](#2-clone-and-install)).
+2. **Install:** `npm ci` (Node 22.15 or newer).
+3. **Pick one thing** nobody is on: `npx tsx src/cli/index.ts fleet supply --contributor`
+   lists starter issues, or fix a stale command or dead link you hit. Search
+   open pull requests for the file first ([section 3](#3-make-one-change)).
+4. **Edit, then verify once** in the foreground: `node scripts/verify-changed.mjs`.
+   If your docs name a `phm` command, flag or npm script, also run
+   `npx vitest run test/doc-facts.test.ts`; if you touched a docs page, run
+   `node scripts/generate-docs-llms.mjs` and commit the regenerated `docs/llms.txt`
+   ([section 4](#4-verify-locally-once)).
+5. **Push and open the pull request:** `git push fork docs/<topic>`, then
+   `gh pr create --repo ashlrai/phantom --base master --head <you>:docs/<topic>` with a
+   conventional title such as `docs: fix stale flag in X` ([section 5](#5-push-to-your-fork-and-open-the-pull-request)).
+   `Merge Gate` is the one required check ([section 6](#6-what-ci-requires)).
+
+Paths in [CODEOWNERS](https://github.com/ashlrai/phantom/blob/master/.github/CODEOWNERS) also wait for the owner, so a first change there will not auto-merge
+([Protected paths](#protected-paths-wait-for-the-owner)).
+
 ## 1. Point your agent at the rules
 
 Before your agent edits anything, have it read, in this order:
@@ -211,6 +239,16 @@ the machine already has rather than a second `git clone`. A source whose
 GitHub search the tracker flagged incomplete reports `partial` beside its
 `ok` count — the rows are real but the matching set may be larger, so
 counts and marks are lower bounds; a retry can return the full set.
+The list is one page of the pickable supply, not all of it: `--n <N>`
+bounds how many items emit (20 by default) and `--skip <n>` reads the
+next window of the same ranked order. The `--json` report's
+`requested`/`skip`/`emitted`/`available`/`gap` fields say how much of
+the supply the page covered — `available` is every item the scan ranked
+pickable across all pages, `gap` how many short of `requested` this
+page fell, and `nextSkip` names the `--skip` offset that reads the next
+window when `available` runs past this page (text mode prints the same
+"re-run with --skip" hint), so supply ranked past the first page stays
+reachable instead of reading as all there is.
 
 For a bug fix or a small docs change, go straight to a pull request. For a new
 feature or a larger change, open an issue first with the feature request or bug

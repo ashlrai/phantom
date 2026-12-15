@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { cmdFleetYield } from '../src/cli/fleet-yield.js';
 
-it('distinguishes missing metrics from a measured empty ledger without writing files', async () => {
+it('distinguishes missing metrics from a measured empty ledger without writing files [throughput-preservation-597s]', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'throughput-586s-'));
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   try {

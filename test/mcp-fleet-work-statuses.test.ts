@@ -61,21 +61,25 @@ describe('fleet_work_statuses argument parsing', () => {
       provider: 'claude',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-01-02T00:00:00.000Z',
-      contains: 'worker', limit: 25, claims: true,
+      contains: 'worker', limit: 25, claims: true, open: true, claimable: true,
     })).toEqual({
       job: 'RQ-9', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'blocked',
       provider: 'claude',
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000, before: Date.parse('2026-01-02T00:00:00.000Z'),
-      contains: 'worker', limit: 25, claims: true,
+      contains: 'worker', limit: 25, claims: true, open: true, claimable: true,
     });
     expect(parseFleetWorkStatusesArgs({ job: 'RQ-1', status: 'done', limit: 1 }))
       .toEqual({ job: 'RQ-1', status: 'done', limit: 1 });
     // claims is a join switch, not a filter: only literal true joins — false
-    // and absent are the same unjoined read.
+    // and absent are the same unjoined read. open/claimable are candidate
+    // filters under the same literal-true rule.
     expect(parseFleetWorkStatusesArgs({ claims: false })).toEqual({});
     expect(parseFleetWorkStatusesArgs({ claims: true, job: 'RQ-1' }))
       .toEqual({ claims: true, job: 'RQ-1' });
+    expect(parseFleetWorkStatusesArgs({ open: false, claimable: false })).toEqual({});
+    expect(parseFleetWorkStatusesArgs({ open: true, claimable: true, job: 'RQ-1' }))
+      .toEqual({ open: true, claimable: true, job: 'RQ-1' });
     // The announcement-scoped filters parse to the same option names the
     // CLI flags take — to/with/priority/tier/channel/topic/id.
     expect(parseFleetWorkStatusesArgs({ to: 'agent:worker', with: 'agent:peer',
@@ -100,6 +104,8 @@ describe('fleet_work_statuses argument parsing', () => {
       { before: 5 }, { before: 'bogus' }, { before: null }, { before: '' },
       { contains: '' }, { contains: '   ' }, { contains: 'x'.repeat(513) }, { contains: 5 }, { contains: null },
       { claims: 'yes' }, { claims: 1 }, { claims: 0 }, { claims: null }, { claims: {} },
+      { open: 'yes' }, { open: 1 }, { open: 0 }, { open: null }, { open: {} },
+      { claimable: 'yes' }, { claimable: 1 }, { claimable: 0 }, { claimable: null }, { claimable: {} },
       { to: 'has space' }, { to: '' }, { to: 5 }, { to: null },
       { with: 'has space' }, { with: '' }, { with: 5 }, { with: null },
       { with: 'agent:peer' }, // --with without --to is refused like every bus --with read
@@ -138,7 +144,7 @@ describe('fleet_work_statuses reader', () => {
         provider: 'devin',
         repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
         since: 1_700_000_000_000, before: 1_900_000_000_000,
-        contains: 'worker', limit: 10, claims: true },
+        contains: 'worker', limit: 10, claims: true, open: true, claimable: true },
       { list },
     );
     expect(seen).toEqual([{
@@ -146,7 +152,7 @@ describe('fleet_work_statuses reader', () => {
       provider: 'devin',
       repo: 'ashlrai/phantom', claimKey: 'repo:ashlrai/phantom',
       since: 1_700_000_000_000, before: 1_900_000_000_000,
-      contains: 'worker', limit: 10, claims: true,
+      contains: 'worker', limit: 10, claims: true, open: true, claimable: true,
     }]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -198,6 +204,8 @@ describe('fleet_work_statuses MCP tool', () => {
         before: { type: 'string' },
         contains: { type: 'string' },
         claims: { type: 'boolean' },
+        open: { type: 'boolean' },
+        claimable: { type: 'boolean' },
         to: { type: 'string' }, with: { type: 'string' },
         priority: { type: 'string' }, tier: { type: 'string' },
         channel: { type: 'string' }, topic: { type: 'string' }, id: { type: 'string' },
@@ -217,6 +225,8 @@ describe('fleet_work_statuses MCP tool', () => {
     [{ key: 'not a key' }], [{ key: 'repo:bad' }], [{ key: 5 }],
     [{ since: 'bogus' }], [{ before: 5 }], [{ contains: '' }], [{ contains: 'x'.repeat(513) }],
     [{ claims: 'yes' }], [{ claims: 1 }], [{ claims: 0 }], [{ claims: null }], [{ claims: {} }],
+    [{ open: 'yes' }], [{ open: 1 }], [{ open: 0 }], [{ open: null }], [{ open: {} }],
+    [{ claimable: 'yes' }], [{ claimable: 1 }], [{ claimable: 0 }], [{ claimable: null }], [{ claimable: {} }],
     [{ to: 'has space' }], [{ to: 5 }], [{ with: 'agent:peer' }], [{ with: 5 }],
     [{ priority: 'P9' }], [{ priority: 1 }], [{ tier: 'bogus' }], [{ tier: 1 }],
     [{ channel: 'Bad Room' }], [{ channel: 5 }], [{ topic: 'Bad Topic' }], [{ topic: 5 }],
@@ -243,7 +253,7 @@ describe('fleet_work_statuses MCP tool', () => {
       job: 'RQ-1', owner: 'agent:worker', excludeOwner: 'agent:other', holder: 'agent:seat', status: 'running',
       repo: 'AshlrAI/Phantom', key: 'repo:ashlrai/phantom',
       since: '1800000000000', before: '2026-06-01T00:00:00.000Z',
-      contains: 'worker', limit: 7, claims: true,
+      contains: 'worker', limit: 7, claims: true, open: true, claimable: true,
       to: 'agent:worker', with: 'agent:peer', priority: 'P0', tier: 'work',
       channel: 'release', topic: 'general', id: 'post-1',
     });
@@ -252,6 +262,7 @@ describe('fleet_work_statuses MCP tool', () => {
       repo: 'ashlrai/phantom', key: 'repo:ashlrai/phantom',
       since: 1_800_000_000_000,
       before: Date.parse('2026-06-01T00:00:00.000Z'), contains: 'worker', limit: 7, claims: true,
+      open: true, claimable: true,
       to: 'agent:worker', with: 'agent:peer', priority: 'P0', tier: 'work',
       channel: 'release', topic: 'general', id: 'post-1',
     });

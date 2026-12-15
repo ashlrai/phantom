@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { cmdRouter } from '../src/cli/router.js';
+import { ROUTER_TUNE_USAGE } from '../src/cli/router-tune.js';
 import { readControllerQuality } from '../src/core/router/controller-quality.js';
 import { readOutsidePrCommunitySeats } from '../src/core/router/community-seats.js';
 import {
@@ -2665,6 +2666,33 @@ describe('phm router tune', () => {
     expect(await cmdRouter(['tune', '--bogus'])).toBe(2);
     expect(await cmdRouter(['tune', '--root', 'relative'])).toBe(2);
     expect(err).toHaveBeenCalled();
+  });
+
+  it('answers --json usage failures with the typed command envelope', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const envelope = JSON.stringify({
+      schemaVersion: 1, command: 'router tune',
+      error: { code: 'usage', message: ROUTER_TUNE_USAGE, fix: 'Run: phm router tune --help' },
+    });
+    // --json can sit after the flag that fails; tune can --apply, so the
+    // envelope carries no readOnly marker.
+    for (const args of [
+      ['tune', '--bogus', '--json'],
+      ['tune', '--root', 'relative', '--json'],
+      ['tune', '--json', '--min-sample', 'x'],
+    ]) {
+      out.mockClear(); err.mockClear();
+      expect(await cmdRouter(args), args.join(' ')).toBe(2);
+      expect(out).toHaveBeenCalledTimes(1);
+      expect(out.mock.calls[0]![0]).toBe(envelope);
+      expect(err).toHaveBeenCalledWith(ROUTER_TUNE_USAGE);
+    }
+    // Without --json the refusal stays prose on stderr with empty stdout.
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouter(['tune', '--bogus'])).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledWith(ROUTER_TUNE_USAGE);
   });
 
   it('help lists the tune usage under router --help', async () => {

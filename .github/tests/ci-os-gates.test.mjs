@@ -1,7 +1,7 @@
 import process from 'node:process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { diffNeedsOsLegs, pathIsOsSensitive } from '../scripts/ci-os-paths.mjs';
+import { diffNeedsOsLegs, diffNeedsWindowsInstall, isReleasePleaseRef, pathIsOsSensitive, pathNeedsWindowsInstall } from '../scripts/ci-os-paths.mjs';
 import { osGateDecision } from '../scripts/ci-os-gate.mjs';
 import { typecheckArgs } from '../scripts/ci-os-typecheck.mjs';
 import { Buffer } from 'node:buffer';
@@ -52,6 +52,9 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(pathIsOsSensitive('test/improve-claim-notice-state-backlog.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/verse-composer-engine-310.test.ts'), true);
   assert.equal(pathIsOsSensitive('test/pool-pace-stops.test.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/fleet/coordination.ts'), true);
+  assert.equal(pathIsOsSensitive('src/core/util/private-storage.ts'), true);
+  assert.equal(pathIsOsSensitive('test/fleet-coordination-windows-ledger.test.ts'), true);
   assert.equal(pathIsOsSensitive('package-lock.json'), true);
   assert.equal(pathIsOsSensitive('.github/workflows/ci.yml'), true);
   assert.equal(pathIsOsSensitive('.github/tests/release-train.test.mjs'), true);
@@ -59,6 +62,23 @@ test('docs and unrelated source skip the OS legs; scripts, manifests, workflows,
   assert.equal(pathIsOsSensitive('src/core/files/path-join.ts'), true);
   assert.equal(pathIsOsSensitive('desktop/src-tauri/Cargo.toml'), true);
   assert.equal(diffNeedsOsLegs(['src/cli/index.ts', '.github/workflows/ci.yml']), true);
+});
+
+test('windows install smoke follows packaging paths and release-please branches', () => {
+  assert.equal(isReleasePleaseRef('release-please--branches--master--components--phantom'), true);
+  assert.equal(isReleasePleaseRef('refs/heads/release-please--master'), true);
+  assert.equal(isReleasePleaseRef('codex-bridge/release-please--x'), false);
+  assert.equal(pathNeedsWindowsInstall('package.json'), true);
+  assert.equal(pathNeedsWindowsInstall('package-lock.json'), true);
+  assert.equal(pathNeedsWindowsInstall('bin/ashlr'), true);
+  assert.equal(pathNeedsWindowsInstall('install.ps1'), true);
+  assert.equal(pathNeedsWindowsInstall('scripts/install.ps1'), true);
+  assert.equal(pathNeedsWindowsInstall('.github/scripts/ci-install-smoke.mjs'), true);
+  assert.equal(pathNeedsWindowsInstall('release-please-config.json'), true);
+  assert.equal(pathNeedsWindowsInstall('.release-please-manifest.json'), true);
+  assert.equal(pathNeedsWindowsInstall('src/cli/index.ts'), false);
+  assert.equal(pathNeedsWindowsInstall('desktop/src-tauri/Cargo.toml'), false);
+  assert.equal(diffNeedsWindowsInstall(['docs/README.md', 'bin/phm']), true);
 });
 
 test('changing the install smoke runner selects the cross-platform install jobs', () => {

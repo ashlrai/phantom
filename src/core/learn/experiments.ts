@@ -52,9 +52,11 @@ import {
   BASELINE_VERSION_ID,
   HarnessRefusal,
   appendHarnessLedger,
+  applyHarnessPatch,
   createCandidateVersion,
   currentBaseVersion,
   decideExperimentVerdict,
+  harnessConfigDigest,
   harnessConfigDiff,
   loadHarnessState,
   mutateHarnessState,
@@ -62,6 +64,7 @@ import {
   stripExperimentInternals,
   validateHarnessHypothesis,
   type ExperimentMeta,
+  type HarnessStateV1,
 } from './harness-registry.js';
 import {
   HARNESS_ADOPTION_GATE,
@@ -600,6 +603,170 @@ export function startExperiment(req: StartExperimentRequest, opts: { now?: Date 
   });
   if (!result.ok) return { ok: false, reason: result.reason };
   return { ok: true, experimentId: result.value };
+}
+
+// ---------------------------------------------------------------------------
+// promoteOpenHypotheses — the daemon's bounded OPEN-pool drain
+// ---------------------------------------------------------------------------
+
+/**
+ * Most OPEN hypotheses one promotion pass may queue — the same "at most 3"
+ * bound `phm learn propose --apply` applies. Each queued experiment is a
+ * held-out paired A/B the idle/overnight runner drains one at a time, so a
+ * pass refills the queue without flooding it.
+ */
+export const HYPOTHESIS_PROMOTE_PER_PASS = 3;
+
+/**
+ * Promotion stops once this many experiments are queued or running. The
+ * ceiling is what keeps auto-promotion self-throttling: hypotheses arrive on
+ * every self-improvement cadence while the runner drains roughly one
+ * experiment per idle poll, so an unbounded queue would grow faster than it
+ * ever runs.
+ */
+export const HYPOTHESIS_PROMOTE_MAX_PENDING = 4;
+
+export interface PromoteHypothesisSkip {
+  id: string;
+  reason: string;
+}
+
+export interface PromoteOpenHypothesesOptions {
+  now?: Date;
+  /** Most hypotheses this pass may promote (default HYPOTHESIS_PROMOTE_PER_PASS). */
+  limit?: number;
+  /** The pass declines to attempt anything while this many experiments are queued or running (default HYPOTHESIS_PROMOTE_MAX_PENDING). */
+  maxPending?: number;
+  signal?: AbortSignal;
+  /** Test seams. */
+  start?: (req: StartExperimentRequest) => StartExperimentResult;
+  loadState?: () => HarnessStateV1;
+}
+
+export interface PromoteOpenHypothesesResult {
+  /** 'ok' = the pass ran to completion; 'error' = a call threw (bounded text in error). */
+  state: 'ok' | 'error';
+  /** queued + running experiments seen when the pass began. */
+  pending: number;
+  /** OPEN hypotheses the pass considered, oldest first. */
+  open: number;
+  promoted: { hypothesisId: string; experimentId: string }[];
+  /** startExperiment refused the hypothesis; its reason is recorded verbatim. */
+  refused: PromoteHypothesisSkip[];
+  /** The local evaluator cannot exercise the patch — never attempted (startExperiment would refuse it the same way every pass). */
+  unexercisable: PromoteHypothesisSkip[];
+  /** The same (base, candidate config) is already queued or running under another hypothesis — the claim is under test, the OPEN row is pool residue. */
+  alreadyQueued: PromoteHypothesisSkip[];
+  /** The same (base, candidate config) already ran to a 'done' verdict on this task set — the recorded answer stands, only a different patch is a new experiment. */
+  alreadyTested: PromoteHypothesisSkip[];
+  /** Set when the pass declined to attempt anything (the pending ceiling was already reached, or the limit was 0). */
+  reason?: string;
+  /** Bounded error text when state is 'error'. */
+  error?: string;
+}
+
+/**
+ * Promote OPEN registry hypotheses into the experiment queue, oldest first,
+ * as 'daemon' — the same queue-only, never-adopts, never-spends step `phm
+ * learn propose --apply` performs, run on the daemon's self-improvement
+ * cadence so hypotheses the automated producers record (learn-propose's
+ * `loop-*`, the reflection cycle's `tuning-*`, insight sweeps) reach the
+ * paired held-out A/B without a human or the Leader's memo-carried
+ * experiment.start (which can only ever name `hyp-*` ids).
+ *
+ * Bounded twice over: at most `limit` promotions per pass, and no attempt at
+ * all while `maxPending` experiments are already queued or running. The
+ * runner's own idle/overnight window and fleet-busy slot cap still decide
+ * when the queued work actually executes; the adoption gate is unchanged.
+ *
+ * Honest buckets, never a guessed zero: a hypothesis whose patch the local
+ * evaluator cannot exercise is counted `unexercisable` (it stays OPEN — a
+ * different executor could still run it), one whose identical candidate
+ * config is already queued or running counts `alreadyQueued`, and one whose
+ * config already measured a 'done' verdict on the held-out task set counts
+ * `alreadyTested` (failed and cancelled runs stay re-queueable, matching
+ * startExperiment). Only the remainder reaches startExperiment; its refusals
+ * are recorded verbatim. Never throws.
+ */
+export function promoteOpenHypotheses(opts: PromoteOpenHypothesesOptions = {}): PromoteOpenHypothesesResult {
+  const limit = Math.max(0, opts.limit ?? HYPOTHESIS_PROMOTE_PER_PASS);
+  const maxPending = Math.max(1, opts.maxPending ?? HYPOTHESIS_PROMOTE_MAX_PENDING);
+  const start = opts.start ?? startExperiment;
+  const load = opts.loadState ?? loadHarnessState;
+  const result = (extra: Partial<PromoteOpenHypothesesResult> = {}): PromoteOpenHypothesesResult => ({
+    state: 'ok', pending: 0, open: 0, promoted: [], refused: [], unexercisable: [], alreadyQueued: [], alreadyTested: [],
+    ...extra,
+  });
+  try {
+    const state = load();
+    const versionById = new Map(state.versions.map((v) => [v.id, v]));
+    const pendingExperiments = state.experiments.filter((e) => e.status === 'queued' || e.status === 'running');
+    const open = [...state.hypotheses].sort(
+      (a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id),
+    );
+    const out = result({ pending: pendingExperiments.length, open: open.length });
+    if (out.pending >= maxPending) {
+      out.reason = `${out.pending} experiment(s) already queued or running (ceiling ${maxPending}); promotion waits for the runner to drain`;
+      return out;
+    }
+    // The ceiling bounds the queue AFTER the pass too: promotions may not
+    // carry pending past maxPending even when the pass started below it.
+    const effectiveLimit = Math.min(limit, maxPending - out.pending);
+    if (open.length === 0 || effectiveLimit === 0) return out;
+    const base = currentBaseVersion(state);
+    // (parent version, config digest) identifies the exact A/B question a
+    // candidate asks — the same granularity startExperiment's pending and
+    // settled checks apply, flattened to a string key.
+    const keyOfVersion = (versionId: string): string | null => {
+      const v = versionById.get(versionId);
+      return v === undefined ? null : `${v.parentId} ${v.configDigest}`;
+    };
+    const queuedKeys = new Map<string, string>();
+    for (const e of pendingExperiments) {
+      const key = keyOfVersion(e.candidateVersionId);
+      if (key !== null && !queuedKeys.has(key)) queuedKeys.set(key, e.id);
+    }
+    const taskSetNow = taskSetDigest(HELD_OUT_TASKS);
+    const testedKeys = new Map<string, { id: string; verdict: ExperimentVerdict | null }>();
+    for (const e of state.experiments) {
+      if (e.status !== 'done' || e.taskSet.digest !== taskSetNow) continue;
+      const key = keyOfVersion(e.candidateVersionId);
+      if (key !== null && !testedKeys.has(key)) testedKeys.set(key, { id: e.id, verdict: e.verdict });
+    }
+    for (const h of open) {
+      if (opts.signal?.aborted || out.promoted.length >= effectiveLimit) break;
+      const candConfig = applyHarnessPatch(base.config, h.patch);
+      const candKey = `${base.id} ${harnessConfigDigest(candConfig)}`;
+      const queued = queuedKeys.get(candKey);
+      if (queued !== undefined) {
+        out.alreadyQueued.push({ id: h.id, reason: `the same candidate config is already queued or running as ${queued}` });
+        continue;
+      }
+      const tested = testedKeys.get(candKey);
+      if (tested !== undefined) {
+        out.alreadyTested.push({ id: h.id, reason: `the same candidate config already ran to a verdict as ${tested.id} (${tested.verdict ?? 'unrecorded'}) on this task set` });
+        continue;
+      }
+      const why = unexercisableReason(base.config, candConfig, LOCAL_EVAL_EXERCISABLE);
+      if (why !== null) {
+        out.unexercisable.push({ id: h.id, reason: why });
+        continue;
+      }
+      const res = start({ hypothesis: h, requestedBy: 'daemon' }, { now: opts.now });
+      if (res.ok) {
+        out.promoted.push({ hypothesisId: h.id, experimentId: res.experimentId });
+        queuedKeys.set(candKey, res.experimentId);
+      } else {
+        out.refused.push({ id: h.id, reason: res.reason });
+      }
+    }
+    return out;
+  } catch (err) {
+    return {
+      ...result(), state: 'error',
+      error: err instanceof Error ? err.message.slice(0, 200) : 'hypothesis promotion failed',
+    };
+  }
 }
 
 /**

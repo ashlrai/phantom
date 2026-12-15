@@ -23,6 +23,7 @@ import {
   listRouterModels,
   planRoutedCompletion,
   routedComplete,
+  type RoutedCompletionRequest,
   type RoutedCompletionResult,
   type RouterGatewayDeps,
 } from '../src/core/router-gateway/complete.js';
@@ -43,6 +44,7 @@ import type { VerseSeat } from '../src/core/verse/types.js';
 import type { AshlrConfig } from '../src/core/types.js';
 import type { VerifiedModelRegistryEntry } from '../src/core/fleet/model-verify.js';
 import { makePolicy } from './helpers/leader-310b-fakes.js';
+import { cmdRouterGateway, cmdRunRouted, ROUTER_GATEWAY_USAGE } from '../src/cli/router-gateway.js';
 
 const NOW = Date.parse('2026-09-24T12:00:00.000Z');
 const OBSERVED = new Date(NOW - 60_000).toISOString();
@@ -344,7 +346,7 @@ describe('loopback endpoint', () => {
     decision: null, attempts: [], elapsedMs: 1,
   });
 
-  async function start(complete = async () => okResult('pong'), maxConcurrent = 4): Promise<{ token: string; port: number }> {
+  async function start(complete: (req: RoutedCompletionRequest) => Promise<RoutedCompletionResult> = async () => okResult('pong'), maxConcurrent = 4): Promise<{ token: string; port: number }> {
     dir = mkdtempSync(join(tmpdir(), 'router-token-'));
     const token = ensureRouterGatewayToken(join(dir, 'router', 'token'));
     running = await startRouterGatewayServer({
@@ -458,5 +460,44 @@ describe('production wiring', () => {
     expect(typeof loadRouterGatewayDeps).toBe('function');
     expect(typeof planViaRouter).toBe('function');
     expect(typeof serveRouterGateway).toBe('function');
+  });
+});
+
+describe('router gateway CLI usage failures', () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+  const envelope = (command: string, readOnly: boolean | undefined, message: string) => JSON.stringify({
+    schemaVersion: 1, command, ...(readOnly ? { readOnly: true } : {}),
+    error: { code: 'usage', message: `${message}\n${ROUTER_GATEWAY_USAGE}`, fix: `Run: phm ${command} --help` },
+  });
+
+  it('answers --json usage failures with the typed command envelope', async () => {
+    const out = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const err = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    // --json can sit after the flag that fails; every gateway verb accepts
+    // it, so every refusal answers with the standard command envelope.
+    expect(await cmdRouterGateway(['models', '--bogus', '--json'])).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router models', true, 'Unknown flag --bogus.'));
+    expect(err).toHaveBeenLastCalledWith(expect.stringContaining('Unknown flag --bogus.'));
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouterGateway(['pick', '--json'])).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router pick', true, 'pick needs --model.'));
+    out.mockClear(); err.mockClear();
+    // serve binds a port and config can --init, so their envelopes carry no
+    // readOnly marker.
+    expect(await cmdRouterGateway(['serve', '--port', '80', '--json'])).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router serve', undefined, '--port needs a number from 1024 to 65535.'));
+    out.mockClear(); err.mockClear();
+    expect(await cmdRouterGateway(['config', 'stray', '--json'])).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('router config', undefined, 'Unexpected argument.'));
+    out.mockClear(); err.mockClear();
+    // The routed run path shares the refusal; it calls models, so no marker.
+    expect(await cmdRunRouted(['--model', 'auto', '--bogus', '--json'])).toBe(2);
+    expect(out).toHaveBeenLastCalledWith(envelope('run', undefined, 'Unknown flag --bogus.'));
+    expect(String(out.mock.calls.at(-1)![0])).toContain('Run: phm run --help');
+    out.mockClear(); err.mockClear();
+    // Without --json the refusal stays prose on stderr with empty stdout.
+    expect(await cmdRouterGateway(['models', '--bogus'])).toBe(2);
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalled();
   });
 });

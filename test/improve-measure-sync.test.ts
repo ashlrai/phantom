@@ -45,7 +45,7 @@ const write = (...events: LedgerEvent[]) => { for (const e of events) appendLedg
 
 const snap = (over: Partial<PrSnapshot> = {}): PrSnapshot => ({
   number: 5, state: 'OPEN', isDraft: false, isCrossRepository: false,
-  headRefName: 'improve/x', headRefOid: HEAD1, baseRefName: 'master', checks: [], ...over,
+  headRefName: 'improve/x', headRefOid: HEAD1, baseRefName: 'master', checks: [], mergeCommitOid: null, ...over,
 });
 
 const sync = (deps: Parameters<typeof syncImproveMeasurements>[0] = {}) =>
@@ -115,6 +115,38 @@ describe('syncImproveMeasurements', () => {
     for (const e of unknowns().slice(2)) appendLedger(e, { path: ledgerPath, now: staleAt });
     const stale = await sync();
     expect(stale).toMatchObject({ measured: 1, appended: 2 });
+  });
+
+  it('records the merge a MERGED PR facts read proves, once, without revising evidence', async () => {
+    const MERGE = 'd'.repeat(40);
+    write(...reg('1111111111'), ...reg('2222222222', 6));
+    // 2222222222 already carries a merged observation: the pass must not append another.
+    write({ type: 'observed', proposalId: '2222222222', observation: 'merged', sha: 'e'.repeat(40) });
+    const res = await sync({
+      readPr: (repository, number) => snap({ state: 'MERGED', mergeCommitOid: MERGE, number }),
+    });
+    expect(res).toMatchObject({ observed: 1, measured: 2, appended: 4, looked: 2 });
+    const observed = records().filter((r): r is LedgerRecord & { type: 'observed' } => r.type === 'observed');
+    expect(observed).toEqual([
+      expect.objectContaining({ proposalId: '2222222222', observation: 'merged', sha: 'e'.repeat(40) }),
+      expect.objectContaining({ proposalId: '1111111111', observation: 'merged', sha: MERGE }),
+    ]);
+    expect(scoreOutcomes(records()).find((o) => o.proposalId === '1111111111')?.merged?.sha).toBe(MERGE);
+    // A second pass over unchanged evidence appends nothing.
+    const second = await sync({ readPr: () => snap({ state: 'MERGED', mergeCommitOid: MERGE }) });
+    expect(second).toMatchObject({ observed: 0, appended: 0 });
+  });
+
+  it('records no merge observation without a usable mergeCommit oid', async () => {
+    write(...reg('1111111111'), ...reg('2222222222', 6), ...reg('3333333333', 7));
+    const oids = [null, 'not-a-sha', 'E'.repeat(40)];
+    const res = await sync({
+      readPr: (_repository, number) => snap({ state: 'MERGED', mergeCommitOid: oids[number - 5] ?? null, number }),
+      maxPerPass: 3,
+    });
+    expect(res.observed).toBe(0);
+    expect(res.looked).toBe(3);
+    expect(records().filter((r) => r.type === 'observed')).toEqual([]);
   });
 
   it('honours the per-pass proposal and lookup bounds', async () => {

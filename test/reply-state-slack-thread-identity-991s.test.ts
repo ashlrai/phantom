@@ -32,7 +32,7 @@ describe('Slack reply thread identity', { timeout: 60_000 }, () => {
     ['slack:TFAKE:CFAKE:000123.4500', 'TFAKE/CFAKE/123.45'],
     ['TFAKE/CFAKE/000000.000', 'slack:TFAKE:CFAKE:0.0'],
     ['TFAKE/CFAKE/9007199254740993.100', 'TFAKE/CFAKE/09007199254740993.1'],
-  ])('retains the first claim across equivalent references and clock rollback', (first, repeat) => {
+  ])('retains the first claim across equivalent references and clock rollback (row %#)', (first, repeat) => {
     post('fake-first', first);
     expect(mutateBusWorkClaim({ action: 'acquire', id: 'fake-first', owner: 'fake-owner', leaseMs: 600_000, root }).status).toBe('acquired');
     post('fake-repeat', repeat, {}, now - 1000);

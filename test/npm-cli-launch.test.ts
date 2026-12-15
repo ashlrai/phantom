@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -57,7 +57,10 @@ describe('shell-free npm CLI launch', () => {
   it('uses only the npm CLI rooted in the active Node toolchain', () => {
     const launch = resolveNpmCliLaunch();
     expect(launch.command).toBe(process.execPath);
-    expect(launch.npmCliPath).toBe(realpathSync(process.env['npm_execpath']!));
+    // npm_execpath is only set when vitest is started through npm or pnpm.
+    const execpath = process.env['npm_execpath'];
+    if (execpath === undefined) expect(basename(launch.npmCliPath)).toBe('npm-cli.js');
+    else expect(launch.npmCliPath).toBe(realpathSync(execpath));
     closeLaunch(launch);
 
     const fixtureRoot = realpathSync(mkdtempSync(join(tmpdir(), 'ashlr-npm-cli-')));

@@ -56,6 +56,7 @@ class NativePressureBoundary(unittest.TestCase):
                 "allowed('Darwin', lambda _: open(__import__('os').path.expanduser('~/fresh-pressure')).read())")
             fixture_helper = run / 'bin/host_pressure_admission.py'
             fixture_helper.write_text(helper)
+            (run / 'bin/job_process_group.py').write_bytes((HERE / 'job_process_group.py').read_bytes())
             (run / 'bin/host_session_observation.py').write_bytes((HERE / 'host_session_observation.py').read_bytes())
             actual_hash = hashlib.sha256((HERE / 'host_pressure_admission.py').read_bytes()).hexdigest()
             fixture_hash = hashlib.sha256(fixture_helper.read_bytes()).hexdigest()

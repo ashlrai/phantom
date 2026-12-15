@@ -6,6 +6,7 @@ export type ReleaseCheckState = 'pass' | 'fail' | 'pending' | 'skipped';
 export interface ReleaseCheck { name: string; state: ReleaseCheckState; url: string | null }
 export interface ReleasePr {
   number: number; title: string; url: string; version: string | null;
+  headSha?: string;
   openedAt: string; updatedAt: string; mergeable: string | null;
   checks: ReleaseCheck[]; failing: string[]; pending: number; blocked: boolean; summary: string;
 }
@@ -44,6 +45,7 @@ export const releasePrQuery: QueryDef<ReleasePrResult> = {
       if (!isReleasePrData(data)) throw new Error('Invalid release PR response');
       // Optional fields from newer servers must never invalidate the base response.
       for (const repo of data.repos) {
+        if (repo.pr && (typeof repo.pr.headSha !== 'string' || !/^[0-9a-f]{40}$/.test(repo.pr.headSha))) delete repo.pr.headSha;
         if (repo.treeVersion !== null && !parseReleaseVersion(repo.treeVersion)) delete repo.treeVersion;
         if (!['match', 'downgrade', 'ahead', 'unknown'].includes(repo.versionVerdict ?? '')) delete repo.versionVerdict;
       }

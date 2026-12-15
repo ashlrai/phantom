@@ -89,13 +89,13 @@ const clip = (text: string, max = 160): string => scrubSecrets(text).replace(/\s
 const TITLE_MAX = 80;
 
 /** `RQ-GIFTOPENN21SQ8` -> "Giftopen": the id without its prefix and batch suffix, in plain letters. */
-export function plainBetName(id: string): string {
+function plainBetName(id: string): string {
   const core = id.replace(/^RQ-/i, '').replace(/N\d+[A-Z]Q8$/i, '').replace(/[-_]+/g, ' ').trim() || id;
   return core.charAt(0).toUpperCase() + core.slice(1).toLowerCase();
 }
 
 /** Titles of the leader's queue lines by id: the text after "src=leader):" up to " Prompt:" or the first ". ". */
-export function queueTitles(queue: string | null): Map<string, string> {
+function queueTitles(queue: string | null): Map<string, string> {
   const titles = new Map<string, string>();
   for (const line of (queue ?? '').split(/\r?\n/)) {
     const m = /(?:^|\s)([A-Za-z0-9][A-Za-z0-9._-]*)\s+\([^)]*\bsrc=leader\b[^)]*\):\s*(.*)$/.exec(line);
@@ -110,7 +110,7 @@ export function queueTitles(queue: string | null): Map<string, string> {
 }
 
 /** First bullet under a "Bottlenecks" heading of VISION.md; null when there is none. */
-export function firstBottleneck(vision: string): string | null {
+function firstBottleneck(vision: string): string | null {
   let inside = false;
   for (const line of vision.split(/\r?\n/)) {
     if (/^\s*(?:#{1,6}\s*|\*\*)bottlenecks?\b/i.test(line)) { inside = true; continue; }
@@ -138,7 +138,7 @@ function bottleneckSection(vision: string | null | undefined): LeaderBriefV1['bo
 const RESULT_OF: Record<LeaderBetStage, BriefJobResult> = { queued: 'queued', running: 'running', pr_open: 'published', merged: 'published', empty: 'no_change', ended: 'ended_no_result' };
 
 /** Ids of the leader jobs that ended with no change inside the window, so the caller reads only their notes. */
-export function noChangeIds(queue: string | null, ledger: string | null, now: number, hours: number, evidence?: LeaderRunEvidence): string[] {
+function noChangeIds(queue: string | null, ledger: string | null, now: number, hours: number, evidence?: LeaderRunEvidence): string[] {
   return leaderBets(queue, ledger, now, hours, evidence).batches.flatMap(b => b.bets).filter(b => b.stage === 'empty').map(b => b.id);
 }
 
@@ -190,7 +190,7 @@ function gapsSection(report: JobGapsReport | null): LeaderBriefV1['gaps'] {
 const count = (rows: BriefJob[], r: BriefJobResult): number => rows.filter(j => j.result === r).length;
 
 /** Pure: assemble the brief from already-read sources. */
-export function buildJobBrief(i: JobBriefInputs): LeaderBriefV1 {
+function buildJobBrief(i: JobBriefInputs): LeaderBriefV1 {
   const jobs = jobsSection(i);
   const { lanes, admission } = statusSections(i.status);
   const pools: LeaderBriefV1['pools'] = i.pools

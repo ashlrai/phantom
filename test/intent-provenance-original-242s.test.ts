@@ -46,7 +46,7 @@ async function writeNative(dir: string, name: string, ledger: unknown): Promise<
   return file;
 }
 
-describe('intent provenance completeness on import', () => {
+describe('intent provenance completeness on import [intent-provenance-original-242s]', () => {
   it('a complete copy upgrades a partial provenance row without clearing the item flag or metadata', async () => {
     const partialFile = await writeNative(root, 'partial.json', nativeLedger([
       nativeItem('first', 'RQ-PROV-UPGRADE-1', [prov('copy-a', true)], {

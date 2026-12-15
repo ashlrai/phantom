@@ -27,7 +27,7 @@ const FIXTURE = `# Changelog
 const dirs: string[] = [];
 afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-describe('changelogSection', () => {
+describe('changelogSection [changelog-read-11]', () => {
   it('returns only the requested version, links reduced to text, refs stripped', () => {
     expect(changelogSection(FIXTURE, '3.30.28')).toEqual([
       'verse: show release notes in the card',
@@ -65,7 +65,7 @@ describe('changelogSection', () => {
   });
 });
 
-describe('readInstalledChangelog', () => {
+describe('readInstalledChangelog [changelog-read-11]', () => {
   it('reads CHANGELOG.md from the root; missing file or version is null', () => {
     const root = mkdtempSync(join(tmpdir(), 'changelog-11-'));
     dirs.push(root);
@@ -76,7 +76,7 @@ describe('readInstalledChangelog', () => {
   });
 });
 
-describe('GET /api/verse/whats-new', () => {
+describe('GET /api/verse/whats-new [changelog-read-11]', () => {
   function call(url: string, method = 'GET', read: (v: string) => string[] | null = () => ['a']) {
     const res = { writeHead: vi.fn(), end: vi.fn(), setHeader: vi.fn(), statusCode: 0 } as unknown as ServerResponse;
     const handled = handleWhatsNewApi({ url } as IncomingMessage, res, '/api/verse/whats-new', method, read);

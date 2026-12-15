@@ -10,7 +10,8 @@ Phantom (`@ashlr/phantom`, source repository `ashlrai/phantom`, formerly `ashlr-
 contributors take the same path as the fleet: one focused branch pushed to a
 fork, local checks run once, a pull request, and the one required check,
 `Merge Gate`. [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md)
-walks that path from clone to auto-merge; agents also follow
+walks that path from clone to auto-merge and opens with a
+"First PR in 10 minutes" short version; agents also follow
 [AGENTS.md](AGENTS.md). This guide holds the full conventions behind it.
 
 **New to the project?** Everyone here — contributors and agents alike — works
@@ -108,6 +109,17 @@ full walkthrough and recovery steps.
    surfaces) also need the owner's review. If authority drift fails, run
    `npm run authority:regen` and list each new Tier-1 root in the pull
    request body.
+
+### Agent-native merge standard
+
+Ordinary pull requests have no human merge gate. Every pull request enables
+auto-merge and lands through the merge queue. The queue stays under five
+minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and
+affected-only tests, including Windows. The full suite runs nightly and is
+required on release pull requests. A red push to master opens an auto-revert
+pull request on `revert/<sha>` that uses the same queue and the same required
+checks. Signing, notarization, the updater, the release workflow, and the ban
+on history rewrite are unchanged.
 
 Changes that weaken a [safety invariant](#safety-invariants-contributors-must-never-weaken)
 are refused regardless of who opens them.

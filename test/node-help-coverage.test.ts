@@ -13,6 +13,7 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 
 import { AGENT_COMMANDS, cmdHelp, HELP_ENTRIES, searchHelpEntries } from '../src/cli/help.js';
+import { NODE_CAPACITY_USAGE } from '../src/cli/node-capacity.js';
 import { NODE_FLEET_USAGE, NODE_FLEET_VERBS } from '../src/cli/node-fleet-usage.js';
 import { NODE_FLEET_FLAGS } from '../src/core/drive/nodes/commands.js';
 
@@ -161,5 +162,45 @@ describe('fleet usage synopsis covers the accepted flag set', () => {
       const rejected = [...named].filter(flag => !acceptedFlags(verb).has(flag));
       expect(rejected, `'phm node ${verb}' usage line names ${rejected.join(', ')}, which the verb rejects`).toEqual([]);
     }
+  });
+});
+
+describe('node route catalog rows name the accepted flag set', () => {
+  // `phm node route` is an extra verb: its canonical usage lives in
+  // NODE_CAPACITY_USAGE, outside the NODE_FLEET_USAGE table the synopsis
+  // tests above pin, so its two catalog rows drifted — they named
+  // --outcomes-ledger while omitting --outcomes entirely. Both registries
+  // must name every flag the route parser accepts and none it rejects.
+  const routeSynopsis = NODE_CAPACITY_USAGE.split('\n').map(line => line.trim())
+    .find(line => line.startsWith('phm node route '));
+  const namedFlags = (text: string): Set<string> => new Set(text.match(/--[a-z][a-z0-9-]*/g) ?? []);
+  const canonical = namedFlags(routeSynopsis ?? '');
+  // AGENT_COMMANDS nests self-update after the route synopsis behind a '|' —
+  // the inner (--capacity|--capacity-dir) alternation never spells 'phm node',
+  // so slicing at the self-update command keeps only route's flags.
+  const catalogRows: ReadonlyArray<readonly [string, string]> = [
+    ['AGENT_COMMANDS', (AGENT_COMMANDS.find(e => e.usage.startsWith('phm node route '))?.usage ?? '')
+      .slice(0, (AGENT_COMMANDS.find(e => e.usage.startsWith('phm node route '))?.usage ?? '').indexOf('phm node self-update'))],
+    ['HELP_ENTRIES', HELP_ENTRIES.find(e => e.cmd.startsWith('node route '))?.cmd ?? ''],
+  ];
+
+  it('finds the canonical synopsis and both catalog rows', () => {
+    expect(routeSynopsis, 'NODE_CAPACITY_USAGE has no route synopsis line').toBeDefined();
+    expect(canonical.size).toBeGreaterThan(0);
+    for (const [label, text] of catalogRows) {
+      expect(text.length, `${label} has no node route row`).toBeGreaterThan(0);
+    }
+  });
+
+  it.each(catalogRows)('%s names every flag route accepts', (_label, text) => {
+    const named = namedFlags(text);
+    const missing = [...canonical].filter(flag => !named.has(flag));
+    expect(missing, `the row accepts ${missing.join(', ')} nowhere — an agent reading it cannot discover the flag`).toEqual([]);
+  });
+
+  it.each(catalogRows)('%s names no flag route rejects', (_label, text) => {
+    const named = namedFlags(text);
+    const rejected = [...named].filter(flag => !canonical.has(flag));
+    expect(rejected, `the row names ${rejected.join(', ')}, which route rejects`).toEqual([]);
   });
 });

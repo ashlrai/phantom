@@ -61,7 +61,7 @@ describe('batch filename identity', () => {
     ['--batch', 'RQ-EXAMPLE-1.md', '--job-id', 'RQ-EXAMPLE-1', '--identity-from-filename'],
     ['--batch', 'RQ-EXAMPLE-1.md', '--identity-from-filename', '--identity-from-filename'],
     ['--batch', '-', '--identity-from-filename'],
-  ])('rejects incompatible flags before I/O: %j', async (...args) => {
+  ])('rejects incompatible flags before I/O: %j (row %#)', async (...args) => {
     const h = harness();
     expect(await cmdFleetJobPrecheck(args, h.deps)).toBe(2);
     expect(h.readFile).not.toHaveBeenCalled();

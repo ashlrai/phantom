@@ -59,7 +59,7 @@ phm desktop install --upgrade                       # dry-run plan, default
 phm authority stop --json                           # engage Stop and drain work
 phm desktop install --upgrade --apply               # fresh inspection and switch
 phm desktop install --upgrade --require-app         # require a verified existing app
-phm desktop install --upgrade --to 3.30.35           # select a qualified version
+phm desktop install --upgrade --to 4.0.0                # select a qualified version
 phm desktop install --rollback                     # inspect journaled previous CLI
 phm desktop install --rollback --apply              # explicitly switch back
 ```
@@ -155,7 +155,7 @@ For routine drift detection, `node scripts/sync-candidate-version.mjs --check`
 uses the root package version as the expected value; writing still requires an
 explicit version.
 
-This source tree targets version 3.30.137; check canonical release availability and exact matching assets before installation.
+This source tree targets version 4.0.1; check canonical release availability and exact matching assets before installation.
 
 Canonical releases use `ashlrai/phantom` and `@ashlr/phantom`.
 Its fixed discovery endpoint is

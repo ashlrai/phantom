@@ -111,7 +111,7 @@ describe('fleet review-take CLI', () => {
     [...args, '--unknown'], [...args, '--root', 'relative'], [...args, '--root'],
     [...args, '--limit', '501'], [...args, '--limit', '0'], ['--agent', 'bad name'],
     [...args, '--json', '--json'], [...args, '--agent', 'agent-two'],
-  ])('returns 2 with stderr usage and no reads or writes for bad arguments %j', async (...badArgs) => {
+  ])('returns 2 with stderr usage and no reads or writes for bad arguments %j (row %#)', async (...badArgs) => {
     const gh = vi.fn(deps().gh!);
     const claimWriter = vi.fn(deps().claim!);
     const result = await run(badArgs, { gh, claim: claimWriter });

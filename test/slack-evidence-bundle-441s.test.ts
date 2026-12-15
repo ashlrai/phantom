@@ -54,7 +54,7 @@ it.each([
 
 it.each([[], ['--json'], ['--thread'], ['--thread', 'invalid', '--json'], ['--thread', thread],
   ['--thread', thread, '--json', '--unknown'], ['--thread', thread, '--thread', thread, '--json'],
-  ['--thread', thread, '--json', '--json']])('rejects invalid arguments %j', async (...args) => {
+  ['--thread', thread, '--json', '--json']])('rejects invalid arguments %j (row %#)', async (...args) => {
   const log = vi.spyOn(console, 'log').mockImplementation(() => {});
   expect(await cmdFleetSlackEvidence(args, fixture())).toBe(2);
   expect(log).toHaveBeenCalledOnce();

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { JOB_IN_FLIGHT, readReadyInflight } from '../src/core/fleet/ready-inflight.js';
 import { currentUnfed } from '../src/core/fleet/unfed-capacity.js';
@@ -9,7 +10,7 @@ const NOW_MS = Date.parse('2026-12-08T12:00:00Z');
 const READY = 'RQ-T-9\tphantom\tdevin\tmid\t/runs/queue/prompts/RQ-T-9.md\n'
   + 'RQ-T-10\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-T-10.md\n';
 const ROOT = '/runs';
-const PUBLISH = (job: string) => `${ROOT}/${job}.publish`;
+const PUBLISH = (job: string) => join(ROOT, `${job}.publish`);
 
 const io = (files: Record<string, string> = {}) => ({
   readText: async (path: string) => files[path] ?? null,

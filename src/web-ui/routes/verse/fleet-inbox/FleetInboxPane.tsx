@@ -149,8 +149,8 @@ export function FleetInboxPane({ visible, host }: PaneProps) {
             setDraftStatus('You have an unsent draft; the fix draft was not applied.');
             return;
           }
-          const { closeVerseOverlay, setVerseSection } = await import('../verse-ui-store.js');
-          const { setFocusMode } = await import('../shell/focus-mode.js');
+          const { closeVerseOverlay, setVerseSection } = await import('../verse-ui-store-lazy.js');
+          const { setFocusMode } = await import('../shell/focus-mode-lazy.js');
           setDraftStatus(''); closeVerseOverlay(); setFocusMode(false); setVerseSection('chat'); openDockPane('fleet-queue');
         }}>Draft job</Button>}
         {canResend(entry) && <Button size="sm" variant="ghost" aria-label={`Resend order from ${entry.at.slice(11)}`} onClick={() => openInterjectDialog({ prefill: resendPrefill(entry) })}>Resend</Button>}

@@ -113,7 +113,7 @@ describe('chief-of-staff read-only CLI', () => {
     expect(result.code).toBe(0); expect(JSON.parse(result.out).schema).toBe('fleet.chief-of-staff.v1');
     expect((await run(['--snapshot', 'input.json', '--brief'], files)).out).toContain('# Fleet chief of staff');
   });
-  it.each([['--apply'], ['--merge'], ['--json', '--brief'], ['--snapshot'], ['--snapshot', '--json'], ['--json', '--json']])('rejects unsupported flags before IO: %j', async (...args) => {
+  it.each([['--apply'], ['--merge'], ['--json', '--brief'], ['--snapshot'], ['--snapshot', '--json'], ['--json', '--json']])('rejects unsupported flags before IO: %j (row %#)', async (...args) => {
     const result = await run(args, {}); expect(result.code).toBe(2); expect(result.read).not.toHaveBeenCalled();
   });
   it('projects real dispatcher columns without reading prompt paths', async () => {
