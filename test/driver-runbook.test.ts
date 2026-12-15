@@ -9,9 +9,9 @@ const cli = readFileSync('src/cli/index.ts', 'utf8');
 describe('driver runbook operating boundary', () => {
   it('checks the source-only runbook and its incoming navigation offline', () => {
     expect(checkDocumentation({ root: process.cwd(), entrypoints: [
-      'docs/DRIVER.md', 'docs/README.md',
+      'docs/DRIVER.md', 'AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/README.md',
     ] })).toMatchObject({ ok: true, errors: [], externalRequests: 0 });
-    for (const path of ['docs/README.md']) {
+    for (const path of ['AGENTS.md', 'docs/ARCHITECTURE.md', 'docs/README.md']) {
       expect(readFileSync(path, 'utf8')).toMatch(/\]\([^\n)]*\bDRIVER\.md\)/);
     }
   });
