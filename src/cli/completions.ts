@@ -53,6 +53,8 @@ export const TOP_LEVEL_COMMANDS: string[] = [
   'wiki',
   // 3.15 versioned playbooks.
   'playbook',
+  // Code mode: compiled, replayable job scripts.
+  'codemode',
   // receipt.v1: `receipt` is the same as `fleet receipt`.
   'receipt',
   // Shared task board: `bus` is the same as `fleet bus`.
@@ -290,6 +292,8 @@ const SUBCOMMANDS: Record<string, string[]> = {
   devin: ['connect', 'disconnect', 'seat', 'enable', 'disable', 'fleet', 'status', 'launch', 'list', 'refresh', 'message', 'budget', 'bus', 'land', 'autoland', 'review', 'signals', 'help'],
   // Mirror the verb switch in src/cli/playbook.ts (runPlaybookCli).
   playbook: ['list', 'show', 'new', 'edit', 'run', 'help'],
+  // Mirror the verb switch in src/cli/codemode.ts (runCodemodeCli).
+  codemode: ['status', 'compile', 'replay', 'savings', 'candidates', 'help'],
   // Mirror the verb switch in src/cli/automations.ts (runAutomationsCli).
   automations: ['list', 'templates', 'add', 'import', 'enable', 'disable', 'remove', 'fire', 'help'],
   // Mirror the verb switch in src/cli/routines.ts (runRoutinesCli).

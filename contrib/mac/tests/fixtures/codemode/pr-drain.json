@@ -1,0 +1,133 @@
+{
+  "schema": "phantom.codemode-script/v1",
+  "family": "pr-drain",
+  "title": "Rebase/drain an old PR onto master",
+  "match": "^RQ-DRAIN-",
+  "params": {
+    "pr": {
+      "from": "prompt",
+      "re": "Rebase PR #([0-9]+)",
+      "required": true
+    },
+    "repo": {
+      "from": "prompt",
+      "re": "repo=([a-z0-9._-]+)",
+      "default": "phantom"
+    }
+  },
+  "steps": [
+    {
+      "id": "pr",
+      "argv": [
+        "gh",
+        "pr",
+        "view",
+        "{pr}",
+        "-R",
+        "ashlrai/{repo}",
+        "--json",
+        "state,mergedAt,closedAt,mergeStateStatus"
+      ],
+      "timeoutS": 20,
+      "parse": "json",
+      "signature": "gh pr view [0-9]+"
+    },
+    {
+      "id": "carry",
+      "argv": [
+        "gh",
+        "pr",
+        "list",
+        "-R",
+        "ashlrai/{repo}",
+        "--state",
+        "all",
+        "--limit",
+        "30",
+        "--search",
+        "{pr} in:title",
+        "--json",
+        "number,state,title"
+      ],
+      "timeoutS": 20,
+      "parse": "json",
+      "signature": "gh pr list|git log [^\\n]*--grep"
+    }
+  ],
+  "rules": [
+    {
+      "when": [
+        {
+          "step": "pr",
+          "path": "state",
+          "op": "value",
+          "test": {
+            "": {
+              "eq": "MERGED"
+            }
+          }
+        }
+      ],
+      "outcome": "noop",
+      "reason": "pr_{pr}_merged"
+    },
+    {
+      "when": [
+        {
+          "step": "carry",
+          "op": "some",
+          "where": {
+            "state": {
+              "eq": "MERGED"
+            },
+            "title": {
+              "re": "DRAIN[A-Za-z0-9-]*?{pr}([^0-9]|$)"
+            }
+          },
+          "capture": {
+            "name": "carry",
+            "field": "number"
+          }
+        }
+      ],
+      "outcome": "noop",
+      "reason": "pr_{pr}_carried_by_{carry}"
+    },
+    {
+      "when": [
+        {
+          "step": "pr",
+          "path": "state",
+          "op": "value",
+          "test": {
+            "": {
+              "eq": "CLOSED"
+            }
+          }
+        }
+      ],
+      "outcome": "noop",
+      "reason": "pr_{pr}_closed"
+    }
+  ],
+  "version": 1,
+  "sha256": "fixture",
+  "status": "promoted",
+  "compiledAt": "2026-12-15T00:00:00Z",
+  "evidence": {
+    "windowDays": 14,
+    "minRuns": 3,
+    "runs": 3,
+    "jobs": [],
+    "signatureHits": {},
+    "logsRead": 3,
+    "baseline": {
+      "runs": 19,
+      "emptyRuns": 14,
+      "medianWallS": 400,
+      "medianEmptyWallS": 265,
+      "medianEmptyTokens": 90000,
+      "tokenSamples": 5
+    }
+  }
+}

@@ -417,6 +417,15 @@ const ORPHANED_TEST_SUITES = Object.freeze([
     inputs: [/^contrib\/mac\/(?:dispatchd\.py|test_fable_metadata\.py)$/],
   },
   {
+    id: 'contrib-mac-code-mode',
+    name: 'contrib mac code mode replayer tests',
+    file: 'contrib/mac/test_code_mode.py',
+    exe: 'python3',
+    args: ['-B', 'contrib/mac/test_code_mode.py'],
+    timeout: 120,
+    inputs: [/^contrib\/mac\/(?:code_mode\.py|test_code_mode\.py)$/, /^contrib\/mac\/tests\/fixtures\/codemode\//],
+  },
+  {
     id: 'contrib-mac-launch-precheck',
     name: 'contrib mac launch precheck tests',
     file: 'contrib/mac/test_launch_precheck.py',
