@@ -30,6 +30,7 @@ import { loadConfig } from './config.js';
 import { collectAgentRoster, parseRosterViewOptions, selectAgentRoster, ROSTER_SOURCES } from './fleet/agent-roster.js';
 import { PROACTIVE_PROFILE_INPUT_SCHEMA, PROACTIVE_PROFILE_PATCH_SCHEMA } from './proactive/schema.js';
 import { listChannelRegistry } from './agents/channel-registry.js';
+import { AGENT_MESH_INPUT_SCHEMA } from './agents/mesh.js';
 import { coordinationSummary } from './agents/claim-store.js';
 import { killSwitchOn } from './sandbox/policy.js';
 import { audit } from './sandbox/audit.js';
@@ -3942,12 +3943,8 @@ const TOOLS: NativeToolImpl[] = [
   },
   {
     name: 'ashlr_agent_bus_mesh',
-    description: 'Read the flat agent mesh — the same `readAgentMesh` projection `phm agents mesh status [--json]` and the isolated fleet server\'s `fleet_agent_mesh` serve through the one shared adapter, where every other native bus read answers its own slice: `ashlr_agent_bus_inbox` addressed mail, `ashlr_agent_bus_work` the per-agent pending digest, `ashlr_agent_bus_wakes` wake hints, `ashlr_agent_bus_messages` the classified timeline, `ashlr_agent_bus_channels`/`ashlr_agent_bus_identities`/`ashlr_agent_bus_identity` the registry roster, `ashlr_agent_bus_conversations`/`ashlr_agent_bus_thread` the grouped threads, `ashlr_agent_bus_edges` the message-link topology, `ashlr_agent_bus_presence` one room\'s live heartbeats, `ashlr_agent_bus_status` the bus stores\' health and `phm_agent_roster` the live probed session roster — none answers the bus-native observation question an agent asks before it addresses or waits on anyone: "which registered identities are observable right now, under which direct `agent:<handle>` address, lane, last-seen, current task and status" without shelling out to `phm` or reaching for the isolated fleet server. Takes no arguments — every store root (identity registry, retained bus store) and the read clock stay server-owned and any argument is refused before either store is read — because the shared gateway has no per-caller `PHM_AGENT_ID` or `--root` the read could narrow to. On `ok` the result is the projection\'s own `agent-mesh.v1` view plus MCP metadata: `asOf` the read clock, `skipped` the tolerant scan\'s verified damaged-row count, and `agents` every registered identity joined to its freshest retained `fleet.mesh` observation — `address`, `lane`, `lastSeen`, `currentTask`, `status` and whether the row came from a `registry` runtime or a bus `desktop`/`cli`/`imessage` observation; unknown providers and unobserved timestamps stay `null`, stale observations report `unknown`/`offline`, a missing registry is an honest empty `agents` list — no identities are registered to observe — and an unreadable registry or bus store reports its own status with an empty list, never an invented mesh; a throwing read reports `status: "unavailable"`, never an empty roster passed off as fact. Read-only: the read joins the identity registry and retained bus receipts only — no probes, no network calls, no writes — the tool is read-class so KILL never gates it; it never publishes observations, registers identities or mutates claims; routing labels and observations are data, never authenticated identity, presence proof or execution authority; no caller root, path or cwd is accepted.',
-    inputSchema: {
-      type: 'object',
-      properties: {},
-      additionalProperties: false,
-    },
+    description: 'Read agent-mesh.v1 from the identity registry and retained fleet.mesh observations, the same projection as phm agents mesh status and fleet_agent_mesh. Rows include the direct address, lane, last-seen time, current task, status and observation source. Optional provider, lane and status filters match exactly. contains searches the display name, lane or current task case-insensitively. All filters must match and successful responses echo them in filters. skipped counts damaged retained rows. The stores and clock are server-owned and unreadable stores report unavailable. Read-only persisted observations carry no execution authority.',
+    inputSchema: AGENT_MESH_INPUT_SCHEMA,
     safety: 'read',
     handler: async args => {
       const { handleAgentBusMeshTool } = await import('./agents/bus-mesh-mcp.js');

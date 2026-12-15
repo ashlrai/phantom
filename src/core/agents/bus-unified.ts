@@ -35,7 +35,7 @@ import { scrubSecrets } from '../util/scrub.js';
 import { localWriteGate } from './send-gate.js';
 import { coordinationRowBlocks, listCoordination } from './claim-store.js';
 import { claimHolderWakeId, recordWorkStatusCoordination, signalWorkClaimHolders, WORK_TERMINAL_STATUSES } from './bus-work-status-effects.js';
-import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, claimKeysOverlap, contextBodySchema,
+import { BUS_V2_TEXT_MAX, WORK_RESULT_OUTCOMES, busBodyClaimKeyMatch, busBodyClaimKeys, busBodyKind, busBodyRepoMatch, busBodyResultOutcome, busBodyThread, busReadContains, busReadTextMatch, claimKeysOverlap, contextBodySchema,
   noteBodySchema, parseClaimKey, repoSlugSchema, wakeBodySchema, workPostBodySchema, workStatusBodySchema,
   type Participant, type WorkJob, type WorkResultOutcome } from './bus-v2-schema.js';
 import { busWorkFeedRepoKey, busWorkJobDivergedResult, formatBusWorkFeedJob, readBusWorkFeed, runtimeProvider, type BusWorkFeedJob, type BusWorkFeedReadResult } from './bus-work-feed-read.js';
@@ -1079,8 +1079,7 @@ export function busBodyFallbackSummary(body: unknown): string {
   return busFallbackClip(scrubSecrets(JSON.stringify(body) ?? 'null'));
 }
 
-/** Longest `--contains` needle the bus reads accept; the summaries it matches are already bounded far shorter. */
-export const BUS_READ_CONTAINS_MAX = 512;
+export { BUS_READ_CONTAINS_MAX, busReadContains } from './bus-v2-schema.js';
 
 /**
  * The `--contains` text search every bus read shares: a case-insensitive
@@ -1096,28 +1095,10 @@ export const BUS_READ_CONTAINS_MAX = 512;
  * and `fleet bus-follow` apply this one rule, so a `--contains` read can
  * never disagree about what names a match; protocol-v1 payloads stay opaque
  * to the summary, so payload text is not searchable on any surface.
- * `needle` arrives already normalized by `busReadContainsNeedle`.
+ * `needle` arrives already normalized by `busReadContains`.
  */
 export function busReadContainsMatch(body: unknown, needle: string): boolean {
-  return (busBodySummary(body) ?? busBodyFallbackSummary(body))
-    .toLowerCase().replace(/\s+/g, ' ').includes(needle);
-}
-
-/** The normalized form of a validated `--contains` value: lowercase, whitespace collapsed, trimmed. */
-function busReadContainsNeedle(value: string): string {
-  return value.toLowerCase().replace(/\s+/g, ' ').trim();
-}
-
-/**
- * `--contains` validation shared by every bus read: bounded non-blank free
- * text, not a label — printable content of any kind is fine. Answers the
- * normalized needle, or undefined when the filter is absent; callers report
- * `invalid` on the `null` sentinel.
- */
-export function busReadContains(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (typeof value !== 'string' || value.trim() === '' || value.length > BUS_READ_CONTAINS_MAX) return null;
-  return busReadContainsNeedle(value);
+  return busReadTextMatch(busBodySummary(body) ?? busBodyFallbackSummary(body), needle);
 }
 
 /**

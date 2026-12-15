@@ -28,7 +28,7 @@ const meshAgent = (over: Partial<MeshAgent> = {}): MeshAgent => ({
 });
 
 const okMesh = (): ReturnType<typeof readAgentMesh> => ({
-  schema: 'agent-mesh.v1', status: 'ok', asOf: 1_800_000_000_000,
+  schema: 'agent-mesh.v1', status: 'ok', asOf: 1_800_000_000_000, skipped: 0,
   agents: [
     meshAgent(),
     meshAgent({
@@ -64,11 +64,17 @@ async function callAgentMesh(client: Client, args?: Record<string, unknown>) {
 }
 
 describe('fleet_agent_mesh argument parsing', () => {
-  it('accepts only an empty argument object — every store root stays server-owned', () => {
+  it('accepts an empty argument object and all four row selectors', () => {
     expect(parseFleetAgentMeshArgs({})).toEqual({});
+    const args = { provider: 'devin', lane: 'codex', status: 'active', contains: 'BUS' };
+    expect(parseFleetAgentMeshArgs(args)).toEqual({ ...args, contains: 'bus' });
+  });
+
+  it('refuses extra keys and malformed selectors', () => {
     for (const bad of [
       { root: '/tmp/fake' }, { path: '/tmp/x' }, { cwd: '/tmp' }, { home: '/tmp' }, { runsDir: '/tmp' },
-      { agent: 'devin' }, { limit: 1 }, { extra: 1 }, { since: '1h' }, { provider: 'devin' },
+      { agent: 'devin' }, { limit: 1 }, { extra: 1 }, { since: '1h' },
+      { provider: 'nope' }, { status: 'paused' }, { lane: 'two words' }, { contains: ' ' },
     ]) expect(parseFleetAgentMeshArgs(bad)).toBeNull();
   });
 });
@@ -80,7 +86,7 @@ describe('fleet_agent_mesh reader', () => {
       seen.push([]);
       return okMesh();
     };
-    const result = await readFleetAgentMesh({ mesh });
+    const result = await readFleetAgentMesh(undefined, { mesh });
     expect(seen).toEqual([[]]);
     expect(result).toMatchObject({
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
@@ -93,12 +99,19 @@ describe('fleet_agent_mesh reader', () => {
     expect(agents[1]).toMatchObject({ agent: 'mason', source: 'registry', status: 'unknown', provider: null });
   });
 
+  it('forwards the parsed filter to the shared projection with server-owned store options', async () => {
+    const mesh = vi.fn(okMesh);
+    const args = { provider: 'devin' as const, contains: 'bus' };
+    await readFleetAgentMesh(args, { mesh });
+    expect(mesh).toHaveBeenCalledWith({}, args);
+  });
+
   it.each([
     { status: 'unavailable' as const, agents: [] },
     { status: 'retryable' as const, agents: [] },
   ])('passes a refused mesh through untouched: %j', async meshResult => {
-    const mesh = () => meshResult;
-    const result = await readFleetAgentMesh({ mesh });
+    const mesh = () => meshResult as ReturnType<typeof readAgentMesh>;
+    const result = await readFleetAgentMesh(undefined, { mesh });
     expect(result).toMatchObject({ status: meshResult.status, agents: [] });
     expect((result as { schema?: string }).schema).toBeUndefined();
     expect(result.schemaVersion).toBe(1);
@@ -106,14 +119,14 @@ describe('fleet_agent_mesh reader', () => {
 
   it('reports unavailable with an empty list when the shared read throws', async () => {
     const mesh = () => { throw new Error('store detail'); };
-    const result = await readFleetAgentMesh({ mesh });
+    const result = await readFleetAgentMesh(undefined, { mesh });
     expect(result).toMatchObject({ status: 'unavailable', agents: [] });
     expect(result.schemaVersion).toBe(1);
   });
 });
 
 describe('fleet_agent_mesh MCP tool', () => {
-  it('is advertised read-only beside the bus reads with an empty argument schema', async () => {
+  it('advertises a read-only tool with four optional row selectors', async () => {
     const client = await connect();
     const { tools } = await client.listTools();
     expect(tools.map(tool => tool.name)).toEqual([...FLEET_MCP_TOOL_NAMES]);
@@ -124,12 +137,12 @@ describe('fleet_agent_mesh MCP tool', () => {
     expect(tool?.description).toContain('no caller root, path or cwd is accepted');
     expect(tool?.inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
     expect(tool?.inputSchema.required).toBeUndefined();
-    expect(tool?.inputSchema.properties).toEqual({});
+    expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(['contains', 'lane', 'provider', 'status']);
   });
 
   it.each([
     [{ root: '/tmp/fake-root' }], [{ path: '/tmp/x' }], [{ cwd: '/tmp' }], [{ runsDir: '/tmp' }], [{ home: '/tmp' }],
-    [{ agent: 'devin' }], [{ limit: 10 }], [{ provider: 'devin' }], [{ extra: 1 }],
+    [{ agent: 'devin' }], [{ limit: 10 }], [{ provider: 'nope' }], [{ status: 'paused' }], [{ extra: 1 }],
   ])('rejects invalid arguments before invoking the reader: %j', async args => {
     const agentMesh = vi.fn();
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentMesh });
@@ -138,17 +151,18 @@ describe('fleet_agent_mesh MCP tool', () => {
     expect(agentMesh).not.toHaveBeenCalled();
   });
 
-  it('passes the empty argument object to the injected reader and returns its projection', async () => {
+  it('passes normalized filters to the injected reader and returns its projection', async () => {
+    const filters = { provider: 'devin', contains: 'work' };
     const payload = {
       schemaVersion: 1, snapshotKind: 'local-persisted', authority: 'none',
       generatedAt: '2026-01-01T00:00:00.000Z',
       schema: 'agent-mesh.v1', status: 'ok', asOf: 1_800_000_000_000,
-      agents: [meshAgent()],
+      agents: [meshAgent()], filters,
     };
     const agentMesh = vi.fn(async () => payload);
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentMesh });
-    const { parsed } = await callAgentMesh(client, {});
-    expect(agentMesh).toHaveBeenCalledWith();
+    const { parsed } = await callAgentMesh(client, { ...filters, contains: ' WORK ' });
+    expect(agentMesh).toHaveBeenCalledWith(filters);
     expect(parsed).toEqual(payload);
   });
 
@@ -156,7 +170,7 @@ describe('fleet_agent_mesh MCP tool', () => {
     const agentMesh = vi.fn(async () => ({ status: 'unavailable', agents: [] }));
     const client = await connect({ status: async () => ({}), loop: async () => ({}), agentMesh });
     const { parsed } = await callAgentMesh(client);
-    expect(agentMesh).toHaveBeenCalledWith();
+    expect(agentMesh).toHaveBeenCalledWith({});
     expect(parsed).toMatchObject({ status: 'unavailable', agents: [] });
   });
 
