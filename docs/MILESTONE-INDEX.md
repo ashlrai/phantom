@@ -29,7 +29,7 @@ hand-verified description, unless the ID also appears in §2.
 
 ## 1. What "M83–M88" numbering gap means
 
-`docs/ROADMAP-NEXT.md` (now retired, see that file) planned M83–M88 as the
+The retired `ROADMAP-NEXT` plan originally scheduled M83–M88 as the
 *next* work in June 2026. M84, M85, M86, M87, M88 all have `test/mNN.*`
 evidence in the appendix below. **M83 (Windows CI lane) has no dedicated test
 file** — it shipped as CI configuration only: `windows-latest` appears in the

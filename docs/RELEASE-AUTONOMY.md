@@ -1,6 +1,6 @@
 # Release autonomy audit
 
-The implementation is not yet wired into the top-level CLI dispatcher. Once wired, `phm release autonomy` inventories the remaining release steps and controls for the seven enrolled repositories. It reads GitHub settings and workflow evidence through `gh api` GET requests and reads the local fleet publish switch. It never changes settings, dispatches workflows, or sends messages. Authenticate `gh` with access to repository settings before running the audit. Missing permissions or incomplete evidence are reported as unknown, not as absence of a gate.
+`phm release autonomy` inventories the remaining release steps and controls for the seven enrolled repositories. It reads GitHub settings and workflow evidence through `gh api` GET requests and reads the local fleet publish switch. It never changes settings, dispatches workflows, or sends messages. Authenticate `gh` with access to repository settings before running the audit. Missing permissions or incomplete evidence are reported as unknown, not as absence of a gate.
 
 ```sh
 phm release autonomy --json

@@ -20,7 +20,7 @@ independently valid; if any one is degraded, `recordMissionObservationReceipt`
 nothing — a partial observation is never recorded as if it were complete.
 
 Signing uses the same host-shared Ed25519 provenance key as other Ashlr
-receipts (`src/core/foundry/provenance.js`, `loadOrCreateKey` /
+receipts (`src/core/foundry/provenance.ts`, `loadOrCreateKey` /
 `loadExistingProvenanceKey`). `createMissionObservationReceipt`
 (`mission-receipt.ts:830`) and `verifyMissionObservationReceipt`
 (`mission-receipt.ts:842`) both operate **read-only** against an existing

@@ -343,7 +343,6 @@ canonical release guide for required hosted qualification and publication.
 - [MILESTONE-CONTRACT — the Goal Loop runner](https://github.com/ashlrai/phantom/blob/master/docs/MILESTONE-CONTRACT.md)
 - [Offline native pool commissioning](RESOURCE-POOL-COMMISSIONING-CHECK.md)
 - [oMLX on the small Macs](https://github.com/ashlrai/phantom/blob/master/docs/OMLX-SMALL-MACS.md)
-- [Overnight Autonomous Buildout — Quality Review Findings](https://github.com/ashlrai/phantom/blob/master/docs/REVIEW-FINDINGS.md)
 - [Personal meter provenance](https://github.com/ashlrai/phantom/blob/master/docs/PERSONAL-METER-PROVENANCE.md)
 - [Phantom Secrets for enrolled repositories](https://github.com/ashlrai/phantom/blob/master/docs/SECRETS-FOR-ENROLLED-REPOS.md)
 - [Composer commands — the prompt box slash commands](https://github.com/ashlrai/phantom/blob/master/docs/COMPOSER-COMMANDS.md)
@@ -362,7 +361,6 @@ canonical release guide for required hosted qualification and publication.
 - [Reset-aware fleet scheduling](RESET-AWARE-SCHEDULING.md)
 - [Resident runtime under the operator's standing grant](RESIDENT-RUNTIME.md)
 - [Resource pacing core](https://github.com/ashlrai/phantom/blob/master/docs/resource-pacing.md)
-- [Roadmap — next milestones (RETIRED)](https://github.com/ashlrai/phantom/blob/master/docs/ROADMAP-NEXT.md)
 - [SPEC: Resource Control Plane (M250–M254)](https://github.com/ashlrai/phantom/blob/master/docs/SPEC-RESOURCE-CONTROL-PLANE.md)
 - [Seams — local-first, cloud-ready (M30)](https://github.com/ashlrai/phantom/blob/master/docs/SEAMS.md)
 - [Self-hosting Phantom](SELF-HOSTING.md)
@@ -402,7 +400,7 @@ canonical release guide for required hosted qualification and publication.
 
 - [Empty job reasons](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-EMPTIES.md): group recorded empty outcomes and review filler suggestions.
 
-[Fable 5.2 orchestration and host handoff](https://github.com/ashlrai/phantom/blob/master/docs/FABLE-ORCHESTRATOR.md)
+- [Fable 5.2 orchestration and host handoff](https://github.com/ashlrai/phantom/blob/master/docs/FABLE-ORCHESTRATOR.md)
 
 - [Typed routing decisions](https://github.com/ashlrai/phantom/blob/master/docs/ROUTING.md): local-first typed route advice, bounded schema retry and dispatcher audit records.
 
@@ -438,7 +436,7 @@ Lanes, capacity and fleet operation:
 - [Private intent ledger](https://github.com/ashlrai/phantom/blob/master/docs/INTENT.md) and [work-order proposals](https://github.com/ashlrai/phantom/blob/master/docs/WORK-ORDERS.md): how directives and structured proposals are recorded.
 - [Graph registry snapshots](https://github.com/ashlrai/phantom/blob/master/docs/GRAPH-V1.md): declared fleet relationships and seat catalogs as a `graph.v1` projection, not runtime health.
 - [Docs Radar](https://github.com/ashlrai/phantom/blob/master/docs/RADAR.md): records changes to public documentation and package metadata.
-- [Release autonomy audit](https://github.com/ashlrai/phantom/blob/master/docs/RELEASE-AUTONOMY.md): the remaining release steps per repository (not yet wired into the CLI).
+- [Release autonomy audit](https://github.com/ashlrai/phantom/blob/master/docs/RELEASE-AUTONOMY.md): the remaining release steps per repository (`phm release autonomy --json`).
 
 Agents, apps and integrations:
 
@@ -448,4 +446,4 @@ Agents, apps and integrations:
 - [Apps control](https://github.com/ashlrai/phantom/blob/master/docs/APPS-CONTROL.md), [drive agent apps](https://github.com/ashlrai/phantom/blob/master/docs/APP-DRIVE.md), [desktop control](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOPCTL.md) and [desktop operator](https://github.com/ashlrai/phantom/blob/master/docs/DESKTOP-OPERATOR.md): listing, driving and reading the desktop agent apps on this Mac.
 - [Slack bus ingress](https://github.com/ashlrai/phantom/blob/master/docs/SLACK-BUS-INGRESS.md) and the [Slack credential boundary](https://github.com/ashlrai/phantom/blob/master/docs/SLACK-CREDENTIAL-INJECTION.md): opt-in Slack Events ingress and where its credentials live.
 - [Agent-to-agent channels](https://github.com/ashlrai/phantom/blob/master/docs/AGENT-TO-AGENT.md): design note; ships a configuration schema only.
-| Explain why jobs wait to start | [Fleet admission](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-ADMISSION.md) |
+- [Fleet admission](https://github.com/ashlrai/phantom/blob/master/docs/FLEET-ADMISSION.md): explain why jobs wait to start.
