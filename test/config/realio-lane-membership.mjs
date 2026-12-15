@@ -168,6 +168,7 @@ export const REAL_IO_TEST_FILES = [
   'test/fleet-guardian-exclusive-02-solx1.test.ts', // Runs real guardian subprocesses to exercise exclusive ownership.
   'test/fleet-guardian-manifest-set-02solf1.test.ts', // Runs guardian commands against private manifest fixtures.
   'test/fleet-guardian-manifest.test.ts', // Runs guardian manifest commands in real child processes.
+  'test/guardian-health-check.test.ts', // Runs the guardian health check through the tool registry in a real child process.
   'test/fleet-standby-verb-02.test.ts', // Runs the standby CLI in real child processes.
   'test/standby-takeover-e2e.test.ts', // Drives the real lease/snapshot/relay/readiness Python scripts in real child processes.
   'test/gitignore-routing-eval.test.ts', // Runs git check-ignore against repository paths.

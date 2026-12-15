@@ -207,12 +207,19 @@ describe('operator documentation navigation', () => {
     },
   );
 
-  it('links the source-only model inventory guide from the packaged documentation index', () => {
+  it('links the bundled model inventory guide from the packaged documentation index', () => {
     const root = packagedDocumentation();
     const index = readFileSync(join(root, 'docs/README.md'), 'utf8');
-    expect(index).toContain('https://github.com/ashlrai/phantom/blob/master/docs/MODEL-INVENTORY.md');
-    expect(checkDocumentation({ root, mode: 'package', entrypoints: ['docs/README.md'] }).errors).toEqual([]);
-    expect(checkDocumentation({ root: process.cwd(), entrypoints: ['docs/README.md'] }).errors).toEqual([]);
+    const entrypoints = ['docs/README.md', 'docs/MODEL-INVENTORY.md'];
+    expect(index).toContain('[Local model inventory](MODEL-INVENTORY.md)');
+    expect(checkDocumentation({ root, mode: 'package', entrypoints })).toMatchObject({
+      ok: true, errors: [], externalRequests: 0,
+    });
+    expect(checkDocumentation({ root: process.cwd(), entrypoints }).errors).toEqual([]);
+    rmSync(join(root, 'docs/MODEL-INVENTORY.md'));
+    expect(checkDocumentation({ root, mode: 'package', entrypoints: ['docs/README.md'] }).errors).toEqual([
+      expect.objectContaining({ file: 'docs/README.md', href: 'MODEL-INVENTORY.md' }),
+    ]);
   });
 
   it('links the source-only Phantom Bots guide from packaged Devin documentation', () => {

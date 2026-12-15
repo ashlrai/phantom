@@ -25,6 +25,7 @@ const FIXTURE_ROOT = join(TEST_ROOT, 'fixtures', 'm454');
 const PROVENANCE_PATH = join(FIXTURE_ROOT, 'agent-skills-ff2df4c.provenance.json');
 const SNAPSHOT_PATH = join(FIXTURE_ROOT, 'agent-skills-ff2df4c.snapshot.json');
 const UPSTREAM_COMMIT = 'ff2df4c07e7836a092ed28e1e9b42f4d6009280c';
+const CONSUMER_CANARIES = ['agent-skills-ff2df4c', 'CONTRACT-M454', UPSTREAM_COMMIT];
 const PINNED_SNAPSHOT_DIGEST = '2619a37d660c1d6f63936b7f56f47288d1082e0b9ae504c0d03ed81ea63d7178';
 const SELECTED_SOURCE_DIGEST = '150db656d5bac8ad076268d13d715e77c1b578b5f1b56bf4de95683c18eda13b';
 const SOURCE_CANONICAL_DIGEST = '06309cbea8afd81a24d882e91ff40f16cd8924fb93569388a9a06e5cb8c7260e';
@@ -530,25 +531,22 @@ describe('M454 pinned upstream routing challenge', () => {
     });
   });
 
-  it('has no production, CLI, published-script, or package export consumer', () => {
-    const consumerCanaries = [
-      'agent-skills-ff2df4c',
-      'CONTRACT-M454',
-      UPSTREAM_COMMIT,
-    ];
+  it('has no production, CLI, or published-script consumer', () => {
     requireBuiltDist(['dist']);
     for (const root of [join(REPO_ROOT, 'src'), join(REPO_ROOT, 'dist'), join(REPO_ROOT, 'bin')]) {
       for (const path of recursiveFiles(root)) {
         const source = readFileSync(path, 'utf8');
-        for (const canary of consumerCanaries) expect(source).not.toContain(canary);
+        for (const canary of CONSUMER_CANARIES) expect(source).not.toContain(canary);
       }
     }
     for (const path of recursiveFiles(join(REPO_ROOT, 'scripts'))) {
       if (path.endsWith('generate-m454-agent-skills-challenge.mjs')) continue;
       const source = readFileSync(path, 'utf8');
-      for (const canary of consumerCanaries) expect(source).not.toContain(canary);
+      for (const canary of CONSUMER_CANARIES) expect(source).not.toContain(canary);
     }
+  });
 
+  it('keeps the package file and export allowlists exact', () => {
     const packageManifest = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')) as {
       files?: string[];
       exports?: Record<string, unknown>;
@@ -581,6 +579,7 @@ describe('M454 pinned upstream routing challenge', () => {
       'docs/SIGNALS.md', // PR #3076
       'docs/FLEET-API.md', // PR #2899
       'docs/model-registry.json', // reviewed shipped model metadata
+      'docs/model-docs.json',
       'docs/CLI-AGENT-READINESS.md',
       'docs/PHANTOM-BRAND.md',
       'docs/COMPANIONS.md',
@@ -588,6 +587,7 @@ describe('M454 pinned upstream routing challenge', () => {
       'docs/lanes/zai.md', // PR #3290
       'docs/MEMORY-FOUNDATION.md',
       'docs/MEMORY-EVALUATION.md',
+      'docs/MODEL-INVENTORY.md',
       'docs/QUICKSTART.md',
       'docs/SELF-HOSTING.md',
       'docs/AUTOMATIC-OUTCOMES.md',
@@ -618,6 +618,7 @@ describe('M454 pinned upstream routing challenge', () => {
       'docs/UNIVERSE-AUTONOMY-RESEARCH.md',
       'docs/RESOURCE-POOLS.md',
       'docs/RESOURCE-POOL-COMMISSIONING-CHECK.md',
+      'docs/POOLS-BALANCE.md',
       'docs/NORTH-STAR.md',
       'docs/ELITE-AGENT-EFFICIENCY.md',
       'docs/OPENAI-AGENTS-INTEGRATION.md',
@@ -639,14 +640,19 @@ describe('M454 pinned upstream routing challenge', () => {
       'docs/ECOSYSTEM-CHANGELOG.md',
     ]);
     // Explicit review of newly shipped members preserves challenge isolation.
-    for (const file of ['docs/model-registry.json', 'docs/LEADER-NETWORK.md', 'docs/DISK-MAINT.md']) {
+    for (const file of [
+      'docs/model-registry.json', 'docs/model-docs.json', 'docs/MODEL-INVENTORY.md',
+      'docs/LEADER-NETWORK.md', 'docs/DISK-MAINT.md', 'docs/POOLS-BALANCE.md',
+    ]) {
       const source = readFileSync(join(REPO_ROOT, file), 'utf8');
-      for (const canary of consumerCanaries) expect(source).not.toContain(canary);
+      for (const canary of CONSUMER_CANARIES) expect(source).not.toContain(canary);
     }
     expect(JSON.stringify(packageManifest.exports ?? {})).not.toContain('m454');
     expect(packageManifest.files).not.toContain('test');
     expect(packageManifest.files).not.toContain('scripts/generate-m454-agent-skills-challenge.mjs');
+  });
 
+  it('packs the approved docs and excludes the challenge fixtures', () => {
     const npmExecutable = process.platform === 'win32' ? 'npm.cmd' : 'npm';
     const packRoot = mkdtempSync(join(tmpdir(), 'ashlr-m454-pack-'));
     try {
@@ -674,6 +680,7 @@ describe('M454 pinned upstream routing challenge', () => {
       expect(packedPaths).toContain('docs/CLOUD.md');
       expect(packedPaths).toContain('docs/LEADER.md');
       expect(packedPaths).toContain('docs/model-registry.json');
+      expect(packedPaths).toContain('docs/MODEL-INVENTORY.md');
       expect(packedPaths).toContain('docs/LEADER-NETWORK.md');
       expect(packedPaths).toContain('docs/DISK-MAINT.md');
       expect(packedPaths).toContain('docs/DEVIN.md');
