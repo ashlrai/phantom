@@ -1,8 +1,9 @@
 /** Display evidence only. No admission decision or inferred zero usage. */
 export const QUOTA_EVIDENCE_MAX_AGE_MS = 5 * 60_000;
+export const SHORT_QUOTA_MAX_AGE_MS = 15 * 60_000;
 export interface QuotaMeasurement {
   lane: string;
-  window: 'weekly' | 'credits' | 'none';
+  window: '5h' | 'weekly' | 'credits' | 'none';
   usedPct: number | null;
   resetAt: string | null;
   source: string | null;
@@ -28,15 +29,16 @@ export function budgetTimestamp(value: unknown): string | null {
   return Number.isFinite(at) && at > 0 && at <= 8.64e15 ? new Date(at).toISOString() : null;
 }
 const valid = (row: QuotaMeasurement | null): row is QuotaMeasurement =>
-  row !== null && row.window === 'weekly' && row.usedPct !== null && Number.isFinite(row.usedPct) && row.usedPct >= 0;
+  row !== null && (row.window === 'weekly' || row.window === '5h') && row.usedPct !== null && Number.isFinite(row.usedPct) && row.usedPct >= 0;
 
-/** Provider-neutral comparison, scoped to an identical lane and weekly quota. */
+/** Provider-neutral comparison, scoped to an identical lane and quota window. */
 export function quotaEvidence(
   status: QuotaMeasurement | null, measured: QuotaMeasurement | null, held: boolean | null, now: number,
 ): QuotaEvidence {
-  const evidence: QuotaEvidence = { state: 'unknown', reason: 'no-reading', holdConflict: null,
-    statusQuota: status, measuredQuota: measured, maxAgeMs: QUOTA_EVIDENCE_MAX_AGE_MS };
   const row = measured ?? status;
+  const maxAgeMs = row?.window === '5h' ? SHORT_QUOTA_MAX_AGE_MS : QUOTA_EVIDENCE_MAX_AGE_MS;
+  const evidence: QuotaEvidence = { state: 'unknown', reason: 'no-reading', holdConflict: null,
+    statusQuota: status, measuredQuota: measured, maxAgeMs };
   if (!row || !valid(row)) return evidence;
   const at = time(row.observedAt);
   const reset = time(row.resetAt);
@@ -44,7 +46,7 @@ export function quotaEvidence(
   if (Number.isFinite(reset) && reset <= now) {
     return { ...evidence, state: 'refresh-needed', reason: 'reset-passed' };
   }
-  if (!Number.isFinite(at) || at > now || now - at > QUOTA_EVIDENCE_MAX_AGE_MS) {
+  if (!Number.isFinite(at) || at > now || now - at > maxAgeMs) {
     return { ...evidence, state: 'refresh-needed', reason: 'stale-or-invalid-reading' };
   }
   // A dispatcher tick does not establish the freshness of its cached quota.
@@ -55,7 +57,7 @@ export function quotaEvidence(
   evidence.reason = 'measured-quota';
   const statusAt = status ? time(status.observedAt) : NaN;
   const statusReset = status ? time(status.resetAt) : NaN;
-  if (valid(status) && status.lane === measured.lane && status.usedPct! >= 100 && measured.usedPct! < 100 &&
+  if (valid(status) && status.lane === measured.lane && status.window === measured.window && status.usedPct! >= 100 && measured.usedPct! < 100 &&
       Number.isFinite(statusAt) && statusAt < at &&
       Number.isFinite(statusReset) && statusAt < statusReset && Number.isFinite(reset) && reset > at &&
       // Equal boundaries permit early/manual resets; advancing boundaries permit scheduled resets.

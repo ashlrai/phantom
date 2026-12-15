@@ -55,7 +55,7 @@ async function dispatch(method: string, allowDispatch = true) {
   return { handled, status, body: text ? JSON.parse(text) : null, raw: text };
 }
 
-describe('GET /api/verse/comms/teammate-reply-age via the real router', () => {
+describe('GET /api/verse/comms/teammate-reply-age via the real router [teammate-reply-age-router-s161]', () => {
   it('reaches the mounted module: a newer unanswered row is not answered by an older marker', async () => {
     writeRows([
       { v: 1, at: iso(NOW - 30 * 60_000), rowid: 40, senderId: 'teammate-test-1', text: 'fake older text' },

@@ -69,6 +69,8 @@ interface DesktopMatrixRow {
 }
 
 interface BuildJob {
+  'runs-on'?: string;
+  needs?: string | string[];
   permissions?: Record<string, string>;
   strategy?: { 'fail-fast'?: boolean; matrix?: { include?: DesktopMatrixRow[] } };
   steps?: WorkflowStep[];
@@ -302,8 +304,15 @@ describe('M468 desktop release workflow supply-chain policy', () => {
     expect(workflow).toContain('Tag protection for `refs/tags/desktop-v*` is necessary but not sufficient');
     expect(workflow).toContain('historical commit whose workflow predates');
     expect(buildJob.strategy?.['fail-fast']).toBe(false);
-    // The only other job is the read-only post-build self-check; it uploads nothing.
-    expect(Object.keys(parsedWorkflow.jobs ?? {})).toEqual(['build', 'self-check']);
+    // The other jobs are the read-only ci-gate that must pass before any build starts,
+    // and the read-only post-build self-check; neither uploads anything.
+    expect(Object.keys(parsedWorkflow.jobs ?? {})).toEqual(['ci-gate', 'build', 'self-check']);
+    const ciGate = parsedWorkflow.jobs?.['ci-gate'];
+    expect(ciGate?.permissions).toEqual({ checks: 'read' });
+    expect(ciGate?.['runs-on']).toBe('ubuntu-latest');
+    expect(ciGate?.steps?.every((step) => step.uses === undefined)).toBe(true);
+    expect(ciGate?.steps?.length).toBe(1);
+    expect(buildJob.needs).toBe('ci-gate');
     expect(parsedWorkflow.jobs?.['self-check']?.permissions).toEqual({ contents: 'read' });
     expect(buildMatrix).toEqual([
       {
@@ -322,7 +331,10 @@ describe('M468 desktop release workflow supply-chain policy', () => {
     expect(workflow).toContain('projectPath: desktop');
     expect(workflow).toContain('releaseDraft: true');
     expect(workflow).toContain('GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}');
-    expect(workflow).not.toMatch(/ubuntu-latest|APPIMAGE_EXTRACT_AND_RUN|--bundles deb/);
+    // ubuntu-latest is allowed only for the read-only ci-gate; no build runner or Linux bundle.
+    expect(workflow.match(/ubuntu-latest/g)).toHaveLength(1);
+    expect(buildMatrix.map((row) => row.os)).toEqual(['macos-latest', 'windows-latest']);
+    expect(workflow).not.toMatch(/APPIMAGE_EXTRACT_AND_RUN|--bundles deb/);
     expect(workflow).not.toMatch(/apt-get|libwebkit2gtk|libgtk-3-dev|\.AppImage|`\.deb`/);
 
     const releaseStep = buildSteps.find((step) => step.uses?.startsWith('tauri-apps/tauri-action@'));

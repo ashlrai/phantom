@@ -351,6 +351,16 @@ export interface UnfedMarketInputs {
   localMidCap?: number | null;
   /** status.json admission.codex_local_healthy — dispatchd's codex-local loopback probe verdict this tick; absent or null stays unknown. */
   codexLocalHealthy?: boolean | null;
+  /**
+   * dispatchd's desktop-update interlock, probed at report time the way the
+   * disk gate is. `desktop_update_interlock.held` lstats
+   * `~/.ashlr/DESKTOP_UPDATE_STOP` and skips the launch fill without writing
+   * any status.json field — the one market stop the tick cannot explain
+   * itself. True names that cause when an `admission_stopped` verdict
+   * arrives with no recorded reason. Absent, null or false leaves the
+   * reason unknown rather than guessed.
+   */
+  desktopInterlock?: boolean | null;
 }
 
 /**

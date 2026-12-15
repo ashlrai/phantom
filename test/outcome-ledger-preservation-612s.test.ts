@@ -376,7 +376,7 @@ describe('router outcome ledger (612S preservation)', () => {
       tokens_total: null, acus: null, tokens_in: null, tokens_out: null,
       tokens_cache_read: null, tokens_cache_write: null,
       usage_source: null, usage_missing: null,
-      ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, empty: null, diff_files: null, diff_lines: null,
+      ttm_s: null, queue_wait_s: null, ci_wall_s: null, publish_wait_s: null, queue_reroute_deadline_at: null, queue_reroute_from: null, queue_reroute_reasons: null, queue_reroute_to: null, empty: null, diff_files: null, diff_lines: null,
       exit_code: null, failure_class: null, empty_class: null, empty_tag: null,
       task_outcome: null, lane_hint_blocked_by: null,
       skipped: null, skip_reason: null, skip_code: null,

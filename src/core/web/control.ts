@@ -481,10 +481,20 @@ function buildLogs(
             tick.autoMerge.ttlRejected ? `,ttlRejected:${tick.autoMerge.ttlRejected}` : ''
           }${
             tick.autoMerge.invalidRejected ? `,invalidRejected:${tick.autoMerge.invalidRejected}` : ''
+          }${
+            tick.autoMerge.skippedChecks?.length
+              ? `,skipped:${tick.autoMerge.skippedChecks.reduce((sum, c) => sum + c.count, 0)}`
+              : ''
           }`
         : '';
       const remoteHandoffStr = tick.remoteHandoff
-        ? ` remoteHandoff=checked:${tick.remoteHandoff.checked},merged:${tick.remoteHandoff.merged},closed:${tick.remoteHandoff.closed},open:${tick.remoteHandoff.open},unknown:${tick.remoteHandoff.unknown}`
+        ? ` remoteHandoff=checked:${tick.remoteHandoff.checked},merged:${tick.remoteHandoff.merged},closed:${tick.remoteHandoff.closed},open:${tick.remoteHandoff.open},unknown:${tick.remoteHandoff.unknown}${
+            tick.remoteHandoff.recovered ? `,recovered:${tick.remoteHandoff.recovered}` : ''
+          }${
+            tick.remoteHandoff.sourceQuality
+              ? `,inbox:${tick.remoteHandoff.sourceQuality.sourceState}${tick.remoteHandoff.sourceQuality.complete ? '' : '(incomplete)'}`
+              : ''
+          }`
         : '';
       const productionStr = tick.proposalProduction
         ? ` production=selected:${tick.proposalProduction.selected},claimed:${tick.proposalProduction.claimed},dispatched:${tick.proposalProduction.dispatched},skipped:${tick.proposalProduction.skipped},errors:${tick.proposalProduction.errors},proposals:${tick.proposalProduction.proposalsCreated},noProposal:${tick.proposalProduction.noProposalDispatches}`

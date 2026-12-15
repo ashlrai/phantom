@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   baseJobIds, DRAIN_IN_FLIGHT, dispatchedJobIds, FIX_MAIN_IN_FLIGHT, readReadyTargetInflight,
@@ -14,10 +15,10 @@ const READY = 'RQ-FIX-MAIN-9\tphantom\tclaude\twork\t/runs/queue/prompts/RQ-FIX-
   + 'RQ-DRAIN-phantom-777-abc1234\tphantom\tdevin\tmid\t/runs/queue/prompts/RQ-DRAIN-phantom-777-abc1234.md\n'
   + 'RQ-T-9\tphantom\tdevin\tmid\t/runs/queue/prompts/RQ-T-9.md\n';
 const ROOT = '/runs';
-const LINE = (job: string) => `${ROOT}/queue/run/${job}.line`;
-const RC = (job: string) => `${ROOT}/queue/run/${job}.rc`;
-const PUBLISH = (job: string) => `${ROOT}/${job}.publish`;
-const BASE = (job: string) => `${ROOT}/${job}.base`;
+const LINE = (job: string) => join(ROOT, 'queue', 'run', `${job}.line`);
+const RC = (job: string) => join(ROOT, 'queue', 'run', `${job}.rc`);
+const PUBLISH = (job: string) => join(ROOT, `${job}.publish`);
+const BASE = (job: string) => join(ROOT, `${job}.base`);
 
 /** Injected filesystem: `files` answers readText, absent paths read null. */
 const io = (files: Record<string, string> = {}) => ({

@@ -3,8 +3,9 @@
  *
  * The compiled ceilings stay the hard maximum. These two policy values are
  * config so the owner can decide them without a new constant in the drafter:
- * the grant lifetime and the local-enforcement risk bound. Absent config
- * keeps today's ceiling. A value above the ceiling is ignored.
+ * the grant lifetime and the local-enforcement risk bound. Absent lifetime
+ * means until revoked; absent risk keeps the ceiling. A value above the
+ * ceiling is ignored.
  */
 import { MERGE_RISK_RANK, type MergeRisk } from '../fleet/fleet-types.js';
 import type { AshlrConfig } from '../types.js';
@@ -18,10 +19,16 @@ export interface AuthorityBoundsConfig {
   };
 }
 
-/** Draft lifetime. Absent, invalid, or above the compiled ceiling stays at the ceiling. */
-export function configuredGrantLifetimeMs(config: AuthorityBoundsConfig | AshlrConfig | null | undefined): number {
+/**
+ * Draft lifetime. Absent = null: the grant lasts until revoked (Mason,
+ * 2026-12-14: "one time and it's like a forever grant until it's revoked").
+ * A configured value opts back into dated grants; invalid or above the
+ * compiled ceiling is the ceiling, the tighter reading of a typo.
+ */
+export function configuredGrantLifetimeMs(config: AuthorityBoundsConfig | AshlrConfig | null | undefined): number | null {
   const ceiling = STANDING_GRANT_CEILINGS.maxTtlMs;
   const raw = config?.authority?.grantLifetimeMs;
+  if (raw === undefined) return null;
   if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw > 0 && raw <= ceiling) return raw;
   return ceiling;
 }

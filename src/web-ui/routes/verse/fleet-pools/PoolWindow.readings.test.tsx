@@ -4,12 +4,12 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { buildPoolsView, POOLS_PATH } from '../../../../core/fleet/pools-view.js';
 import type { ResourceLaneRow, ResourceLedgerV1 } from '../../../../core/fleet/runs-resource-ledger.js';
 import { poolUsageSeries, type PoolUsageSeries, type UsageHistoryV1, type UsageReading } from '../../../../core/fleet/usage-history.js';
-import { evictAll } from '../../../data/cache.js';
+import { evictAll, refetchQuery } from '../../../data/cache.js';
 import type { PaneProps } from '../panes/pane-registry.js';
-import { FleetPoolsPane } from './FleetPoolsPane.js';
+import { FleetPoolsPane, fleetPoolsQuery } from './FleetPoolsPane.js';
 import { readingTime, windowDay } from './PoolWindow.js';
 import { nearestReading, poolWindow, readingAt, readingWords, stepReading, type WindowChart } from './pool-window-model.js';
-import { POOL_WINDOWS_PATH } from './pool-window-query.js';
+import { POOL_WINDOWS_PATH, poolWindowsQuery } from './pool-window-query.js';
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z');
 const at = (hours: number) => new Date(NOW + hours * 3_600_000).toISOString();
@@ -183,4 +183,57 @@ describe('reading the chart on a Pools card', () => {
     fireEvent.keyDown(plot, { key: 'ArrowLeft' });
     expect(plot.closest('figure')!.querySelector('figcaption')!.textContent).toBe(only);
   });
+});
+
+it('keeps only resource identities after a failed pools refresh and until a retry succeeds', async () => {
+  let status = 200;
+  let usedPct = 60;
+  let resolveRetry: ((response: Response) => void) | undefined;
+  const body = () => view(lane('claude', { usedPct, burnPctPerHour: 0.25, held: false }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url.includes(POOL_WINDOWS_PATH) ? Response.json(history(series('claude', ...CLAUDE)))
+    : status === 0 ? new Promise<Response>(resolve => { resolveRetry = resolve; })
+    : Response.json(body(), { status })));
+  render(<FleetPoolsPane {...props} />);
+  const card = () => screen.getByRole('listitem', { name: 'claude pool' });
+  const refresh = () => refetchQuery(fleetPoolsQuery.key, () => fleetPoolsQuery.fetch(), true);
+  await screen.findByRole('slider', { name: /claude/ });
+  expect(within(card()).getByRole('meter')).toHaveAttribute('aria-valuenow', '60');
+  expect(screen.getByRole('alert', { name: 'Waste alerts' })).toBeInTheDocument();
+  expect(screen.getByText(/^Next reset: claude/)).toBeInTheDocument();
+
+  const expectOffline = () => {
+    expect(card()).toHaveTextContent('Current reading unavailable.');
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not refresh pool readings.');
+    expect(screen.queryByRole('meter')).toBeNull();
+    expect(screen.queryByRole('slider')).toBeNull();
+    expect(screen.queryByRole('alert', { name: 'Waste alerts' })).toBeNull();
+    expect(screen.queryByText(/^Next reset:/)).toBeNull();
+    expect(screen.queryByText(/^Chart:/)).toBeNull();
+  };
+  status = 503;
+  await act(async () => { await refresh(); });
+  expectOffline();
+
+  status = 0;
+  let retry: Promise<void>;
+  await act(async () => { retry = refresh(); });
+  expectOffline();
+
+  usedPct = 72;
+  await act(async () => { resolveRetry!(Response.json(body())); await retry!; });
+  expect(within(card()).getByRole('meter')).toHaveAttribute('aria-valuenow', '72');
+  expect(screen.getByRole('slider', { name: /claude/ })).toBeInTheDocument();
+  expect(screen.queryByText(/Could not refresh pool readings/)).toBeNull();
+});
+
+it('removes retained chart data when only history refresh fails', async () => {
+  await mount();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({}, { status: 503 })));
+  await act(async () => {
+    await refetchQuery(poolWindowsQuery.key, () => poolWindowsQuery.fetch(), true);
+  });
+  expect(screen.queryByRole('slider')).toBeNull();
+  expect(screen.queryByText(/^Chart:/)).toBeNull();
+  expect(screen.getByText(/^The stored readings could not be read/)).toBeInTheDocument();
+  expect(screen.getByRole('meter', { name: 'claude used' })).toHaveAttribute('aria-valuenow', '60');
 });

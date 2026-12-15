@@ -180,7 +180,7 @@ async function lanesJson(): Promise<{ text: string; report: Record<string, any> 
   return { text, report: JSON.parse(text) };
 }
 
-describe('phm lanes --json owner proof edge matrix (RQ-PHX-LANEOBSOWNERQUALIFY303S)', () => {
+describe('phm lanes --json owner proof edge matrix (RQ-PHX-LANEOBSOWNERQUALIFY303S) [recut-corefleet-c470]', () => {
   it('keeps measured running/target/queued zero as zero and null bounds as null', async () => {
     await homeWithFiles(homeStatusFile({ ...OBS_HEADER, lanes: {
       'zero-lane': { running: 0, target: 0, queued: 0, floor: 0, ceiling: 0, held: false, healthy: true },
@@ -282,7 +282,7 @@ function captureLog(): ReturnType<typeof vi.spyOn> {
   return vi.spyOn(console, 'log').mockImplementation(() => undefined);
 }
 
-describe('phm lanes --json observation preservation (RQ-PHX-LANEOBSERVEPRESERVE178)', () => {
+describe('phm lanes --json observation preservation (RQ-PHX-LANEOBSERVEPRESERVE178) [recut-corefleet-c470]', () => {
   it('preserves measured healthy true/false and leaves absent health unknown (173 #1)', async () => {
     await homeWithStatus({ ...baseStatus, lanes: {
       'alpha-lane': { running: 1, target: 3, queued: 2, floor: 1, ceiling: 4, held: false, healthy: true },

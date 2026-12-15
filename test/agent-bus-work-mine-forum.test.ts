@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { registerAgentIdentity } from '../src/core/agents/bus-identity.js';
+import { announceWork } from '../src/core/agents/bus-unified.js';
 import { busWorkMineForumFromPosts, readBusWorkMineForum } from '../src/core/agents/bus-work-mine-forum.js';
 import { readBusWorkMineWithSeats } from '../src/core/agents/bus-work-mine-seats.js';
 import { readBusWorkMine, type BusWorkMineOptions } from '../src/core/agents/bus-work-mine.js';
@@ -151,25 +152,24 @@ describe('busWorkMineForumFromPosts', () => {
     expect(window.status === 'ok' && window.items.map(i => i.postId)).toEqual(['p-mid']);
   });
 
-  it('empties honestly under key and repo — forum payloads carry no scope citation', () => {
-    // A forum post's payload schema defines no claim-key or repo field, so
-    // under either scope filter every item provably names no scope and the
-    // section reports an honest empty match, never a widened one.
+  it('matches a claim key through a resolved job citation', () => {
     const posts = [
-      commitment({ status: 'open' }, { id: 'p-open' }),
+      commitment({ jobId: 'RQ-KEY' }, { id: 'p-key' }),
+      commitment({ reassignedJobId: 'RQ-KEY' }, { id: 'p-reassigned' }),
+      commitment({ jobId: 'RQ-OTHER' }, { id: 'p-other' }),
+      commitment({}, { id: 'p-plain' }),
       proposal({}, { id: 'p-prop', authorId: 'devin' }),
     ];
-    for (const filters of [{ key: 'repo:a/b' }, { repo: 'a/b' }]) {
-      const result = busWorkMineForumFromPosts(posts, denotesDevin, filters);
-      expect(result.status).toBe('ok');
-      if (result.status !== 'ok') throw new Error('unreachable');
-      expect(result.matched).toBe(0);
-      expect(result.items).toEqual([]);
-    }
-    // Unfiltered the same posts still list — the empty verdict is the
-    // filter's, not the fixture's.
-    const all = busWorkMineForumFromPosts(posts, denotesDevin);
-    expect(all.status === 'ok' && all.matched).toBe(2);
+    const key = 'repo:a/b';
+    const keyJobIds = new Set(['RQ-KEY']);
+    const resolved = busWorkMineForumFromPosts(posts, denotesDevin, { key, keyJobIds });
+    expect(resolved).toMatchObject({ status: 'ok', matched: 2,
+      items: [{ postId: 'p-key' }, { postId: 'p-reassigned' }] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin, { key }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin, { key, keyJobIds, repo: 'a/b' }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+    expect(busWorkMineForumFromPosts(posts, denotesDevin)).toMatchObject({ status: 'ok', matched: 5 });
   });
 
   it('counts malformed pending posts as skipped and caps the listing', () => {
@@ -190,6 +190,39 @@ describe('busWorkMineForumFromPosts', () => {
 });
 
 describe('readBusWorkMineForum', () => {
+  it('filters commitments by the claim keys of live feed jobs', async () => {
+    const options = setup(Date.parse(T0));
+    register(options, 'atlas', 'lead');
+    expect(await announceWork({ from: 'lead', provider: 'claude', jobId: 'RQ-KEY', title: 'Keyed job',
+      repo: 'a/b', claimKeys: ['path:a/b:src/**'], id: 'post-key', ttl: 10_000 }, options))
+      .toMatchObject({ status: 'posted' });
+    expect(await announceWork({ from: 'lead', provider: 'claude', jobId: 'RQ-OTHER', title: 'Other job',
+      repo: 'a/b', claimKeys: ['queue:RQ-OTHER'], id: 'post-other' }, options))
+      .toMatchObject({ status: 'posted' });
+    const root = writeForum(scratch('bus-work-mine-forum-key-'), [
+      commitment({ owner: 'atlas', jobId: 'RQ-KEY' }, { id: 'p-key' }),
+      commitment({ owner: 'atlas', reassignedJobId: 'RQ-KEY' }, { id: 'p-reassigned' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-OTHER' }, { id: 'p-other' }),
+      commitment({ owner: 'atlas', jobId: 'RQ-UNANNOUNCED' }, { id: 'p-unannounced' }),
+      commitment({ owner: 'atlas' }, { id: 'p-plain' }),
+      proposal({}, { id: 'p-prop', authorId: 'atlas' }),
+      reviewRequest({ reviewer: 'atlas' }, { id: 'p-rr', threadId: 'th-rr' }),
+      post({ id: 'p-men', threadId: 'th-men', body: '@atlas ping', payload: { kind: 'note' } }),
+    ]);
+    const filtered = { ...options, forum: { root }, key: 'repo:a/b' };
+    const digest = await readBusWorkMineWithSeats('atlas', { ...filtered, includeSeats: false });
+    expect(digest).toMatchObject({ status: 'ok', forum: { status: 'ok', matched: 2,
+      items: [{ postId: 'p-key' }, { postId: 'p-reassigned' }] } });
+    expect(await readBusWorkMineForum('atlas', { ...filtered, key: 'repo:z/z' }))
+      .toMatchObject({ status: 'ok', matched: 0, items: [] });
+
+    options.clock.now += 10_001;
+    expect(await readBusWorkMineForum('atlas', filtered)).toMatchObject({ status: 'ok', matched: 0, items: [] });
+    options.clock.now = Date.parse(T0);
+    writeFileSync(join(options.root, 'bus-inbox', 'messages.json'), '{');
+    expect(await readBusWorkMineForum('atlas', filtered)).toMatchObject({ status: 'ok', matched: 0, items: [] });
+  });
+
   it('reads the agent-owned pending posts from the forum store', async () => {
     const options = setup();
     register(options, 'atlas');

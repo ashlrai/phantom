@@ -151,7 +151,7 @@ describe('adapter argument parsing', () => {
   });
 });
 
-describe('adapter readers', () => {
+describe('adapter readers [comms-slack-trace-mcp]', () => {
   it('returns the CLI trace document verbatim and forwards the collection filters', async () => {
     const deps = answeredFixture();
     const seen: unknown[] = [];
@@ -282,7 +282,7 @@ describe('handleCommsSlackTraceTool', () => {
   });
 });
 
-describe('fleet shim parity', () => {
+describe('fleet shim parity [comms-slack-trace-mcp]', () => {
   it('validates arguments identically on both surfaces', () => {
     expect(parseFleetSlackTraceArgs({})).toEqual({});
     expect(parseFleetSlackTraceArgs({ thread: T1, channelId: CH, messageTs: MSG1, workState: true }))

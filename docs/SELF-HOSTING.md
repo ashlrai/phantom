@@ -1,7 +1,6 @@
 # Self-hosting Phantom
 
-Phantom (`@ashlr/phantom`) runs on your machine with your accounts and models.
-It includes the `phm` CLI (`ashlr` is an alias), a loopback console, a stdio MCP gateway,
+Phantom (`@ashlr/phantom`) runs on your machine with your accounts and models. It includes the `phm` CLI (`ashlr` is an alias), a loopback console, a stdio MCP gateway,
 and the Universe experiment kernel. There's no hosted backend; state lives under `~/.ashlr/`.
 
 ## What runs locally

@@ -57,7 +57,7 @@ function captureLog(): ReturnType<typeof vi.spyOn> {
   return vi.spyOn(console, 'log').mockImplementation(() => undefined);
 }
 
-describe('phm lanes --json observation preservation (RQ-PHX-LANEOBSERVEPRESERVE178)', () => {
+describe('phm lanes --json observation preservation (RQ-PHX-LANEOBSERVEPRESERVE178) [reconcile-range-e311]', () => {
   it('preserves measured healthy true/false and leaves absent health unknown (173 #1)', async () => {
     await homeWithStatus({ ...baseStatus, lanes: {
       'alpha-lane': { running: 1, target: 3, queued: 2, floor: 1, ceiling: 4, held: false, healthy: true },

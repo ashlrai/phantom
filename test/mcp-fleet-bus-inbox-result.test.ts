@@ -61,7 +61,7 @@ const post = (id: string, body: unknown, fields: Record<string, unknown> = {}) =
     id, from: 'fake-sender', to: 'fake-worker', priority: 'P2', ttl: 10 ** 15, body, ...fields,
   }, { root: fleetRoot(), now: () => 0 });
 
-describe('fleet_bus_inbox result filter', () => {
+describe('fleet_bus_inbox result filter [mcp-fleet-bus-inbox-result]', () => {
   it('exposes result in the tool schema beside the other read filters', async () => {
     const client = await connect();
     const { tools } = await client.listTools();

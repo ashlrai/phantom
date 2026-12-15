@@ -1,3 +1,4 @@
+/* global console */
 // RELEASE-GATE-SPLIT-1: the release-relevant suites, run in order, fail fast.
 // Build, release contracts (the same npm run check:release the full lane runs),
 // hermetic signing-path tests (verification code only: no identity, no

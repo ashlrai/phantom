@@ -77,7 +77,7 @@ it('keeps malformed metrics unrecorded without discarding the decision and count
   expect(digest.candidate_count).toEqual({ known: 0, mean: null, max: null });
 });
 
-it('reports missing, non-file and symlinked journals as degraded states with empty tallies', async () => {
+it('reports missing, non-file and symlinked journals as degraded states with empty tallies [router-typed-decisions]', async () => {
   const root = await mkdtemp(join(tmpdir(), 'typed-decisions-'));
   try {
     const missing = await readTypedDecisions({ runsDir: root });

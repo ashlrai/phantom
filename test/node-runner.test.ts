@@ -64,7 +64,7 @@ describe('reference node runner', () => {
     (r: any) => { r.claim.token = 0; },
     (r: any) => { r.claim.session = 1.5; },
     (r: any) => { r.claim.leaderToken = Number.MAX_SAFE_INTEGER + 1; },
-  ])('rejects malformed or credential-bearing requests before execution', mutate => {
+  ])('rejects malformed or credential-bearing requests before execution (row %#)', mutate => {
     const r = request(); mutate(r);
     expect(() => parseNodeRunnerRequest(JSON.stringify(r))).toThrow('Invalid node runner request');
     expect(ports.exec).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe('reference node runner', () => {
     expect(ports.exec).not.toHaveBeenCalled();
   });
   it.each([[302, 'redirect'], [200, '{}'], [200, 'x'.repeat(16 * 1024 + 1)]] as const)(
-    'refuses bad, redirected and oversized local model responses', async (status, body) => {
+    'refuses bad, redirected and oversized local model responses (row %#)', async (status, body) => {
       responseStatus = status; responseBody = body;
       await expect(runNodeRunner({ ...request(), job: { ...request().job, pack: 'omlx-chat' } })).rejects.toThrow();
       expect(readdirSync(join(home, '.ashlr-runs/node-results'))).toEqual([]);

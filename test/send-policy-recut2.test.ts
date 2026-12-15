@@ -10,7 +10,7 @@ const metadata = {
   channels: ['email'],
 };
 
-describe('send-policy recut outside-send regression', () => {
+describe('send-policy recut outside-send regression [send-policy-recut2]', () => {
   it('blocks an outside send with the default incomplete limits', () => {
     const profile = validateAgentProfile(metadata);
 

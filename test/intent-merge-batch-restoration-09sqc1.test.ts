@@ -19,7 +19,7 @@ async function setup(items: IntentItem[]): Promise<void> {
   await writeLedger({ ...emptyLedger(), items }, root);
 }
 
-describe('noteMergedPulls', () => {
+describe('noteMergedPulls [intent-merge-batch-restoration-09sqc1]', () => {
   it('persists unique matches, associations, terminal statuses and unrelated rows', async () => {
     const untouched = item('other');
     await setup([item('alpha'), item('beta', 'verified'), item('gamma', 'closed'), item('delta', 'superseded'), item('epsilon', 'shipped'), untouched]);

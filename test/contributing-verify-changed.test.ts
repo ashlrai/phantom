@@ -33,24 +33,19 @@ describe('contributing verify-changed row', () => {
     const workflow = readFileSync(resolve(process.cwd(), '.github/workflows/ci.yml'), 'utf-8');
     const { jobs } = parse(workflow) as { jobs: Record<string, { if: string; 'runs-on': string }> };
     expect(jobs['fast-gate']['runs-on']).toBe('ubuntu-latest');
-    // The fast OS lanes: macos is a single job, windows is sharded in two.
-    const fastOsJobs = ['fast-macos', 'fast-windows-1', 'fast-windows-2'];
+    // macOS and Windows legs stay off pull_request and merge_group except release-please PRs,
+    // so they can never hold the merge queue.
     for (const event of ['pull_request', 'merge_group']) {
-      expect(jobs['fast-gate'].if).toContain(`github.event_name == '${event}'`);
-      for (const name of fastOsJobs) {
-        expect(jobs[name].if).toContain(`github.event_name == '${event}'`);
-      }
-      for (const os of ['macos', 'windows']) {
-        expect(jobs[`install-smoke-${os}`].if).toContain(`github.event_name == '${event}'`);
-      }
+      expect(jobs['fast-gate'].if).toContain("github.event_name == '" + event + "'");
     }
-    for (const name of fastOsJobs) {
-      expect(jobs[name].if).toContain("needs.classify.outputs.os_sensitive == 'true'");
+    for (const name of ['fast-macos', 'fast-windows-1', 'fast-windows-2', 'install-smoke-macos', 'install-smoke-windows']) {
+      expect(jobs[name].if, name).not.toContain("github.event_name == 'merge_group'");
     }
-    expect(jobs['install-smoke-macos'].if).toContain("needs.classify.outputs.xplat_install == 'true'");
+    for (const name of ['fast-macos', 'fast-windows-1', 'fast-windows-2', 'install-smoke-windows']) {
+      expect(jobs[name].if, name).toContain("needs.classify.outputs.release_pr == 'true'");
+    }
+    expect(jobs['install-smoke-macos'].if).not.toContain("github.event_name == 'pull_request'");
     expect(jobs['install-smoke-linux'].if).toContain("needs.classify.outputs.xplat_install == 'true'");
-    expect(jobs['install-smoke-windows'].if).toContain("needs.classify.outputs.windows_install == 'true'");
-    expect(jobs['install-smoke-windows'].if).not.toContain("needs.classify.outputs.xplat_install == 'true'");
     expect(content).toContain('for OS-sensitive changes and install smoke tests for cross-platform install');
     expect(content).not.toMatch(/Merge Gate`? (still |stays |remains )?(runs )?the full (CI )?check/);
     expect(content).not.toMatch(/full CI check remains the merge gate/);

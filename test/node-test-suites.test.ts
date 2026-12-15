@@ -12,6 +12,7 @@ const SUITES = [
   'scripts/metric-slot-plural-count.test.mjs',
   'test/scripts-parse-check.test.mjs',
   'tests/merge-drain-q9.test.mjs',
+  'tests/autorevert.test.mjs',
 ] as const;
 
 const PY_SUITES = [

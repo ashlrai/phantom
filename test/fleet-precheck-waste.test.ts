@@ -37,7 +37,7 @@ it('keeps only ten prefixes, ordered by skips then name without truncating total
   expect(r.top_prefixes.map(g => g.name)).toEqual(['PREFIXL', ...'ABCDEFGHI'.split('').map(c => `PREFIX${c}`)]);
   expect(r.totals!.skips).toBe(13);
 });
-it('counts code-carrying skipped_empty rows as skips and ignores empty-gate declines', async () => {
+it('counts code-carrying skipped_empty rows as skips and ignores empty-gate declines [fleet-precheck-waste]', async () => {
   const r = await fleetPrecheckWaste(read(
     row('skipped_empty', 1, { code: 10 }), row('skipped_empty', 2, { code: 14, repo: 'other' }),
     row('skipped_empty', 1, { reason: 'task_empty_repeat_24h', code: undefined }),

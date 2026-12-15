@@ -54,7 +54,7 @@ function setup() {
     setFailSend: (value: boolean) => { failSend = value; }, clock: () => now };
 }
 
-it('fences a successful source-thread notice when snapshot persistence fails and recovers on restart', async () => {
+it('fences a successful source-thread notice when snapshot persistence fails and recovers on restart [claim-notice-snapshot-write-replay-493s]', async () => {
   const s = setup();
   s.seed();
   expect(await s.pass()).toMatchObject({ status: 'completed', baselined: true, planned: 0 });
@@ -83,7 +83,7 @@ it('fences a successful source-thread notice when snapshot persistence fails and
   expect(JSON.parse(readFileSync(s.paths.prev, 'utf8')).claims).toEqual([claim]);
 });
 
-it('retries a failed send exactly once after reconstructing file dependencies', async () => {
+it('retries a failed send exactly once after reconstructing file dependencies [claim-notice-snapshot-write-replay-493s]', async () => {
   const s = setup();
   s.seed();
   expect(await s.pass()).toMatchObject({ status: 'completed', baselined: true, planned: 0 });

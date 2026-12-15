@@ -12,7 +12,7 @@ import { localModelFit } from '../resources/local-memory-fit.js';
 import type { AshlrConfig } from '../types.js';
 import type { BudgetPolicy, RoutingDifficulty, RoutingRequest, RoutingTask, SeatDecision, SeatExclusion } from '../routing/types.js';
 import type { SeatCapacity } from '../routing/headroom.js';
-import type { EffectivePolicy } from '../authority/types.js';
+import { grantLiveAt, type EffectivePolicy } from '../authority/types.js';
 import type { VerseSeat } from '../verse/types.js';
 import type { LeaderComplete, LeaderSeatCandidate } from '../vision/leader-seat.js';
 import type { LocalLeaderBinding } from '../vision/local-leader-transport.js';
@@ -200,7 +200,7 @@ function grantAdmits(standing: EffectivePolicy | null, seatId: string, engine: N
   const seat = standing.spend.seats[seatId];
   return seat !== undefined && seat.enabled && seat.roles.includes(GRANT_ROLE)
     && (standing.engines as readonly string[]).includes(GRANT_ENGINE[engine])
-    && Date.parse(standing.expiresAt) > nowMs;
+    && grantLiveAt(standing.expiresAt, nowMs);
 }
 
 function decisionView(decision: SeatDecision): RouterDecisionView {

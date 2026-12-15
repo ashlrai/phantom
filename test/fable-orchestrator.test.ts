@@ -52,12 +52,12 @@ describe('Fable billing boundary', () => {
     [{ type: 'stream_event', event: { usage: { fallback_credit: 0 } } }, 'fallback-credit'],
     [{ is_error: true, result: 'Credit balance is too low' }, 'credit-balance-low'],
     [{ error: { message: 'Credit balance is too low' } }, 'credit-balance-low'],
-  ])('recognizes a real upstream billing signal', (response, reason) => expect(fableBillingReason(response)).toBe(reason));
+  ])('recognizes a real upstream billing signal (row %#)', (response, reason) => expect(fableBillingReason(response)).toBe(reason));
   it.each([
     { usage: { fallback_credit: null, input_tokens: 100 } }, { costUSD: 100 }, { total_cost_usd: 100 },
     { status: 429, error: { type: 'rate_limit_error', message: 'Claude AI usage limit reached' } },
     { result: 'Credit balance is too low' },
-  ])('ignores allowance, estimates and model-authored text', response => expect(fableBillingReason(response)).toBeNull());
+  ])('ignores allowance, estimates and model-authored text (row %#)', response => expect(fableBillingReason(response)).toBeNull());
   it('persists only a reason id and never auto-clears on a clean response', () => {
     const root = mkdtempSync(join(tmpdir(), 'fable-stop-'));
     expect(fableBillingStopped(root)).toBe(false);

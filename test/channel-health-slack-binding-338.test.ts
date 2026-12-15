@@ -121,7 +121,12 @@ describe('channel health falls back when the reply binding is unavailable', () =
       for (const over of [base, fresh, {}]) {
         const before = await slackOf(src(over));
         const after = await slackOf(src({ ...over, replyBinding: binding }));
-        expect(after).toEqual({ ...before, missing: [...before.missing, 'slack reply binding unreadable'] });
+        // An unavailable binding cannot certify an idle or recently active channel (#8892).
+        expect(after).toEqual({
+          ...before,
+          state: before.state === 'LIVE' ? 'UNKNOWN' : before.state,
+          missing: [...before.missing, 'slack reply binding unreadable'],
+        });
         expect(after.proof.requestCoverage).not.toBe('verified');
         expect(after.proof.answeredCount).toBeUndefined();
         expect(JSON.stringify(after)).not.toContain('/secret/path');
@@ -231,9 +236,12 @@ describe('channel health default Slack reply binding', () => {
       },
       (s) => {
         expect(s.state).toBe('DEGRADED');
-        expect(s.unansweredCount).toBe(2);
-        expect(s.proof).toMatchObject({ requestCoverage: 'unproven', answeredCount: 1 });
-        expect(s.missing).not.toContain('slack reply correlation unavailable');
+        // An attempted receipt leaves outbound delivery unresolved, so the binding is
+        // unreadable (#8909): no request is counted answered and all three stay pending.
+        expect(s.unansweredCount).toBe(3);
+        expect(s.proof).toMatchObject({ requestCoverage: 'unproven' });
+        expect(s.proof.answeredCount).toBeUndefined();
+        expect(s.missing).toContain('slack reply binding unreadable');
         expect(JSON.stringify(s)).not.toMatch(/C0FAKELEADER|U0FAKEOWNER|1700000/);
       },
     );

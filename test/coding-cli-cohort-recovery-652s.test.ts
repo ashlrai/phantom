@@ -92,7 +92,8 @@ describe('replayCanaryCohort', () => {
     expect(() => replayCanaryCohort([JOB_1], 7 as unknown as string, 50)).toThrow(TypeError);
     expect(() => canaryBucket(JOB_1, undefined as unknown as string)).toThrow(TypeError);
     // A sparse hole must fail the string check, not be silently skipped.
-    const holey = [JOB_1, , JOB_2] as unknown as string[];
+    const holey = [JOB_1, JOB_1, JOB_2] as unknown as string[];
+    delete holey[1];
     expect(() => replayCanaryCohort(holey, SALT, 50)).toThrow(TypeError);
   });
 

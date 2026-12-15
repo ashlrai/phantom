@@ -84,6 +84,7 @@ import {
   type LearningEligibilityRefusalCode,
 } from '../learning/learning-eligibility.js';
 import { learningEpochFromTimestamp } from '../learning/causal.js';
+import { readSelectionPropensityTrajectoryIds } from '../learning/selection-propensity.js';
 import {
   inspectVerifiedSkillCorpus,
   SKILL_RETRIEVAL_POLICY_VERSION,
@@ -2326,9 +2327,13 @@ function withholdAttemptJoinMetrics(
  * sources (the same spine summarizeTrajectoryLearning's 'complete' coverage
  * requires): false marks every member trajectory-source-incomplete, which is
  * the honest answer when the ledger tail the records were rebuilt from was
- * itself degraded. Post-merge population and selection-propensity evidence
- * have no production assembly yet, so those inputs stay absent and their
- * refusal codes report exactly that absence.
+ * itself degraded. Selection-propensity evidence is assembled from the
+ * authenticated policy-assignment receipt store
+ * (readSelectionPropensityTrajectoryIds): every receipt that survives store
+ * verification carries a schema-validated recorded selection probability for
+ * its dispatch trajectory, so its dispatchTrajectoryId joins the census
+ * exactly. Post-merge population evidence has no production assembly yet, so
+ * that input stays absent and its refusal codes report exactly that absence.
  */
 export function projectFleetTrajectoryEligibility(
   records: readonly TrajectoryRecord[],
@@ -2336,6 +2341,7 @@ export function projectFleetTrajectoryEligibility(
     trajectorySourceComplete: boolean;
     learningEpoch: string;
     maxMembers?: number;
+    selectionPropensityTrajectoryIds?: ReadonlySet<string>;
   },
   deps?: Parameters<typeof buildLearningEligibilityProjectionV1>[1],
 ): FleetTrajectoryEligibility {
@@ -2344,6 +2350,9 @@ export function projectFleetTrajectoryEligibility(
     trajectorySourceComplete: opts.trajectorySourceComplete,
     learningEpoch: opts.learningEpoch,
     ...(opts.maxMembers !== undefined ? { maxMembers: opts.maxMembers } : {}),
+    ...(opts.selectionPropensityTrajectoryIds !== undefined
+      ? { selectionPropensityTrajectoryIds: opts.selectionPropensityTrajectoryIds }
+      : {}),
   }, deps);
   if (!result.ok) {
     return {
@@ -4291,6 +4300,13 @@ export async function buildFleetStatus(
             trajectorySourceComplete: [dispatchSource, outcomeSource, evidenceSource, decisionSource, actionSource]
               .every(learningSourceAvailable),
             learningEpoch: learningEpochFromTimestamp(generatedAt),
+            // Dispatch-rooted members can carry a recorded selection
+            // probability when the daemon minted a policy-assignment receipt
+            // for their attempt; the bounded store read is skipped when no
+            // production trajectory exists to join against.
+            ...(trajectoryRecords.some((record) => record.coverage.dispatch)
+              ? { selectionPropensityTrajectoryIds: readSelectionPropensityTrajectoryIds() }
+              : {}),
           },
         );
       } catch {

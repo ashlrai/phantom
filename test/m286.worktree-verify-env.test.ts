@@ -96,7 +96,8 @@ function makeTmpRepo(label = 'repo'): string {
 // worktree.ts: node_modules symlink tests
 // ---------------------------------------------------------------------------
 
-describe('M286 worktree — node_modules symlink', () => {
+// Windows runners need more than the 5s unit default for git worktree setup.
+describe('M286 worktree — node_modules symlink', { timeout: 30_000 }, () => {
   it('symlinks sourceRepo/node_modules into worktree when source has node_modules', async () => {
     const wt = await worktree();
     const repo = makeTmpRepo('nm-symlink');

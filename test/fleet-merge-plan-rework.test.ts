@@ -3,7 +3,7 @@ import { reworkEdges, supersededOpenPrs, type MergePlanPr } from '../src/core/fl
 
 const ghRow = (over: Record<string, unknown>) => ({ isDraft: false, ...over });
 
-it('detects open-vs-open superseded duplicates from every evidence grammar', () => {
+it('detects open-vs-open superseded duplicates from every evidence grammar [fleet-merge-plan-rework]', () => {
   const mk = (number: number, over: Partial<MergePlanPr> = {}): MergePlanPr => ({
     ...ghRow({ number, title: `bridge: X-${number}` }),
     state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false,
@@ -52,7 +52,7 @@ it('reads queuegen retry-suffixed rebase titles as rework of their base PR', () 
   expect(edges).toEqual([{ reworker: 102, origin: 100, evidence: 'title-rebase' }]);
 });
 
-it('keeps closed-origin references out of proposals', () => {
+it('keeps closed-origin references out of proposals [fleet-merge-plan-rework]', () => {
   const mk = (number: number, over: Partial<MergePlanPr> = {}): MergePlanPr => ({
     ...ghRow({ number }), state: 'OPEN', mergedAt: null, closedAt: null, body: '', hasBody: false,
     checks: [], autoMerge: null, headSha: null, files: [], url: null, ...over,

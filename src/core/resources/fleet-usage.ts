@@ -11,7 +11,7 @@
  *   - readFleetRunsDirState: slot counts (running, target, ceiling, queued,
  *     held, held reason).
  *
- * Unknown stays unknown: a percentage is only reported for a weekly window,
+ * Unknown stays unknown: a percentage is only reported for a subscription window,
  * never for a window whose reset already passed, and a reading without a
  * capture time is flagged stale rather than presented as current. Nothing here
  * writes, shells out or opens the network.
@@ -25,7 +25,7 @@ export const VERSE_APP_FLEET_USAGE_PATH = '/api/app/fleet-usage';
 /** Mirrors the panel's FleetUsageLane; test/recut-usage-3250.test.ts round-trips it through the panel parser. */
 export interface FleetUsageFeedLane {
   lane: string;
-  window: 'weekly' | 'credits' | 'none';
+  window: ResourceLaneRow['window'];
   usedPct: number | null;
   resetAt: string | null;
   burnPctPerHour: number | null;
@@ -60,7 +60,7 @@ function feedLane(lane: string, row: ResourceLaneRow | undefined, slots: FleetRu
   const resetMs = row?.resetAt ? Date.parse(row.resetAt) : NaN;
   const resetPassed = evidence?.reason === 'reset-passed' || (Number.isFinite(resetMs) && resetMs <= now);
   // Credits rows carry dollars, not a percentage; an expired window's counter belongs to the old window.
-  const usedPct = row?.window === 'weekly' && row.usedPct !== null && row.usedPct <= 100 && !resetPassed ? row.usedPct : null;
+  const usedPct = (row?.window === 'weekly' || row?.window === '5h') && row.usedPct !== null && row.usedPct <= 100 && !resetPassed ? row.usedPct : null;
   const observedAt = evidence?.measuredQuota?.observedAt ?? row?.observation?.asOf ?? evidence?.statusQuota?.observedAt ?? null;
   return {
     lane,
