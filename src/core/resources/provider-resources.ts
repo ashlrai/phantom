@@ -10,6 +10,14 @@
  *   state/resource-pool.json  ai.ashlr.resource-pool. Liveness for agents and
  *                             runtimes that have no quota (Instinct, Dot).
  *
+ * Plus the readings in provider-readings.ts, from readers the app already
+ * runs: the Codex personal session reader, the resource-live sidecar's
+ * verified readings, metrics/claude-quota.json, the account collector's
+ * routing/capacity.json seat, and Dot's iMessage teammate/ack logs. A window
+ * row shows the FRESHEST verified candidate across every source (a live one
+ * beats a stale one), so a pool-usage gap no longer hides a reading another
+ * reader already has.
+ *
  * WHY THESE FILES. Before this view the sidebar's glance came from
  * state/resource-live.json, written only by the in-daemon capacity publisher.
  * With the daemon unloaded that file froze (2026-12-15: 10:46Z) and every row
@@ -25,6 +33,10 @@ import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
+  DOT_LIVE_WINDOW_MS, EMPTY_PROVIDER_READINGS, readProviderReadingsShared,
+  type ProviderReadings, type WindowReading,
+} from './provider-readings.js';
+import {
   PROVIDER_RESOURCES_SCHEMA,
   type ProviderGroupId, type ProviderResourceGroup, type ProviderResourceRow, type ProviderResourcesSource,
   type ProviderResourcesView, type ResourceFreshness, type ResourceMeter, type ResourceStatus,
@@ -39,6 +51,13 @@ const POOL_USAGE_CADENCE_S = 180;
 /** resource_pool.py's launchd interval. */
 const RESOURCE_POOL_CADENCE_S = 300;
 const POOLS_BALANCE_CADENCE_S = 600;
+/**
+ * The owner's stated Claude Duet budget (2026-12-15: "about $500/week of
+ * usage"). No config key, state file or writer carries a Duet budget or Duet
+ * spend, so this is shown as words only; spend stays null until a source
+ * meters it.
+ */
+export const CLAUDE_DUET_WEEKLY_BUDGET_USD = 500;
 
 type Json = Record<string, unknown>;
 
@@ -46,6 +65,8 @@ export interface ProviderResourceInputs {
   poolUsage: unknown;
   poolsBalance: unknown;
   resourcePool: unknown;
+  /** Readings from the app's other readers; absent = none (pure builds, older callers). */
+  readings?: ProviderReadings | null;
 }
 
 const record = (value: unknown): Json | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : null;
@@ -203,6 +224,7 @@ interface Ctx {
   balanceCadence: number;
   entries: Map<string, PoolEntry>;
   entriesAt: string | null;
+  readings: ProviderReadings;
 }
 
 function base(id: string, brand: string, title: string, subtitle: string): Omit<ProviderResourceRow, 'kind' | 'meter' | 'status' | 'freshness'> {
@@ -216,21 +238,50 @@ function base(id: string, brand: string, title: string, subtitle: string): Omit<
  * pool-usage document. When the document stops refreshing the row goes stale
  * on the 3 × cadence rule instead of trusting an old verdict forever.
  */
-function windowRow(ctx: Ctx, poolId: string, id: string, brand: string, title: string, subtitle: string): ProviderResourceRow | null {
+interface WindowCandidate { leftPercent: number; resetsAt: string | null; observedAt: string | null; staleAfter: string | null; source: string | null }
+
+const atMs = (at: string | null): number => {
+  const ms = at ? Date.parse(at) : NaN;
+  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;
+};
+const isLive = (staleAfter: string | null, now: number): boolean => staleAfter !== null && now <= atMs(staleAfter);
+
+/** A live candidate beats a stale one; among equals the newest observation wins. */
+export function freshestCandidate<T extends { observedAt: string | null; staleAfter: string | null }>(candidates: readonly T[], now: number): T | null {
+  const live = candidates.filter(c => isLive(c.staleAfter, now) && atMs(c.observedAt) <= now + 60_000);
+  const pool = live.length ? live : candidates;
+  return [...pool].sort((a, b) => atMs(b.observedAt) - atMs(a.observedAt))[0] ?? null;
+}
+
+function windowRow(ctx: Ctx, poolId: string, id: string, brand: string, title: string, subtitle: string, extra: readonly WindowReading[] = []): ProviderResourceRow | null {
   const pool = ctx.pools.get(poolId);
-  if (!pool) return null;
-  const hasReading = pool.remainingPct !== null;
-  const staleAfter = hasReading && !pool.writerStale ? staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S) : null;
-  const meter: ResourceMeter | null = hasReading ? { unit: 'percent', leftPercent: clampPct(pool.remainingPct!), remaining: null, limit: null } : null;
+  const weekly = extra.filter(reading => reading.window === 'weekly');
+  if (!pool && !weekly.length) return null;
+  const candidates: WindowCandidate[] = weekly.map(reading => ({ leftPercent: clampPct(100 - reading.usedPercent), resetsAt: reading.resetsAt,
+    observedAt: reading.observedAt, staleAfter: reading.staleAfter, source: reading.source }));
+  if (pool && pool.remainingPct !== null) {
+    candidates.push({ leftPercent: clampPct(pool.remainingPct), resetsAt: pool.resetAt, observedAt: pool.observedAt,
+      staleAfter: pool.writerStale ? null : staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S), source: pool.source });
+  }
+  const best = freshestCandidate(candidates, ctx.now);
+  const meter: ResourceMeter | null = best ? { unit: 'percent', leftPercent: best.leftPercent, remaining: null, limit: null } : null;
+  // The 5-hour window rides along in the tooltip when a live reading has it.
+  const short = freshestCandidate(extra.filter(reading => reading.window === '5h' && isLive(reading.staleAfter, ctx.now)), ctx.now);
+  const running = pool?.running ?? 0;
+  const notes = [
+    running > 0 ? `${running} running on this allowance.` : null,
+    short ? `5-hour window: ${Math.round(clampPct(100 - short.usedPercent))}% left.` : null,
+  ].filter((line): line is string => line !== null);
+  const resetsAt = best?.resetsAt ?? pool?.resetAt ?? null;
   return {
     ...base(id, brand, title, subtitle),
     kind: 'meter', meter, status: null,
-    resetsAt: pool.resetAt && Date.parse(pool.resetAt) > ctx.now ? pool.resetAt : null,
-    observedAt: pool.observedAt,
-    staleAfter,
-    freshness: freshnessAt(hasReading, staleAfter, ctx.now),
-    note: hasReading ? (pool.running > 0 ? `${pool.running} running on this allowance.` : null) : 'Awaiting the first verified reading from this account.',
-    source: pool.source,
+    resetsAt: resetsAt && Date.parse(resetsAt) > ctx.now ? resetsAt : null,
+    observedAt: best?.observedAt ?? pool?.observedAt ?? null,
+    staleAfter: best?.staleAfter ?? null,
+    freshness: freshnessAt(best !== null, best?.staleAfter ?? null, ctx.now),
+    note: best ? (notes.join(' ') || null) : 'Awaiting the first verified reading from this account.',
+    source: best?.source ?? pool?.source ?? null,
   };
 }
 
@@ -270,7 +321,7 @@ function statusRow(row: Omit<ProviderResourceRow, 'kind' | 'meter' | 'freshness'
 
 function openaiRows(ctx: Ctx): ProviderResourceRow[] {
   const rows: Array<ProviderResourceRow | null> = [
-    windowRow(ctx, 'codex', 'openai:codex-cli', 'codex', 'Codex CLI', 'ChatGPT plan · weekly limit'),
+    windowRow(ctx, 'codex', 'openai:codex-cli', 'codex', 'Codex CLI', 'ChatGPT plan · weekly limit', ctx.readings.codex),
   ];
   const api = ctx.health.get('openai-api');
   if (api) {
@@ -283,8 +334,10 @@ function openaiRows(ctx: Ctx): ProviderResourceRow[] {
     }, POOL_USAGE_CADENCE_S, ctx.now, true));
   }
   rows.push(creditRow(ctx, 'openai-org-promo', 'openai-org', 'openai:org-credits', 'codex', 'OpenAI credits', 'Org promo grant · monthly'));
+  const comms = ctx.readings.dot;
   const dot = ctx.entries.get('dot');
-  if (dot) {
+  if (comms) rows.push(dotCommsRow(comms, ctx.now));
+  else if (dot) {
     const seen = dot.observedAt !== null && !dot.stale;
     rows.push(statusRow({
       ...base('openai:dot', 'codex', 'Dot', 'Agent on the Codex account · outside the weekly limit'),
@@ -297,23 +350,45 @@ function openaiRows(ctx: Ctx): ProviderResourceRow[] {
   return rows.filter((row): row is ProviderResourceRow => row !== null);
 }
 
+/**
+ * Dot from its comms evidence: the newest text from Dot (teammate log) or the
+ * newest acknowledged reply. Recent evidence reads "Connected · verified ·
+ * running"; older evidence goes stale and the row reads "Last seen Xh ago".
+ */
+function dotCommsRow(comms: NonNullable<ProviderReadings['dot']>, now: number): ProviderResourceRow {
+  const last = freshestCandidate([comms.lastInboundAt, comms.lastReplyAt].filter((at): at is string => at !== null)
+    .map(at => ({ observedAt: at, staleAfter: null })), now)?.observedAt ?? null;
+  const staleAfter = last ? new Date(Date.parse(last) + DOT_LIVE_WINDOW_MS).toISOString() : null;
+  const live = isLive(staleAfter, now);
+  return {
+    ...base('openai:dot', 'codex', 'Dot', 'Agent on the Codex account · outside the weekly limit'),
+    kind: 'status', meter: null,
+    status: { connected: true, verified: true, running: live, activeJobs: null },
+    observedAt: last, staleAfter, freshness: freshnessAt(last !== null, staleAfter, now),
+    note: 'From Dot\'s iMessage channel: its newest message or acknowledged reply. Message text is never read here.',
+    source: 'imessage teammate log and ack journal',
+  };
+}
+
 function anthropicRows(ctx: Ctx): ProviderResourceRow[] {
-  const rows: Array<ProviderResourceRow | null> = [
-    windowRow(ctx, 'claude-max', 'anthropic:claude-max', 'claude', 'Claude Max', 'Claude Code subscription · weekly limit'),
-  ];
+  const max = windowRow(ctx, 'claude-max', 'anthropic:claude-max', 'claude', 'Claude Max', 'Claude Code subscription · weekly limit', ctx.readings.claude);
+  const rows: Array<ProviderResourceRow | null> = [max];
   const duet = ctx.pools.get('claude-duet');
   if (duet) {
     const hasReading = duet.remainingPct !== null;
     const staleAfter = hasReading && !duet.writerStale ? staleAfterOf(ctx.poolUsageAt, POOL_USAGE_CADENCE_S) : null;
+    const own = {
+      meter: hasReading ? { unit: 'percent' as const, leftPercent: clampPct(duet.remainingPct!), remaining: null, limit: null } : null,
+      resetsAt: duet.resetAt && Date.parse(duet.resetAt) > ctx.now ? duet.resetAt : null,
+      observedAt: duet.observedAt, staleAfter, freshness: freshnessAt(hasReading, staleAfter, ctx.now), source: duet.source,
+    };
+    // Duet has no allowance of its own: its bar IS the Claude Max bar, whichever reader supplied it.
+    const shared = max?.meter ? { meter: max.meter, resetsAt: max.resetsAt, observedAt: max.observedAt, staleAfter: max.staleAfter, freshness: max.freshness, source: max.source } : own;
     rows.push({
       ...base('anthropic:duet', 'claude', 'Claude Duet', 'Draws on the Claude Max weekly limit'),
-      kind: 'shared', sharesWith: 'anthropic:claude-max',
-      meter: hasReading ? { unit: 'percent', leftPercent: clampPct(duet.remainingPct!), remaining: null, limit: null } : null,
-      status: null,
-      resetsAt: duet.resetAt && Date.parse(duet.resetAt) > ctx.now ? duet.resetAt : null,
-      observedAt: duet.observedAt, staleAfter, freshness: freshnessAt(hasReading, staleAfter, ctx.now),
-      note: duet.note ?? 'No separate allowance: Duet spends the Claude Max weekly limit.',
-      source: duet.source,
+      kind: 'shared', sharesWith: 'anthropic:claude-max', status: null, ...shared,
+      budget: { weeklyUsd: CLAUDE_DUET_WEEKLY_BUDGET_USD, spentUsd: null, resetsAt: null },
+      note: `${duet.note ?? 'No separate allowance: Duet spends the Claude Max weekly limit.'} Budget about $${CLAUDE_DUET_WEEKLY_BUDGET_USD}/week; no source meters Duet spend, so no spend is shown.`,
     });
   }
   rows.push(creditRow(ctx, 'anthropic-org-promo', 'anthropic-org', 'anthropic:org-credits', 'claude', 'Anthropic credits', 'Org promo grant · monthly'));
@@ -363,6 +438,7 @@ export function buildProviderResources(inputs: ProviderResourceInputs, nowMs: nu
     balanceCadence,
     entries: poolEntries(resourcePool),
     entriesAt: iso(resourcePool?.['generated_at']),
+    readings: inputs.readings ?? EMPTY_PROVIDER_READINGS,
   };
   const groups: Array<[ProviderGroupId, string, string, ProviderResourceRow[]]> = [
     ['openai', 'OpenAI', 'codex', openaiRows(ctx)],
@@ -425,10 +501,16 @@ export function providerResourcePaths(runsDir: string, env: NodeJS.ProcessEnv = 
   };
 }
 
-export async function readProviderResources(runsDir: string, nowMs = Date.now(), env: NodeJS.ProcessEnv = process.env): Promise<ProviderResourcesView> {
+/**
+ * `readings`: inject for tests and probes; omitted, the app's existing readers
+ * run (shared for 20 s per runs directory, each failure dropping only itself).
+ */
+export async function readProviderResources(runsDir: string, nowMs = Date.now(), env: NodeJS.ProcessEnv = process.env,
+  readings?: () => Promise<ProviderReadings>): Promise<ProviderResourcesView> {
   const paths = providerResourcePaths(runsDir, env);
-  const [poolUsage, poolsBalance, resourcePool] = await Promise.all([
+  const [poolUsage, poolsBalance, resourcePool, extra] = await Promise.all([
     readStateJson(paths.poolUsage), readStateJson(paths.poolsBalance), readStateJson(paths.resourcePool),
+    (readings ?? (() => readProviderReadingsShared(runsDir, nowMs)))().catch(() => EMPTY_PROVIDER_READINGS),
   ]);
-  return buildProviderResources({ poolUsage, poolsBalance, resourcePool }, nowMs);
+  return buildProviderResources({ poolUsage, poolsBalance, resourcePool, readings: extra }, nowMs);
 }
