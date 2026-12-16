@@ -84,10 +84,12 @@ site/docs/
 # Evidence belongs in the PR body or ~/.ashlr-runs, never in the tree.
 .bridge-evidence/
 /BRIDGE_NOTES.md
+/BRIDGE_STAGED/
 /INCIDENTS.md
 /RESULT.md
 /*-RESULT.md
 handoff/**/RESULT.md
+/staging/mason-only/
 /ROLLOUT-*.md
 /*-result.md
 /*-result.json

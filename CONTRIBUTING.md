@@ -191,7 +191,7 @@ install, a build and a smoke test of the compiled CLI.
 npm run setup
 ```
 
-If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+If you already ran `npm ci` (or are on Windows PowerShell, where `npm run setup` does not invoke bash), run `npm run build`, then smoke-test the compiled
 CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
@@ -229,10 +229,14 @@ See [Dependency boundary](#dependency-boundary) below.
 To install the CLI while developing:
 
 ```sh
-./install.sh    # builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
+./install.sh    # macOS/Linux: builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
 ```
 
-`install.sh` is idempotent — re-run it after pulling changes. It creates only absent links and refuses to replace an unrelated file or link.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1    # Windows: builds dist/, writes phm/ashlr shims in ~/.local/bin, smoke-tests `help` on both
+```
+
+Both `install.sh` and `install.ps1` are idempotent: re-run them after pulling changes. They create only absent links or shims they own and refuse to replace an unrelated file or link.
 
 ---
 

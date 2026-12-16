@@ -144,4 +144,16 @@ describe('contributing verify-changed row', () => {
     const missingTests = testPaths.filter(path => !existsSync(resolve(process.cwd(), path)));
     expect(missingTests, 'CONTRIBUTING.md focused iteration names missing test file(s)').toEqual([]);
   });
+
+  it('documents both local source installers and aligns doc-facts on the hermetic runner', () => {
+    const contributing = readFileSync(contributingPath, 'utf-8');
+    expect(existsSync(resolve(process.cwd(), 'install.sh'))).toBe(true);
+    expect(existsSync(resolve(process.cwd(), 'install.ps1'))).toBe(true);
+    expect(contributing).toContain('./install.sh');
+    expect(contributing).toContain('install.ps1');
+
+    const agentGuide = readFileSync(resolve(process.cwd(), 'docs/CONTRIBUTE-WITH-AN-AGENT.md'), 'utf-8');
+    expect(agentGuide).toContain('npm run test:ci -- test/doc-facts.test.ts');
+    expect(agentGuide).not.toContain('npx vitest run test/doc-facts.test.ts');
+  });
 });

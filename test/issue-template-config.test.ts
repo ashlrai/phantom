@@ -76,6 +76,15 @@ describe('issue template chooser config', () => {
     expect(bugReport).toContain('short redacted excerpt');
     expect(bugReport).toContain('`phm fleet status`');
     expect(bugReport).not.toContain('`phm enroll list`');
+    expect(bugReport).toContain('install.sh');
+    expect(bugReport).toContain('install.ps1');
+  });
+
+  it('routes vulnerabilities to SECURITY.md across every issue template', () => {
+    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md', 'feedback.yml']) {
+      const text = readFileSync(`${TEMPLATE_DIR}/${name}`, 'utf8');
+      expect(text, name).toContain('https://github.com/ashlrai/phantom/blob/master/SECURITY.md');
+    }
   });
 
   it('ships a valid feedback issue form YAML', () => {

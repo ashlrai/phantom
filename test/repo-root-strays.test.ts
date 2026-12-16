@@ -59,6 +59,12 @@ const STRAYS = [
   { name: 'handoff/RQ-DRAIN-PHX-REB-18/RESULT.md', expect: 'absent' },
   { name: 'handoff/RQ-DRAIN-PHX-REB-30/RESULT.md', expect: 'absent' },
   { name: 'handoff/RQ-XPLAT-1/RESULT.md', expect: 'absent' },
+  // Stale sandbox-fallback dumps and completed handoff transfer notes removed
+  // so contributor checkouts stay free of worker scratch and host notes.
+  { name: 'BRIDGE_STAGED', expect: 'absent' },
+  { name: 'handoff/RQ-XPLAT-1', expect: 'absent' },
+  { name: 'handoff/PCEB-19', expect: 'absent' },
+  { name: 'staging/mason-only', expect: 'absent' },
   // Stale root worker incident dump (created when sandbox hit EPERM on
   // ~/.ashlr-runs/leader/INCIDENTS.md); runtime code reads leader/INCIDENTS.md.
   { name: 'INCIDENTS.md', expect: 'absent' },
@@ -84,8 +90,10 @@ describe('repo root strays', () => {
       .split(/\r?\n/)
       .map(line => line.trim());
     expect(ignoreLines).toContain('/BRIDGE_NOTES.md');
+    expect(ignoreLines).toContain('/BRIDGE_STAGED/');
     expect(ignoreLines).toContain('/INCIDENTS.md');
     expect(ignoreLines).toContain('/RESULT.md');
     expect(ignoreLines).toContain('handoff/**/RESULT.md');
+    expect(ignoreLines).toContain('/staging/mason-only/');
   });
 });

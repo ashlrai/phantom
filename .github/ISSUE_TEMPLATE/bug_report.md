@@ -48,7 +48,7 @@ around the failure.
 - Source revision, if applicable: <!-- output of `git rev-parse --short HEAD` -->
 - Node.js version: <!-- output of `node --version` -->
 - OS: <!-- e.g. macOS 15.5, Ubuntu 24.04 -->
-- Install method: <!-- install.sh / npm install -g @ashlr/phantom / source -->
+- Install method: <!-- npm install -g @ashlr/phantom / install.sh / install.ps1 / desktop app / source -->
 
 ## Additional context
 

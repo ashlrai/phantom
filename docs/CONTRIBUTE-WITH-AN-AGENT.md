@@ -24,7 +24,7 @@ links to the section with the detail and recovery.
    open pull requests for the file first ([section 3](#3-make-one-change)).
 4. **Edit, then verify once** in the foreground: `node scripts/verify-changed.mjs`.
    If your docs name a `phm` command, flag or npm script, also run
-   `npx vitest run test/doc-facts.test.ts`; if you touched a docs page, run
+   `npm run test:ci -- test/doc-facts.test.ts`; if you touched a docs page, run
    `node scripts/generate-docs-llms.mjs` and commit the regenerated `docs/llms.txt`
    ([section 4](#4-verify-locally-once)).
 5. **Push and open the pull request:** `git push fork docs/<topic>`, then
@@ -281,7 +281,7 @@ node scripts/verify-changed.mjs           # lint of changed files, one type chec
 npm run test:ci -- test/<file>.test.ts    # affected backend suites, isolated HOME
 npm run test:web                          # only if src/web-ui/ or desktop/ changed
 npm run check:docs                        # if docs changed (verify-changed already ran it when the diff touched markdown or deleted files)
-npx vitest run test/doc-facts.test.ts     # verify-changed already runs this when its inputs changed; run it yourself for an early verdict
+npm run test:ci -- test/doc-facts.test.ts # verify-changed already runs this when its inputs changed; run it yourself for an early verdict
 npm run build                             # before suites that run dist/ (below), or if build, packaging or CLI wiring changed
 npm run dev -- verify-safety              # if safety-relevant code changed; read-only, changes nothing
 ```
