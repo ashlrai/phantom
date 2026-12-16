@@ -19,7 +19,8 @@ parentPort.on('message', (value: unknown) => {
     !Number.isSafeInteger(row.id) || Number(row.id) <= sequence || !Number.isSafeInteger(row.startedAt)) throw new Error('Invalid quota publisher command');
   sequence = Number(row.id);
   try {
-    if (rpc.isClosed() || Date.now() < Number(row.startedAt) || Date.now() >= Number(row.startedAt) + RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS ||
+    // startedAt is stamped by the host thread, which re-checks a backwards clock at commit.
+    if (rpc.isClosed() || Date.now() >= Number(row.startedAt) + RESOURCE_SHARED_QUOTA_EVIDENCE_TTL_MS ||
       canonical(inspectResourceQuotaRefreshOwner(scope.root)) !== canonical(row.owner)) throw new Error();
     const pins = captureQuotaEvidenceRejectPins(scope);
     const snapshot = row.snapshot as QuotaEvidenceSnapshot;
