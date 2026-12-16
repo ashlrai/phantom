@@ -23,7 +23,8 @@ Shows verification, CI, merge, quota and cost as recorded; a null quota or cost 
 Cost is in the pool's own unit: it is not converted to dollars and no remaining percentage is inferred.
 Account identifiers and malformed lines are never printed; invalid lines are only counted.
 Ceilings: reads the first ${SPEND_LEDGER_MAX_BYTES} bytes and lists the first ${SPEND_LEDGER_MAX_ROWS} valid rows; truncation is reported.
-Exit 0 with the ledger, 2 on bad usage or when the file is missing or unreadable (unavailable).
+Exit 0 for complete evidence (including an empty file), 1 for degraded evidence,
+2 on bad usage or when the file is missing or unreadable (unavailable).
 An empty readable file is valid: status "empty".`;
 
 const sum = (values: Array<number | null>): { known: number; unknown: number; total: number | null } => {
@@ -90,7 +91,7 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
     return 2;
   }
   const report = buildSpendLedgerReport(file, read);
-  if (json) { console.log(JSON.stringify(sanitizePublicJson(report))); return 0; }
+  if (json) { console.log(JSON.stringify(sanitizePublicJson(report))); return report.evidence === 'degraded' ? 1 : 0; }
   const show = (n: number | null) => (n === null ? 'unknown' : String(n));
   console.log(`Spend ledger ${oneLine(file)} (as of ${report.source.asOf}): ${report.status}`);
   console.log(`Evidence: ${report.evidence}.`);
@@ -102,5 +103,5 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
     const id = r.repo !== undefined ? ` ${oneLine(r.repo)}#${r.pr}` : '';
     console.log(`${oneLine(r.ts)}${id} ${oneLine(r.poolId)} ${r.billing} verify=${r.verification} ci=${r.ci} merged=${r.merged} quota=${show(r.quota)} cost=${show(r.cost)} (pool unit)`);
   }
-  return 0;
+  return report.evidence === 'degraded' ? 1 : 0;
 }
