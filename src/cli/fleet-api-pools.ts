@@ -61,15 +61,19 @@ export function apiPools(status: unknown, options: ApiPoolOptions = {}) {
   } else {
     throw new Error('API pool observations unavailable');
   }
-  const need = pools.every(pool => pool.need_usd_per_hour !== null)
+  const total = pools.every(pool => pool.need_usd_per_hour !== null)
     ? pools.reduce((sum, pool) => sum + pool.need_usd_per_hour!, 0) : null;
+  const need = total !== null && Number.isFinite(total) ? total : null;
   const cost = number(options.costPerJob ?? budget.estimated_cost_per_job);
   const jobs = number(options.jobsPerSlotHour ?? budget.jobs_per_slot_hour ?? 4);
   const ceiling = number(options.ceiling ?? budget.ceiling);
   const valid = cost !== null && cost > 0 && jobs !== null && jobs > 0 && ceiling !== null && Number.isInteger(ceiling);
+  const rate = valid ? cost * jobs : null;
+  const quotient = need !== null && need > 0 && rate !== null && Number.isFinite(rate) && rate > 0 ? need / rate : null;
+  const target = need === 0 ? 0 : quotient !== null && Number.isFinite(quotient) && quotient > 0 ? Math.min(ceiling!, Math.ceil(quotient)) : null;
   return { schema: 'fleet.api-pools.v1', readOnly: true, pools, need_usd_per_hour: need,
     estimated_cost_per_job: cost, jobs_per_slot_hour: jobs, ceiling,
-    slot_target: need === 0 ? 0 : need !== null && valid ? Math.min(ceiling, Math.ceil(need / (cost * jobs))) : null };
+    slot_target: target };
 }
 
 /** One text line per pool: object-form pools by name, array-form pools by position. */
