@@ -30,6 +30,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
 import { quotaEmptyText } from './quota-empty.js';
@@ -40,6 +41,7 @@ import styles from './fleet-observe.module.css';
 const POLL_MS = 5_000;
 const ROSTER_POLL_MS = 20_000;
 const ACCOUNTS_POLL_MS = 60_000;
+const LIST_ROW_LIMIT = 8;
 
 const agentRosterQuery: QueryDef<unknown> = {
   key: 'verse-fleet-agent-roster',
@@ -84,6 +86,8 @@ export function ObservePane({ visible, host }: PaneProps) {
 
   const running = sessions.filter((s) => s.status === 'running').length;
   const openJob = (job: string) => { requestWorkerLogJob(job); host?.openPane('worker-log'); };
+  const mergeOverflow = overflowText(merges.length, LIST_ROW_LIMIT, 'merged in the last hour');
+  const incidentOverflow = overflowText(incidents.length, LIST_ROW_LIMIT, 'incidents');
 
   return <section className={styles.root} aria-label="Observe">
     <header className={styles.top}>
@@ -148,13 +152,14 @@ export function ObservePane({ visible, host }: PaneProps) {
     <section className={styles.region} aria-label="Merge ticker">
       <h3 className={styles.title}>Merges</h3>
       {revertText ? <span className={styles.meta}>{revertText}</span> : null}
-      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, 8).map((m) =>
+      {marked.length === 0 ? <p className={styles.quiet}>Nothing merged in the last hour.</p> : <ul className={styles.list}>{marked.slice(0, LIST_ROW_LIMIT).map((m) =>
         <li key={m.id} className={styles.row} data-tone={m.revert === 'revert' ? 'danger' : undefined}>
           <span className={styles.meta}>{m.mergedAt ? formatRelative(m.mergedAt, nowMs) : '—'}</span>
           {m.url ? <a href={m.url} target="_blank" rel="noopener noreferrer">{m.repo} #{m.number}</a> : <span>{m.repo} #{m.number}</span>}
           {m.revert === 'revert' ? <Tag>Revert</Tag> : m.revert === 'reverted' ? <Tag>Reverted</Tag> : null}
           <span className={styles.text}>{m.revert === 'reverted' ? <s>{m.title}</s> : m.title}</span>
         </li>)}</ul>}
+      {mergeOverflow !== null ? <p className={styles.meta}>{mergeOverflow}</p> : null}
     </section>
 
     <section className={styles.region} aria-label="Agent comms">
@@ -171,9 +176,10 @@ export function ObservePane({ visible, host }: PaneProps) {
           {job ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
         </li>)}
         {held.map((text) => <li key={text} className={styles.row} data-tone="danger"><span className={styles.text}>{text}</span></li>)}
-        {incidents.slice(0, 8).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
+        {incidents.slice(0, LIST_ROW_LIMIT).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
           {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}</li>)}
       </ul>}
+      {incidentOverflow !== null ? <p className={styles.meta}>{incidentOverflow}</p> : null}
     </section>
     {generatedAt ? <p className={styles.meta}>Snapshot {formatDuration(Math.max(0, nowMs - Date.parse(generatedAt)))} old</p> : null}
   </section>;
