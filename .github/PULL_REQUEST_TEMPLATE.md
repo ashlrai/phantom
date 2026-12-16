@@ -19,12 +19,12 @@
 
 - [ ] `node scripts/verify-changed.mjs` clean (lint of changed files, one type check, plus the docs and quarantine checks when the diff selects them; run once, in the foreground)
 - [ ] Affected backend tests pass hermetically: `npm run test:ci -- test/<file>.test.ts` (new behavior has tests; no test was weakened or removed)
-- [ ] `npm run test:web` if `src/web-ui/` changed
+- [ ] `npm run test:web` if `src/web-ui/` or `desktop/` changed
 - [ ] `npm run check:docs` if docs changed; `npx vitest run test/doc-facts.test.ts` if a documented command, flag or script changed
 - [ ] `node scripts/generate-docs-llms.mjs` leaves the tree unchanged if a doc's title or opening line changed (Merge Gate checks this)
 - [ ] Any added `.skip`/`.todo` has a live row in `queue/quarantine.tsv` and `npm run check:quarantine -- --base origin/master` passes (Merge Gate does not run this)
 - [ ] `npm run build` succeeds if build, packaging or CLI wiring changed
-- [ ] `phm verify-safety` still passes if safety-relevant code changed
+- [ ] `npm run dev -- verify-safety` (or `phm verify-safety`) still passes if safety-relevant code changed
 
 ## Safety invariants (see CONTRIBUTING.md)
 

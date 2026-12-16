@@ -41,6 +41,10 @@ const STRAYS = [
   // RQ-ROOT-ARTIFACTS-1 removed the checked-in journal. .gitignore still
   // re-includes !/usage-readings.log so a local operator log is not swept.
   { name: 'usage-readings.log', expect: 'absent' },
+  // Committed CI/build/review leftovers removed so outside contributors see a clean tree.
+  { name: 'fast-gate-plan.json', expect: 'absent' },
+  { name: 'build/goal.json', expect: 'absent' },
+  { name: 'review-patches', expect: 'absent' },
 ] as const;
 
 describe('repo root strays', () => {

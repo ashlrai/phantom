@@ -7,10 +7,10 @@
  *
  * Drift note (RQ-LANDFIXTESTSQ8, from PR 2558): the pinned repairs landed
  * one by one — fleet-guardian-verify.ts gained its registry loader,
- * fleet-bus-reply.ts's export went async, and `lane-models` dropped its
- * FLEET_VERB_OPTIONS entry so the convention loader dispatches it. Two
- * expected failures remain: a tsbuildinfo artifact is still checked in
- * under src/web-ui, and the dead-verb audit still counts helper modules
+ * fleet-bus-reply.ts's export went async, `lane-models` dropped its
+ * FLEET_VERB_OPTIONS entry so the convention loader dispatches it, and the
+ * stray tsbuildinfo artifact under src/web-ui was removed. One expected
+ * failure remains: the dead-verb audit still counts helper modules
  * (fleet-map-messages.ts, fleet-retry-empty.ts, fleet-tick-cost.ts) whose
  * `export function cmdFleet*` names match the verb shape without being
  * dispatchable `fleet <name>` verbs — the generator emits no loader for a
@@ -172,11 +172,9 @@ describe('RQ-PHX-DAILYCIFIX01 daily-CI regressions', () => {
     expect(dispatches).toBe(true);
   });
 
-  // TRIPWIRE: expected to fail while src/web-ui/tsconfig.minimal.tsbuildinfo
-  // stays committed (bridge PR #1866). Incremental state belongs under
-  // node_modules/.cache — delete the artifact and this flips to an
-  // unexpected pass.
-  it.fails('no TypeScript build-info artifacts are checked in under src/web-ui', () => {
+  // Incremental TypeScript build state belongs under node_modules/.cache or
+  // .ashlr-gate/verify, never checked in under src/web-ui.
+  it('no TypeScript build-info artifacts are checked in under src/web-ui', () => {
     const stale = readdirSync(join(ROOT, 'src', 'web-ui')).filter(name => name.endsWith('.tsbuildinfo'));
     expect(stale).toEqual([]);
   });
