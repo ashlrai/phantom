@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -58,6 +58,10 @@ const STRAYS = [
   { name: 'handoff/RQ-DRAIN-PHX-REB-17/RESULT.md', expect: 'absent' },
   { name: 'handoff/RQ-DRAIN-PHX-REB-18/RESULT.md', expect: 'absent' },
   { name: 'handoff/RQ-DRAIN-PHX-REB-30/RESULT.md', expect: 'absent' },
+  { name: 'handoff/RQ-XPLAT-1/RESULT.md', expect: 'absent' },
+  // Stale root worker incident dump (created when sandbox hit EPERM on
+  // ~/.ashlr-runs/leader/INCIDENTS.md); runtime code reads leader/INCIDENTS.md.
+  { name: 'INCIDENTS.md', expect: 'absent' },
   // Kept: scripts/ci-queue-report.mjs --help sends readers to RQ-QUEUE.md
   // for the capture envelope format.
   { name: 'RQ-QUEUE.md', expect: 'kept' },
@@ -73,5 +77,15 @@ describe('repo root strays', () => {
 
   it.each(STRAYS.filter(stray => stray.expect === 'kept'))('%s is intentionally kept and must remain', ({ name }) => {
     expect(existsSync(join(ROOT, name)), `${name} is still referenced; see this suite for why`).toBe(true);
+  });
+
+  it('ignores root worker notes and handoff RESULT.md dumps in .gitignore', () => {
+    const ignoreLines = readFileSync(join(ROOT, '.gitignore'), 'utf8')
+      .split(/\r?\n/)
+      .map(line => line.trim());
+    expect(ignoreLines).toContain('/BRIDGE_NOTES.md');
+    expect(ignoreLines).toContain('/INCIDENTS.md');
+    expect(ignoreLines).toContain('/RESULT.md');
+    expect(ignoreLines).toContain('handoff/**/RESULT.md');
   });
 });

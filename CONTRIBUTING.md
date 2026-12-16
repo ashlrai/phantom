@@ -390,7 +390,9 @@ The Ubuntu authority 1/3 producer has a 60-minute outer job limit: it runs the
 complete web suite before the existing 30-minute backend wrapper, then verifies
 and uploads the original package. Measured setup/build took three minutes and
 web took eleven minutes; a 25-minute combined job cancelled healthy backend work.
-Other matrix roles retain their 25-minute limits. Test and worker bounds are unchanged.
+Ubuntu authority 2/3 and 3/3 use a 40-minute outer job limit to cover the
+30-minute wrapper plus their build, typecheck, lint and docs preamble; Windows
+portability roles retain their 25-minute limits. Test and worker bounds are unchanged.
 
 Hosted Mac general jobs use a 90-minute outer limit, matching their existing
 90-minute hermetic wrapper. Complete measured single-worker partitions took
