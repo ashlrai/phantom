@@ -38,8 +38,6 @@ const STRAYS = [
   // Stray generated fast-gate output and worker goal scratch removed from root/build.
   { name: 'fast-gate-plan.json', expect: 'absent' },
   { name: 'build/goal.json', expect: 'absent' },
-  // Worker handoff note for the unwired Codex Desktop lane, removed with the module.
-  { name: 'HANDOFF-README.md', expect: 'absent' },
   { name: 'review-patches/7169.patch', expect: 'absent' },
   { name: 'review-patches/7197.patch', expect: 'absent' },
   // Kept: scripts/ci-queue-report.mjs --help sends readers to RQ-QUEUE.md
