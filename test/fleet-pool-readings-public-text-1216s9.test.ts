@@ -85,7 +85,10 @@ describe('fleet pool-readings public text', () => {
     };
     expect(await cmdFleetPoolReadings(['--json'], fakeReader(result.readings))).toBe(0);
     const parsed = JSON.parse(String(log.mock.calls.at(-1)?.[0]));
-    expect(parsed).toEqual(sanitizePublicJson(result));
+    expect(parsed).toEqual({
+      schema: 'fleet.pool-readings.v1', readOnly: true,
+      ...(sanitizePublicJson(result) as Record<string, unknown>),
+    });
     expect(parsed.readings[0].error).toContain('\n');
     expect(parsed.readings[0].error).toContain('[REDACTED]');
     expect(parsed.readings[0].error).not.toContain(FAKE_SECRET);
