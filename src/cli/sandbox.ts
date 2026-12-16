@@ -75,15 +75,7 @@ async function loadWorktree(): Promise<{
 } | null> {
   if (_listSandboxes === undefined) {
     try {
-      const mod = await import('../core/sandbox/worktree.js' as unknown as string) as {
-        listSandboxes: ListSandboxesFn;
-        sandboxDiff:   SandboxDiffFn;
-        removeSandbox: RemoveSandboxFn;
-        sandboxInventory: SandboxInventoryFn;
-        sweepOrphanSandboxes: SweepOrphanSandboxesFn;
-        sweepOrphanSandboxesDetailed: SweepOrphanSandboxesDetailedFn;
-        ORPHAN_STALE_MS: number;
-      };
+      const mod = await import('../core/sandbox/worktree.js');
       _listSandboxes = mod.listSandboxes;
       _sandboxDiff   = mod.sandboxDiff;
       _removeSandbox = mod.removeSandbox;
@@ -143,13 +135,7 @@ async function loadPolicy(): Promise<{
 } | null> {
   if (_readEnrollmentRegistry === undefined) {
     try {
-      const mod = await import('../core/sandbox/policy.js' as unknown as string) as {
-        readEnrollmentRegistry: ReadEnrollmentRegistryFn;
-        enroll:                  EnrollFn;
-        unenroll:                UnenrollFn;
-        killSwitchOn:            KillSwitchOnFn;
-        setKill:                  SetKillFn;
-      };
+      const mod = await import('../core/sandbox/policy.js');
       _readEnrollmentRegistry = mod.readEnrollmentRegistry;
       _enroll                 = mod.enroll;
       _unenroll               = mod.unenroll;
