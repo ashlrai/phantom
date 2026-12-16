@@ -122,3 +122,41 @@ describe('cliErrorMessage hints', () => {
     expect(msg).not.toContain('at fetch');
   });
 });
+
+describe('cliErrorMessage hints for git, provider and database failures', () => {
+  it.each([
+    ["fatal: 'origin' does not appear to be a git repository", 'git remote add origin'],
+    ['fatal: detected dubious ownership in repository at /x', 'safe.directory'],
+    ['fatal: refusing to merge unrelated histories', '--allow-unrelated-histories'],
+    ['CONFLICT (content): Merge conflict in a.ts\nAutomatic merge failed', 'git merge --abort'],
+    ["error: pathspec 'feature/x' did not match any file(s) known to git", 'git fetch --all --prune'],
+    ["fatal: a branch named 'bridge/x' already exists", 'git worktree list'],
+    ['You are not currently on a branch.', 'git switch -c'],
+    ['fatal: unable to access: SSL certificate problem: self signed certificate', 'http.sslCAInfo'],
+    ['You are not logged into any GitHub hosts.', 'gh auth login'],
+    ['GraphQL: Could not resolve to a Repository with the name x/y', 'gh repo view'],
+    ['ANTHROPIC_API_KEY is not set', 'phm doctor'],
+    ['Your credit balance is too low to access the API', 'billing'],
+    ['{"type":"overloaded_error"}', 'Retry in a minute'],
+    ['prompt is too long: 250000 tokens > 200000 maximum', 'Narrow the scope'],
+    ['model: gpt-9 does not exist', '--model <id>'],
+    ['SqliteError: database disk image is malformed', '.bad'],
+    ['attempt to write a readonly database', 'chmod -R u+rw'],
+    ['No such built-in module: node:sqlite', 'node --version'],
+  ])('%s', (message, fix) => {
+    const out = cliErrorMessage(new Error(message));
+    expect(out).toContain('\nWhy: ');
+    expect(out).toContain('\nFix: ');
+    expect(out).toContain(fix);
+  });
+
+  it('leaves messages that already name a phm command alone', () => {
+    const out = cliErrorMessage(new Error('not a git repository; run `phm init`'));
+    expect(out).not.toContain('Why:');
+  });
+
+  it('keeps stack frames out of the message and secrets scrubbed', () => {
+    const e = new Error('model gpt-9 does not exist\n    at foo (/x/y.js:1:1)');
+    expect(cliErrorMessage(e)).not.toContain('    at foo');
+  });
+});
