@@ -9,7 +9,7 @@
  */
 import { checkModels, type ModelCheckReport } from '../fleet/model-check.js';
 import { listModelRegistry, markModelVerified, ModelVerifyRefusal, type ModelRegistryList, type ModelRegistryRow } from '../fleet/model-verify.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_MODELS_PATH = '/api/verse/fleet/control/models';

@@ -1,5 +1,5 @@
 /** GET /api/verse/fleet/doctor: read-only report from the fleet doctor. */
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import type { FleetDoctorReport } from '../../cli/fleet-doctor.js';
 

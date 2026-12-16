@@ -173,4 +173,21 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     // 303 source modules while the world reader was a static import, 18 after.
     expect(files.size).toBeLessThan(30);
   });
+
+  it('keeps the web API router off every API handler that only writes a response', () => {
+    // sendJson, readBody and passesMutationGate live in api-http-helpers.ts.
+    // Importing them from web/api.ts pulled the whole router (863 modules)
+    // into phm fleet map, fleet org and library, which only need a handler.
+    const sources = [
+      'src/cli/fleet-map.ts', 'src/cli/fleet-org.ts', 'src/cli/library.ts',
+      'src/core/verse/fleet-org-map-api.ts', 'src/core/verse/leader-attachment-list.ts',
+    ];
+    for (const source of sources) {
+      const { files } = startupClosure([source]);
+      expect(files, `${source} loads the web API router again`).not.toContain('src/core/web/api.ts');
+    }
+    // 899 source modules before, 552 after (the rest is fleet-live-api.ts).
+    expect(startupClosure(['src/cli/fleet-map.ts']).files.size).toBeLessThan(700);
+    expect(startupClosure(['src/cli/library.ts']).files.size).toBeLessThan(100);
+  });
 });

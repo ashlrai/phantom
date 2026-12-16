@@ -63,7 +63,7 @@
 import { join } from 'node:path';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ApiModule } from './api-modules.js';
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import { ashlrHome } from '../cloud/store.js';
 import {
   listWorkBoard,

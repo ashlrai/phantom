@@ -5,7 +5,7 @@
  * it comes from the server's environment (core/fleet/forum/view.ts).
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 

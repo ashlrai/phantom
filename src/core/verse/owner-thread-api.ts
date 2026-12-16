@@ -9,7 +9,7 @@ import { MASON_THREAD_CHANNEL, MASON_THREAD_JOB, MASON_THREAD_SCHEMA, readMasonT
 import { parseSince } from '../fleet/agent-messages.js';
 import type { LeaderBriefV1 } from '../fleet/leader-job-brief.js';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings, type OwnerThreadSettings } from '../comms/owner-channel.js';
 import { OWNER_CHANNELS, isOwnerChannel, type OwnerChannel } from '../comms/leader-mailbox.js';
 import { OWNER_THREAD_CONTAINS_MAX, acceptOwnerInbound, isOwnerThreadKey, readOwnerCommsStatus, readOwnerThread, type OwnerThreadMessage, type OwnerThreadOptions, type OwnerThreadResult } from '../comms/owner-thread.js';

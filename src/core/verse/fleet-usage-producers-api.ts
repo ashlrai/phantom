@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { readUsageProducers, usageProducersHours } from '../fleet/usage-producers.js';
 import { sanitizePublicJson } from '../util/public-json.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export const VERSE_FLEET_USAGE_PRODUCERS_PATH = '/api/verse/fleet/usage/producers';
