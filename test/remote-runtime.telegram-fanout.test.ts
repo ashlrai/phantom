@@ -50,7 +50,7 @@ describe('remote runtime Telegram fan-out', () => {
     vi.useFakeTimers();
     let runtime: Awaited<ReturnType<typeof startRemoteRuntime>> | undefined;
     try {
-      runtime = await startRemoteRuntime(path, { port: 3200, readToken: 'fake-read', token: 'fake-token' }, { root, gatewayPort: 0 });
+      runtime = await startRemoteRuntime(path, { port: 3200, readToken: 'fake-read', token: 'fake-token' }, { root });
       await vi.advanceTimersByTimeAsync(0);
       held = true;
       await vi.advanceTimersByTimeAsync(15_000);

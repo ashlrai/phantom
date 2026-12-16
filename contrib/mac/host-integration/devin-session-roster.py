@@ -23,6 +23,8 @@ from pathlib import Path
 
 SCHEMA = "ashlr.devin-session-roster.v1"
 JOB_RE = re.compile(r"^[A-Za-z0-9._+-]{1,80}$")
+# A `--cloud` (or `--cloud=...`) argument anywhere on the devin command line.
+CLOUD_FLAG_RE = re.compile(r"(?<!\S)--cloud\b")
 DEFAULT_RUNS = Path.home() / ".ashlr-runs"
 LIST_TIMEOUT = 5
 LEDGER_NAME = "devin-acu-ledger.jsonl"
@@ -54,6 +56,17 @@ def load_org_id() -> str | None:
     if isinstance(org, str) and org.startswith("org-") and 8 <= len(org) <= 80:
         return org
     return None
+
+
+def activity_iso(value: object) -> str | None:
+    """ISO time for an epoch in seconds or milliseconds, or None. Never invents a time."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 1_000_000_000:
+        return None
+    seconds = value / 1000.0 if value > 10_000_000_000 else float(value)
+    try:
+        return iso(seconds)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def worktree_for(runs: Path, job: str) -> Path | None:
@@ -127,7 +140,7 @@ def live_devin_jobs(ps_text: str) -> dict[str, dict]:
         if job not in jobs and JOB_RE.match(job):
             jobs[job] = {"launch_pid": None, "repo": None, "tier": None, "cloud_flag": False}
         if job in jobs:
-            jobs[job]["cloud_flag"] = " --cloud " in f" {line} " or line.split()[:8].__contains__("--cloud") or " devin --cloud " in line or re.search(r"\bdevin(?:\s+\S+)*\s+--cloud\b", line) is not None
+            jobs[job]["cloud_flag"] = CLOUD_FLAG_RE.search(line) is not None
             mm = re.search(r"--model\s+(\S+)", line)
             if mm:
                 jobs[job]["model"] = mm.group(1)
@@ -160,12 +173,11 @@ def _run_list(argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
 
 
 def _kill_group(proc: subprocess.Popen, *, only_if_alive: bool = False) -> None:
+    """SIGKILL the session's process group; SIGTERM leftovers after a normal exit."""
     try:
         os.killpg(proc.pid, signal.SIGTERM if only_if_alive else signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
-        return
-    if only_if_alive:
-        return
+        pass
 
 
 def devin_list_json(worktree: Path, exec_fn=None) -> list[dict]:
@@ -198,13 +210,7 @@ def session_row(*, job: str, official: dict | None, live: dict | None, launch: d
     sid = official.get("id") or official.get("short_id") or official.get("session_id")
     if not isinstance(sid, str) or not sid.strip():
         sid = None
-    last = official.get("last_activity_at")
-    last_iso = None
-    if isinstance(last, (int, float)):
-        # CLI uses seconds
-        last_iso = iso(float(last) if last > 10_000_000_000 else float(last) if last > 1_000_000_000 else None) if last else None
-        if isinstance(last, (int, float)) and last > 1_000_000_000:
-            last_iso = iso(last / 1000.0 if last > 10_000_000_000 else float(last))
+    last_iso = activity_iso(official.get("last_activity_at"))
     created = iso(launch.get("mtime")) if launch.get("mtime") else None
     cloud = bool(live.get("cloud_flag"))
     source = "cloud" if cloud else source_default
