@@ -67,8 +67,8 @@ permissions:
 # PR runs cancel superseded revisions. merge_group, schedule, dispatch and
 # workflow_call runs each get their own group (keyed by run_id) and never cancel.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id)) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.release_gate && format('phantom-release-{0}', github.ref_name) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest && 'ci-full-dispatch-master' || format('ci-{0}', github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id))) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && !inputs.release_gate && !inputs.install_smoke && !inputs.windows_fast && !inputs.autorevert_selftest) }}
 
 jobs:
   secret-shape:
