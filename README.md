@@ -7,7 +7,7 @@ Bring signed-in coding CLIs, supported cloud and API resources, and tool-capable
 [![CI](https://github.com/ashlrai/phantom/actions/workflows/ci.yml/badge.svg)](https://github.com/ashlrai/phantom/actions/workflows/ci.yml)
 [![npm version](https://img.shields.io/npm/v/%40ashlr%2Fphantom)](https://www.npmjs.com/package/@ashlr/phantom)
 [![License: MIT](https://img.shields.io/github/license/ashlrai/phantom)](LICENSE)
-[![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom?logo=github)](https://github.com/ashlrai/phantom/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/ashlrai/phantom?logo=github)](https://github.com/ashlrai/phantom)
 [![npm downloads](https://img.shields.io/npm/dm/%40ashlr%2Fphantom?logo=npm&label=npm%20downloads)](https://www.npmjs.com/package/@ashlr/phantom)
 [![Latest release](https://img.shields.io/github/v/release/ashlrai/phantom?sort=semver)](https://github.com/ashlrai/phantom/releases/latest)
 [![Discord](https://img.shields.io/badge/Discord-The%20Dev%20Shack-5865F2?logo=discord&logoColor=white)](https://discord.gg/jBQrSU6XeD)
@@ -95,9 +95,9 @@ One line per goal. Add `--json` for typed output; `phm commands` lists every com
 
 - **Watch the fleet:** `phm log`, `phm host load`, `phm merges latency`, `phm self drift`
 - **Steer work:** `phm plan check <file>`, `phm plan dup "<bet>"`, `phm recut plan`, `phm pr resolve-conflicts`, `phm subagent list --parent <id>`, `phm role status`
-- **Spend plans:** `phm spend`, `phm pools`, `phm pools waste`, `phm browser doctor`
-- **Talk to the leader:** `phm needs-you`, `phm asks`, `phm decisions`, `phm decide --question <text> --options <a,b>`, `phm mason thread`, `phm outbox from-log`, `phm bots list`
-- **Release:** `phm releases`, `phm publish orphans`, `phm publish resume --branch <job>`
+- **Review spend and allowance:** `phm spend`, `phm pools`
+- **Read Leader updates:** `phm needs-you`, `phm asks`, `phm decisions`, `phm mason thread`
+- **Check release readiness:** `phm releases`, `phm release status --json`
 
 ## See the work
 
