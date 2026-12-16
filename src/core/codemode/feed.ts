@@ -3,11 +3,10 @@
  * `phm codemode status --json`: each family's compiled version, promotion
  * evidence, baseline and measured savings from the replay ledger.
  */
+import { defaultRunsDir } from '../fleet/landed-closes-read.js';
 import { BUILTIN_TEMPLATES } from './builtin.js';
-import { isDemoted, readCompiled, readLedger, runsRoot, savings, type FamilySavings } from './store.js';
+import { isDemoted, readCompiled, readLedger, savings, type FamilySavings } from './store.js';
 import type { FamilyBaseline } from './types.js';
-
-export const CODEMODE_FEED_PATH = '/api/app/codemode';
 
 export interface CodemodeFamilyRow {
   family: string;
@@ -32,7 +31,7 @@ export interface CodemodeFeedV1 {
   totals: { replays: number; settled: number; wallSavedS: number; tokensSaved: number | null };
 }
 
-export function readCodemodeFeed(runs: string = runsRoot(), now: Date = new Date()): CodemodeFeedV1 {
+export function readCodemodeFeed(runs: string = defaultRunsDir(), now: Date = new Date()): CodemodeFeedV1 {
   const ledger = readLedger(runs);
   const sav = new Map(savings(ledger).map((s) => [s.family, s]));
   const families = BUILTIN_TEMPLATES.map((t): CodemodeFamilyRow => {

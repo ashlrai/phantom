@@ -22,10 +22,10 @@ import { scrubSecrets } from '../util/scrub.js';
 import { devinBudgetView, DEVIN_ACCOUNTING_UNAVAILABLE } from './budget.js';
 import { DevinApiError, devinFailureSentence, type DevinSession } from './client.js';
 import { connectedClient, recordDevinApiOutcome, snapshotOf, type DevinServiceDeps } from './service.js';
-import { devinHome, ensureDevinDirectory, readDevinBudget, readDevinJsonFile, readDevinTask, readDevinTaskInventory, writeDevinTask } from './store.js';
+import { devinHome, ensureDevinDirectory, readDevinBudget, readDevinTask, readDevinTaskInventory, writeDevinTask } from './store.js';
 import { stateFromSession } from './session-state.js';
 import { DEVIN_TASK_ID_PATTERN, isDevinRecord, type DevinFailureCode, type DevinGate, type DevinTaskV1 } from './types.js';
-import { writePrivateFileAtomic } from '../verse/preferences.js';
+import { readPrivateJsonFile, writePrivateFileAtomic } from '../verse/preferences.js';
 
 /** The cloud seat's id — the same `devin` the fleet's engine identity uses. */
 export const DEVIN_CLOUD_SEAT_ID = 'devin';
@@ -68,7 +68,7 @@ function emptyDevinChatState(taskId: string): DevinChatStateV1 {
 export function readDevinChatState(taskId: string): DevinChatStateV1 {
   if (!DEVIN_TASK_ID_PATTERN.test(taskId)) return emptyDevinChatState(taskId);
   try {
-    const raw = readDevinJsonFile(statePath(taskId), STATE_MAX_BYTES);
+    const raw = readPrivateJsonFile(statePath(taskId), STATE_MAX_BYTES);
     if (!isDevinRecord(raw)) return emptyDevinChatState(taskId);
     const strings = (value: unknown, max: number): string[] =>
       Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length <= 2048).slice(-max) : [];

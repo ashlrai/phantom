@@ -1,6 +1,6 @@
 /** Desktop surface for team onboarding: read the local team log and invite a GitHub user (the `phm team view|invite` verbs). */
 import type { ApiModule } from './api-modules.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { scrubSecrets } from '../util/scrub.js';
 import { agentActorForToken } from '../approvals/actor.js';
 import { inviteMember, memberIdForGithubUser } from '../teams/membership.js';

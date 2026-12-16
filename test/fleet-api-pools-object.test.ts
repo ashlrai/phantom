@@ -147,6 +147,25 @@ it('falls back to hours_left for idle check when hours_left is null', async () =
   expect(pool.idle).toBeUndefined();
 });
 
+it('never calls a pool with unknown spend idle, in JSON or text', async () => {
+  const unknownSpend = { budget: { 'claude-api': { pools: {
+    unmetered: { balance: 50, hours_left: 10 },
+    junk: { spent: 'zero', balance: 50, hours_left: 10 },
+    quiet: { spent: 0, balance: 50, hours_left: 10 },
+  } } } };
+  const reader = await fixture(unknownSpend);
+  const output = vi.spyOn(console, 'log').mockImplementation(() => {});
+  await cmdFleetApiPools(['--json'], reader);
+  const pools = JSON.parse(output.mock.calls[0]![0]).pools as Array<{ name: string; spent: number | null; idle?: boolean }>;
+  expect(pools.map(p => [p.name, p.spent, p.idle ?? false])).toEqual([
+    ['unmetered', null, false], ['junk', null, false], ['quiet', 0, true],
+  ]);
+  await cmdFleetApiPools([], reader);
+  const lines = (output.mock.calls[1]![0] as string).split('\n');
+  expect(lines.filter(line => line.endsWith('(IDLE)'))).toEqual([expect.stringMatching(/^Pool "quiet": spent \$0,/)]);
+  expect(lines[0]).toContain('Pool "unmetered": spent $unknown');
+});
+
 it('handles empty object pools gracefully', async () => {
   const emptyObjStatus = {
     budget: {

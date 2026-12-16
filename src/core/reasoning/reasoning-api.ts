@@ -19,7 +19,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { VerseApiContext } from '../verse/verse-api.js';
 import type { ApiModule } from '../verse/api-modules.js';
 import { computeReasoningDigest, DEFAULT_DIGEST_DAYS, resetReasoningDigestCache } from './digest.js';

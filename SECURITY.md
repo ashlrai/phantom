@@ -37,7 +37,7 @@ ones (5/5 structural checks).
 | Merge without manual approval | Disabled | Explicit auto-merge enablement plus all configured provenance, verification, risk, scope, and mutation-time gates |
 | Merge without a judge | Disabled | Evidence mode additionally requires base- and diff-bound deterministic evidence and live protected-branch policy; it permits protected remote PR handoff only and refuses local fallback, self-targets, partial captures, and build/CI/manifest changes |
 | Deploy | No daemon authority | Explicit `ashlr ship --deploy <target> --confirm`; pre-ship success alone does not deploy |
-| Install or start an OS service | No fleet-tick authority | Explicit operator invocation of `ashlr setup` or `ashlr daemon install`; both autostart by default, while `ashlr daemon install --no-autostart` installs without starting |
+| Install or start an OS service | No fleet-tick authority | Explicit operator invocation: on macOS, `phm authority resident start` under an active Touch-ID-signed standing grant (`ashlr setup` and `ashlr daemon install` refuse resident service installation); on Linux (`systemd --user`) and Windows (per-user `schtasks` logon task), `phm daemon install` (or `--no-autostart` to register without starting) |
 
 These paths are independent. A green verification result, a judge verdict, or a
 merge receipt does not authorize deployment or service mutation. Every gate
@@ -56,5 +56,5 @@ Never paste a real secret into an issue, log, or proposal.
 
 ## Supported versions
 
-Phantom is actively developed; security fixes target the latest `master` branch.
-There is no LTS branch.
+This is an actively developed open-source repository; security fixes target the latest
+`master`. There is no LTS branch.

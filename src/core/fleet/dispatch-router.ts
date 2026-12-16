@@ -64,7 +64,6 @@ import type {
   SeatExclusion,
   SeatReason,
 } from '../routing/types.js';
-import { engineLocality, engineMeteredness } from '../policy/local-only.js';
 import { LEADER_LIMITS, type LeaderDirectivesV1 } from '../vision/leader-types.js';
 import type { HarnessRoutingWeights } from '../learn/harness-types.js';
 import { registryEngineForFleetEngine, resolveEngineSpec } from '../run/engine-registry.js';
@@ -74,10 +73,10 @@ import { validateLocalBaseUrl } from '../run/local-inference.js';
 import { LANE_AUTO_MIN_SAMPLES } from '../router/lane-auto-score.js';
 import { chooseLaneAuto, type LaneAutoEvidence, type LaneAutoReceipt } from './lane-auto-model.js';
 import { resolveLaneModel } from './lane-models.js';
+import { formatTokens } from '../util/format-tokens.js';
 import { planAutonomousBestOfN, type AutonomousBestOfNPlan } from '../run/best-of-n-policy.js';
 import {
   DEVIN_CLI_CONTEXT_TOKENS,
-  DEVIN_CLI_ENGINE_ID,
   DEVIN_CLI_LANE_DEFAULT_SLOTS,
   resolveDevinCliFleetModel,
 } from '../devin/cli-engine.js';
@@ -90,6 +89,12 @@ import {
   type FleetLaneState,
   type RouteHold,
 } from './fleet-types.js';
+import { fleetLaneOf } from './fleet-lane.js';
+import type { RouteDemotion } from './route-demotion.js';
+
+export { fleetLaneOf } from './fleet-lane.js';
+export { routeKey } from './route-demotion.js';
+export type { RouteDemotion } from './route-demotion.js';
 
 // ---------------------------------------------------------------------------
 // Lanes
@@ -128,34 +133,6 @@ export const FLEET_LOCAL_SEAT_ID = 'local';
  * mute — a null window would make the router skip the fit check entirely.
  */
 export const DEFAULT_LOCAL_CONTEXT_TOKENS = 65_536;
-
-/**
- * Which fleet lane an engine id dispatches through, or null when it is not a
- * fleet engine at all (per-token APIs, agents whose spend we cannot read).
- *
- * `local` requires BOTH on-device inference AND provably free spend: an agent
- * that runs locally but reaches a vendor with credentials this hub hands it
- * (ashlrcode) is not local capacity, and one whose backend we cannot see (aw)
- * is not either — policy/local-only.ts owns both judgements.
- */
-export function fleetLaneOf(engine: string | null | undefined, cfg?: AshlrConfig): FleetEngine | null {
-  if (typeof engine !== 'string' || engine.length === 0) return null;
-  const id = engine.trim().toLowerCase();
-  if (id === 'grok-cli') return 'grok-cli';
-  // 3.15: the local Devin CLI is its own lane (never a Devin cloud session).
-  if (id === DEVIN_CLI_ENGINE_ID) return DEVIN_CLI_LANE;
-  if (id === 'claude') return 'claude-cli';
-  if (id === 'codex') return 'codex';
-  // The per-token xAI API ('grok') is never a lane: the SuperGrok seat runs
-  // only through grok-cli (SPEC-310B §3, "stays out of allowedBackends").
-  if (id === 'grok') return null;
-  try {
-    if (engineLocality(engine, cfg) === 'local' && engineMeteredness(engine, cfg) === 'free') return 'local';
-  } catch {
-    // An engine the policy module cannot classify is not local capacity.
-  }
-  return null;
-}
 
 /**
  * The lane a Verse / routing seat belongs to; null for a Devin seat.
@@ -485,22 +462,6 @@ export function routingRequestFor(item: Pick<WorkItem, 'effort' | 'source' | 'ta
 // Route demotion (fed by fleet/backpressure.ts)
 // ---------------------------------------------------------------------------
 
-export interface RouteDemotion {
-  /** Engine id as dispatched. */
-  engine: string;
-  /** nameWithOwner. */
-  repo: string;
-  /** WorkSource of the items the route failed on. */
-  kind: string;
-  since: string;
-  until: string;
-  reason: string;
-}
-
-export function routeKey(engine: string, repo: string, kind: string): string {
-  return `${engine}|${repo}|${kind}`;
-}
-
 function activeDemotion(
   demotions: readonly RouteDemotion[],
   engine: string,
@@ -732,12 +693,6 @@ function earliest(times: readonly (string | null)[]): string | null {
     if (best === null || ms < Date.parse(best)) best = t;
   }
   return best;
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
 }
 
 /** Does any seat with a known window have room for the request (budget aside)? */

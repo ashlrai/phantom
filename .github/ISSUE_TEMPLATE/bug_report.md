@@ -6,9 +6,10 @@ labels: bug, needs-triage
 assignees: ''
 ---
 
-<!-- Security vulnerability? Do not file it here. Use private vulnerability
-     reporting as described in SECURITY.md. Before pasting any output below,
-     remove secret values, tokens and personal absolute paths. -->
+<!-- Report vulnerabilities privately using
+     https://github.com/ashlrai/phantom/blob/master/SECURITY.md.
+     Share only the relevant output. Remove credentials, private URLs and
+     personal paths from logs, config snippets and screenshots. -->
 
 ## Describe the bug
 
@@ -16,11 +17,12 @@ A clear and concise description of what the bug is.
 
 ## To reproduce
 
-Steps to reproduce the behavior:
+Start with the command or console page that fails. Include any setup needed
+to reproduce the behavior with sample data.
 
-1. Run `...`
-2. With config `...`
-3. See error
+1. Starting from…
+2. Run…
+3. Observe…
 
 ## Expected behavior
 
@@ -36,30 +38,17 @@ What actually happened. Include any error output.
 
 ## Fleet / autonomous loop context
 
-If the bug involves the autonomous operator, please fill in:
-
-- **Kill-switch state** (`phm enroll list` — is the kill switch on?): 
-- **Engine / model in use** (from `phm doctor` or `~/.ashlr/config.json`; never paste keys): 
-- **Relevant log entries** (`phm audit 50`, or the tail of `~/.ashlr/logs/`):
-
-```
-<paste relevant log lines here>
-```
-
-- **`phm doctor` output**:
-
-```
-<paste phm doctor output here>
-```
-
-`ashlr` is a compatible alias for `phm`; either name works in the commands above.
+If the bug involves the autonomous operator, include the engine and model,
+the kill-switch state shown by `phm fleet status`, and a short redacted excerpt
+around the failure.
 
 ## Environment
 
-- Phantom version: <!-- output of `phm --version` -->
+- Phantom version: <!-- output of `phm --version` or `npm run dev -- --version` for a source checkout -->
+- Source revision, if applicable: <!-- output of `git rev-parse --short HEAD` -->
 - Node.js version: <!-- output of `node --version` -->
 - OS: <!-- e.g. macOS 15.5, Ubuntu 24.04 -->
-- Install method: <!-- install.sh / install.ps1 / npm install -g @ashlr/phantom / source -->
+- Install method: <!-- install.sh / install.ps1 / npm install -g @ashlr/phantom / desktop app / source -->
 
 ## Additional context
 

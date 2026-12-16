@@ -13,7 +13,7 @@
  *   503 the session list could not be read
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { SESSION_FILTER_RE } from '../fleet/live-sessions.js';
 import { readLeaderSessionFacts } from '../fleet/live-sessions-read.js';
 import { readOrderTrace, type OrderTraceV1 } from '../fleet/order-trace.js';

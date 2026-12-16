@@ -41,17 +41,21 @@ full walkthrough and recovery steps.
    checks have a merge base:
 
    ```sh
-   git clone https://github.com/ashlrai/phantom.git && cd phantom
-   git remote add fork https://github.com/<you>/phantom.git
-   git switch -c <topic-branch>
+   git clone https://github.com/ashlrai/phantom.git
+   cd phantom
+   git switch -c my-change
    ```
 
-2. **Install.** Node 22.15+, git 2.23+ (`git switch`; on older git
-   `git checkout -b` does the same), and the GitHub CLI (`gh`, installed from
-   [cli.github.com](https://cli.github.com)) signed in to your
-   account (`gh auth login`; the pull-request step runs `gh pr create`).
-   Use `npm ci`
-   for one checkout. For several trusted local worktrees, use
+2. **Install.** With Node.js 22.15 or newer, run these commands from the checkout
+   to install dependencies and confirm the source CLI works.
+
+   ```sh
+   npm ci
+   npm run dev -- --help
+   ```
+
+   For a compiled CLI or web console, see [Setup](#setup).
+   For several trusted local worktrees, use
    `npm run install:worktree` instead; it requires pnpm
    10.28.2 (see [Shared installs](#shared-installs-for-trusted-local-worktrees)).
 
@@ -67,19 +71,29 @@ full walkthrough and recovery steps.
 4. **Verify locally**, once, in the foreground:
 
    ```sh
-   node scripts/verify-changed.mjs                # changed-file lint, one typecheck, docs links
-   npm run test:ci -- test/<affected>.test.ts     # affected backend suites, isolated HOME
-   npm run test:web                               # when src/web-ui or desktop changed
-   npm run check:docs                             # if verify-changed skipped it
-   npx vitest run test/doc-facts.test.ts          # when docs name commands, flags or scripts
+   node scripts/verify-changed.mjs
+   HOME="$(mktemp -d)" npm run test:ci -- test/contributing-verify-changed.test.ts
    ```
+
+   Replace the example test path with the suites for your change
+   (`npm run test:ci -- test/<affected>.test.ts`). Run `npm run test:web` for
+   console or desktop component changes and `npm run check:docs` if the changed
+   files check skipped documentation validation. The changed files check also
+   runs the doc-facts suite when the diff can change a documented command, flag
+   or script.
+
+   The example uses a POSIX shell. The `test:ci` runner also creates isolated
+   test homes itself, so the `npm run test:ci` command works from PowerShell
+   without the `HOME` prefix.
 
    `npm run gate` runs build, static checks and related tests together if you
    prefer one command. Never weaken a test to make a check pass.
 
-5. **Commit and open the pull request.** Push the branch to `fork` and open
+5. **Commit and open the pull request.** Sign in to the [GitHub CLI](https://cli.github.com)
+   with `gh auth login`, then create and [configure your fork](#setup).
+   Push the branch to `fork` and open
    the pull request against `master`
-   (`gh pr create --repo ashlrai/phantom --base master --head <you>:<topic-branch>`).
+   (`gh pr create --repo ashlrai/phantom --base master --head <you>:my-change`).
    Pull requests land as squash commits, so the pull request title becomes the
    commit subject on `master`: give it a conventional prefix
    (`docs(readme): ...`, `fix(cli): ...`) so release-please files it under the
@@ -87,17 +101,11 @@ full walkthrough and recovery steps.
    asks for the commands you ran and includes the safety checklist for changes
    to the autonomous path.
 
-6. **What hosted CI requires.** Pull requests and merge-queue commits run
-   the Ubuntu fast gate. CI also selects targeted macOS and Windows fast checks
-   for OS-sensitive changes and install smoke tests for cross-platform install
-   changes. `Merge Gate` is the one required check, and it passes when the two
-   secret scans, lane classification, the generated-file check and the Ubuntu
-   fast gate (typecheck plus affected tests) succeed. Quick typecheck and the
-   authority-drift check also run but are advisory. Exhaustive suites run on
-   master's six-hour schedule after merge; a red full run opens a fix-forward
-   issue for the failing commit. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-   for details. GitHub may hold workflow runs on a first-time contributor's
-   fork pull request until a maintainer approves them.
+6. **What hosted CI requires.** [Merge Gate](#what-merge-gate-requires) is the
+   required check on the pull request and in the merge queue. GitHub may
+   hold workflow runs on a first-time contributor's fork pull request until a
+   maintainer approves them. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
+   for test selection.
 
 7. **How it merges.** Pull requests land through GitHub's merge queue with
    auto-merge, and the queue reruns the fast gate on the combined commit. You
@@ -109,17 +117,6 @@ full walkthrough and recovery steps.
    surfaces) also need the owner's review. If authority drift fails, run
    `npm run authority:regen` and list each new Tier-1 root in the pull
    request body.
-
-### Agent-native merge standard
-
-Ordinary pull requests have no human merge gate. Every pull request enables
-auto-merge and lands through the merge queue. The queue stays under five
-minutes: secret-shape scan, typecheck plus `scrub.pl --check`, and
-affected-only tests, including Windows. The full suite runs nightly and is
-required on release pull requests. A red push to master opens an auto-revert
-pull request on `revert/<sha>` that uses the same queue and the same required
-checks. Signing, notarization, the updater, the release workflow, and the ban
-on history rewrite are unchanged.
 
 Changes that weaken a [safety invariant](#safety-invariants-contributors-must-never-weaken)
 are refused regardless of who opens them.
@@ -134,13 +131,14 @@ succeed for `Merge Gate` to pass:
 | Secret-shape scan, Secret scan (diff) | Fail closed on secret-shaped values in the diff |
 | Classify PR site lane | Sorts the change into the site, docs or full lane |
 | Check generated files | Checks canonical launcher digests and runs `node scripts/generate-docs-llms.mjs`; fails if the generated tree changes |
-| Fast gate (typecheck + affected tests) | Type checks, then runs the tests selected from the diff, including doc-reading tests for docs-only changes |
+| Fast gate (typecheck + affected tests) | Runs on Ubuntu and checks types, real-I/O lane membership (`npm run lint:realio-lane`), and tests selected from the diff, including doc-reading tests for docs-only changes |
 
-Tests that require a built `dist/` stay in the full suites, which build first;
-the fast gate has no build step. See [What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)
-for the advisory checks and full-suite schedule. A passing local check does
-not replace these hosted results or the owner review for
-[CODEOWNERS](.github/CODEOWNERS) paths.
+Quick typecheck and the authority-drift check are advisory on pull requests.
+Cross-platform installer changes also run Linux install smoke tests. Release
+pull requests run additional macOS and Windows checks. Full suites run on
+scheduled `master` jobs. Tests that need a built `dist/` run in the full suites, which build first.
+Run ESLint and documentation checks locally and review the hosted
+results for your commit.
 
 ### Updating a pull request
 
@@ -173,7 +171,7 @@ checks and any remaining limitations in the pull request description current.
 ## Prerequisites
 
 - **Node.js 22.15+** for the package runtime. A release gate can require stricter, exact tool versions; use the [release policy](docs/RELEASING.md#qualified-ci-build-handoff) for release verification.
-- **git** on `PATH`
+- **Git 2.23+** for `git switch`. On older Git use `git checkout -b`.
 - `~/.local/bin` on your `PATH` if you want to install the CLI locally
 - Optional (only exercised at runtime by specific commands): `phantom`, `ollama`, LM Studio, `gh`, `vercel`, `claude`, `codex`. None are required to build or test.
 
@@ -186,17 +184,15 @@ list in a guide.
 
 ## Setup
 
-On a clean macOS or Linux checkout, one command installs dependencies, builds,
-and smokes the in-repo CLI (`node bin/ashlr --version` and `--help`). It does
-not write to your PATH; use `./install.sh` if you want `phm` and `ashlr` in
-`~/.local/bin`.
+From the checkout root on macOS or Linux, use the setup script for a clean
+install, a build and a smoke test of the compiled CLI.
 
 ```sh
-git clone https://github.com/ashlrai/phantom.git
-cd phantom
-npm run setup             # runs scripts/dev-setup.sh: npm ci, build, CLI smoke
+npm run setup
 ```
 
+If you already ran `npm ci`, run `npm run build`, then smoke-test the compiled
+CLI with `node bin/ashlr --version` and `node bin/ashlr --help`.
 A [Dev Container](.devcontainer/devcontainer.json) runs the same setup after
 the container is created.
 
@@ -204,7 +200,13 @@ Keep the upstream repository as `origin`: `node scripts/verify-changed.mjs`
 diffs against `origin/master`. Fork the repository on GitHub if you have not
 (`gh repo fork ashlrai/phantom --clone=false`), sign in once with
 `gh auth login` and `gh auth setup-git` so `git push` uses the same
-credentials, then add your fork as a second remote to push to. The
+credentials, then add your fork as a second remote to push to.
+
+```sh
+git remote add fork https://github.com/YOUR-LOGIN/phantom.git
+```
+
+Replace `YOUR-LOGIN` with your GitHub username. The
 step-by-step version, including the SSH alternative:
 [Contribute with an agent](docs/CONTRIBUTE-WITH-AN-AGENT.md#2-clone-and-install).
 If you run several agents in trusted local worktrees on one machine, use
@@ -227,10 +229,16 @@ See [Dependency boundary](#dependency-boundary) below.
 To install the CLI while developing:
 
 ```sh
-./install.sh    # builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
+./install.sh    # macOS/Linux: builds dist/, links bin/ashlr → ~/.local/bin/phm and ~/.local/bin/ashlr, smoke-tests `help` on both
 ```
 
-`install.sh` is idempotent — re-run it after pulling changes. It creates only absent links and refuses to replace an unrelated file or link.
+On Windows (PowerShell 5.1 or 7), run the counterpart script from the repository root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install.ps1
+```
+
+Both `install.sh` and `install.ps1` are idempotent — re-run after pulling changes. They create only absent links or shims in `~/.local/bin` and refuse to replace an unrelated file or link.
 
 ---
 
@@ -248,14 +256,14 @@ To install the CLI while developing:
 | `npm run eval:routing` | Score the offline routing corpus: local share, escalation reasons, accuracy, and a labeled frontier dollar estimate. Not part of CI. |
 | `npm run dev:web` | Run the Vite development server; it does not commission providers or enable dispatch |
 | `npm run lint` | ESLint plus real-I/O membership and Phantom console synchronous-I/O guards |
-| `node scripts/verify-changed.mjs` | Lint only the files changed against origin/master and run the type checks, bounded vitest suites (`scripts/test-ci.mjs`), orphaned suites, docs/doc-facts/generated-file/version-sync/quarantine checks and per-type syntax checks (including JSONC-tolerant configs, conflict markers and stray backup files) the diff selects; the fast local gate before pushing. Repeats on an unchanged tree are skipped (`--force` reruns). Full step reference: [docs/verify-changed.md](docs/verify-changed.md). Local checks do not replace `Merge Gate`, the one required hosted check ([What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)). |
+| `node scripts/verify-changed.mjs` | The fast local gate for files changed against origin/master: runs changed-file ESLint, selected typechecks, changed/related/orphaned test suites, docs/doc-facts/generated-file/version-sync/quarantine checks, and per-type syntax, conflict-marker and stray-backup checks (see [docs/verify-changed.md](docs/verify-changed.md)). Repeats on an unchanged tree are skipped (`--force` reruns). Local checks do not replace `Merge Gate`, the one required hosted check ([What CI requires](docs/CONTRIBUTE-WITH-AN-AGENT.md#6-what-ci-requires)). |
 | `npm run check:docs` | Validate operator documentation file links and anchors locally, without network requests |
 | `npm run check:perf` | Time the committed CLI cold-path budgets in `perf/budgets.json` (hyperfine when installed); advisory in CI, never a required check |
 | `npm run docs:sync` | Regenerate every generated docs surface (freshness blocks, site pages, CODEMAP inventory, llms indexes); `-- --check` reports drift without writing |
 | `node scripts/check-test-names.mjs` | Flag duplicate test names across `test/` that collide in name-keyed reports |
 | `node scripts/generate-cli-docs.mjs` | Regenerate `docs/cli.md` from `phm --help` output; `--check` compares without writing |
-| `npm run typecheck` | Strict backend, web and desktop type checks, without emitting files |
-| `npm run typecheck:fast` | The same projects through `tsgo`, the native compiler; what `npm run gate` phase A runs |
+| `npm run typecheck` | Strict backend, web and desktop type checks via `tsgo`, without emitting files |
+| `npm run typecheck:fast` | Single-command `tsgo` check over the same projects (`npx --no-install tsgo`); what `npm run gate` phase A runs |
 | `npm run gate` | Fast local gate: build, static checks, the tests related to your diff and the smoke set, against the merge-base with `origin/master`; `-- --base <ref>` picks another base and `-- --json` prints a machine-readable result. Local feedback only; it never pushes or contacts model providers |
 | `npm run gate:full` | The same static checks, then the complete backend and web suites |
 | `npm run test:fast` | Run the backend `unit` project through the `test:ci` runner and write per-file durations to `.ashlr-gate/test-fast-durations.json`, warning on files over 20 seconds |
@@ -269,7 +277,7 @@ For explicit Bun-compatible test inventories, see the standalone
 [Bun shard planner and timings recorder](docs/BUN-SHARDS.md). Workflow adoption
 is separate from these scripts.
 
-Use `node scripts/verify-changed.mjs` after editing a few files, before opening a pull request, or when the full lint takes too long. It operates only on the diff against `origin/master`; besides the changed vitest suites it runs through `scripts/test-ci.mjs` (capped at 25 files per lane for changed, text-reading and direct-importer suites, plus selected orphaned suites), it does not run the rest of the affected test suites; run those separately. Transitive import reach, the versioned smoke set and the real-I/O, serial-CPU and dist-bound suites stay with Merge Gate. It can run authority drift tests when master has moved. It does not replace `Merge Gate`, the one required hosted check: on a pull request that check runs the secret scans, the generated-files check and the fast gate, not ESLint or `check:docs`; run those locally before pushing. Full suites run on the scheduled `master` run. When the diff changes a markdown file or deletes any path, it also runs the same documentation link and anchor check as `npm run check:docs`; it also runs `test/doc-facts.test.ts`, generated-file freshness (`docs/llms.txt`, canonical launcher digests, `npm run docs:sync -- --check --local`, and `capabilities/generated/` via `npm run dev -- caps generate`), candidate-version sync, lockfile consistency, quarantine-ledger verification (`npm run check:quarantine`), per-type syntax and container checks, conflict-marker scans and stray-file refusal when their inputs change. When an earlier check fails, typecheck prints `SKIP typecheck` to keep shared type-check slots free; a passing state is cached across worktrees (`--force` or `PHANTOM_VERIFY_FORCE=1` reruns it). See [docs/verify-changed.md](docs/verify-changed.md) for the complete step-by-step reference.
+Use `node scripts/verify-changed.mjs` after editing a few files, before opening a pull request, or when the full lint takes too long. It operates only on the diff against `origin/master`; besides the changed vitest suites it runs through `scripts/test-ci.mjs` (unit and web lanes, capped at 25 files each, plus direct text-reader, related-import and orphaned suites), it does not run the rest of the affected test suites; run those separately. Transitive import reach, the versioned smoke set and the real-I/O/serial-CPU/dist-bound members stay with Merge Gate. It can run authority drift tests when master has moved. It does not replace `Merge Gate`, the one required hosted check: on a pull request that check runs the secret scans, the generated-files check and the fast gate, not ESLint or `check:docs`; run those locally before pushing. Full suites run on the scheduled `master` run. When the diff changes a markdown file or deletes any path, it also runs the same documentation link and anchor check as `npm run check:docs`; it likewise runs generated-file freshness (`docs/llms.txt`, canonical launcher digests, `docs-sync`, `capabilities/generated/`), version-sync, lockfile consistency, quarantine-ledger, lane-lint, per-type syntax (including JSONC-tolerant config parsing, shell/Python/Perl/PowerShell/Rust/Swift/YAML/TOML/CSS/HTML/binary checks), conflict-marker and stray-backup checks when their inputs change. See [docs/verify-changed.md](docs/verify-changed.md) for the complete step-by-step reference and [Reading `verify-changed` output](docs/CONTRIBUTE-WITH-AN-AGENT.md#reading-verify-changed-output) for recovery steps. A working state that already passed exits early via a marker shared across worktrees; `--force` (or `PHANTOM_VERIFY_FORCE=1`) reruns it.
 
 `bin/ashlr` is a thin ESM shim that imports `dist/cli/index.js`, so the installed binary always runs the compiled output. For fast iteration, use `npm run dev` (runs `src/cli/index.ts` directly through `tsx`).
 
@@ -376,7 +384,9 @@ The Ubuntu authority 1/3 producer has a 60-minute outer job limit: it runs the
 complete web suite before the existing 30-minute backend wrapper, then verifies
 and uploads the original package. Measured setup/build took three minutes and
 web took eleven minutes; a 25-minute combined job cancelled healthy backend work.
-Other matrix roles retain their 25-minute limits. Test and worker bounds are unchanged.
+Ubuntu authority 2/3 and 3/3 use a 40-minute outer job limit to cover the
+30-minute wrapper plus their build, typecheck, lint and docs preamble; Windows
+portability roles retain their 25-minute limits. Test and worker bounds are unchanged.
 
 Hosted Mac general jobs use a 90-minute outer limit, matching their existing
 90-minute hermetic wrapper. Complete measured single-worker partitions took
@@ -388,7 +398,8 @@ pressure stay separate; diagnostic values never change admission or worker count
 
 Hosted CI includes exhaustive Ubuntu shards, named Windows portability contracts,
 four exhaustive Mac partitions, a separate Mac lane for all isolated suites
-(two at a time, each in its own home with one worker; locally they stay serial
+(split across two duration-balanced shards combined into `mac-isolated`, running
+two at a time, each in its own home with one worker; locally they stay serial
 unless `ASHLR_TEST_CI_ISOLATED_CONCURRENCY=2`), macOS queue coverage, native
 broker checks and the Windows service authority lane. None of these lanes runs
 on a pull request, in the merge queue or on a `master` push; there `Merge Gate`
@@ -604,3 +615,11 @@ snapshots resolve Vitest to the same shared package directory, and removes its
 temporary trees. The JSON separates per-checkout `du -sk` allocation from shared
 store allocation. It is a single-trial local measurement, not a physical APFS
 extent accounting or a general performance guarantee.
+
+---
+
+## License
+
+Phantom is licensed under the [MIT License](LICENSE). By contributing to this
+repository, you agree that your contributions will be licensed under the same
+license.

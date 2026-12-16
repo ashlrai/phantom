@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -58,9 +58,12 @@ describe('code mode replay', () => {
     expect(r.calls).toHaveLength(1);
   });
 
-  it('finds a merged carry PR but not a longer number', async () => {
+  it('matches the whole target PR number in a merged carry title', async () => {
     const carry = [
-      { number: 9, state: 'MERGED', title: 'bridge(RQ-DRAINPH10100Q7)' },
+      { number: 1400, state: 'MERGED', title: 'bridge(RQ-DRAINPH10100Q7)' },
+      { number: 1401, state: 'MERGED', title: 'bridge(RQ-DRAINPH11010Q7)' },
+      { number: 1402, state: 'MERGED', title: 'bridge: RQ-DRAIN-phantom-11010-R2' },
+      { number: 990, state: 'MERGED', title: 'bridge: RQ-DRAIN-phantom-1010' },
       { number: 1432, state: 'MERGED', title: 'bridge(RQ-DRAINPH1010Q7) carry' },
     ];
     const res = await replay(compiled(PR_DRAIN), { job: 'RQ-DRAIN-phantom-1010-R2', prompt: DRAIN_PROMPT }, fake({ 'gh pr view': [0, { state: 'OPEN' }], 'gh pr list': [0, carry] }));
@@ -218,6 +221,35 @@ describe('compile, ledger and savings', () => {
     expect(nextCompiled({ ...PR_DRAIN, match: '^RQ-DRAIN-x' }, ev, promoted.script, false, now).script.version).toBe(2);
     const groups = candidates([{ job: 'RQ-DRAIN-phantom-1-R2', lane: 'claude', ts: '', wallS: 3600, exit: 0, empty: true, tokens: 5 }]);
     expect(groups[0]).toMatchObject({ type: 'RQ-DRAIN-phantom', runs: 1, emptyRuns: 1, wallH: 1 });
+  });
+
+  it('counts each job log once and ignores probe names in narrative output', () => {
+    const job = 'RQ-DRAIN-phantom-1-R2';
+    const other = 'RQ-DRAIN-phantom-2-R2';
+    const finish = { job, lane: null, ts: '', wallS: 1, exit: 0, empty: true, tokens: null };
+    writeFileSync(join(runs, job + '.log'), '  command: gh pr view 1\nResult: try gh pr list next\n');
+    writeFileSync(join(runs, other + '.log'), 'Skipped gh pr view 2 because the job was cancelled.\n');
+    const options = { runsDir: runs, windowDays: 7, minRuns: 2, finishes: [finish, finish, { ...finish, job: other }] };
+    const ev = gatherEvidence(PR_DRAIN, options);
+    expect(ev).toMatchObject({ runs: 1, jobs: [job], logsRead: 2, signatureHits: { pr: 1, carry: 0 } });
+    expect(nextCompiled(PR_DRAIN, ev, null, false).script.status).toBe('candidate');
+    expect(gatherEvidence(PR_DRAIN, { ...options, maxLogs: 0 }).logsRead).toBe(0);
+    expect(gatherEvidence(PR_DRAIN, { ...options, finishes: [...options.finishes, { ...finish, exit: 1 }] }).runs).toBe(0);
+  });
+
+  it('only counts regular job logs directly under the runs directory', () => {
+    const dir = 'RQ-DRAIN-archive';
+    mkdirSync(join(runs, dir));
+    writeFileSync(join(runs, dir, 'old.log'), '  command: gh pr view 1\n');
+    mkdirSync(join(runs, 'RQ-DRAIN-directory.log'));
+    const jobs = [dir + '/old', 'RQ-DRAIN-directory'];
+    if (process.platform !== 'win32') {
+      symlinkSync(join(runs, dir, 'old.log'), join(runs, 'RQ-DRAIN-link.log'));
+      jobs.push('RQ-DRAIN-link');
+    }
+    const finishes = jobs.map(job => ({ job, lane: null, ts: '', wallS: 1, exit: 0, empty: true, tokens: null }));
+    const ev = gatherEvidence(PR_DRAIN, { runsDir: runs, windowDays: 7, minRuns: 1, finishes });
+    expect(ev).toMatchObject({ logsRead: 0, runs: 0, jobs: [] });
   });
 
   it('demotes a version after repeated drift and sums savings from settled replays only', () => {

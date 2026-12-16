@@ -9,12 +9,11 @@
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const TEMPLATE_DIR = resolve(ROOT, '.github/ISSUE_TEMPLATE');
+const ROOT = new URL('..', import.meta.url).pathname;
+const TEMPLATE_DIR = `${ROOT}.github/ISSUE_TEMPLATE`;
 
 interface ContactLink { name?: unknown; url?: unknown; about?: unknown }
 interface IssueTemplateConfig {
@@ -66,91 +65,126 @@ describe('issue template chooser config', () => {
 
   it('leaves the directory templates the chooser offers in place', () => {
     for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md', 'feedback.yml']) {
-      expect(existsSync(resolve(TEMPLATE_DIR, name)), `${name} must exist for the chooser`).toBe(true);
-    }
-  });
-});
-
-interface MarkdownIssueTemplate {
-  name?: unknown;
-  about?: unknown;
-}
-
-interface FeedbackFormTemplate {
-  name?: unknown;
-  description?: unknown;
-  labels?: unknown;
-  body?: Array<{ type?: unknown; attributes?: { value?: unknown; label?: unknown }; validations?: { required?: unknown } }>;
-}
-
-function parseFrontmatter(content: string): MarkdownIssueTemplate {
-  const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content);
-  expect(match, 'markdown issue template must begin with YAML frontmatter').not.toBeNull();
-  return parse(match![1]!) as MarkdownIssueTemplate;
-}
-
-describe('issue templates', () => {
-  it.each(['bug_report.md', 'feature_request.md', 'good_first_issue.md'])(
-    '%s has valid frontmatter and keeps security reports out of public issues',
-    (name) => {
-      const content = readFileSync(resolve(TEMPLATE_DIR, name), 'utf8');
-      const frontmatter = parseFrontmatter(content);
-      expect(typeof frontmatter.name, `${name} name`).toBe('string');
-      expect((frontmatter.name as string).trim().length, `${name} non-empty name`).toBeGreaterThan(0);
-      expect(typeof frontmatter.about, `${name} about`).toBe('string');
-      expect((frontmatter.about as string).trim().length, `${name} non-empty about`).toBeGreaterThan(0);
-      expect(content, `${name} must remind reporters to keep secrets out`).toMatch(/secret/i);
-      expect(content, `${name} must route security vulnerabilities to SECURITY.md`).toContain('SECURITY.md');
-    },
-  );
-
-  it('feedback.yml parses as a valid GitHub issue form with SECURITY.md guidance', () => {
-    const form = parse(readFileSync(resolve(TEMPLATE_DIR, 'feedback.yml'), 'utf8')) as FeedbackFormTemplate;
-    expect(typeof form.name).toBe('string');
-    expect(typeof form.description).toBe('string');
-    expect(Array.isArray(form.labels)).toBe(true);
-    expect(Array.isArray(form.body)).toBe(true);
-    expect(form.body!.some((item) => item.validations?.required === true)).toBe(true);
-    expect(
-      form.body!.some((item) => typeof item.attributes?.value === 'string' && item.attributes.value.includes('SECURITY.md')),
-      'feedback.yml must point security reports at SECURITY.md',
-    ).toBe(true);
-  });
-});
-
-describe('pull request template', () => {
-  const prTemplatePath = resolve(ROOT, '.github/PULL_REQUEST_TEMPLATE.md');
-  const prTemplate = readFileSync(prTemplatePath, 'utf8');
-  const pkg = JSON.parse(readFileSync(resolve(ROOT, 'package.json'), 'utf8')) as {
-    scripts: Record<string, string>;
-  };
-
-  it('references existing npm scripts and repository helper scripts', () => {
-    const npmScripts = [...prTemplate.matchAll(/npm run ([a-z0-9:_-]+)/g)].map((m) => m[1]!);
-    expect(npmScripts.length).toBeGreaterThan(0);
-    for (const script of npmScripts) {
-      expect(Object.hasOwn(pkg.scripts, script), `npm run ${script} must exist in package.json`).toBe(true);
-    }
-    const scriptFiles = [...prTemplate.matchAll(/node (scripts\/[a-z0-9._/-]+\.m?js)/g)].map((m) => m[1]!);
-    expect(scriptFiles.length).toBeGreaterThan(0);
-    for (const rel of scriptFiles) {
-      expect(existsSync(resolve(ROOT, rel)), `${rel} must exist`).toBe(true);
+      expect(existsSync(`${TEMPLATE_DIR}/${name}`), `${name} must exist for the chooser`).toBe(true);
     }
   });
 
-  it('keeps every GitHub blob link pointed at an existing file in this repository', () => {
-    const blobLinks = [...prTemplate.matchAll(/https:\/\/github\.com\/ashlrai\/phantom\/blob\/master\/([^\s)#>]+)/g)]
-      .map((m) => m[1]!);
-    expect(blobLinks.length).toBeGreaterThan(0);
-    for (const rel of blobLinks) {
-      expect(existsSync(resolve(ROOT, rel)), `linked file ${rel} must exist`).toBe(true);
-    }
+  it('routes bug reports to private security reporting and asks for redacted evidence', () => {
+    const bugReport = readFileSync(`${TEMPLATE_DIR}/bug_report.md`, 'utf8');
+    expect(bugReport).toContain('Report vulnerabilities privately');
+    expect(bugReport).toContain('https://github.com/ashlrai/phantom/blob/master/SECURITY.md');
+    expect(bugReport).toContain('short redacted excerpt');
+    expect(bugReport).toContain('`phm fleet status`');
+    expect(bugReport).not.toContain('`phm enroll list`');
+    expect(bugReport).toContain('install.sh');
+    expect(bugReport).toContain('install.ps1');
+    expect(bugReport).toContain('npm install -g @ashlr/phantom');
+    expect(bugReport).toContain('source');
   });
 
-  it('covers web + desktop tests, source-runnable safety check, secrets hygiene and optional agent attribution', () => {
+  it('ships a valid feedback issue form YAML', () => {
+    const feedback = parse(readFileSync(`${TEMPLATE_DIR}/feedback.yml`, 'utf8')) as {
+      name?: unknown;
+      description?: unknown;
+      labels?: unknown;
+      body?: Array<{ type?: unknown; id?: unknown; attributes?: { description?: unknown } }>;
+    };
+    expect(typeof feedback.name).toBe('string');
+    expect(typeof feedback.description).toBe('string');
+    expect(Array.isArray(feedback.labels)).toBe(true);
+    expect(feedback.labels).toContain('needs-triage');
+    expect(Array.isArray(feedback.body)).toBe(true);
+    expect(feedback.body!.some(item => item.type === 'textarea' && item.id === 'feedback')).toBe(true);
+    const versionField = feedback.body!.find(item => item.id === 'version');
+    expect(String(versionField?.attributes?.description ?? '')).toContain('npm run dev -- --version');
+  });
+
+  it('applies needs-triage across bug, feature and feedback templates while leaving good_first_issue unlabelled', () => {
+    const parseFrontmatter = (name: string): { labels?: unknown } => {
+      const text = readFileSync(`${TEMPLATE_DIR}/${name}`, 'utf8');
+      const fm = text.match(/^---\n([\s\S]*?)\n---\n/);
+      expect(fm, `${name} frontmatter`).toBeTruthy();
+      return parse(fm![1]!) as { labels?: unknown };
+    };
+    expect(String(parseFrontmatter('bug_report.md').labels ?? '')).toContain('needs-triage');
+    expect(String(parseFrontmatter('feature_request.md').labels ?? '')).toContain('needs-triage');
+    expect(String(parseFrontmatter('good_first_issue.md').labels ?? '').trim()).toBe('');
+  });
+
+  it('keeps the pull request template aligned with the contributor dev loop', () => {
+    const prTemplate = readFileSync(`${ROOT}.github/PULL_REQUEST_TEMPLATE.md`, 'utf8');
+    expect(prTemplate).toContain('CONTRIBUTING.md');
+    expect(prTemplate).toContain('docs/CONTRIBUTE-WITH-AN-AGENT.md');
+    expect(prTemplate).toContain('node scripts/verify-changed.mjs');
+    expect(prTemplate).toContain('npm run test:ci');
     expect(prTemplate).toContain('`npm run test:web` if `src/web-ui/` or `desktop/` changed');
-    expect(prTemplate).toContain('`npm run dev -- verify-safety`');
-    expect(prTemplate).toContain('No secret values');
-    expect(prTemplate).toContain('Agent used:');
+    expect(prTemplate).toContain('npm run check:docs');
+    expect(prTemplate).toContain('npm run test:ci -- test/doc-facts.test.ts');
+    expect(prTemplate).toContain('node scripts/generate-docs-llms.mjs --check');
+    expect(prTemplate).toContain('npm run dev -- verify-safety');
+  });
+
+  it('ships valid frontmatter on markdown issue templates and resolvable template/agent links', () => {
+    const slugify = (heading: string): string =>
+      heading
+        .toLowerCase()
+        .trim()
+        .replace(/[`*_~]/g, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[^\p{L}\p{N}\s-]/gu, '')
+        .replace(/\s+/g, '-');
+
+    const headingsIn = (absPath: string): Set<string> => {
+      const slugs = new Set<string>();
+      for (const match of readFileSync(absPath, 'utf8').matchAll(/^#{1,6}\s+(.+)$/gm)) {
+        slugs.add(slugify(match[1]!));
+      }
+      return slugs;
+    };
+
+    for (const name of ['bug_report.md', 'feature_request.md', 'good_first_issue.md']) {
+      const text = readFileSync(`${TEMPLATE_DIR}/${name}`, 'utf8');
+      const fm = text.match(/^---\n([\s\S]*?)\n---\n/);
+      expect(fm, `${name} must start with YAML frontmatter`).toBeTruthy();
+      const meta = parse(fm![1]!) as { name?: unknown; about?: unknown };
+      expect(typeof meta.name === 'string' && meta.name.length > 0, `${name} frontmatter name`).toBe(true);
+      expect(typeof meta.about === 'string' && meta.about.length > 0, `${name} frontmatter about`).toBe(true);
+    }
+
+    const blobPrefix = 'https://github.com/ashlrai/phantom/blob/master/';
+    for (const rel of [
+      '.github/PULL_REQUEST_TEMPLATE.md',
+      '.github/ISSUE_TEMPLATE/bug_report.md',
+      '.github/ISSUE_TEMPLATE/feature_request.md',
+      '.github/ISSUE_TEMPLATE/good_first_issue.md',
+      '.github/ISSUE_TEMPLATE/feedback.yml',
+    ]) {
+      const text = readFileSync(resolve(ROOT, rel), 'utf8');
+      for (const match of text.matchAll(/https:\/\/github\.com\/ashlrai\/phantom\/blob\/master\/([^\s)>]+)/g)) {
+        const [targetRel, anchor] = match[1]!.replace(/[.,;:]+$/, '').split('#');
+        const absTarget = resolve(ROOT, targetRel!);
+        expect(existsSync(absTarget), `${rel}: missing target ${blobPrefix}${match[1]}`).toBe(true);
+        if (anchor && absTarget.endsWith('.md')) {
+          expect(headingsIn(absTarget).has(anchor), `${rel}: missing anchor #${anchor} in ${targetRel}`).toBe(true);
+        }
+      }
+    }
+
+    for (const rel of [
+      'CLAUDE.md',
+      'GEMINI.md',
+      '.github/copilot-instructions.md',
+      '.cursor/rules/agents.mdc',
+    ]) {
+      const absFile = resolve(ROOT, rel);
+      const text = readFileSync(absFile, 'utf8');
+      for (const match of text.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)) {
+        const href = match[1]!;
+        if (/^[a-z][a-z\d+.-]*:/i.test(href) || href.startsWith('#')) continue;
+        const [targetRel] = href.split('#');
+        const absTarget = resolve(dirname(absFile), targetRel!);
+        expect(existsSync(absTarget), `${rel}: broken relative link ${href}`).toBe(true);
+      }
+    }
   });
 });

@@ -415,19 +415,6 @@ function discoverGenomeRepos(roots: string[]): string[] {
     if (scanned >= ROOT_SCAN_MAX_DIRS) return;
     if (depth > ROOT_SCAN_MAX_DEPTH) return;
 
-    // A repo is any directory that has a .ashlrcode/genome/ dir.
-    try {
-      const genomeDir = path.join(dir, '.ashlrcode', 'genome');
-      if (fs.existsSync(genomeDir) && fs.statSync(genomeDir).isDirectory()) {
-        if (!seen.has(dir)) {
-          seen.add(dir);
-          found.push(dir);
-        }
-      }
-    } catch {
-      // ignore — keep walking
-    }
-
     let dirents: fs.Dirent[];
     try {
       dirents = fs.readdirSync(dir, { withFileTypes: true });
@@ -436,6 +423,19 @@ function discoverGenomeRepos(roots: string[]): string[] {
     }
 
     for (const dirent of dirents) {
+      // A repo is any directory that has a .ashlrcode/genome/ dir. Probing the
+      // name in this dir's own listing costs a statSync only where .ashlrcode
+      // actually exists, instead of existsSync+statSync on every scanned dir.
+      if (dirent.name === '.ashlrcode' && dirent.isDirectory()) {
+        try {
+          if (fs.statSync(path.join(dir, '.ashlrcode', 'genome')).isDirectory() && !seen.has(dir)) {
+            seen.add(dir);
+            found.push(dir);
+          }
+        } catch {
+          // ignore — keep walking
+        }
+      }
       if (scanned >= ROOT_SCAN_MAX_DIRS) return;
       if (!dirent.isDirectory()) continue;
       if (dirent.name.startsWith('.') && dirent.name !== '.') {

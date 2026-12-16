@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { companyRankedContextStore, readCompanyContext } from '../src/core/context/company-context-store.js';
 import type { RankedContextItem, RankedContextStore } from '../src/core/context/ranked-context.js';
 
-const directory = mkdtempSync(join(tmpdir(), 'ranked-context-'));
+let directory: string;
+beforeEach(() => { directory = mkdtempSync(join(tmpdir(), 'ranked-context-')); });
 afterEach(() => rmSync(directory, { recursive: true, force: true }));
 const now = 1_700_000_000_000;
 const item = (id: string, overrides: Partial<RankedContextItem> = {}): RankedContextItem => ({

@@ -1,8 +1,8 @@
 {
   "name": "ashlr-universe-showcase",
   "version": "0.1.0",
-  "private": true,
   "license": "MIT",
+  "private": true,
   "engines": {
     "node": ">=22.13.0"
   },

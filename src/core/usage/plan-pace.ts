@@ -13,7 +13,8 @@
  */
 import { join } from 'node:path';
 import type { PoolUsageSeries } from '../fleet/usage-history.js';
-import { isFiniteNumber, isUsageRecord, roundTo } from './resource-usage-types.js';
+import { isUsageRecord, roundTo } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { poolLabel } from './runway.js';
 
 const PLAN_PACE_SCHEMA = 'usage.plan-pace.v1' as const;

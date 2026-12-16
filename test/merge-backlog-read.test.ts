@@ -186,16 +186,21 @@ describe('readMergeBacklog', () => {
     const out = await readMergeBacklog(input({ gh: fail }));
     expect(out.source).toBe('gh-failed');
     expect(out.reason).toBe('gh-pr-list-failed');
+    expect(out.error).toBe('gh-pr-list-failed');
+    expect(out).not.toHaveProperty('stderr');
     expect(out.items).toEqual([]);
     expect(out.counts.mergeState).toEqual({});
     expect(out.counts.actions).toEqual({ merge: 0, recut: 0, refresh: 0, wait: 0, none: 0 });
   });
 
-  it('reports non-JSON gh output as gh-failed', async () => {
-    const bad: CloudGh = async () => ({ ok: true, stdout: 'not json', stderr: '' });
+  it.each([
+    ['not json', 'gh-pr-list-not-json'],
+    ['{}', 'gh-pr-list-not-an-array'],
+  ])('reports invalid list output %j as gh-failed', async (stdout, reason) => {
+    const bad: CloudGh = async () => ({ ok: true, stdout, stderr: '' });
     const out = await readMergeBacklog(input({ gh: bad }));
     expect(out.source).toBe('gh-failed');
-    expect(out.reason).toBe('gh-pr-list-not-json');
+    expect(out.reason).toBe(reason);
   });
 
   it('passes the repo and a bounded limit to the gh read', async () => {

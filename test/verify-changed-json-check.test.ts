@@ -61,15 +61,19 @@ describe('runJsonSyntaxCheck', () => {
     }
   });
 
-  it('parses a valid TypeScript build-info file', () => {
+  it('parses valid TypeScript build-info files and rejects malformed ones', () => {
     const root = mkdtempSync(join(tmpdir(), 'verify-tsbuildinfo-'));
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      writeFileSync(join(root, 'tsconfig.minimal.tsbuildinfo'), JSON.stringify({
-        program: { fileNames: ['./src/index.ts'], options: { strict: true } },
+      writeFileSync(join(root, 'ok.tsbuildinfo'), JSON.stringify({
+        fileNames: ['./src/index.ts'],
         version: '5.5.0',
       }) + '\n');
-      expect(runJsonSyntaxCheck(root, ['tsconfig.minimal.tsbuildinfo'])).toBe(true);
+      writeFileSync(join(root, 'bad.tsbuildinfo'), '{"fileNames": [}\n');
+      expect(runJsonSyntaxCheck(root, ['ok.tsbuildinfo'])).toBe(true);
+      expect(runJsonSyntaxCheck(root, ['bad.tsbuildinfo'])).toBe(false);
     } finally {
+      errors.mockRestore();
       rmSync(root, { recursive: true, force: true });
     }
   });

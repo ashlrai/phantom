@@ -38,6 +38,7 @@ import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fsyncDirectory } from '../util/durability.js';
 import { isIntegrationRecord as isRecord } from './dep-parser.js';
 import { GATEWAY_MCP_SERVER, isOwnGatewayEntry, legacyGatewayKeys } from './gateway-entry.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 /** Targets `wire` can write. */
 export type WritableEditorTarget = 'claude' | 'codex' | 'cursor' | 'gemini';
@@ -143,16 +144,13 @@ interface ExistingConfigSnapshot {
 
 type ConfigSnapshot = MissingConfigSnapshot | ExistingConfigSnapshot;
 
-function currentUserOwns(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function sameFile(left: BigIntStats, right: BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
 function safeConfigFile(stat: BigIntStats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && currentUserOwns(stat);
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid);
 }
 
 function sameSnapshot(left: BigIntStats, right: BigIntStats): boolean {
@@ -227,7 +225,7 @@ function rejectUserControlledSymlinkAncestors(directory: string): void {
     // Root-owned platform aliases such as macOS /var -> private/var are part of
     // the trusted OS namespace. A symlink owned by this process' user is
     // mutable by that same user and therefore not accepted in a config path.
-    if (stat.isSymbolicLink() && currentUserOwns(stat)) {
+    if (stat.isSymbolicLink() && ownedByCurrentUser(stat.uid)) {
       throw new Error(`refusing user-controlled symlink in JSON config path: ${current}`);
     }
     const parent = dirname(current);
@@ -255,7 +253,7 @@ function publishJsonConfig(
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   rejectUserControlledSymlinkAncestors(directory);
   const directoryBefore = lstatSync(directory, { bigint: true });
-  if (!directoryBefore.isDirectory() || directoryBefore.isSymbolicLink() || !currentUserOwns(directoryBefore)) {
+  if (!directoryBefore.isDirectory() || directoryBefore.isSymbolicLink() || !ownedByCurrentUser(directoryBefore.uid)) {
     throw new Error(`refusing unsafe JSON config directory: ${directory}`);
   }
   const temporary = join(directory,

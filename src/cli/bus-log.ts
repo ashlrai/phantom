@@ -1,6 +1,6 @@
 /** Thin argv adapter for `phm bus post|tail|ack <id> --by`, the append-only agent log. Exit 0 ok, 1 error, 2 usage. */
 import * as fs from 'node:fs';
-import { parseSince } from '../core/fleet/agent-messages.js';
+import { parseSince } from '../core/fleet/bus-envelope.js';
 import {
   AGENT_LOG_KINDS, AGENT_LOG_POST_KINDS, ackAgentLog, agentLogFile, formatAgentLogLine, postAgentLog, tailAgentLog,
   type AgentLogKind,
@@ -92,7 +92,6 @@ export async function cmdBusLog(args: string[], deps: BusLogDeps = {}): Promise<
   try {
     const verb = requireVerb(rawVerb);
     const { flags, positional } = parseFlags(rest);
-    const emit = (value: unknown, line: string): void => { console.log(flags.has('--json') ? JSON.stringify(value) : line); };
 
     if (verb === 'post') {
       ensureOnlyFlags(verb, flags, POST_FLAGS);
@@ -100,10 +99,11 @@ export async function cmdBusLog(args: string[], deps: BusLogDeps = {}): Promise<
       const kind = (str(flags, '--kind') ?? 'msg') as AgentLogKind;
       if (!(AGENT_LOG_POST_KINDS as readonly string[]).includes(kind)) throw new UsageError(`--kind takes one of ${AGENT_LOG_POST_KINDS.join(', ')}.`);
       const raw = need(flags, '--body');
+      const from = need(flags, '--from');
+      const to = need(flags, '--to');
       const body = raw === '-' ? readStdin() : raw;
-      const file = resolveFile();
-      const rec = postAgentLog(file, { from: need(flags, '--from'), to: need(flags, '--to'), kind, ref: str(flags, '--ref'), body });
-      emit(rec, JSON.stringify(rec));
+      const rec = postAgentLog(resolveFile(), { from, to, kind, ref: str(flags, '--ref'), body });
+      console.log(JSON.stringify(rec));
       return 0;
     }
 
@@ -130,8 +130,9 @@ export async function cmdBusLog(args: string[], deps: BusLogDeps = {}): Promise<
 
     ensureOnlyFlags(verb, flags, ACK_FLAGS);
     if (positional.length !== 1) throw new UsageError('ack takes exactly one <id>.');
-    const rec = ackAgentLog(resolveFile(), positional[0]!, need(flags, '--by'));
-    emit(rec, JSON.stringify(rec));
+    const by = need(flags, '--by');
+    const rec = ackAgentLog(resolveFile(), positional[0]!, by);
+    console.log(JSON.stringify(rec));
     return 0;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

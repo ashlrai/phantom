@@ -4,13 +4,11 @@
  */
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import { isReadOnlyArgv } from './replay.js';
 import type { CompileEvidence, CompiledScript, ReplayResult, ScriptTemplate } from './types.js';
 
-export const runsRoot = (): string => process.env['ASHLR_RUNS_DIR'] ?? join(homedir(), '.ashlr-runs');
 export const scriptsDir = (runs: string): string => join(runs, 'state', 'codemode', 'scripts');
 export const ledgerPath = (runs: string): string => join(runs, 'metrics', 'codemode.jsonl');
 /** Consecutive drifted replays of one version that demote it until the next compile. */

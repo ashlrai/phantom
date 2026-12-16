@@ -156,4 +156,17 @@ describe('cmdBusLog argv contract regressions (1215s6)', () => {
     expect(fileResolutions).toBe(0);
     expectUnchanged(before);
   });
+
+  it.each([
+    [['post', '--to', 'b', '--body', '-'], '--from'],
+    [['post', '--from', 'a', '--body', '-'], '--to'],
+    [['ack', 'id1', '--by='], '--by'],
+  ] as const)('validates missing routing fields before I/O for %j', async (args, missing) => {
+    const readStdin = vi.fn(() => 'unexpected');
+    const resolveFile = vi.fn(() => file);
+    expect(await cmdBusLog([...args], { readStdin, resolveFile })).toBe(2);
+    expect(err[0]).toBe(`${missing} is required.`);
+    expect(readStdin).not.toHaveBeenCalled();
+    expect(resolveFile).not.toHaveBeenCalled();
+  });
 });

@@ -1,4 +1,5 @@
 /** Same as phm spend [--json]: is every pool spent before it resets or expires. */
+import { sanitizePublicJson } from '../core/util/public-json.js';
 import { readUsageSpend, spendLabel, USAGE_SPEND_SCHEMA, type SpendRow, type SpendSnapshot } from '../core/usage/spend.js';
 
 const usage = `Usage: phm spend [--json]
@@ -45,7 +46,10 @@ export async function cmdFleetSpend(args: string[], read: () => Promise<SpendSna
     else console.error(message);
     return 2;
   }
-  if (args[0] === '--json') console.log(JSON.stringify(spend, null, 2));
-  else for (const line of [spend.headline, ...spend.pools.map(spendLine)]) console.log(line);
+  const publicSpend = sanitizePublicJson(spend) as SpendSnapshot;
+  if (args[0] === '--json') console.log(JSON.stringify(publicSpend, null, 2));
+  else for (const line of [publicSpend.headline, ...publicSpend.pools.map(spendLine)]) {
+    console.log(line.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' '));
+  }
   return 0;
 }

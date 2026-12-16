@@ -55,11 +55,6 @@ vi.mock('../src/core/comms/director-context.js', () => ({
   buildDirectorContext: vi.fn(async () => ({})),
 }));
 
-vi.mock('../src/core/comms/director-prompt.js', () => ({
-  DIRECTOR_SYSTEM_PROMPT: 'm423-system',
-  renderDirectorPrompt: vi.fn(() => 'm423-user'),
-}));
-
 // Partial mock: keep the real catalog's constants (e.g. DEFAULT_LOCAL_MODEL_TAG,
 // read at import time by modules in this graph) and override only the model
 // choice this test pins. A hand-listed factory broke whenever the catalog

@@ -32,7 +32,7 @@
 import type { ServerResponse } from 'node:http';
 
 import type { ApiModule } from '../verse/api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { DEVIN_TASK_ID_PATTERN } from '../devin/types.js';
 import { CLOUD_TIMELINE_PATH_RE, DEVIN_TIMELINE_PATH_RE, type CloudTimelineResponse } from './timeline-types.js';
 import { CLOUD_TASK_ID_PATTERN } from './types.js';

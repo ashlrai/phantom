@@ -21,6 +21,7 @@ import { acquireLocalStoreLock, releaseLocalStoreLock } from '../fleet/local-sto
 import { fsyncDirectory } from './durability.js';
 import { writePrivateFileAtomically } from './private-file-write.js';
 import { assurePrivateStoragePath } from './private-storage.js';
+import { ownedByCurrentUser } from './stable-file-read.js';
 
 const PRIVATE_DIRECTORY_MODE = 0o700;
 const PRIVATE_FILE_MODE = 0o600;
@@ -177,18 +178,15 @@ function nestedWithin(anchor: string, target: string): boolean {
     (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
 }
 
-function ownedByCurrentUser(stat: Pick<BigIntStats, 'uid'>): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function exactPrivateDirectory(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(PRIVATE_DIRECTORY_MODE));
 }
 
 function exactPrivateFile(stat: BigIntStats, expectedLinks: number): boolean {
   return stat.isFile() && !stat.isSymbolicLink() &&
-    stat.nlink === BigInt(expectedLinks) && ownedByCurrentUser(stat) &&
+    stat.nlink === BigInt(expectedLinks) && ownedByCurrentUser(stat.uid) &&
     (process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(PRIVATE_FILE_MODE));
 }
 
@@ -240,7 +238,7 @@ function validateConfig<RecordType>(
 
 function pinAnchor(path: string): DirectoryIdentity {
   const stat = lstatSync(path, { bigint: true });
-  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat)) {
+  if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid)) {
     throw new Error('unsafe immutable record store anchor');
   }
   return { path, dev: stat.dev, ino: stat.ino };
@@ -256,7 +254,7 @@ function pinPrivateDirectory(path: string): DirectoryIdentity {
 
 function verifyDirectories<RecordType>(directories: StoreDirectories<RecordType>): void {
   const anchor = lstatSync(directories.anchorIdentity.path, { bigint: true });
-  if (!anchor.isDirectory() || anchor.isSymbolicLink() || !ownedByCurrentUser(anchor) ||
+  if (!anchor.isDirectory() || anchor.isSymbolicLink() || !ownedByCurrentUser(anchor.uid) ||
     anchor.dev !== directories.anchorIdentity.dev || anchor.ino !== directories.anchorIdentity.ino) {
     throw new Error('immutable record store anchor changed');
   }

@@ -197,6 +197,18 @@ describe('CLI: phm mcp doctor with wired Claude config', () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
+  it('reports an empty list and exits 0 when no servers are discovered', async () => {
+    let stdout = '';
+    vi.spyOn(process.stdout, 'write').mockImplementation((chunk: string | Uint8Array) => {
+      stdout += String(chunk);
+      return true;
+    });
+    mockDiagnose.mockImplementation(diagnoseMcpServers);
+
+    expect(await cmdMcp(['doctor', '--json'])).toBe(0);
+    expect(JSON.parse(stdout)).toEqual([]);
+  });
+
   it('wire claude followed by mcp doctor --json reports ashlr-hub healthy (exit 0) and fails when missing (exit 1)', async () => {
     let stdout = '';
     const logs: string[] = [];

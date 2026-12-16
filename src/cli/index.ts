@@ -23,6 +23,7 @@
  *   runs [--json]              List past runs.
  *   signals [--json]          Real repository adoption signals; missing sources stay explicit.
  *   ci-metrics [--json]          Per-repo daily turn-time (red→green) metrics; writes ~/.ashlr/ci-metrics.json.
+ *   failures scan|library|verify|propose  Recurring failure patterns from job logs and CI, each with a regression check.
  *   main blame --good <sha> --check "<cmd>"  First merge that turned the default branch red (read-only bisect).
  *   friction [--json]         Dispatch→merge friction ledger: 7d counts, evidence, scores, before/after.
  *   pulse [--json] [--window]  Local observability dashboard: tokens, cost, activity.
@@ -75,35 +76,31 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { loadConfig, saveConfig, CONFIG_PATH } from '../core/config.js';
 import type { EffectiveConfigSnapshot, EffectiveConfigValue } from '../core/effective-config.js';
-import { buildIndex, loadIndex, writeIndex } from '../core/index-engine.js';
 import { PROBE_HELPER_FLAGS } from '../core/resources/probe-helper-invocation.js';
 import { CLAUDE_TOOL_WORKER_FLAG } from '../core/sandbox/claude-broker-tool-invocation.js';
 import { ANTHROPIC_PROXY_HOST_FLAG } from '../core/local-runtime/llama/proxy-invocation.js';
 import { DEVIN_CHAT_TURN_FLAG } from '../core/devin/chat-turn-invocation.js';
 import { VERSE_MCP_STDIO_COMMAND } from '../core/verse/verse-mcp-stdio-invocation.js';
-import { planTidy, applyTidy } from '../core/tidy.js';
-import { openInEditor } from './open.js';
-import { pick, selectionFailure } from './picker.js';
-import { classifyRepos } from './status.js';
+import type { IndexedRepoItem } from './status.js';
 import { pad, makeColors } from './ui.js';
-import { cliErrorMessage, reportCliError } from './errors.js';
+import { cliErrorMessage, reportCliError, unknownOptionError } from './errors.js';
 import { authoritySetupPlatformRefusal } from './first-run-guidance.js';
-import type { AshlrConfig, AshlrIndex, IndexedItem, GitStatus, ToolsRegistry, McpRegistry } from '../core/types.js';
+import type { AshlrConfig, AshlrIndex, IndexedItem, ToolsRegistry, McpRegistry } from '../core/types.js';
 
 // iMessage ack status reply: literal import (bundled into the compiled sidecar), loaded on first
 // use. The Tier-1 bridge reads this key instead of importing the composer (see imessage-inbox-bridge.ts).
-(globalThis as Record<symbol, unknown>)[Symbol.for('ashlr.imessage.statusReplyLoader')] =
-  async () => (await import('../core/agents/owner-status-reply.js')).ownerStatusReply();
+Reflect.set(
+  globalThis,
+  Symbol.for('ashlr.imessage.statusReplyLoader'),
+  async () => (await import('../core/agents/owner-status-reply.js')).ownerStatusReply(),
+);
 
 // ─── Lazy command loaders ───────────────────────────────────────────
 //
-// Each command module is imported on demand so the CLI degrades gracefully when
-// a not-yet-built module is missing. lazyCmd() captures the uniform pattern:
-// cache the resolved export (undefined = not attempted, null = import failed),
-// and on failure return a stub that prints a "module not yet built" error and
-// exits 1. The fallback message format is identical across every command.
+// Each command module is imported on demand so one command whose module fails to
+// load (missing file, wrong dependency version) does not break the rest of the
+// CLI. Cache the handler or a fallback that reports the scrubbed import error.
 
 type Cmd = (args: string[]) => Promise<number>;
 // Probe invokers may return the registry or a promise of it; `await` unwraps
@@ -116,27 +113,25 @@ type DiscoverMcpServersFn = () => Promise<McpRegistry> | McpRegistry;
  * @param importer  dynamic import of the command module
  * @param pick      selects the command function from the loaded module
  * @param label     human command name + source path for the fallback message
- *                  (e.g. "mcp command requires src/cli/mcp.ts (M3 module not yet built).")
+ *                  (e.g. "mcp command requires src/cli/mcp.ts.")
  */
-function lazyCmd(
-  importer: () => Promise<unknown>,
-  pick: (mod: Record<string, unknown>) => Cmd,
+function lazyCmd<M>(
+  importer: () => Promise<M>,
+  pick: (mod: M) => Cmd,
   label: string,
 ): () => Promise<Cmd> {
-  let cached: Cmd | null | undefined;
+  let cached: Cmd | undefined;
   return async (): Promise<Cmd> => {
     if (cached === undefined) {
       try {
-        cached = pick((await importer()) as Record<string, unknown>);
-      } catch {
-        cached = null;
+        cached = pick(await importer());
+      } catch (err) {
+        const [cause] = cliErrorMessage(err).split(/[\r\n]/, 1);
+        cached = async () => {
+          console.error(red('error: ') + label + (cause ? `\n  cause: ${cause}` : ''));
+          return 1;
+        };
       }
-    }
-    if (cached === null) {
-      return async (_args: string[]) => {
-        console.error(red('error: ') + label);
-        return 1;
-      };
     }
     return cached;
   };
@@ -144,13 +139,13 @@ function lazyCmd(
 
 const loadMcpCmd = lazyCmd(
   () => import('./mcp.js'),
-  (m) => m.cmdMcp as Cmd,
-  'mcp command requires src/cli/mcp.ts (M3 module not yet built).',
+  (m) => m.cmdMcp,
+  'mcp command requires src/cli/mcp.ts.',
 );
 
 const loadCompanionsCmd = lazyCmd(
   () => import('./companions.js'),
-  (m) => m.cmdCompanions as Cmd,
+  (m) => m.cmdCompanions,
   'companions command requires src/cli/companions.ts.',
 );
 
@@ -161,12 +156,12 @@ let _discoverMcpServers: DiscoverMcpServersFn | null | undefined = undefined;
 async function tryGetToolsRegistry(): Promise<GetToolsRegistryFn | null> {
   if (_getToolsRegistry === undefined) {
     try {
-      const mod = await import('../core/tools-registry.js') as {
-        getToolsRegistry: (opts: { parallel: true }) => Promise<ToolsRegistry>;
-      };
-      // The parallel variant overlaps every tool's which + --version probes;
-      // the serial variant made status wait on each probe in turn.
-      _getToolsRegistry = () => mod.getToolsRegistry({ parallel: true });
+      const mod = await import('../core/tools-registry.js');
+      // The parallel variant overlaps every tool's --version probe, and
+      // nativePath finds binaries with an in-process PATH walk instead of one
+      // `which` child per binary, the same lookup `phm doctor` uses, so the
+      // two commands agree on what is installed.
+      _getToolsRegistry = () => mod.getToolsRegistry({ parallel: true, nativePath: true });
     } catch {
       _getToolsRegistry = null;
     }
@@ -177,9 +172,7 @@ async function tryGetToolsRegistry(): Promise<GetToolsRegistryFn | null> {
 async function tryDiscoverMcpServers(): Promise<DiscoverMcpServersFn | null> {
   if (_discoverMcpServers === undefined) {
     try {
-      const mod = await import('../core/mcp-registry.js') as {
-        discoverMcpServersAsync: () => Promise<McpRegistry>;
-      };
+      const mod = await import('../core/mcp-registry.js');
       _discoverMcpServers = () => mod.discoverMcpServersAsync();
     } catch {
       _discoverMcpServers = null;
@@ -191,46 +184,46 @@ async function tryDiscoverMcpServers(): Promise<DiscoverMcpServersFn | null> {
 // ─── M4 command loaders ────────────────────────────────────────────
 
 const loadRunCmd = lazyCmd(
-  () => import('./run.js' as unknown as string),
-  (m) => m.cmdRun as Cmd,
-  'run command requires src/cli/run.ts (M4 module not yet built).',
+  () => import('./run.js'),
+  (m) => m.cmdRun,
+  'run command requires src/cli/run.ts.',
 );
 
 const loadRunsCmd = lazyCmd(
-  () => import('./run.js' as unknown as string),
-  (m) => m.cmdRuns as Cmd,
-  'runs command requires src/cli/run.ts (M4 module not yet built).',
+  () => import('./run.js'),
+  (m) => m.cmdRuns,
+  'runs command requires src/cli/run.ts.',
 );
 
 // ─── M44 local-agent eval harness ─────────────────────────────────────────────
 
 const loadEvalCmd = lazyCmd(
-  () => import('./eval.js' as unknown as string),
-  (m) => m.cmdEval as Cmd,
-  'eval command requires src/cli/eval.ts (M44 module not yet built).',
+  () => import('./eval.js'),
+  (m) => m.cmdEval,
+  'eval command requires src/cli/eval.ts.',
 );
 
 const loadBenchmarkCmd = lazyCmd(
   () => import('./benchmark.js'),
-  (m) => m.runBenchmarkCli as Cmd,
+  (m) => m.runBenchmarkCli,
   'benchmark command requires a current build of src/cli/benchmark.ts.',
 );
 
 
 const loadDailyFixCmd = lazyCmd(
   () => import('./daily-fix.js'),
-  (m) => m.cmdDailyFix as Cmd,
+  (m) => m.cmdDailyFix,
   'daily-fix command requires a current build of src/cli/daily-fix.ts.',
 );
 const loadSkillsCmd = lazyCmd(
-  () => import('./skills.js' as unknown as string),
-  (m) => m.cmdSkills as Cmd,
+  () => import('./skills.js'),
+  (m) => m.cmdSkills,
   'skills command requires src/cli/skills.ts.',
 );
 
 const loadSkillsAuditWorkerCmd = lazyCmd(
-  () => import('./skills.js' as unknown as string),
-  (m) => m.cmdSkillsAuditWorker as Cmd,
+  () => import('./skills.js'),
+  (m) => m.cmdSkillsAuditWorker,
   'skills audit worker requires src/cli/skills.ts.',
 );
 
@@ -238,304 +231,287 @@ const loadSkillsAuditWorkerCmd = lazyCmd(
 
 const loadFleetCmd = lazyCmd(
   () => import('./fleet-entry.js'),
-  (m) => m.cmdFleet as Cmd,
-  'fleet command requires src/cli/fleet.ts (M49 module not yet built).',
+  (m) => m.cmdFleet,
+  'fleet command requires src/cli/fleet.ts.',
 );
 
 const loadRecoveryCmd = lazyCmd(
-  () => import('./recovery.js' as unknown as string),
-  (m) => m.cmdRecovery as Cmd,
+  () => import('./recovery.js'),
+  (m) => m.cmdRecovery,
   'recovery command requires src/cli/recovery.ts.',
 );
 
 // ─── M55 the conductor: `ashlr goal` + `ashlr loop` ──────────────────────────
 
 const loadGoalCmd = lazyCmd(
-  () => import('./goal.js' as unknown as string),
-  (m) => m.cmdGoal as Cmd,
-  'goal command requires src/cli/goal.ts (M55 module not yet built).',
+  () => import('./goal.js'),
+  (m) => m.cmdGoal,
+  'goal command requires src/cli/goal.ts.',
 );
 
 const loadLoopCmd = lazyCmd(
-  () => import('./loop.js' as unknown as string),
-  (m) => m.cmdLoop as Cmd,
-  'loop command requires src/cli/loop.ts (M55 module not yet built).',
+  () => import('./loop.js'),
+  (m) => m.cmdLoop,
+  'loop command requires src/cli/loop.ts.',
 );
 
 const loadConductorPermitCmd = lazyCmd(
-  () => import('./conductor-permit.js' as unknown as string),
-  (m) => m.cmdConductorPermit as Cmd,
+  () => import('./conductor-permit.js'),
+  (m) => m.cmdConductorPermit,
   'conductor-permit command requires src/cli/conductor-permit.ts.',
 );
 
 // ─── M86 the Goal Loop roadmap runner: `ashlr roadmap` ────────────────────────
 
 const loadRoadmapCmd = lazyCmd(
-  () => import('./roadmap.js' as unknown as string),
-  (m) => m.cmdRoadmap as Cmd,
-  'roadmap command requires src/cli/roadmap.ts (M86 module not yet built).',
+  () => import('./roadmap.js'),
+  (m) => m.cmdRoadmap,
+  'roadmap command requires src/cli/roadmap.ts.',
 );
 
 // ─── M120 fleet manager / CEO agent ──────────────────────────────────────────
 
 const loadManagerCmd = lazyCmd(
-  () => import('./manager.js' as unknown as string),
-  (m) => m.cmdManager as Cmd,
-  'manager command requires src/cli/manager.ts (M120 module not yet built).',
+  () => import('./manager.js'),
+  (m) => m.cmdManager,
+  'manager command requires src/cli/manager.ts.',
 );
 
 // ─── M121: vision / strategist — north-star spec + Elon agent ────────────────
 const loadVisionCmd = lazyCmd(
-  () => import('./vision.js' as unknown as string),
-  (m) => m.cmdVision as Cmd,
-  'vision command requires src/cli/vision.ts (M121 module not yet built).',
+  () => import('./vision.js'),
+  (m) => m.cmdVision,
+  'vision command requires src/cli/vision.ts.',
 );
 
 // ─── M73: surface the ecosystem `stack` tool from the hub ──────────────────
 const loadStackCmd = lazyCmd(
-  () => import('./stack.js' as unknown as string),
-  (m) => m.cmdStack as Cmd,
-  'stack command requires src/cli/stack.ts (M73 module not yet built).',
+  () => import('./stack.js'),
+  (m) => m.cmdStack,
+  'stack command requires src/cli/stack.ts.',
 );
 
 const loadEcosystemCmd = lazyCmd(
-  () => import('./ecosystem.js' as unknown as string),
-  (m) => m.cmdEcosystem as Cmd,
+  () => import('./ecosystem.js'),
+  (m) => m.cmdEcosystem,
   'ecosystem command requires src/cli/ecosystem.ts.',
 );
 
-// ─── M5 lazy imports (graceful degradation if modules not yet built) ──────────
-
-import type { ActivityRollup } from '../core/types.js';
-type BuildRollupFn = (window: '1d' | '7d' | '30d', cfg: AshlrConfig, opts?: { project?: string }) => ActivityRollup;
-
-let _buildRollup: BuildRollupFn | null | undefined = undefined;
+// ─── M5 lazy imports ─────────────────────────────────────────────────────────
 
 const loadPulseCmd = lazyCmd(
-  () => import('./pulse.js' as unknown as string),
-  (m) => m.cmdPulse as Cmd,
-  'pulse command requires src/cli/pulse.ts (M5 module not yet built).',
+  () => import('./pulse.js'),
+  (m) => m.cmdPulse,
+  'pulse command requires src/cli/pulse.ts.',
 );
 
 const loadPulseTestCmd = lazyCmd(
-  () => import('./pulse.js' as unknown as string),
-  (m) => m.cmdPulseTest as Cmd,
-  'pulse-test command requires src/cli/pulse.ts (M91 module not yet built).',
+  () => import('./pulse.js'),
+  (m) => m.cmdPulseTest,
+  'pulse-test command requires src/cli/pulse.ts.',
 );
-
-async function tryBuildRollup(): Promise<BuildRollupFn | null> {
-  if (_buildRollup === undefined) {
-    try {
-      const mod = (await import('../core/observability/rollup.js' as unknown as string)) as { buildRollup: BuildRollupFn };
-      _buildRollup = mod.buildRollup;
-    } catch {
-      _buildRollup = null;
-    }
-  }
-  return _buildRollup ?? null;
-}
 
 // ─── M6 command loaders ────────────────────────────────────────────
 
 const loadNewCmd = lazyCmd(
-  () => import('./new.js' as unknown as string),
-  (m) => m.cmdNew as Cmd,
-  'new command requires src/cli/new.ts (M6 module not yet built).',
+  () => import('./new.js'),
+  (m) => m.cmdNew,
+  'new command requires src/cli/new.ts.',
 );
 
 const loadShipCmd = lazyCmd(
-  () => import('./ship.js' as unknown as string),
-  (m) => m.cmdShip as Cmd,
-  'ship command requires src/cli/ship.ts (M6 module not yet built).',
+  () => import('./ship.js'),
+  (m) => m.cmdShip,
+  'ship command requires src/cli/ship.ts.',
 );
 
 // ─── M7 command loaders ────────────────────────────────────────────
 
 const loadRecallCmd = lazyCmd(
-  () => import('./genome.js' as unknown as string),
-  (m) => m.cmdRecall as Cmd,
-  'recall command requires src/cli/genome.ts (M7 module not yet built).',
+  () => import('./genome.js'),
+  (m) => m.cmdRecall,
+  'recall command requires src/cli/genome.ts.',
 );
 
 const loadLearnCmd = lazyCmd(
-  () => import('./genome.js' as unknown as string),
-  (m) => m.cmdLearn as Cmd,
-  'learn command requires src/cli/genome.ts (M7 module not yet built).',
+  () => import('./genome.js'),
+  (m) => m.cmdLearn,
+  'learn command requires src/cli/genome.ts.',
 );
 
 const loadGenomeCmd = lazyCmd(
-  () => import('./genome.js' as unknown as string),
-  (m) => m.cmdGenome as Cmd,
-  'genome command requires src/cli/genome.ts (M7 module not yet built).',
+  () => import('./genome.js'),
+  (m) => m.cmdGenome,
+  'genome command requires src/cli/genome.ts.',
 );
 
 // ─── M9 command loader ───────────────────────────────────────────
 
 const loadDesktopCmd = lazyCmd(
-  () => import('./desktop.js'), (m) => m.cmdDesktop as Cmd,
+  () => import('./desktop.js'), (m) => m.cmdDesktop,
   'desktop command requires the installed compiled consumer installer.',
 );
 
 const loadAppsCmd = lazyCmd(
-  () => import('./apps-control.js'), (m) => m.cmdApps as Cmd,
+  () => import('./apps-control.js'), (m) => m.cmdApps,
   'apps command requires src/cli/apps-control.ts.',
 );
 
 const loadBrowserCmd = lazyCmd(
-  () => import('./browser.js'), (m) => m.cmdBrowser as Cmd,
+  () => import('./browser.js'), (m) => m.cmdBrowser,
   'browser command requires src/cli/browser.ts.',
 );
 
 const loadDesktopctlCmd = lazyCmd(
-  () => import('./desktopctl.js'), (m) => m.cmdDesktopctl as Cmd,
+  () => import('./desktopctl.js'), (m) => m.cmdDesktopctl,
   'desktopctl command requires src/cli/desktopctl.ts.',
 );
 
 const loadDesktopUpdateCmd = lazyCmd(
-  () => import('./desktop-update.js'), (m) => m.cmdDesktopUpdate as Cmd,
+  () => import('./desktop-update.js'), (m) => m.cmdDesktopUpdate,
   'desktop-update command requires the installed compiled update consumer.',
 );
 
 const loadUpdateCmd = lazyCmd(
-  () => import('./update.js' as unknown as string),
-  (m) => m.cmdUpdate as Cmd,
-  'update command requires src/cli/update.ts (M9 module not yet built).',
+  () => import('./update.js'),
+  (m) => m.cmdUpdate,
+  'update command requires src/cli/update.ts.',
 );
 
 // ─── M12 command loaders ────────────────────────────────────────────
 
 const loadSpecCmd = lazyCmd(
-  () => import('./spec.js' as unknown as string),
-  (m) => m.cmdSpec as Cmd,
-  'spec command requires src/cli/spec.ts (M12 module not yet built).',
+  () => import('./spec.js'),
+  (m) => m.cmdSpec,
+  'spec command requires src/cli/spec.ts.',
 );
 
 const loadSwarmCmd = lazyCmd(
-  () => import('./swarm.js' as unknown as string),
-  (m) => m.cmdSwarm as Cmd,
-  'swarm command requires src/cli/swarm.ts (M12 module not yet built).',
+  () => import('./swarm.js'),
+  (m) => m.cmdSwarm,
+  'swarm command requires src/cli/swarm.ts.',
 );
 
 const loadSwarmsCmd = lazyCmd(
-  () => import('./swarm.js' as unknown as string),
-  (m) => m.cmdSwarms as Cmd,
-  'swarms command requires src/cli/swarm.ts (M12 module not yet built).',
+  () => import('./swarm.js'),
+  (m) => m.cmdSwarms,
+  'swarms command requires src/cli/swarm.ts.',
 );
 
 // ─── M13 command loader ────────────────────────────────────────────
 
 const loadTuiCmd = lazyCmd(
-  () => import('./tui.js' as unknown as string),
-  (m) => m.cmdTui as Cmd,
-  'tui command requires src/cli/tui.ts (M13 module not yet built).',
+  () => import('./tui.js'),
+  (m) => m.cmdTui,
+  'tui command requires src/cli/tui.ts.',
 );
 
 // ─── M253 resources command loader ───────────────────────────────────────────
 
 const loadResourcesCmd = lazyCmd(
-  () => import('./resources.js' as unknown as string),
-  (m) => m.cmdResources as Cmd,
-  'resources command requires src/cli/resources.ts (M253 module not yet built).',
+  () => import('./resources.js'),
+  (m) => m.cmdResources,
+  'resources command requires src/cli/resources.ts.',
 );
 
 // ─── M194 frontier-usage command loader ──────────────────────────────────────
 
 const loadUsageCmd = lazyCmd(
-  () => import('./usage.js' as unknown as string),
-  (m) => m.cmdUsage as Cmd,
-  'usage command requires src/cli/usage.ts (M194 module not yet built).',
+  () => import('./usage.js'),
+  (m) => m.cmdUsage,
+  'usage command requires src/cli/usage.ts.',
 );
 
 // ─── CI metrics command loader ──────────────────────────────────────────
 
 const loadCiMetricsCmd = lazyCmd(
-  () => import('./ci-metrics.js' as unknown as string),
-  (m) => m.cmdCiMetrics as Cmd,
-  "ci-metrics command requires src/cli/ci-metrics.ts (CI-Metrics module not yet built).",
+  () => import('./ci-metrics.js'),
+  (m) => m.cmdCiMetrics,
+  "ci-metrics command requires src/cli/ci-metrics.ts.",
 );
 
 // ─── M211 dashboard command loader ──────────────────────────────────────────
 
 const loadDashboardCmd = lazyCmd(
-  () => import('./dashboard.js' as unknown as string),
-  (m) => m.cmdDashboard as Cmd,
-  'dashboard command requires src/cli/dashboard.ts (M211 module not yet built).',
+  () => import('./dashboard.js'),
+  (m) => m.cmdDashboard,
+  'dashboard command requires src/cli/dashboard.ts.',
 );
 
 // ─── COS report pages command loader ────────────────────────────────
 
 const loadPagesCmd = lazyCmd(
-  () => import('./pages.js' as unknown as string),
-  (m) => m.cmdPages as Cmd,
+  () => import('./pages.js'),
+  (m) => m.cmdPages,
   'pages command requires src/cli/pages.ts.',
 );
 
 const loadPublishCmd = lazyCmd(
-  () => import('./publish.js' as unknown as string),
-  (m) => m.cmdPublish as Cmd,
+  () => import('./publish.js'),
+  (m) => m.cmdPublish,
   'publish command requires src/cli/publish.ts.',
 );
 
 // ─── M14 command loader ────────────────────────────────────────────
 
 const loadServeCmd = lazyCmd(
-  () => import('./serve.js' as unknown as string),
-  (m) => m.cmdServe as Cmd,
-  'serve command requires src/cli/serve.ts (M14 module not yet built).',
+  () => import('./serve.js'),
+  (m) => m.cmdServe,
+  'serve command requires src/cli/serve.ts.',
 );
 
 // ─── Verse command loader (serve with dispatch on, opens /verse/) ────────────
 
 const loadVerseCmd = lazyCmd(
-  () => import('./verse.js' as unknown as string),
-  (m) => m.cmdVerse as Cmd,
-  'verse command requires src/cli/verse.ts (Verse module not yet built).',
+  () => import('./verse.js'),
+  (m) => m.cmdVerse,
+  'verse command requires src/cli/verse.ts.',
 );
 
 const loadConsoleCmd = lazyCmd(
-  () => import('./verse.js' as unknown as string),
-  (m) => m.cmdConsole as Cmd,
-  'console command requires src/cli/verse.ts (Verse module not yet built).',
+  () => import('./verse.js'),
+  (m) => m.cmdConsole,
+  'console command requires src/cli/verse.ts.',
 );
 
 const loadModelsCmd = lazyCmd(
-  () => import('./models.js' as unknown as string),
-  (m) => m.cmdModels as Cmd,
-  'models command requires src/cli/models.ts (M15 module not yet built).',
+  () => import('./models.js'),
+  (m) => m.cmdModels,
+  'models command requires src/cli/models.ts.',
 );
 
 // ─── M18 command loaders ───────────────────────────────────────────
 
 const loadGhCmd = lazyCmd(
-  () => import('./gh.js' as unknown as string),
-  (m) => m.cmdGh as Cmd,
-  'gh command requires src/cli/gh.ts (M18 module not yet built).',
+  () => import('./gh.js'),
+  (m) => m.cmdGh,
+  'gh command requires src/cli/gh.ts.',
 );
 
 const loadVercelCmd = lazyCmd(
-  () => import('./vercel.js' as unknown as string),
-  (m) => m.cmdVercel as Cmd,
-  'vercel command requires src/cli/vercel.ts (M18 module not yet built).',
+  () => import('./vercel.js'),
+  (m) => m.cmdVercel,
+  'vercel command requires src/cli/vercel.ts.',
 );
 
 const loadWireCmd = lazyCmd(
-  () => import('./wire.js' as unknown as string),
-  (m) => m.cmdWire as Cmd,
-  'wire command requires src/cli/wire.ts (M18 module not yet built).',
+  () => import('./wire.js'),
+  (m) => m.cmdWire,
+  'wire command requires src/cli/wire.ts.',
 );
 
 const loadNotifyCmd = lazyCmd(
-  () => import('./notify.js' as unknown as string),
-  (m) => m.cmdNotify as Cmd,
-  'notify command requires src/cli/notify.ts (M18 module not yet built).',
+  () => import('./notify.js'),
+  (m) => m.cmdNotify,
+  'notify command requires src/cli/notify.ts.',
 );
 
 // ─── M19 command loader ────────────────────────────────────────────
 
 const loadTelemetryCmd = lazyCmd(
-  () => import('./telemetry.js' as unknown as string),
-  (m) => m.cmdTelemetry as Cmd,
-  'telemetry command requires src/cli/telemetry.ts (M19 module not yet built).',
+  () => import('./telemetry.js'),
+  (m) => m.cmdTelemetry,
+  'telemetry command requires src/cli/telemetry.ts.',
 );
 
 
@@ -543,14 +519,14 @@ const loadTelemetryCmd = lazyCmd(
 
 const loadNodeCmd = lazyCmd(
   () => import('./node.js'),
-  (m) => m['cmdNode'] as Cmd,
+  (m) => m['cmdNode'],
   'node command requires src/cli/node.ts.',
 );
 
 const loadSandboxCmd = lazyCmd(
   () => import('./sandbox.js'),
-  (m) => m.cmdSandbox as Cmd,
-  'sandbox command requires src/cli/sandbox.ts (M21 module not yet built).',
+  (m) => m.cmdSandbox,
+  'sandbox command requires src/cli/sandbox.ts.',
 );
 
 // H6 (PART A): the `ashlr audit` viewer moved to its own ./audit.ts module
@@ -560,42 +536,42 @@ const loadSandboxCmd = lazyCmd(
 const loadAuditCmd = lazyCmd(
   () => import('./audit.js'),
   (m) => m.cmdAudit as Cmd,
-  'audit command requires src/cli/audit.ts (H6 module not yet built).',
+  'audit command requires src/cli/audit.ts.',
 );
 
 const loadEnrollCmd = lazyCmd(
   () => import('./sandbox.js'),
-  (m) => m.cmdEnroll as Cmd,
-  'enroll command requires src/cli/sandbox.ts (M21 module not yet built).',
+  (m) => m.cmdEnroll,
+  'enroll command requires src/cli/sandbox.ts.',
 );
 
 // ─── M22 command loaders ────────────────────────────────────────────
 
 const loadBacklogCmd = lazyCmd(
   () => import('./backlog.js'),
-  (m) => m.cmdBacklog as Cmd,
-  'backlog command requires src/cli/backlog.ts (M22 module not yet built).',
+  (m) => m.cmdBacklog,
+  'backlog command requires src/cli/backlog.ts.',
 );
 
 // ─── M23 command loaders ────────────────────────────────────────────
 
 const loadInboxCmd = lazyCmd(
   () => import('./inbox.js'),
-  (m) => m.cmdInbox as Cmd,
-  'inbox command requires src/cli/inbox.ts (M23 module not yet built).',
+  (m) => m.cmdInbox,
+  'inbox command requires src/cli/inbox.ts.',
 );
 
 // ─── M24 command loaders ────────────────────────────────────────────
 
 const loadDaemonCmd = lazyCmd(
   () => import('./daemon.js'),
-  (m) => m.cmdDaemon as Cmd,
-  'daemon command requires src/cli/daemon.ts (M24 module not yet built).',
+  (m) => m.cmdDaemon,
+  'daemon command requires src/cli/daemon.ts.',
 );
 
 const loadDriveCmd = lazyCmd(
   () => import('./drive.js'),
-  (m) => m.cmdDrive as Cmd,
+  (m) => m.cmdDrive,
   'drive command requires src/cli/drive.ts.',
 );
 
@@ -603,119 +579,119 @@ const loadDriveCmd = lazyCmd(
 
 const loadAskCmd = lazyCmd(
   () => import('./ask.js'),
-  (m) => m.cmdAsk as Cmd,
-  'ask command requires src/cli/ask.ts (M25 module not yet built).',
+  (m) => m.cmdAsk,
+  'ask command requires src/cli/ask.ts.',
 );
 
 const loadKnowledgeCmd = lazyCmd(
   () => import('./knowledge.js'),
-  (m) => m.cmdKnowledge as Cmd,
-  'knowledge command requires src/cli/knowledge.ts (M25 module not yet built).',
+  (m) => m.cmdKnowledge,
+  'knowledge command requires src/cli/knowledge.ts.',
 );
 
 const loadWikiCmd = lazyCmd(
   () => import('./wiki.js'),
-  (m) => m.cmdWiki as Cmd,
-  'wiki command requires src/cli/wiki.ts (3.15 module not yet built).',
+  (m) => m.cmdWiki,
+  'wiki command requires src/cli/wiki.ts.',
 );
 
 // ─── M26 command loaders ────────────────────────────────────────────
 
 const loadReflectCmd = lazyCmd(
   () => import('./reflect.js'),
-  (m) => m.cmdReflect as Cmd,
-  'reflect command requires src/cli/reflect.ts (M26 module not yet built).',
+  (m) => m.cmdReflect,
+  'reflect command requires src/cli/reflect.ts.',
 );
 
 // ─── M27 command loaders ────────────────────────────────────────────
 
 const loadHealthCmd = lazyCmd(
   () => import('./health.js'),
-  (m) => m.cmdHealth as Cmd,
-  'health command requires src/cli/health.ts (M27 module not yet built).',
+  (m) => m.cmdHealth,
+  'health command requires src/cli/health.ts.',
 );
 
 // ─── M28 command loaders ────────────────────────────────────────────
 
 const loadGoalsCmd = lazyCmd(
   () => import('./goals.js'),
-  (m) => m.cmdGoals as Cmd,
-  'goals command requires src/cli/goals.ts (M28 module not yet built).',
+  (m) => m.cmdGoals,
+  'goals command requires src/cli/goals.ts.',
 );
 
 // ─── M29 command loaders ────────────────────────────────────────────
 
 const loadDigestCmd = lazyCmd(
   () => import('./digest.js'),
-  (m) => m.cmdDigest as Cmd,
-  'digest command requires src/cli/digest.ts (M29 module not yet built).',
+  (m) => m.cmdDigest,
+  'digest command requires src/cli/digest.ts.',
 );
 
 // ─── M30 command loaders ────────────────────────────────────────────
 
 const loadSeamsCmd = lazyCmd(
   () => import('./seams.js'),
-  (m) => m.cmdSeams as Cmd,
-  'seams command requires src/cli/seams.ts (M30 module not yet built).',
+  (m) => m.cmdSeams,
+  'seams command requires src/cli/seams.ts.',
 );
 
 // ─── M31 command loaders ──────────────────────────────────────────────────────────────
 
 const loadOrientCmd = lazyCmd(
   () => import('./orient.js'),
-  (m) => m.cmdOrient as Cmd,
-  'orient command requires src/cli/orient.ts (M31 module not yet built).',
+  (m) => m.cmdOrient,
+  'orient command requires src/cli/orient.ts.',
 );
 
 const loadDocsCmd = lazyCmd(
   () => import('./help.js'),
-  (m) => m.cmdDocs as Cmd,
-  'docs command requires src/cli/help.ts (M31 module not yet built).',
+  (m) => m.cmdDocs,
+  'docs command requires src/cli/help.ts.',
 );
 
 const loadCompletionsCmd = lazyCmd(
   () => import('./completions.js'),
-  (m) => m.cmdCompletions as Cmd,
-  'completions command requires src/cli/completions.ts (M31 module not yet built).',
+  (m) => m.cmdCompletions,
+  'completions command requires src/cli/completions.ts.',
 );
 
 // ─── M33 command loaders ──────────────────────────────────────────────────────────────
 
 const loadPluginsCmd = lazyCmd(
   () => import('./plugins.js'),
-  (m) => m.cmdPlugins as Cmd,
-  'plugins command requires src/cli/plugins.ts (M33 module not yet built).',
+  (m) => m.cmdPlugins,
+  'plugins command requires src/cli/plugins.ts.',
 );
 
 const loadXCmd = lazyCmd(
   () => import('./plugins.js'),
-  (m) => m.cmdX as Cmd,
-  'x command requires src/cli/plugins.ts (M33 module not yet built).',
+  (m) => m.cmdX,
+  'x command requires src/cli/plugins.ts.',
 );
 
 // ─── H4 command loaders ─────────────────────────────────────────────
 
 const loadVerifySafetyCmd = lazyCmd(
   () => import('./verify-safety.js'),
-  (m) => m.cmdVerifySafety as Cmd,
-  'verify-safety command requires src/cli/verify-safety.ts (H4 module not yet built).',
+  (m) => m.cmdVerifySafety,
+  'verify-safety command requires src/cli/verify-safety.ts.',
 );
 
 const loadMaintainerVerifyCmd = lazyCmd(
   () => import('./maintainer-verify.js'),
-  (m) => m.cmdMaintainerVerify as Cmd,
+  (m) => m.cmdMaintainerVerify,
   'verify-pr requires the host-owned maintainer verifier.',
 );
 
 const loadReleaseArticlesCmd = lazyCmd(
   () => import('./release-articles.js'),
-  (m) => m.cmdReleaseArticles as Cmd,
+  (m) => m.cmdReleaseArticles,
   'release-articles requires the release-backed content maintenance module.',
 );
 
 const loadReleaseCmd = lazyCmd(
   () => import('./release.js'),
-  (m) => m.cmdRelease as Cmd,
+  (m) => m.cmdRelease,
   'release status requires the release train module.',
 );
 
@@ -725,14 +701,14 @@ const loadReleaseCmd = lazyCmd(
 
 const loadPreflightCmd = lazyCmd(
   () => import('./preflight.js'),
-  (m) => m.cmdPreflight as Cmd,
-  'preflight command requires src/cli/preflight.ts (H7 module not yet built).',
+  (m) => m.cmdPreflight,
+  'preflight command requires src/cli/preflight.ts.',
 );
 
 const loadOnboardCmd = lazyCmd(
   () => import('./onboard.js'),
-  (m) => m.cmdOnboard as Cmd,
-  'onboard command requires src/cli/onboard.ts (H7 module not yet built).',
+  (m) => m.cmdOnboard,
+  'onboard command requires src/cli/onboard.ts.',
 );
 
 // ─── H8 command loader ──────────────────────────────────────────────
@@ -742,8 +718,8 @@ const loadOnboardCmd = lazyCmd(
 
 const loadDemoCmd = lazyCmd(
   () => import('./demo.js'),
-  (m) => m.cmdDemo as Cmd,
-  'demo command requires src/cli/demo.ts (H8 module not yet built).',
+  (m) => m.cmdDemo,
+  'demo command requires src/cli/demo.ts.',
 );
 
 // ─── M112 command loader ────────────────────────────────────────────
@@ -752,56 +728,56 @@ const loadDemoCmd = lazyCmd(
 
 const loadWorkerCmd = lazyCmd(
   () => import('./worker.js'),
-  (m) => m.cmdWorker as Cmd,
-  'worker command requires src/cli/worker.ts (M112 module not yet built).',
+  (m) => m.cmdWorker,
+  'worker command requires src/cli/worker.ts.',
 );
 
 // ─── M137 command loader ────────────────────────────────────────────
 
 const loadCommsCmd = lazyCmd(
   () => import('./comms.js'),
-  (m) => m.cmdComms as Cmd,
-  'comms command requires src/cli/comms.ts (M137 module not yet built).',
+  (m) => m.cmdComms,
+  'comms command requires src/cli/comms.ts.',
 );
 
 const loadChannelsCmd = lazyCmd(
   () => import('./channels.js'),
-  (m) => m.cmdChannels as Cmd,
-  'channels command requires src/cli/channels.ts (RQ-CHANNELS-18 module not yet built).',
+  (m) => m.cmdChannels,
+  'channels command requires src/cli/channels.ts.',
 );
 
 // ─── M257 director command loader ────────────────────────────────────────────
 
 const loadDirectorCmd = lazyCmd(
   () => import('./director.js'),
-  (m) => m.cmdDirector as Cmd,
-  'director command requires src/cli/director.ts (M257 module not yet built).',
+  (m) => m.cmdDirector,
+  'director command requires src/cli/director.ts.',
 );
 
 // ─── M142 command loader ────────────────────────────────────────────
 
 const loadBestOfNCmd = lazyCmd(
   () => import('./best-of-n.js'),
-  (m) => m.cmdBestOfN as Cmd,
-  'best-of-n command requires src/cli/best-of-n.ts (M142 module not yet built).',
+  (m) => m.cmdBestOfN,
+  'best-of-n command requires src/cli/best-of-n.ts.',
 );
 
 // ─── M181 command loaders ─────────────────────────────────────────────────────
 
 const loadInventCmd = lazyCmd(
   () => import('./invent.js'),
-  (m) => m.cmdInvent as Cmd,
+  (m) => m.cmdInvent,
   'invent command requires src/cli/invent.ts (M181 generative engine).',
 );
 
 const loadUniverseCmd = lazyCmd(
   () => import('./universe.js'),
-  (m) => m.cmdUniverse as Cmd,
+  (m) => m.cmdUniverse,
   'universe command requires a current build of src/cli/universe.ts.',
 );
 const loadRuntimeCmd = lazyCmd(
   () => import('./runtime.js'),
-  (m) => m.cmdRuntime as Cmd,
+  (m) => m.cmdRuntime,
   'runtime command requires a current build of src/cli/runtime.ts.',
 );
 
@@ -809,89 +785,89 @@ const loadRuntimeCmd = lazyCmd(
 // engine. See docs/LOCAL-FLEET.md for why it is a separate runtime from Ollama.
 const loadLocalRuntimeCmd = lazyCmd(
   () => import('./local-runtime.js'),
-  (m) => m.cmdLocalRuntime as Cmd,
+  (m) => m.cmdLocalRuntime,
   'local-runtime command requires a current build of src/cli/local-runtime.ts.',
 );
 
 // ─── V3.10 Track B: standing authority, the Leader, fleet mirrors ────────
 const loadWebsiteCmd = lazyCmd(
   () => import('./website.js'),
-  (m) => m.cmdWebsite as Cmd,
+  (m) => m.cmdWebsite,
   'website publication requires the current Phantom host publisher.',
 );
 const loadAuthorityCmd = lazyCmd(
   () => import('./authority.js'),
-  (m) => m.runAuthorityCli as Cmd,
+  (m) => m.runAuthorityCli,
   'authority command requires a current build of src/cli/authority.ts (3.10 Track B unit B-U1).',
 );
 const loadLeaderCmd = lazyCmd(
   () => import('./leader.js'),
-  (m) => m.runLeaderCli as Cmd,
+  (m) => m.runLeaderCli,
   'leader command requires a current build of src/cli/leader.ts (3.10 Track B unit U8).',
 );
 const loadMirrorCmd = lazyCmd(
   () => import('./mirror.js'),
-  (m) => m.runMirrorCli as Cmd,
+  (m) => m.runMirrorCli,
   'mirror command requires a current build of src/cli/mirror.ts (3.10 Track B unit U6).',
 );
 
 // ─── 3.15 playbooks ─────────────────────────────────────────────────
 const loadPlaybookCmd = lazyCmd(
   () => import('./playbook.js'),
-  (m) => m.runPlaybookCli as Cmd,
+  (m) => m.runPlaybookCli,
   'playbook command requires a current build of src/cli/playbook.ts (3.15 playbooks).',
 );
 
 // ─── code mode: compiled, replayable job scripts ───────────────────
 const loadCodemodeCmd = lazyCmd(
   () => import('./codemode.js'),
-  (m) => m.runCodemodeCli as Cmd,
+  (m) => m.runCodemodeCli,
   'codemode command requires a current build of src/cli/codemode.ts (code mode).',
 );
 
 // ─── 3.11 cloud lane ────────────────────────────────────────────────
 const loadCloudCmd = lazyCmd(
   () => import('./cloud.js'),
-  (m) => m.runCloudCli as Cmd,
+  (m) => m.runCloudCli,
   'cloud command requires a current build of src/cli/cloud.ts (3.11 cloud lane unit C2).',
 );
 
 // ─── 3.15 Jev decision layer ────────────────────────────────────────
 const loadJevCmd = lazyCmd(
   () => import('./jev.js'),
-  (m) => m.runJevCli as Cmd,
+  (m) => m.runJevCli,
   'jev command requires a current build of src/cli/jev.ts (3.15 Jev decision layer).',
 );
 
 // ─── 3.15 Devin lane ────────────────────────────────────────────────
 const loadDevinCmd = lazyCmd(
   () => import('./devin.js'),
-  (m) => m.runDevinCli as Cmd,
+  (m) => m.runDevinCli,
   'devin command requires a current build of src/cli/devin.ts (3.15 Devin lane).',
 );
 
 const loadOpenaiAgentsCmd = lazyCmd(
   () => import('./openai-agents.js'),
-  (m) => m.runOpenaiAgentsCli as Cmd,
+  (m) => m.runOpenaiAgentsCli,
   'openai-agents command requires a current build of src/cli/openai-agents.ts.',
 );
 
 const loadAgentsCmd = lazyCmd(
   () => import('./agents-bus-contract.js'),
-  (m) => m.runAgentsCli as Cmd,
+  (m) => m.runAgentsCli,
   'agents command requires a current build of src/cli/agents-bus-contract.ts.',
 );
 
 const loadAgentsRosterCmd = lazyCmd(
   () => import('./agents-roster.js'),
-  (m) => m.runAgentsRosterCli as Cmd,
+  (m) => m.runAgentsRosterCli,
   'agents roster command requires a current build of src/cli/agents-roster.ts.',
 );
 
 // ─── 3.15 Automations ───────────────────────────────────────────────
 const loadAutomationsCmd = lazyCmd(
   () => import('./automations.js'),
-  (m) => m.runAutomationsCli as Cmd,
+  (m) => m.runAutomationsCli,
   'automations command requires a current build of src/cli/automations.ts (3.15 automations).',
 );
 
@@ -899,8 +875,8 @@ const loadAutomationsCmd = lazyCmd(
 
 import type { GithubStatus, VercelStatus, Identity } from '../core/types.js';
 
-type GithubStatusFn = (cwd: string) => GithubStatus;
-type VercelStatusFn = (cwd: string) => VercelStatus;
+type GithubStatusFn = (cwd: string) => Promise<GithubStatus>;
+type VercelStatusFn = (cwd: string) => Promise<VercelStatus>;
 type GetIdentityFn  = () => Identity;
 
 let _githubStatus: GithubStatusFn | null | undefined = undefined;
@@ -910,8 +886,8 @@ let _getIdentity:  GetIdentityFn  | null | undefined = undefined;
 async function tryGithubStatus(): Promise<GithubStatusFn | null> {
   if (_githubStatus === undefined) {
     try {
-      const mod = (await import('../core/integrations/github.js' as unknown as string)) as { githubStatus: GithubStatusFn };
-      _githubStatus = mod.githubStatus;
+      const mod = await import('../core/integrations/github.js');
+      _githubStatus = mod.githubStatusAsync;
     } catch {
       _githubStatus = null;
     }
@@ -922,8 +898,8 @@ async function tryGithubStatus(): Promise<GithubStatusFn | null> {
 async function tryVercelStatus(): Promise<VercelStatusFn | null> {
   if (_vercelStatus === undefined) {
     try {
-      const mod = (await import('../core/integrations/vercel.js' as unknown as string)) as { vercelStatus: VercelStatusFn };
-      _vercelStatus = mod.vercelStatus;
+      const mod = await import('../core/integrations/vercel.js');
+      _vercelStatus = mod.vercelStatusAsync;
     } catch {
       _vercelStatus = null;
     }
@@ -934,7 +910,7 @@ async function tryVercelStatus(): Promise<VercelStatusFn | null> {
 async function tryGetIdentity(): Promise<GetIdentityFn | null> {
   if (_getIdentity === undefined) {
     try {
-      const mod = (await import('../core/integrations/identity.js' as unknown as string)) as { getIdentity: GetIdentityFn };
+      const mod = await import('../core/integrations/identity.js');
       _getIdentity = mod.getIdentity;
     } catch {
       _getIdentity = null;
@@ -978,6 +954,45 @@ function printCoreUsage(cmd: string, desc: string, rows: readonly (readonly [str
     console.log(`    ${cyan(pad(usage, w))}${detail ? `  ${dim(detail)}` : ''}`);
   }
   console.log('');
+}
+
+// ─── Desktop-index command dependencies (loaded on demand) ─────────────────
+//
+// Only the legacy desktop-index commands (index, go, status, ls, open, tidy,
+// config) use the config store, the index engine and the picker. Importing
+// them statically put their module graph (config.js alone pulls the local
+// store lock, private storage and secret scrubbing) on every invocation,
+// including `--version`, MCP gateway spawns and internal re-entry helpers.
+// loadDesktopDeps() binds them before any of those commands runs; the
+// bindings are undefined until then, so call it first in each switch case.
+let loadConfig: typeof import('../core/config.js').loadConfig;
+let saveConfig: typeof import('../core/config.js').saveConfig;
+let CONFIG_PATH: string;
+let buildIndex: typeof import('../core/index-engine.js').buildIndex;
+let loadIndex: typeof import('../core/index-engine.js').loadIndex;
+let writeIndex: typeof import('../core/index-engine.js').writeIndex;
+let planTidy: typeof import('../core/tidy.js').planTidy;
+let applyTidy: typeof import('../core/tidy.js').applyTidy;
+let openInEditor: typeof import('./open.js').openInEditor;
+let pick: typeof import('./picker.js').pick;
+let selectionFailure: typeof import('./picker.js').selectionFailure;
+let classifyRepos: typeof import('./status.js').classifyRepos;
+
+async function loadDesktopDeps(): Promise<void> {
+  const [config, indexEngine, tidy, open, picker, status] = await Promise.all([
+    import('../core/config.js'),
+    import('../core/index-engine.js'),
+    import('../core/tidy.js'),
+    import('./open.js'),
+    import('./picker.js'),
+    import('./status.js'),
+  ]);
+  ({ loadConfig, saveConfig, CONFIG_PATH } = config);
+  ({ buildIndex, loadIndex, writeIndex } = indexEngine);
+  ({ planTidy, applyTidy } = tidy);
+  ({ openInEditor } = open);
+  ({ pick, selectionFailure } = picker);
+  ({ classifyRepos } = status);
 }
 
 /** Ensure the index exists; auto-build if missing. Returns the index. */
@@ -1062,7 +1077,7 @@ function getConfigValue(cfg: AshlrConfig, key: string): unknown {
   let val: unknown = cfg;
   for (const part of parts) {
     if (val === null || typeof val !== 'object') return undefined;
-    val = (val as Record<string, unknown>)[part];
+    val = Reflect.get(val, part);
   }
   return val;
 }
@@ -1085,16 +1100,20 @@ function isSensitiveKey(key: string): boolean {
  */
 function setByPath(cfg: AshlrConfig, key: string, value: unknown): void {
   const parts = key.split('.');
-  let obj: Record<string, unknown> = cfg as unknown as Record<string, unknown>;
+  let obj: object = cfg;
   for (let i = 0; i < parts.length - 1; i++) {
-    const hasOwn = Object.prototype.hasOwnProperty.call(obj, parts[i]);
-    const next = hasOwn ? obj[parts[i]] : undefined;
+    const part = parts[i]!;
+    const hasOwn = Object.prototype.hasOwnProperty.call(obj, part);
+    const next: unknown = hasOwn ? Reflect.get(obj, part) : undefined;
     if (!hasOwn || next === null || typeof next !== 'object') {
-      obj[parts[i]] = {};
+      const created: Record<string, unknown> = {};
+      Reflect.set(obj, part, created);
+      obj = created;
+    } else {
+      obj = next;
     }
-    obj = obj[parts[i]] as Record<string, unknown>;
   }
-  obj[parts[parts.length - 1]] = value;
+  Reflect.set(obj, parts[parts.length - 1]!, value);
 }
 
 /** Set a nested config value by dot-path key (mutates cfg). */
@@ -1361,7 +1380,7 @@ async function cmdStatus(args: string[]): Promise<void> {
   const gitW   = 16;
   const timeW  = 14;
 
-  function printRepoTable(items: IndexedItem[]): void {
+  function printRepoTable(items: IndexedRepoItem[]): void {
     if (items.length === 0) {
       console.log(`  ${dim('(none)')}`);
       return;
@@ -1376,7 +1395,7 @@ async function cmdStatus(args: string[]): Promise<void> {
       `  ${'─'.repeat(nameW)}  ${'─'.repeat(branchW)}  ${'─'.repeat(gitW)}  ${'─'.repeat(timeW)}`
     );
     for (const item of items) {
-      const g = item.git as GitStatus;
+      const g = item.git;
       const dirtyStr = g.dirty > 0
         ? red(`${g.dirty}`)
         : '';
@@ -1439,18 +1458,30 @@ async function cmdStatus(args: string[]): Promise<void> {
     const fn = await tryDiscoverMcpServers();
     return fn ? await fn() : null;
   })().catch(() => null);
-  const rollupFnP = tryBuildRollup();
-  const genomeModP = import('../core/genome/store.js' as unknown as string).catch(() => null);
-  const ghFnP = tryGithubStatus();
-  const vcFnP = tryVercelStatus();
+  // The async rollup runs its per-repo `git log` spawns concurrently (bounded)
+  // instead of one blocking execFileSync per tracked repo, and starting it here
+  // overlaps them with the tool and MCP probes above.
+  const rollupP = import('../core/observability/rollup.js')
+    .then((m) => m.buildRollupAsync('7d', cfg))
+    .catch(() => null);
+  const genomeModP = import('../core/genome/store.js').catch(() => null);
+  const cwd = process.cwd();
+  // Async variants keep the event loop free — the gh/vercel calls overlap the
+  // serial sections instead of blocking inside them (was 4 serial `gh` spawns).
+  const ghStatusP = tryGithubStatus()
+    .then((fn) => (fn ? fn(cwd) : null))
+    .catch(() => null);
+  const vcStatusP = tryVercelStatus()
+    .then((fn) => (fn ? fn(cwd) : null))
+    .catch(() => null);
   const identityFnP = tryGetIdentity();
   const custodyP = import('./status-custody.js').catch(() => null);
   const preflightP = import('./status-preflight.js').catch(() => null);
-  const resourcesP = import('./resources.js' as unknown as string)
-    .then((m) => (m as { resourceStatusLine: (c: unknown) => Promise<string | null> }).resourceStatusLine(cfg))
+  const resourcesP = import('./resources.js')
+    .then((m) => m.resourceStatusLine(cfg))
     .catch(() => null);
 
-  // ── M3 Ecosystem summary (graceful degradation if modules not yet built) ──
+  // ── M3 Ecosystem summary (degrades gracefully when a registry fails to load) ──
   const [toolsReg, mcpReg] = await Promise.all([toolsRegP, mcpRegP]);
 
   const ecosystemParts: string[] = [];
@@ -1485,9 +1516,8 @@ async function cmdStatus(args: string[]): Promise<void> {
 
   // ── M5 Activity summary (best-effort; silently skipped on error) ──────────
   try {
-    const buildRollupFn = await rollupFnP;
-    if (buildRollupFn) {
-      const rollup = buildRollupFn('7d', cfg);
+    const rollup = await rollupP;
+    if (rollup) {
       const t = rollup.totals;
       const tokK = ((t.tokensIn + t.tokensOut) / 1000).toFixed(1);
       const cost = t.estCostUsd.toFixed(2);
@@ -1512,9 +1542,7 @@ async function cmdStatus(args: string[]): Promise<void> {
   // ── M7 Genome summary (best-effort; silently omitted on error) ────────────
   try {
     const genomeMod = await genomeModP;
-    const health = (genomeMod as {
-      genomeHealth: (cfg: AshlrConfig) => import('../core/types.js').GenomeHealth;
-    } | null)?.genomeHealth(cfg);
+    const health = genomeMod?.genomeHealth(cfg);
     if (health) {
       console.log(
         `  ${bold('Memory:')} ${cyan(`${health.totalEntries} genome entries`)} across ` +
@@ -1530,13 +1558,11 @@ async function cmdStatus(args: string[]): Promise<void> {
   // ── M18 GitHub / Vercel / Identity one-liners (best-effort; never break status) ──
   // All reads are bounded (reuse installed CLIs; they own auth) and silently
   // omitted when not applicable (not a gh repo, no vercel link, not logged in).
-  const cwd = process.cwd();
 
   // GitHub: only surface when cwd is a gh repo
   try {
-    const ghStatusFn = await ghFnP;
-    if (ghStatusFn) {
-      const gs = ghStatusFn(cwd);
+    const gs = await ghStatusP;
+    if (gs) {
       if (gs.isRepo) {
         const ciStr = gs.ci === 'passing'
           ? green('CI passing')
@@ -1564,9 +1590,8 @@ async function cmdStatus(args: string[]): Promise<void> {
 
   // Vercel: only surface when a project is linked
   try {
-    const vcStatusFn = await vcFnP;
-    if (vcStatusFn) {
-      const vs = vcStatusFn(cwd);
+    const vs = await vcStatusP;
+    if (vs) {
       if (vs.linked) {
         const stateStr = vs.latestState
           ? (vs.latestState === 'READY' ? green(vs.latestState) : yellow(vs.latestState))
@@ -2103,8 +2128,13 @@ async function main(): Promise<void> {
   const legacy = Object.hasOwn(legacyUsage, cmd) ? legacyUsage[cmd] : undefined;
   if (legacy && !wantsHelp(rest)) {
     const operands = rest.filter((arg) => !arg.startsWith('-'));
-    if (rest.some((arg) => arg.startsWith('-') && !legacy.flags.includes(arg)) ||
-        (legacy.maxOperands !== undefined && operands.length > legacy.maxOperands)) {
+    const badFlag = rest.find((arg) => arg.startsWith('-') && !legacy.flags.includes(arg));
+    if (badFlag || (legacy.maxOperands !== undefined && operands.length > legacy.maxOperands)) {
+      // Name what was wrong, not only the usage line.
+      const reason = badFlag
+        ? (unknownOptionError(cmd, [badFlag], { flags: legacy.flags }) ?? `unknown option: ${badFlag}`)
+        : `too many arguments (got ${operands.map((o) => `"${o}"`).join(' ')}). Run \`phm ${cmd} --help\` for usage.`;
+      reportCliError(reason);
       console.error(`Usage: ${legacy.usage}`);
       process.exitCode = 2;
       return;
@@ -2116,13 +2146,7 @@ async function main(): Promise<void> {
   // A help request prints usage and does nothing else, so it records no ping.
   if (cmd !== '--ashlr-handshake' && !wantsHelp(argv)) {
     void (async () => {
-      let version = process.env.ASHLR_VERSION;
-      if (!version) {
-        try {
-          const { createRequire } = await import('node:module');
-          version = (createRequire(import.meta.url)('../../package.json') as { version: string }).version;
-        } catch { version = 'unknown'; }
-      }
+      const version = await resolvePackageVersion();
       const { maybeSendUsagePing } = await import('../core/metrics/usage-ping.js');
       await maybeSendUsagePing('phantom', version);
     })().catch(() => undefined);
@@ -2231,30 +2255,37 @@ async function main(): Promise<void> {
       }
 
       case 'index':
+        await loadDesktopDeps();
         cmdIndex(rest);
         break;
 
       case 'go':
+        await loadDesktopDeps();
         await cmdGo(rest);
         break;
 
       case 'status':
+        await loadDesktopDeps();
         await cmdStatus(rest);
         break;
 
       case 'ls':
+        await loadDesktopDeps();
         cmdLs(rest);
         break;
 
       case 'open':
+        await loadDesktopDeps();
         await cmdOpen(rest);
         break;
 
       case 'tidy':
+        await loadDesktopDeps();
         cmdTidy(rest);
         break;
 
       case 'config':
+        await loadDesktopDeps();
         await cmdConfig(rest);
         break;
 
@@ -3632,6 +3663,12 @@ async function main(): Promise<void> {
         break;
       }
 
+      case 'failures': {
+        const { cmdFailures } = await import('./failures.js');
+        process.exitCode = await cmdFailures(rest);
+        break;
+      }
+
       case 'main': {
         const { cmdMain } = await import('./main-blame.js');
         process.exitCode = await cmdMain(rest);
@@ -3665,34 +3702,13 @@ async function main(): Promise<void> {
           ]);
           break;
         }
-        // ASHLR_VERSION is set by the Bun SEA shim (build-sea.mjs) because
-        // createRequire(import.meta.url) cannot resolve package.json from
-        // inside Bun's virtual FS (/$bunfs/root/…) at runtime.
-        let version = process.env.ASHLR_VERSION;
-        if (!version) {
-          try {
-            const { createRequire } = await import('node:module');
-            const pkg = createRequire(import.meta.url)('../../package.json') as { version: string };
-            version = pkg.version;
-          } catch {
-            version = 'unknown';
-          }
-        }
-        console.log(version);
+        console.log(await resolvePackageVersion());
         break;
       }
 
       case '--ashlr-handshake': {
         // Companion handshake v1: one JSON object, no network, exit 0.
-        let version = process.env.ASHLR_VERSION;
-        if (!version) {
-          try {
-            const { createRequire } = await import('node:module');
-            version = (createRequire(import.meta.url)('../../package.json') as { version: string }).version;
-          } catch {
-            version = 'unknown';
-          }
-        }
+        const version = await resolvePackageVersion();
         const { buildPhmHandshake } = await import('./handshake.js');
         console.log(JSON.stringify(buildPhmHandshake(version)));
         break;
@@ -3719,6 +3735,26 @@ async function main(): Promise<void> {
   } catch (err) {
     failCommand(err);
   }
+}
+
+/**
+ * Resolve the installed Phantom package version.
+ * ASHLR_VERSION is set by the Bun SEA shim (build-sea.mjs) because
+ * createRequire(import.meta.url) cannot resolve package.json from
+ * inside Bun's virtual FS (/$bunfs/root/…) at runtime.
+ */
+async function resolvePackageVersion(): Promise<string> {
+  if (process.env.ASHLR_VERSION) return process.env.ASHLR_VERSION;
+  try {
+    const { createRequire } = await import('node:module');
+    const pkg: unknown = createRequire(import.meta.url)('../../package.json');
+    if (pkg !== null && typeof pkg === 'object' && 'version' in pkg && typeof pkg.version === 'string') {
+      return pkg.version;
+    }
+  } catch {
+    // Fall through when package.json cannot be resolved (e.g. Bun SEA).
+  }
+  return 'unknown';
 }
 
 function failCommand(error: unknown): void {

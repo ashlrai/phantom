@@ -80,8 +80,11 @@
             "state": {
               "eq": "MERGED"
             },
+            "number": {
+              "gt": "{pr}"
+            },
             "title": {
-              "re": "DRAIN[A-Za-z0-9-]*?{pr}([^0-9]|$)"
+              "re": "\\bDRAIN(?:[A-Za-z]*|-[A-Za-z0-9._-]+-){pr}([^0-9]|$)"
             }
           },
           "capture": {

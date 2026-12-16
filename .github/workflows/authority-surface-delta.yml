@@ -3,12 +3,23 @@ name: Authority surface delta
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - '!src/web-ui/**'
+      - '!src/raycast/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig.json'
+      - '.github/workflows/authority-surface-delta.yml'
 
 permissions:
   contents: read
 
 concurrency:
-  group: authority-surface-delta-${{ github.event.pull_request.number }}
+  group: authority-surface-delta-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -20,31 +31,175 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          filter: blob:none
+          fetch-depth: 1
+          sparse-checkout: |
+            .github
+            package-lock.json
+            scripts/authority-surface-delta.mjs
+          sparse-checkout-cone-mode: false
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Set up Node.js 22
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: "22"
-
-      - name: Build head and base, then post the surface delta
+      - name: Fetch the candidate range
+        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: node .github/scripts/ci-fetch-range.mjs
+
+      - name: Check whether authority surface inputs changed
+        id: surface_inputs
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { execFileSync } from 'node:child_process';
+          import { createHash } from 'node:crypto';
+          import { appendFileSync } from 'node:fs';
+          const eventName = process.env.EVENT_NAME;
+          const base = process.env.BASE_SHA;
+          const head = process.env.HEAD_SHA;
+          const surfacePaths = ['src', 'scripts', 'package.json', 'package-lock.json', 'tsconfig.json', '.github/workflows/authority-surface-delta.yml'];
+          const affectsSurface = (file) => (
+            (file.startsWith('src/') && !file.startsWith('src/web-ui/') && !file.startsWith('src/raycast/')) ||
+            file.startsWith('scripts/') ||
+            file === 'package.json' ||
+            file === 'package-lock.json' ||
+            file === 'tsconfig.json' ||
+            file === '.github/workflows/authority-surface-delta.yml'
+          );
+          const surfaceHash = (sha) => {
+            const out = execFileSync('git', ['ls-tree', '-r', '-z', sha, '--', ...surfacePaths], {
+              encoding: 'utf8',
+              maxBuffer: 32 * 1024 * 1024,
+            });
+            const lines = [];
+            for (const entry of out.split('\0')) {
+              if (!entry) continue;
+              const tab = entry.indexOf('\t');
+              if (tab === -1) continue;
+              const path = entry.slice(tab + 1);
+              if (!affectsSurface(path)) continue;
+              const oid = entry.slice(entry.lastIndexOf(' ', tab) + 1, tab);
+              lines.push(`${oid} ${path}`);
+            }
+            lines.sort();
+            const hash = createHash('sha256');
+            for (const line of lines) hash.update(line + '\n');
+            return hash.digest('hex');
+          };
+          let changed = true;
+          let baseHash = base;
+          let headHash = head;
+          try {
+            headHash = surfaceHash(head);
+            if (eventName === 'pull_request') {
+              baseHash = surfaceHash(base);
+              changed = baseHash !== headHash;
+            } else {
+              baseHash = headHash;
+              changed = true;
+            }
+          } catch {
+            changed = true;
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, `changed=${changed}\nbase_hash=${baseHash}\nhead_hash=${headHash}\n`);
+          console.log(`authority-surface inputs changed=${changed} base=${baseHash.slice(0, 12)} head=${headHash.slice(0, 12)}`);
+          NODE
+
+      - name: Restore base authority surface
+        id: base_surface
+        if: steps.surface_inputs.outputs.changed == 'true'
+        continue-on-error: true
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.temp }}/base-surface.json
+          key: phantom-authority-surface-v3-${{ runner.os }}-${{ steps.surface_inputs.outputs.base_hash }}
+
+      - name: Materialize full tree
+        if: steps.surface_inputs.outputs.changed == 'true' && (github.event_name == 'pull_request' || steps.base_surface.outputs.cache-hit != 'true')
+        run: |
+          if [ "$(git config --bool --get core.sparseCheckout || true)" = true ]; then
+            git sparse-checkout disable
+          fi
+
+      - name: Set up Node.js 22
+        if: steps.surface_inputs.outputs.changed == 'true' && (github.event_name == 'pull_request' || steps.base_surface.outputs.cache-hit != 'true')
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22.22.3"
+
+      - name: Restore node_modules
+        id: modules
+        if: steps.surface_inputs.outputs.changed == 'true' && (github.event_name == 'pull_request' || steps.base_surface.outputs.cache-hit != 'true')
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: node_modules
+          key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Build head and base, then post the surface delta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SURFACE_CHANGED: ${{ steps.surface_inputs.outputs.changed }}
+          BASE_CACHE_HIT: ${{ steps.base_surface.outputs.cache-hit }}
+          MODULES_CACHE_HIT: ${{ steps.modules.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          build_one() {
-            local dir="$1"
-            npm ci --ignore-scripts --no-audit --no-fund
-            npx tsc -p tsconfig.json
-            node scripts/authority-surface.mjs --out "$dir"
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            if [ "$BASE_CACHE_HIT" = "true" ]; then
+              echo "Master authority surface cache already warm"
+              exit 0
+            fi
+            if [ "$MODULES_CACHE_HIT" != "true" ]; then
+              npm ci --ignore-scripts --no-audit --no-fund
+            fi
+            npx --no-install tsgo -p tsconfig.json --declaration false --sourceMap false --incremental false
+            node scripts/authority-surface.mjs --out "$RUNNER_TEMP/base-surface.json"
+            exit 0
+          fi
+          if [ "$SURFACE_CHANGED" != "true" ]; then
+            printf '{"digest":"unchanged","files":[],"packages":[]}\n' > "$RUNNER_TEMP/base-surface.json"
+            cp "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"
+            node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"
+            exit 0
+          fi
+          compile_surface() {
+            local out="$1"
+            npx --no-install tsgo -p tsconfig.json --declaration false --sourceMap false --incremental false
+            node scripts/authority-surface.mjs --out "$out"
           }
-          git worktree add --detach "$RUNNER_TEMP/surface-base" "$BASE_SHA"
-          build_one "$RUNNER_TEMP/head-surface.json"
-          (
-            cd "$RUNNER_TEMP/surface-base"
-            build_one "$RUNNER_TEMP/base-surface.json"
-          )
+          if [ "$MODULES_CACHE_HIT" != "true" ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
+          fi
+          compile_surface "$RUNNER_TEMP/head-surface.json"
+          if [ ! -s "$RUNNER_TEMP/base-surface.json" ]; then
+            git fetch --no-tags --depth=1 origin "$BASE_SHA" || true
+            git worktree add --detach "$RUNNER_TEMP/surface-base" "$BASE_SHA"
+            if git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- package-lock.json; then
+              ln -s "$PWD/node_modules" "$RUNNER_TEMP/surface-base/node_modules"
+            else
+              (
+                cd "$RUNNER_TEMP/surface-base"
+                npm ci --ignore-scripts --no-audit --no-fund
+              )
+            fi
+            (
+              cd "$RUNNER_TEMP/surface-base"
+              compile_surface "$RUNNER_TEMP/base-surface.json"
+            )
+          fi
           node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"
+
+      - name: Save base authority surface
+        if: success() && steps.surface_inputs.outputs.changed == 'true' && steps.base_surface.outputs.cache-hit != 'true' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ${{ runner.temp }}/base-surface.json
+          key: phantom-authority-surface-v3-${{ runner.os }}-${{ steps.surface_inputs.outputs.base_hash }}
