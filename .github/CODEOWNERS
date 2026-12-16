@@ -418,6 +418,7 @@
 /test/devin-lane-adapter-contracts.test.ts @masonwyatt23
 /test/devin-pr-review.test.ts @masonwyatt23
 /test/devin-review-signal-report.test.ts @masonwyatt23
+/test/devin-task-attention.test.ts @masonwyatt23
 /test/devin-usage-reader.test.ts @masonwyatt23
 /test/disk-gate.test.ts @masonwyatt23
 /test/dispatch-funnel-backlog.test.ts @masonwyatt23
@@ -1538,6 +1539,7 @@
 /test/merge-queue-loop.test.ts @masonwyatt23
 /test/merge-queue-resolve.test.ts @masonwyatt23
 /test/merge-temp-worktree-reaper.test.ts @masonwyatt23
+/test/merge-wait-diagnosis.test.ts @masonwyatt23
 /test/metrics-boundary.test.ts @masonwyatt23
 /test/metrics-loop-sync.test.ts @masonwyatt23
 /test/metrics-pillar.test.ts @masonwyatt23
