@@ -18,6 +18,10 @@ hub (M1–M20). Entries below detail each milestone; dates are merge dates into 
 
 ## [Unreleased]
 
+### Documentation
+
+- Link `docs/CODE-MODE.md` (`phm codemode status|compile|replay|savings|candidates`, shipped in 4.0.5) from the docs index, where it was reachable only through the generated `docs/llms.txt`.
+
 ### Since v4.0.0
 
 Merged after the v4.0.0 release (#13849 to #13928). Test-only renames, CI plumbing, release-fact pins and bridge bookkeeping are left out; the release PR carries the commit-level list.
