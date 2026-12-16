@@ -10,6 +10,7 @@ import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/ty
 import { humanStepRows } from './human-steps-model.js';
 import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
+import { noHeadroomCount, orderResourceItems } from './resource-rows.js';
 import styles from './observe-facts.module.css';
 
 export type ObservePart = 'resources' | 'usage' | 'releases' | 'merges' | 'graph' | 'timeline' | 'capacity' | 'bus' | 'all';
@@ -81,6 +82,7 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
   const { rows: humanSteps, pending: pendingSteps } = humanStepRows(snapshot.humans.decisions, Date.now());
   const humanStepTimes = new Map(snapshot.humans.decisions.map(({ id, at }) => [id, at]));
   const counts = snapshot.resources.counts;
+  const noHeadroom = noHeadroomCount(snapshot.resources.items);
   const open = (id: string) => {
     void apiGet<SessionDetail>(`/api/verse/observe/session?id=${encodeURIComponent(id)}`)
       .then(setDetail)
@@ -94,8 +96,9 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
         <li><span className={styles.count}>{show(counts.idle)}</span> idle</li>
         <li><span className={styles.count}>{show(counts.duplicated)}</span> duplicated</li>
         <li><span className={styles.count}>{show(counts.unknown)}</span> unknown</li>
+        {noHeadroom > 0 && <li><span className={styles.count}>{noHeadroom}</span> no headroom</li>}
       </ul>
-      <ul className={styles.list}>{snapshot.resources.items.map((item) =>
+      <ul className={styles.list}>{orderResourceItems(snapshot.resources.items).map((item) =>
         <li key={item.id} className={styles.row} data-state={item.state}>{item.label}: {item.state}. {item.reason}</li>)}</ul>
     </section>
     <section className={styles.region} aria-label="Headlines">
