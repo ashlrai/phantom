@@ -9,7 +9,7 @@
  * accessibility tree (`phm desktopctl`) reads and operates it the same way a
  * person does.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { SkeletonLine, Tag } from '../../../components/primitives/index.js';
 import { apiGet } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
@@ -32,6 +32,7 @@ import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { commsRows } from './comms-rows.js';
 import { laneRows } from './lane-rows.js';
+import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
@@ -72,6 +73,11 @@ export function ObservePane({ visible, host }: PaneProps) {
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const rows = useMemo(() => laneRows(lanes), [lanes]);
+  const [laneFilter, setLaneFilter] = useState<string | null>(null);
+  // A filtered lane that left the snapshot no longer filters (derived, no effect).
+  const activeLane = laneFilter !== null && lanes.some((l) => l.lane === laneFilter) ? laneFilter : null;
+  const shownSessions = filterSessionsByLane(sessions, activeLane);
+  const filterText = sessionFilterText(shownSessions.length, sessions.length, activeLane);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
   const marked = useMemo(() => markReverts(merges), [merges]);
   const revertText = revertCountText(marked);
@@ -110,9 +116,10 @@ export function ObservePane({ visible, host }: PaneProps) {
     <ObserveFacts visible={visible} />
     <section className={styles.region} aria-label="Sessions">
       <h3 className={styles.title}>Sessions</h3>
-      {sessions.length === 0 ? <p className={styles.quiet}>No sessions running.</p> : <table className={styles.table}>
+      {filterText !== null && <p role="status" className={styles.meta}>{filterText} <button type="button" className={styles.job} onClick={() => setLaneFilter(null)}>Show all</button></p>}
+      {sessions.length === 0 ? <p className={styles.quiet}>No sessions running.</p> : shownSessions.length === 0 ? null : <table className={styles.table}>
         <thead><tr><th>Job</th><th>Lane</th><th>Status</th><th className={styles.num}>Age</th><th className={styles.num}>ETA</th><th className={styles.num}>Lane tokens/h</th></tr></thead>
-        <tbody>{sessions.map((s) => {
+        <tbody>{shownSessions.map((s) => {
           const age = s.ageSeconds === null || generatedAt === null ? s.ageSeconds : liveAgeSeconds(s.ageSeconds, generatedAt, nowMs);
           const eta = s.status === 'running' || s.status === 'held' ? sessionEtaText(age, laneAvgJobMinutes(s.lane)) : null;
           return <tr key={`${s.lane}:${s.job}`} data-status={s.status} data-age-state={s.ageState}>
@@ -132,7 +139,7 @@ export function ObservePane({ visible, host }: PaneProps) {
       {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
         <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
         <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
-          <td>{row.lane}</td>
+          <td><button type="button" className={styles.job} aria-pressed={activeLane === row.lane} aria-label={`Show sessions for ${row.lane}`} onClick={() => setLaneFilter(activeLane === row.lane ? null : row.lane)}>{row.lane}</button></td>
           <td className={styles.num}>{row.load}</td>
           <td className={styles.num}>{row.queued}</td>
           <td>{row.stateText}</td>
