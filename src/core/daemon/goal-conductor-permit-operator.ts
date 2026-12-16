@@ -54,6 +54,7 @@ import {
   type GoalConductorActivationPermitEnvelope,
 } from './activation-permit.js';
 import { ownedByCurrentUser } from '../util/stable-file-read.js';
+import { isRecord } from '../util/is-record.js';
 
 const REQUEST_POLICY = 'goal-conductor-permit-request-v1';
 const SHA40_RE = /^[a-f0-9]{40}$/u;
@@ -151,10 +152,6 @@ function resolveLiveGoalConductorTarget(goalId: string): GoalConductorTargetReso
     nextActionableMilestone,
     goalSnapshotDigest,
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
