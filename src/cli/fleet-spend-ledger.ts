@@ -20,9 +20,11 @@ Ceilings: reads the first ${SPEND_LEDGER_MAX_BYTES} bytes and lists the first ${
 Exit 0 with the ledger, 2 on bad usage or when the file is missing or unreadable (unavailable).
 An empty readable file is valid: status "empty".`;
 
-const sum = (values: Array<number | null>): { known: number; unknown: number; total: number | null } => {
+const sum = (values: Array<number | null>): { known: number; unknown: number; total: number | null; overflow?: true } => {
   const known = values.filter((v): v is number => v !== null);
-  return { known: known.length, unknown: values.length - known.length, total: known.length ? known.reduce((a, b) => a + b, 0) : null };
+  const total = known.length ? known.reduce((a, b) => a + b, 0) : null;
+  return { known: known.length, unknown: values.length - known.length, total: total !== null && !Number.isFinite(total) ? null : total,
+    ...(total !== null && !Number.isFinite(total) ? { overflow: true as const } : {}) };
 };
 
 /** Public row: account identifiers are dropped. */
@@ -87,6 +89,9 @@ export async function cmdFleetSpendLedger(args: string[]): Promise<number> {
   const show = (n: number | null) => (n === null ? 'unknown' : String(n));
   console.log(`Spend ledger ${file} (as of ${report.source.asOf}): ${report.status}`);
   console.log(`${report.counts.valid} valid, ${report.counts.invalid} invalid lines, ${report.counts.listed} listed.`);
+  for (const metric of ['quota', 'cost'] as const) {
+    if (report.measured[metric].overflow) console.log(`${metric} aggregate unavailable: arithmetic overflow.`);
+  }
   if (report.truncated.bytes) console.log(`Truncated: read ${report.source.bytesRead} of ${report.source.fileBytes} bytes.`);
   if (report.truncated.rows) console.log(`Truncated: listing the first ${SPEND_LEDGER_MAX_ROWS} valid rows.`);
   if (report.status === 'empty') console.log('The file is empty: no spend recorded.');
