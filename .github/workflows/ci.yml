@@ -2312,7 +2312,9 @@ jobs:
         if: needs.classify.outputs.mac_slice == ''
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          pattern: ashlr-qualification-mac-isolated-shard-*-${{ github.run_id }}-${{ github.run_attempt }}
+          # Any attempt: after `gh run rerun --failed` only the combiner reruns, and
+          # the shard artifacts it needs still carry the earlier attempt's suffix.
+          pattern: ashlr-qualification-mac-isolated-shard-*-${{ github.run_id }}-*
           path: ${{ runner.temp }}/mac-isolated-shards
           github-token: ${{ github.token }}
       - name: Test complete Mac isolated suites
@@ -2327,9 +2329,20 @@ jobs:
             exit 1
           fi
           base="$RUNNER_TEMP/mac-isolated-shards"
-          one="$base/ashlr-qualification-mac-isolated-shard-1-${{ github.run_id }}-${{ github.run_attempt }}"
-          two="$base/ashlr-qualification-mac-isolated-shard-2-${{ github.run_id }}-${{ github.run_attempt }}"
-          test -d "$one" && test -d "$two"
+          # Pick each shard's newest attempt; a rerun can leave older attempts beside it.
+          latest_shard() {
+            local best='' best_attempt=-1 dir attempt
+            for dir in "$base/ashlr-qualification-mac-isolated-shard-$1-${{ github.run_id }}-"*; do
+              [ -d "$dir" ] || continue
+              attempt="${dir##*-}"
+              case "$attempt" in ''|*[!0-9]*) continue ;; esac
+              if [ "$attempt" -gt "$best_attempt" ]; then best="$dir"; best_attempt="$attempt"; fi
+            done
+            [ -n "$best" ] || { echo "Mac isolated shard $1 lane artifact missing" >&2; return 1; }
+            printf '%s' "$best"
+          }
+          one="$(latest_shard 1)"
+          two="$(latest_shard 2)"
           node .github/scripts/ci-qualification-combine-isolated.mjs "$one" "$two"
       - name: Observe advisory Mac impact shadow
         if: needs.classify.outputs.mac_slice == ''
