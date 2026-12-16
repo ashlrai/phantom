@@ -42,6 +42,7 @@ import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { isBlockedRow, rosterSummary } from './roster-summary.js';
 import { sessionEtaText } from './session-eta.js';
+import { sessionSummary } from './session-summary.js';
 import { snapshotFreshness } from './snapshot-freshness.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
@@ -78,6 +79,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   const [laneFilter, setLaneFilter] = useState<string | null>(null);
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
   const activeLane = laneFilter !== null && lanes.some((l) => l.lane === laneFilter) ? laneFilter : null;
+  const summary = sessionSummary(sessions);
   const shownSessions = filterSessionsByLane(sessions, activeLane);
   const filterText = sessionFilterText(shownSessions.length, sessions.length, activeLane);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
@@ -118,6 +120,7 @@ export function ObservePane({ visible, host }: PaneProps) {
     <ObserveFacts visible={visible} />
     <section className={styles.region} aria-label="Sessions">
       <h3 className={styles.title}>Sessions</h3>
+      {summary.text !== null && <p className={styles.meta} role="status" data-stuck={summary.stuck > 0 ? 'true' : undefined}>{summary.text}</p>}
       {filterText !== null && <p role="status" className={styles.meta}>{filterText} <button type="button" className={styles.job} onClick={() => setLaneFilter(null)}>Show all</button></p>}
       {sessions.length === 0 ? <p className={styles.quiet}>No sessions running.</p> : shownSessions.length === 0 ? null : <table className={styles.table}>
         <thead><tr><th>Job</th><th>Lane</th><th>Status</th><th className={styles.num}>Age</th><th className={styles.num}>ETA</th><th className={styles.num}>Lane tokens/h</th></tr></thead>

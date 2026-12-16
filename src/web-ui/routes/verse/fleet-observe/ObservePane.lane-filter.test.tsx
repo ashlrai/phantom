@@ -45,12 +45,12 @@ it('filters sessions to the clicked lane, restores via Show all, and toggles off
   expect(jobs()).toEqual(['job-b1']);
   expect(button).toHaveAttribute('aria-pressed', 'true');
   const sessionsRegion = () => within(screen.getByRole('region', { name: 'Sessions' }));
-  expect(sessionsRegion().getByRole('status')).toHaveTextContent('Showing 1 of 3 sessions · lane beta');
+  expect(sessionsRegion().getByText(/^Showing/)).toHaveTextContent('Showing 1 of 3 sessions · lane beta');
   expect(within(screen.getByRole('region', { name: 'Lanes' })).getAllByRole('row')).toHaveLength(3);
 
   fireEvent.click(screen.getByRole('button', { name: 'Show all' }));
   expect(jobs()).toEqual(['job-a1', 'job-a2', 'job-b1']);
-  expect(sessionsRegion().queryByRole('status')).toBeNull();
+  expect(sessionsRegion().queryByText(/^Showing/)).toBeNull();
 
   fireEvent.click(screen.getByRole('button', { name: 'Show sessions for alpha' }));
   expect(jobs()).toEqual(['job-a1', 'job-a2']);
