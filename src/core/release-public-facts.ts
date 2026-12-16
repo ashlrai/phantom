@@ -349,6 +349,13 @@ const COMBINED_COMPLETE_CI_WORKFLOW_SCAN_SHA256 = new Set([
   // change. Merge Gate, secret-shape, secret-scan and the job list match the
   // entry above. Exact bytes only.
   '19ef2f5ee3991265711ed4e810c6706f38c1e99d5a04f16c136d634f480c5bdd',
+  // master ci.yml after the Mac isolated split (the complete Mac isolated set
+  // runs as two shards, "Mac exhaustive (isolated shard N/2)", and the
+  // "Mac exhaustive (isolated)" job combines their qualification lanes).
+  // Reviewed: Merge Gate, secret-shape, secret-scan, triggers, top-level
+  // permissions and every other job are unchanged; the aggregator gains
+  // actions: read to download the shard artifacts. Exact bytes only.
+  '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a',
 ]);
 // Exact run job inventory per pinned ci.yml revision. A pin listed here replaces the
 // derived inventory with every job name the full run reports, matrix lanes expanded;
