@@ -33,7 +33,18 @@ export async function cmdFleetSpend(args: string[], read: () => Promise<SpendSna
     if (args.includes('--json')) console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: usage.split('\n')[0] }));
     console.error(usage); return 2;
   }
-  const spend = await read();
+  let spend: SpendSnapshot;
+  try {
+    spend = await read();
+  } catch {
+    // A rejected read is a failed receipt, not a crash: answer unavailable in
+    // the same envelope shape as the usage refusal. The thrown error is
+    // dropped on purpose — its message can carry paths or account identifiers.
+    const message = 'Spend report unavailable: the usage read failed.';
+    if (args[0] === '--json') console.log(JSON.stringify({ schema: USAGE_SPEND_SCHEMA, readOnly: true, error: message }));
+    else console.error(message);
+    return 2;
+  }
   if (args[0] === '--json') console.log(JSON.stringify(spend, null, 2));
   else for (const line of [spend.headline, ...spend.pools.map(spendLine)]) console.log(line);
   return 0;
