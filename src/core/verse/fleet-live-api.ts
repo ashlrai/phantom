@@ -68,7 +68,7 @@ import { isAbsolute, join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { NeedsYouItem } from './workbench-types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import {
   FLEET_ENGINES,
   FLEET_PAUSED_REPO_KINDS,

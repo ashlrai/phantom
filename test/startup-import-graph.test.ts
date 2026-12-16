@@ -1,8 +1,9 @@
 /**
  * Startup import budgets for the bare CLI entry (what every `phm` command,
  * `--version` and internal re-entry helper loads first) and the two heaviest
- * common paths: the MCP gateway (`phm mcp`, started by every editor session)
- * and `phm doctor` / `phm init`.
+ * common paths: the MCP gateway (`phm mcp`, started by every editor session),
+ * `phm doctor` / `phm init`, and `phm status --json` (what dashboards and
+ * scripts poll).
  *
  * Startup time there is module loading: a profile of the gateway showed about
  * three quarters of `initialize` in resolve, stat, read, compile and link. So
@@ -118,5 +119,36 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     expect([...packages]).not.toContain('zod');
     // 163 source modules while ingest-drift read its constants through the writer, 68 after.
     expect(files.size).toBeLessThan(100);
+  });
+
+  it('keeps the web API server graph off phm status --json', () => {
+    // cmdStatus --json imports the first three; every snapshot then imports
+    // fleet-truth, which imports lane-console. All five load on each call.
+    const { files, packages } = startupClosure([
+      'src/cli/index.ts',
+      'src/core/verse/fleet-live-api.ts',
+      'src/core/fabric/resource-view-store.ts',
+      'src/core/fleet/live-status.ts',
+      'src/core/fleet/fleet-truth.ts',
+      'src/core/fleet/lane-console.ts',
+    ]);
+    expect(files).toContain('src/core/web/api-http-helpers.ts');
+    // fleet-live-api needs only sendJson, readBody and passesMutationGate;
+    // the web/api.ts barrel drags the whole HTTP server graph in with them.
+    expect(files, 'src/core/web/api.ts is loaded by phm status --json again').not.toContain('src/core/web/api.ts');
+    expect([...packages]).not.toContain('tar');
+    expect([...packages]).not.toContain('jose');
+    // 895 source files through the barrel, 474 after (the rest is the
+    // Tier-1 dispatch router, which fleet-live-api imports for fleetLaneOf).
+    expect(files.size).toBeLessThan(520);
+  });
+
+  it('keeps zod off the lane console behind phm fleet reads', () => {
+    // lane-console needs only readingIsFresh from usage/sensor-reading.ts,
+    // which now builds its zod schema on first validation.
+    const { files, packages } = startupClosure(['src/core/fleet/lane-console.ts']);
+    expect(files).toContain('src/core/usage/sensor-reading.ts');
+    expect([...packages]).not.toContain('zod');
+    expect(files.size).toBeLessThan(70);
   });
 });
