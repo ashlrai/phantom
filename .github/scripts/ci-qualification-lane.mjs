@@ -1,7 +1,7 @@
 /* global process, console, URL */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -70,12 +70,36 @@ export function normalizeReport(raw, root) {
   return modules;
 }
 
+const git = (root, args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
+
+export function qualificationIdentity(root, env) {
+  const revision = git(root, ['rev-parse', 'HEAD']);
+  if (revision !== env.ASHLR_CI_SOURCE_SHA || !/^[a-f0-9]{40}$/.test(env.ASHLR_CI_EVENT_SHA ?? '') ||
+      !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT ?? '') ||
+      git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Missing or dirty CI source identity');
+  return { source: { revision, tree: git(root, ['rev-parse', 'HEAD^{tree}']), eventSha: env.ASHLR_CI_EVENT_SHA },
+    run: { id: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT } };
+}
+
+export function readQualificationFile(path) {
+  const before = lstatSync(path);
+  if (!before.isFile() || before.nlink !== 1 || before.uid !== process.getuid() || before.size > 64 * 1024 * 1024 ||
+      (before.mode & 0o7000) || realpathSync(path) !== path) throw new Error('Unsafe qualification report');
+  const unchanged = stat => before.dev === stat.dev && before.ino === stat.ino && before.size === stat.size &&
+    before.mtimeMs === stat.mtimeMs && before.ctimeMs === stat.ctimeMs;
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!unchanged(fstatSync(fd))) throw new Error('Qualification report changed');
+    const bytes = readFileSync(fd);
+    if (bytes.length !== before.size || !unchanged(fstatSync(fd)) || !unchanged(lstatSync(path))) throw new Error('Qualification report changed');
+    return bytes;
+  } finally { closeSync(fd); }
+}
+
 export function collectLane({ role, root, parent, env = process.env, run = spawnSync, now = () => new Date().toISOString() }) {
   const names = reportNames(role);
   if (!isAbsolute(root) || realpathSync(root) !== root || !isAbsolute(parent) || realpathSync(parent) !== parent || typeof process.getuid !== 'function') throw new Error('Canonical POSIX source and temporary paths required');
-  const git = (args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-  const revision = git(['rev-parse', 'HEAD']); const tree = git(['rev-parse', 'HEAD^{tree}']);
-  if (revision !== env.ASHLR_CI_SOURCE_SHA || !/^[a-f0-9]{40}$/.test(env.ASHLR_CI_EVENT_SHA ?? '') || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ID ?? '') || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT ?? '') || git(['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Missing or dirty CI source identity');
+  const identity = qualificationIdentity(root, env);
   const directory = realpathSync(mkdtempSync(join(parent, `ashlr-qualification-${role}-`))); chmodSync(directory, 0o700);
   const reports = join(directory, 'reports'); mkdirSync(reports, { mode: 0o700 });
   const startedAt = now();
@@ -91,14 +115,12 @@ export function collectLane({ role, root, parent, env = process.env, run = spawn
   if (child.error || child.signal || child.status !== 0) throw new Error(`Qualification command failed (${child.status ?? child.signal ?? child.error})`);
   if (JSON.stringify(readdirSync(reports).sort()) !== JSON.stringify([...names].sort())) throw new Error('Missing or extra qualification reports');
   const result = names.map((file) => {
-    const path = join(reports, file); const before = lstatSync(path);
-    if (!before.isFile() || before.isSymbolicLink() || before.nlink !== 1 || before.uid !== process.getuid() || before.size > 64 * 1024 * 1024 || (before.mode & 0o7000)) throw new Error('Unsafe qualification report');
-    const bytes = readFileSync(path); const modules = normalizeReport(JSON.parse(bytes), root); const after = lstatSync(path);
-    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error('Qualification report changed');
+    const bytes = readQualificationFile(join(reports, file));
+    const modules = normalizeReport(JSON.parse(bytes), root);
     return { file, sha256: sha256(bytes), bytes: bytes.length, modules };
   });
-  if (git(['rev-parse', 'HEAD']) !== revision || git(['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Source changed during qualification');
-  const lane = { schemaVersion: 1, role, source: { revision, tree, eventSha: env.ASHLR_CI_EVENT_SHA }, run: { id: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT }, nodeVersion: process.version, startedAt, finishedAt: now(), exitCode: 0, reports: result };
+  if (git(root, ['rev-parse', 'HEAD']) !== identity.source.revision || git(root, ['status', '--porcelain', '--untracked-files=normal'])) throw new Error('Source changed during qualification');
+  const lane = { schemaVersion: 1, role, ...identity, nodeVersion: process.version, startedAt, finishedAt: now(), exitCode: 0, reports: result };
   writeFileSync(join(directory, 'lane.json'), `${JSON.stringify(lane, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
   return directory;
 }

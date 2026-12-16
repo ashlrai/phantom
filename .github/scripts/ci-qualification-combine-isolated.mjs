@@ -6,50 +6,50 @@
 // same source and run. Fails closed on any missing, duplicate or mismatched part.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { appendFileSync, chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { normalizeReport, reportNames } from './ci-qualification-lane.mjs';
+import { normalizeReport, qualificationIdentity, readQualificationFile, reportNames } from './ci-qualification-lane.mjs';
 
-const readJson = (path) => JSON.parse(readFileSync(path, 'utf8'));
-
-export function combineIsolatedShards({ parts, root, parent }) {
+export function combineIsolatedShards({ parts, root, parent, env = process.env }) {
   assert.equal(parts.length, 2, 'two isolated shard lanes required');
+  const identity = qualificationIdentity(root, env);
   const lanes = parts.map((dir, i) => {
-    const lane = readJson(join(dir, 'lane.json'));
+    const lane = JSON.parse(readQualificationFile(join(dir, 'lane.json')));
     assert.equal(lane.schemaVersion, 1, 'lane schema differs');
     assert.equal(lane.role, 'mac-isolated-' + (i + 1), 'shard lane role differs');
     assert.equal(lane.exitCode, 0, 'shard lane did not pass');
     assert.deepEqual(lane.reports.map((r) => r.file), reportNames(lane.role), 'shard lane reports differ');
+    assert.deepEqual(lane.source, identity.source, 'shard source differs');
+    assert.deepEqual(lane.run, identity.run, 'shard run differs');
+    assert.equal(lane.nodeVersion, process.version, 'shard Node version differs');
+    assert.ok(Date.parse(lane.startedAt) <= Date.parse(lane.finishedAt), 'invalid shard timestamps');
     return lane;
   });
-  const [a, b] = lanes;
-  assert.deepEqual(a.source, b.source, 'shard sources differ');
-  assert.deepEqual(a.run, b.run, 'shard runs differ');
   const directory = realpathSync(mkdtempSync(join(parent, 'ashlr-qualification-mac-isolated-'))); chmodSync(directory, 0o700);
   const reports = join(directory, 'reports'); mkdirSync(reports, { mode: 0o700 });
   const byName = new Map();
   lanes.forEach((lane, i) => {
     for (const report of lane.reports) {
       assert.ok(!byName.has(report.file), 'duplicate shard report ' + report.file);
-      const from = join(parts[i], 'reports', report.file);
-      copyFileSync(from, join(reports, report.file));
-      byName.set(report.file, report);
+      byName.set(report.file, { dir: parts[i], report });
     }
   });
   const names = reportNames('mac-isolated');
   assert.deepEqual([...byName.keys()].sort(), [...names].sort(), 'shard reports do not cover isolated-01..14');
   const result = names.map((file) => {
-    const report = byName.get(file);
-    const bytes = readFileSync(join(reports, file));
+    const { dir, report } = byName.get(file);
+    const bytes = readQualificationFile(join(dir, 'reports', file));
     assert.equal(bytes.length, report.bytes, 'report size differs');
     assert.equal(createHash('sha256').update(bytes).digest('hex'), report.sha256, 'report sha256 differs');
-    normalizeReport(JSON.parse(bytes), root);
-    return report;
+    const modules = normalizeReport(JSON.parse(bytes), root);
+    assert.deepEqual(modules, report.modules, 'raw case projection differs');
+    writeFileSync(join(reports, file), bytes, { mode: 0o600, flag: 'wx' });
+    return { file, bytes: bytes.length, sha256: report.sha256, modules };
   });
-  const startedAt = lanes.map((l) => l.startedAt).sort()[0];
-  const finishedAt = lanes.map((l) => l.finishedAt).sort().at(-1);
-  const lane = { schemaVersion: 1, role: 'mac-isolated', source: a.source, run: a.run, nodeVersion: a.nodeVersion, startedAt, finishedAt, exitCode: 0, reports: result };
+  const startedAt = new Date(Math.min(...lanes.map(lane => Date.parse(lane.startedAt)))).toISOString();
+  const finishedAt = new Date(Math.max(...lanes.map(lane => Date.parse(lane.finishedAt)))).toISOString();
+  const lane = { schemaVersion: 1, role: 'mac-isolated', ...identity, nodeVersion: process.version, startedAt, finishedAt, exitCode: 0, reports: result };
   writeFileSync(join(directory, 'lane.json'), JSON.stringify(lane, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
   return directory;
 }

@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
 import { collectLane, normalizeReport, reportNames } from '../scripts/ci-qualification-lane.mjs';
+import { combineIsolatedShards } from '../scripts/ci-qualification-combine-isolated.mjs';
 import { bindSource } from '../scripts/ci-source-binding.mjs';
 import { classifyLane } from '../scripts/ci-site-lane.mjs';
 
@@ -61,7 +62,9 @@ function simulatedRun(f, role, mutate) {
       assert.equal(Object.hasOwn(options.env, 'ASHLR_TEST_CI_REPORT_DIRECTORY'), false);
     } else {
       assert.equal(command, 'npm'); reports = options.env.ASHLR_TEST_CI_REPORT_DIRECTORY;
-      assert.deepEqual(args, ['run', 'test:ci:sharded', '--', role === 'mac-isolated' ? '--isolated-only' : `--general-shard=${role.slice(-1)}/4`]);
+      const selector = role.startsWith('mac-isolated-') ? `--isolated-shard=${role.at(-1)}/2`
+        : role === 'mac-isolated' ? '--isolated-only' : `--general-shard=${role.at(-1)}/4`;
+      assert.deepEqual(args, ['run', 'test:ci:sharded', '--', selector]);
     }
     assert.notEqual(reports, f.env.ASHLR_TEST_CI_REPORT_DIRECTORY);
     assert.equal(fs.statSync(reports).mode & 0o7777, 0o700);
@@ -381,6 +384,25 @@ for (const role of ['web', 'mac-general-1', 'mac-general-2', 'mac-general-3', 'm
     assert.equal(fs.readFileSync(join(f.root, 'tracked.txt'), 'utf8'), 'original\n');
   });
 }
+
+test('combines both isolated shards only when their runtime and raw case evidence agree', { skip: typeof process.getuid !== 'function' }, (t) => {
+  const f = fixture(t);
+  const parts = ['mac-isolated-1', 'mac-isolated-2'].map((role) => collectLane({
+    ...f, role, run: simulatedRun(f, role),
+  }));
+  const combine = () => combineIsolatedShards({ ...f, parts });
+  const lane = JSON.parse(fs.readFileSync(join(combine(), 'lane.json')));
+  assert.equal(lane.role, 'mac-isolated');
+  assert.deepEqual(lane.reports.map((r) => r.file), reportNames('mac-isolated'));
+  assert.throws(() => combineIsolatedShards({ ...f, parts, env: { ...f.env, GITHUB_RUN_ATTEMPT: '3' } }), /shard run differs/);
+  const partPath = join(parts[1], 'lane.json');
+  const part = JSON.parse(fs.readFileSync(partPath));
+  fs.writeFileSync(partPath, JSON.stringify({ ...part, nodeVersion: 'v22.0.0-fixture' }));
+  assert.throws(combine, /Node version differs/);
+  part.reports[0].modules[0].cases[1].state = 'passed';
+  fs.writeFileSync(partPath, JSON.stringify(part));
+  assert.throws(combine, /case projection differs/);
+});
 
 // Real npm supplies launch metadata; this inert script never discovers or runs
 // repository tests. Its synthetic report proves only the collector boundary.

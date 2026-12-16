@@ -2199,23 +2199,6 @@ jobs:
       - name: Test Mac isolated shard
         id: lane
         run: node .github/scripts/ci-qualification-lane.mjs mac-isolated-${{ matrix.shard }}
-      - name: Observe advisory Mac impact shadow
-        id: shadow
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          ASHLR_SHADOW_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: node .github/scripts/ci-impact-shadow.mjs mac-isolated "${{ steps.lane.outputs.lane_dir }}"
-      - name: Upload advisory Mac impact shadow
-        if: success() && steps.shadow.outputs.shadow_dir != ''
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: phantom-impact-shadow-mac-isolated-shard-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ steps.shadow.outputs.shadow_dir }}
-          if-no-files-found: error
-          retention-days: 7
       - name: Upload Mac qualification
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
