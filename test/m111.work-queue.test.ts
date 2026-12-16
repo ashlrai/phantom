@@ -2,7 +2,7 @@
  * m111.work-queue.test.ts — WorkQueueCoordinator seam + SharedStore (M111).
  *
  * SAFETY GUARDRAILS (mirrors m85.fleet-continuity.test.ts):
- *  - HOME is NOT touched (these tests use dedicated tmp dirs for the shared store).
+ *  - Local ledger reads and writes use an isolated native home.
  *  - All shared-store paths point to isolated tmp dirs — no real ~/.ashlr state.
  *  - No real agents, subprocesses, or API calls.
  *  - All tmp dirs are cleaned up in afterEach.
@@ -43,6 +43,7 @@ import {
 // ---------------------------------------------------------------------------
 
 let tmpDir: string;
+const { homedir: nativeHomedir } = await vi.importActual<typeof os>('node:os');
 
 function makeItem(id: string, repo = '/tmp/repo', score = 5): WorkItem {
   return {
@@ -73,32 +74,25 @@ function makeUnusableStorePath(): string {
   return path.join(blocker, 'ashlr-fleet', 'shared');
 }
 
-// Run `fn` with the worked ledger rooted at tmpDir: USERPROFILE keeps native
-// homedir resolution on Windows inside the isolated dir, and on win32 the
-// semantic harness answers the ACL adapter protocol without PowerShell.
+// USERPROFILE selects the native home on Windows. Only the ACL adapter is simulated.
 function withIsolatedLedgerHome(fn: () => void): void {
-  const origHome = process.env.HOME;
-  const origUserProfile = process.env.USERPROFILE;
-  const origAshlrHome = process.env.ASHLR_HOME;
-  process.env.HOME = tmpDir;
-  process.env.USERPROFILE = tmpDir;
-  process.env.ASHLR_HOME = path.join(tmpDir, '.ashlr');
-  if (process.platform === 'win32') {
-    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
-      runner: createSemanticPrivateStorageHarness({
-        systemRoot: trustedWindowsSystemRootForTest(),
-      }).runner,
-    });
-  }
   try {
+    vi.stubEnv('HOME', tmpDir);
+    vi.stubEnv('USERPROFILE', tmpDir);
+    vi.stubEnv('ASHLR_HOME', path.join(tmpDir, '.ashlr'));
+    expect(nativeHomedir()).toBe(tmpDir);
+    expect(workedLedgerPath()).toBe(path.join(tmpDir, '.ashlr', 'fleet', 'worked.json'));
+    if (process.platform === 'win32') {
+      _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, {
+        runner: createSemanticPrivateStorageHarness({ systemRoot: trustedWindowsSystemRootForTest() }).runner,
+      });
+    }
     fn();
   } finally {
-    _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
-    process.env.HOME = origHome;
-    if (origUserProfile === undefined) delete process.env.USERPROFILE;
-    else process.env.USERPROFILE = origUserProfile;
-    if (origAshlrHome === undefined) delete process.env.ASHLR_HOME;
-    else process.env.ASHLR_HOME = origAshlrHome;
+    if (process.platform === 'win32') {
+      _setPrivateStorageTestControlForTest(PRIVATE_STORAGE_TEST_CONTROL, undefined);
+    }
+    vi.unstubAllEnvs();
   }
 }
 
@@ -151,23 +145,21 @@ describe('M111 LocalWorkQueueCoordinator', () => {
   it('recordOutcome writes to local ledger and shouldSkip picks it up', () => {
     const coord = new LocalWorkQueueCoordinator();
     withIsolatedLedgerHome(() => {
-      // The ledger must resolve under the relocated home — a real-home
-      // worked.json can never satisfy this read (no false-positive read).
-      expect(workedLedgerPath()).toBe(
-        path.join(tmpDir, '.ashlr', 'fleet', 'worked.json'),
-      );
+      expect(fs.existsSync(workedLedgerPath())).toBe(false);
       expect(coord.recordOutcome('item-local', 'empty', 'machine-1')).toBe(true);
-      expect(coord.readWorkedEvents()).toEqual([
-        expect.objectContaining({ itemId: 'item-local', outcome: 'empty' }),
-      ]);
-      // shouldSkip uses DEFAULT_COOLDOWN_MS (6h) — 'empty' just recorded = true.
-      expect(coord.shouldSkip('item-local', 6 * 60 * 60 * 1000)).toBe(true);
+      const reader = new LocalWorkQueueCoordinator();
+      const events = [expect.objectContaining({ itemId: 'item-local', outcome: 'empty' })];
+      expect(JSON.parse(fs.readFileSync(workedLedgerPath(), 'utf8')).events).toEqual(events);
+      expect(reader.readWorkedEvents()).toEqual(events);
+      expect(reader.shouldSkip('item-local', 6 * 60 * 60 * 1000)).toBe(true);
     });
   });
 
   it('shouldSkip returns false for unknown item', () => {
     const coord = new LocalWorkQueueCoordinator();
-    expect(coord.shouldSkip('no-such-item', 1000)).toBe(false);
+    withIsolatedLedgerHome(() => {
+      expect(coord.shouldSkip('no-such-item', 1000)).toBe(false);
+    });
   });
 
   it('shouldSkip returns false after "diff" outcome', () => {
