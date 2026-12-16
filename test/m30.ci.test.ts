@@ -717,7 +717,15 @@ echo pending=true; exit 2
     expect(compiler.run).toContain('$GITHUB_STEP_SUMMARY');
     expect(compiler.run).toContain('test -s "$graph"');
     expect(compiler.run).toContain('test "$graph" -nt "$RUNNER_TEMP/compiler-check-start"');
-    expect(compiler.run).toContain('rm -f node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo');
+    // Rebuild only individual stale project graph(s) rather than wiping all three.
+    expect(compiler.run).not.toContain('rm -f node_modules/.cache/phantom-{backend,web,desktop}.tsbuildinfo');
+    for (const project of ['backend', 'web', 'desktop']) {
+      expect(compiler.run).toContain(`rm -f node_modules/.cache/phantom-${project}.tsbuildinfo`);
+    }
+    // fast-gate already publishes phantom-dep-graph-v2 on push to master; quick does not duplicate it.
+    for (const dup of ['Restore published dependency graph', 'Publish dependency graph', 'Save published dependency graph']) {
+      expect(quick.steps.find((step: { name?: string }) => step.name === dup), `${dup} duplicated in quick`).toBeUndefined();
+    }
     expect(compiler['continue-on-error']).toBeUndefined();
     expect(save.with.path).toBe(restore.with.path);
     for (const config of ['tsconfig.json', 'src/web-ui/tsconfig.json']) {
@@ -1148,7 +1156,10 @@ echo pending=true; exit 2
       expect(job).toContain("node-version: '22.22.3'");
       expect(job).toContain('name: Restore node_modules');
       expect(job).toContain('npm ci');
-      expect(job).toContain('run: npm run build');
+      expect(job).toContain('name: Restore macOS build');
+      expect(job).toContain('npm run build');
+      expect(job).toContain('npm run check:version');
+      expect(job).toContain('node scripts/build-identity.mjs');
       expect(job).toContain('if-no-files-found: error');
       expect(job).toContain('if: always()');
       expect(job).toContain('run: node scripts/cleanup-launchd-test.mjs');
@@ -2073,38 +2084,83 @@ echo pending=true; exit 2
     expect(workflow.jobs['authority-drift']!.steps.find((step) => step.name === 'Restore node_modules')).toBeDefined();
     const ciSteps = workflow.jobs.ci!.steps;
     expect(ciSteps.find((step) => step.name === 'Restore web compiler state')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Restore ESLint cache')?.if).toBe("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Save ESLint cache')?.if).toContain("matrix.label == 'ubuntu, authority 3/3'");
+    expect(ciSteps.find((step) => step.name === 'Save ESLint cache')?.if).toContain("github.ref == 'refs/heads/master'");
+    // fast-windows-1 and fast-windows-2 never run on non-release PRs or merge_group,
+    // so they omit dead PR-affected selection and dep-graph steps.
+    for (const id of ['fast-windows-1', 'fast-windows-2'] as const) {
+      const names = workflow.jobs[id]!.steps.map((step) => step.name);
+      for (const dead of ['Fetch the candidate range', 'Restore dependency graph', 'Update dependency graph', 'Select affected tests', 'Hash typecheck inputs', 'Decide whether this pull request shard has tests', 'Core no-emit type check', 'Run affected tests (shard 1/2)', 'Run affected tests (shard 2/2)']) {
+        expect(names, `${id} still carries dead step ${dead}`).not.toContain(dead);
+      }
+    }
+    // fast-gate reuses a single green typecheck receipt even when PROJECTS=both/none.
+    const fastGateTc = workflow.jobs['fast-gate']!.steps.find((step) => step.name === 'Core no-emit type check');
+    expect(fastGateTc?.run).toContain('elif [ "$backend_ok" = yes ]; then');
+    expect(fastGateTc?.run).toContain('elif [ "$web_ok" = yes ]; then');
     const distCacheSteps = [
       ...workflow.jobs['fast-windows-1']!.steps,
       ...workflow.jobs['fast-windows-2']!.steps,
       ...workflow.jobs['fast-windows-3']!.steps,
+      ...workflow.jobs['fast-macos']!.steps,
       ...workflow.jobs.ci!.steps,
+      ...workflow.jobs['mac-general']!.steps,
+      ...workflow.jobs['mac-isolated']!.steps,
       ...workflow.jobs['windows-service-authority']!.steps,
-    ].filter((step) => step.name === 'Restore Windows build' || step.name === 'Save Windows build');
-    expect(distCacheSteps.length).toBeGreaterThanOrEqual(10);
+    ].filter((step) => /^((Restore|Save) (Windows|macOS|build) (build|cache))$/.test(step.name ?? ''));
+    expect(distCacheSteps.length).toBeGreaterThanOrEqual(16);
     for (const step of distCacheSteps) {
       const key = String(step.with?.key ?? '');
-      expect(key).toContain('phantom-dist-v2-');
+      expect(key).toContain('phantom-dist-v3-');
+      expect(key).toContain("'src/web-ui/tsconfig.json'");
       expect(key).toContain("'vite.config.web.ts'");
       expect(key).toContain("'!src/**/*.test.ts'");
       expect(key).toContain("'!src/raycast/**'");
+      expect(key).toContain("'scripts/local-app-transaction.mjs'");
+      expect(key).toContain("'scripts/run-verify-command.mjs'");
+      expect(key).toContain("'scripts/sync-candidate-version.mjs'");
       expect(key).toContain("'scripts/evaluators/**'");
     }
-    // Authority surface delta fast-paths non-surface PRs and caches node_modules + base surface.
+    // Authority surface delta uses sparse checkout, content-hashed base cache, and master push warm-up.
     const deltaText = readFileSync(resolve(repoRoot, '.github/workflows/authority-surface-delta.yml'), 'utf8');
-    const deltaWf = parse(deltaText) as { jobs: Record<string, { steps: Step[] }> };
+    const deltaWf = parse(deltaText) as { on: { push?: { branches?: string[]; paths?: string[] } }; jobs: Record<string, { steps: Step[] }> };
+    expect(deltaWf.on.push?.branches).toEqual(['master']);
+    expect(deltaWf.on.push?.paths).toContain('src/**');
     const deltaSteps = deltaWf.jobs['authority-surface-delta']!.steps;
-    expect(deltaSteps.find((s) => s.name === 'Checkout')?.with?.['fetch-depth']).toBe(1);
+    const deltaCheckout = deltaSteps.find((s) => s.name === 'Checkout');
+    expect(deltaCheckout?.with?.['fetch-depth']).toBe(1);
+    expect(deltaCheckout?.with?.filter).toBe('blob:none');
+    expect(String(deltaCheckout?.with?.['sparse-checkout'] ?? '')).toContain('scripts/authority-surface-delta.mjs');
     expect(deltaSteps.find((s) => s.name === 'Fetch the candidate range')?.run).toContain('ci-fetch-range.mjs');
     expect(deltaSteps.find((s) => s.id === 'surface_inputs')).toBeDefined();
+    expect(deltaSteps.find((s) => s.name === 'Materialize full tree')).toBeDefined();
     expect(deltaSteps.find((s) => s.name === 'Restore node_modules')).toBeDefined();
-    expect(deltaSteps.find((s) => s.name === 'Restore base authority surface')).toBeDefined();
-    expect(deltaSteps.find((s) => s.name === 'Save base authority surface')).toBeDefined();
+    const deltaRestore = deltaSteps.find((s) => s.name === 'Restore base authority surface');
+    const deltaSave = deltaSteps.find((s) => s.name === 'Save base authority surface');
+    expect(String(deltaRestore?.with?.key ?? '')).toContain('phantom-authority-surface-v3-');
+    expect(String(deltaRestore?.with?.key ?? '')).toContain('steps.surface_inputs.outputs.base_hash');
+    expect(String(deltaSave?.with?.key ?? '')).toBe(String(deltaRestore?.with?.key ?? ''));
     const buildStep = deltaSteps.find((s) => s.name === 'Build head and base, then post the surface delta');
     expect(buildStep?.run).toContain('tsgo -p tsconfig.json --declaration false --sourceMap false --incremental false');
     expect(buildStep?.run).toContain('node scripts/authority-surface-delta.mjs "$RUNNER_TEMP/base-surface.json" "$RUNNER_TEMP/head-surface.json"');
     for (const step of deltaSteps.filter((s) => s.uses)) {
       expect(step.uses).toMatch(/@[0-9a-f]{40}\b/);
     }
+    // Auxiliary workflows reuse dist/node_modules caches and avoid duplicated builds.
+    const installSmokeWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/install-smoke.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    const linuxInstallSmokeRuns = installSmokeWf.jobs['install-smoke-linux']!.steps.map((s) => String(s.run ?? ''));
+    expect(linuxInstallSmokeRuns.some((r) => r.includes('bash install.sh'))).toBe(true);
+    expect(linuxInstallSmokeRuns.some((r) => r.includes('npm run build'))).toBe(false);
+    expect(installSmokeWf.jobs['install-smoke-windows']!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const companionWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/companion-smoke.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    expect(companionWf.jobs.published!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-node-modules-v1-'))).toBe(true);
+    expect(companionWf.jobs.published!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const perfWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/perf-budget.yml'), 'utf8')) as { jobs: Record<string, { steps: Step[] }> };
+    expect(perfWf.jobs['perf-budget']!.steps.some((s) => String(s.with?.key ?? '').includes('phantom-dist-v3-'))).toBe(true);
+    const docsRefWf = parse(readFileSync(resolve(repoRoot, '.github/workflows/docs-reference.yml'), 'utf8')) as { on: { push?: { paths?: string[] }; schedule?: unknown[] } };
+    expect(docsRefWf.on.push?.paths).toEqual(expect.arrayContaining(['src/**', 'schema/**', 'docs/**', 'scripts/**']));
+    expect(docsRefWf.on.schedule).toHaveLength(1);
   });
 
   it('package.json engines field declares the supported Node floor', () => {

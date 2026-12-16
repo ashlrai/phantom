@@ -55,15 +55,31 @@ jobs:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
+      - name: Restore build cache
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+
       - name: Install hyperfine
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq hyperfine
+        run: command -v hyperfine >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq hyperfine)
 
       - name: Install and build
+        env:
+          MODULES_CACHE_HIT: ${{ steps.modules.outputs.cache-hit }}
+          DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
         run: |
-          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
+          if [ "$MODULES_CACHE_HIT" != "true" ]; then
             npm ci --ignore-scripts --no-audit --no-fund
           fi
-          npm run build
+          if [ "$DIST_CACHE_HIT" = "true" ]; then
+            echo "Reused cached dist; verifying version and refreshing build identity"
+            npm run check:version
+            node scripts/build-identity.mjs
+          else
+            npm run build
+          fi
 
       # Every phm target requires dist/cli/index.js, so a missing build is an
       # environment error (exit 2), never a fast pass. The phantom wrapper

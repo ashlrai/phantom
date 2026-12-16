@@ -3,6 +3,16 @@ name: Regenerate reference docs
 on:
   push:
     branches: [master]
+    paths:
+      - 'src/**'
+      - '!src/web-ui/**'
+      - '!src/raycast/**'
+      - 'schema/**'
+      - 'docs/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/docs-reference.yml'
   schedule:
     - cron: '37 11 * * *'
 

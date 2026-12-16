@@ -58,14 +58,9 @@ jobs:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install dependencies and build
-        run: |
-          set -euo pipefail
-          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
-            npm ci
-          fi
-          npm run build
-
+      # install.sh runs `npm install --silent` and `npm run build --silent` itself;
+      # restoring node_modules avoids downloading packages while testing the real
+      # clean-tree source install without building twice.
       - name: Run the source installer
         run: bash install.sh
 
@@ -103,14 +98,38 @@ jobs:
           path: node_modules
           key: phantom-node-modules-v1-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
+      - name: Restore Windows build
+        id: dist
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
+
       - name: Install dependencies and build
         shell: bash
+        env:
+          MODULES_CACHE_HIT: ${{ steps.modules.outputs.cache-hit }}
+          DIST_CACHE_HIT: ${{ steps.dist.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          if [ "${{ steps.modules.outputs.cache-hit }}" != "true" ]; then
-            npm ci
+          if [ "$MODULES_CACHE_HIT" != "true" ]; then
+            npm ci --ignore-scripts --no-audit --no-fund
           fi
-          npm run build
+          if [ "$DIST_CACHE_HIT" = "true" ]; then
+            echo "Reused cached dist; verifying version and refreshing build identity"
+            npm run check:version
+            node scripts/build-identity.mjs
+          else
+            npm run build
+          fi
+
+      - name: Save Windows build
+        if: steps.dist.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: dist
+          key: phantom-dist-v3-${{ runner.os }}-${{ hashFiles('package-lock.json', 'package.json', 'tsconfig.json', 'src/web-ui/tsconfig.json', 'vite.config.web.ts', 'src/**', '!src/**/*.test.ts', '!src/**/*.test.tsx', '!src/raycast/**', 'scripts/build*.mjs', 'scripts/authority-surface.mjs', 'scripts/copy-assets.mjs', 'scripts/local-app-transaction.mjs', 'scripts/run-verify-command.mjs', 'scripts/sync-candidate-version.mjs', 'scripts/evaluators/**') }}
 
       - name: Run the PowerShell installer
         shell: pwsh
