@@ -17,18 +17,49 @@
  */
 
 import { pad, makeColors, isTty } from './ui.js';
+import { cliErrorMessage } from './errors.js';
+import { scrubSecrets } from '../core/util/scrub-secrets.js';
 import type { EditorTarget, WritableEditorTarget } from '../core/integrations/editors.js';
 
 const { bold, dim, red, green, yellow, cyan, gray } = makeColors(isTty());
 
+const STACK_FRAME = /^\s+at /;
+
+function writeDebugFrames(error: unknown): void {
+  if (process.argv[2] === '--debug' && error instanceof Error) {
+    const frames = error.stack?.split(/\r?\n/).filter(line => STACK_FRAME.test(line));
+    if (frames?.length) process.stderr.write(scrubSecrets(frames.join('\n')) + '\n');
+  }
+}
+
+function writeCliError(message: string, error?: unknown): void {
+  process.stderr.write(red('error: ') + message + '\n');
+  writeDebugFrames(error);
+}
+
 // ---------------------------------------------------------------------------
-// Lazy import — integrations built by another agent; degrade gracefully
+// Lazy import — degrade cleanly when the install is incomplete
 // ---------------------------------------------------------------------------
 
 async function importEditors() {
   return import('../core/integrations/editors.js') as Promise<
     typeof import('../core/integrations/editors.js')
   >;
+}
+
+async function loadEditorsModule(
+  command: 'wire' | 'wire status',
+): Promise<Awaited<ReturnType<typeof importEditors>> | null> {
+  try {
+    return await importEditors();
+  } catch (err) {
+    writeCliError(
+      `\`phm ${command}\` could not load editor integration, so this Phantom install looks incomplete or out of date. ` +
+      `Run \`phm update\` (from a source checkout: \`npm ci && npm run build\`), or \`phm --debug ${command}\` for a stack trace.`,
+      err,
+    );
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -59,18 +90,36 @@ function parseWireArgs(args: string[]): ParsedWireArgs {
     } else if (arg === '--config') {
       const val = args[++i];
       if (!val || val.startsWith('--')) {
-        return { targets: [], json, usageError: `--config requires a path; got: ${val ?? '(missing)'}` };
+        return {
+          targets: [],
+          json,
+          usageError:
+            `--config requires a file path; got ${val ?? '(missing)'}. ` +
+            'Run `phm wire claude --config /path/to/.claude.json` or `phm wire --help`.',
+        };
       }
       configPath = val;
     } else if (VALID_TARGETS.includes(arg as WireTarget)) {
       if (explicitTarget !== null) {
-        return { targets: [], json, usageError: `multiple targets specified; pass one of: claude codex cursor gemini all` };
+        return {
+          targets: [],
+          json,
+          usageError:
+            `multiple targets specified ("${explicitTarget}" and "${arg}"); \`phm wire\` accepts one target at a time. ` +
+            `Run \`phm wire all\` or \`phm wire ${explicitTarget}\`.`,
+        };
       }
       explicitTarget = arg as WireTarget;
     } else if (arg.startsWith('--')) {
-      return { targets: [], json, usageError: `unknown flag: ${arg}` };
+      return { targets: [], json, usageError: `unknown flag: ${arg}. Run \`phm wire --help\` to see supported options.` };
     } else {
-      return { targets: [], json, usageError: `unexpected argument: ${arg}` };
+      return {
+        targets: [],
+        json,
+        usageError:
+          `unexpected argument "${arg}"; target must be one of claude, codex, cursor, gemini, or all. ` +
+          'Run `phm wire --help` for usage.',
+      };
     }
     i++;
   }
@@ -80,7 +129,9 @@ function parseWireArgs(args: string[]): ParsedWireArgs {
       targets: [],
       configPath,
       json,
-      usageError: '--config requires exactly one explicit target because Claude, Codex, Cursor, and Gemini use different registry formats',
+      usageError:
+        '--config requires exactly one explicit target because Claude, Codex, Cursor, and Gemini use different registry formats. ' +
+        'Run `phm wire claude --config <path>` or `phm wire codex --config <path>/config.toml`.',
     };
   }
 
@@ -171,18 +222,12 @@ export async function cmdWire(args: string[]): Promise<number> {
   const parsed = parseWireArgs(args);
 
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
 
-  // Load the editors integration module
-  let mod: Awaited<ReturnType<typeof importEditors>>;
-  try {
-    mod = await importEditors();
-  } catch {
-    process.stderr.write(red('error: ') + 'Editor integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadEditorsModule('wire');
+  if (!mod) return 1;
 
   // Resolve targets: empty means use detectEditors()
   const resolvedTargets: EditorTarget[] =
@@ -218,9 +263,10 @@ export async function cmdWire(args: string[]): Promise<number> {
     try {
       result = await mod.wireEditor(target, opts);
     } catch (err) {
+      writeDebugFrames(err);
       result = {
         ok: false,
-        detail: err instanceof Error ? err.message : String(err),
+        detail: cliErrorMessage(err),
       };
     }
 
@@ -246,7 +292,10 @@ export async function cmdWire(args: string[]): Promise<number> {
       console.log(dim('  All editors wired. Verify with codex mcp list or claude mcp list, then restart the client if needed.'));
     } else if (anyFailed) {
       const failCount = results.filter(r => !r.ok).length;
-      console.log(yellow(`  ${failCount} target(s) failed — check the details above.`));
+      console.log(yellow(
+        `  ${failCount} target(s) failed. Run \`phm wire status\` to inspect config paths and backups, ` +
+        'or `phm doctor` to verify your setup.',
+      ));
     }
     console.log('');
   }
@@ -262,16 +311,11 @@ export async function cmdWire(args: string[]): Promise<number> {
 async function cmdWireStatus(args: string[]): Promise<number> {
   const parsed = parseWireArgs(args);
   if (parsed.usageError) {
-    process.stderr.write(red('error: ') + parsed.usageError + '\n');
+    writeCliError(parsed.usageError);
     return 2;
   }
-  let mod: Awaited<ReturnType<typeof importEditors>>;
-  try {
-    mod = await importEditors();
-  } catch {
-    process.stderr.write(red('error: ') + 'Editor integration module not yet available.\n');
-    return 1;
-  }
+  const mod = await loadEditorsModule('wire status');
+  if (!mod) return 1;
   // Status reports every client, not just detected ones.
   const targets: EditorTarget[] =
     parsed.targets.length > 0 ? parsed.targets : [...mod.ALL_EDITOR_TARGETS];
@@ -291,6 +335,10 @@ async function cmdWireStatus(args: string[]): Promise<number> {
         : yellow('wired, entry differs');
       console.log(`  ${bold(pad(r.target, 7))} ${state}  ${dim(r.configPath)}`);
       console.log(`    ${dim(`detected=${r.detected} config=${r.configFound} backup=${r.backupFound}`)}${r.error ? '  ' + red(r.error) : ''}`);
+    }
+    if (rows.some(r => r.error)) {
+      console.log('');
+      console.log(yellow('  Fix the broken config file above or restore its .bak backup, then re-run `phm wire status`.'));
     }
     console.log('');
   }
