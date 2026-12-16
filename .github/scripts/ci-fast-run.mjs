@@ -389,6 +389,18 @@ export async function main(planPath, outPath, shardSpec = process.env.CI_SHARD) 
     }
     console.log('check-test-names ok');
   }
+  // macOS-only test fixture traps (failure library): tmpdir fixtures that reach
+  // private-storage checks, child_process mocks that swallow the darwin host
+  // probes, and vi.waitFor budgets of 1 s or less. Baseline-known findings pass.
+  {
+    const mac = spawnSync(process.execPath, [resolve(REPO_ROOT, 'scripts/check-mac-test-fixtures.mjs')], { cwd: REPO_ROOT, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (mac.status !== 0) {
+      console.error('check-mac-test-fixtures failed in the Fast gate:\n' + ((mac.stdout ?? '') + (mac.stderr ?? '')).trimEnd());
+      writeFileSync(outPath, JSON.stringify({ failed: [], ok: false, checkMacTestFixtures: false }, null, 2));
+      return 1;
+    }
+    console.log('check-mac-test-fixtures ok');
+  }
   if (reusedPriorGreen()) {
     writeFileSync(outPath, JSON.stringify({ failed: [], ok: true, reused: true }, null, 2));
     console.log('reused a prior green affected-test result');

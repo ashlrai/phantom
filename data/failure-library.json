@@ -1,6 +1,6 @@
 {
   "schema": "phantom.failure-library.v1",
-  "version": 1,
+  "version": 2,
   "updated": "2026-12-16",
   "patterns": [
     {
@@ -62,8 +62,10 @@
       },
       "check": {
         "kind": "lint",
-        "status": "proposed",
-        "proposal": "Flag test files that build fixtures with tmpdir() and then call comms bus checkpoint or assurePrivateStoragePath code without a homedir() root; baseline existing files. Until then the Mac exhaustive partitions catch it late."
+        "status": "enforced",
+        "path": "scripts/check-mac-test-fixtures.mjs",
+        "command": "npm run lint:mac-test-fixtures",
+        "proposal": "Rule tmpdir-fixture in scripts/check-mac-test-fixtures.mjs, run by npm run lint and first in the Fast gate; existing findings are baseline-known in scripts/check-mac-test-fixtures-baseline.json."
       },
       "refs": [
         "#13841",
@@ -98,8 +100,10 @@
       },
       "check": {
         "kind": "lint",
-        "status": "proposed",
-        "proposal": "Flag vi.mock('node:child_process') factories that replace execFileSync or spawnSync without passing vm_stat, sysctl and /bin/ls through to the real implementation."
+        "status": "enforced",
+        "path": "scripts/check-mac-test-fixtures.mjs",
+        "command": "npm run lint:mac-test-fixtures",
+        "proposal": "Rule probe-mock in scripts/check-mac-test-fixtures.mjs, run by npm run lint and first in the Fast gate; existing findings are baseline-known in scripts/check-mac-test-fixtures-baseline.json."
       },
       "refs": [
         "#14361",
@@ -128,8 +132,10 @@
       },
       "check": {
         "kind": "lint",
-        "status": "proposed",
-        "proposal": "Flag vi.waitFor calls in real-io lane files with no timeout or a timeout at or under 1000 ms."
+        "status": "enforced",
+        "path": "scripts/check-mac-test-fixtures.mjs",
+        "command": "npm run lint:mac-test-fixtures",
+        "proposal": "Rule short-wait in scripts/check-mac-test-fixtures.mjs, run by npm run lint and first in the Fast gate; existing findings are baseline-known in scripts/check-mac-test-fixtures-baseline.json."
       },
       "refs": [
         "#14360"
@@ -333,7 +339,7 @@
       "id": "devin-lane-config-dir",
       "title": "Devin CLI cannot create its config directory inside the lane sandbox",
       "component": "lane-sandbox",
-      "mechanism": "Jobs on the devin lane fail at start with 'Failed to create config directory: ~/.ashlr-runs/lane-devin'; the sandbox profile does not allow creating that directory. Found by mining job logs: about 148 jobs in 45 days.",
+      "mechanism": "Jobs on the devin lane fail at start with 'Failed to create config directory: ~/.ashlr-runs/lane-devin'; the sandbox profile does not allow creating that directory. Found by mining job logs: about 148 jobs in 45 days. Security fixed it on Dec 16 at 1:23 AM ET (DEVIN-LANE-DIR-1 in agent.sb); no job log since 1:22 AM ET shows it.",
       "detectors": [
         {
           "source": "job-log",
@@ -351,7 +357,7 @@
       "check": {
         "kind": "guard",
         "status": "proposed",
-        "proposal": "Lane preflight creates the devin config directory before entering the sandbox and fails the lane, not the job, when it cannot."
+        "proposal": "Already fixed on the fleet host by Security (DEVIN-LANE-DIR-1 in the pinned agent.sb, Dec 16 1:23 AM ET). Kept proposed here because that profile is not in this repo, so phm failures verify cannot check it."
       },
       "refs": [],
       "status": "active"
@@ -415,7 +421,7 @@
       "id": "codex-skills-root-eperm",
       "title": "Codex cannot create its system skills directory inside the sandbox",
       "component": "lane-sandbox",
-      "mechanism": "The Codex CLI tries to install system skills at start and the job sandbox denies creating the skills root, so every Codex job logs the error and runs without them. Found by phm failures propose on Dec 16 job logs.",
+      "mechanism": "The codex-local lane sandbox (codex-local.sb) denies writes under ~/.codex-local/skills, and that directory did not exist, so Codex failed to install its bundled system skills at every start. Empty folders are not enough: Codex recreates skills/.system when the installed tree or its marker is missing. Seeding the installed tree (copied from ~/.codex-2/skills, identical to a fresh install of codex-cli 0.172.0) removed the error in a sandboxed probe on Dec 16.",
       "detectors": [
         {
           "source": "job-log",
@@ -433,7 +439,7 @@
       "check": {
         "kind": "guard",
         "status": "proposed",
-        "proposal": "Lane preflight pre-creates the Codex skills root outside the sandbox, as with the devin config directory."
+        "proposal": "Seeded ~/.codex-local/skills/.system on the main Mac on Dec 16. A durable fix seeds it before sandbox-exec in the pinned launch.sh; see the proposed diff for Security."
       },
       "refs": [],
       "status": "active"
