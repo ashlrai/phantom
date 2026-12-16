@@ -1,3 +1,5 @@
+import { isRecord } from '../util/is-record.js';
+
 /**
  * active-attempts.ts — dispatchd's ACTIVE_LAUNCHES gate
  * (contrib/mac/launch_precheck.py `update_launch_state`, applied per
@@ -21,9 +23,6 @@
  * an attempt whose launch receipt aged out of the tail reads unmodelled —
  * the same lower-bound caveat the sibling folds carry.
  */
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** The market reason code the replay records for an active-attempt deferral. */
 export const ACTIVE_ATTEMPT = 'active_attempt';

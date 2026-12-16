@@ -28,12 +28,10 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { activeLaunchJobs } from './active-attempts.js';
 import { parseReadyMarketRows } from './unfed-market.js';
+import { isRecord } from '../util/is-record.js';
 
 /** The market reason code the replay records for a duplicate-request deferral. */
 export const DUPLICATE_REQUEST = 'duplicate_request';
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
