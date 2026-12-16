@@ -147,6 +147,25 @@ export async function inspectDesktopReleasePublication(input, dependencies) {
   return result;
 }
 
+const FEED_RECHECK_INTERVAL_MS = 15_000;
+const FEED_RECHECK_TOTAL_MS = 5 * 60_000;
+const defaultSleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * The CDN can serve the previous feed for minutes after the PATCH (v4.0.6
+ * lagged ~3 min), so re-read every 15 s for up to 5 min. The comparison stays
+ * exact-bytes and the first match wins; clock and sleep are injectable.
+ */
+export async function awaitPublishedFeed({ read, expected, now = Date.now, sleep = defaultSleep }) {
+  const deadline = now() + FEED_RECHECK_TOTAL_MS;
+  for (;;) {
+    if ((await read()).equals(expected)) return;
+    if (now() + FEED_RECHECK_INTERVAL_MS > deadline) break;
+    await sleep(FEED_RECHECK_INTERVAL_MS);
+  }
+  assert.fail('published discovery feed differs');
+}
+
 export async function applyDesktopReleasePublication(result, dependencies) {
   const admitted = admissions.get(result);
   assert.ok(admitted && !admitted.attempted, 'missing or replayed in-process admission');
@@ -187,8 +206,10 @@ export async function applyDesktopReleasePublication(result, dependencies) {
   assert.equal(latest.tag_name, tag, 'latest release does not resolve to this tag');
   assert.equal(latest.draft, false, 'published release still a draft');
   // The updater's entry point must now serve the verified feed bytes.
-  const feed = await transport.downloadRead(`https://github.com/${repository}/releases/latest/download/latest.json`, 128 * 1024);
-  assert.ok(feed.equals(observed.files.get('latest.json').data), 'published discovery feed differs');
+  await awaitPublishedFeed({
+    read: () => transport.downloadRead(`https://github.com/${repository}/releases/latest/download/latest.json`, 128 * 1024),
+    expected: observed.files.get('latest.json').data, now: dependencies.now, sleep: dependencies.sleep,
+  });
   // Deep independent re-verification of the published state before reporting.
   await dependencies.verifyPublication({
     manifestText: envelope.manifestText, signature: envelope.signature,
