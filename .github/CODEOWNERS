@@ -1554,7 +1554,6 @@
 /test/node-router.test.ts @masonwyatt23
 /test/north-star-measured-leverage.test.ts @masonwyatt23
 /test/one-ask-best-of-n-winner.test.ts @masonwyatt23
-/test/one-ask-intake.test.ts @masonwyatt23
 /test/ops-release-pr-merge-api.test.ts @masonwyatt23
 /test/ops-release-pr-merge.test.ts @masonwyatt23
 /test/orchestrator-bash-standing-310b.test.ts @masonwyatt23
