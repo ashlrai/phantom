@@ -136,11 +136,15 @@ describe('startup import graph', { timeout: 120_000 }, () => {
     // fleet-live-api needs only sendJson, readBody and passesMutationGate;
     // the web/api.ts barrel drags the whole HTTP server graph in with them.
     expect(files, 'src/core/web/api.ts is loaded by phm status --json again').not.toContain('src/core/web/api.ts');
+    // The pure lane and route-key helpers live in small modules; loading the
+    // Tier-1 planner for them used to add another ~450 source files.
+    expect(files, 'src/core/fleet/dispatch-router.ts is loaded by phm status --json again')
+      .not.toContain('src/core/fleet/dispatch-router.ts');
     expect([...packages]).not.toContain('tar');
     expect([...packages]).not.toContain('jose');
-    // 895 source files through the barrel, 474 after (the rest is the
-    // Tier-1 dispatch router, which fleet-live-api imports for fleetLaneOf).
-    expect(files.size).toBeLessThan(520);
+    // 895 source files through the router barrels before the read path was
+    // split into its own small helpers.
+    expect(files.size).toBeLessThan(250);
   });
 
   it('keeps zod off the lane console behind phm fleet reads', () => {

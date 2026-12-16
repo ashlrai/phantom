@@ -303,6 +303,19 @@ export function verifyAuthoritySurfaceAt(
   if (authoritySurfaceDigest(manifest) !== manifest.digest) {
     return fail('manifest-digest-mismatch', 'The authority-surface manifest was edited after the build (its digest does not match its contents).');
   }
+  const directoryVerdicts = new Map<string, 'inside' | 'missing' | 'outside'>();
+  const directoryInsideRelease = (directory: string): 'inside' | 'missing' | 'outside' => {
+    let verdict = directoryVerdicts.get(directory);
+    if (verdict === undefined) {
+      try {
+        verdict = within(packageRoot, realpathSync(directory)) ? 'inside' : 'outside';
+      } catch {
+        verdict = 'missing';
+      }
+      directoryVerdicts.set(directory, verdict);
+    }
+    return verdict;
+  };
   for (const file of manifest.files) {
     const absolute = join(packageRoot, ...file.path.split('/'));
     if (!within(packageRoot, absolute)) return fail('file-unsafe', `Surface path escapes the release: ${file.path}`);
@@ -315,11 +328,9 @@ export function verifyAuthoritySurfaceAt(
     if (!named.isFile() || named.isSymbolicLink()) return fail('file-unsafe', `Authority file is not a regular file: ${file.path}`);
     // A symlinked DIRECTORY on the way could point outside the release; the
     // O_NOFOLLOW open below only covers the last component.
-    try {
-      if (!within(packageRoot, realpathSync(absolute))) return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
-    } catch {
-      return fail('file-missing', `Authority file missing from the release: ${file.path}`);
-    }
+    const directory = directoryInsideRelease(dirname(absolute));
+    if (directory === 'missing') return fail('file-missing', `Authority file missing from the release: ${file.path}`);
+    if (directory === 'outside') return fail('file-unsafe', `Authority file resolves outside the release: ${file.path}`);
     const cached = hashCache.get(absolute);
     let sha256: string;
     if (!opts.fresh && cached && sameKey(cached.key, statKey(named))) {
