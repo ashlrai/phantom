@@ -88,11 +88,12 @@
  */
 import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 
 import ts from 'typescript';
 
 import { TEST_SUPPLY_FILE_PATTERN, type TestSupplyCase } from './test-supply.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 export const TEST_CASE_INVENTORY_SCHEMA = 'fleet.test-supply-cases.v1';
 /** The fleet checkout convention merged-pr-feed and siblings already use. */
@@ -435,10 +436,6 @@ export interface TestCaseInventory {
   truncated: { files: boolean; totalBytes: boolean };
 }
 
-function toPosix(path: string): string {
-  return sep === '/' ? path : path.split(sep).join('/');
-}
-
 /**
  * Scan `root` for vitest case titles. Pure over the filesystem: reads
  * only, writes nothing, never throws on a single bad file — an unreadable
@@ -501,7 +498,7 @@ export function inventoryTestCases(opts: TestCaseInventoryOptions): TestCaseInve
         continue;
       }
       if (!st.isFile() || !TEST_FILE_NAME.test(entry.name)) continue;
-      const rel = toPosix(relative(opts.root, full));
+      const rel = toPosixPath(relative(opts.root, full));
       if (!TEST_SUPPLY_FILE_PATTERN.test(rel) || rel.split('/').some((p) => p === '.' || p === '..')) continue;
       if (filesScanned + filesSkipped >= maxFiles) { fileBudgetHit = true; break; }
       const size = st.size;

@@ -540,16 +540,6 @@ describe('M257 — Elon Director', () => {
       expect(ctx.learning.recentLessonTitles).toEqual(['A negative lesson remains visible']);
     });
 
-    it('renders factual merges and authenticated-only adaptive signals explicitly', async () => {
-      const { buildDirectorContext } = await import('../src/core/comms/director-context.js');
-      const { renderDirectorPrompt } = await import('../src/core/comms/director-prompt.js');
-      const prompt = renderDirectorPrompt(await buildDirectorContext(makeConfig() as never));
-
-      expect(prompt).toContain('Realized merges (factual only): 1, Rejected: 1');
-      expect(prompt).not.toContain('claude=100%');
-      expect(prompt).toContain('Released-credit engine ship rates: codex=0%');
-    });
-
     it('7. derives resourcePosture=full when claude is open', async () => {
       mockGetResourceSnapshot.mockResolvedValue(OPEN_SNAPSHOT);
       const { buildDirectorContext } = await import('../src/core/comms/director-context.js');

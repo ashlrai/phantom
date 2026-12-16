@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   AGENT_BUS_V2_VERSION, BODY_KINDS, PROVIDERS, busBodyClaimKeys, busBodyClaimKeyMatch, busBodySchema,
   busV2ContractSummary, canonClaimPath, claimKeysOverlap,
@@ -407,6 +407,10 @@ describe('body kinds and work feed', () => {
 });
 
 describe('ashlr agents bus contract', () => {
+  // The dispatcher loads the bus router on demand (help text and bus verbs);
+  // pay that one-time module load here, not inside the first 5 s test.
+  beforeAll(async () => { await import('../src/cli/agents-bus-unified.js'); }, 120_000);
+
   const run = async (args: string[]) => {
     const out: string[] = [], err: string[] = [];
     const code = await runAgentsCli(args, (s) => out.push(s), (s) => err.push(s));

@@ -1,14 +1,17 @@
 import { joinPoolReach } from '../src/core/fleet/pool-reach.js';
 import { describe, it, expect } from 'vitest';
+import type { PoolConfig } from '../src/core/drive/nodes/pool-host.js';
+
+const pool: PoolConfig = { role: 'primary', node: 'n1', owner: 'o1', primary: 'mac-a', backup: 'mac-b' };
 
 describe('pool-reach alias matching cases', () => {
   it('case 1: alias MAC-B matches peer mac-b.tail-x.ts.net case-insensitively', () => {
-    const config = { role:'primary', node:'n1', owner:'o1', primary:'mac-a', backup:'MAC-B' };
+    const config = { ...pool, backup: 'MAC-B' };
     const peers = {
       asOf: '2026-11-14T10:00:00Z',
       self: 'self-peer',
       peers: [
-        { name: 'mac-b.tail-x.ts.net', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 }
+        { name: 'mac-b.tail-x.ts.net', os: 'unknown', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 }
       ],
       reasons: []
     };
@@ -26,12 +29,12 @@ describe('pool-reach alias matching cases', () => {
   });
 
   it('case 2: alias mac-b.tail-y.ts.net does NOT match peer mac-b.tail-x.ts.net', () => {
-    const config = { role:'primary', node:'n1', owner:'o1', primary:'mac-a', backup:'mac-b.tail-y.ts.net' };
+    const config = { ...pool, backup: 'mac-b.tail-y.ts.net' };
     const peers = {
       asOf: '2026-11-14T10:00:00Z',
       self: 'self-peer',
       peers: [
-        { name: 'mac-b.tail-x.ts.net', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 }
+        { name: 'mac-b.tail-x.ts.net', os: 'unknown', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 }
       ],
       reasons: []
     };
@@ -48,13 +51,13 @@ describe('pool-reach alias matching cases', () => {
   });
 
   it('case 3: two peers mac-b and mac-b.tail-x.ts.net both match: matched unknown, online unknown', () => {
-    const config = { role:'primary', node:'n1', owner:'o1', primary:'mac-a', backup:'mac-b' };
+    const config = pool;
     const peers = {
       asOf: '2026-11-14T10:00:00Z',
       self: 'self-peer',
       peers: [
-        { name: 'mac-b', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 },
-        { name: 'mac-b.tail-x.ts.net', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
+        { name: 'mac-b', os: 'unknown', online: true, lastSeen: '2026-11-14T09:00:00Z', ageSeconds: 3600 },
+        { name: 'mac-b.tail-x.ts.net', os: 'unknown', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
       ],
       reasons: []
     };
@@ -71,12 +74,12 @@ describe('pool-reach alias matching cases', () => {
   });
 
   it('case 4: peer named unknown never matches alias unknown', () => {
-    const config = { role:'primary', node:'n1', owner:'o1', primary:'mac-a', backup:'unknown' };
+    const config = { ...pool, backup: 'unknown' };
     const peers = {
       asOf: '2026-11-14T10:00:00Z',
       self: 'self-peer',
       peers: [
-        { name: 'unknown', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
+        { name: 'unknown', os: 'unknown', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
       ],
       reasons: []
     };
@@ -92,13 +95,13 @@ describe('pool-reach alias matching cases', () => {
     expect(result.reasons.some(r => r.includes('no tailnet peer named'))).toBe(true);
   });
 
-  it('case 5: when alias equals peers.self: isSelf true, online true, matched is self name', () => {
-    const config = { role:'primary', node:'n1', owner:'o1', primary:'mac-a', backup:'mac-b' };
+  it('keeps a peer with the same hostname as self as a competing match', () => {
+    const config = pool;
     const peers = {
       asOf: '2026-11-14T10:00:00Z',
       self: 'mac-b',
       peers: [
-        { name: 'mac-b', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
+        { name: 'mac-b', os: 'unknown', online: false, lastSeen: '2026-11-14T08:00:00Z', ageSeconds: 7200 }
       ],
       reasons: []
     };
@@ -108,9 +111,10 @@ describe('pool-reach alias matching cases', () => {
     // Check the backup host (slot: 'backup') 
     const backupHost = result.hosts.find(h => h.slot === 'backup');
     expect(backupHost).toBeDefined();
-    expect(backupHost!.matched).toBe('mac-b');
-    expect(backupHost!.online).toBe(true);
+    expect(backupHost!.matched).toBe('unknown');
+    expect(backupHost!.online).toBe('unknown');
     expect(backupHost!.isSelf).toBe(true);
+    expect(result.reasons).toContain('backup: mac-b matches this computer and 1 tailnet peers');
   });
 
   it('case 6: when configError is "boom /Users/fake/x": hosts empty, reason starts with "pool config:", home does not appear', () => {

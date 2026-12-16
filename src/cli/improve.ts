@@ -21,6 +21,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { appendProposalPr, gatherProposals, latestProposalPrs, openProposalPr, proposalPrState, readProposalPrs, renderProposal } from '../core/improve/loop.js';
 import type { ProposalKindCost } from '../core/improve/proposal-cost.js';
 import type { ExperimentObserveReport } from '../core/improve/experiment-observe.js';
+import { formatExperimentArmReview } from '../core/router/experiment-arms.js';
 import { defaultStewardPolicy, runSteward } from '../core/steward/disk.js';
 import { rejectUnknownOptions } from './args.js';
 import type { NightlyReport } from '../core/learn/retro/store.js';
@@ -906,7 +907,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
   } else {
     for (const arm of ['candidate', 'control'] as const) {
       const a = r.arms[arm];
-      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'}`);
+      console.log(`  ${arm}: jobs=${a.jobs} completed=${a.completed} unfinished=${a.unfinished} meets_floor=${a.meets_min_completed} resolved=${a.resolved} held=${a.held} reverted=${a.reverted} merge_rate=${a.merge_rate ?? 'unknown'} ci=${a.ci_first_pass_rate ?? 'unknown'} cost_mean=${a.cost_usd_mean ?? 'unknown'} wall_mean=${a.wall_s_mean ?? 'unknown'} ${formatExperimentArmReview(a)}`);
     }
     for (const d of r.arms.deltas) {
       console.log(`  delta ${d.column}: candidate=${d.candidate ?? 'unknown'} control=${d.control ?? 'unknown'} diff=${d.delta ?? 'unknown'} (n=${d.candidate_n}/${d.control_n})`);
@@ -918,7 +919,7 @@ async function experimentObserveCmd(args: string[]): Promise<number> {
       console.log(`  observedDelta candidate (${e.metric_column}): ${diff} (n=${ns}) — windowComplete/guardrailBreaches stay caller-supplied`);
     }
     for (const c of r.arms.other) {
-      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved}`);
+      console.log(`  other arm=${c.arm ?? 'null'}: jobs=${c.jobs} resolved=${c.resolved} ${formatExperimentArmReview(c)}`);
     }
   }
   const degraded = observeEvidenceDegraded(r);

@@ -304,6 +304,97 @@ function holdKey(key: string, owner = 'worker') {
   expect(result.status).toBe('acquired');
 }
 
+describe('readUnifiedInbox iMessage ack sends', () => {
+  const journal = () => join(runsDir, 'imessage', 'ack-sends.jsonl');
+  const receipt = (seed: string) => createHash('sha256').update(seed).digest('hex');
+  const row = (send: 'sent' | 'failed', atMs: number, seed: string) => JSON.stringify({
+    at: new Date(atMs).toISOString(), rowid: 41, receipt: receipt(seed), send,
+  });
+  function writeJournal(...lines: string[]): void {
+    mkdirSync(join(runsDir, 'imessage'), { recursive: true, mode: 0o700 });
+    writeFileSync(journal(), `${lines.join('\n')}\n`, { mode: 0o600 });
+  }
+  const ackItems = (inbox: UnifiedInbox) => inbox.items.filter(item => item.source === 'imessage-ack-sends');
+
+  it('lists failed attempts as non-blocking warnings with opaque IDs and diagnostic commands', async () => {
+    const older = now - 2 * 3_600_000;
+    const latest = now - 30 * 60_000;
+    writeJournal(row('sent', older, 'sent-one'), row('failed', older, 'failed-one'),
+      row('sent', latest, 'sent-two'), row('failed', latest, 'failed-two'));
+    const inbox = await read();
+    const items = ackItems(inbox);
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(items).toHaveLength(2);
+    const item = items.find(entry => entry.since === new Date(latest).toISOString())!;
+    expect(item).toMatchObject({
+      kind: 'imessage-ack-send-failed',
+      severity: 'warn',
+      blocking: false,
+      title: 'iMessage owner ack send failed',
+      expiresAt: new Date(latest + 7 * 24 * 3_600_000).toISOString(),
+      act: ['phm imessage doctor --json', 'phm fleet imessage-acks --json', 'phm comms status'],
+    });
+    expect(item.id).toMatch(/^imessage-ack-sends:[a-f0-9]{24}$/);
+    expect(item.detail).toContain("Transport reported 'sent' for 2 attempts");
+    expect(item).not.toHaveProperty('rowid');
+    expect(item).not.toHaveProperty('jobIds');
+    expect(JSON.stringify(item)).not.toContain(receipt('failed-two'));
+    expect(ackItems(await read()).map(entry => entry.id)).toEqual(items.map(entry => entry.id));
+  });
+
+  it('keeps only failures in the seven-day window and allows one minute of clock skew', async () => {
+    const start = now - 7 * 24 * 3_600_000;
+    writeJournal(row('failed', start - 1, 'old'), row('failed', start, 'start'),
+      row('failed', now + 60_000, 'skew'), row('failed', now + 60_001, 'future'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'healthy', pending: 2 });
+    expect(ackItems(inbox).map(item => item.since).sort()).toEqual(
+      [new Date(start).toISOString(), new Date(now + 60_000).toISOString()],
+    );
+  });
+
+  it('reports a missing journal as verified empty', async () => {
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'missing', pending: 0 });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports a failed read or non-file journal as unavailable with an unknown count', async () => {
+    const thrown = await read({ readImessageAckSendTail: () => { throw new Error('boom'); } });
+    expect(thrown.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(thrown)).toHaveLength(0);
+    mkdirSync(journal(), { recursive: true });
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'unavailable', pending: null });
+    expect(ackItems(inbox)).toHaveLength(0);
+  });
+
+  it('reports degraded coverage and keeps valid rows when other rows are malformed', async () => {
+    writeJournal(row('failed', now, 'valid'), '{not json',
+      row('failed', now, 'bad-date').replace(new Date(now).toISOString(), 'not-a-date'),
+      row('failed', now, 'bad-receipt').replace(receipt('bad-receipt'), 'not-hex'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('reports degraded coverage when a truncated tail cuts through an older row', async () => {
+    writeJournal(row('failed', now, 'outside-tail'), 'x'.repeat(2 * 1024 * 1024), row('failed', now, 'retained'));
+    const inbox = await read();
+    expect(inbox.sources['imessage-ack-sends']).toEqual({ state: 'degraded', pending: 1 });
+    expect(ackItems(inbox)).toHaveLength(1);
+  });
+
+  it('filters by source and kind', async () => {
+    writeJournal(row('failed', now, 'failed'));
+    const bySource = await read({ filter: { source: 'imessage-ack-sends' } });
+    const byKind = await read({ filter: { kind: 'imessage-ack-send-failed' } });
+    expect(bySource.items).toHaveLength(1);
+    expect(byKind.items).toEqual(bySource.items);
+    expect(ackItems(await read({ filter: { kind: 'patch-transfer-failed' } }))).toHaveLength(0);
+  });
+});
+
 describe('readUnifiedInbox sources', () => {
   it('reports empty stores with per-source state', async () => {
     const inbox = await read();
@@ -7076,6 +7167,58 @@ describe('phm comms inbox cli', () => {
     expect(log.mock.calls.every(c => String(c[0]).startsWith('{'))).toBe(true);
   });
 
+  it('decorates every watch snapshot with the same bounded framed block the single read prints', async () => {
+    writeFileSync(join(runsDir, 'NEEDS-MASON.md'), '- Rotate the deploy secret for the example app\n');
+    postWork('cli-watch-frame', { priority: 'P0' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {},
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--max-samples', '2', '--frame', 'claude'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    for (const sample of samples) {
+      expect(sample.total).toBe(2);
+      expect(typeof sample.framed).toBe('string');
+      expect(sample.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('END UNTRUSTED UNIFIED COMMS INBOX');
+      expect(sample.framed).toContain('[now] needs-you  Rotate the deploy secret');
+      expect(sample.framed).toContain('2 pending');
+    }
+    // The framed block is byte-identical to the one the single --frame read
+    // prints for the same view.
+    log.mockClear();
+    expect(await command(['--frame', 'claude'])).toBe(0);
+    expect(samples[0]!.framed).toBe(String(log.mock.calls.at(-1)?.[0]));
+  });
+
+  it('frames the freshly-emitted selection under --watch --new-only --frame', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    let waits = 0;
+    const command = createCommsInboxCommand({
+      runsDir, busRoot,
+      wait: async () => {
+        waits += 1;
+        if (waits === 1) postWork('cli-new-frame');
+      },
+      signals: { on: () => {}, off: () => {} },
+    });
+    expect(await command(['--watch', '--new-only', '--max-samples', '2', '--frame', 'codex'])).toBe(0);
+    const samples = log.mock.calls.map(c => JSON.parse(String(c[0])) as UnifiedInbox & { framed?: string });
+    expect(samples).toHaveLength(2);
+    // Sample 1: the verified-empty pending set frames its own 'Nothing pending.' line.
+    expect(samples[0]!.items).toEqual([]);
+    expect(samples[0]!.framed).toContain('BEGIN UNTRUSTED UNIFIED COMMS INBOX');
+    expect(samples[0]!.framed).toContain('Nothing pending.');
+    // Sample 2: only the newly-appeared item is listed, so the frame marks
+    // the emitted selection — never the carryover the record does not show.
+    expect(samples[1]!.items.map(i => i.id)).toEqual(['bus:cli-new-frame']);
+    expect(samples[1]!.framed).toContain('cli-new-frame');
+    expect(samples[1]!.framed).not.toContain('Nothing pending.');
+  });
+
   it('emits only newly-appeared items under --watch --new-only', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     let waits = 0;
@@ -7178,13 +7321,11 @@ describe('phm comms inbox cli', () => {
     }
   });
 
-  it('refuses watch misuse: flags without --watch, --frame with --watch, bad bounds and duplicates', async () => {
+  it('refuses watch misuse: flags without --watch, bad bounds and duplicates', async () => {
     const { command, lines } = setupCli();
     for (const args of [
       ['--new-only'], ['--interval-ms', '1000'], ['--max-samples', '2'],
       ['--new-only', '--interval-ms', '1000'],
-      ['--watch', '--frame', 'claude'], ['--watch', '--frame', 'devin'],
-      ['--frame', 'claude', '--watch'],
       ['--watch', '--interval-ms'], ['--watch', '--interval-ms', '--json'],
       ['--watch', '--interval-ms', '999'], ['--watch', '--interval-ms', '60001'],
       ['--watch', '--interval-ms', '1.5'], ['--watch', '--interval-ms', 'abc'],

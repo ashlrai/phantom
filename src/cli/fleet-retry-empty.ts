@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { readEmptyJobs, type EmptyJobResult } from '../core/fleet/empty-jobs.js';
+import { escapeRegExp } from '../core/util/escape-regexp.js';
 
 const usage = 'Usage: phm fleet retry-empty --dry-run|--apply [--json] [--file <router-queue.md>]';
 const receipt = (id: string): string => createHash('sha256').update(id).digest('hex');
@@ -15,7 +16,7 @@ export function planEmptyRetries(queue: string, jobs: EmptyJobResult[], receipts
   for (const job of jobs) {
     // A class a model picked is advisory; only a rule's class may queue a retry.
     if (job.source === 'decide' || !['too-broad', 'tests-timeout'].includes(job.class) || receipts.has(receipt(job.id))) continue;
-    const id = job.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const id = escapeRegExp(job.id);
     const entries = lines.filter(line => new RegExp(`^\\s*-\\s+(?:\\S+\\s+)*${id}\\s*\\(`).test(line));
     if (entries.length !== 1 || /\bretry-empty-source=/.test(entries[0]!)) continue;
     const entry = entries[0]!;

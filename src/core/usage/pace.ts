@@ -3,11 +3,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   asUsageRecord,
-  isFiniteNumber,
   isUsageRecord,
   parseDispatchStatus,
   parseEpochOrIsoMs,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { poolShareSnapshot, type PoolShareInput, type PoolShareSnapshot } from './runway.js';
 
 export const PACE_POOLS = ['zai', 'gemini', 'claude', 'codex-personal'] as const;
@@ -25,11 +25,11 @@ function paceLaneNames(budget: Record<string, unknown>): string[] {
   return [...core, ...extra].slice(0, MAX_POOLS);
 }
 
-export interface PaceSnapshot { v: 1; asOf: string | null; pools: PaceRow[];
+interface PaceSnapshot { v: 1; asOf: string | null; pools: PaceRow[];
   /** Per-pool runway verdict and suggested share of new work (`phm fleet pools --json`), from the same readings. */
   shares: PoolShareSnapshot }
 
-export interface PaceTargetInput {
+interface PaceTargetInput {
   usedPercent: number; hoursLeft: number; burnPerHour: number; running: number;
   hardCap: number; load1: number; ncpu: number; loadMax: number;
 }

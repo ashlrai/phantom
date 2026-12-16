@@ -405,7 +405,14 @@ delivery does not add another request. Reads are bounded; `work.truncated` marks
 a partial list. The status line is a plain-text Slack attachment below the reply.
 
 `status` reports the config parse, bridge and workspace ids, `phm_` reference
-names (never values), journal counts and the next step. The journal read is a
+names, inbound and outbound journal counts and the next step. The `outbound`
+section counts delivery outcomes and claim-notice pass results, including each
+store halt and pass error. `noticePasses.degraded` is the subset of completed
+passes with failed notices. `lastAt` is the newest verified row's timestamp.
+`skipped` marks damaged rows and `projectionOmitted` marks a capped projection.
+Counts cover the verified rows in the retained window. A missing outbound
+journal has zero counts. An unreadable outbound journal reports `degraded`
+with counts omitted. The inbound journal read is a
 bounded newest-first projection: when valid stored rows fall past it the
 report carries `journal.projectionOmitted`, the `ingested`/`ignored` and
 `replies` counts cover only the retained window, and the all-ignored `next`

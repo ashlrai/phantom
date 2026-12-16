@@ -148,7 +148,11 @@ export interface CommsOwnerThreadDeps {
  * previous one reported the thread unavailable and this one reads again.
  * An unreadable thread emits its own `unavailable` snapshot rather than
  * an invented conversation, and a stream whose last sample was unavailable
- * exits 1. Snapshots can repeat messages, are process-local observation,
+ * exits 1. With `frame` every emitted snapshot carries a `framed` field —
+ * the same bounded BEGIN/END UNTRUSTED OWNER THREAD block the single read
+ * prints for that view, built from the lines the record itself renders —
+ * so the stream stays JSON-only and each record marks its own untrusted
+ * text. Snapshots can repeat messages, are process-local observation,
  * not durable delivery, and SIGINT/SIGTERM stop the stream.
  */
 export async function watchOwnerThread(
@@ -156,6 +160,7 @@ export async function watchOwnerThread(
   limit: number,
   filter: OwnerThreadReadFilter | undefined,
   watch: { intervalMs: number; maxSamples?: number; newOnly: boolean },
+  frame: BusCli | undefined,
   deps: CommsOwnerThreadDeps,
 ): Promise<number> {
   const controller = new AbortController();
@@ -183,7 +188,7 @@ export async function watchOwnerThread(
         };
         previousIds = currentIds;
         previousUnavailable = lastUnavailable;
-        console.log(JSON.stringify({
+        const record = {
           ...view,
           messages: fresh,
           receipts: Object.fromEntries(Object.entries(view.receipts).filter(([id]) => freshIds.has(id))),
@@ -196,9 +201,12 @@ export async function watchOwnerThread(
           // sample keeps the view's own null pair.
           omitted: view.matched === null ? null : Math.max(0, view.matched - fresh.length),
           observation,
-        }));
+        };
+        console.log(JSON.stringify(frame === undefined ? record
+          : { ...record, framed: frameOwnerThread(frame, ownerThreadViewLines(record)) }));
       } else {
-        console.log(JSON.stringify(view));
+        console.log(JSON.stringify(frame === undefined ? view
+          : { ...view, framed: frameOwnerThread(frame, ownerThreadViewLines(view)) }));
       }
       if (watch.maxSamples !== undefined && samples + 1 >= watch.maxSamples) break;
       try {
@@ -250,17 +258,14 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
       return 2;
     }
     // --watch streams the view as JSONL snapshots — the same rule every
-    // comms and bus watch applies: it takes no --frame (a frame renders one
-    // bounded page, never a stream), and --new-only/--interval-ms/
-    // --max-samples tune the stream so they are refused without it. The
-    // bounds are the ones `phm comms inbox --watch` publishes.
+    // comms and bus watch applies: --new-only/--interval-ms/--max-samples
+    // tune the stream so they are refused without it, while --frame
+    // decorates every emitted snapshot with the same bounded untrusted
+    // block the single read prints. The bounds are the ones
+    // `phm comms inbox --watch` publishes.
     const watch = args.includes('--watch');
     const newOnly = args.includes('--new-only');
     if (!watch && (newOnly || args.includes('--interval-ms') || args.includes('--max-samples'))) {
-      console.error(THREAD_USAGE);
-      return 2;
-    }
-    if (watch && frame !== undefined) {
       console.error(THREAD_USAGE);
       return 2;
     }
@@ -304,7 +309,7 @@ export async function cmdCommsOwner(args: string[], options = ownerThreadOptions
         }
       : parsed.filter;
     if (watch) {
-      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, deps);
+      return watchOwnerThread(options, limit, filter, { intervalMs, maxSamples, newOnly }, frame, deps);
     }
     const view = readOwnerThread(options, limit, filter);
     const json = args.includes('--json');

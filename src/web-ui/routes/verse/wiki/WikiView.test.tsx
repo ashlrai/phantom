@@ -14,7 +14,7 @@ import { resetVerseUi, getVerseUiState } from '../verse-ui-store.js';
 import { WikiGraphCanvas } from './WikiGraph.js';
 import { WikiView } from './WikiView.js';
 import type { SystemMapResult } from './wiki-queries.js';
-import { requestWikiFocus, resetWikiFocus } from './wiki-focus.js';
+import { requestWikiFocus, resetWikiFocus } from '../section-focus.js';
 import { freshness, githubCitationUrl, jobLine, modelLabel, pageTree, repoForProject } from './wiki-model.js';
 
 const KEY = 'notes-0123456789ab';

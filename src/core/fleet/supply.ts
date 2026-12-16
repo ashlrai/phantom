@@ -1,9 +1,10 @@
 import { execFile, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readdir, readFile, realpath, stat } from 'node:fs/promises';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { binaryCandidates, executableFile, type ProviderBinaryDeps } from '../drive/nodes/provider-binary.js';
+import { toPosixPath } from '../util/posix-path.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -662,7 +663,7 @@ export async function readTodos(root: string): Promise<SupplyCandidate[]> {
       // or FIXME( substring the line pattern requires, so its read is
       // skipped. The traversal itself is unchanged — same order, same
       // candidates.
-      if (markers !== null && !markers.has(relative(root, path).split(sep).join('/'))) continue;
+      if (markers !== null && !markers.has(toPosixPath(relative(root, path)))) continue;
       const text = await readFile(path, 'utf8');
       text.split(/\r?\n/).forEach((line, i) => {
         // The fleet's work-marker convention is the owner-attributed

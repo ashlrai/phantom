@@ -71,8 +71,11 @@ append is best-effort: a journal write failure never changes the command's
 result.
 
 Latest workflow runs are checked against the current head and full checkout SHA in job logs.
-Master evidence queries GitHub Actions by both branch and current commit SHA,
-so a newer run on another branch at the same commit cannot replace a master run.
+Master evidence queries GitHub Actions by both branch and current commit SHA
+and verifies each returned run's own head_branch, so a newer run on another
+branch at the same commit cannot replace a master run. Runs on other branches
+at that SHA are excluded before selecting one run per workflow; if no master
+runs remain, master evidence is unknown.
 Runs of workflows that automate releases and operations rather than check the
 ref's code (`release-please`, `release-prep`, `auto-tag`, `release-train`,
 `full-suite-fixforward`, `ecosystem-stats`, `attest-ci-build`,
@@ -403,7 +406,7 @@ repo-relative or through the same `/<repo>/<repo>/` checkout marker as
 TAP locations, so the group keys on the real source file whose import
 closure decides touched. Helper groups seed their direct data inputs as
 static inputs (authority-surface's toolchain manifests, copy-assets'
-web public assets and toolgraph manifest, build-preparation-builtin's
+web public assets, build-preparation-builtin's
 evaluator entries and trusted preparation sources, build-identity's
 package.json); the release-dependency-inventory script imports compiled
 dist modules so its closure cannot resolve and it uses a closed input

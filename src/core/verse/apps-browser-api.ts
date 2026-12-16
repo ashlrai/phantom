@@ -1,7 +1,7 @@
 /** Safari, the agent browser, on the Apps API family: the same reports as `phm browser --json`. */
 import { readFile } from 'node:fs/promises';
 import { defaultShotFile, runBrowser, type BrowserDeps, type BrowserRequest } from '../browser-control.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 /** GET: open agent tabs and the latest screenshot's time. POST { action: open|shot|close, url? }. */

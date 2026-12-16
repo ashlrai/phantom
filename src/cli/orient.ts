@@ -30,30 +30,43 @@ function printOrientHelp(): void {
   console.log('');
 }
 
+const ORIENT_USAGE = 'ashlr orient [--repo <path>] [--json]';
+
 export async function cmdOrient(args: string[]): Promise<number> {
   const json = args.includes('--json');
   let repo: string | undefined;
+
+  // --json is the M31 agent contract channel: only JSON may reach stdout.
+  const usageError = (message: string): number => {
+    if (json) {
+      process.stdout.write(
+        JSON.stringify({ schemaVersion: 1, error: { code: 'invalid-usage', message } }) + '\n',
+      );
+    } else {
+      process.stderr.write(`error: ${message}\n`);
+      printOrientHelp();
+    }
+    return 2;
+  };
 
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
     if (a === '--json') continue;
     if (a === '--help' || a === '-h' || a === 'help') {
-      printOrientHelp();
+      if (json) process.stdout.write(JSON.stringify({ usage: ORIENT_USAGE }) + '\n');
+      else printOrientHelp();
       return 0;
     }
     if (a === '--repo') {
       const val = args[i + 1];
       if (!val || val.startsWith('--')) {
-        process.stderr.write('error: --repo requires a path\n');
-        return 2;
+        return usageError('--repo requires a path');
       }
       repo = val;
       i++;
       continue;
     }
-    process.stderr.write(`error: unknown argument: ${a}\n`);
-    printOrientHelp();
-    return 2;
+    return usageError(`unknown argument: ${a}`);
   }
 
   const cfg = loadConfig();

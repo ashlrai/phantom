@@ -117,6 +117,22 @@ describe('CLI: ashlr tidy --json', () => {
     expect(/\x1b\[/.test(raw)).toBe(false);
   });
 
+  it('refuses a mistyped flag by name, before planning or moving anything', () => {
+    const result = spawnSync(process.execPath, [cliEntry, 'tidy', '--json', '--aply'], {
+      encoding: 'utf8',
+      cwd: home,
+      env: {
+        ...process.env, HOME: home, USERPROFILE: home,
+        ASHLR_HOME: join(home, '.ashlr'), NO_COLOR: '1', FORCE_COLOR: '0',
+      },
+    });
+    expect(result.status).toBe(2);
+    expect(result.stdout).toBe('');
+    expect(result.stderr).toContain('unknown option: --aply (did you mean --apply?). Run `phm tidy --help`');
+    expect(result.stderr).toContain('Usage: phm tidy [--apply] [--json]');
+    expect(existsSync(join(desktop, 'invoice.pdf'))).toBe(true);
+  });
+
   it('applies the move and emits only the post-apply JSON plan', () => {
     const plan = JSON.parse(runTidy('--apply')) as TidyPlan;
     expect(plan.moves).toEqual([]);

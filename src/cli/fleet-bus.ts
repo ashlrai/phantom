@@ -22,6 +22,7 @@ export const usage = `Usage: phm bus thread create <title> [--peer <id>] [--json
        phm bus task claim|renew|release <task-id> [--peer <id>] [--json]
        phm bus task handoff <task-id> <peer-id> [--peer <id>] [--json]
 
+phm bus post|tail|ack <id> --by is the append-only agent log (phm bus post --help).
 phm fleet bus ... is the same board. phm bus send|inbox|ack is the separate
 durable mailbox (phm bus send --help). --root <abs> and --queue-root <abs>
 override the default private coordination paths. Quote titles and bodies as one

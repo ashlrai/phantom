@@ -2,7 +2,7 @@
 import { APP_ACTIONS, runAppsControl, type AppsControlDeps, type AppsRequest } from '../apps-control.js';
 import { readAppActions, type AppActionsDeps } from '../apps-actions.js';
 import { readMacApps } from '../apps-known.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { defaultHostAppLauncher } from './app-launcher.js';
 import type { ApiModule } from './api-modules.js';
 import { tools } from './verse-mcp-computer.js';

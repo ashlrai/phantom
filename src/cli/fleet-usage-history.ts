@@ -13,7 +13,10 @@ Takes a fresh resource-ledger reading and keeps it in metrics/usage-history.json
 The desktop Resources > Spend down chart shows exactly this, read from GET ${USAGE_HISTORY_ROUTE}[?pool=<name>].
 --json prints fleet.usage-history.v1 {schema,v,generated_at,source_state,pools:[{pool,pace,reason,used_pct,observed_at,
 reset_at,window_start,points,ideal,ideal_pct,resets,runway:{verdict,pace_per_hour,pace_6h_per_hour,runway_hours,hours_to_reset,
-hours_early,unspent_pct,target_pace_per_hour,advice,reason,sentence}}]}. Unknown is null, never 0.`;
+hours_early,unspent_pct,target_pace_per_hour,advice,reason,sentence}}]}. Unknown is null, never 0.
+With --pool, a selection object identifies a requested pool with no matching observation.
+Exit status: 0 when source_state is healthy or missing, 1 when degraded, 2 on a usage error; the report prints either way.
+An explicit pool selection with no matching observation also exits 1.`;
 
 export async function cmdFleetUsageHistory(args: string[],
   read: (pool?: string) => Promise<UsageHistoryV1> = pool => readUsageHistory(pool === undefined ? {} : { pool })): Promise<number> {
@@ -34,7 +37,27 @@ export async function cmdFleetUsageHistory(args: string[],
     else if (arg === '--pool' && pool === undefined && /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/.test(args[i + 1] ?? '')) pool = args[++i]!;
     else return usageFail();
   }
-  const snapshot = sanitizePublicJson(await read(pool)) as UsageHistoryV1;
-  console.log(json ? JSON.stringify(snapshot, null, 2) : usageHistoryText(snapshot, Date.parse(snapshot.generated_at)).join('\n'));
-  return 0;
+  let report: UsageHistoryV1;
+  try {
+    report = await read(pool);
+  } catch {
+    const error = 'Unable to read usage history.';
+    if (json) console.log(JSON.stringify({ schema: USAGE_HISTORY_SCHEMA, error }));
+    else console.error(error);
+    return 1;
+  }
+  const selection = pool !== undefined && !report.pools.some(row => row.pool === pool)
+    ? { pool, matched: false as const }
+    : undefined;
+  const snapshot = sanitizePublicJson(selection ? { ...report, selection } : report) as UsageHistoryV1 & {
+    selection?: { pool: string; matched: false };
+  };
+  if (json) {
+    console.log(JSON.stringify(snapshot, null, 2));
+  } else {
+    const lines = usageHistoryText(snapshot, Date.parse(snapshot.generated_at));
+    if (snapshot.selection) lines.push(`Pool ${snapshot.selection.pool}: unknown (no matching observation).`);
+    console.log(lines.join('\n'));
+  }
+  return snapshot.source_state === 'degraded' || selection ? 1 : 0;
 }

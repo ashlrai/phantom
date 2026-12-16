@@ -1,13 +1,8 @@
 /**
  * routes/verse/fleet/session-guidance-model.ts — narrowing and display text
- * for the per-session guidance read (GET /api/fleet/guidance). Pure: the
- * strategy table and kinds come from the shared core contract.
+ * for the per-session guidance read (GET /api/fleet/guidance).
  */
-import {
-  guidanceKindInfo,
-  type GuidanceAckState,
-  type GuidanceDeliveryKind,
-} from '../../../../core/fleet/session-guidance.js';
+import type { GuidanceAckState, GuidanceDeliveryKind } from '../../../../core/fleet/session-guidance.js';
 
 export interface GuidanceLatest {
   id: string;
@@ -67,11 +62,6 @@ export function guidanceForJob(sessions: readonly GuidanceSessionSummary[], job:
   return sessions.find((session) => session.job === job) ?? null;
 }
 
-/** Row chip text for a stored strategy kind. */
-export function strategyChip(kind: GuidanceDeliveryKind): string {
-  return guidanceKindInfo(kind).label;
-}
-
 /**
  * The ack line a row shows: 'Queued', 'Delivered at turn N', 'Requeued'.
  * A latest entry nulls to '' — nothing to show.
@@ -81,11 +71,4 @@ export function ackLabel(latest: GuidanceLatest | null): string {
   if (latest.state === 'delivered') return latest.turn === null ? 'Delivered' : `Delivered at turn ${latest.turn}`;
   if (latest.state === 'requeued') return latest.requeueTo === null ? 'Requeued' : `Requeued as ${latest.requeueTo}`;
   return 'Queued';
-}
-
-/** Dot color state matching the interject ack dot. */
-export function ackTone(latest: GuidanceLatest | null): 'seen' | 'waiting' | 'unknown' {
-  if (latest === null) return 'unknown';
-  if (latest.state === 'queued') return 'waiting';
-  return 'seen';
 }

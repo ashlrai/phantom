@@ -173,7 +173,7 @@ both operator rates are configured. Old rows are never repriced automatically.
 Regression tests use offline fake clocks and provider metadata. Explicit online
 coding runs use `ashlr benchmark run`; saved report comparison remains offline.
 See [the harness guide](AGENT-HARNESS-EVOLUTION.md) and the
-[recorded local qualification](https://github.com/ashlrai/ashlr-hub/blob/master/benchmarks/local-qualification-2026-10-01.json).
+[recorded local qualification](https://github.com/ashlrai/phantom/blob/master/benchmarks/local-qualification-2026-10-01.json).
 
 ## Standalone included-usage waste projection
 

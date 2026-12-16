@@ -57,7 +57,7 @@ import {
 import type { CloudPrPreview, CloudPrPreviewsResponse } from '../cloud/pr-preview.js';
 import { scrubSecrets } from '../util/scrub.js';
 import type { ApiModule } from '../verse/api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import {
   isNeedsYouItem,
   NEEDS_YOU_TITLE_MAX,

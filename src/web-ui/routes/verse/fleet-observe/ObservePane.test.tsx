@@ -37,7 +37,25 @@ beforeEach(() => { evictAll(); openPane.mockClear(); });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('renders every region from real snapshot data and opens a session log', async () => {
-  stub({ '/api/verse/fleet/runs': runs(), '/api/verse/accounts': accounts, '/api/verse/agent-bus': bus, '/api/verse/fleet/agent-roster': roster });
+  const now = Date.parse('2026-01-10T12:00:00.000Z');
+  vi.spyOn(Date, 'now').mockReturnValue(now);
+  const pendingAt = new Date(now - 12 * 60_000).toISOString();
+  const observe = {
+    schema: 'observe.human.v1',
+    resources: { counts: {}, items: [] },
+    pulls: { repos: [{
+      repo: 'a/b', mergedPerDay: 40, changeFailureRate: null,
+      trend: { mergedPerDay: 'flat', changeFailureRate: 'unknown', days: [{ date: '2026-01-10', merged: 40, changeFailures: null }] },
+    }] },
+    bottlenecks: { top: [] },
+    humans: { stepsRemaining: 2, decisions: [
+      { id: 'fake-approved', at: new Date(now).toISOString(), kind: 'approval', title: 'Example approved request', actor: null, status: 'approved' },
+      { id: 'fake-pending', at: pendingAt, kind: 'decision', title: 'Example pending request', actor: null, status: 'pending' },
+    ] },
+    roster: { sessions: [] },
+    graph: { stages: [] },
+  };
+  stub({ '/api/verse/fleet/runs': runs(), '/api/verse/accounts': accounts, '/api/verse/agent-bus': bus, '/api/verse/fleet/agent-roster': roster, '/api/verse/observe': observe });
   render(<ObservePane {...props} />);
   const sessions = await screen.findByRole('region', { name: 'Sessions' });
   expect(within(sessions).getByText('4,200')).toBeInTheDocument();
@@ -49,6 +67,18 @@ it('renders every region from real snapshot data and opens a session log', async
   const agents = await screen.findByRole('region', { name: 'All agents' });
   expect(within(agents).getByText('devin-cloud-1')).toBeInTheDocument();
   expect(within(agents).getByText(/devin-desktop: unknown/)).toBeInTheDocument();
+  const headlines = within(await screen.findByRole('region', { name: 'Headlines' }));
+  expect(headlines.getByTitle('2026-01-10: 40 merged')).toHaveStyle({ height: '36px' });
+  const humanSteps = within(await screen.findByRole('region', { name: 'Human steps' }));
+  expect(humanSteps.getByText('1 waiting on you')).toBeInTheDocument();
+  expect(humanSteps.getByText('2 steps remaining')).toBeInTheDocument();
+  const decisions = humanSteps.getAllByRole('listitem');
+  expect(decisions.map((row) => row.textContent)).toEqual([
+    'decision Example pending request (pending) · 12m ago Answer',
+    'approval Example approved request (approved) · just now',
+  ]);
+  expect(decisions[0]).toHaveAttribute('title', pendingAt);
+  expect(decisions[0]).toHaveAttribute('data-pending', 'true');
   fireEvent.click(screen.getByRole('button', { name: 'Open log for job-alpha' }));
   expect(openPane).toHaveBeenCalledWith('worker-log');
 });

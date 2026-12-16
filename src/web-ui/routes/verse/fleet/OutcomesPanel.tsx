@@ -5,6 +5,8 @@ import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { SurfaceActions } from '../command/actions.js';
 import { usePollWhileVisible } from '../shell/section-visibility.js';
 import { describeOutcomeFailure } from './outcome-failure-model.js';
+import { outcomeTellPrefill } from './outcome-tell.js';
+import { openInterjectDialog } from './interject-dialog-store.js';
 import { outcomesQuery, writeOutcome } from './outcomes-queries.js';
 import type { OutcomeScope, OutcomeStatus, OutcomeView } from './outcomes-types.js';
 import { ENGINE_LABEL, isVerseEngine } from '../verse-model.js';
@@ -48,6 +50,7 @@ function FailureSummary({ outcome }: { outcome: OutcomeView }) {
       {failure.moreFailed ? <li>+{failure.moreFailed} more</li> : null}
     </ul> : null}
     <p className={styles.note}>{failure.nextStep}</p>
+    <Button size="sm" variant="ghost" onClick={() => openInterjectDialog({ prefill: outcomeTellPrefill(outcome) })}>Tell the leaders</Button>
   </div>;
 }
 

@@ -9,7 +9,9 @@ other's fleet activity attributed by owner.
 
 Run `phm team view --team <id>` for member roles, recent presence, claims,
 open handoffs and pending approvals. The view also explains shared context
-and the next setup action. `--json` retains the raw team-state schema.
+and a three-line setup checklist (human owner/admin, linked repo, agent) that
+ends in one `Next:` command. `--json` returns the raw team state plus the same
+checklist as `setup` (`complete`, `humans`, `agents`, `steps`, `next`).
 
 | Role | Responsibility |
 | --- | --- |
@@ -494,4 +496,3 @@ touch the live working tree. All mutations flow through the inbox.
 | `src/core/fleet/pulse-export.ts` | OTLP span export + `ashlr.fleet.owner` stamping |
 | `src/core/types.ts:L240–268` | `cfg.pulse` and `cfg.user` type definitions |
 | `docs/PULSE-BRIDGE.md` | Full `ashlr pulse connect` reference (M62) |
-| `docs/SPEC-V3-TEAM.md` | Multi-machine architecture spec |

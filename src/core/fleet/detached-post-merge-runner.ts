@@ -16,7 +16,6 @@ import {
   realpathSync,
   rmdirSync,
   statSync,
-  type BigIntStats,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
@@ -34,6 +33,7 @@ import {
   type VerifyFailureCategory,
 } from '../run/verify-commands.js';
 import type { ImmutablePrivateRecordWriteDisposition } from '../util/immutable-private-record-store.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const GIT_SHA_RE = /^[a-f0-9]{40}$/;
 const MAX_GIT_OUTPUT_BYTES = 4 * 1024 * 1024;
@@ -179,7 +179,11 @@ function git(cwd: string, args: readonly string[]): GitResult {
       shell: false,
       windowsHide: true,
     });
-    observe(run.status === 0 ? undefined : run.stderr);
+    observe({
+      stderr: run.status === 0 ? undefined : run.stderr,
+      timedOut: (run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT',
+      retries: args[0] === 'fetch' && (run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' ? 1 : null,
+    });
     return {
       ok: run.status === 0 && run.error === undefined,
       status: run.status ?? -1,
@@ -196,14 +200,11 @@ function nestedWithin(parent: string, child: string): boolean {
     !nested.startsWith(`..${sep}`) && !isAbsolute(nested);
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function privateDirectoryIdentity(path: string): DirectoryIdentity | null {
   try {
     const stat = lstatSync(path, { bigint: true });
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat) ||
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid) ||
       (process.platform !== 'win32' && (stat.mode & 0o077n) !== 0n)) return null;
     return { path: resolve(path), dev: stat.dev, ino: stat.ino, uid: stat.uid };
   } catch {
@@ -222,7 +223,7 @@ function canonicalRepo(repo: string): string | null {
   try {
     const lexical = resolve(repo);
     const stat = lstatSync(lexical, { bigint: true });
-    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat)) return null;
+    if (!stat.isDirectory() || stat.isSymbolicLink() || !ownedByCurrentUser(stat.uid)) return null;
     const physical = realpathSync.native(lexical);
     const top = git(physical, ['rev-parse', '--path-format=absolute', '--show-toplevel']);
     if (!top.ok || realpathSync.native(top.stdout) !== physical) return null;
@@ -325,7 +326,7 @@ function safeCleanup(
       realpathSync.native(worktreePath) !== expectedWorktree) return 'failed';
     const worktreeStat = lstatSync(worktreePath, { bigint: true });
     if (!worktreeStat.isDirectory() || worktreeStat.isSymbolicLink() ||
-      !ownedByCurrentUser(worktreeStat)) return 'failed';
+      !ownedByCurrentUser(worktreeStat.uid)) return 'failed';
   } catch {
     return 'failed';
   }

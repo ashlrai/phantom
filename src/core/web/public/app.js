@@ -476,16 +476,6 @@ function updateTokenIndicator() {
 // HTML escaping (for untrusted diff text rendered in <pre>)
 // ---------------------------------------------------------------------------
 
-function escapeHtml(s) {
-  if (typeof s !== 'string') return '';
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 // ---------------------------------------------------------------------------
 // EventSource — live updates
 // ---------------------------------------------------------------------------

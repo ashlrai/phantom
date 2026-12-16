@@ -264,3 +264,90 @@ describe('fleet-board push', () => {
     expect(reads.runs + reads.swarms).toBe(0);
   });
 });
+
+describe('shared /api/events poll (sse-poll-hub)', () => {
+  function countingReader() {
+    const counts: Record<string, number> = {};
+    let daemonTick = 0;
+    const reader = {
+      read: vi.fn(async (kind: string) => {
+        counts[kind] = (counts[kind] ?? 0) + 1;
+        switch (kind) {
+          case 'runs': case 'swarms': case 'proposals': return [];
+          case 'snapshot': return { generatedAt: '2026-12-16T00:00:00.000Z', inbox: { pending: 0 } };
+          case 'daemon-observation': return { running: true, lastTickAt: `tick-${daemonTick}`, ticks: [], observedAt: new Date().toISOString() };
+          default: return null;
+        }
+      }),
+      invalidate: async () => {},
+      close: async () => {},
+    };
+    return { reader: reader as unknown as ReadProjectionReader, counts, bumpDaemon: () => { daemonTick++; } };
+  }
+
+  async function openClients(n: number, reader: ReadProjectionReader) {
+    const clients = Array.from({ length: n }, () => makeSseRes());
+    for (const c of clients) {
+      await api.handleApi(makeReq('/api/events'), c.res, cfg, {
+        token: 't', allowDispatch: false, readSession: session, readProjections: reader,
+      });
+    }
+    return clients;
+  }
+
+  it('five clients cost the same upstream reads as one, and an idle server stops reading', async () => {
+    vi.useFakeTimers();
+    try {
+      const one = countingReader();
+      await openClients(1, one.reader);
+      await vi.advanceTimersByTimeAsync(60_000);
+      api.drainSseConnections();
+      const oneClientReads = one.counts['daemon-observation']!;
+
+      const five = countingReader();
+      const clients = await openClients(5, five.reader);
+      await vi.advanceTimersByTimeAsync(60_000);
+      // At most one extra poll: clients that join mid-poll coalesce into one rerun.
+      expect(five.counts['daemon-observation']).toBeLessThanOrEqual(oneClientReads + 1);
+      // Nothing changed for a minute: the poll backed off far below 1.5 s ticks (40).
+      expect(five.counts['daemon-observation']).toBeLessThan(12);
+      for (const c of clients) expect(c.events().filter((e) => e === 'snapshot')).not.toHaveLength(0);
+
+      api.drainSseConnections();
+      const atDrain = { ...five.counts };
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(five.counts).toEqual(atDrain);
+    } finally { api.drainSseConnections(); vi.useRealTimers(); }
+  });
+
+  it('sends a changed frame to every client and does not repeat unchanged ones every tick', async () => {
+    vi.useFakeTimers();
+    try {
+      const r = countingReader();
+      const clients = await openClients(3, r.reader);
+      await vi.advanceTimersByTimeAsync(0);
+      const daemonFrames = () => clients.map((c) => c.events().filter((e) => e === 'daemon').length);
+      expect(daemonFrames()).toEqual([1, 1, 1]);
+      // observedAt moves on every read; that alone is not a change.
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(daemonFrames()).toEqual([1, 1, 1]);
+      // A real daemon tick reaches every client within one backed-off poll.
+      r.bumpDaemon();
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(daemonFrames()).toEqual([2, 2, 2]);
+    } finally { api.drainSseConnections(); vi.useRealTimers(); }
+  });
+
+  it('an authenticated mutation drops the idle backoff for open streams', async () => {
+    vi.useFakeTimers();
+    try {
+      const r = countingReader();
+      await openClients(2, r.reader);
+      await vi.advanceTimersByTimeAsync(60_000); // backed off to the 12 s ceiling
+      const before = r.counts['daemon-observation']!;
+      api.invalidateWebReadCaches(cfg);
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(r.counts['daemon-observation']).toBe(before + 1);
+    } finally { api.drainSseConnections(); vi.useRealTimers(); }
+  });
+});

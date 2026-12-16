@@ -265,8 +265,8 @@ Acceptance: a routing experiment is reproducible from pinned inputs, its impact
 and exclusions can be inspected, rollback restores the prior approved behavior,
 and malformed/missing learning receipts leave ordinary routing available.
 Reuse verified outcome/production labels rather than counting task volume as
-success. The [efficiency roadmap](EFFICIENCY-ROADMAP.md) separates measured local
-changes from hosted and installed performance; use that same evidence standard.
+success. Separate measured local changes from hosted and installed performance, and
+hold both to the same evidence standard.
 
 ## Release autonomy: reuse the current channels and qualify generic targets
 

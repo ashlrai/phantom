@@ -89,7 +89,7 @@ fn about_item<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<PredefinedMenuIte
             AboutMetadataBuilder::new()
                 .name(Some("Phantom"))
                 .version(Some(env!("CARGO_PKG_VERSION")))
-                .copyright(Some("Copyright © 2024 Mason Wyatt / Evero Consulting"))
+                .copyright(Some("Copyright © 2026 AshlrAI, Inc."))
                 .build(),
         ),
     )

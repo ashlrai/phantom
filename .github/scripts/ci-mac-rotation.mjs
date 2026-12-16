@@ -11,10 +11,15 @@ import { fileURLToPath } from 'node:url';
 
 export const SLICES = 7;
 const RELEASE_TAG = /^(?:v|desktop-v)\d/;
+const SETUP_ACCEPTANCE = 'test/resource-engineering-setup-acceptance.test.ts';
+const LEDGER_SUITE = 'test/m342.dispatch-production-ledger.test.ts';
 // Measured macOS seconds per isolated case, copied from test-ci-sharded.mjs;
-// a case missing here (a newly isolated suite) is weighed at 120s.
+// resource-engineering-setup-acceptance.test.ts (473s total) is split across
+// its two symmetric registrationScope cases so no single daily slice holds both.
+// A case missing here (a newly isolated suite) is weighed at 120s.
 const ISOLATED_SECONDS = {
-  'test/resource-engineering-setup-acceptance.test.ts': 473,
+  'setup default': 237,
+  'setup scoped': 236,
   'test/resource-engineering-successor-acceptance.test.ts': 172,
   'test/universe-firm-engineering-control.test.ts': 157,
   'test/resource-engineering-supervisor-admission-acceptance.test.ts': 133,
@@ -39,14 +44,27 @@ export function selectSlice({ eventName, input, now, releaseTags }) {
   return null;
 }
 
-/** The isolated cases exactly as test-ci-sharded.mjs runs them. */
+/** The isolated cases as daily rotation runs them (setup acceptance split by registrationScope). */
 export async function isolatedCases(root) {
   // Loaded lazily: the plan step runs before npm ci.
   const { isolatedScope } = await import('../../scripts/hosted-build-artifact.mjs');
   const { suites, marker } = isolatedScope(root);
-  return [...suites.map((file) => ({ file, label: file })),
+  const cases = [];
+  for (const file of suites) {
+    if (file === SETUP_ACCEPTANCE) {
+      cases.push(
+        { file, filter: 'actual CLI checks without effects', label: 'setup default' },
+        { file, filter: 'actual CLI scoped registration:', label: 'setup scoped' },
+      );
+    } else {
+      cases.push({ file, label: file });
+    }
+  }
+  cases.push(
     { file: marker, filter: 'automatic seed measurement: false', label: 'campaign false' },
-    { file: marker, filter: 'automatic seed measurement: true', label: 'campaign true' }];
+    { file: marker, filter: 'automatic seed measurement: true', label: 'campaign true' },
+  );
+  return cases;
 }
 
 /** Longest-first greedy split of the isolated cases into seven slices. */
@@ -106,9 +124,28 @@ async function runSlice(root, kind, sliceInput) {
   }
   if (kind !== 'isolated') throw new Error('Usage: run general|isolated');
   const bin = isolatedSlices(cases)[slice];
-  for (const c of bin.cases) {
+  const runCase = (c) => {
     console.error(`[mac-rotation] isolated ${c.label}`);
-    const code = await run(runner, [c.file, ...(c.filter ? ['-t', c.filter] : []), '--maxWorkers=1', '--fileParallelism=false', '--bail=1'], env);
+    return run(runner, [c.file, ...(c.filter ? ['-t', c.filter] : []), '--maxWorkers=1', '--fileParallelism=false', '--bail=1'], env);
+  };
+  // Mirror test-ci-sharded.mjs: paired isolated cases run two at a time (each
+  // in its own fresh HOME with one worker), and the capacity ledger runs solo.
+  const paired = bin.cases.filter((c) => c.file !== LEDGER_SUITE);
+  const serial = bin.cases.filter((c) => c.file === LEDGER_SUITE);
+  let next = 0;
+  let failed = 0;
+  const worker = async () => {
+    while (failed === 0) {
+      const index = next++;
+      if (index >= paired.length) return;
+      const code = await runCase(paired[index]);
+      if (code !== 0 && failed === 0) failed = code;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, paired.length) }, worker));
+  if (failed !== 0) return failed;
+  for (const c of serial) {
+    const code = await runCase(c);
     if (code !== 0) return code;
   }
   return 0;

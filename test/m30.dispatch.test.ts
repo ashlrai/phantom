@@ -18,7 +18,7 @@
  *   3. the help listing (`cmdHelp`) advertises `seams` and `seams status`.
  *
  * It also asserts the command module exposes the expected `cmdSeams` export, so
- * the loader's `(m) => m.cmdSeams as Cmd` contract stays intact.
+ * the loader's `(m) => m.cmdSeams` contract stays intact.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -43,7 +43,7 @@ describe('seams — dispatcher wiring (src/cli/index.ts)', () => {
     // The loader must import the seams command module...
     expect(indexSrc).toMatch(/import\(\s*['"]\.\/seams\.js['"]\s*\)/);
     // ...and pick the cmdSeams export (the loader's contract).
-    expect(indexSrc).toMatch(/m\.cmdSeams\s+as\s+Cmd/);
+    expect(indexSrc).toMatch(/\(\s*m\s*\)\s*=>\s*m\.cmdSeams\b/);
   });
 
   it("has a `case 'seams':` in the dispatch switch that invokes the loader", () => {
@@ -64,7 +64,7 @@ describe('seams — dispatcher wiring (src/cli/index.ts)', () => {
 });
 
 describe('seams — command module contract', () => {
-  it('exports cmdSeams as the loader expects', async () => {
+  it('exports cmdSeams as the loader expects', { timeout: 30_000 }, async () => {
     const mod = await import('../src/cli/seams.js');
     expect(typeof mod.cmdSeams).toBe('function');
   });

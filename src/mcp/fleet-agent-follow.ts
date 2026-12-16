@@ -14,7 +14,7 @@ import {
   parseAgentBusFollowArgs, readAgentBusFollow,
 } from '../core/agents/bus-follow-mcp.js';
 import type {
-  AgentBusFollowArgs, AgentBusFollowDeps, AgentBusFollowOutcome, AgentBusFollowReport,
+  AgentBusFollowArgs, AgentBusFollowDeps, AgentBusFollowReport,
 } from '../core/agents/bus-follow-mcp.js';
 
 export const MAX_FLEET_AGENT_FOLLOW_MS = AGENT_BUS_FOLLOW_MAX_MS;
@@ -22,7 +22,6 @@ export const MAX_FLEET_AGENT_FOLLOW_RECORDS = AGENT_BUS_FOLLOW_MAX_RECORDS;
 
 export type FleetAgentFollowArgs = AgentBusFollowArgs;
 export type FleetAgentFollowDeps = AgentBusFollowDeps;
-export type FleetAgentFollowOutcome = AgentBusFollowOutcome;
 export type FleetAgentFollowResult = AgentBusFollowReport;
 
 /** Validate MCP arguments into the shared bounded follow — the shared core parser. */

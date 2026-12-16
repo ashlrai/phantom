@@ -754,6 +754,7 @@ import {
 } from '../core/router/outcomes.js';
 import {
   foldExperimentArms,
+  formatExperimentArmReview,
   type ExperimentArmTally,
 } from '../core/router/experiment-arms.js';
 import {
@@ -2574,6 +2575,7 @@ function armLine(a: ExperimentArmTally): string {
     `ci_first_pass=${a.ci_first_pass_rate === null ? 'unknown' : `${a.ci_first_pass_rate} (${a.ci_first_pass_known} known)`}`,
     `cost_usd_mean=${text(a.cost_usd_mean)}`,
     `wall_s_mean=${text(a.wall_s_mean)}`,
+    formatExperimentArmReview(a),
   ].join(' ');
 }
 
