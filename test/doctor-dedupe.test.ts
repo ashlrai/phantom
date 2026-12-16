@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { defaultConfig } from '../src/core/config.js';
 import { evalBudget } from '../src/core/observability/budget-alert.js';
@@ -65,7 +65,7 @@ beforeEach(() => {
 
 describe('doctor invocation snapshots', () => {
   it('suggests upgrading the Codex CLI when collection reports an old App Server', async () => {
-    const runsDir = await mkdtemp(join(tmpdir(), 'phantom-doctor-reset-bank-'));
+    const runsDir = await mkdtemp(join(homedir(), 'phantom-doctor-reset-bank-'));
     const prior = process.env.ASHLR_RUNS_DIR;
     process.env.ASHLR_RUNS_DIR = runsDir;
     try {
