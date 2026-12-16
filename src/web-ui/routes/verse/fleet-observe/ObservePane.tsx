@@ -30,6 +30,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { incidentWhenText } from './incident-when.js';
 import { laneRows } from './lane-rows.js';
 import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
@@ -193,8 +194,14 @@ export function ObservePane({ visible, host }: PaneProps) {
           {job ? <button type="button" className={styles.job} aria-label={`Open log for ${job}`} onClick={() => openJob(job)}>Open log</button> : null}
         </li>)}
         {held.map((text) => <li key={text} className={styles.row} data-tone="danger"><span className={styles.text}>{text}</span></li>)}
-        {incidents.slice(0, LIST_ROW_LIMIT).map((i) => <li key={i.id} className={styles.row} data-tone="danger"><span className={styles.text}>{i.text}</span>
-          {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}</li>)}
+        {incidents.slice(0, LIST_ROW_LIMIT).map((i) => {
+          const when = incidentWhenText(i.at, nowMs);
+          return <li key={i.id} className={styles.row} data-tone="danger">
+            {when ? <span className={styles.meta} title={when.title}>{when.text}</span> : null}
+            <span className={styles.text}>{i.text}</span>
+            {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}
+          </li>;
+        })}
       </ul>}
       {incidentOverflow !== null ? <p className={styles.meta}>{incidentOverflow}</p> : null}
     </section>
