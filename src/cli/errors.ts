@@ -58,8 +58,20 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'EEXIST':
     case 'ENOTEMPTY':
       return { why: `the target already exists${target}.`, fix: 'Choose a new name or remove the old one (check with `ls -la`), then retry.' };
-    case 'EADDRINUSE':
-      return { why: 'another process is already listening on that port.', fix: 'Find it with `lsof -i :<port>` or pass a different `--port`.' };
+    case 'EADDRINUSE': {
+      const port = /:(\d{2,5})\s*$/.exec(message)?.[1];
+      return { why: `another process is already listening on ${port ? `port ${port}` : 'that port'}.`,
+        fix: `Find it with \`lsof -i :${port ?? '<port>'}\` or pass a different \`--port\`.` };
+    }
+    case 'ERR_PARSE_ARGS_UNKNOWN_OPTION':
+    case 'ERR_PARSE_ARGS_INVALID_OPTION_VALUE':
+    case 'ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL':
+      return { why: 'a flag or argument was not recognised or is missing its value.', fix: 'See the accepted flags with `phm <command> --help`, then retry.' };
+    case 'ERR_INVALID_ARG_TYPE':
+      if (/"(?:path|file|filename)" argument[^]*Received undefined/.test(message)) {
+        return { why: 'a required path argument was not given.', fix: 'Pass it explicitly, e.g. `phm <command> path/to/file` (`phm <command> --help` lists arguments).' };
+      }
+      break;
     case 'ECONNREFUSED':
       return { why: 'nothing is accepting connections at that address.', fix: 'Start the service, or run `phm doctor` to see which endpoint is down.' };
     case 'ENOTFOUND':
@@ -106,10 +118,35 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     return { why: 'a JSON file Phantom reads is malformed.',
       fix: 'Open the file named above, fix or delete it (Phantom recreates defaults), then run `phm doctor`.' };
   }
-  if (/not a git repository/i.test(message)) {
-    return { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' };
-  }
-  return null;
+  return explainMessage(message);
+}
+
+/** Message-shaped failures (git, HTTP, SQLite) that carry no errno code. First match wins. */
+const MESSAGE_HINTS: Array<[RegExp, { why: string; fix: string }]> = [
+  [/not a git repository/i, { why: 'the current folder is not inside a git repository.', fix: 'Run `cd <your-repo>` or `git init`, then retry.' }],
+  [/index\.lock['"]?:? File exists|Unable to create '[^']*index\.lock'/i,
+    { why: 'another git process is running here, or one crashed and left a lock file.',
+      fix: 'Make sure no git command is running, then delete the lock with `rm -f .git/index.lock` and retry.' }],
+  [/Permission denied \(publickey\)|Authentication failed|could not read Username|Invalid username or password/i,
+    { why: 'git could not authenticate to the remote.', fix: 'Run `gh auth login` (HTTPS) or `ssh -T git@github.com` (SSH) to check your credentials, then retry.' }],
+  [/Could not resolve host/i, { why: 'git could not reach the remote host (offline, DNS or VPN).', fix: 'Check your network with `ping -c1 github.com`, then retry.' }],
+  [/non-fast-forward|Updates were rejected|failed to push some refs/i,
+    { why: 'the remote branch has commits your local branch lacks.', fix: 'Run `git pull --rebase`, resolve any conflicts, then push again.' }],
+  [/Your local changes to the following files would be overwritten|cannot (?:pull|rebase|checkout)[^\n]*(?:unstaged|uncommitted)|Please commit your changes or stash them/i,
+    { why: 'the working tree has uncommitted changes that would be overwritten.', fix: 'Run `git status`, then commit them or `git stash push -u -m phm-wip`, and retry.' }],
+  [/\b401\b[^\n]*(?:unauthori[sz]ed|invalid|expired)|\b(?:HTTP|status)[ :]+401\b|invalid x-api-key|Bad credentials/i,
+    { why: 'the service rejected your credentials (missing, wrong or expired).', fix: 'Re-authenticate with `phm doctor` to see which key is missing, then re-add it (for GitHub: `gh auth login`).' }],
+  [/\b403\b[^\n]*forbidden|\b(?:HTTP|status)[ :]+403\b/i,
+    { why: 'your credentials are valid but lack permission for this resource.', fix: 'Check the token scopes (GitHub: `gh auth status`), or ask the owner for access.' }],
+  [/\b429\b[^\n]*(?:too many|rate)|\b(?:HTTP|status)[ :]+429\b|rate limit(?:ed| exceeded)/i,
+    { why: 'the service is rate limiting requests.', fix: 'Wait a minute and retry; `phm doctor` shows which provider is throttled.' }],
+  [/\b(?:HTTP|status)[ :]+5\d\d\b|\b5\d\d\b[^\n]*(?:bad gateway|service unavailable|gateway time-?out|internal server error)/i,
+    { why: 'the remote service had a temporary failure.', fix: 'Retry in a minute; if it persists check the provider status page and run `phm doctor`.' }],
+  [/database is locked|SQLITE_BUSY/i, { why: 'the local database is locked by another Phantom process.', fix: 'Wait a few seconds and retry, or stop the other run with `phm daemon stop`.' }],
+];
+
+function explainMessage(message: string): { why: string; fix: string } | null {
+  return MESSAGE_HINTS.find(([re]) => re.test(message))?.[1] ?? null;
 }
 
 export function cliErrorMessage(error: unknown): string {
