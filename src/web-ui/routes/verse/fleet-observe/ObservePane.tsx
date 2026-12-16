@@ -40,6 +40,7 @@ import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster
 import { quotaEmptyText } from './quota-empty.js';
 import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
+import { isBlockedRow, rosterSummary } from './roster-summary.js';
 import { sessionEtaText } from './session-eta.js';
 import { snapshotFreshness } from './snapshot-freshness.js';
 import { stuckIncidents } from './stuck-incidents.js';
@@ -151,9 +152,10 @@ export function ObservePane({ visible, host }: PaneProps) {
     <section className={styles.region} aria-label="All agents">
       <h3 className={styles.title}>All agents</h3>
       {roster === null ? <p className={styles.quiet}>{rosterQuery.status === 'error' || rosterQuery.status === 'success' ? 'The agent roster could not be read.' : 'Reading the agent roster.'}</p> : <>
+        {roster.rows.length > 0 ? <p className={styles.meta} role="status">{rosterSummary(roster.rows).text}</p> : null}
         {roster.rows.length === 0 ? <p className={styles.quiet}>No known sessions.</p> : <table className={styles.table}>
           <thead><tr><th>Provider</th><th>Session</th><th>State</th><th>Last active</th><th>Owner</th><th className={styles.num}>Claims</th><th>Blockers</th></tr></thead>
-          <tbody>{sortByLastActive(roster.rows).map((row) => <tr key={`${row.provider}:${row.sessionId}`}>
+          <tbody>{sortByLastActive(roster.rows).map((row) => <tr key={`${row.provider}:${row.sessionId}`} data-tone={isBlockedRow(row) ? 'warn' : undefined}>
             <td>{row.provider}</td>
             <td>{row.sessionId}{row.title ? <span className={styles.meta}>{row.title}</span> : null}</td>
             <td>{row.state}</td>
