@@ -590,6 +590,7 @@ describe('fresh public facts are data, not saved release authority', () => {
   const V4_SHA = 'e3a91a3b32ba49bfbd2019aad65c9b63ba3450c0f732f38547575b176ae2e258';
   const ISOLATED_SPLIT_SHA = '7a48de8d9469e06d857a50e945a3172be097afbc2dae677c1e05a0bab2d9df8a';
   const OS_GATE_SCHEDULE_SHA = 'e459469702b6601dff88f289daaacae1a490e091c0a028d6f7e3eb338e281865';
+  const COMBINER_RERUN_SHA = 'eb9adef964d7e4c0856ad44fe67d9f59e0c1c66366829594866a78c76e3c7309';
   const v4Fixture = (): Buffer => readFileSync(join(process.cwd(), 'test/fixtures/release-public-facts/ci-v4.0.0-e3a91a3b.yml'));
   // The full v4.0.0 run inventory: the 24-job complete inventory plus every other ci.yml job, skipped.
   function withV4Jobs(endpoint: string, raw: unknown, drop: readonly string[] = []): unknown {
@@ -625,7 +626,7 @@ describe('fresh public facts are data, not saved release authority', () => {
     for (const name of ['Secret-shape scan', 'Secret scan (diff)', 'Merge Gate', ...RELEASE_CI_JOBS]) expect(pinned).toContain(name);
     expect(pinned.some(name => name.includes('*') || name.includes('${'))).toBe(false);
     // Older pins are not in the map and keep their exact derived 24-name inventory.
-    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA]);
+    expect([...CI_JOB_INVENTORY_BY_WORKFLOW_SHA256.keys()]).toEqual([V4_SHA, ISOLATED_SPLIT_SHA, OS_GATE_SCHEDULE_SHA, COMBINER_RERUN_SHA]);
   });
   it('refuses the old 24-name inventory and any missing job for the v4.0.0 pin', async () => {
     const old = fixtureReader((endpoint, raw) => withMergeGateJobs(endpoint, raw, false, true), { workflowBytes: v4Fixture() });
