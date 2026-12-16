@@ -443,7 +443,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
     }
 
     // Human-readable summary — load body for section listing
-    const loaded = store.loadSpec(artifact.id);
+    const loaded = store.loadSpec(artifact.id, parsed.project);
     if (loaded) {
       printSpecSummary(loaded.meta, loaded.body);
     } else {
@@ -550,7 +550,7 @@ export async function cmdSpec(args: string[]): Promise<number> {
       return 0;
     }
 
-    const loaded = store.loadSpec(artifact.id);
+    const loaded = store.loadSpec(artifact.id, parsed.project);
     if (loaded) {
       printSpecSummary(loaded.meta, loaded.body);
     } else {
