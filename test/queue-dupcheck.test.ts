@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { cmdQueueDupcheck } from '../src/cli/queue-dupcheck.js';
 import {
-  DUPCHECK_SCHEMA, commandNouns, dupcheckGoalText, dupcheckJob, panelNouns, readMergedJobs, referenceCommands, type DupcheckSources,
+  DUPCHECK_SCHEMA, commandNouns, dupcheckGoalText, dupcheckJob, panelNouns, readMergedJobs, readQueuedJobs, referenceCommands, type DupcheckSources,
 } from '../src/core/queue/dupcheck.js';
 
 const help = [
@@ -17,6 +17,7 @@ const sources = (over: Partial<DupcheckSources> = {}): DupcheckSources => ({
   panes: ['approvals'],
   fileExists: p => p === 'src/cli/shipped.ts',
   merged: [],
+  queued: [],
   gaps: [],
   ...over,
 });
@@ -62,6 +63,20 @@ describe('queue dupcheck', () => {
     expect(sameId.verdict).toBe('likely_done');
   });
 
+  it('marks queued duplicate work before dispatch and keeps distinct tasks launchable', () => {
+    const duplicate = dupcheckGoalText(task('Add `phm queue dupcheck`.'), sources({ queued: [{ jobId: 'RQ-QUEUED', title: 'Add `phm queue dupcheck`.' }] }));
+    expect(duplicate.verdict).toBe('duplicate');
+    expect(duplicate.summary).toContain('RQ-QUEUED');
+    expect(duplicate.evidence.at(-1)).toMatchObject({ type: 'queued', ref: 'RQ-QUEUED' });
+
+    const semantic = dupcheckGoalText(task('Add a focused queue dupcheck command for job ids.'), sources({ queued: [{ jobId: 'RQ-SEM', title: 'Add queue dupcheck command for job ids.' }] }));
+    expect(semantic.verdict).toBe('duplicate');
+    expect(semantic.summary).toContain('same work');
+
+    const distinct = dupcheckGoalText(task('Add `phm queue digests`.'), sources({ queued: [{ jobId: 'RQ-QUEUED', title: 'Add `phm queue dupcheck`.' }] }));
+    expect(distinct.verdict).toBe('new');
+  });
+
   it('checks panels and keeps gaps visible', () => {
     const r = dupcheckGoalText(task('Add an Approvals panel and a Costs panel.'), sources({ gaps: ['jobs ledger unreadable'] }));
     expect(r.verdict).toBe('partial');
@@ -75,7 +90,7 @@ describe('queue dupcheck', () => {
     expect(rows).toEqual([expect.objectContaining({ name: 'phm queue top|lane|drop <id>', text: 'Steer a job.' })]);
   });
 
-  it('reads a prompt file and the 7-day job records from disk', async () => {
+  it('reads a prompt file, queued prompts, and the 7-day job records from disk', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dupcheck-'));
     await mkdir(join(dir, 'metrics'), { recursive: true });
     await mkdir(join(dir, 'queue'), { recursive: true });
@@ -86,12 +101,18 @@ describe('queue dupcheck', () => {
       'not json merge',
     ].join('\n'));
     const prompt = join(dir, 'p.md');
+    const queuedPrompt = join(dir, 'queued.md');
     await writeFile(prompt, task('Add `phm queue dupcheck`.'));
-    const r = await dupcheckJob(prompt, { root: dir, runsDir: dir, now, help });
+    await writeFile(queuedPrompt, task('Add `phm queue digests`.'));
+    const r = await dupcheckJob(prompt, { root: dir, runsDir: dir, now, help, queued: [] });
     expect(r.verdict).toBe('likely_done');
     expect(r.evidence.filter(e => e.type === 'merged').map(e => e.ref)).toEqual(['PR #9']);
-    await writeFile(join(dir, 'queue/ready.tsv'), `RQ-TEST1\tphantom\tclaude\twork\t${prompt}\n`);
-    expect((await dupcheckJob('RQ-TEST1', { root: dir, runsDir: dir, now, help })).source).toEqual({ kind: 'job', id: 'RQ-TEST1' });
+    await writeFile(join(dir, 'queue/ready.tsv'), `RQ-TEST1\tphantom\tclaude\twork\t${prompt}\nRQ-QUEUED\tphantom\tclaude\twork\t${queuedPrompt}\n`);
+    expect((await dupcheckJob('RQ-TEST1', { root: dir, runsDir: dir, now, help, queued: [] })).source).toEqual({ kind: 'job', id: 'RQ-TEST1' });
+    expect(await readQueuedJobs(dir)).toEqual([
+      { jobId: 'RQ-TEST1', title: 'Add `phm queue dupcheck`.' },
+      { jobId: 'RQ-QUEUED', title: 'Add `phm queue digests`.' },
+    ]);
     await expect(dupcheckJob('RQ-MISSING', { root: dir, runsDir: dir, help })).rejects.toThrow('not in the queue');
   });
 
