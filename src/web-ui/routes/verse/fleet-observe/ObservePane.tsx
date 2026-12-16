@@ -30,6 +30,7 @@ import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
 import { gaugeMetaText } from './gauge-meta.js';
+import { laneRows } from './lane-rows.js';
 import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
 import { heldIncidents, readComms, readGauges, readLanes, readMerges, readRoster, readSessions } from './observe-model.js';
@@ -66,6 +67,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   const nowMs = Date.now();
   const sessions = useMemo(() => readSessions(snapshot), [snapshot]);
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
+  const rows = useMemo(() => laneRows(lanes), [lanes]);
   const merges = useMemo(() => readMerges(snapshot), [snapshot]);
   const marked = useMemo(() => markReverts(merges), [merges]);
   const revertText = revertCountText(marked);
@@ -112,6 +114,19 @@ export function ObservePane({ visible, host }: PaneProps) {
             <td className={styles.num}>{formatCount(s.laneTokensLastHour)}</td>
           </tr>;
         })}</tbody>
+      </table>}
+    </section>
+
+    <section className={styles.region} aria-label="Lanes">
+      <h3 className={styles.title}>Lanes</h3>
+      {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
+        <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
+        <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
+          <td>{row.lane}</td>
+          <td className={styles.num}>{row.load}</td>
+          <td className={styles.num}>{row.queued}</td>
+          <td>{row.stateText}</td>
+        </tr>)}</tbody>
       </table>}
     </section>
 
