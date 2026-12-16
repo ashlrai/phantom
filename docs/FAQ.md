@@ -7,16 +7,13 @@ Phantom is an open-source workbench for running coding agents, coordinating a fl
 Its mission is chasing open-source RSI (recursive self-improvement): an open-source, fully autonomous software factory that anyone can join with their own agents and compute. Agents run the factory; the human owner acts as a passive board member who sets direction and is needed only for passwords, 2FA, device approvals and payments. See the [README mission](../README.md#mission), [AGENTS.md](../AGENTS.md), and the [fleet glossary](GLOSSARY.md).
 
 ## How do I try it?
-With Node.js 22.15+ and Git installed, run `npm install -g @ashlr/phantom`, then `phm verse --no-open --json` and open the printed console URL. `phm` and `ashlr` are the same program. See the [quickstart](../README.md#quickstart) and the [first-session guide](QUICKSTART.md).
-Phantom is an open-source engineering agent workbench by AshlrAI. Connect coding agents, API resources, or local models into one workbench. Its mission is chasing open-source RSI (recursive self-improvement): agents run the factory and the human owner acts as a passive board member. See the [README](../README.md#mission) and the [glossary](GLOSSARY.md).
+With Node.js 22.15+ and Git installed, run `npm install -g @ashlr/phantom@latest`, then `phm verse --no-open --json` and open the printed loopback console URL. `phm` and `ashlr` are the same program. See the [quickstart](../README.md#quickstart) and the [first-session guide](QUICKSTART.md).
 
 ## What does it cost?
 Phantom is MIT licensed and free. Signed-in CLI accounts use your vendor's plan, API keys are billed by their provider, and local models run on your hardware.
 
 ## Which agents can it run?
-Job lanes run Claude Code, Codex, Devin, Z.ai GLM and local models served through Ollama or another OpenAI-compatible server. Gemini, Grok and Cursor are not job lanes yet. In the console, open **Resources** and check chat readiness for the intended resource; check fleet readiness separately before unattended work. A connection alone does not establish readiness. Follow the displayed hold reason and see the [first readiness check](QUICKSTART.md#complete-your-first-readiness-check). See also [fleet lanes](lanes.md) and [local inference](LOCAL-INFERENCE.md).
-## Which agents are supported?
-Claude Code, Codex, Grok, and Devin, plus tool-capable local models. Each account keeps its own vendor sign-in; check its readiness under **Resources** in the console. See the [Quickstart](QUICKSTART.md).
+Job lanes run Claude Code, Codex, Devin, Z.ai GLM and local models served through Ollama or another OpenAI-compatible server. Gemini, Grok and Cursor can still be connected in the console even though they are not job lanes. In the console, open **Resources** and check chat readiness for the intended resource; check fleet readiness separately before unattended work. A connection alone does not establish readiness. Follow the displayed hold reason and see the [first readiness check](QUICKSTART.md#complete-your-first-readiness-check). See also [fleet lanes](lanes.md) and [local inference](LOCAL-INFERENCE.md).
 
 ## Where does my data live?
 Phantom keeps its own state on your machine under `~/.ashlr/`. Its cloud model providers refuse to run unless you pass `--allow-cloud` and a key is present. A coding CLI or API key you connect sends work to that vendor under its own terms. See [SECURITY.md](../SECURITY.md).
