@@ -354,6 +354,12 @@ export function domainTests(paths, existing, scriptDependents = null) {
   const node = new Set();
   if (paths.some((p) => TIER1_PATH.some((re) => re.test(p)))) for (const t of TIER1_TESTS) tests.add(t);
   if (paths.includes('.github/workflows/ci.yml') && existing.has('test/m30.ci.test.ts')) tests.add('test/m30.ci.test.ts');
+  // A ci.yml edit changes its sha256, and release facts refuse an unpinned ci.yml
+  // (ci_workflow_unpinned). That check lives in a real-io suite the fast gate
+  // skips, so name the unit pin test here: the PR that changes ci.yml fails
+  // unless it also adds the new hash to the reviewed pin set.
+  if (paths.some((p) => p === '.github/workflows/ci.yml' || p === 'src/core/release-public-facts.ts')
+      && existing.has('test/release-facts-ci-pin.test.ts')) tests.add('test/release-facts-ci-pin.test.ts');
   // The CLI registry anti-drift suite parses src/cli/index.ts's dispatch
   // switch as text — deliberately no import edge — so a diff that only
   // touches the switch gives related selection nothing to follow. Name it
