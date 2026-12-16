@@ -38,8 +38,6 @@
  * merged read drops hot/recency evidence but never invents clean overlap, and
  * an unreadable ledger falls back or reports `velocity.source: unavailable`.
  */
-import { tmpdir } from 'node:os';
-import { defaultGitRunner } from '../verse/git-ops.js';
 import type { CloudGh } from '../cloud/pr-actions.js';
 import { normalizeRepoPath } from '../authority/protected-paths.js';
 import { scrubSecrets } from '../util/scrub.js';
@@ -55,7 +53,7 @@ import {
   type MergeBacklogEntry,
   type MergeBacklogItem,
 } from './merge-backlog-plan.js';
-import { readMergeBacklogStates } from './merge-backlog-read.js';
+import { createMergeBacklogGh, listMergeBacklogPrs, readMergeBacklogStates } from './merge-backlog-read.js';
 import { parseLedgerTs } from '../metrics/loop.js';
 import { ledgerAtMs, ledgerEventName, ledgerJobId, ledgerPhase, ledgerPrUrl } from './empty-cause.js';
 
@@ -93,13 +91,7 @@ const MERGED_GH_FIELDS = 'number,files,mergedAt';
 const MERGED_URL_RE = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\/[1-9]\d*\/?$/;
 const ISO_TS_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 
-/** Production gh: argv only, bounded, never prompts (git-ops' runner and env). */
-const defaultGh: CloudGh = async (args) => {
-  const result = await defaultGitRunner('gh', args, {
-    cwd: tmpdir(), timeoutMs: GH_LIST_TIMEOUT_MS, maxStdoutBytes: GH_LIST_MAX_BYTES,
-  });
-  return { ok: result.code === 0 && !result.timedOut && !result.truncated, stdout: result.stdout, stderr: result.stderr };
-};
+const defaultGh = createMergeBacklogGh(GH_LIST_TIMEOUT_MS, GH_LIST_MAX_BYTES);
 
 export type ConflictRiskTier = 'ready' | 'behind' | 'pending';
 export type ConflictRiskBand = 'high' | 'medium' | 'low' | 'none';
@@ -537,20 +529,6 @@ export function buildConflictRiskReport(input: ConflictRiskBuildInput): Conflict
   };
 }
 
-async function ghPrList(repo: string, state: 'open' | 'merged', limit: number, fields: string, gh: CloudGh) {
-  const argv = ['pr', 'list', '--repo', repo, '--state', state, '--limit', String(limit), '--json', fields];
-  // The merged page must be the freshest merges, not the freshest creations.
-  if (state === 'merged') argv.push('--search', 'sort:updated-desc');
-  const result = await gh(argv);
-  if (!result.ok) return { ok: false as const, reason: 'gh-pr-list-failed' };
-  try {
-    const rows: unknown = JSON.parse(result.stdout);
-    return Array.isArray(rows) ? { ok: true as const, rows } : { ok: false as const, reason: 'gh-pr-list-not-an-array' };
-  } catch {
-    return { ok: false as const, reason: 'gh-pr-list-not-json' };
-  }
-}
-
 export interface ReadConflictRiskInput {
   repo: string;
   gh?: CloudGh;
@@ -579,8 +557,8 @@ export async function readConflictRisk(input: ReadConflictRiskInput): Promise<Co
   const now = (input.now ?? (() => new Date()))();
 
   const [openRead, mergedRead] = await Promise.all([
-    ghPrList(input.repo, 'open', limit, OPEN_GH_FIELDS, gh),
-    ghPrList(input.repo, 'merged', mergedLimit, MERGED_GH_FIELDS, gh),
+    listMergeBacklogPrs(input.repo, limit, OPEN_GH_FIELDS, gh),
+    listMergeBacklogPrs(input.repo, mergedLimit, MERGED_GH_FIELDS, gh, 'merged'),
   ]);
 
   return buildConflictRiskReport({

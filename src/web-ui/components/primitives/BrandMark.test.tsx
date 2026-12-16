@@ -41,7 +41,7 @@ describe('BrandMark', () => {
   });
 
   it('gives unknown providers a monogram tile, never blank or an image', () => {
-    for (const name of ['zai', 'agy-lane', '', null, undefined]) {
+    for (const name of ['mistral', 'agy-lane', '', null, undefined]) {
       const { container, unmount } = render(<BrandMark brand={name} />);
       const svg = svgOf(container);
       expect(svg.getAttribute('data-provider')).toBe('unknown');
@@ -56,8 +56,8 @@ describe('BrandMark', () => {
     expect(svgOf(decorative.container).getAttribute('aria-hidden')).toBe('true');
     expect(svgOf(decorative.container).getAttribute('role')).toBeNull();
     decorative.unmount();
-    const { getByRole } = render(<BrandMark brand="zai" title="Zai" />);
-    expect(getByRole('img', { name: 'Zai' })).toBeTruthy();
+    const { getByRole } = render(<BrandMark brand="mistral" title="Mistral" />);
+    expect(getByRole('img', { name: 'Mistral' })).toBeTruthy();
   });
 
   it('applies size, position and class for SVG chart labels', () => {
@@ -70,7 +70,7 @@ describe('BrandMark', () => {
   });
 
   it('sets inline before a name: on the text centre line with a gap after it, a logo or a monogram alike', () => {
-    for (const name of ['claude', 'zai']) {
+    for (const name of ['claude', 'mistral']) {
       const { container, unmount } = render(<span><BrandMark brand={name} size={14} inline />{name}</span>);
       const mark = svgOf(container);
       expect(mark.getAttribute('data-inline')).toBe('true');
@@ -90,7 +90,7 @@ describe('BrandMark', () => {
   it('loads no asset over the network: inline markup only, no fetch, no image or external reference', () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal('fetch', fetchSpy);
-    const html = [...BRAND_IDS, 'zai'].map(id => render(<BrandMark brand={id} />).container.innerHTML).join('');
+    const html = [...BRAND_IDS, 'mistral'].map(id => render(<BrandMark brand={id} />).container.innerHTML).join('');
     vi.unstubAllGlobals();
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(html).not.toMatch(/<img|<image|<use|href=|src=|url\(|https?:/i);

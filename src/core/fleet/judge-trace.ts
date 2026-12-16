@@ -37,6 +37,7 @@ import { hasReleasedPostMergeCredit } from './post-merge-credit.js';
 // judge-trace.js can never race the decisions-ledger.ts <-> post-merge-credit.ts
 // cycle. See post-merge-credit-label.ts's doc comment for the full story.
 import { POST_MERGE_CREDIT_RELEASE_LABEL } from './post-merge-credit-label.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -228,23 +229,20 @@ function metadataText(value: unknown, maxBytes: number): string | null {
   return clean;
 }
 
-function ownedByCurrentUser(stat: ReturnType<typeof fstatSync>): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 export function isSafeJudgeTraceFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 export function isSafeJudgeTraceDirectory(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat) &&
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 

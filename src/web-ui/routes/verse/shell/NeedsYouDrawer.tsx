@@ -56,7 +56,7 @@ import { FleetNeedsYouRows, type FleetNeedsYouReport } from './FleetNeedsYouRows
 import { isGuardOpen } from './guarded-action.js';
 import { markResolved, pruneResolved, runNeedsYouAction, useResolvedIds } from './needs-you-actions.js';
 import { requestOpenTerminal } from './open-terminal-request.js';
-import { requestLeaderFocus } from '../leader/leader-focus.js';
+import { requestLeaderFocus } from '../section-focus.js';
 import { needsYouQuestionText, questionIdOfNeedsYouItem } from '../leader/question-id.js';
 import {
   cleanLandable,

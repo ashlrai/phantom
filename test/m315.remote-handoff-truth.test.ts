@@ -600,6 +600,7 @@ describe('M315 remote PR handoff truth', () => {
 
     expect(result).toMatchObject({ ok: false, merged: false });
     expect(result.reason).toMatch(/staging push outcome is unknown/);
+    expect(loadProposal(proposal.id)?.remoteHandoff?.pushFailureCategory).toBe('invalid-target');
     expect(createPrMock).not.toHaveBeenCalled();
     expect(git(tmpRepo, ['ls-remote', '--heads', 'origin', branch])).toBe('');
   }, 60_000);
@@ -620,6 +621,7 @@ describe('M315 remote PR handoff truth', () => {
 
     expect(result).toMatchObject({ ok: false, merged: false });
     expect(result.reason).toMatch(/staging push outcome is unknown/);
+    expect(loadProposal(proposal.id)?.remoteHandoff?.pushFailureCategory).toBe('invalid-target');
     expect(git(bareRepo, ['rev-parse', 'main'])).toBe(priorBase);
     expect(git(tmpRepo, ['ls-remote', '--heads', 'origin', branch])).toBe('');
   }, 60_000);
@@ -635,6 +637,7 @@ describe('M315 remote PR handoff truth', () => {
 
     expect(result).toMatchObject({ ok: false, merged: false });
     expect(result.reason).toMatch(/staging push outcome is unknown/);
+    expect(loadProposal(proposal.id)?.remoteHandoff?.pushFailureCategory).toBe('invalid-target');
     expect(git(tmpRepo, ['ls-remote', '--heads', 'origin', 'main'])).toBe('');
     expect(git(tmpRepo, ['ls-remote', '--heads', 'origin', branch])).toBe('');
   }, 60_000);
@@ -1150,6 +1153,7 @@ describe('M315 remote PR handoff truth', () => {
     expect(loadProposal(proposal.id)).toMatchObject({
       status: 'awaiting-host-merge',
       localMergeIntent: { proposalHeadOid: expect.stringMatching(/^[0-9a-f]{40}$/) },
+      remoteHandoff: { pushFailureCategory: 'rejected' },
     });
     expect(createPrMock).not.toHaveBeenCalled();
     expect(fs.existsSync(ghCallsFile) ? fs.readFileSync(ghCallsFile, 'utf8') : '').toBe('');
@@ -1220,15 +1224,20 @@ describe('M315 remote PR handoff truth', () => {
     });
   }, 30_000);
 
-  it('retries the same URL-less proposal through full gates when host proves no PR for its exact branch', async () => {
-    createPrMock.mockImplementationOnce(async () => ({ ok: false, detail: 'request timed out' }));
-
-    const { proposal, result } = await createRemoteHandoffProposal();
+  it('retries the same URL-less proposal through full gates when host proves no PR for a transient push outcome', async () => {
+    const { proposal } = await createRemoteHandoffProposal();
     const branch = `ashlr/merge/${proposal.id}`;
-    const expectedHead = loadProposal(proposal.id)?.remoteHandoff?.expectedHeadOid;
-    expect(result).toMatchObject({ ok: false, merged: false });
+    const stored = loadProposal(proposal.id)!;
+    const expectedHead = stored.remoteHandoff?.expectedHeadOid;
     expect(expectedHead).toMatch(/^[0-9a-f]{40}$/);
-    expect(loadProposal(proposal.id)?.remoteHandoff?.prUrl).toBeUndefined();
+    updateProposalField(proposal.id, {
+      remoteHandoff: {
+        ...stored.remoteHandoff!,
+        prUrl: undefined,
+        pushFailureCategory: 'transient',
+        detail: 'transient staging push outcome retained for reconciliation',
+      },
+    });
 
     ghExecMock.mockImplementation((_file, rawArgs) => {
       const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
@@ -1270,10 +1279,60 @@ describe('M315 remote PR handoff truth', () => {
       handoff: true,
       prUrl: 'https://github.com/ashlrai/fixture/pull/124',
     });
-    expect(createPrMock).toHaveBeenCalledTimes(2);
     expect(loadProposal(proposal.id)).toMatchObject({
       status: 'awaiting-host-merge',
       remoteHandoff: { prUrl: 'https://github.com/ashlrai/fixture/pull/124' },
+    });
+  }, 60_000);
+
+  it('rejects retry when host proves no PR after a rejected push outcome', async () => {
+    const { proposal } = await createRemoteHandoffProposal();
+
+    const stored = loadProposal(proposal.id)!;
+    updateProposalField(proposal.id, {
+      remoteHandoff: {
+        ...stored.remoteHandoff!,
+        prUrl: undefined,
+        pushFailureCategory: 'rejected',
+      },
+    });
+
+    ghExecMock.mockImplementation((_file, rawArgs) => {
+      const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
+      return args[0] === 'pr' && args[1] === 'list' ? '[]' : '';
+    });
+    viewPrMock.mockReturnValue(null);
+
+    expect(reconcileRemoteHandoffs()).toEqual({ checked: 1, merged: 0, closed: 1, open: 0, unknown: 0 });
+    expect(loadProposal(proposal.id)).toMatchObject({
+      status: 'rejected',
+      remoteHandoff: {
+        state: 'closed',
+        detail: expect.stringContaining('rejected staging push'),
+      },
+    });
+  }, 60_000);
+
+  it('rejects retry when host proves no PR after an invalid target push outcome', async () => {
+    localIntentPersistedHookMock.mockImplementationOnce(() => {
+      advanceRemoteMainWithoutFetching('REMOTE-RACE-RETRY.md', 'advanced before retry\n');
+    });
+
+    const { proposal } = await createRemoteHandoffProposal();
+
+    ghExecMock.mockImplementation((_file, rawArgs) => {
+      const args = Array.isArray(rawArgs) ? rawArgs.map(String) : [];
+      return args[0] === 'pr' && args[1] === 'list' ? '[]' : '';
+    });
+    viewPrMock.mockReturnValue(null);
+
+    expect(reconcileRemoteHandoffs()).toEqual({ checked: 1, merged: 0, closed: 1, open: 0, unknown: 0 });
+    expect(loadProposal(proposal.id)).toMatchObject({
+      status: 'rejected',
+      remoteHandoff: {
+        state: 'closed',
+        detail: expect.stringContaining('invalid target'),
+      },
     });
   }, 60_000);
 

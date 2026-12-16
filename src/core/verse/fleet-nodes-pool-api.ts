@@ -3,7 +3,7 @@
  * and the Machines card on the desktop and phone Home. Read-only; one build serves every caller for 5 seconds.
  */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { defaultNodesViewDeps } from '../fleet/nodes-view.js';
 import { readNodesPool, type NodesPool } from '../fleet/nodes-pool.js';
 import { sanitizePublicJson } from '../util/public-json.js';

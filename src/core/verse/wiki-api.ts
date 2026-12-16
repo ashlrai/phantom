@@ -33,7 +33,7 @@ import { realpath } from 'node:fs/promises';
 import type { ApiModule } from './api-modules.js';
 import type { VerseApiContext } from './verse-api.js';
 import type { AshlrConfig } from '../types.js';
-import { passesMutationGate, readBody, sendJson } from '../web/api.js';
+import { passesMutationGate, readBody, sendJson } from '../web/api-http-helpers.js';
 import { askWiki, type AskWikiOptions } from '../knowledge/wiki/ask.js';
 import { queryWikiEcosystem } from '../knowledge/wiki/ecosystem.js';
 import { buildWikiGraph } from '../knowledge/wiki/graph.js';

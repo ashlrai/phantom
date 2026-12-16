@@ -45,7 +45,9 @@ beforeAll(() => {
   }
   writeFileSync(join(root, '.github/fast-gate-budget.json'), readFileSync(resolve('.github/fast-gate-budget.json')));
   writeFileSync(join(root, '.gitignore'), '.ashlr-gate/\nnode_modules/\nshared/\n');
-  writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3}');
+  // The lockfile consistency check reads package.json whenever the lock changes.
+  writeFileSync(join(root, 'package.json'), '{"name":"fixture","version":"1.0.0"}');
+  writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{"":{"name":"fixture","version":"1.0.0"}}}');
   writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { tsBuildInfoFile: '.ashlr-gate/verify/backend.tsbuildinfo' } }));
   writeFileSync(join(root, 'node_modules/typescript/bin/tsc'), `
     const fs = require('node:fs');
@@ -122,7 +124,7 @@ describe('verify-changed TypeScript cache', () => {
     expect(run(root, { PHANTOM_TSC_CACHE_DIR: '' }).status).toBe(0);
     const shared = join(root, '.git/phantom-tsc-cache');
     expect(readdirSync(shared)).toHaveLength(1);
-    writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion": 3}');
+    writeFileSync(join(root, 'package-lock.json'), '{"lockfileVersion": 3, "packages": {"": {"name": "fixture", "version": "1.0.0"}}}');
     expect(run(root, { PHANTOM_TSC_CACHE_DIR: '' }).status).toBe(0);
     expect(readdirSync(shared)).toHaveLength(2);
     writeFileSync(join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { tsBuildInfoFile: '.ashlr-gate/verify/backend.tsbuildinfo', strict: true } }));

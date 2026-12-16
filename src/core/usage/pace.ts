@@ -3,11 +3,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   asUsageRecord,
-  isFiniteNumber,
   isUsageRecord,
   parseDispatchStatus,
   parseEpochOrIsoMs,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { poolShareSnapshot, type PoolShareInput, type PoolShareSnapshot } from './runway.js';
 
 export const PACE_POOLS = ['zai', 'gemini', 'claude', 'codex-personal'] as const;

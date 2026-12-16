@@ -45,7 +45,10 @@ export function defaultStewardPolicy(home = homedir()): StewardPolicy {
       r('codex-log', '.codex/log', 14, 1024, 'delete'),
       r('claude-projects', '.claude/projects', 30, 10 * 1024, 'archive', 'Claude Code: set cleanupPeriodDays in settings.json for native retention.'),
       r('ashlr-logs', '.ashlr/logs', 14, 1024, 'delete'),
-      r('ashlr-runs', '.ashlr/runs', 30, 4 * 1024, 'delete'),
+      // Supervisor evidence under the fleet runs root can grow without bound,
+      // but the worktree, queue, metrics and other protected run-state trees
+      // must stay out of this generic steward sweep.
+      r('ashlr-runs', '.ashlr-runs/supervisor', 30, 4 * 1024, 'delete'),
     ],
   };
 }

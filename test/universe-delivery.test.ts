@@ -184,7 +184,7 @@ console.log(JSON.stringify({passed:a+b<=3,score:a+b,metrics:{a,b}}));\n`);
     const replay = timedSync('source-cli', () => execFileSync(process.execPath, ['--import', 'tsx', 'src/cli/index.ts', 'universe', 'integration',
       'evaluate', '--manifest', requestPath, '--root', f.root, '--json'], {
       cwd: process.cwd(), encoding: 'utf8', timeout: 20_000,
-      env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1' },
+      env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1', ASHLR_TELEMETRY: '0' },
     }));
     expect(JSON.parse(replay)).toEqual(result);
     expect(readFileSync(join(result.artifactPath!, '..', 'evaluator', 'invocations'), 'utf8')).toBe('evaluated\n');
@@ -308,7 +308,7 @@ console.log(JSON.stringify({passed:a+b<=3,score:a+b,metrics:{a,b}}));\n`);
     const beforeCli = inventory(f.root);
     const cli = (command: string, path: string): unknown => timedSync('source-cli', () => JSON.parse(execFileSync(process.execPath,
       ['--import', 'tsx', 'src/cli/index.ts', 'universe', 'integration', command, '--manifest', path, '--root', f.root, '--json'],
-      { cwd: process.cwd(), encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1' } })));
+      { cwd: process.cwd(), encoding: 'utf8', timeout: 30_000, env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1', ASHLR_TELEMETRY: '0' } })));
     expect(cli('inspect-delivery', deliveryPath)).toEqual(f.evidence);
     expect(cli('handoff', handoffPath)).toEqual(result);
     expect(inventory(f.root)).toEqual(beforeCli);
@@ -403,7 +403,7 @@ console.log(JSON.stringify({passed:a+b<=3,score:a+b,metrics:{a,b}}));\n`);
     const path = join(f.root, 'delivery.json'); writeFileSync(path, JSON.stringify(f.delivery), { mode: 0o600 });
     const output = timedSync('source-cli', () => execFileSync(process.execPath, ['--import', 'tsx', 'src/cli/index.ts', 'universe', 'integration',
       'deliver', '--manifest', path, '--root', f.root, '--json'], { cwd: process.cwd(), encoding: 'utf8', timeout: 30_000,
-      env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1' } }));
+      env: { PATH: process.env.PATH, HOME: f.root, NO_COLOR: '1', ASHLR_TELEMETRY: '0' } }));
     expect(JSON.parse(output)).toEqual(receipt);
     expect(readFileSync(join(f.result.artifactPath!, '..', 'evaluator', 'invocations'), 'utf8')).toBe('evaluated\n');
     expect(readFileSync(join(f.repo, '.git', 'index'))).toEqual(index);

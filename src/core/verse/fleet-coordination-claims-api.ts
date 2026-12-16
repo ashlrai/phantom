@@ -4,7 +4,7 @@
  * takes no query, path or root input. POST /claim and /return sub-paths
  * chain to fleet-coordination-mutate-api.ts (advisory claim/return). */
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { readFleetBoard, type FleetBoard } from '../fleet/coordination.js';
 import { projectCoordinationClaims } from '../fleet/coordination-claims-view.js';
 import {
@@ -30,11 +30,6 @@ export interface FleetCoordinationClaimsApiDeps {
   returns?: ApiModule;
   /** Module for the /returns/verify sub-path. Default: handleFleetCoordinationReturnsVerifyApi, loaded lazily. */
   returnsVerify?: ApiModule;
-}
-
-export interface FleetClaimView {
-  id: string; repo: string; task: string; agent: string;
-  claimedAt: string; expiresAt: string; expiresInSeconds: number | null;
 }
 
 export function createFleetCoordinationClaimsApi(deps: FleetCoordinationClaimsApiDeps = {}): ApiModule {

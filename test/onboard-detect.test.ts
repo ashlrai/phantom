@@ -11,6 +11,8 @@
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 
 import { makeFixture, makeCfg, type H1Fixture } from './helpers/h1-fixture.js';
@@ -24,7 +26,7 @@ import {
 import { RESOURCE_CATALOG } from '../src/core/onboard/catalog.js';
 import { envKeyPresent, probeCliLogin, probeLoopbackEndpoint, resolveCliOnPath } from '../src/core/readiness.js';
 import { createAutomation } from '../src/core/automations/index.js';
-import { loadConfig } from '../src/core/config.js';
+import { loadConfig, saveConfig } from '../src/core/config.js';
 import type { WebServerOptions } from '../src/core/types.js';
 
 let fx: H1Fixture;
@@ -68,13 +70,12 @@ describe('detectOnboardResources', () => {
         installed: false, binaryPath: null, loginState: null, selectedPlanTier: null,
       });
     }
-    // keyEnvName rows report presence-only booleans; loopback endpoints probe.
+    // Key rows report presence-only booleans. Local probing requires opt-in.
     for (const row of empty) {
       const entry = RESOURCE_CATALOG.find((r) => r.id === row.id)!;
       if (entry.keyEnvName) expect(typeof row.keyPresent).toBe('boolean');
       else expect(row.keyPresent).toBeNull();
-      if (entry.validateEndpoint?.startsWith('http://127.0.0.1')) expect(typeof row.endpointUp).toBe('boolean');
-      else expect(row.endpointUp).toBeNull();
+      expect(row.endpointUp).toBeNull();
     }
 
     fakeCli(bin, 'codex', 'echo "Logged in using ChatGPT"');
@@ -289,4 +290,58 @@ describe('POST /api/onboard/plan-tier', () => {
     expect((await post(h.port, auth, JSON.stringify({ resourceId: 'codex', planTier: 'Diamond' }))).statusCode).toBe(400);
     expect((await post(h.port, auth, JSON.stringify({ resourceId: 'devin', planTier: 'Nope' }))).statusCode).toBe(400);
   });
+});
+
+it('Connect opt-in persists across reads and only probes the three IPv4 loopback endpoints', async () => {
+  useFakeBin();
+  const paths: string[] = [];
+  const runtime = createServer((req, res) => {
+    paths.push(req.url ?? '');
+    if (req.url === '/ollama/api/tags') res.writeHead(302, { Location: '/redirected' }).end();
+    else res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"data":[]}');
+  });
+  runtime.listen(0, '127.0.0.1');
+  await once(runtime, 'listening');
+  openHandles.push({ close: async () => { runtime.close(); await once(runtime, 'close'); } });
+  const address = runtime.address();
+  if (!address || typeof address === 'string') throw new Error('Missing test server port');
+  const base = `http://127.0.0.1:${address.port}`;
+  const fixture = cfg({ models: {
+    ...cfg().models, omlx: `${base}/omlx`, lmstudio: `http://localhost:${address.port}/lm/v1/`, ollama: `${base}/ollama`,
+  }, onboard: { planTiers: { codex: 'Pro' } } });
+  saveConfig(fixture);
+
+  const server = await startServer(fixture, makeOpts({ allowDispatch: true }));
+  openHandles.push(server);
+  const origin = `http://127.0.0.1:${server.port}/api/onboard`;
+  const get = async () => JSON.parse((await request('GET', `${origin}/status`, readAuthHeaders(server.port))).body);
+  const post = (body: unknown, token = server.token) => request('POST', `${origin}/local-models`,
+    { ...JSON_HEADERS, 'x-ashlr-token': token }, JSON.stringify(body));
+  expect((await get()).localModels).toEqual({ enabled: false, hardware: null });
+  expect(paths).toEqual([]);
+  expect((await post({ enabled: true }, 'invalid')).statusCode).toBe(401);
+  expect((await post({ enabled: 'true' })).statusCode).toBe(400);
+  expect((await post({ enabled: true, baseUrl: 'http://example.invalid' })).statusCode).toBe(400);
+  expect((await post({ enabled: true })).statusCode).toBe(200);
+  expect(loadConfig().onboard).toEqual({ planTiers: { codex: 'Pro' }, localModels: { enabled: true } });
+
+  const enabled = await get();
+  expect(enabled.localModels).toMatchObject({ enabled: true, hardware: { memoryBytes: expect.any(Number) } });
+  expect(byId(enabled.resources, 'omlx')).toMatchObject({ endpointUp: true });
+  expect(byId(enabled.resources, 'lm-studio')).toMatchObject({ endpointUp: true });
+  expect(byId(enabled.resources, 'ollama')).toMatchObject({ endpointUp: false });
+  expect(paths.sort()).toEqual(['/lm/v1/models', '/ollama/api/tags', '/omlx/v1/models']);
+  expect(await probeLoopbackEndpoint(`http://127.0.0.2:${address.port}`)).toBeNull();
+  expect(await probeLoopbackEndpoint(`http://[::1]:${address.port}`)).toBeNull();
+
+  const changed = loadConfig();
+  changed.models.omlx = `http://127.0.0.2:${address.port}/omlx`;
+  saveConfig(changed);
+  paths.length = 0;
+  expect(byId((await get()).resources, 'omlx')).toMatchObject({ endpointUp: null });
+  expect(paths.sort()).toEqual(['/lm/v1/models', '/ollama/api/tags']);
+  expect((await post({ enabled: false })).statusCode).toBe(200);
+  paths.length = 0;
+  expect((await get()).localModels).toEqual({ enabled: false, hardware: null });
+  expect(paths).toEqual([]);
 });

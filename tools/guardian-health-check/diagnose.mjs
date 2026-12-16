@@ -2,6 +2,7 @@
 // the caller collected, and any missing evidence is reported as "unknown",
 // never guessed as healthy. `collect` only reads (status file mtime, log tail,
 // `launchctl list <label>`); it never starts, stops or writes anything.
+import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
 import { statSync, openSync, readSync, closeSync } from 'node:fs';
 

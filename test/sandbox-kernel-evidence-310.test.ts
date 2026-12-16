@@ -126,7 +126,7 @@ describe('log-stream supervisor packaging (WEYV-SANDBOX-LOGSTREAM-sec)', () => {
     expect(pid).toBeGreaterThan(1);
     try {
       await new Promise<void>((resolve, reject) => {
-        const t = setTimeout(() => reject(new Error('child never became ready')), 2000);
+        const t = setTimeout(() => reject(new Error('child never became ready')), 30_000); // 2 s was too short on a loaded macOS runner
         const onExit = (code: number | null, sig: NodeJS.Signals | null) => {
           clearTimeout(t);
           reject(new Error(`child exited before ready: ${sig ?? code}`));

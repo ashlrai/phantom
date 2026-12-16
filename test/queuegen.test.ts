@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createCheckReader } from '../scripts/queuegen.mjs';
 import { QUEUE_TIERS, QUEUE_TIER_SCOPE } from '../src/core/drive/queue-tier.js';
 import type { JobOutcome } from '../src/core/queue/job-outcomes.js';
 import { signedQueueRepos } from '../src/core/fleet/signed-queue-scope.js';
@@ -148,6 +149,71 @@ const failChecks = (name = 'typecheck') =>
   new Map([['ashlrai/phantom#1', [check({ name })]]]);
 const errLog = (line: string, name = 'typecheck') =>
   new Map([[`ashlrai/phantom#1/${name}`, `noise before\n${line}\nnoise after`]]);
+
+describe('queuegen branch rules', () => {
+  const repo = 'ashlrai/phantom';
+  const baseRef = 'release/next';
+  const rulesPath = `repos/${repo}/rules/branches/release%2Fnext?per_page=100`;
+  const runsPath = `repos/${repo}/commits/${sha('a')}/check-runs?filter=all&per_page=100`;
+  const run = (id: number, name: string, conclusion = 'failure', appId = 1) => ({
+    id, name, status: 'completed', conclusion, app: { id: appId },
+  });
+  const fixtures = (runs: ReturnType<typeof run>[], context = 'Merge Gate', integrationId?: number) => {
+    const fake = makeIo({ prs: new Map([[repo, [pr({ baseRef })]]]) });
+    const reads: string[] = [];
+    fake.io.checks = createCheckReader((args: string[]) => {
+      const [, path] = args;
+      reads.push(path!);
+      expect(args).toEqual(['api', path, '--paginate', '--slurp']);
+      if (path === rulesPath) return JSON.stringify([[{ type: 'merge_queue' }], [{
+        type: 'required_status_checks',
+        parameters: { required_status_checks: [{ context, integration_id: integrationId }] },
+      }]]);
+      expect(path).toBe(runsPath);
+      return JSON.stringify([{ check_runs: runs.slice(0, 1) }, { check_runs: runs.slice(1) }]);
+    });
+    return { ...fake, reads };
+  };
+
+  it.each(['Vercel', 'SonarCloud Code Analysis'])('does not emit or read logs for an advisory %s failure', (name) => {
+    const fake = fixtures([run(1, name), run(2, 'Merge Gate', 'success')]);
+    fake.io.checkLogTail = () => { throw new Error('unexpected log read'); };
+    expect(runQueuegenCycle(fake.io)).toMatchObject({ emitted: 0, skipped: 0 });
+    expect(fake.lines).toEqual([]);
+    expect(fake.reads).toEqual([rulesPath, runsPath]);
+  });
+
+  it.each(['Merge Gate', 'CI Gate', 'Check (Linux)'])('emits one FIXUP with the first error for a required %s failure', (name) => {
+    const fake = fixtures([run(1, 'Vercel'), run(2, name, 'success'), run(3, name), run(4, name, 'success', 2)], name, 1);
+    const error = 'ERROR src/core/gate.ts:42: type mismatch';
+    fake.io.checkLogTail = (_repo, _pr, failing) => {
+      expect(failing.id).toBe(3);
+      return `setup\n${error}\nERROR src/core/other.ts:7: later failure`;
+    };
+    expect(runQueuegenCycle(fake.io).emitted).toBe(1);
+    expect(fake.lines).toHaveLength(1);
+    expect(fake.lines[0]).toContain(`check="${name}"`);
+    expect(fake.lines[0]).toContain(`err="${error}"`);
+  });
+
+  it('aborts when branch rules cannot be read', () => {
+    const fake = makeIo({ prs: ONE });
+    fake.io.checks = createCheckReader(() => { throw new Error('rules unavailable'); });
+    expect(() => runQueuegenCycle(fake.io)).toThrow('rules unavailable');
+    expect(fake.lines).toEqual([]);
+  });
+
+  it('reuses an empty rules result for PRs targeting the same branch', () => {
+    const fake = makeIo({ prs: new Map([[repo, [pr({ baseRef }), pr({ baseRef, number: 2 })]]]) });
+    const reads: string[] = [];
+    fake.io.checks = createCheckReader(([, path]: string[]) => {
+      reads.push(path!);
+      return '[[]]';
+    });
+    expect(runQueuegenCycle(fake.io).emitted).toBe(0);
+    expect(reads).toEqual([rulesPath]);
+  });
+});
 
 describe('queuegen emitted line shape', () => {
   it('every FIXUP line carries pr, branch, check, error, file and acceptance', () => {

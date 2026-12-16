@@ -16,6 +16,7 @@ Files deliberately NOT verbs (test stubs and helpers) are listed in ALLOW_LIST.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, it } from 'vitest';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 /* ------------------------------------------------------------------ */
 /*  Helpers (copied from the dispatcher so the test is self-contained)  */
@@ -71,8 +72,8 @@ describe('fleet verb export convention', () => {
       // Match: export async function <name>, export function <name>,
       // or  export const <name> = async
       const hasExport = (
-        new RegExp(`export\\s+(async\\s+)?function\\s+${escapeRegex(exportName)}`, 'u').test(source) ||
-        new RegExp(`export\\s+const\\s+${escapeRegex(exportName)}\\s*=\\s*async`, 'u').test(source)
+        new RegExp(`export\\s+(async\\s+)?function\\s+${escapeRegExp(exportName)}`, 'u').test(source) ||
+        new RegExp(`export\\s+const\\s+${escapeRegExp(exportName)}\\s*=\\s*async`, 'u').test(source)
       );
 
       if (!hasExport) {
@@ -88,7 +89,3 @@ describe('fleet verb export convention', () => {
   });
 });
 
-/** Escape regex special characters so the search is literal. */
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}

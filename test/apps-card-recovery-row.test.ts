@@ -26,7 +26,7 @@ it('route returns the newest retained outcome per app and rejects writes', async
     ],
   }) }));
   const send = vi.fn();
-  vi.doMock('../src/core/web/api.js', () => ({ sendJson: send }));
+  vi.doMock('../src/core/web/api-http-helpers.js', () => ({ sendJson: send }));
   try {
     const { handleFleetAppsRecoveryApi } = await import('../src/core/verse/fleet-apps-recovery-api.js');
     const call = (method: string) => handleFleetAppsRecoveryApi({} as never, {} as never, {} as never, '/api/verse/fleet/apps/recovery', method);
@@ -39,6 +39,6 @@ it('route returns the newest retained outcome per app and rejects writes', async
     expect(send.mock.calls[0]?.slice(1)).toEqual([200, { v: 1, apps: [{ app: 'Codex', at: now, outcome: 'gave-up' }, { app: 'Claude', at: now, outcome: 'recovered' }] }]);
     await call('POST'); expect(send.mock.calls[1]?.[1]).toBe(405);
   } finally {
-    vi.doUnmock('../src/core/fleet/apps-recovery-invocations.js'); vi.doUnmock('../src/core/web/api.js'); vi.resetModules();
+    vi.doUnmock('../src/core/fleet/apps-recovery-invocations.js'); vi.doUnmock('../src/core/web/api-http-helpers.js'); vi.resetModules();
   }
 });

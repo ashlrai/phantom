@@ -50,7 +50,9 @@ describe('projection authority architecture contract', () => {
     });
 
     expect(violations).toEqual([]);
-  });
+    // The repository-wide scan runs ~5 s on a contended host, at the serial-cpu
+    // lane's 5 s bound; give this scan its own bound without relaxing the check.
+  }, 30_000);
 
   it('documents a fail-closed handle-relative service without claiming activation', () => {
     const adr = readFileSync(

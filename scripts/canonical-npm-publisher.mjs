@@ -283,9 +283,9 @@ async function registry(record, directory, onStatus, deadline) {
 
 /** Wait only for transient public reads; substituted bytes or metadata hold immediately. */
 export async function reconcileRegistry(record, directory) {
-  // npm may accept HTTP 202 well before public visibility. This never republishes.
+  // v4.0.5 took about 19½ minutes to become readable after npm accepted it.
   const started = Date.now();
-  const deadline = started + 15 * 60_000;
+  const deadline = started + 20 * 60_000;
   let attempt = 0;
   let delay = 2000;
   for (;;) {

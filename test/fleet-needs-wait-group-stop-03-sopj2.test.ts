@@ -40,15 +40,56 @@ describe('needs-wait-group --stop-file', () => {
   });
 
   it('real timers: stop file created while waiting cancels within a poll interval', async () => {
-    const { dir, stop } = ledger(); setTimeout(() => writeFileSync(stop, ''), 30);
+    const { dir, stop } = ledger();
+    const timer = setTimeout(() => writeFileSync(stop, ''), 30);
     const started = Date.now();
-    const r = await waitNeedsMasonGroup({ ids: [idA], timeoutMs: 5000, pollMs: 10, runsDir: dir, stopFile: stop });
-    expect(r.outcome).toBe('cancelled'); expect(Date.now() - started).toBeLessThan(500);
+    try {
+      const r = await waitNeedsMasonGroup({ ids: [idA], timeoutMs: 5000, pollMs: 10, runsDir: dir, stopFile: stop });
+      expect(r.outcome).toBe('cancelled');
+      // Well below the 5000 ms budget, while tolerating CI scheduling jitter.
+      expect(Date.now() - started).toBeLessThan(2500);
+    } finally {
+      clearTimeout(timer);
+    }
   });
 
   it('absent stop file leaves resolution and timeout behaviour unchanged', async () => {
-    const { dir, file, stop } = ledger(); setTimeout(() => mark(file, idA), 20);
-    const r = await waitNeedsMasonGroup({ ids: [idA, idB], timeoutMs: 120, pollMs: 5, runsDir: dir, stopFile: stop });
+    const { dir, file, stop } = ledger();
+    // Synchronize via injected sleep/budgetSleep rather than racing a 20 ms
+    // setTimeout against a 120 ms real timeout and async stop-file stat().
+    let expireBudget!: () => void;
+    const budgetSleep = (_ms: number, signal: AbortSignal): Promise<void> =>
+      new Promise((resolve, reject) => {
+        if (signal.aborted) { reject(new Error('aborted')); return; }
+        const onAbort = (): void => reject(new Error('aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        expireBudget = () => { signal.removeEventListener('abort', onAbort); resolve(); };
+      });
+    const firstRound: Array<() => void> = [];
+    let marked = false;
+    const sleep = (_ms: number, signal: AbortSignal): Promise<void> => {
+      if (signal.aborted) return Promise.reject(new Error('aborted'));
+      if (!marked) {
+        return new Promise((resolve, reject) => {
+          const onAbort = (): void => reject(new Error('aborted'));
+          signal.addEventListener('abort', onAbort, { once: true });
+          firstRound.push(() => { signal.removeEventListener('abort', onAbort); resolve(); });
+          if (firstRound.length === 2) {
+            marked = true;
+            mark(file, idA);
+            for (const wake of firstRound.splice(0)) wake();
+          }
+        });
+      }
+      // After both microtasks settle (idA resolves synchronously on its next
+      // inspectLedger), expire the shared budget so idB times out.
+      setImmediate(() => expireBudget());
+      return hang(_ms, signal);
+    };
+    const r = await waitNeedsMasonGroup({
+      ids: [idA, idB], timeoutMs: 120, pollMs: 5, runsDir: dir, stopFile: stop,
+      now: () => 0, sleep, budgetSleep, stopSleep: hang,
+    });
     expect(r.items.map(i => i.status)).toEqual(['resolved', 'timeout']); expect(r.outcome).toBe('timeout');
     mark(file, idB);
     expect((await waitNeedsMasonGroup({ ids: [idA, idB], timeoutMs: 120, pollMs: 5, runsDir: dir, stopFile: stop })).outcome).toBe('resolved');

@@ -93,6 +93,11 @@ export interface UsageHistoryV1 {
   pools: PoolUsageSeries[];
 }
 
+export type RecordLedgerUsageStatus = 'recorded' | 'unchanged' | 'failed';
+export interface RecordLedgerUsageResult {
+  status: RecordLedgerUsageStatus;
+}
+
 const POOL = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const ms = (iso: string | null): number => iso === null ? NaN : Date.parse(iso);
 const isoTime = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v)) && v.length <= 40;
@@ -325,21 +330,22 @@ export function projectUsageHistory(rows: readonly UsageReading[], nowMs: number
 let writes: Promise<unknown> = Promise.resolve();
 
 /** Append the ledger's readings to the stored history. Serialized within this process; never throws. */
-export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, nowMs: number): Promise<void> {
+export function recordLedgerUsage(runsDir: string, ledger: ResourceLedgerV1, nowMs: number): Promise<RecordLedgerUsageResult> {
   const readings = ledgerUsageReadings(ledger);
-  if (!readings.length) return Promise.resolve();
-  const run = writes.then(async () => {
+  if (!readings.length) return Promise.resolve({ status: 'unchanged' });
+  const run = writes.then(async (): Promise<RecordLedgerUsageResult> => {
     const path = usageHistoryPath(runsDir);
     const raw = await readHistoryFile(path);
     // Never overwrite a file that exists but cannot be read or is not this schema.
-    if (raw !== undefined && !ownSchema(raw)) return;
+    if (raw !== undefined && !ownSchema(raw)) return { status: 'unchanged' };
     const next = appendUsageReadings(parseUsageHistory(raw, nowMs), readings, nowMs);
-    if (!next.changed) return;
+    if (!next.changed) return { status: 'unchanged' };
     await mkdir(join(runsDir, 'metrics'), { recursive: true, mode: 0o700 });
     await writePrivateFileAtomicallyAsync(`${path}.${randomUUID()}.tmp`, path,
       `${JSON.stringify({ schema: USAGE_HISTORY_SCHEMA, rows: next.rows })}\n`,
       { anchorPath: runsDir, label: 'usage history', beforePublish: () => undefined });
-  }).catch(() => undefined);
+    return { status: 'recorded' };
+  }).catch((): RecordLedgerUsageResult => ({ status: 'failed' }));
   writes = run;
   return run;
 }
@@ -363,7 +369,10 @@ export async function readUsageHistory(opts: { runsDir?: string; now?: () => num
     const current = ledgerUsageReadings(ledger);
     result.pools = projectUsageHistory(rows, nowMs, current).filter(p => opts.pool === undefined || p.pool === opts.pool);
     const damaged = raw !== undefined && !ownSchema(raw);
-    result.source_state = damaged || ledger.sources.status === 'degraded' ? 'degraded' : rows.length || current.length ? 'healthy' : 'missing';
+    const persistenceDegraded = ledger.sources.usageHistory === 'degraded';
+    result.source_state = damaged || ledger.sources.status === 'degraded' || persistenceDegraded
+      ? 'degraded'
+      : rows.length || current.length ? 'healthy' : 'missing';
   } catch { result.source_state = 'degraded'; }
   return result;
 }
@@ -385,7 +394,8 @@ export function resetWords(resetAt: string | null, nowMs: number): string {
 /** Human lines for the CLI: one line per pool, then its window as a sparkline. */
 export function usageHistoryText(snapshot: UsageHistoryV1, nowMs: number): string[] {
   if (!snapshot.pools.length) return [snapshot.source_state === 'degraded' ? 'Usage history unavailable (unknown).' : 'No readings yet.'];
-  return [...snapshot.pools.map(p => p.runway.sentence), '', ...snapshot.pools.flatMap(p => {
+  return [...(snapshot.source_state === 'degraded' ? ['Usage history evidence is degraded; current usage and pace should not be treated as fully verified.', ''] : []),
+    ...snapshot.pools.map(p => p.runway.sentence), '', ...snapshot.pools.flatMap(p => {
     const used = p.used_pct === null ? 'unknown' : `${round1(p.used_pct)}% used`;
     const ideal = p.ideal_pct === null ? '' : `, ideal ${p.ideal_pct}%`;
     const head = `${p.pool}: ${used}${ideal}, pace ${p.pace}, ${resetWords(p.reset_at, nowMs)}`;

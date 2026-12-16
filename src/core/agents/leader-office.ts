@@ -37,6 +37,7 @@ import {
   type OpenWorkPull,
   type WorkHolder,
 } from './work-visibility.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const LEADER_OFFICE_SCHEMA = 'phantom.leader-office/v1' as const;
 export const LEADER_ORG_SCHEMA = 'phantom.leader-org/v1' as const;
@@ -371,7 +372,7 @@ function routeRole(org: LeaderOrg, text: string): LeaderRole {
   for (const role of org.roles) {
     if (role.id === 'leader') continue;
     for (const word of role.routes) {
-      const pattern = new RegExp(`\\b${word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+      const pattern = new RegExp(`\\b${escapeRegExp(word)}\\b`, 'i');
       if (pattern.test(text) && (!best || word.length > best.length)) best = { role, length: word.length };
     }
   }

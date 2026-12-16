@@ -104,6 +104,21 @@ describe('phm log', () => {
     expect(body.framed).toContain('JOB-MERGED');
     expect(body.framed?.endsWith(JOB_LOG_FRAME_END)).toBe(true);
   });
+  it.each([
+    [['--jsn'], 'error: unknown option: --jsn (did you mean --json?). Run `phm log --help`'],
+    [['--since', 'banana'], 'error: --since "banana" is not a positive number of hours; use e.g. `phm log --since 6h`.'],
+    [['--lane'], 'error: --lane needs a value, e.g. `phm log --lane claude`.'],
+    [['--frame', 'bogus'], 'error: --frame needs one of: claude'],
+    [['stray'], 'error: unexpected argument "stray". Run `phm log --help` for usage.'],
+  ])('%j names what was wrong before the usage', async (args, message) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const read = vi.fn();
+    expect(await cmdLog(args, read)).toBe(2);
+    const printed = String(error.mock.calls.at(-1)?.[0]);
+    expect(printed.startsWith(message)).toBe(true);
+    expect(printed).toContain('Usage: phm log');
+    expect(read).not.toHaveBeenCalled();
+  });
   it('exits 2 on a missing, flag-looking, unknown or repeated --frame value', async () => {
     const read = vi.fn(); vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const args of [['--frame'], ['--frame', '--json'], ['--frame', 'bogus'],

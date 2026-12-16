@@ -46,6 +46,7 @@ import {
   timingSafeBufferEqual,
   timingSafeUtf8Equal as sameDigest,
 } from './external-contract-codec.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 export const EXECUTION_CAPACITY_LEASE_V1_PROTOCOL = 'ashlr-execution-capacity-lease-v1' as const;
 export const EXECUTION_CAPACITY_EVIDENCE_V1_PROTOCOL = 'ashlr-execution-capacity-evidence-v1' as const;
@@ -437,9 +438,6 @@ function nestedWithin(anchor: string, target: string): boolean {
   return nested === '' || (nested !== '..' && !nested.startsWith(`..${sep}`) && !isAbsolute(nested));
 }
 
-function owned(stat: BigIntStats): boolean {
-  return typeof process.getuid !== 'function' || stat.uid === BigInt(process.getuid());
-}
 
 function privateMode(stat: BigIntStats, mode: number): boolean {
   return process.platform === 'win32' || (stat.mode & 0o777n) === BigInt(mode);
@@ -450,12 +448,12 @@ function sameFile(left: Pick<BigIntStats, 'dev' | 'ino'>, right: Pick<BigIntStat
 }
 
 function safeRoot(stat: BigIntStats): boolean {
-  return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat) &&
+  return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
     privateMode(stat, PRIVATE_DIRECTORY_MODE);
 }
 
 function safeFile(stat: BigIntStats): boolean {
-  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && owned(stat) &&
+  return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n && ownedByCurrentUser(stat.uid) &&
     privateMode(stat, PRIVATE_FILE_MODE);
 }
 

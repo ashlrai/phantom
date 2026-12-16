@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { nextBacklogItem } from '../src/core/cloud/backlog.js';
-import { CLOUD_REPO_PATTERN as STORE_CLOUD_REPO_PATTERN, readCloudJsonFile } from '../src/core/cloud/store.js';
+import { CLOUD_REPO_PATTERN as STORE_CLOUD_REPO_PATTERN } from '../src/core/cloud/store.js';
+import { readPrivateJsonFile } from '../src/core/verse/preferences.js';
 import {
   CLOUD_IMPROVE_MAX_COUNT,
   CLOUD_REPORT_STATUSES,
@@ -80,27 +81,27 @@ describe('cloud shared pure helpers (types.ts)', () => {
 });
 
 describe('cloud shared store and backlog helpers', () => {
-  it('readCloudJsonFile parses bounded regular JSON files and rejects corrupt, oversized, or symlinked files', () => {
+  it('readPrivateJsonFile parses bounded regular JSON files and rejects corrupt, oversized, or symlinked files', () => {
     const dir = mkdtempSync(join(tmpdir(), 'cloud-shared-json-'));
     dirs.push(dir);
 
     const okPath = join(dir, 'ok.json');
     writeFileSync(okPath, JSON.stringify({ hello: 'world' }), { mode: 0o600 });
-    expect(readCloudJsonFile(okPath, 1024)).toEqual({ hello: 'world' });
+    expect(readPrivateJsonFile(okPath, 1024)).toEqual({ hello: 'world' });
 
-    expect(readCloudJsonFile(join(dir, 'missing.json'), 1024)).toBeUndefined();
+    expect(readPrivateJsonFile(join(dir, 'missing.json'), 1024)).toBeUndefined();
 
     const corruptPath = join(dir, 'corrupt.json');
     writeFileSync(corruptPath, '{bad json', { mode: 0o600 });
-    expect(readCloudJsonFile(corruptPath, 1024)).toBeUndefined();
+    expect(readPrivateJsonFile(corruptPath, 1024)).toBeUndefined();
 
     const bigPath = join(dir, 'big.json');
     writeFileSync(bigPath, JSON.stringify({ data: 'x'.repeat(200) }), { mode: 0o600 });
-    expect(readCloudJsonFile(bigPath, 64)).toBeUndefined();
+    expect(readPrivateJsonFile(bigPath, 64)).toBeUndefined();
 
     const linkPath = join(dir, 'link.json');
     symlinkSync(okPath, linkPath);
-    expect(readCloudJsonFile(linkPath, 1024)).toBeUndefined();
+    expect(readPrivateJsonFile(linkPath, 1024)).toBeUndefined();
   });
 
   it('nextBacklogItem filters by repo case-insensitively and honours exclusions', () => {

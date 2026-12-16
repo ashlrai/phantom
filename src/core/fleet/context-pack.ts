@@ -15,6 +15,7 @@ import { isNodePoolLedgerRow, ledgerEventTs, ledgerJobId, ledgerLifecycleEvent, 
 import { standingRevertedPrKeys } from '../improve/reverted.js';
 import { hasRevertEvidence } from './slot-yield.js';
 import { pinnedContextRows } from './library-pins.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export interface ContextPackOptions extends BusInboxOptions {
   job: string; lane: string; runsDir: string; maxTokens?: number; merges?: number; home?: string;
@@ -232,7 +233,7 @@ export async function buildContextPack(options: ContextPackOptions): Promise<str
   }
   const relevant = rows.filter(row => {
     const text = JSON.stringify(row.envelope);
-    return new RegExp(`(^|[^A-Za-z0-9._-])${job.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^A-Za-z0-9._-]|$)`).test(text);
+    return new RegExp(`(^|[^A-Za-z0-9._-])${escapeRegExp(job)}([^A-Za-z0-9._-]|$)`).test(text);
   });
   const selected = new Map<number, BusInboxReceipt>();
   for (const row of relevant) {

@@ -69,6 +69,7 @@ import {
   type AgentWorkTransitionV1,
   type AgentWorkTriggerV1,
 } from '../learning/agent-work-transitions.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DATE_LEDGER_FILE_RE = /^(\d{4}-\d{2}-\d{2})\.jsonl$/;
@@ -947,23 +948,20 @@ function sameFile(left: ReturnType<typeof fstatSync>, right: ReturnType<typeof f
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: ReturnType<typeof fstatSync>): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 export function isSafeAgentActionLedgerFile(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && Number(stat.nlink) === 1 &&
-    ownedByCurrentUser(stat) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
+    ownedByCurrentUser(stat.uid) && (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 
 export function isSafeAgentActionLedgerDirectory(
   stat: ReturnType<typeof fstatSync>,
   platform: NodeJS.Platform = process.platform,
 ): boolean {
-  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat) &&
+  return !stat.isSymbolicLink() && stat.isDirectory() && ownedByCurrentUser(stat.uid) &&
     (platform === 'win32' || (Number(stat.mode) & 0o022) === 0);
 }
 

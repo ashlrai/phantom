@@ -8,6 +8,7 @@ const MAX_BYTES = 1024 * 1024;
 type Input = AsyncIterable<Uint8Array | string> & { isTTY?: boolean };
 type Report = Awaited<ReturnType<typeof inventoryStaging>>;
 type Item = Record<string, unknown> & { root: string; complete: boolean };
+type BatchReportItem = Item | Report;
 type Deps = {
   input?: Input;
   scanner?: (root: string) => Promise<Report>;
@@ -59,7 +60,7 @@ export async function cmdFleetStagingInventoryRetry(args: string[], deps: Deps =
   if (args.length !== 2 || !args.includes('--stdin') || !args.includes('--json')) {
     output.error(USAGE); return 2;
   }
-  let reports: Item[] | null;
+  let reports: BatchReportItem[] | null;
   try { reports = await readReport(deps.input ?? process.stdin); } catch { reports = null; }
   if (!reports) { output.error(USAGE); return 2; }
   for (let i = 0; i < reports.length; i++) {
@@ -67,7 +68,7 @@ export async function cmdFleetStagingInventoryRetry(args: string[], deps: Deps =
     if (previous.complete) continue;
     try {
       const fresh = await (deps.scanner ?? inventoryStaging)(previous.root);
-      reports[i] = fresh as unknown as Item;
+      reports[i] = fresh;
     } catch {
       reports[i] = { root: previous.root, complete: false, source: 'failed', cleanupEligibility: ELIGIBILITY };
     }
