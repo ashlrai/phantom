@@ -39,6 +39,7 @@ import { quotaEmptyText } from './quota-empty.js';
 import { orderGaugesByConstraint } from './quota-order.js';
 import { lastActiveText, sortByLastActive } from './roster-activity.js';
 import { sessionEtaText } from './session-eta.js';
+import { snapshotFreshness } from './snapshot-freshness.js';
 import { stuckIncidents } from './stuck-incidents.js';
 import styles from './fleet-observe.module.css';
 
@@ -100,6 +101,10 @@ export function ObservePane({ visible, host }: PaneProps) {
   return <section className={styles.root} aria-label="Observe">
     <header className={styles.top}>
       <h2 className={styles.headline}>{running} running · {lanes.length} lanes · {merges.length} merged in the last hour</h2>
+      {(() => {
+        const { state, text } = snapshotFreshness(generatedAt, nowMs);
+        return state === 'stale' ? <p className={styles.notice} role="status" data-stale="true">{text}</p> : null;
+      })()}
       {runs.status === 'error' ? <p className={styles.notice} role="status">Could not refresh. Showing the last reading.</p> : null}
     </header>
 
