@@ -10,6 +10,7 @@ import type { ObserveSnapshot, SessionDetail } from '../../../../core/observe/ty
 import { humanStepRows } from './human-steps-model.js';
 import { mergeBarHeights } from './merge-bars.js';
 import { observeQuery } from './observe-queries.js';
+import { summarizeReleaseStages } from './release-stages.js';
 import { noHeadroomCount, orderResourceItems } from './resource-rows.js';
 import styles from './observe-facts.module.css';
 
@@ -82,6 +83,7 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
   const { rows: humanSteps, pending: pendingSteps } = humanStepRows(snapshot.humans.decisions, Date.now());
   const humanStepTimes = new Map(snapshot.humans.decisions.map(({ id, at }) => [id, at]));
   const counts = snapshot.resources.counts;
+  const release = summarizeReleaseStages(snapshot.graph.stages, snapshot.graph.reason);
   const noHeadroom = noHeadroomCount(snapshot.resources.items);
   const open = (id: string) => {
     void apiGet<SessionDetail>(`/api/verse/observe/session?id=${encodeURIComponent(id)}`)
@@ -133,8 +135,9 @@ export function ObserveFacts({ visible }: { visible: boolean }) {
     </section>
     <section className={styles.region} aria-label="Release pipeline">
       <h3 className={styles.title}>Release pipeline</h3>
-      <ol className={styles.pipeline}>{snapshot.graph.stages.map((stage) =>
-        <li key={stage.id} className={styles.stage} data-state={stage.state === 'blocked' ? 'blocked' : stage.state}>{stage.label}: {stage.detail ?? stage.state}</li>)}</ol>
+      <p role="status" data-tone={release.tone}>{release.text}</p>
+      {snapshot.graph.stages.length > 0 && <ol className={styles.pipeline}>{snapshot.graph.stages.map((stage) =>
+        <li key={stage.id} className={styles.stage} data-state={stage.state === 'blocked' ? 'blocked' : stage.state} aria-current={stage.id === release.blockedId ? 'step' : undefined}>{stage.label}: {stage.detail ?? stage.state}</li>)}</ol>}
       {snapshot.graph.bottleneck && <p className={styles.quiet}>Bottleneck: {snapshot.graph.bottleneck.reason}</p>}
     </section>
   </div>;
