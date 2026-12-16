@@ -14,6 +14,7 @@ type Deps = Partial<Pick<BatchOptions, 'now' | 'read' | 'sleep' | 'signal'>> & {
 };
 
 export async function cmdFleetEmailOutboxBatchAwait(args: string[], deps: Deps = {}): Promise<number> {
+  if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { (deps.stdout ?? console.log)(USAGE); return 0; }
   const values = new Map<string, string>();
   let json = false; let stdin = false;
   const usage = (): number => { (deps.stderr ?? console.error)(USAGE); return 2; };
