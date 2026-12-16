@@ -60,6 +60,7 @@ import {
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { readStableRegularFile } from '../util/stable-file-read.js';
+import { readJsonSyncOrNull } from '../util/json-read.js';
 import { basename, dirname, join } from 'node:path';
 import { isPersistedManagerEvent } from './manager-conversation.js';
 
@@ -409,14 +410,6 @@ export function writePrivateFileAtomically(dir: string, target: string, content:
   writeAtomically(target, content, opts);
 }
 
-function readJsonFile(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as unknown;
-  } catch {
-    return null;
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Pure log transforms (exported for tests and for the engine's equivalence
 // checks). Neither ever reorders or renumbers an event.
@@ -714,7 +707,7 @@ export function createVerseSessionStore(root: string): VerseSessionStore {
     if (cached) return cached;
     const path = sessionPath(id);
     if (!existsSync(path)) return null;
-    const parsed = readJsonFile(path);
+    const parsed = readJsonSyncOrNull(path);
     if (!isSession(parsed) || parsed.id !== id) return null;
     index.set(id, parsed);
     return parsed;
@@ -1030,7 +1023,7 @@ export function createVerseSessionStore(root: string): VerseSessionStore {
       } catch {
         return null;
       }
-      return readJsonFile(path);
+      return readJsonSyncOrNull(path);
     },
 
     remove(id: string): void {
