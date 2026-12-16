@@ -84,6 +84,7 @@ export const REAL_IO_TEST_FILES = [
   'test/pr-resolve-conflicts.test.ts', // Creates real git histories/worktrees and imports verified supersede bundles.
   'test/fleet-republish.test.ts', // publish-log filesystem fixtures
   'test/fleet-union-apply-cli.test.ts', // Runs real git fetch/merge-tree/union resolution against a throwaway local remote.
+  'test/dirty-union-collect-contract.test.ts', // Runs real git against a throwaway bare origin and clone.
   'test/orchestration-e2e.test.ts', // Real queue/bus ledgers, disposable Git and checker subprocesses through proof and learning.
   'test/route-explain.test.ts', // Runs the Python controller against TypeScript eval-report fixtures and reads persisted receipts.
   'test/owner-assist.test.ts', // private state, real runtime fixture and queue integration
