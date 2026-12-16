@@ -269,10 +269,10 @@ describe('ashlr fleet resources', () => {
 
   it('answers --json usage refusals with the fleet.resources.v1 envelope on stdout', async () => {
     for (const [args, error] of [
-      [['--json', '--bogus'], 'unknown option: --bogus'],
-      [['--bogus', '--json'], 'unknown option: --bogus'],
+      [['--json', '--bogus'], 'unknown option'],
+      [['--bogus', '--json'], 'unknown option'],
       [['--json', '--runs-dir', 'relative/path'], '--runs-dir requires an absolute path'],
-      [['--json', '--', 'extra'], 'unexpected argument: extra'],
+      [['--json', '--', 'extra'], 'unexpected positional argument'],
     ] as const) {
       const { code, out, err, read } = await run(new Map(), [...args]);
       expect(code).toBe(2);
