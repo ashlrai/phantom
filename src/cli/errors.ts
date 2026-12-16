@@ -28,17 +28,24 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
   const target = typeof e?.path === 'string' ? ` (${e.path})` : '';
   switch (code) {
     case 'ENOENT':
-      return (typeof e?.syscall === 'string' && e.syscall.startsWith('spawn')) ||/^spawn /.test(message)
-        ? { why: 'a program Phantom needs to run is not installed or not on PATH.',
-            fix: 'Install it (for git: `brew install git` or https://git-scm.com), then run `phm doctor`.' }
-        : { why: `a file or folder Phantom expected does not exist${target}.`,
+      if ((typeof e?.syscall === 'string' && e.syscall.startsWith('spawn')) || /^spawn /.test(message)) {
+        const prog = /^spawn (\S+)/.exec(message)?.[1] ?? (typeof e?.path === 'string' ? e.path : '');
+        const name = prog && /^[\w.+-]+$/.test(prog) ? `\`${prog}\`` : 'a program Phantom needs';
+        return { why: `${name} is not installed or not on PATH.`,
+          fix: `Install ${prog && /^[\w.+-]+$/.test(prog) ? `\`${prog}\`` : 'it'} (for git: \`brew install git\` or https://git-scm.com), then run \`phm doctor\`.` };
+      }
+      if (e?.syscall === 'uv_cwd' || /uv_cwd/.test(message)) {
+        return { why: 'the current folder was deleted or renamed while the shell was in it.', fix: 'Run `cd ~` (or `cd <your-repo>`), then retry.' };
+      }
+      return { why: `a file or folder Phantom expected does not exist${target}.`,
             fix: 'Check the path, or run `phm init` to create the default setup, then retry.' };
     case 'EACCES':
     case 'EPERM':
       return { why: `the operating system denied access${target}.`,
         fix: `Check ownership with \`ls -ld ${typeof e?.path === 'string' ? e.path : '<path>'}\` and fix it with \`chmod u+rw\` (do not run phm with sudo).` };
     case 'ENOSPC':
-      return { why: 'the disk is full.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' };
+    case 'EDQUOT':
+      return { why: 'the disk is full or over quota.', fix: 'Free space (`df -h` shows usage; `phm disk` reports Phantom disk use), then retry.' };
     case 'EROFS':
       return { why: `the target is on a read-only file system${target}.`,
         fix: 'Point Phantom at a writable folder: `export ASHLR_HOME=$HOME/.ashlr`, then retry.' };
@@ -58,6 +65,9 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
       return { why: 'the host name could not be resolved (offline, DNS or typo).', fix: 'Check your network with `ping -c1 example.com`, then retry.' };
+    case 'EHOSTUNREACH':
+    case 'ENETUNREACH':
+    case 'ECONNABORTED':
     case 'ETIMEDOUT':
     case 'ECONNRESET':
     case 'UND_ERR_CONNECT_TIMEOUT':
@@ -65,12 +75,32 @@ export function explainSystemError(error: unknown): { why: string; fix: string }
     case 'UNABLE_TO_VERIFY_LEAF_SIGNATURE':
     case 'SELF_SIGNED_CERT_IN_CHAIN':
     case 'DEPTH_ZERO_SELF_SIGNED_CERT':
+    case 'ERR_TLS_CERT_ALTNAME_INVALID':
     case 'CERT_HAS_EXPIRED':
       return { why: 'the TLS certificate could not be verified (corporate proxy or expired cert).',
         fix: 'Set `export NODE_EXTRA_CA_CERTS=/path/to/ca.pem` for your proxy CA, then retry.' };
+    case 'EBUSY':
+      return { why: `the file is locked by another program${target}.`, fix: 'Close the program using it (`lsof <path>` on macOS/Linux), then retry.' };
+    case 'EPIPE':
+      return { why: 'the program reading Phantom output closed early (for example `| head`).', fix: 'Write to a file instead: `phm <command> --json > out.json`, then read that.' };
+    case 'ENAMETOOLONG':
+    case 'ELOOP':
+      return { why: `the path is too long or loops through symlinks${target}.`, fix: 'Use a shorter path, or check for a symlink loop with `ls -l`.' };
+    case 'EADDRNOTAVAIL':
+    case 'ERR_SOCKET_BAD_PORT':
+      return { why: 'the address or port is not usable on this machine.', fix: 'Pass a free port between 1024 and 65535, e.g. `--port 7777`.' };
+    case 'ERR_INVALID_URL':
+      return { why: 'a URL in the config or arguments is malformed.', fix: 'Include the scheme, e.g. `https://host/path`, then retry.' };
+    case 'MODULE_NOT_FOUND':
     case 'ERR_MODULE_NOT_FOUND':
       return { why: 'an installed Phantom file or dependency is missing.', fix: 'Reinstall with `npm ci && npm run build` (source checkout) or `npm i -g @ashlr/phantom`.' };
     default:
+  }
+  if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
+    return { why: 'the request took too long and was cancelled.', fix: 'Retry in a minute; if it persists run `phm doctor` and check VPN or proxy settings.' };
+  }
+  if (error instanceof TypeError && /fetch failed/.test(message)) {
+    return { why: 'the network request could not be completed.', fix: 'Check your network with `ping -c1 example.com`, then run `phm doctor`.' };
   }
   if (error instanceof SyntaxError && /JSON/i.test(message)) {
     return { why: 'a JSON file Phantom reads is malformed.',

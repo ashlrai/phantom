@@ -20,6 +20,17 @@ describe('cliErrorMessage hints', () => {
     ['ETIMEDOUT', 'VPN or proxy'],
     ['SELF_SIGNED_CERT_IN_CHAIN', 'NODE_EXTRA_CA_CERTS'],
     ['ERR_MODULE_NOT_FOUND', 'npm ci'],
+    ['MODULE_NOT_FOUND', 'npm ci'],
+    ['EDQUOT', 'phm disk'],
+    ['EHOSTUNREACH', 'VPN or proxy'],
+    ['ECONNABORTED', 'VPN or proxy'],
+    ['ERR_TLS_CERT_ALTNAME_INVALID', 'NODE_EXTRA_CA_CERTS'],
+    ['EBUSY', 'lsof'],
+    ['EPIPE', '--json > out.json'],
+    ['ENAMETOOLONG', 'shorter path'],
+    ['ELOOP', 'symlink'],
+    ['ERR_SOCKET_BAD_PORT', '--port'],
+    ['ERR_INVALID_URL', 'https://host/path'],
   ])('%s gets why and fix lines', (code, fix) => {
     const msg = cliErrorMessage(errno(code));
     expect(msg).toContain('\nWhy: ');
@@ -29,6 +40,18 @@ describe('cliErrorMessage hints', () => {
 
   it('distinguishes a missing program from a missing file', () => {
     expect(explainSystemError(errno('ENOENT', { syscall: 'spawn git' }))?.fix).toContain('brew install git');
+  });
+
+  it('names the missing program and the deleted working directory', () => {
+    const gh = Object.assign(new Error('spawn gh ENOENT'), { code: 'ENOENT', syscall: 'spawn gh' });
+    expect(cliErrorMessage(gh)).toContain('`gh` is not installed');
+    const cwd = Object.assign(new Error('uv_cwd'), { code: 'ENOENT', syscall: 'uv_cwd' });
+    expect(cliErrorMessage(cwd)).toContain('cd ~');
+  });
+
+  it('explains timeouts and bare fetch failures', () => {
+    expect(cliErrorMessage(Object.assign(new Error('timed out'), { name: 'TimeoutError' }))).toContain('Fix: ');
+    expect(cliErrorMessage(new TypeError('fetch failed'))).toContain('ping -c1');
   });
 
   it('unwraps fetch failures to the socket cause', () => {
