@@ -11,6 +11,7 @@
  */
 import { useMemo, useState } from 'react';
 import { Button, SkeletonLine, Tag } from '../../../components/primitives/index.js';
+import { copyText } from '../../../components/primitives/clipboard.js';
 import { apiGet } from '../../../data/client.js';
 import { useQuery, useRefetch } from '../../../data/hooks.js';
 import type { QueryDef } from '../../../data/queries.js';
@@ -30,6 +31,7 @@ import { verseAccountsQuery } from '../usage/usage-queries.js';
 import { projectAccountsSnapshot } from '../usage/usage-contract.js';
 import { VERSE_AGENT_ROSTER_PATH } from '../../../../core/verse/agent-roster-path.js';
 import { ObserveFacts } from './ObserveFacts.js';
+import { observeDigest } from './observe-digest.js';
 import { gaugeMetaText } from './gauge-meta.js';
 import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
 import { awaitingReply } from './comms-await.js';
@@ -84,6 +86,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   const lanes = useMemo(() => readLanes(snapshot), [snapshot]);
   const rows = useMemo(() => laneRows(lanes), [lanes]);
   const [laneFilter, setLaneFilter] = useState<string | null>(null);
+  const [copyLabel, setCopyLabel] = useState<'Copy summary' | 'Copied' | 'Copy failed'>('Copy summary');
   // A filtered lane that left the snapshot no longer filters (derived, no effect).
   const activeLane = laneFilter !== null && lanes.some((l) => l.lane === laneFilter) ? laneFilter : null;
   const summary = sessionSummary(sessions);
@@ -111,6 +114,15 @@ export function ObservePane({ visible, host }: PaneProps) {
   if (snapshot === undefined) return <div className={styles.root} role="status">{runs.status === 'error' ? 'The fleet could not be read.' : <><span>Reading the fleet…</span><SkeletonLine /><SkeletonLine /></>}</div>;
 
   const running = sessions.filter((s) => s.status === 'running').length;
+  const copySummary = async () => {
+    const digest = observeDigest({
+      generatedAt, sessions, laneCount: lanes.length, heldLaneCount: held.length, mergeCount: merges.length,
+      revertCount: marked.filter((m) => m.revert === 'revert').length, gauges, stuckCount: stuck.length,
+      heldIncidentCount: held.length, ciIncidentCount: incidents.length,
+    }, Date.now());
+    setCopyLabel((await copyText(digest)) ? 'Copied' : 'Copy failed');
+    setTimeout(() => setCopyLabel('Copy summary'), 2_000);
+  };
   const openJob = (job: string) => { requestWorkerLogJob(job); host?.openPane('worker-log'); };
   const mergeOverflow = overflowText(merges.length, LIST_ROW_LIMIT, 'merged in the last hour');
   const incidentOverflow = overflowText(incidents.length, LIST_ROW_LIMIT, 'incidents');
@@ -118,6 +130,7 @@ export function ObservePane({ visible, host }: PaneProps) {
   return <section className={styles.root} aria-label="Observe">
     <header className={styles.top}>
       <h2 className={styles.headline}>{running} running · {lanes.length} lanes · {merges.length} merged in the last hour</h2>
+      <Button size="sm" variant="ghost" aria-label="Copy summary" onClick={() => { void copySummary(); }}>{copyLabel}</Button>
       {(() => {
         const { state, text } = snapshotFreshness(generatedAt, nowMs);
         return state === 'stale' ? <p className={styles.notice} role="status" data-stale="true">{text}</p> : null;
