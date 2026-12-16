@@ -103,6 +103,22 @@ async function waitFor(predicate: () => boolean, timeoutMs = 8_000): Promise<boo
   return true;
 }
 
+/** Let the collector's initial native metadata samples settle before the clock jumps:
+ * the jump makes the idle watchdog suspend, and suspending mid-sample cancels it,
+ * which can leave cleanup unconfirmed and the lease held. */
+async function waitForInitialSamples(): Promise<void> {
+  const ledger = path.join(root, 'ledger');
+  const launches = () => fs.readdirSync(ledger).filter((n) => n.startsWith('.resource-quota-launch-')).length;
+  const deadline = Date.now() + 10_000;
+  let seen = false;
+  while (Date.now() < deadline) {
+    const n = launches();
+    if (n > 0) seen = true;
+    else if (seen) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
 let root: string;
 let tmpHome: string;
 let prevHome: string | undefined;
@@ -142,6 +158,7 @@ describe('an idle Verse collector hands the lease back (the fleet daemon was sta
     expect(verseCollectorLive(collector)).toBe(true);
 
     // Nobody asks for account data for longer than the idle window.
+    await waitForInitialSamples();
     clockOffset += 61_000;
     expect(await waitFor(() => collector!.status().mode === 'read-only')).toBe(true);
     const paused = collector.status();
@@ -165,6 +182,7 @@ describe('an idle Verse collector hands the lease back (the fleet daemon was sta
 
   it('while another process holds it after the hand-back, Verse reports the holder by pid and stays read-only', async () => {
     collector = await startVerseAccountCollector({ accountsRoot: root, idleSuspendMs: 60_000, idleCheckMs: 20 });
+    await waitForInitialSamples();
     clockOffset += 61_000;
     expect(await waitFor(() => collector!.status().mode === 'read-only')).toBe(true);
     held = await acquireResourceQuotaRefreshLease(accountsLedgerRoot(root), { trackNativeActivity: true });
