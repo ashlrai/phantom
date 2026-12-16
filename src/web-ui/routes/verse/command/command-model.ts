@@ -163,6 +163,9 @@ export function buildKpis({ fleet, history, learning, policy }: KpiInputs): Kpi[
   const cycleNow = fleet?.summary.dispatchToMergeP50Ms7d ?? null;
   const cyclePrior = fleet?.summary.dispatchToMergeP50MsPrior7d ?? null;
   const cycleDelta = cycleNow !== null && cyclePrior !== null ? cycleNow - cyclePrior : null;
+  const cycleCaption = cycleNow === null && cyclePrior === null
+    ? 'median dispatch → merge, 7d'
+    : `Before: ${formatSpan(cyclePrior)} · After: ${formatSpan(cycleNow)}`;
 
   return [
     {
@@ -193,7 +196,7 @@ export function buildKpis({ fleet, history, learning, policy }: KpiInputs): Kpi[
       delta: cycleDelta === null ? null : { value: cycleDelta, versus: 'vs prior 7d', goodWhenPositive: false, format: signedSpan },
       trend: undefined,
       trendLabel: 'Dispatch → merge cycle time',
-      caption: 'median dispatch → merge, 7d',
+      caption: cycleCaption,
     },
     {
       id: 'spend',

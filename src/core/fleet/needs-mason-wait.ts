@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { isAwaitMs, wireAwaitCancel } from '../util/await-support.js';
 import { scrubSecrets } from '../util/scrub.js';
+import { defaultRunsDir } from './landed-closes-read.js';
 
 export type NeedsWaitStatus = 'resolved' | 'timeout' | 'unknown' | 'unavailable' | 'cancelled';
 export const NEEDS_WAIT_MAX_MS = 2_147_483_647;
@@ -55,16 +56,13 @@ export interface NeedsWaitOptions {
 
 export async function waitNeedsMason(options: NeedsWaitOptions): Promise<NeedsWaitStatus> {
   const { id, timeoutMs, pollMs, stopFile } = options;
-  if (!NEEDS_WAIT_ID.test(id) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > NEEDS_WAIT_MAX_MS ||
-      !Number.isSafeInteger(pollMs) || pollMs < 1 || pollMs > NEEDS_WAIT_MAX_MS || stopFile === '') throw new RangeError('Invalid wait options');
-  const path = join(options.runsDir ?? process.env.ASHLR_RUNS_DIR ?? join(homedir(), '.ashlr-runs'), 'NEEDS-MASON.md');
+  if (!NEEDS_WAIT_ID.test(id) || !isAwaitMs(timeoutMs, NEEDS_WAIT_MAX_MS) ||
+      !isAwaitMs(pollMs, NEEDS_WAIT_MAX_MS) || stopFile === '') throw new RangeError('Invalid wait options');
+  const path = join(options.runsDir ?? defaultRunsDir(), 'NEEDS-MASON.md');
   const now = options.now ?? (() => performance.now());
   const sleep = options.sleep ?? (async (ms, signal) => { await delay(ms, undefined, { signal }); });
   const controller = new AbortController();
-  const abort = (): void => controller.abort();
-  process.on('SIGINT', abort); process.on('SIGTERM', abort);
-  options.signal?.addEventListener('abort', abort, { once: true });
-  if (options.signal?.aborted) abort();
+  const detachCancel = wireAwaitCancel(controller, options.signal);
   // Returns a terminal status when the wait must stop before touching the ledger again.
   const gate = (): NeedsWaitStatus | undefined => {
     if (controller.signal.aborted) return 'cancelled';
@@ -91,7 +89,6 @@ export async function waitNeedsMason(options: NeedsWaitOptions): Promise<NeedsWa
       if (now() >= deadline) return 'timeout';
     }
   } finally {
-    process.off('SIGINT', abort); process.off('SIGTERM', abort);
-    options.signal?.removeEventListener('abort', abort);
+    detachCancel();
   }
 }

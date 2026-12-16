@@ -90,9 +90,6 @@ export const DEVIN_SEAT_ID = 'devin';
 /** Same spelling rule the seat catalog and preferences use for seat ids. */
 export const BUDGET_SEAT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/+-]{0,199}$/;
 
-/** @deprecated Compatibility export only; policy storage is bounded by bytes, not seat count. */
-export const BUDGET_MAX_SEATS = 64;
-
 /** Upper bound on a daily USD cap; anything larger is a typo, not a budget. */
 export const BUDGET_MAX_DAILY_USD = 10_000;
 

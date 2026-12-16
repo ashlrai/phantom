@@ -24,6 +24,10 @@ The command never installs a service or stops dispatchd.
 export interface DriveOptions {
   once: boolean; dryRun: boolean; tickMs: number; bridge: string; publisher: string; pauseFile: string;
 }
+
+function driveError(message: string, why: string, fix: string): string {
+  return `${message}\nwhy: ${why}\nfix: ${fix}`;
+}
 export function parseDriveOptions(args: string[], home = homedir()): DriveOptions {
   const root = join(home, '.ashlr-runs', 'queue');
   const options: DriveOptions = { once: false, dryRun: false, tickMs: 30_000,
@@ -63,7 +67,14 @@ export async function cmdDrive(args: string[], dependencies?: DriveDependencies)
   if (args.length === 1 && (args[0] === '--help' || args[0] === '-h')) { console.log(HELP); return 0; }
   let options: DriveOptions;
   try { options = parseDriveOptions(args); }
-  catch { console.error('Invalid drive arguments. Run phm drive --help.'); return 2; }
+  catch {
+    console.error(driveError(
+      'Invalid drive arguments.',
+      'The drive supervisor accepts only the documented flags and absolute paths for bridge files.',
+      'Run `phm drive --help`, then retry with one of the shown forms such as `phm drive --once --dry-run`.',
+    ));
+    return 2;
+  }
   const bridge = new ScriptDriveBridge(options.bridge, undefined, undefined, readDrivePressure);
   const deps = dependencies ?? {
     bridge,
@@ -80,11 +91,21 @@ export async function cmdDrive(args: string[], dependencies?: DriveDependencies)
     if (!dependencies && !options.dryRun) await checkDrivePublisher(options.publisher);
     await driveLoop(deps, { ...options, signal: controller.signal,
       report: report => { console.log(JSON.stringify(report)); },
-      error: () => { console.error('Drive tick failed; no further actions this tick. Check the private bridge logs.'); },
+      error: () => {
+        console.error(driveError(
+          'Drive tick failed; no further actions this tick.',
+          'One planning or bridge step failed during this tick, so Phantom stopped before launching or publishing more work.',
+          'Check the private drive bridge logs, fix the bridge or queue input, then rerun `phm drive --once --dry-run`.',
+        ));
+      },
     });
     return 0;
   } catch {
-    console.error('Drive failed. Verify the host bridge contract and private logs; dispatchd was not changed.');
+    console.error(driveError(
+      'Drive failed.',
+      'The host drive bridge or publisher setup did not satisfy the expected contract, so the supervisor stopped safely.',
+      'Verify the configured bridge and publisher paths, then retry `phm drive --once --dry-run`; dispatchd was not changed.',
+    ));
     return 1;
   } finally {
     process.removeListener('SIGINT', stop);

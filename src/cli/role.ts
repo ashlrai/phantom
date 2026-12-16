@@ -116,7 +116,9 @@ async function cmdRoleStatus(parsed: Parsed): Promise<number> {
   const nowMs = Date.now();
   const slots = store.roleLeaseStates(nowMs);
   emit(parsed.json,
-    { v: 1, command: 'role.status', at: new Date(nowMs).toISOString(), slots: slots.map((s) => ({ ...s, expiresAt: isoOrNull(s.lease ? s.lease.heartbeatAtMs + s.lease.ttlMs : null) })) },
+    // A released lease keeps its epoch record with holder null; it expires
+    // nothing, so only a held lease (live or lapsed) reports an expiry.
+    { v: 1, command: 'role.status', at: new Date(nowMs).toISOString(), slots: slots.map((s) => ({ ...s, expiresAt: isoOrNull(s.lease?.holder ? s.lease.heartbeatAtMs + s.lease.ttlMs : null) })) },
     slots.map((s) => {
       const holder = s.lease?.holder ? `${s.lease.holder.agentId}@${s.lease.holder.seatId}` : 'unclaimed';
       const expiry = s.expiresInMs !== null ? `, expires in ${Math.max(0, Math.round(s.expiresInMs / 1000))}s` : '';
@@ -228,7 +230,9 @@ async function cmdRoleRelease(parsed: Parsed): Promise<number> {
       'role release failed: the lease store lock stayed contended; retry shortly');
     return 1;
   }
-  emit(parsed.json, { v: 1, command: 'role.release', ok: true, role, agentId, epoch, released: result.released, lease: leaseJson(result.lease) },
+  // ok mirrors the exit code: a refused release (another holder, a stale
+  // epoch, or a vacant slot) used to print ok:true while exiting 1.
+  emit(parsed.json, { v: 1, command: 'role.release', ok: result.released, role, agentId, epoch, released: result.released, ...(result.released ? {} : { reason: 'not-holder' }), lease: leaseJson(result.lease) },
     result.released ? `role released: ${role} is vacant (epoch ${epoch} closed)` : `role release refused: ${role} epoch ${epoch} is not held by ${agentId}`);
   return result.released ? 0 : 1;
 }

@@ -120,18 +120,7 @@ const poolDeps: PoolReachDeps = {
 const readers: FleetReaders = {
   status: async () => ({}),
   loop: async () => ({}),
-  // Every call runs the REAL readPoolReach join and REAL parseTailnetStatus
-  // parser on the fake seams above — no completed report is injected. The
-  // readConfig seam gets the same fixed-reason translation the CLI
-  // (cmdFleetPoolReach) and the verse host-reach API apply at their public
-  // boundaries: readPoolReach copies a thrown config message into reasons[],
-  // so private diagnostics are replaced before the join ever sees them.
-  poolReach: async () => readPoolReach({
-    ...poolDeps,
-    readConfig: () => {
-      try { return poolDeps.readConfig(); } catch { throw new Error('pool config unreadable'); }
-    },
-  }),
+  poolReach: async () => readPoolReach(poolDeps),
 };
 
 async function connect() {

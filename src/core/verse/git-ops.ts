@@ -177,7 +177,7 @@ const spawnGitChild: GitRunner = (bin, args, opts) =>
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      observe?.(result.code === 0 ? undefined : err);
+      observe?.({ stderr: result.code === 0 ? undefined : err, timedOut, retries: bin === 'git' && args[0] === 'fetch' && timedOut ? 1 : null });
       resolveRun({
         ...result,
         stdout: Buffer.concat(out).toString('utf8'),

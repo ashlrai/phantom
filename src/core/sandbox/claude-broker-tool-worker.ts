@@ -27,7 +27,7 @@ export type ClaudeToolCall =
   | { name: 'search'; path: string; query: string; offset?: number; limit?: number; expectedSnapshot?: string }
   | { name: 'edit_file'; path: string; expectedSha256: string; oldText: string; newText: string }
   | { name: 'create_directory'; path: string };
-export interface ClaudeToolRequest { schemaVersion: 1; root: string; call: ClaudeToolCall }
+
 const refused = (): never => { throw new Error('Tool request refused'); };
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

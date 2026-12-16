@@ -43,18 +43,53 @@ function git(args) {
   }
 }
 
-function lastmodOf(path) {
+// A shallow clone (CI checks out with fetch-depth 1) grafts every file onto
+// the boundary commit, so "git log" dates each page with HEAD's date instead
+// of its real last change. In that case keep the lastmod the committed
+// sitemap already records for a clean page: it was dated from full history,
+// and the shallow date is only an upper bound.
+export function committedLastmods(xml) {
+  const map = new Map();
+  for (const m of xml.matchAll(/<url><loc>([^<]+)<\/loc><lastmod>(\d{4}-\d{2}-\d{2})<\/lastmod><\/url>/g)) {
+    map.set(m[1], m[2]);
+  }
+  return map;
+}
+
+export function chooseLastmod({ committed, dirty, shallow, recorded, today }) {
+  if (dirty || committed === '') return today;
+  if (shallow && recorded && recorded <= committed) return recorded;
+  return committed;
+}
+
+let shallowCache;
+let recordedCache;
+function lastmodOf(path, loc) {
   const rel = relative(root, path);
   const committed = git(['log', '-1', '--format=%cs', '--', rel]);
-  const dirty = committed === '' || git(['status', '--porcelain', '--', rel]) !== '';
-  return dirty ? new Date().toISOString().slice(0, 10) : committed;
+  const dirty = committed !== '' && git(['status', '--porcelain', '--', rel]) !== '';
+  shallowCache ??= git(['rev-parse', '--is-shallow-repository']) === 'true';
+  if (shallowCache && recordedCache === undefined) {
+    try {
+      recordedCache = committedLastmods(readFileSync(sitemapPath, 'utf8'));
+    } catch {
+      recordedCache = new Map();
+    }
+  }
+  return chooseLastmod({
+    committed,
+    dirty,
+    shallow: shallowCache,
+    recorded: recordedCache?.get(loc),
+    today: new Date().toISOString().slice(0, 10),
+  });
 }
 
 export function buildSitemap({ readFile = canonicalOf, readLastmod = lastmodOf } = {}) {
-  const urls = [...htmlFiles(siteDir)].map((path) => ({
-    loc: readFile(path),
-    lastmod: readLastmod(path),
-  })).sort((a, b) => a.loc.localeCompare(b.loc));
+  const urls = [...htmlFiles(siteDir)].map((path) => {
+    const loc = readFile(path);
+    return { loc, lastmod: readLastmod(path, loc) };
+  }).sort((a, b) => a.loc.localeCompare(b.loc));
   const seen = new Set();
   for (const { loc } of urls) {
     if (!/^https:\/\/verse\.ashlr\.ai\//.test(loc)) throw new Error(`non-canonical loc ${loc}`);

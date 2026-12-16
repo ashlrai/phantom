@@ -13,7 +13,6 @@ import type { FleetRuns } from '../ops/ops-runs-model.js';
 import type { FleetNeedsYouItem } from './fleet-needs-you.js';
 
 export const LANE_STALL_MINUTES = 15;
-export const LANE_STALL_MS = LANE_STALL_MINUTES * 60_000;
 /** A held_reason like "usage_limit" is the usage-reset rows' business, not a stall. */
 const USAGE_LIMIT_REASON = /usage[_\s-]?limit/i;
 

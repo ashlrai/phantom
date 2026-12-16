@@ -63,6 +63,7 @@
 
 import { homedir } from 'node:os';
 import { scrubSecrets, redactGenericHomePaths } from './scrub-secrets.js';
+import { escapeRegExp } from './escape-regexp.js';
 export { scrubSecrets } from './scrub-secrets.js';
 
 const REDACTED = '[REDACTED]';
@@ -82,10 +83,6 @@ export interface PrivateScrubOptions {
    * (and by tests).
    */
   readonly homes?: readonly string[];
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 function defaultHomes(): string[] {

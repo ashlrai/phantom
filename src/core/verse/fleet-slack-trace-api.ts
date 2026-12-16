@@ -1,5 +1,5 @@
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { isSlackChannelId, isSlackTs } from '../agents/slack-network.js';
 import { readSlackEvidenceBundle } from '../agents/slack-evidence-bundle.js';
 import { readSlackRequestTrace, type SlackRequestTraceRead } from '../agents/slack-request-trace.js';

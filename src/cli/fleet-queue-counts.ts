@@ -2,7 +2,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { getLaneQueueCounts } from '../core/fleet/queue-counts.js';
 
-const usage = 'Usage: phm fleet queue-counts [--root <abs>] [--json]\nPer lane: ready, parked (blocked, with reasons), running, oldest wait and merges in the last hour. Stale = parked on gates that are already merged. Wait includes ready and parked jobs and restarts at each re-arrival; unknown means missing evidence, such as a silent requeue. Reads <root>/queue and <root>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR or ~/.ashlr-runs). Read-only.';
+const usage = 'Usage: phm fleet queue-counts [--root <abs>] [--json]\nSee ready, parked and running jobs per lane, oldest waits and merges in the last hour. Use --json for source timestamps and dispatcher freshness. A stale parked job is waiting on gates that already merged. Wait includes ready and parked jobs and restarts when a job re-enters the queue. Reads <root>/queue and <root>/metrics/jobs.jsonl (default ASHLR_RUNS_DIR or ~/.ashlr-runs). Read-only.';
 
 export async function cmdFleetQueueCounts(args: string[]): Promise<number> {
   if (args.length === 1 && ['--help', '-h'].includes(args[0]!)) { console.log(usage); return 0; }

@@ -393,6 +393,20 @@ export function readPrivateFileCapped(
 }
 
 /**
+ * Read and parse a size-capped private JSON file without following symlinks.
+ * Returns undefined when missing, oversized/truncated, unreadable, or invalid JSON.
+ */
+export function readPrivateJsonFile(path: string, maxBytes: number): unknown {
+  const file = readPrivateFileCapped(path, maxBytes);
+  if (!file || file.truncated) return undefined;
+  try {
+    return JSON.parse(file.text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Same contract as readPrivateFileCapped but reads the LAST `maxBytes` of the
  * file — for append-only JSONL stores, where the newest records (the live
  * ones) are at the tail. `truncated` means older records were skipped; callers

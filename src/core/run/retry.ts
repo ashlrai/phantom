@@ -7,6 +7,7 @@
  */
 
 import type { RetryPolicy } from '../types.js';
+import { abortableSleep } from '../util/await-support.js';
 
 // ---------------------------------------------------------------------------
 // Internal helpers
@@ -14,11 +15,6 @@ import type { RetryPolicy } from '../types.js';
 
 /** Maximum backoff cap in ms — prevents degenerate waits on high maxAttempts. */
 const MAX_DELAY_MS = 30_000;
-
-/** Sleep without side effects. Await-able, resolves after `ms` milliseconds. */
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -63,7 +59,7 @@ export async function withRetry<T>(
 
       // Wait before the next attempt.
       if (delay > 0) {
-        await sleep(delay);
+        await abortableSleep(delay);
       }
       delay = Math.min(delay * 2, MAX_DELAY_MS);
     }

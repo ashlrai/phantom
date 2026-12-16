@@ -8,7 +8,8 @@ import type { AccountSchedulingView } from './scheduling-types.js';
 import { assessSeat, HEADROOM_READING_MAX_AGE_MS, type SeatCapacity } from './headroom.js';
 import { CLAUDE_API_SEAT_ID, effectiveSeatPolicy, taskArmKey, taskArmsFor } from './policy.js';
 import { listSeatIds, reasonSentences } from './seat-reasons.js';
-import { COST_BASIS_RANK, costBasisOf, engineTier, RESOURCE_TIERS, type ResourceTier } from './tiers.js';
+import { COST_BASIS_RANK, engineTier, RESOURCE_TIERS, type ResourceTier } from './tiers.js';
+import { formatTokens } from '../util/format-tokens.js';
 import { isJudgmentRoutingTask, JUDGMENT_STAGE_ORDER } from './stage-delegation.js';
 import type {
   BudgetMode,
@@ -101,14 +102,6 @@ export function capacityTier(capacity: Pick<SeatCapacity, 'engine' | 'tier'>): R
   return capacity.tier ?? engineTier(capacity.engine);
 }
 
-/** Legacy display helper. This inferred rung is not an operational quality,
- * price or funding proof, and default account ranking does not consume it. */
-export function costRung(capacity: Pick<SeatCapacity, 'engine' | 'tier' | 'costBasis' | 'free'>): ResourceTier {
-  if (capacity.free || (capacity.costBasis ?? costBasisOf(capacity.engine)) === 'free') return 'free';
-  return capacityTier(capacity);
-}
-
-
 /** Legacy mode order, used only when a caller explicitly supplies tier
  * preferences. Catalog tier metadata alone does not request that preference. */
 export interface RankOrder {
@@ -190,12 +183,6 @@ function autonomousVerdict(capacity: SeatCapacity, policy: BudgetPolicy, nowMs: 
     details: assessed.headroom.eligibleForAutonomy ? [] : assessed.details,
     nextEligibleAt: assessed.headroom.eligibleForAutonomy ? null : assessed.reopensAt,
   };
-}
-
-function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${Math.round(n / 1_000)}k`;
-  return String(n);
 }
 
 function applyFit(verdict: Verdict, contextTokens: number | undefined): Verdict {

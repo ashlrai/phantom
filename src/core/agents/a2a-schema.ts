@@ -14,5 +14,3 @@ export const a2aConfigSchema = z.object({
   enabled: z.boolean().default(false),
   counterparts: z.array(a2aCounterpartSchema).default([]),
 }).strict();
-
-export type A2aConfig = z.infer<typeof a2aConfigSchema>;

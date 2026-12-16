@@ -23,6 +23,7 @@ import { performance } from 'node:perf_hooks';
 import { endianness, homedir } from 'node:os';
 import { fsyncDirectory as fsyncDirectoryEntry } from '../util/durability.js';
 import { assurePrivateStoragePath } from '../util/private-storage.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 const INIT_GRACE_MS = 1_000;
 const PRIVATE_DIRECTORY_MODE = 0o700;
@@ -104,9 +105,6 @@ function isAcquiredLock(lock: LocalStoreLock | null | undefined): lock is LocalS
   return typeof lock === 'object' && lock !== null && acquiredLocks.has(lock);
 }
 
-function owned(uid: bigint): boolean {
-  return typeof process.getuid !== 'function' || uid === BigInt(process.getuid());
-}
 
 interface LockDirectory {
   readonly path: string;
@@ -149,7 +147,7 @@ function pinTrustedAnchor(lockDirectory: string, requestedAnchor?: string): Lock
     if (!nestedWithin(anchorPath, absoluteDirectory)) return null;
     const stat = lstatSync(anchorPath, { bigint: true });
     if (stat.isSymbolicLink() || !stat.isDirectory()) return null;
-    if (anchorPath !== root && !owned(stat.uid)) return null;
+    if (anchorPath !== root && !ownedByCurrentUser(stat.uid)) return null;
     return { path: anchorPath, dev: stat.dev, ino: stat.ino };
   } catch {
     return null;
@@ -168,7 +166,7 @@ function stableAnchor(anchor: LockAnchor): boolean {
 function stableDirectory(directory: LockDirectory): boolean {
   try {
     const stat = lstatSync(directory.path, { bigint: true });
-    return stat.isDirectory() && !stat.isSymbolicLink() && owned(stat.uid) &&
+    return stat.isDirectory() && !stat.isSymbolicLink() && ownedByCurrentUser(stat.uid) &&
       privateMode(stat, PRIVATE_DIRECTORY_MODE) && sameFile(stat, directory) &&
       stableAnchor(directory.anchor);
   } catch {
@@ -183,7 +181,7 @@ function releaseDirectoryState(directory: LockDirectory): 'stable' | 'retry' | '
     if (anchorBefore.isSymbolicLink() || !anchorBefore.isDirectory()) return 'retry';
     const before = lstatSync(directory.path, { bigint: true });
     if (!sameFile(before, directory)) return 'lost';
-    if (before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid) ||
+    if (before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid) ||
       !privateMode(before, PRIVATE_DIRECTORY_MODE)) return 'retry';
     if (directory.exactPrivateStorage && !assurePrivateStoragePath(
       directory.path,
@@ -195,7 +193,7 @@ function releaseDirectoryState(directory: LockDirectory): 'stable' | 'retry' | '
     const after = lstatSync(directory.path, { bigint: true });
     if (!sameFile(anchorAfter, directory.anchor) || !sameFile(after, directory)) return 'lost';
     return !anchorAfter.isSymbolicLink() && anchorAfter.isDirectory() &&
-      !after.isSymbolicLink() && after.isDirectory() && owned(after.uid) &&
+      !after.isSymbolicLink() && after.isDirectory() && ownedByCurrentUser(after.uid) &&
       privateMode(after, PRIVATE_DIRECTORY_MODE)
       ? 'stable'
       : 'retry';
@@ -227,7 +225,7 @@ function assureLockDirectory(
     }
     const initial = lstatSync(path, { bigint: true });
     if (
-      initial.isSymbolicLink() || !initial.isDirectory() || !owned(initial.uid)
+      initial.isSymbolicLink() || !initial.isDirectory() || !ownedByCurrentUser(initial.uid)
     ) return null;
     // Avoid invalidating private-storage ctime verdicts with an unchanged mode.
     // Full permission bits still require repair, including sticky/set-ID bits.
@@ -237,7 +235,7 @@ function assureLockDirectory(
     }
     const before = lstatSync(path, { bigint: true });
     if (
-      before.isSymbolicLink() || !before.isDirectory() || !owned(before.uid) ||
+      before.isSymbolicLink() || !before.isDirectory() || !ownedByCurrentUser(before.uid) ||
       !privateMode(before, PRIVATE_DIRECTORY_MODE) || !sameFile(initial, before)
     ) return null;
     if (exactPrivateStorage && !assurePrivateStoragePath(
@@ -248,7 +246,7 @@ function assureLockDirectory(
     ).ok) return null;
     const after = lstatSync(path, { bigint: true });
     if (
-      after.isSymbolicLink() || !after.isDirectory() || !owned(after.uid) ||
+      after.isSymbolicLink() || !after.isDirectory() || !ownedByCurrentUser(after.uid) ||
       !privateMode(after, PRIVATE_DIRECTORY_MODE) || !sameFile(before, after)
     ) return null;
     if (!stableAnchor(anchor) || (created && !fsyncDirectory(dirname(path)))) return null;
@@ -269,7 +267,7 @@ function inspectExistingLockFile(
     if (!anchor || !stableAnchor(anchor) || !nestedWithin(anchor.path, path)) return null;
     const before = lstatSync(path, { bigint: true });
     if (
-      before.isSymbolicLink() || !before.isFile() || !owned(before.uid) ||
+      before.isSymbolicLink() || !before.isFile() || !ownedByCurrentUser(before.uid) ||
       !privateMode(before, PRIVATE_FILE_MODE) || !allowedLinks.some((links) => BigInt(links) === before.nlink)
     ) return null;
     if ((directory?.exactPrivateStorage ?? false) && !assurePrivateStoragePath(
@@ -279,7 +277,7 @@ function inspectExistingLockFile(
       { anchorPath: anchor.path },
     ).ok) return null;
     const after = lstatSync(path, { bigint: true });
-    return !after.isSymbolicLink() && after.isFile() && owned(after.uid) &&
+    return !after.isSymbolicLink() && after.isFile() && ownedByCurrentUser(after.uid) &&
       privateMode(after, PRIVATE_FILE_MODE) && allowedLinks.some((links) => BigInt(links) === after.nlink) &&
       sameFile(before, after) && before.size === after.size &&
       stableAnchor(anchor) && (directory === undefined || stableDirectory(directory))
@@ -302,10 +300,10 @@ function secureFreshCandidate(
     const before = fstatSync(fd, { bigint: true });
     const namedBefore = lstatSync(path, { bigint: true });
     if (
-      !before.isFile() || before.nlink !== 1n || before.size !== 0n || !owned(before.uid) ||
+      !before.isFile() || before.nlink !== 1n || before.size !== 0n || !ownedByCurrentUser(before.uid) ||
       !privateMode(before, PRIVATE_FILE_MODE) || !sameFile(opened, before) ||
       namedBefore.isSymbolicLink() || !namedBefore.isFile() || namedBefore.nlink !== 1n ||
-      namedBefore.size !== 0n || !owned(namedBefore.uid) || !privateMode(namedBefore, PRIVATE_FILE_MODE) ||
+      namedBefore.size !== 0n || !ownedByCurrentUser(namedBefore.uid) || !privateMode(namedBefore, PRIVATE_FILE_MODE) ||
       !sameFile(before, namedBefore)
     ) return false;
     if (directory.exactPrivateStorage && !assurePrivateStoragePath(
@@ -316,10 +314,10 @@ function secureFreshCandidate(
     ).ok) return false;
     const after = fstatSync(fd, { bigint: true });
     const namedAfter = lstatSync(path, { bigint: true });
-    return after.isFile() && after.nlink === 1n && after.size === 0n && owned(after.uid) &&
+    return after.isFile() && after.nlink === 1n && after.size === 0n && ownedByCurrentUser(after.uid) &&
       privateMode(after, PRIVATE_FILE_MODE) && sameFile(before, after) &&
       namedAfter.isFile() && !namedAfter.isSymbolicLink() && namedAfter.nlink === 1n &&
-      namedAfter.size === 0n && owned(namedAfter.uid) && privateMode(namedAfter, PRIVATE_FILE_MODE) &&
+      namedAfter.size === 0n && ownedByCurrentUser(namedAfter.uid) && privateMode(namedAfter, PRIVATE_FILE_MODE) &&
       sameFile(after, namedAfter) && stableDirectory(directory);
   } catch {
     return false;
@@ -573,13 +571,13 @@ function hasExpectedToken(
     const named = exactInspection
       ? inspectExistingLockFile(path, [Number(expectedLinks)], directory)
       : lstatSync(path, { bigint: true });
-    if (!named || named.isSymbolicLink() || !named.isFile() || !owned(named.uid) ||
+    if (!named || named.isSymbolicLink() || !named.isFile() || !ownedByCurrentUser(named.uid) ||
       !privateMode(named, PRIVATE_FILE_MODE) || named.nlink !== expectedLinks ||
       !sameFile(named, expected) || !stableDirectory(directory)) return false;
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd, { bigint: true });
     if (
-      !opened.isFile() || !owned(opened.uid) || opened.dev !== expected.dev ||
+      !opened.isFile() || !ownedByCurrentUser(opened.uid) || opened.dev !== expected.dev ||
       opened.ino !== expected.ino || opened.nlink !== expectedLinks ||
       !privateMode(opened, PRIVATE_FILE_MODE) || opened.size < 2n || opened.size > 512n
     ) return false;
@@ -604,7 +602,7 @@ function removeEmptyCandidate(
     const current = lstatSync(path, { bigint: true });
     if (
       current.isSymbolicLink() || !current.isFile() || current.nlink !== 1n || current.size !== 0n ||
-      !owned(current.uid) || !privateMode(current, PRIVATE_FILE_MODE) || !sameFile(current, expected)
+      !ownedByCurrentUser(current.uid) || !privateMode(current, PRIVATE_FILE_MODE) || !sameFile(current, expected)
     ) return false;
     unlinkSync(path);
     return fsyncDirectory(dirname(path)) && stableDirectory(directory);
@@ -670,7 +668,7 @@ function safelyUnlink(
       : lstatSync(path, { bigint: true });
     if (!current) return false;
     if (
-      current.isSymbolicLink() || !current.isFile() || !owned(current.uid) ||
+      current.isSymbolicLink() || !current.isFile() || !ownedByCurrentUser(current.uid) ||
       !privateMode(current, PRIVATE_FILE_MODE) ||
       !allowedLinks.some((links) => BigInt(links) === current.nlink) ||
       current.dev !== expected.dev || current.ino !== expected.ino || !stableDirectory(directory)
@@ -712,7 +710,7 @@ function settleCanonicalInstallation(
   try {
     const candidateStat = lstatSync(candidate, { bigint: true });
     if (
-      !candidateStat.isSymbolicLink() && candidateStat.isFile() && owned(candidateStat.uid) &&
+      !candidateStat.isSymbolicLink() && candidateStat.isFile() && ownedByCurrentUser(candidateStat.uid) &&
       candidateStat.dev === expected.dev && candidateStat.ino === expected.ino
     ) collapsePublishedCandidate(path, candidate, expected, directory);
   } catch { /* candidate may already be gone */ }
@@ -753,7 +751,7 @@ function collapseLockAlias(
       const alias = join(dir, name);
       const stat = lstatSync(alias, { bigint: true });
       if (
-        stat.isSymbolicLink() || !stat.isFile() || !owned(stat.uid) ||
+        stat.isSymbolicLink() || !stat.isFile() || !ownedByCurrentUser(stat.uid) ||
         stat.dev !== expected.dev || stat.ino !== expected.ino || stat.nlink !== 2n ||
         !hasExpectedToken(alias, expected, 2n, directory)
       ) continue;
@@ -820,7 +818,7 @@ function collapseAbandonedUnlinkGuard(
       const guard = join(dir, name);
       const stat = lstatSync(guard, { bigint: true });
       if (
-        stat.isSymbolicLink() || !stat.isFile() || !owned(stat.uid) || stat.nlink !== 2n ||
+        stat.isSymbolicLink() || !stat.isFile() || !ownedByCurrentUser(stat.uid) || stat.nlink !== 2n ||
         stat.dev !== expected.dev || stat.ino !== expected.ino
       ) continue;
       if (!hasExpectedToken(guard, expected, 2n, directory) || !isProcessProvablyDead(creatorPid)) {
@@ -850,7 +848,7 @@ function ownerState(
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd, { bigint: true });
     if (
-      !opened.isFile() || opened.nlink < 1n || opened.nlink > 2n || !owned(opened.uid) ||
+      !opened.isFile() || opened.nlink < 1n || opened.nlink > 2n || !ownedByCurrentUser(opened.uid) ||
       opened.dev !== expected.dev || opened.ino !== expected.ino ||
       !privateMode(opened, PRIVATE_FILE_MODE) || opened.size < 2n || opened.size > 512n
     ) return { state: BigInt(Date.now()) - expected.mtimeMs < BigInt(INIT_GRACE_MS) ? 'initializing' : 'unknown' };
@@ -892,13 +890,13 @@ function contendedOwnerState(path: string): 'absent' | 'alive' | 'dead' | 'initi
   try {
     observed = lstatSync(path, { bigint: true });
     if (
-      observed.isSymbolicLink() || !observed.isFile() || !owned(observed.uid) ||
+      observed.isSymbolicLink() || !observed.isFile() || !ownedByCurrentUser(observed.uid) ||
       !privateMode(observed, PRIVATE_FILE_MODE) || observed.nlink < 1n || observed.nlink > 2n
     ) return 'unknown';
     fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const opened = fstatSync(fd, { bigint: true });
     if (
-      !opened.isFile() || !owned(opened.uid) || !privateMode(opened, PRIVATE_FILE_MODE) ||
+      !opened.isFile() || !ownedByCurrentUser(opened.uid) || !privateMode(opened, PRIVATE_FILE_MODE) ||
       opened.dev !== observed.dev || opened.ino !== observed.ino ||
       opened.nlink < 1n || opened.nlink > 2n || opened.size < 2n || opened.size > 512n
     ) return BigInt(Date.now()) - observed.mtimeMs < BigInt(INIT_GRACE_MS) ? 'initializing' : 'unknown';
@@ -1308,7 +1306,7 @@ export function releaseLocalStoreLock(lock: LocalStoreLock | null | undefined): 
       return false;
     }
     if (
-      stat.isSymbolicLink() || !stat.isFile() || !owned(stat.uid) || stat.nlink !== 1n ||
+      stat.isSymbolicLink() || !stat.isFile() || !ownedByCurrentUser(stat.uid) || stat.nlink !== 1n ||
       !privateMode(stat, PRIVATE_FILE_MODE)
     ) return false;
     fd = openSync(lock.path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);

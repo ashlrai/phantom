@@ -1,12 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cmdBacklog } from '../src/cli/backlog.js';
 import { formatRqQueue, parseRqConfig, parseRqQueue, planRqBacklog, RQ_MAX_FILE_BYTES, rqDigest, rqQueueDiff, type RqJob } from '../src/core/portfolio/rq-backlog.js';
 
+const snapshotHooks = vi.hoisted(() => ({ open: null as typeof import('node:fs/promises').open | null }));
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, open: (...args: Parameters<typeof actual.open>) => (snapshotHooks.open ?? actual.open)(...args) };
+});
+
 const allowedRepos = Array.from({ length: 7 }, (_, index) => `ashlrai/repo-${index}`);
-const config = { v: 1, activeSlots: 2, allowedRepos };
+const config = { v: 1 as const, activeSlots: 2, allowedRepos };
 const repository = allowedRepos[0]!;
 const issue = (number: number, title = `Resolve defect ${number}`) => ({ number, title, state: 'open', body: `Reproduce and fix defect ${number}.` });
 const scan = (id = 'finding-1') => ({ id, title: `Test coverage for ${id}`, detail: 'Cover the observed parser failure.', source: 'test', value: 4, effort: 2 });
@@ -18,7 +24,10 @@ const family = (id: string, prompt: string, status: RqJob['status'] = 'READY', t
   v: 1, id, repo: repository, status, source: 'scan', sourceId: `family-${id}`, title, prompt,
 });
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  snapshotHooks.open = null;
+  vi.restoreAllMocks();
+});
 
 describe('RQ backlog capacity and source discovery', () => {
   it('refills below 3x to exactly 5x active slots', () => {
@@ -81,6 +90,16 @@ describe('RQ backlog capacity and source discovery', () => {
     const input = sources(0);
     input.repositories[0]!.vision = '```md\n```ts\n- [ ] Still code\n```\n- [ ] Real task';
     expect(planRqBacklog(config, input, '').jobs.map((job) => job.title)).toEqual(['Real task']);
+  });
+
+  it('collects the same VISION tasks and line references from LF and CRLF snapshots', () => {
+    const input = sources(0);
+    const vision = '# VISION\n```md\n- [ ] Example only\n```\n- [x] Completed\n- [ ] Restore search\n+ [ ] Fix pagination\n';
+    input.repositories[0]!.vision = vision;
+    const lf = planRqBacklog(config, input, '');
+    expect(lf.jobs).toHaveLength(2);
+    input.repositories[0]!.vision = vision.replaceAll('\n', '\r\n');
+    expect(planRqBacklog(config, input, '')).toEqual(lf);
   });
 
   it('deduplicates titles across sources and blocks completed/running/failed work', () => {
@@ -162,6 +181,49 @@ describe('RQ parked REFILL families', () => {
     const plan = planRqBacklog(config, sources(1), formatRqQueue([blocker]));
     expect(plan.parked).toBe(1);
     expect(plan.jobs.some((job) => job.sourceId === '1')).toBe(false);
+  });
+});
+
+describe('RQ emitted queue limits', () => {
+  const history = (count: number): RqJob[] => Array.from({ length: count }, (_, index) => ({
+    v: 1, id: `history-${index}`, repo: repository, status: 'DONE', source: 'issue',
+    sourceId: String(index + 10_000), title: `Historical task ${index}`, prompt: 'Completed work.',
+  }));
+
+  it.each([19_999, 20_000])('keeps %i historical rows and stops at the 20,000-row limit', (count) => {
+    const before = formatRqQueue(history(count));
+    const plan = planRqBacklog(config, sources(), before);
+    expect(plan.jobs).toHaveLength(20_000 - count);
+    expect(plan.shortfall).toBe(10 - plan.jobs.length);
+    const after = before + formatRqQueue(plan.jobs);
+    expect(parseRqQueue(after, config)).toHaveLength(20_000);
+    expect(planRqBacklog(config, sources(), after).jobs).toEqual([]);
+  });
+
+  it.each(['\n', '\r\n', ''])('counts exact UTF-8 bytes and the append delimiter for a queue ending %j', (ending) => {
+    const input = sources(1);
+    input.repositories[0]!.issues[0]!.body = '修复搜索 😀';
+    const proposal = planRqBacklog(config, input, '').jobs;
+    const output = formatRqQueue(proposal);
+    expect(Buffer.byteLength(output)).toBeGreaterThan(output.length);
+    const row = JSON.stringify(history(1)[0]);
+    const separator = ending ? '' : '\n';
+    const before = row + ' '.repeat(RQ_MAX_FILE_BYTES - Buffer.byteLength(row + ending + separator + output)) + ending;
+    const plan = planRqBacklog(config, input, before);
+    expect(plan.jobs).toEqual(proposal);
+    expect(plan.shortfall).toBe(9);
+    const after = before + separator + formatRqQueue(plan.jobs);
+    expect(Buffer.byteLength(after)).toBe(RQ_MAX_FILE_BYTES);
+    expect(parseRqQueue(after, config)).toHaveLength(2);
+    const tooFull = ' ' + before;
+    const blocked = planRqBacklog(config, input, tooFull);
+    expect(blocked.jobs).toEqual([]);
+    expect(blocked.shortfall).toBe(10);
+  });
+
+  it('reports a shortfall without emitting rows when the queue already occupies 8 MiB', () => {
+    const before = ' '.repeat(RQ_MAX_FILE_BYTES);
+    expect(planRqBacklog(config, sources(), before)).toMatchObject({ jobs: [], shortfall: 10 });
   });
 });
 
@@ -294,6 +356,22 @@ describe('backlog plan CLI', () => {
     expect(run.logs[1].shortfall).toBe(9);
   });
 
+  it('emits appendable partial output and exits 1 at the queue byte limit', async () => {
+    const f = fixture();
+    const historical = formatRqQueue(queue(1).map((job) => ({ ...job, status: 'DONE' as const })));
+    const proposal = planRqBacklog(config, sources(), historical).jobs[0]!;
+    const output = formatRqQueue([proposal]);
+    const before = historical + ' '.repeat(RQ_MAX_FILE_BYTES - Buffer.byteLength(historical + '\n' + output));
+    writeFileSync(f.queuePath, before);
+    const run = await capture(f.args);
+    expect(run).toMatchObject({ code: 1, out: output });
+    expect(run.logs[1]).toMatchObject({ event: 'rq-plan', sha: rqDigest(before), added: 1, shortfall: 9 });
+    const after = before + '\n' + run.out;
+    expect(Buffer.byteLength(after)).toBe(RQ_MAX_FILE_BYTES);
+    expect(parseRqQueue(after, config)).toHaveLength(2);
+    expect(readFileSync(f.queuePath, 'utf8')).toBe(before);
+  });
+
   it('logs a diff for each queue read, including the previous snapshot', async () => {
     const f = fixture();
     const previous = join(f.directory, 'previous.md');
@@ -344,6 +422,34 @@ describe('backlog plan CLI', () => {
     expect((await capture(directoryArgs)).code).toBe(2);
     truncateSync(f.inputPath, RQ_MAX_FILE_BYTES + 1);
     expect((await capture([...f.args.slice(0, -1), f.inputPath])).code).toBe(2);
+  });
+
+  it('rejects a symlink before opening its path', async () => {
+    const f = fixture();
+    rmSync(f.queuePath);
+    symlinkSync(f.inputPath, f.queuePath);
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    const openSnapshot = vi.fn(open);
+    snapshotHooks.open = openSnapshot;
+    expect(await capture(f.args)).toMatchObject({ code: 2, out: '' });
+    expect(openSnapshot.mock.calls.map(([path]) => path)).toEqual([f.configPath]);
+  });
+
+  it.each(['before', 'after'])('rejects a queue replaced %s its descriptor is opened', async (when) => {
+    const f = fixture();
+    const replacement = join(f.directory, 'replacement.md');
+    writeFileSync(replacement, '');
+    const { open } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    snapshotHooks.open = async (path, flags, mode) => {
+      if (path !== f.queuePath) return open(path, flags, mode);
+      if (when === 'before') return open(replacement, flags, mode);
+      const file = await open(path, flags, mode);
+      renameSync(replacement, f.queuePath);
+      return file;
+    };
+    expect(await capture(f.args)).toEqual({
+      code: 2, out: '', logs: [{ event: 'rq-plan-error', code: 'invalid-snapshot' }],
+    });
   });
 
   it.each([[], ['--queue'], ['--config', 'x', '--config', 'y'], ['--json'], ['--queue', '--input']].map((args) => ({ args })))('rejects bad flags $args', async ({ args }) => {

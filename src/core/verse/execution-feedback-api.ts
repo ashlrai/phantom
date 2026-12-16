@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ReadProjectionReader } from '../web/read-projections.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { VerseApiContext } from './verse-api.js';
 import { EXECUTION_FEEDBACK_PATH, EXECUTION_FEEDBACK_CASE_PATH, type ExecutionFeedbackRead, type ExecutionFeedbackCaseRead } from './execution-feedback-api-types.js';
 import type { ExecutionFeedbackView } from '../fleet/execution-feedback-types.js';

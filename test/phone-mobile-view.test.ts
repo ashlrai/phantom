@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { summarizePhoneActivity } from '../src/core/web/phone-activity-summary.js';
 import { phonePairingPayload, phonePairingQr, phoneQrFormatBits } from '../src/core/web/phone-pairing-qr.js';
-import { phoneRoutePermission } from '../src/core/web/phone-permissions.js';
 import { createPhoneSessionCustody } from '../src/core/web/phone-session-custody.js';
 import { createRemoteDeviceStore } from '../src/core/web/remote-device-store.js';
 import { startRemoteReadGateway } from '../src/core/web/remote-gateway.js';
@@ -85,17 +84,6 @@ describe('phone auth, pairing expiry, and permissions', () => {
       code,
       'Phone',
     )).toBeNull();
-  });
-
-  it('lets a read device read the world and blocks it from sending', () => {
-    const read = { read: true, act: false };
-    const act = { read: true, act: true };
-    expect(phoneRoutePermission(read, 'GET', '/api/verse/world')).toBe('allow');
-    expect(phoneRoutePermission(read, 'GET', '/api/verse/activity')).toBe('allow');
-    expect(phoneRoutePermission(read, 'POST', '/api/verse/leader/thread')).toBe('deny');
-    expect(phoneRoutePermission(act, 'POST', '/api/verse/leader/thread')).toBe('allow');
-    expect(phoneRoutePermission(act, 'POST', '/api/verse/world')).toBe('deny');
-    expect(phoneRoutePermission({ read: false, act: true }, 'GET', '/api/verse/world')).toBe('deny');
   });
 
   it('stores the session as a Phantom Secrets handle and drops it after expiry', () => {

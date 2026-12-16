@@ -10,7 +10,7 @@
 import { readUsagePace } from '../usage/pace.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readUsageResources, type UsageResourcesSnapshot } from '../usage/resource-usage.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { resolveAccountsRoot } from './seats.js';
 import type { VerseApiContext } from './verse-api.js';
 

@@ -18,11 +18,11 @@ import { join } from 'node:path';
 import { burnRate, type BurnSample } from './burn-rate.js';
 import {
   asUsageRecord,
-  isFiniteNumber,
   isUsageRecord,
   parseEpochOrIsoMs,
   roundTo,
 } from './resource-usage-types.js';
+import { isFiniteNumber } from '../util/is-finite-number.js';
 import { readDispatchStatus } from './spend.js';
 import { localTimestamp, readSource } from '../fleet/runs-parked-queue.js';
 
