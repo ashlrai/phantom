@@ -28,6 +28,7 @@ import { acquireLocalStoreLock, releaseLocalStoreLock } from './fleet/local-stor
 import { validateGatewayBaseUrl } from './run/gateway-target.js';
 import { localInferenceConfigProblems, parseLocalInferenceConfig } from './run/local-inference.js';
 import { parseLiveSources } from './usage/resource-live/config.js';
+import { ownedByCurrentUser } from './util/stable-file-read.js';
 
 // ---------------------------------------------------------------------------
 // Path constants (exported, resolved immediately)
@@ -877,9 +878,6 @@ function sameFile(left: FileStat, right: FileStat): boolean {
   return left.dev === right.dev && left.ino === right.ino;
 }
 
-function ownedByCurrentUser(stat: FileStat): boolean {
-  return typeof process.getuid !== 'function' || Number(stat.uid) === process.getuid();
-}
 
 function privateMode(stat: FileStat): boolean {
   return process.platform === 'win32' || (Number(stat.mode) & 0o077) === 0;
@@ -900,7 +898,7 @@ function secureConfigDirectory(configDir: string): { fd?: number; stat: FileStat
   if (
     before.isSymbolicLink() ||
     !before.isDirectory() ||
-    !ownedByCurrentUser(before) ||
+    !ownedByCurrentUser(before.uid) ||
     !migratableMode(before)
   ) {
     throw new Error(`[ashlr] Refusing to use unsafe config directory: ${configDir}`);
@@ -924,7 +922,7 @@ function secureConfigDirectory(configDir: string): { fd?: number; stat: FileStat
       !sameFile(before, after) ||
       !sameFile(after, namedAfter) ||
       !after.isDirectory() ||
-      !ownedByCurrentUser(after) ||
+      !ownedByCurrentUser(after.uid) ||
       !privateMode(after)
     ) {
       throw new Error(`[ashlr] Config directory changed while securing it: ${configDir}`);
@@ -949,7 +947,7 @@ function secureExistingConfig(configPath: string): FileStat | undefined {
     before.isSymbolicLink() ||
     !before.isFile() ||
     Number(before.nlink) !== 1 ||
-    !ownedByCurrentUser(before) ||
+    !ownedByCurrentUser(before.uid) ||
     !migratableMode(before)
   ) {
     throw new Error(`[ashlr] Refusing to replace unsafe config file: ${configPath}`);
@@ -970,7 +968,7 @@ function secureExistingConfig(configPath: string): FileStat | undefined {
       !sameFile(after, namedAfter) ||
       !after.isFile() ||
       Number(after.nlink) !== 1 ||
-      !ownedByCurrentUser(after) ||
+      !ownedByCurrentUser(after.uid) ||
       !migratableMode(after)
     ) {
       throw new Error(`[ashlr] Config file changed while securing it: ${configPath}`);
@@ -997,7 +995,7 @@ function currentConfigMatches(configPath: string, expected: FileStat | undefined
       !current.isSymbolicLink() &&
       current.isFile() &&
       Number(current.nlink) === 1 &&
-      ownedByCurrentUser(current) &&
+      ownedByCurrentUser(current.uid) &&
       migratableMode(current) &&
       sameFile(expected, current);
   } catch (err) {
@@ -1077,7 +1075,7 @@ export function saveConfig(c: AshlrConfig): void {
     );
     if (process.platform !== 'win32') fchmodSync(tempFd, 0o600);
     const openedTemp = fstatSync(tempFd);
-    if (!openedTemp.isFile() || Number(openedTemp.nlink) !== 1 || !ownedByCurrentUser(openedTemp) || !privateMode(openedTemp)) {
+    if (!openedTemp.isFile() || Number(openedTemp.nlink) !== 1 || !ownedByCurrentUser(openedTemp.uid) || !privateMode(openedTemp)) {
       throw new Error('[ashlr] Refusing to write unsafe config temporary file');
     }
 
@@ -1090,7 +1088,7 @@ export function saveConfig(c: AshlrConfig): void {
       writtenTemp.size !== bytes.length ||
       !sameFile(openedTemp, writtenTemp) ||
       Number(writtenTemp.nlink) !== 1 ||
-      !ownedByCurrentUser(writtenTemp) ||
+      !ownedByCurrentUser(writtenTemp.uid) ||
       !privateMode(writtenTemp) ||
       namedTemp.isSymbolicLink() ||
       !namedTemp.isFile() ||
@@ -1111,7 +1109,7 @@ export function saveConfig(c: AshlrConfig): void {
       installed.isSymbolicLink() ||
       !installed.isFile() ||
       Number(installed.nlink) !== 1 ||
-      !ownedByCurrentUser(installed) ||
+      !ownedByCurrentUser(installed.uid) ||
       !sameFile(writtenTemp, installed) ||
       !privateMode(installed) ||
       !sameFile(directory, directoryAfterRename)

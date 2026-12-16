@@ -60,6 +60,7 @@ import {
   type PrivateStorageKind,
   type PrivateStorageMode,
 } from '../util/private-storage.js';
+import { ownedByCurrentUser } from '../util/stable-file-read.js';
 
 import {
   isCanonicalIsoTimestamp as canonicalTimestamp,
@@ -946,13 +947,12 @@ function directoryFlag(): number {
   return typeof fsConstants.O_DIRECTORY === 'number' ? fsConstants.O_DIRECTORY : 0;
 }
 
-function ownedByCurrentUser(stat: BigIntStats): boolean {
-  return process.platform === 'win32' || typeof process.getuid !== 'function' ||
-    stat.uid === BigInt(process.getuid());
+function ownedOnPosix(stat: BigIntStats): boolean {
+  return process.platform === 'win32' || ownedByCurrentUser(stat.uid);
 }
 
 function safeEvidenceDirectory(stat: BigIntStats, privateDirectory: boolean): boolean {
-  if (stat.isSymbolicLink() || !stat.isDirectory() || !ownedByCurrentUser(stat)) return false;
+  if (stat.isSymbolicLink() || !stat.isDirectory() || !ownedOnPosix(stat)) return false;
   if (process.platform === 'win32') return true;
   const unsafeMask = privateDirectory ? 0o077n : 0o022n;
   return (stat.mode & unsafeMask) === 0n;
@@ -960,7 +960,7 @@ function safeEvidenceDirectory(stat: BigIntStats, privateDirectory: boolean): bo
 
 function safeEvidenceFile(stat: BigIntStats): boolean {
   return !stat.isSymbolicLink() && stat.isFile() && stat.nlink === 1n &&
-    ownedByCurrentUser(stat) &&
+    ownedOnPosix(stat) &&
     (process.platform === 'win32' || (stat.mode & 0o077n) === 0n);
 }
 
