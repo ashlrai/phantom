@@ -46,14 +46,12 @@ import type { OversightSnapshot } from './fleet/oversight-export.js';
 import { readDecisions } from './fleet/decisions-ledger.js';
 import { DROP_JOB_LANES, DROP_JOB_TIERS, DropJobExistsError, DropJobValidationError, resolveDropJobRoot, writeDropJob } from './fleet/drop-job-writer.js';
 import { SURFACES } from './fleet/surface-owner.js';
-import { STRAY_ID_PATTERN } from './fleet/stray-slots.js';
 import { listProposals } from './inbox/store.js';
 import { FLEET_APPS } from './fleet/app-await.js';
 import { EVIDENCE_SCHEMAS, recordEvidence, validEvidenceArgs } from './intent/mcp-evidence.js';
 import { TEAM_TOOL_SCHEMAS } from './teams/tools.js';
 import { desktopOperatorTools } from './desktop/operator-mcp.js';
 import { selfSurfaceTools } from './desktop/self-surface-mcp.js';
-import { fixedOwnerConfigDir, fixedOwnerRunsDir, type OwnerThreadSettings } from './comms/owner-channel.js';
 import type { OwnerThreadReadFilter } from './comms/owner-thread.js';
 
 // Handler-only dependencies are imported lazily inside each handler so
@@ -75,15 +73,18 @@ const MAX_DIFF_CHARS = 4 * 1024;
 /** Internal privilege tags that external MCP callers may not persist. */
 const RESERVED_LEARN_TAGS = new Set(['m243:skill']);
 
-function ownerThreadRuntime(settings: OwnerThreadSettings) {
-  return { runsDir: fixedOwnerRunsDir(), settings };
+/** Owner-thread settings and runtime. owner-channel.js (leader mailbox, forum,
+ * bus: ~60 modules) loads on the first owner-thread call, not at tools/list. */
+async function ownerThreadContext() {
+  const { fixedOwnerConfigDir, fixedOwnerRunsDir, loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
+  const settings = loadOwnerThreadSettings(fixedOwnerConfigDir());
+  return { settings, runtime: { runsDir: fixedOwnerRunsDir(), settings } };
 }
 
 async function ownerThreadStatus(): Promise<unknown> {
   try {
     const { readOwnerCommsStatus } = await import('./comms/owner-thread.js');
-    const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
-    return readOwnerCommsStatus(ownerThreadRuntime(loadOwnerThreadSettings(fixedOwnerConfigDir())));
+    return readOwnerCommsStatus((await ownerThreadContext()).runtime);
   } catch {
     return { schema: 'comms.owner-thread.status.v1', available: false };
   }
@@ -1472,7 +1473,6 @@ const TOOLS: NativeToolImpl[] = [
     safety: 'read',
     handler: async args => {
       const { OWNER_THREAD_CONTAINS_MAX, isOwnerThreadKey, readOwnerThread } = await import('./comms/owner-thread.js');
-      const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
       const { isOwnerChannel } = await import('./comms/leader-mailbox.js');
       const { parseSince } = await import('./fleet/agent-messages.js');
       const limit = typeof args.limit === 'number' ? args.limit : 50;
@@ -1531,7 +1531,7 @@ const TOOLS: NativeToolImpl[] = [
         }
         if (args.mirrorPending === true) filter.mirrorPending = true;
       }
-      return readOwnerThread(ownerThreadRuntime(loadOwnerThreadSettings(fixedOwnerConfigDir())), limit,
+      return readOwnerThread((await ownerThreadContext()).runtime, limit,
         filter.channel === undefined && filter.direction === undefined && filter.since === undefined && filter.beforeAt === undefined && filter.contains === undefined && filter.replyTo === undefined && filter.awaiting === undefined && filter.undelivered === undefined && filter.mirrorPending === undefined ? undefined : filter);
     },
   },
@@ -1662,15 +1662,14 @@ const TOOLS: NativeToolImpl[] = [
     safety: 'append',
     handler: async args => {
       const { sendOwnerReply } = await import('./comms/owner-thread.js');
-      const { loadOwnerThreadSettings } = await import('./comms/owner-channel.js');
       const { liveOwnerTransports } = await import('./comms/owner-live-transport.js');
-      const settings = loadOwnerThreadSettings(fixedOwnerConfigDir());
+      const { settings, runtime } = await ownerThreadContext();
       const text = typeof args.text === 'string' ? args.text : '';
       const replyTo = typeof args.replyTo === 'string' ? args.replyTo : undefined;
       const idempotencyKey = typeof args.idempotencyKey === 'string' ? args.idempotencyKey : undefined;
       return sendOwnerReply({ text, ...(replyTo ? { replyTo } : {}), ...(idempotencyKey ? { idempotencyKey } : {}) }, {
-        ...ownerThreadRuntime(settings),
-        transports: liveOwnerTransports(settings, fixedOwnerRunsDir()),
+        ...runtime,
+        transports: liveOwnerTransports(settings, runtime.runsDir),
       });
     },
   },
@@ -4094,6 +4093,25 @@ export function registerNativeTools(tools: readonly NativeToolImpl[]): void {
   }
 }
 
+const PREPARATIONS = new Map<() => Promise<unknown>, Promise<unknown> | null>();
+
+/**
+ * Register entry-point setup that tool handlers need but tools/list does not.
+ * It runs once, before the first handler, so its import graph stays off gateway
+ * startup. A failed preparation is not retried and never fails the call.
+ */
+export function registerNativeToolPreparation(prepare: () => Promise<unknown>): void {
+  if (!PREPARATIONS.has(prepare)) PREPARATIONS.set(prepare, null);
+}
+
+async function runNativeToolPreparations(): Promise<void> {
+  for (const [prepare, started] of PREPARATIONS) {
+    const run = started ?? prepare().catch(() => undefined);
+    PREPARATIONS.set(prepare, run);
+    await run;
+  }
+}
+
 /** The native tool definitions (no handlers) for diagnostics/docs surfaces. */
 export function nativeToolDefs(): NativeToolDef[] {
   return TOOLS.map(({ name, description, inputSchema, safety }) => ({
@@ -4349,7 +4367,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
     const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/;
     invalid = !object || Object.keys(args).some(key => !['job', 'fromLane', 'lane', 'tier', 'dryRun', 'reason'].includes(key)) ||
       (('job' in args) === ('fromLane' in args)) ||
-      ('job' in args && (typeof args.job !== 'string' || !/^[A-Za-z0-9._-]{3,80}$/.test(args.job) || !STRAY_ID_PATTERN.test(args.job))) ||
+      ('job' in args && (typeof args.job !== 'string' || !/^[A-Za-z0-9._-]{3,80}$/.test(args.job))) ||
       ('fromLane' in args && (typeof args.fromLane !== 'string' || !lanePattern.test(args.fromLane))) ||
       typeof args.lane !== 'string' || !lanePattern.test(args.lane) ||
       ('tier' in args && (typeof args.tier !== 'string' || !DROP_JOB_TIERS.some(tier => tier === args.tier))) ||
@@ -4433,6 +4451,7 @@ export async function callNativeTool(name: string, rawArgs: unknown): Promise<Na
   }
 
   try {
+    await runNativeToolPreparations();
     const payload = await tool.handler(args, cfg);
     if (name === 'phantom_fleet_apps_follow') {
       const failed = isRefusalPayload(payload);
