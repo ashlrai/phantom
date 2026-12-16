@@ -35,20 +35,22 @@ describe('measured pool readings', () => {
     expect((await showPoolReadings('absent', root)).readings[0]).toMatchObject({ pool: 'absent', reading: null, stale: true });
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const reader = (pool?: string) => showPoolReadings(pool, root);
-    expect(await cmdFleetPoolReadings(['--json'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['--json'], reader)).toBe(1);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0]))).toEqual({
       schema: 'fleet.pool-readings.v1', readOnly: true, ...result,
     });
-    expect(await cmdFleetPoolReadings(['absent', '--json'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['zero', '--json'], reader)).toBe(0);
+    expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).readings[0]).toMatchObject(byName.zero);
+    expect(await cmdFleetPoolReadings(['absent', '--json'], reader)).toBe(1);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).readings[0]).toMatchObject({
       pool: 'absent', reading: null, ageSeconds: null, stale: true,
     });
-    expect(await cmdFleetPoolReadings(['expired', '--json'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['expired', '--json'], reader)).toBe(1);
     expect(JSON.parse(String(log.mock.calls.at(-1)?.[0])).readings[0]).toMatchObject(byName.expired);
-    expect(await cmdFleetPoolReadings(['expired'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['expired'], reader)).toBe(1);
     expect(String(log.mock.calls.at(-1)?.[0])).toContain(`reset ${now - 1}`);
     expect(String(log.mock.calls.at(-1)?.[0])).toContain('stale');
-    expect(await cmdFleetPoolReadings(['absent'], reader)).toBe(0);
+    expect(await cmdFleetPoolReadings(['absent'], reader)).toBe(1);
     expect(String(log.mock.calls.at(-1)?.[0])).toContain('Reading missing or invalid · age unknown');
     for (const [name, contents] of Object.entries(records)) expect(await readFile(join(queue, `${name}-reading.json`), 'utf8')).toBe(contents);
     expect((await lstat(join(queue, 'directory-reading.json'))).isDirectory()).toBe(true);
