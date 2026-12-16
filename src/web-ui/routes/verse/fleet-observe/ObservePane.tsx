@@ -36,6 +36,7 @@ import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
 import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
+import { laneStarve, laneStarveText, starvedLaneCount } from './lane-starve.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
 import { overflowText } from './list-overflow.js';
 import { markReverts, revertCountText } from './merge-revert.js';
@@ -106,6 +107,8 @@ export function ObservePane({ visible, host }: PaneProps) {
   if (snapshot === undefined) return <div className={styles.root} role="status">{runs.status === 'error' ? 'The fleet could not be read.' : <><span>Reading the fleet…</span><SkeletonLine /><SkeletonLine /></>}</div>;
 
   const running = sessions.filter((s) => s.status === 'running').length;
+  const starvedLanes = starvedLaneCount(lanes);
+  const laneWarnings = new Map(lanes.map((lane) => [lane.lane, laneStarveText(laneStarve(lane))]));
   const openJob = (job: string) => { requestWorkerLogJob(job); host?.openPane('worker-log'); };
   const mergeOverflow = overflowText(merges.length, LIST_ROW_LIMIT, 'merged in the last hour');
   const incidentOverflow = overflowText(incidents.length, LIST_ROW_LIMIT, 'incidents');
@@ -144,14 +147,18 @@ export function ObservePane({ visible, host }: PaneProps) {
 
     <section className={styles.region} aria-label="Lanes">
       <h3 className={styles.title}>Lanes</h3>
+      {starvedLanes > 0 && <p className={styles.meta}>{starvedLanes} lanes have free slots and queued work</p>}
       {rows.length === 0 ? <p className={styles.quiet}>No active lanes.</p> : <table className={styles.table}>
         <thead><tr><th>Lane</th><th className={styles.num}>Running</th><th className={styles.num}>Queued</th><th>State</th></tr></thead>
-        <tbody>{rows.map((row) => <tr key={row.lane} data-tone={row.tone}>
-          <td><button type="button" className={styles.job} aria-pressed={activeLane === row.lane} aria-label={`Show sessions for ${row.lane}`} onClick={() => setLaneFilter(activeLane === row.lane ? null : row.lane)}>{row.lane}</button></td>
-          <td className={styles.num}>{row.load}</td>
-          <td className={styles.num}>{row.queued}</td>
-          <td>{row.stateText}</td>
-        </tr>)}</tbody>
+        <tbody>{rows.map((row) => {
+          const warning = laneWarnings.get(row.lane);
+          return <tr key={row.lane} data-tone={warning ? 'warn' : row.tone}>
+            <td><button type="button" className={styles.job} aria-pressed={activeLane === row.lane} aria-label={`Show sessions for ${row.lane}`} onClick={() => setLaneFilter(activeLane === row.lane ? null : row.lane)}>{row.lane}</button></td>
+            <td className={styles.num}>{row.load}</td>
+            <td className={styles.num}>{row.queued}</td>
+            <td>{warning ? <Tag size="sm">{warning}</Tag> : row.stateText}</td>
+          </tr>;
+        })}</tbody>
       </table>}
     </section>
 

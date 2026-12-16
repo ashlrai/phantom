@@ -37,10 +37,35 @@ it('shows held and idle lanes first with their load, queue count, and state', as
   const rows = within(lanes).getAllByRole('row').slice(1);
   expect(rows.map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent))).toEqual([
     ['devin', '0/1', '1', 'held: quota'],
-    ['codex', '0/2', '5', 'idle, 5 queued'],
+    ['codex', '0/2', '5', '5 queued · 2 free slots idle'],
     ['claude', '3/3', '0', 'full'],
   ]);
   expect(rows.map((row) => row.getAttribute('data-tone'))).toEqual(['danger', 'warn', null]);
+});
+
+it('warns about lanes with queued work and counts only those with free slots', async () => {
+  stub([
+    { lane: 'zai', running: 0, target: 3, queued: 6, held: false },
+    { lane: 'codex', running: 2, target: 3, queued: 1, held: false },
+    { lane: 'cursor', running: 0, target: 0, queued: 3, held: false },
+    { lane: 'devin', running: 0, target: 3, queued: 6, held: true, heldReason: 'quota' },
+  ]);
+  render(<ObservePane {...props} />);
+
+  const lanes = within(await screen.findByRole('region', { name: 'Lanes' }));
+  expect(lanes.getByText('2 lanes have free slots and queued work')).toBeInTheDocument();
+  const zai = lanes.getByRole('row', { name: /^zai / });
+  expect(within(zai).getByText('6 queued · 3 free slots idle')).toBeInTheDocument();
+  expect(zai).toHaveAttribute('data-tone', 'warn');
+  const codex = lanes.getByRole('row', { name: /^codex / });
+  expect(within(codex).getByText('1 queued · 1 free slot idle')).toBeInTheDocument();
+  expect(codex).toHaveAttribute('data-tone', 'warn');
+  const cursor = lanes.getByRole('row', { name: /^cursor / });
+  expect(within(cursor).getByText('3 queued · no slots')).toBeInTheDocument();
+  expect(cursor).toHaveAttribute('data-tone', 'warn');
+  const held = lanes.getByRole('row', { name: /^devin / });
+  expect(within(held).queryByText(/ · (?:\d+ free slots? idle|no slots)/)).not.toBeInTheDocument();
+  expect(held).toHaveAttribute('data-tone', 'danger');
 });
 
 it('shows an empty state when all lanes are switched off', async () => {
