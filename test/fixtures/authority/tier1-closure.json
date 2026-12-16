@@ -2667,6 +2667,7 @@
     "src/core/util/durability.ts",
     "src/core/util/effect-journal.ts",
     "src/core/util/ensure-dir.ts",
+    "src/core/util/escape-regexp.ts",
     "src/core/util/execution-lease.ts",
     "src/core/util/format-tokens.ts",
     "src/core/util/github-installation-token.ts",

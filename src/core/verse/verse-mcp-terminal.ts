@@ -54,6 +54,7 @@ import {
 } from './verse-mcp-grants.js';
 import { textContent, toolError, type VerseMcpTool, type VerseMcpToolContext, type VerseMcpToolResult } from './verse-mcp.js';
 import type { VerseTerminalBlock, VerseTerminalStreamFrame, VerseTerminalTab } from './workbench-types.js';
+import { escapeRegExp } from '../util/escape-regexp.js';
 
 export const TERMINAL_RUN_DEFAULT_TIMEOUT_MS = 120_000;
 export const TERMINAL_RUN_MAX_TIMEOUT_MS = 600_000;
@@ -539,7 +540,7 @@ function compilePattern(raw: string): RegExp {
   try {
     return new RegExp(raw, 'm');
   } catch {
-    return new RegExp(raw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'm');
+    return new RegExp(escapeRegExp(raw), 'm');
   }
 }
 

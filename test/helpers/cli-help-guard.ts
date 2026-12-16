@@ -271,6 +271,7 @@ import cp from 'node:child_process';
 import fs from 'node:fs';
 import { basename } from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
+import { escapeRegExp } from '../../src/core/util/escape-regexp.js';
 const log = process.env.PHM_HELP_GUARD_LOG;
 const shims = process.env.PHM_HELP_GUARD_SHIMS;
 const stub = process.env.PHM_HELP_GUARD_STUB;
@@ -422,8 +423,6 @@ async function runCase(helpCase: HelpCase, index: number): Promise<Observation> 
 // Usage detection
 // ---------------------------------------------------------------------------
 
-const escapeRe = (text: string): string => text.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
-
 function cleanOutput(text: string): string {
   return text
     .replace(/\x1b\[[0-9;]*m/g, '') // eslint-disable-line no-control-regex
@@ -435,13 +434,13 @@ function showsUsage(cmd: string, raw: string): boolean {
   const text = cleanOutput(raw);
   if (/\busage\s*:/i.test(text)) return true;
   if (/^\s*(?:sub)?commands\s*:/im.test(text)) return true;
-  const name = escapeRe(cmd);
+  const name = escapeRegExp(cmd);
   // A synopsis line: `phm <cmd> ...` with option or placeholder syntax.
   if (new RegExp(`^\\s*(?:ashlr|phm)\\s+${name}\\b[^\\n]*(?:\\[|<|\\s--?[a-z]|\\|)`, 'm').test(text)) return true;
   // Several `phm <cmd> <verb>` forms, or an indented listing of the command's verbs.
   if ((text.match(new RegExp(`^\\s*(?:ashlr|phm)\\s+${name}\\s+[a-z]`, 'gm')) ?? []).length >= 2) return true;
   const verbs = VERBS.get(cmd) ?? [];
-  const listed = text.split('\n').filter((line) => verbs.some((verb) => new RegExp(`^\\s+${escapeRe(verb)}(?:\\s|$)`).test(line)));
+  const listed = text.split('\n').filter((line) => verbs.some((verb) => new RegExp(`^\\s+${escapeRegExp(verb)}(?:\\s|$)`).test(line)));
   return listed.length >= 2;
 }
 

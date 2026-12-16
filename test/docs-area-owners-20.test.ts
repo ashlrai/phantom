@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const root = process.cwd();
 const doc = readFileSync(resolve(root, 'docs/AREA-OWNERS.md'), 'utf8');
@@ -19,7 +20,7 @@ function matches(pattern: string, path: string): boolean {
         i++;
         if (glob[i + 1] === '/') { i++; regex += '(?:.*/)?'; } else regex += '.*';
       } else regex += '[^/]*';
-    } else regex += char.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+    } else regex += escapeRegExp(char);
   }
   return new RegExp(`${regex}$`).test(path);
 }

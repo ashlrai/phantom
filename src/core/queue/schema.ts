@@ -73,8 +73,6 @@ export const parseEpochOrIsoMs = (v: unknown): number =>
     : typeof v === 'string' ? Date.parse(v) : NaN;
 export const isEnoent = (error: unknown): boolean =>
   typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'ENOENT';
-export const escapeRegExp = (text: string): string =>
-  text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 export const compareLexical = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
 

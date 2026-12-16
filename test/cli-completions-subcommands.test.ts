@@ -14,6 +14,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { cmdCompletions } from '../src/cli/completions.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 
 const CLI_DIR = join(__dirname, '..', 'src', 'cli');
 
@@ -33,7 +34,7 @@ async function script(shell: 'bash' | 'zsh'): Promise<string> {
 
 /** The verbs bash completion offers after `phm <cmd>`. */
 function bashVerbs(text: string, cmd: string): string[] {
-  const escaped = cmd.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+  const escaped = escapeRegExp(cmd);
   const match = new RegExp(`^\\s+${escaped}\\) COMPREPLY=\\( \\$\\(compgen -W "([^"]*)"`, 'm').exec(text);
   return match ? match[1]!.split(' ') : [];
 }

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import { flagNouns } from '../src/core/queue/dupcheck.js';
+import { escapeRegExp } from '../src/core/util/escape-regexp.js';
 import {
   compareLexical,
-  escapeRegExp,
   isEnoent,
   isIsoTimestamp,
   isNonEmptyString,
