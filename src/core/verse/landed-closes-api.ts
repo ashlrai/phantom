@@ -1,6 +1,6 @@
 /** GET /api/verse/fleet/landed-closes: read-only view of the stale PRs `ashlr fleet landed-close` cleared. */
 import { readLandedCloses, type LandedClosesReport } from '../fleet/landed-closes-read.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 
 export function createLandedClosesApi(

@@ -32,7 +32,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
-import { readBody, sendJson } from '../web/api.js';
+import { readBody, sendJson } from '../web/api-http-helpers.js';
 import type { ApiModule } from './api-modules.js';
 import { sharedFileIndex, type VerseFileIndex } from './file-index.js';
 import { withFolderIo } from './folder-io.js';

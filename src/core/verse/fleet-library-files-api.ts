@@ -7,7 +7,7 @@ import { lstat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { listLeaderFiles, type LibraryFile } from '../fleet/library-files.js';
 import { parseLibraryFilter, readLibrary, type LibraryFilter } from '../fleet/library.js';
 import { authorizeLeaderAttachmentRead } from './leader-attachment-read-api.js';

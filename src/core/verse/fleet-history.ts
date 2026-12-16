@@ -44,7 +44,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { sanitizePublicJson } from '../util/public-json.js';
 import { createBoundedReadWorker, type BoundedReadWorker } from '../web/bounded-read-worker.js';
 import { decisionsDir } from '../fleet/decisions-ledger.js';

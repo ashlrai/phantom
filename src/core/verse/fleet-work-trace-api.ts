@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import type { ApiModule } from './api-modules.js';
-import { sendJson } from '../web/api.js';
+import { sendJson } from '../web/api-http-helpers.js';
 import { ashlrHome } from '../cloud/store.js';
 import { collectBusWorkItemEvidenceBatch, type BusWorkItemEvidenceResult } from '../comms/work-item-bus-evidence.js';
 import { classifyWorkItem } from '../comms/work-item-state.js';
