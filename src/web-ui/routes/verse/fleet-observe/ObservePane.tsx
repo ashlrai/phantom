@@ -37,6 +37,7 @@ import { commsReplyLabel, commsReplyPrefill } from './comms-reply.js';
 import { awaitingReply } from './comms-await.js';
 import { commsRows } from './comms-rows.js';
 import { commsSender } from './comms-sender.js';
+import { incidentWhen } from './incident-when.js';
 import { incidentTellPrefill } from './incident-tell.js';
 import { laneRows } from './lane-rows.js';
 import { filterSessionsByLane, sessionFilterText } from './session-filter.js';
@@ -258,8 +259,10 @@ export function ObservePane({ visible, host }: PaneProps) {
         {incidents.slice(0, LIST_ROW_LIMIT).map((i, index, shown) => {
           const subject = shown.findIndex((incident) => incident.text === i.text) === index
             ? i.text : `${i.text} (incident ${index + 1})`;
+          const w = incidentWhen(i, nowMs);
           return <li key={i.id} className={styles.row} data-tone="danger">
             <span className={styles.text}>{i.text}</span>
+            {w.when !== null ? <time className={styles.meta} dateTime={w.dateTime ?? undefined} title={w.title ?? undefined}>{w.when}</time> : null}
             {i.url ? <a href={i.url} target="_blank" rel="noopener noreferrer" aria-label={`GitHub run for ${i.text}`}>Run</a> : null}
             <Button size="sm" variant="ghost" aria-label={`Tell the leaders about ${subject}`}
               onClick={() => openInterjectDialog({ prefill: incidentTellPrefill({ kind: 'ci', text: i.text, url: i.url }) })}>Tell the leaders</Button>
