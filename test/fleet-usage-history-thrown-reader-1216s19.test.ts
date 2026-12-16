@@ -11,7 +11,7 @@ const healthy: UsageHistoryV1 = {
 afterEach(() => vi.restoreAllMocks());
 
 describe('usage-history reader failures', () => {
-  it.each([new Error(privateDetail), privateDetail])('emits a safe JSON receipt for a rejection', async rejection => {
+  it.each([new Error(privateDetail), privateDetail])('emits a safe JSON receipt for a rejection (case %#)', async rejection => {
     const stdout = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(await cmdFleetUsageHistory(['--json'], async () => { throw rejection; })).toBe(1);

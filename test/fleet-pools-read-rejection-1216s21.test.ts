@@ -6,7 +6,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe('fleet pools reader failures', () => {
   it.each([new Error('fake /private/example/status.json stack detail'), 'fake non-Error detail'])(
-    'returns a fixed receipt for a rejected reader in both modes', async rejected => {
+    'returns a fixed receipt for a rejected reader in both modes (case %#)', async rejected => {
       const log = vi.spyOn(console, 'log').mockImplementation(() => {});
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       const read = vi.fn(async () => { throw rejected; });
